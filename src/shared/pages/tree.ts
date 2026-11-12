@@ -334,31 +334,37 @@ function pruneNode(node: PageNode, prune: Prune): PageNode | undefined {
   return kept;
 }
 
+/** The Form's literal preview args and all names it owns, shared by compilation and pruning. */
+export function formPreviewArgs(form: PageNode): { args: Record<string, PageValue>; names: Set<string> } {
+  const args: Record<string, PageValue> = {};
+  const names = new Set<string>();
+  const base = form.p?.args;
+  if (base && "args" in base) for (const [key, value] of Object.entries(base.args)) {
+    names.add(key);
+    if ("lit" in value) args[key] = value;
+  }
+  for (const field of (form.c ?? []).filter(isPageNode)) {
+    if (field.t !== "Field" && field.t !== "FieldList") continue;
+    const name = field.p?.name;
+    const value = field.p?.default;
+    if (name && "lit" in name && typeof name.lit === "string") {
+      names.add(name.lit);
+      if (value && "lit" in value) args[name.lit] = value;
+    }
+  }
+  return { args, names };
+}
+
 /** Live preview fetches carry copies of their Form's literals. Prune those copies with their source controls. */
-function livePreviewArgs(root: PageNode): Map<number, { args: Record<string, PageValue>; names: Set<string> }> {
-  const found = new Map<number, { args: Record<string, PageValue>; names: Set<string> }>();
+function livePreviewArgs(root: PageNode): Map<number, ReturnType<typeof formPreviewArgs>> {
+  const found = new Map<number, ReturnType<typeof formPreviewArgs>>();
   const visit = (node: PageNode): void => {
     if (node.t === "Form") {
       const fields = (node.c ?? []).filter(isPageNode);
-      const args: Record<string, PageValue> = {};
-      const names = new Set<string>();
-      const base = node.p?.args;
-      if (base && "args" in base) for (const [key, value] of Object.entries(base.args)) {
-        names.add(key);
-        if ("lit" in value) args[key] = value;
-      }
-      for (const field of fields) {
-        if (field.t !== "Field" && field.t !== "FieldList") continue;
-        const name = field.p?.name;
-        const value = field.p?.default;
-        if (name && "lit" in name && typeof name.lit === "string") {
-          names.add(name.lit);
-          if (value && "lit" in value) args[name.lit] = value;
-        }
-      }
+      const args = formPreviewArgs(node);
       for (const preview of fields) {
         const of = preview.p?.of;
-        if (preview.t === "Message" && preview.p?.live && of && "data" in of) found.set(of.data, { args, names });
+        if (preview.t === "Message" && preview.p?.live && of && "data" in of) found.set(of.data, args);
       }
     }
     for (const child of node.c ?? []) if (isPageNode(child)) visit(child);

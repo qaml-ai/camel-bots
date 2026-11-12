@@ -1,4 +1,4 @@
-import { pageColor, pageCustomEmoji, pageEmoji, pageTime } from "../shared/pages/field-values.ts";
+import { pageColor, pageCustomEmoji, pageEmoji, pageTime, showIfMatches } from "../shared/pages/field-values.ts";
 import { isPageNode, resolvePath, type PageNode, type PagePath, type PageProp, type PageTree } from "../shared/pages/tree.ts";
 
 export interface PagePickerField {
@@ -69,7 +69,7 @@ export function pagePickerFields(trees: readonly PageTree[], method: string, che
     if (typeof type !== "string" || !checkedIds.has(id)) continue;
     const max = literal(node.p?.max), min = literal(node.p?.min), choices = literal(node.p?.choices);
     const field: PagePickerField = { name, type: type as PagePickerField["type"], multiple,
-      max: type === "reorder" ? 200 : typeof max === "number" && Number.isFinite(max) ? Math.max(1, Math.min(type === "text" && multiple ? 1000 : 25, Math.floor(max))) : 25,
+      max: type === "reorder" ? 200 : typeof max === "number" && Number.isFinite(max) ? Math.max(1, Math.min(type === "text" && multiple ? 500 : 25, Math.floor(max))) : 25,
       ...(list ? { list, key } : {}),
       ...(type === "list" ? { min: typeof min === "number" ? min : 0, children: (node.c ?? []).flatMap(child => {
         const name = isPageNode(child) && child.t === "Field" ? literal(child.p?.name) : undefined;
@@ -120,9 +120,8 @@ export function pageVisibleArgs(trees: readonly PageTree[], method: string, args
   const hidden = (conditions: unknown[], values: Record<string, unknown>) => conditions.every(raw => {
     const condition = record(raw);
     if (typeof condition.key !== "string" || !Object.hasOwn(condition, "equals")) return false;
-    const wanted = Array.isArray(condition.equals) ? condition.equals : [condition.equals];
     const value = Object.hasOwn(values, condition.key) ? values[condition.key] : undefined;
-    return !(Array.isArray(value) ? value.some(entry => wanted.includes(entry)) : wanted.includes(value));
+    return !showIfMatches(value, condition.equals);
   });
   const result = { ...args };
   for (const { list, key, conditions } of offers.values()) {
@@ -225,7 +224,7 @@ export function pagePickerProblem(field: PagePickerField, value: unknown, target
     if (new Set(value).size !== value.length) return "Pick each only once.";
   }
   for (const entry of field.multiple ? value as unknown[] : [value]) {
-    if (field.type === "text") { if (typeof entry !== "string" || entry.length < 1 || entry.length > 100) return words; continue; }
+    if (field.type === "text") { if (typeof entry !== "string" || entry.length < 1 || [...entry].length > 100) return words; continue; }
     // A dynamic select checks shape only. Its handler checks membership, as a single select's does.
     if (field.type === "select") {
       if (!(typeof entry === "string" || typeof entry === "number" && Number.isFinite(entry)) || field.multiple && field.choices && !field.choices.includes(entry as string | number)) return wrong;
@@ -317,7 +316,15 @@ export function pageMentionIds(value: unknown, paths: readonly PageMentionPath[]
   };
   const read = (value: unknown, path: PagePath, format?: "markdown" | "role"): void => {
     if (!path.length) {
-      if (format === "role") { if (typeof value === "string" && /^\d{15,21}$/.test(value) && ids.roles.size < 50) ids.roles.add(value); }
+      if (format === "role") {
+        for (const entry of Array.isArray(value) ? value : [value]) {
+          if (ids.roles.size >= 50) break;
+          const value = typeof entry === "number" && Number.isSafeInteger(entry) ? String(entry) : typeof entry === "string" ? entry.trim() : "";
+          const match = /^(?:<@&(\d{15,21})>|(\d{15,21}))$/.exec(value);
+          const id = match?.[1] ?? match?.[2];
+          if (id) ids.roles.add(id);
+        }
+      }
       else if (format === "markdown") text(value);
       else message(value);
       return;

@@ -47,7 +47,7 @@
                 "lit": true
               },
               "max": {
-                "lit": 1000
+                "lit": 500
               },
               "default": {
                 "lit": [

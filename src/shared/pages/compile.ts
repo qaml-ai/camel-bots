@@ -21,7 +21,7 @@ import { pageEmoji, pageTime } from "./field-values.ts";
 import { canonicalTimeZone, CONFIG_CHANNEL_KINDS } from "../bot-config.ts";
 import { DEFAULT_INPUT, jsonValueProblem, type JsonSchema } from "../bot-ui.ts";
 import {
-  PAGE_ICONS, PAGE_LIMITS, PAGE_TREE_VERSION, isPageNode, type PageAccess, type PageDataFetch, type PageFormat, type PageLiteral, type PageNode,
+  PAGE_ICONS, PAGE_LIMITS, PAGE_TREE_VERSION, isPageNode, formPreviewArgs, type PageAccess, type PageDataFetch, type PageFormat, type PageLiteral, type PageNode,
   type PagePath, type PageProp, type PageRefresh, type PageTree, type PageValue,
 } from "./tree.ts";
 
@@ -1341,9 +1341,10 @@ class Compiler {
           const written = "lit" in zone && typeof zone.lit === "string" ? zone.lit : undefined;
           let canonical: string | undefined;
           if (written && /^[A-Za-z][A-Za-z0-9_+\/-]*$/.test(written)) try { canonical = new Intl.DateTimeFormat("en", { timeZone: written }).resolvedOptions().timeZone; } catch {}
-          if (!written || canonical !== written) {
+          const iana = written === "UTC" || !!written && /^(?:Africa|America|Antarctica|Arctic|Asia|Atlantic|Australia|Europe|Indian|Pacific|Etc)\/[A-Za-z0-9_+-]+(?:\/[A-Za-z0-9_+-]+)*$/.test(written);
+          if (!iana || !canonical) {
             const suggestion = written ? canonical ?? canonicalTimeZone(written) : undefined;
-            this.fail(at.get("zone")!, "field_zone", `zone is a canonical IANA name or a timezone setting, with no data or row reads. Write zone=${JSON.stringify(suggestion || "America/New_York")} or zone={config.zone}.`);
+            this.fail(at.get("zone")!, "field_zone", `zone is an IANA name or a timezone setting, with no data or row reads. Write zone=${JSON.stringify(suggestion || "America/New_York")} or zone={config.zone}.`);
           }
         }
       }
@@ -1364,6 +1365,8 @@ class Compiler {
         this.usesKit = 4;
       }
       if (props.reorder && controlled) this.fail(at.get("reorder")!, "reorder_controls", 'reorder works on a whole list. Take out paged, search and filters, or order it with a number field. Write <Field name="order" label="Order" type="number" />.');
+      if (props.reorder && given.has("limit")) this.fail(at.get("limit")!, "reorder_limit", 'A reorder list shows every row, up to 200. Take out limit.');
+      if (props.reorder && node.t === "List" && given.has("columns")) this.fail(at.get("columns")!, "reorder_cards", 'reorder works on a list of rows, not cards. Take out columns, or order the cards with a number field.');
       if (props.reorderArgs && !props.reorder) this.fail(at.get("reorderArgs")!, "reorder_action", 'reorderArgs needs a reorder method. Write reorder={bot.method("move")} reorderArgs={{ panel: row.id }}.');
       if (props.reorderArgs && "args" in props.reorderArgs && Object.hasOwn(props.reorderArgs.args, "ids")) this.fail(at.get("reorderArgs")!, "reorder_ids", 'reorder sends ids itself. Give this argument another name. Write reorderArgs={{ panel: row.id }}.');
       if (props.reorderArgs && "args" in props.reorderArgs && Object.values(props.reorderArgs.args).some(value => "data" in value && !(props.of && "data" in props.of && props.of.data === value.data))) {
@@ -1401,8 +1404,13 @@ class Compiler {
         const type = this.literalProp(target, "type");
         if (!["select", "boolean", "text"].includes(String(type)) || (type !== "select" && target.p?.multiple)) this.fail(at, "show_if_type", 'showIf reads a select, boolean or single text Field. Write <Field name="enabled" label="Enabled" type="boolean" /> before showIf={{ key: "enabled", equals: true }}.');
         const values = Array.isArray(condition.equals) ? condition.equals : [condition.equals];
+        if (values.includes("")) this.fail(at, "show_if_empty", 'showIf waits for a value. Use a boolean Field, or show the field always.');
         const valid = values.every(value => type === "boolean" ? typeof value === "boolean" : type === "text" ? typeof value === "string" : typeof value === "string" || typeof value === "number");
         if (!valid) this.fail(at, "show_if_value", 'showIf equals uses the controlling Field\'s value type. Use true for a boolean, like showIf={{ key: "enabled", equals: true }}, or "timeout" for text.');
+        const choices = this.literalProp(target, "choices");
+        if (type === "select" && Array.isArray(choices) && !values.every(value => choices.some(choice => choice && typeof choice === "object" && !Array.isArray(choice) && choice.value === value))) {
+          this.fail(at, "show_if_value", 'showIf equals must be one of the select\'s choices, with the same value type. For a choice with value: 1, write equals: 1, not equals: "1".');
+        }
       });
       earlier.set(name, field);
     }
@@ -1432,10 +1440,10 @@ class Compiler {
     if (min > max) this.fail(at.get("max") ?? at.get("min")!, "field_list_bounds", 'A FieldList max must be at least min. Write min={0} max={10}.');
     const value = node.p?.default;
     if (!value) return;
-    if ("config" in value || ("row" in value && rows[rows.length - 1]?.window)) return;
+    if ("config" in value || ("row" in value && rows[rows.length - 1]?.window) || ("data" in value && value.path.length)) return;
     const names = new Set(children.map(child => String(this.literalProp(child, "name"))));
     if (!("lit" in value && Array.isArray(value.lit) && value.lit.length >= min && value.lit.length <= max && value.lit.every(row => row && typeof row === "object" && !Array.isArray(row) && Object.keys(row).every(key => names.has(key))))) {
-      this.fail(at.get("default")!, "field_list_default", 'A FieldList default is a list of row objects within min and max, config, or a row field in a Window. Use only its child names. For example, write default={[{ label: "Your question" }]}.');
+      this.fail(at.get("default")!, "field_list_default", 'A FieldList default is a list of row objects within min and max, config, a data field, or a row field in a Window. Use only its child names. For example, write default={bot.data("panel").questions}.');
     }
     for (const row of value.lit) for (const field of children) {
       const name = String(this.literalProp(field, "name"));
@@ -1456,18 +1464,13 @@ class Compiler {
     const of = preview?.p?.of;
     if (!preview || !of || !("data" in of)) return;
     const fetch = this.data[of.data]!;
-    const args: Record<string, PageValue> = { ...fetch.args };
+    const defaults = formPreviewArgs(form);
     const base = form.p?.args;
-    const fieldNames = new Set(parts.filter(part => part.t === "Field" || part.t === "FieldList").map(field => String(this.literalProp(field, "name"))));
     for (const key of Object.keys(fetch.args)) {
-      if (fieldNames.has(key) || base && "args" in base && Object.hasOwn(base.args, key)) this.fail(this.where.get(preview)!, "live_arg_clash", `The preview's own arg "${key}" is also a Form arg or field. Give it its own name. For example, write bot.data("${fetch.name}", { previewKind: "welcome" }).`);
+      if (defaults.names.has(key)) this.fail(this.where.get(preview)!, "live_arg_clash", `The preview's own arg "${key}" is also a Form arg or field. Give it its own name. For example, write bot.data("${fetch.name}", { previewKind: "welcome" }).`);
     }
-    if (base && "args" in base) for (const [key, value] of Object.entries(base.args)) if ("lit" in value) args[key] = value;
+    const args = { ...fetch.args, ...defaults.args };
     const fields = parts.filter(part => part.t === "Field" || part.t === "FieldList");
-    for (const field of fields) {
-      const value = field.p?.default;
-      if (value && "lit" in value) args[String(this.literalProp(field, "name"))] = value;
-    }
     fetch.args = args;
     const declared = this.context.data?.[fetch.name];
     if (!declared) return;
@@ -1772,6 +1775,9 @@ class Compiler {
   /** `fact` and `tone` on a Section: a fact is a title over one part, and a box with a tone holds words, links and buttons. */
   private checkSection(opening: ts.JsxOpeningLikeElement, node: PageNode, at: ReadonlyMap<string, ts.Node>, given: ReadonlySet<string>, rows: readonly RowScope[], children: boolean): void {
     const parts = (node.c ?? []).filter(isPageNode);
+    if (children && given.has("columns") && parts.length === 1 && parts[0]!.t === "List" && parts[0]!.p?.reorder) {
+      this.fail(at.get("columns")!, "reorder_cards", 'reorder works on a list of rows, not cards. Take out columns, or order the cards with a number field.');
+    }
     if (given.has("fold")) {
       if (given.has("fact") || given.has("tone")) this.fail(at.get("fold")!, "fold_conflict", 'A fold has no fact or tone. Write <Section title="Rules" fold>.');
       const title = node.p?.title;
@@ -1836,8 +1842,8 @@ class Compiler {
     if (given.has("multiple")) {
       if (type === "text") this.usesKit = 4;
       if (!["text", "select", ...PICKER_TYPES].includes(type)) this.fail(at.get("multiple")!, "field_multiple", 'multiple is for text, select, channel, role or member Fields. Write <Field name="roles" label="Roles" type="role" multiple />.');
-      if (max !== undefined && !(typeof max === "number" && Number.isInteger(max) && max >= 1 && max <= (type === "text" ? 1000 : 25))) {
-        this.fail(at.get("max")!, "field_multiple_max", `max with multiple is a whole number from 1 to ${type === "text" ? 1000 : 25}. Write max={5}, or leave max out for 25.`);
+      if (max !== undefined && !(typeof max === "number" && Number.isInteger(max) && max >= 1 && max <= (type === "text" ? 500 : 25))) {
+        this.fail(at.get("max")!, "field_multiple_max", `max with multiple is a whole number from 1 to ${type === "text" ? 500 : 25}.${type === "text" ? " Keep words short so the list fits the 32 KiB save." : ""} Write max={5}, or leave max out for 25.`);
       }
     }
     if (given.has("channelTypes") && type !== "channel") this.fail(at.get("channelTypes")!, "field_channel_types", 'channelTypes is for a channel Field. Write type="channel" channelTypes={["text"]}, or leave channelTypes out.');
@@ -1999,6 +2005,7 @@ class Compiler {
 
   /** `when={value}`: the part shows only while the value is something. Fixed words would show it always or never. */
   private readWhen(component: Component, parent: Component | undefined, attribute: ts.JsxAttribute, rows: readonly RowScope[]): { value: PageValue; unless: boolean } {
+    if (component === "Field" && parent === "FieldList") this.fail(attribute, "field_list_when", 'Inside a FieldList, use showIf on a Field. Write showIf={{ key: "enabled", equals: true }} after a boolean Field named "enabled".');
     const directUnless = attribute.name.getText(this.file) === "unless";
     const words = (message: string) => directUnless ? message.replaceAll("when", "unless") : message;
     const refused = NO_WHEN[component];

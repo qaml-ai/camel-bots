@@ -64,7 +64,7 @@ test("FieldLists have local child paths and inherit their Form's method access",
   refused(form(group()+group()), "duplicate_field");
   refused(form(group(field("bad.name"))), "field_list_name");
   refused(form(group(field(), 'min={3} max={2}')), "field_list_bounds");
-  for (const value of ['{}','["bad"]','[{ other: "bad" }]','bot.data("x").rows']) refused(form(group(field(), `default={${value}}`)), "field_list_default");
+  for (const value of ['{}','["bad"]','[{ other: "bad" }]','bot.data("x")']) refused(form(group(field(), `default={${value}}`)), "field_list_default");
   refused(form(group(field(), 'max={1} default={[{},{}]}')), "field_list_default");
   compiled(form(group(field(), 'default={config.questions}')));
 });
@@ -123,8 +123,9 @@ test("live previews get one private fetch seeded only from literal Form args and
 test("new Field types, chip limits, hints and zones use the specified sources", () => {
   assert.deepEqual(first(form(field("color","color",'default="#AAbB00"')), "Field").p!.default,{lit:0xaabb00});
   for (const value of ['-1','16777216','1.2','"#fff"','"red"']) refused(form(field("color","color",`default={${value}}`)),"color_default");
-  for (const max of [1,25,1000]) compiled(form(field("words","text",`multiple max={${max}}`)));
-  refused(form(field("words","text","multiple max={1001}")),"field_multiple_max");
+  for (const max of [1,25,500]) compiled(form(field("words","text",`multiple max={${max}}`)));
+  const ceiling = refused(form(field("words","text","multiple max={501}")),"field_multiple_max");
+  assert.match(ceiling.problems[0]!.message, /1 to 500.*32 KiB/);
   refused(form(field("channel","channel","multiple max={26}")),"field_multiple_max");
   refused(form(field("text","text",'hint={bot.data("help").text}')),"field_hint");
   refused('<List of={bot.data("rows")}>{(row) => '+form(field("text","text",'hint={row.help}'))+'}</List>',"field_hint");
@@ -270,12 +271,12 @@ test("Form args may be overwritten by Fields, but never by showIf Fields, includ
   refused('<Button label="Save" action={bot.method("save")} args={{target:"original"}} confirm="Save changes?">' + field("target") + '</Button>', "field_arg");
 });
 
-test("literal zones must equal Intl's canonical IANA spelling, and suggestions are usable", () => {
+test("literal zones accept current and older IANA names as written, with usable suggestions", () => {
   for (const [written, canonical] of [["tokyo", "Asia/Tokyo"], ["london", "Europe/London"], ["paris", "Europe/Paris"], ["Z", "UTC"], ["z", "UTC"], ["US/Eastern", "America/New_York"], ["asia/tokyo", "Asia/Tokyo"]]) {
     const result = refused(form(field("at", "datetime", `zone="${written}"`)), "field_zone");
     assert.ok(result.problems.some(problem => problem.message.includes(`zone="${canonical}"`)));
   }
-  for (const zone of ["UTC", "Asia/Tokyo", "America/New_York"]) assert.deepEqual(first(form(field("at", "datetime", `zone="${zone}"`)), "Field").p!.zone, { lit: zone });
+  for (const zone of ["UTC", "Asia/Tokyo", "America/New_York", "Asia/Kolkata", "Asia/Calcutta", "Europe/Kyiv", "Europe/Kiev", "Asia/Ho_Chi_Minh", "Asia/Saigon", "America/Argentina/Buenos_Aires", "America/Nuuk", "Etc/GMT+5"]) assert.deepEqual(first(form(field("at", "datetime", `zone="${zone}"`)), "Field").p!.zone, { lit: zone });
 });
 
 test("live Message own args survive compilation and pruning, with collisions refused", () => {
@@ -322,4 +323,74 @@ test("FieldList row defaults check times and emojis too", () => {
   compiled(form(group(field("at", "time") + field("emoji", "emoji"), 'default={[{at:"18:30",emoji:"🇺🇸"}]}')));
   refused(form(group(field("at", "time"), 'default={[{at:"25:00"}]}')), "time_default");
   refused(form(group(field("emoji", "emoji"), 'default={[{emoji:"word"}]}')), "emoji_default");
+});
+
+test("reorder refuses limits and both ways of drawing List cards", () => {
+  const list = (props = "") => `<List of={bot.data("items")} reorder={bot.method("move")} ${props}>{(row)=><Text>{row.name}</Text>}</List>`;
+  const table = '<Table of={bot.data("items")} reorder={bot.method("move")} columns={[{key:"name",label:"Name"}]} />';
+  for (const body of [list('limit={10}'), table.replace('/>', 'limit={200} />')]) {
+    const result = refused(body, "reorder_limit");
+    assert.match(result.problems[0]!.message, /every row, up to 200.*Take out limit/);
+  }
+  for (const columns of [2, 3]) refused(list(`columns={${columns}}`), "reorder_cards");
+  for (const columns of [1, 2, 3, 4]) refused(`<Section columns={${columns}}>${list()}</Section>`, "reorder_cards");
+  compiled(list());
+  compiled(table);
+  compiled(`<Section>${list()}</Section>`);
+  compiled(`<Section columns={2}><Text>Details</Text>${list()}</Section>`);
+  compiled(`<Section columns={2}>${table}</Section>`);
+});
+
+test("showIf requires typed literal choices and a nonempty equals", () => {
+  const dependent = (equals: unknown) => field("note", "text", `showIf={{key:"mode",equals:${JSON.stringify(equals)}}}`);
+  for (const wrap of [form, (body: string) => form(group(body)), (body: string) => `<Button label="Edit" action={bot.method("save")} confirm="Save changes?">${body}</Button>`]) {
+    for (const multiple of ["", "multiple"]) {
+      const numeric = field("mode", "select", `${multiple} choices={[{label:"One",value:1},{label:"Two",value:2}]}`);
+      const text = field("mode", "select", `${multiple} choices={[{label:"One",value:"1"},{label:"Two",value:"2"}]}`);
+      compiled(wrap(numeric + dependent([1, 2])));
+      compiled(wrap(text + dependent("2")));
+      for (const equals of ["2", 3, [1, "2"], true]) refused(wrap(numeric + dependent(equals)), "show_if_value");
+      refused(wrap(text + dependent(2)), "show_if_value");
+    }
+    refused(wrap(field("mode", "boolean") + dependent(1)), "show_if_value");
+    for (const equals of ["", ["yes", ""]]) {
+      const result = refused(wrap(field("mode", "text") + dependent(equals)), "show_if_empty");
+      assert.match(result.problems[0]!.message, /showIf waits for a value.*boolean Field/);
+    }
+  }
+  compiled(form(field("mode", "select", 'choices={bot.data("options").choices}') + dependent(2)));
+});
+
+test("FieldList children use showIf instead of when or unless", () => {
+  for (const condition of ['when={config.on}', 'unless={config.on}', 'when={!config.on}']) {
+    const result = refused(form(group(field("text", "text", condition))), "field_list_when");
+    assert.match(result.problems[0]!.message, /Inside a FieldList, use showIf on a Field/);
+    compiled(form(field("text", "text", condition)));
+  }
+  compiled(form(group(field("on", "boolean") + field("text", "text", 'showIf={{key:"on",equals:true}}'))));
+});
+
+test("FieldList defaults can read saved rows from a data field and keep access pruning", () => {
+  const body = form(group(field(), 'default={bot.data("panel").questions}'));
+  const result = compiled(body, { data: { panel: { output: { type: "object", properties: { questions: { type: "array", items: { type: "object" } } } } } } });
+  assert.deepEqual(parts(result.tree.root).find(node => node.t === "FieldList")!.p!.default, { data: 0, path: ["questions"] });
+  assert.deepEqual(result.tree.data, [{ name: "panel", args: {} }]);
+  assert.equal(result.tree.v, 1);
+  assert.equal(result.tree.kit, 4);
+  const pruned = prunePage({ ...result.tree, access: "member" }, "member", { methods: { save: "member" }, data: { panel: "owner" } });
+  assert.ok(!pruned || !parts(pruned.root).some(node => node.t === "FieldList"));
+  refused(form(group(field(), 'default={bot.data("panel")}')), "field_list_default");
+});
+
+test("live preview compilation and pruning keep the same literal precedence and dynamic omissions", () => {
+  const body = form(field("text", "text", 'default="field"') + field("dynamic", "text", 'default={config.text}')
+    + group(field("label"), 'default={[{label:"Saved"}]}')
+    + '<Message of={bot.data("preview", {kind:"welcome"})} live />', 'args={{text:"arg",panel:"main",dynamicArg:config.panel}}');
+  const tree = compiled(body).tree;
+  const args = { kind: {lit:"welcome"}, text: {lit:"field"}, panel: {lit:"main"}, questions: {lit:[{label:"Saved"}]} };
+  assert.deepEqual(tree.data[0]!.args, args);
+  assert.deepEqual(prunePage(tree, "owner")!.data[0]!.args, args);
+  for (const part of [field("kind", "text", 'default={config.text}'), group().replace('name="questions"', 'name="kind"')]) {
+    refused(form(part + '<Message of={bot.data("preview", {kind:"welcome"})} live />'), "live_arg_clash");
+  }
 });

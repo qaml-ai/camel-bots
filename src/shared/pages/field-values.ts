@@ -4,9 +4,10 @@ export const pageTime = (value: unknown): value is string =>
 
 // /^\p{RGI_Emoji}$/v, constructed so this module also typechecks with the ES2023 target.
 const rgiEmoji = new RegExp("^\\p{RGI_Emoji}$", "v");
+export const PAGE_CUSTOM_EMOJI = /^<a?:([A-Za-z0-9_]{2,32}):(\d{15,21})>$/;
 export function pageCustomEmoji(value: unknown): { name: string; id: string } | undefined {
   if (typeof value !== "string") return;
-  const match = /^<a?:([A-Za-z0-9_]{2,32}):(\d{15,21})>$/.exec(value);
+  const match = PAGE_CUSTOM_EMOJI.exec(value);
   return match?.[0] === value ? { name: match[1], id: match[2] } : undefined;
 }
 export const pageEmoji = (value: unknown): boolean =>
@@ -16,4 +17,13 @@ export const pageEmoji = (value: unknown): boolean =>
 export function pageColor(value: unknown): number | undefined {
   if (typeof value === "string" && /^#?[0-9a-fA-F]{6}$/.exec(value)?.[0] === value) value = parseInt(value.replace(/^#/, ""), 16);
   return typeof value === "number" && Number.isInteger(value) && value >= 0 && value <= 0xffffff ? value : undefined;
+}
+
+/** Text is trimmed; choices keep their value type. Lists match when any selected value matches any condition. */
+export function showIfMatches(value: unknown, equals: unknown): boolean {
+  const wanted = Array.isArray(equals) ? equals : [equals];
+  const matches = (entry: unknown) => wanted.some(expected =>
+    typeof entry === "string" ? entry.trim() === expected
+      : (typeof entry === "boolean" || typeof entry === "number") && entry === expected);
+  return Array.isArray(value) ? value.some(matches) : matches(value);
 }

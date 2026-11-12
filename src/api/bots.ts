@@ -3198,14 +3198,6 @@ export class Bots {
     });
   }
 
-  /** Server emojis, through the bot's own app, with the same copy as page field checks. */
-  async configEmojis(guild: string, bot: string, fresh = false): Promise<ConfigEmoji[]> {
-    return this.labels("emojis", guild, bot, fresh, async () => {
-      const { rest, app } = await this.appRest(bot);
-      return { value: await offeredEmojis(guild, rest, !!app), keep: true };
-    });
-  }
-
   async pickerEmojis(guild: string, bot: string, ids: readonly string[], spend: () => void): Promise<ConfigEmoji[]> {
     return this.pickerList("emojis", guild, bot, ids, async app => ({ value: await offeredEmojis(guild, pickerRest(await this.restOf(app), spend), !!app), keep: true }));
   }
@@ -3292,7 +3284,7 @@ export class Bots {
       username: member.user.username, avatar: member.avatar || member.user.avatar ? discordAvatar(member.user, member, guild) : null }));
   }
 
-  private async labels<T>(kind: "channels" | "roles" | "emojis", guild: string, bot: string, fresh: boolean, read: () => Promise<{ value: T[]; keep: boolean }>): Promise<T[]> {
+  private async labels<T>(kind: "channels" | "roles", guild: string, bot: string, fresh: boolean, read: () => Promise<{ value: T[]; keep: boolean }>): Promise<T[]> {
     const app = (await this.deps.admin.directory.bot(bot))?.app ?? "";
     const key = `${kind}:${app}:${guild}`;
     const kept = this.configLabels.get(key);

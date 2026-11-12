@@ -2,12 +2,66 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { pageVisibleArgs, pageFieldValues, offeredFields, pageMessagePaths, pageMentionIds, pagePickerFields, pagePickerProblem, serverPicker, type PagePickerField } from "../src/api/page-fields.ts";
 import type { PageNode, PageTree } from "../src/shared/pages/tree.ts";
+import { PAGE_CUSTOM_EMOJI, pageCustomEmoji, showIfMatches } from "../src/shared/pages/field-values.ts";
 
 const C = "200000000000000001", R = "800000000000000001", U = "300000000000000001";
 const field = (name: string, type: string, extra: object = {}): PageNode => ({ t: "Field", p: { name: { lit: name }, type: { lit: type }, ...extra } });
 const form = (action: string, c: PageNode[], t: "Form" | "Button" = "Form"): PageNode => ({ t, p: { action: { lit: action } }, c });
 const tree = (c: PageNode[]): PageTree => ({ v: 1, id: "index", title: { lit: "Test" }, access: "member", refresh: "off", data: [{ name: "messages", args: {} }, { name: "elsewhere", args: {} }], methods: ["save"], configKeys: [], sourceHash: "test", root: { t: "Page", c } });
 const picker = (type: PagePickerField["type"], extra: Partial<PagePickerField> = {}): PagePickerField => ({ name: "picked", type, multiple: false, max: 25, ...extra });
+
+test("showIf shares trimmed text and typed choice matching with hidden-field dropping", () => {
+  for (const [value, equals, expected] of [
+    [" ban \t", "ban", true], ["ban", "timeout", false], [2, 2, true], [2, "2", false], ["2", 2, false],
+    [true, true, true], [false, false, true], [true, 1, false], [undefined, "", false], [null, null, false],
+    [[1, 2], ["2", 3], false], [[1, 2], [2, 3], true], [["1", "2"], 2, false],
+  ] as const) {
+    assert.equal(showIfMatches(value, equals), expected);
+    const dependent = field("note", "text", { showIf: { lit: { key: "mode", equals } } });
+    const list: PageNode = { t: "FieldList", p: { name: { lit: "rows" } }, c: [dependent] };
+    const args = { mode: value, note: "typed", rows: [{ mode: value, note: "typed" }] };
+    const kept = pageVisibleArgs([tree([form("save", [dependent, list])])], "save", args);
+    assert.deepEqual(kept, { mode: value, ...(expected ? {note:"typed"} : {}), rows: [{mode:value, ...(expected ? {note:"typed"} : {})}] });
+    assert.equal(args.note, "typed");
+    assert.equal(args.rows[0].note, "typed");
+  }
+});
+
+test("chips count code points through 100 and cap submitted lists at 500", () => {
+  const chips = pagePickerFields([tree([form("save", [field("words", "text", { multiple: {lit:true}, max: {lit:500} })])])], "save")[0];
+  for (const count of [60, 100]) assert.equal(pagePickerProblem(chips, ["𝐀".repeat(count)]), null);
+  assert.equal(pagePickerProblem(chips, ["𝐀".repeat(101)]), "Enter words of 1 to 100 characters each.");
+  const words = Array.from({ length: 500 }, (_, i) => `word${i}`);
+  assert.equal(pagePickerProblem(chips, words), null);
+  assert.equal(pagePickerProblem(chips, [...words, "last"]), "Pick up to 500.");
+});
+
+test("role paths name bare ids, mentions and flat lists within the shared cap", () => {
+  const other = String(BigInt(R) + 1n);
+  for (const value of [R, `<@&${R}>`, [R], [`<@&${R}>`], [R, `<@&${other}>`]]) {
+    const expected = Array.isArray(value) && value.length === 2 ? [R, other] : [R];
+    assert.deepEqual([...pageMentionIds(value, [{path:[], format:"role"}]).roles], expected);
+  }
+  assert.deepEqual([...pageMentionIds([` ${R} `, ` <@&${other}> `, 123456789012345], [{path:[], format:"role"}]).roles], [R, other, "123456789012345"]);
+  const invalid = [null, {}, [R], `<@${U}>`, `<#${C}>`, `role <@&${R}>`, "123", Number.MAX_SAFE_INTEGER + 1];
+  assert.equal(pageMentionIds(invalid, [{path:[], format:"role"}]).roles.size, 0);
+  const roles = Array.from({length:60}, (_,i) => String(BigInt(R) + BigInt(i)));
+  const ids = pageMentionIds({ content:`<@&${R}>`, roles:roles.map(id => `<@&${id}>`) }, [[], {path:["roles"],format:"role"}]);
+  assert.deepEqual([...ids.roles], roles.slice(0, 50));
+});
+
+test("the shared custom emoji pattern and parser agree at name and id bounds", () => {
+  for (const animated of ["", "a"]) for (const name of ["ab", "x".repeat(32)]) for (const id of ["1".repeat(15), "1".repeat(21)]) {
+    const value = `<${animated}:${name}:${id}>`;
+    const match = PAGE_CUSTOM_EMOJI.exec(value);
+    assert.deepEqual(match?.slice(1), [name, id]);
+    assert.deepEqual(pageCustomEmoji(value), {name, id});
+  }
+  for (const value of ["<:a:123456789012345>", `<:${"x".repeat(33)}:123456789012345>`, "<:ab:12345678901234>", `<:ab:${"1".repeat(22)}>`]) {
+    assert.equal(PAGE_CUSTOM_EMOJI.test(value), false);
+    assert.equal(pageCustomEmoji(value), undefined);
+  }
+});
 
 test("picker fields follow method actions through windows and row templates and merge forms", () => {
   const pages = [tree([
@@ -146,9 +200,9 @@ test("FieldLists declare their own shape and path-qualified cells, and merge the
   assert.equal(pagePickerProblem(fields[0], undefined), "This page changed. Reload it to save.");
 });
 
-test("chips are unique strings of 1 to 100 characters, with a default 25 and at most 1000", () => {
+test("chips are unique strings of 1 to 100 characters, with a default 25 and at most 500", () => {
   const chips = (max?: number) => pagePickerFields([tree([form("save", [field("words", "text", { multiple: { lit: true }, ...(max === undefined ? {} : { max: { lit: max } }) })])])], "save")[0];
-  assert.equal(chips().max, 25); assert.equal(chips(2000).max, 1000);
+  assert.equal(chips().max, 25); assert.equal(chips(2000).max, 500);
   for (const value of [[], ["a", "b"], ["x".repeat(100)]]) assert.equal(pagePickerProblem(chips(), value), null);
   assert.equal(pagePickerProblem(chips(), "old tab"), "This page changed. Reload it to save.");
   for (const value of [[""], ["x".repeat(101)], [1], [null], [{}]]) assert.equal(pagePickerProblem(chips(), value), "Enter words of 1 to 100 characters each.");

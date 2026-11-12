@@ -146,6 +146,19 @@ test("markdown and role data answers retain member channel privacy and use the d
   assert.deepEqual(answer.value, state.result);
 });
 
+test("role names reach data answers for mentions and lists as well as bare ids", async () => {
+  for (const role of [R, `<@&${R}>`, [R], [`<@&${R}>`], [R, `<@&${R}>`]]) {
+    const { state, read } = serving();
+    state.rights = "member";
+    state.pages = [tree({t:"Table", p:{of:{data:0,path:["rows"]}, columns:{lit:[{key:"role",label:"Role",format:"role"}]}}})];
+    state.result = { rows: [{role}] };
+    const answer = (await read())[0];
+    assert.ok(answer.ok);
+    assert.deepEqual(answer.mentions?.roles, { [R]: {name:"Helpers",color:0x123456} });
+    assert.deepEqual(state.lists, [["displayRoles", []]]);
+  }
+});
+
 test("emoji lists use the bot's app and share the 30-second copy and 5-second reread, including failures", async t => {
   let now = Date.now(), calls = 0, error: unknown;
   t.mock.method(Date, "now", () => now);
@@ -158,14 +171,12 @@ test("emoji lists use the bot's app and share the 30-second copy and 5-second re
   const bots = new Bots({ db: {}, rest: { get: async () => { throw new Error("Must use the bot's app."); } },
     admin: { directory: { bot: async () => ({ app: "own" }) }, apps: { client: async () => ({ rest }) } } } as any);
   const answer = [{ id: E, name: "party", animated: true }];
-  assert.deepEqual(await bots.configEmojis(G, "bot"), answer);
   assert.deepEqual(await bots.pickerEmojis(G, "bot", [E], () => {}), answer);
   await bots.pickerEmojis(G, "bot", [R], () => {});
   assert.equal(calls, 1);
   now += PICKER_REREAD_MS + 1;
   await Promise.all(Array.from({ length: 10 }, () => bots.pickerEmojis(G, "bot", [R], () => {})));
   assert.equal(calls, 2);
-  await bots.configEmojis(G, "bot"); assert.equal(calls, 2);
   now += CONFIG_LABELS_MS + 1;
   error = new DiscordApiError("GET", `/guilds/${G}/emojis`, 404, { message: "Unknown Guild", code: 10004 });
   await assert.rejects(bots.pickerEmojis(G, "bot", [E], () => {}), (e: any) => e.code === "app_not_installed");
@@ -284,7 +295,7 @@ test("old tab colour strings become integers at top level and in FieldList rows"
   for (const value of ["#abc", "red", "123", "#123456\n"]) await assert.rejects(call({color:value, questions:[]}), invalid("color", "Pick a colour."));
 });
 
-test("args over 32 KiB are refused before any visibility or picker work, while 1,000 short chips fit", async () => {
+test("args over 32 KiB are refused before any visibility or picker work, while 500 short chips fit", async () => {
   const { state, call, bots } = serving();
   const originalBuild = bots.pageBuild;
   let loaded = 0;
@@ -294,10 +305,10 @@ test("args over 32 KiB are refused before any visibility or picker work, while 1
   await assert.rejects(call({tags:"é".repeat(PAGE_ARGS_BYTES / 2)}), invalid(undefined, "That's too much to save at once."));
   assert.equal(loaded, 0);
   assert.deepEqual(state.events, []); assert.deepEqual(state.lists, []);
-  state.pages = [tree(form(field("words", "text", {multiple:{lit:true},max:{lit:1000}})))];
-  const args = {words:Array.from({length:1000}, (_,i) => `word${i}`.padEnd(20, "x"))};
+  state.pages = [tree(form(field("words", "text", {multiple:{lit:true},max:{lit:500}})))];
+  const args = {words:Array.from({length:500}, (_,i) => `word${i}`.padEnd(20, "x"))};
   assert.deepEqual((await call(args)).result, args);
-  const schema = {type:"object",properties:{words:{type:"array",items:{type:"string"},maxItems:1000}}} as JsonSchema;
+  const schema = {type:"object",properties:{words:{type:"array",items:{type:"string"},maxItems:500}}} as JsonSchema;
   assert.equal(jsonValueProblem(schema, args), null, "the runtime accepts the same size as the route");
   const exact = {padding:"x".repeat(PAGE_ARGS_BYTES - Buffer.byteLength(JSON.stringify({padding:""})))};
   await call(exact);
