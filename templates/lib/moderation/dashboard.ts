@@ -269,6 +269,15 @@ function viewer(who: PageCaller) {
   };
 }
 
+/**
+ * Whether the viewer is timed out now: Discord then leaves them no moderation permission, so their member is read
+ * only when every one came back false (and only for a line that says why a button is missing). A failed read is no.
+ */
+async function timedOutViewer(core: ModCore, who: PageCaller, view: ReturnType<typeof viewer>): Promise<boolean> {
+  if (await view.may("timeout") || await view.may("kick") || await view.may("ban")) return false;
+  return ((await core.member(who.guild.id, who.user.id).catch(() => null))?.timedOutUntil ?? 0) > Date.now();
+}
+
 function avatarOf(id: string, stored: string): string {
   return stored.startsWith("https://cdn.discordapp.com/") ? stored
     : `https://cdn.discordapp.com/embed/avatars/${isId(id) ? Number((BigInt(id) >> 22n) % 6n) : 0}.png`;
@@ -673,7 +682,8 @@ async function person(args: Args, who: PageCaller, ctx: Ctx, core: ModCore) {
       ["Timeout Members", holds.timeout ? [] : [...(banned ? [] : ["warn"]), ...(found && bot ? ["time out"] : [])]],
       ["Kick Members", holds.kick || !found || !bot ? [] : ["kick"]], ["Ban Members", holds.ban || banned || !bot ? [] : ["ban"]],
     ] as Array<[string, string[]]>).filter(([, verbs]) => verbs.length);
-    if (lacking.length) missing.push(PAGE.youNeed(joinList(lacking.map(([permission]) => permission)), joinList(lacking.flatMap(([, verbs]) => verbs), "or")));
+    // A timed-out viewer holds what they lack here again once it ends: told that (ruling 56), not "You need …".
+    if (lacking.length) missing.push(await timedOutViewer(core, who, view) ? PAGE.timedOut : PAGE.youNeed(joinList(lacking.map(([permission]) => permission)), joinList(lacking.flatMap(([, verbs]) => verbs), "or")));
   }
   return {
     account_at: accountMadeAt(member), ...(found ? { joined_at: found.joinedAt } : {}), strikes, next: next(steps, strikes),
@@ -710,8 +720,11 @@ async function caseDetail(args: Args, who: PageCaller, ctx: Ctx, core: ModCore):
   // or lifting a timeout).
   const undoHidden = !mine && undoable && !waits && !can_undo && await view.staff(), acceptHidden = !mine && can_answer && !row.can_accept;
   if ((undoHidden && reach.replaced(c)) || (acceptHidden && reach.bans(c)?.replaced)) row.missing_line = PAGE.banReplaced(unbanCommand(core));
-  else if ((undoHidden || acceptHidden) && (acceptHidden ? reach.bans(c) !== null : reach.asks(c)) && !await view.may("ban")) row.missing_line = PAGE.youNeed("Ban Members", "lift a ban");
-  else if ((undoHidden || acceptHidden) && c.kind === "timeout" && !await view.may("timeout")) row.missing_line = PAGE.youNeed("Timeout Members", "lift a timeout");
+  else if ((undoHidden || acceptHidden) && (acceptHidden ? reach.bans(c) !== null : reach.asks(c)) && !await view.may("ban")) {
+    row.missing_line = await timedOutViewer(core, who, view) ? PAGE.timedOut : PAGE.youNeed("Ban Members", "lift a ban");
+  } else if ((undoHidden || acceptHidden) && c.kind === "timeout" && !await view.may("timeout")) {
+    row.missing_line = await timedOutViewer(core, who, view) ? PAGE.timedOut : PAGE.youNeed("Timeout Members", "lift a timeout");
+  }
   // A flag still open has the buttons its Needs a look row has, with their lines (openRows), while Needs a look holds it
   // (its 30 days: older ones are History's alone).
   const flag = c.status === "open" && c.at > now - LOOK_MS && ["unsure", "safety", "minorsHeld"].includes(kind ?? "") && await view.staff();

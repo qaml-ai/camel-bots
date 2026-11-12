@@ -293,6 +293,29 @@ test("M5: the raid's hold renewal renews only the holds still the raid's own: a 
   } finally { rig.close(); }
 });
 
+// ── Security ruling 56: a timed-out moderator's lines on the page ──
+
+test("56: a moderator Discord timed out (camel still calls him a manager) reads why the buttons are missing as his timeout, in the member window and the case window; one who simply lacks the permissions reads what he needs", options, async () => {
+  const rig = await rigWith();
+  try {
+    decideWith(rig, {});
+    const troll = newAccount(300, "Troll");
+    ok(await rig.command("mod timeout", { member: troll.id, duration: "1h", reason: "loud" }));
+    const timeout = lastCase(rig, troll.id);
+    const mo = moderator(rig, "Mo", ["view", "history"]), kai = moderator(rig, "Kai", ["manageServer"]);
+    TIMED_OUT.set(mo.id, Date.now() + DAY);
+    const timedOut = "You're timed out in this server, so you can't do that until it ends.";
+    const line = async (person: Person, name: string, args: Record<string, unknown>) => {
+      const run = await asManager(rig, person, "data", name, args);
+      ok(run);
+      return (run.outcome.result as { missing_line?: string }).missing_line;
+    };
+    assert.deepEqual([await line(mo, "person", { member: troll.id }), await line(mo, "case", { case: timeout })], [timedOut, timedOut]);
+    assert.deepEqual([await line(kai, "person", { member: troll.id }), await line(kai, "case", { case: timeout })],
+      ["You need Timeout Members, Kick Members and Ban Members to warn, time out, kick or ban.", "You need Timeout Members to lift a timeout."]);
+  } finally { rig.close(); }
+});
+
 // ── Code review M6: a step's ban is its own member's, and a dropped one leaves its strike ──
 
 test("M6: a strike's step ban Discord refuses for good leaves the strike with no ban; the server's next case (Cy's warn, under the same number) is never claimed by the strike's Undo, nor is a number kept from before", options, async () => {
