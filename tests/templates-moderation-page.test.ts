@@ -298,6 +298,9 @@ test("the look rulings' sizes and tones: the foot line at the lead line's 14px, 
   assert.deepEqual((lit(table.p?.columns) as Array<{ label: string }>).map(column => column.label), ["Member", "Strikes", "Next strike", "Last case", "Times on record"]);
   const [report] = showing(page, "Text", "report_line");
   assert.deepEqual([lit(report?.p?.size), lit(report?.p?.tone)], [undefined, "muted"], "look ruling 13: the report line is muted, apart from Why");
+  // Round two's look ruling 11: a note's and a reason's words in the record are in the board's colour, not muted.
+  const reasons = showing(page, "Text", "reason");
+  assert.deepEqual(reasons.map(node => [lit(node.p?.size), lit(node.p?.tone)]), [[undefined, undefined]]);
 });
 
 test("pruned for a member there is no page; for a manager and for the owner every fetch and method stays, and each list that opens a Window finds it, with something after its head", options, async () => {
