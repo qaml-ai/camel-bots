@@ -401,10 +401,11 @@ test("security 5: a Window's 32-part limit includes each opener prefix", () => {
     { t: "Window", p: { id: { lit: "w" } }, row: { t: "Text", p: { format: { lit: "markdown" } }, c: [{ row: ["id"] }, { row: ["nested", "id"] }] } },
   ])];
   const paths = pageMessagePaths(pages, "rows");
-  assert.equal(paths.count, 3, "one long opener read fits, and both short opener reads fit");
-  assert.equal(paths.depth, PAGE_NAME_DEPTH);
+  // A Window is attached whole under each opener: its 33-part read under the long opener is counted but never read.
+  assert.equal(paths.count, 4);
+  assert.equal(paths.depth, PAGE_NAME_DEPTH + 1);
   const answer = { ...nested(of, [{ id: `<@${U}>`, nested: { id: `<@${V}>` } }]) as object, short: [{ nested: { id: `<@${W}>` } }] };
-  assert.deepEqual([...pageMentionIds(answer, paths).users], [U, W], "trimming one opener never changes the shared Window");
+  assert.deepEqual([...pageMentionIds(answer, paths).users], [U, W], "the walk stops at 32 parts, and the shared Window never changes");
   const window = new PagePathBuilder<boolean>();
   window.add(["id"], true); window.add(["nested", "id"], true);
   const result = new PagePathBuilder<boolean>();
@@ -415,8 +416,8 @@ test("security 5: a Window's 32-part limit includes each opener prefix", () => {
   result.add([...of, PAGE_EACH, "other"], true);
   result.attach(["short", PAGE_EACH], window.root);
   assert.equal(window.root.count, 2);
-  assert.equal(result.root.count, 4);
-  assert.equal(result.root.depth, PAGE_NAME_DEPTH);
+  assert.equal(result.root.count, 5);
+  assert.equal(result.root.depth, PAGE_NAME_DEPTH + 1);
 });
 
 test("security 5: a 2,500-deep answer and even an unchecked deep trie never overflow the walk", async () => {

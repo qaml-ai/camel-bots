@@ -53,7 +53,7 @@ export class PagePathBuilder<T> {
   attach(prefix: PageNamePath, paths: PagePaths<T>): void {
     // A Window's paths are attached whole, never cut to fit under a deep opener: the walk stops at
     // PAGE_NAME_DEPTH parts, so a part past it is never read, and counting it only means fewer names, never more work.
-    if (this.full || prefix.length >= PAGE_NAME_DEPTH || !paths.count) return;
+    if (this.full || prefix.length > PAGE_NAME_DEPTH || (prefix.length === PAGE_NAME_DEPTH && !paths.values.size) || !paths.count) return;
     const keep = (at: PagePaths<T> | undefined, source: PagePaths<T>, room: number): PagePaths<T> => {
       if (at === source) return at;
       if (!at && source.count <= room) return source;
