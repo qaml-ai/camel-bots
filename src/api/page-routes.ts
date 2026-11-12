@@ -350,8 +350,9 @@ export class PageRoutes {
     };
   }
 
-  /** `turn`: the request's mention lookups, PAGE_MENTION_LOOKUPS at once across all its fetches. */
-  private async prepareRun(session: Session, bot: string, scope: Scope, version: number, op: "data" | "method", name: string, args: Record<string, unknown>, id: string, names: PageUserNames = new Map(), turn = turns(PAGE_MENTION_LOOKUPS), request?: { load: () => Promise<Awaited<ReturnType<PageRoutes["load"]>>>; budget: PageNameBudget }): Promise<PageAnswer> {
+  /** Finish reading the trees before picker checks wait. Methods keep only their fields and dispatch inputs. */
+  private async prepareInvocation(session: Session, bot: string, scope: Scope, version: number, op: "data" | "method", name: string, args: Record<string, unknown>, id: string,
+    request?: { load: () => Promise<Awaited<ReturnType<PageRoutes["load"]>>> }) {
     if (Buffer.byteLength(JSON.stringify(args)) > PAGE_ARGS_BYTES) {
       limitHit("page_args_bytes", bot, session.user.id, PAGE_ARGS_BYTES);
       throw new ApiError(400, "field_invalid", "That's too much to save at once.");
@@ -361,7 +362,7 @@ export class PageRoutes {
     if (version !== loaded.build.version) throw new ApiError(409, "version_changed", "This page was updated. Reload");
     const spec = (op === "data" ? loaded.build.manifest.ui?.data : loaded.build.manifest.ui?.methods)?.[name];
     if (!spec || !mayAccess(loaded.level, spec.access ?? "owner")) throw new ApiError(403, "page_forbidden", "You no longer have access");
-    // Methods fetch fresh Discord rights immediately before dispatch, including dedupe retries.
+    // Methods fetch fresh Discord rights before field checks, including dedupe retries.
     if (!scope.preview) {
       const current = await this.rights(session, bot, loaded.guild.id, op === "method");
       if (current.closed || !mayAccess(current.rights === "manager" ? "guildAdmin" : current.rights, spec.access ?? "owner")) throw new ApiError(403, "page_forbidden", "You no longer have access");
@@ -388,14 +389,24 @@ export class PageRoutes {
       guilds: (await (this.guilds.get(session.id)?.values ?? Promise.resolve([])).catch(() => [])).filter(guild => guild.id === loaded.guild.id), access: spec.access ?? "owner",
       ...(loaded.build.generation !== undefined ? { generation: loaded.build.generation, savedHash: loaded.build.savedHash } : {}),
       ...(scope.preview && loaded.rights !== "owner" ? { viewAs: { owner: session.user.id, rights: loaded.rights } } : {}) };
+    const fields = checks.flatMap(check => pageFieldValues(check.fields, args));
+    if (loaded.rights === "member" && fields.some(({ field }) => serverPicker(field))) throw new ApiError(403, "page_forbidden", "You no longer have access.");
+    // Do not return the build, manifest, trees, or closures over them for a waiting method.
+    return { loaded: op === "method" ? undefined : loaded, event, fields };
+  }
+
+  /** `turn`: the request's mention lookups, PAGE_MENTION_LOOKUPS at once across all its fetches. */
+  private async prepareRun(session: Session, bot: string, scope: Scope, version: number, op: "data" | "method", name: string, args: Record<string, unknown>, id: string, names: PageUserNames = new Map(), turn = turns(PAGE_MENTION_LOOKUPS), request?: { load: () => Promise<Awaited<ReturnType<PageRoutes["load"]>>>; budget: PageNameBudget }): Promise<PageAnswer> {
+    const prepared = await this.prepareInvocation(session, bot, scope, version, op, name, args, id, request);
+    const { event, fields } = prepared;
+    let loaded = prepared.loaded;
+    const refuse = (problem: string | null, field?: string) => { if (problem) throw Object.assign(new ApiError(400, "field_invalid", problem), field ? { field } : {}); };
     const people = previewPagePeople(session.user);
     const member = this.memberLookup(event, session.user);
     // Each Discord request a channel or role list's read sends is charged to this viewer (`pickerList` says when one is sent).
     const spend = this.spend(bot, session.user.id);
-    if (checks.length) {
+    if (fields.length) {
       // Which arguments are checked: the full build's. What each may hold: what the caller's own pages offer.
-      const fields = checks.flatMap(check => pageFieldValues(check.fields, args));
-      if (loaded.rights === "member" && fields.some(({ field }) => serverPicker(field))) throw new ApiError(403, "page_forbidden", "You no longer have access.");
       for (const { field, value } of fields) {
         const problem = pagePickerProblem(field, value);
         refuse(problem, field.type === "list" && problem === PAGE_CHANGED ? undefined : field.name);
@@ -417,12 +428,22 @@ export class PageRoutes {
       const emojis = fields.flatMap(({ field, value }) => field.type === "emoji" && pageEmojiId(value) ? [pageEmojiId(value)!] : []);
       for (const { field, value } of fields) {
         const empty = field.multiple && !(value as unknown[]).length;
-        if (field.type === "channel" && !empty) targets.channels ??= await serverList(() => this.bots.pickerChannels(loaded.guild.id, bot, named("channel"), spend));
-        if (field.type === "role" && !empty) targets.roles ??= await serverList(() => this.bots.pickerRoles(loaded.guild.id, bot, named("role"), spend));
+        if (field.type === "channel" && !empty) targets.channels ??= await serverList(() => this.bots.pickerChannels(event.guild, bot, named("channel"), spend));
+        if (field.type === "role" && !empty) targets.roles ??= await serverList(() => this.bots.pickerRoles(event.guild, bot, named("role"), spend));
         if (field.type === "member" && !scope.preview) targets.members ??= await this.present(bot, session.user.id, picked, names, member);
-        if (field.type === "emoji" && pageEmojiId(value)) targets.emojis ??= scope.preview ? [] : await serverList(() => this.bots.pickerEmojis(loaded.guild.id, bot, emojis, spend));
+        if (field.type === "emoji" && pageEmojiId(value)) targets.emojis ??= scope.preview ? [] : await serverList(() => this.bots.pickerEmojis(event.guild, bot, emojis, spend));
         refuse(pagePickerProblem(field, value, targets), field.name);
       }
+    }
+    if (!loaded) {
+      // Reload through the same loader (including the preview cache); checks belong only to this version.
+      loaded = await this.load(session, bot, scope);
+      const proof = event.pageAuth!;
+      const savedHash = "savedHash" in loaded.build ? loaded.build.savedHash : undefined;
+      if (loaded.build.version !== version || scope.preview && (loaded.build.generation !== proof.generation || savedHash !== proof.savedHash)) {
+        throw new ApiError(409, "version_changed", "This page was updated. Reload");
+      }
+      if (loaded.closed || loaded.rights !== event.call.rights) throw new ApiError(403, "page_forbidden", "You no longer have access");
     }
     const start = Date.now();
     let outcome;
@@ -559,7 +580,8 @@ export class PageRoutes {
       catch (error) {
         if (!(error instanceof ApiError)) throw error;
         return { ok: false as const, error: { status: error.status, code: error.code, message: error.message,
-          ...(error.retryAfter ? { retryAfterMs: error.retryAfter * 1000 } : {}) } };
+          ...(error.retryAfterMs !== undefined ? { retryAfterMs: error.retryAfterMs }
+            : error.retryAfter ? { retryAfterMs: error.retryAfter * 1000 } : {}) } };
       }
     }));
   }

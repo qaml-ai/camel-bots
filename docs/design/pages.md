@@ -1070,7 +1070,7 @@ with no kit.
   including its prefix. The compiler refuses more with a code, a part and words asking for names from the data handler.
   Older stored pages keep the first 64 short paths in tree order; the rest show ids. These flat paths are prepared once
   with the version's viewer trees: at most 10 × 64 for a bot. Tries, merges, the name-path cache and its node budgets
-  were removed. Identical data-name, format and path fields walk once. Direct walks share 2,000 steps per charged
+  were removed. Identical data-name, format and path fields walk once. Direct walks share 6,000 steps per charged
   token, up to 50,000 (`PAGE_NAME_STEPS`), across every format and fetch in a request. Each concrete place is recorded
   once, with at most 2,000 positions (`PAGE_NAME_POSITIONS`) across the request.
   Stored `"*"` and `"00"` fields stay literal; only the private wildcard visits array items. A cut walk finds fewer ids.
@@ -1079,7 +1079,8 @@ with no kit.
   The view cache counts eight times the tree and name-field JSON bytes, plus keys, against its 16 MB cap. It evicts
   least recently used entries and drops entries idle for ten minutes. A data request loads its build once. Preview
   compilation is shared by bot, draft source hash, saved hash and preview generation, for at most 30 seconds and eight
-  builds per node, least recently used. Config and authorization are still read per request; names remain scoped to
+  builds per node, least recently used. Failed drafts use that same cache; thrown errors and transient bundle failures
+  ("does not load", "took too long") do not. Config and authorization are still read per request; names remain scoped to
   the viewer. Name-budget sweeps run at most once
   a second. Names past any runtime budget stay ids; the fetch still succeeds.
 - **Live previews.** A handler used by a live Message gets the same field checks as its Form's method before it runs,
@@ -1087,9 +1088,12 @@ with no kit.
 - **Old colour inputs.** All-digit strings mean decimal integers; `#rrggbb` and bare six-digit hex containing a letter
   mean hex. The handler gets an integer. A custom emoji's name and animated flag must match the server's.
 - **Costs.** The 100-name minute budget is per viewer and bot across servers and preview versions. Cached names stay
-  scoped to their server. Names beyond the remaining budget stay ids, and the fetch still succeeds. Live preview names
-  still cost one page token each, charged without refusing a completed fetch. Discord emoji images, like avatars, have
-  a day-long private proxy cache. The emoji route reads through the same shared path as the picker check, costs one token a request, and is off with
+  scoped to their server. Preview compilation costs measured in review require a limit of 30 builds per minute per
+  owner account across bots (cache hits cost none), with 429, `retryAfterMs`, `limitHit("page_preview_builds")` and
+  "Too many previews at once. Try again in a few seconds." Names beyond the remaining name budget stay ids, and the
+  fetch still succeeds. Live preview names still cost one page token each, charged without refusing a completed fetch.
+  Discord emoji images, like avatars, have a day-long private proxy cache. The emoji route reads through the same
+  shared path as the picker check, costs one token a request, and is off with
   `PAGES_ENABLED`.
 - **Pruning drops a prop, not its part,** for Tab `count` and List/Table `reorder` (with its method name). Pruning a
   FieldList also drops its Form, since that Form cannot save without the list.

@@ -10,7 +10,9 @@ import { compilePages } from "../src/api/pages.ts";
 import { offeredFields, pageBoundedArgs, pageFieldValues, pageMentionIds, pageMessagePaths, pageNormalizedArgs, pageVisibleArgs } from "../src/api/page-fields.ts";
 import { PAGE_ARGS_BYTES, PAGE_VIEW_BYTES, PAGE_VIEW_IDLE_MS, PageRoutes } from "../src/api/page-routes.ts";
 import { formatPageUsers, formatPageTreeUsers, pageUserPaths, preparePageUsers } from "../src/api/page-users.ts";
-import { Bots, PAGE_PREVIEW_BUILDS, PAGE_PREVIEW_BUILD_MS } from "../src/api/bots.ts";
+import { Bots, PAGE_PREVIEW_BUILDS, PAGE_PREVIEW_BUILD_MS, PAGE_PREVIEW_BUILDS_PER_MINUTE } from "../src/api/bots.ts";
+import { builds, problem } from "../src/runtime/build.ts";
+import { takeLimitHits } from "../src/ops/limit-hits.ts";
 import type { BotManifest } from "../src/types.ts";
 
 const U = "300000000000000001", V = "300000000000000002", W = "300000000000000003", G = "100000000000000001";
@@ -361,8 +363,8 @@ test("30 fetches with deep, dense user positions stay within 100 ms CPU for name
 const repeatedLists = () => compile([range(64).map(() => `<List of={bot.data("rows")${".a".repeat(15)}}>{(row) => <Text format="user">{row}</Text>}</List>`).join("")]);
 
 test("security 9: identical Lists walk once, overlapping places record once, and request budgets follow tokens", async () => {
-  assert.equal(pageNameBudget(1).remaining, 2_000);
-  assert.equal(pageNameBudget(2).remaining, 4_000);
+  assert.equal(pageNameBudget(1).remaining, 6_000);
+  assert.equal(pageNameBudget(2).remaining, 12_000);
   assert.equal(pageNameBudget(30).remaining, PAGE_NAME_STEPS);
   const pages = repeatedLists(), fields = pageNames(pages);
   assert.equal(pageNameFields(pages[0]!).length, 64, "compiler counts each displayed field");
@@ -711,4 +713,193 @@ test("B2 controller attack: 3,000 dependents reject a 16,300-entry select before
   // A bounded value still goes through visibility: a choice the dependents don't show hides them, one they do keeps them.
   assert.deepEqual(await call({ mode: 0, f0_0: "hello" }), { ok: true, result: { mode: 0 } });
   assert.deepEqual(await call({ mode: 1, f0_0: "hello" }), { ok: true, result: { mode: 1, f0_0: "hello" } });
+});
+
+function previewBuildHarness(files: Record<string, string>) {
+  let compiles = 0;
+  const manifest = { ui: { data: { rows: { access: "member", input: { type: "object" } } }, methods: {} } } as BotManifest;
+  const bots = new Bots({ db: {}, dispatcher: {}, rest: {}, drafts: { read: async () => ({ files, problems: [], ignored: [] }) } } as any);
+  bots.worked = async (_user, bot) => ({ bot, previewGeneration: 1, owner: bot === "other-owner" ? V : U });
+  bots.owned = async (_user, bot) => ({ bot, previewGeneration: 1 });
+  (bots as any).configGuildChoices = async () => ({ guilds: [{ id: G, name: "Preview" }] });
+  bots.pageRevision = async () => ({ generation: 1, savedHash: "saved", version: null, pageMadeAt: new Date() });
+  bots.bundle = async (_bot, sources) => {
+    compiles++;
+    const compiled = compilePages(sources!, manifest), built = { script: "", manifest, handlers: [] };
+    return compiled.problems.length ? { ok: false, problems: compiled.problems, built }
+      : { ok: true, ...built, pages: compiled.pages, warnings: [] };
+  };
+  bots.runPage = async () => ({ ok: true, result: {} }) as any;
+  return { bots, compiles: () => compiles };
+}
+
+test("security 10: 60 previews of a failed draft build once in 30 seconds", async t => {
+  t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: 1_000_000 });
+  const files = Object.fromEntries(range(10).map(i => [`ui/p${i}.tsx`, page(`<Text>${"x".repeat(55_000)}</Text>${i === 9 ? "<Nope />" : ""}`)]));
+  const { bots, compiles } = previewBuildHarness(files);
+  const routes = new PageRoutes(bots, {} as any), session = routeHarness([]).session();
+  for (let i = 0; i < 60; i++) {
+    const answers = await routes.data(session, "bot", { guild: G, preview: true, version: 1, fetches: [{ name: "rows", args: {} }] });
+    assert.ok(!answers[0]!.ok && answers[0].error.code === "invalid_request");
+  }
+  assert.equal(compiles(), 1);
+  // The builder's browserless preview uses the same compilation and preserves its compile errors.
+  const evidence = await bots.previewUi(session.user, "bot", {}, { files, problems: [], ignored: [] });
+  assert.ok(evidence.compileErrors.length);
+  assert.equal(compiles(), 1);
+  t.mock.timers.tick(PAGE_PREVIEW_BUILD_MS - 1);
+  await assert.rejects(bots.pageBuild(U, "bot", true, G));
+  assert.equal(compiles(), 1);
+  t.mock.timers.tick(1);
+  await assert.rejects(bots.pageBuild(U, "bot", true, G));
+  assert.equal(compiles(), 2, "a cache hit does not extend the failure's lifetime");
+  files["ui/p9.tsx"] = page("<Text>Fixed</Text>");
+  await bots.pageBuild(U, "bot", true, G);
+  assert.equal(compiles(), 3, "correcting the draft builds immediately");
+});
+
+test("security 10: content errors are cached, but load failures, timeouts and thrown errors retry", async t => {
+  for (const summary of ["Invalid source", "The bot does not load", "The check took too long", "unexpected"]) {
+    const { bots } = previewBuildHarness({ "bot.ts": "export default { message() {} };" });
+    const failure = summary === "unexpected" ? new Error(summary) : problem(summary, "detail without the summary");
+    // Exercise Bots.bundle's classification before it discards the BundleError summary.
+    const mocked = t.mock.method(builds, "bundle", async () => { throw failure; });
+    bots.bundle = Bots.prototype.bundle;
+    try {
+      await assert.rejects(bots.pageBuild(U, "bot", true, G));
+      await assert.rejects(bots.pageBuild(U, "bot", true, G));
+      assert.equal(mocked.mock.callCount(), summary === "Invalid source" ? 1 : 2, summary);
+    } finally { mocked.mock.restore(); }
+  }
+});
+
+test("security 10: preview build 31 is limited per owner across bots, with cache hits free", async t => {
+  t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: 1_000_000 });
+  takeLimitHits();
+  const files = { "ui/index.tsx": page("<Text>Hello</Text>") };
+  const { bots, compiles } = previewBuildHarness(files);
+  assert.equal(PAGE_PREVIEW_BUILDS_PER_MINUTE, 30);
+  for (let i = 0; i < 30; i++) await bots.pageBuild(i % 2 ? U : V, `bot${i}`, true, G);
+  assert.equal(compiles(), 30, "collaborators charge the bot's owner too");
+  for (let i = 0; i < 60; i++) await bots.pageBuild(U, "bot29", true, G);
+  assert.equal(compiles(), 30);
+  const limited = (error: any) => error.status === 429 && error.code === "page_rate_limited"
+    && error.retryAfterMs === 60_000 && error.retryAfter === 60
+    && error.message === "Too many previews at once. Try again in a few seconds.";
+  await assert.rejects(bots.pageBuild(U, "bot30", true, G), limited);
+  await assert.rejects(bots.previewUi(routeHarness([]).session().user, "bot30", {}, { files, problems: [], ignored: [] }), limited);
+  assert.equal(compiles(), 30);
+  assert.deepEqual(takeLimitHits().filter(hit => hit.limit === "page_preview_builds"), [
+    { limit: "page_preview_builds", bot: "bot30", owner: U, value: 30, n: 2 },
+  ]);
+  await bots.pageBuild(V, "other-owner", true, G);
+  assert.equal(compiles(), 31, "another owner's budget is independent");
+  t.mock.timers.tick(59_999);
+  const routes = new PageRoutes(bots, {} as any);
+  const answers = await routes.data(routeHarness([]).session(), "bot30", {
+    guild: G, preview: true, version: 1, fetches: [{ name: "rows", args: {} }],
+  });
+  assert.ok(!answers[0]!.ok && answers[0].error.status === 429 && answers[0].error.retryAfterMs === 1);
+  assert.equal(compiles(), 31, "no early refill before the minute ends");
+  t.mock.timers.tick(1);
+  // Simultaneous misses count as one build.
+  await Promise.all(range(31).map(() => bots.pageBuild(U, "bot30", true, G)));
+  assert.equal(compiles(), 32);
+});
+
+test("security 10: waiting methods release their builds and refuse a changed version before dispatch", async t => {
+  if (!globalThis.gc) { t.skip("Run with node --expose-gc to check build collection"); return; }
+  const pages = compile(['<Form action={bot.method("save")}><Field name="who" label="Who" type="member" /></Form>',
+    ...range(9).map(() => `<Text>${"x".repeat(55_000)}</Text>`)]);
+  const encoded = JSON.stringify(pages), script = JSON.stringify("s".repeat(4 * 1024 * 1024));
+  for (const changed of [false, true]) {
+    let version = 1, lookups = 0, runs = 0, release!: () => void;
+    const refs: WeakRef<object>[] = [];
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    const bots = { setPageAuthorizer() {},
+      pageBuild: async () => {
+        const build = { version, script: JSON.parse(script), pages: JSON.parse(encoded), config: {}, guild: { id: G, name: "Server" },
+          manifest: { ui: { data: {}, methods: { save: { access: "owner" } } } } };
+        refs.push(new WeakRef(build)); return build;
+      },
+      pageMember: async () => { lookups++; await gate; return "Name"; },
+      runPage: async (_bot: string, _user: string, build: any, event: any) => {
+        runs++; assert.equal(build.version, event.version); return { ok: true, result: event.args };
+      },
+    };
+    const access = { pageRights: async () => ({ rights: "owner", version, guild: { id: G, name: "Server" } }) };
+    const routes = new PageRoutes(bots as any, access as any), session = routeHarness([]).session();
+    const pending = range(30).map(i => routes.call(session, "bot", { guild: G, preview: false, version: 1,
+      id: `waiting-call-${i}`, method: "save", args: { who: String(BigInt(U) + BigInt(i)) } }).then(
+      answer => ({ ok: true as const, answer }), error => ({ ok: false as const, error })));
+    try {
+      await tick(); await tick();
+      assert.equal(lookups, 30, "all calls reach their member check under the real 60-token guard");
+      globalThis.gc();
+      assert.equal(refs.length, 30);
+      assert.ok(refs.every(ref => ref.deref() === undefined), "no waiting method keeps its build");
+      assert.equal(runs, 0);
+      if (changed) version = 2;
+    } finally { release(); }
+    const answers = await Promise.all(pending);
+    assert.equal(refs.length, 60, "each method reloads after the member check");
+    assert.equal(runs, changed ? 0 : 30);
+    for (const answer of answers) {
+      if (changed) assert.ok(!answer.ok && answer.error.status === 409 && answer.error.code === "version_changed");
+      else assert.ok(answer.ok);
+    }
+  }
+});
+
+test("security 10: one fetch names a mention after 4,000 characters of embed text", async () => {
+  const raw = { message: { embeds: [{ description: `${"x".repeat(4000)}<@${U}>` }] } };
+  const harness = routeHarness(compile(['<Message of={bot.data("rows").message} />']), ["rows"], () => raw);
+  const answers = await harness.data(U, false, 1);
+  assert.ok(answers[0]!.ok);
+  assert.equal(answers[0].mentions?.users?.[U], `Name${U}`);
+  assert.deepEqual(answers[0].value, raw, "mentions are named separately from the message text");
+});
+
+test("security 10: picker waits reload live and preview builds and reject changed revisions", async () => {
+  const pages = compile(['<Form action={bot.method("save")}><Field name="where" label="Where" type="channel" /></Form>']);
+  for (const change of ["none", "live-version", "preview-version", "saved-hash", "generation"] as const) {
+    const preview = change !== "live-version";
+    let version = 1, generation = 1, savedHash = "saved", loads = 0, runs = 0, started = false, release!: () => void;
+    const refs: WeakRef<object>[] = [];
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    const targets = async () => { started = true; await gate; return [{ id: G, kind: "text", name: "General" }]; };
+    const bots = { setPageAuthorizer() {}, worked: async () => {},
+      pageBuild: async () => {
+        loads++;
+        const build = { version, ...(preview ? { generation, savedHash } : {}), pages: structuredClone(pages), config: {},
+          manifest: { ui: { data: {}, methods: { save: { access: "owner" } } } }, guild: { id: G, name: "Server" } };
+        refs.push(new WeakRef(build)); return build;
+      },
+      pickerChannels: targets,
+      previewConfigTargets: async () => ({ channels: await targets() }),
+      runPage: async () => { runs++; return { ok: true, result: null }; },
+    };
+    const access = { pageRights: async () => ({ rights: "owner", version, guild: { id: G, name: "Server" } }) };
+    const routes = new PageRoutes(bots as any, access as any);
+    const pending = routes.call(routeHarness([]).session(), "bot", { guild: G, preview, version: 1,
+      id: "waiting-picker-call", method: "save", args: { where: G } }).then(
+      answer => ({ ok: true as const, answer }), error => ({ ok: false as const, error }));
+    try {
+      await tick(); await tick();
+      assert.ok(started, change);
+      assert.equal(loads, 1, change);
+      if (globalThis.gc) {
+        globalThis.gc();
+        assert.equal(refs[0]!.deref(), undefined, `${change}: picker waits release the build too`);
+      }
+      if (change.endsWith("version")) version++;
+      if (change === "saved-hash") savedHash = "new-save";
+      if (change === "generation") generation++;
+    } finally { release(); }
+    const answer = await pending;
+    assert.equal(loads, 2, change);
+    assert.equal(runs, change === "none" ? 1 : 0, change);
+    if (change === "none") assert.ok(answer.ok);
+    else assert.ok(!answer.ok && answer.error.status === 409 && answer.error.code === "version_changed", change);
+  }
 });

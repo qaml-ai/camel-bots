@@ -5,7 +5,7 @@ export const PAGE_NAME_STEPS = 50_000;
 export const PAGE_NAME_POSITIONS = 2_000;
 export type PageNameBudget = { remaining: number; positions?: number };
 export const pageNameBudget = (tokens = 1): PageNameBudget => ({
-  remaining: Math.min(PAGE_NAME_STEPS, 2_000 * tokens), positions: PAGE_NAME_POSITIONS,
+  remaining: Math.min(PAGE_NAME_STEPS, 6_000 * tokens), positions: PAGE_NAME_POSITIONS,
 });
 export function pageNameStep(budget: PageNameBudget): boolean {
   if (budget.remaining <= 0) return false;
