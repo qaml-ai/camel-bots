@@ -11,7 +11,7 @@ import { REQUEST_TICKET_TYPE } from "./items.ts";
 import { resetConfirm } from "./admin.ts";
 import { addItem, about, ensureSeeded, realMoney, REAL_MONEY_TEXT, SHOP_POST, starterShop } from "./shop.ts";
 import { MAX_JOBS, writeLines } from "./work.ts";
-import { beside, box, button, buttons, cmd, DAY, inWords, lines, log, money, noPing, picker, reread, roleName, safe, select, type Here } from "./format.ts";
+import { beside, box, button, buttons, cmd, DAY, inWords, lines, log, money, noPing, picker, reread, roleName, safe, select, staffPowers, type Here } from "./format.ts";
 import { boostOn } from "./settings.ts";
 import { getItem, listItems, listJobs, listPay, nextIds, type Item } from "./store.ts";
 
@@ -130,14 +130,27 @@ async function itemCard(h: Here, item: Item, said = ""): Promise<LayoutMessage> 
   ]);
 }
 
-/** Why a role can't be a shop role ("" when it can): Discord's to manage, above the bot's own role, or a level reward. */
-async function roleProblem(h: Here, roleId: string): Promise<string> {
-  const found = roleId === h.guild ? undefined : (await h.ctx.discord.listRoles(h.guild)).find(known => known.id === roleId);
+/**
+ * Why a role can't be a shop role ("" when it can): Discord's to manage, above the bot's own role, not below the
+ * presser's own highest role (the server's owner may pick any), with staff powers, or a level reward. Whoever sets an
+ * item's role can buy it, so without these the shop would sell them more than they have. The top role is read as
+ * leveling's checkReward reads it (lib/leveling/admin.ts). A buy checks staff powers again (shop.ts): roles change.
+ */
+async function roleProblem(h: Here, presser: string, roleId: string): Promise<string> {
+  const roles = roleId === h.guild ? [] : await h.ctx.discord.listRoles(h.guild), found = roles.find(known => known.id === roleId);
   // The bot's role has to be above it, or Discord refuses the give after the charge (the buy is then refunded and shown
   // as a problem). Read ctx.discord.botRole, as core does before it gives a role; refused here instead, when staff add it.
   const mine = await h.ctx.discord.botRole(h.guild).catch(() => null);
   if (!found || found.managed || (mine && found.position >= mine.position)) return `I can't give ${roleName(roleId, found?.name)}. My role must be above it, and I need Manage Roles.`;
-  if ((await h.core.module("leveling")?.rewardRoles(h.guild))?.includes(roleId)) return `${roleName(roleId, found.name)} is a level reward, so the shop can't sell it.`;
+  const name = roleName(roleId, found.name);
+  if ((await h.ctx.discord.getServer(h.guild)).owner !== presser) {
+    const held = (await h.core.member(h.guild, presser))?.roles ?? [];
+    const top = Math.max(0, ...roles.filter(role => held.includes(role.id)).map(role => role.position));
+    if (found.position >= top) return `${name} isn't below your highest role, so you can't put it in the shop. Pick a role below yours.`;
+  }
+  const powers = staffPowers(found.permissions);
+  if (powers) return `${name} has staff powers (${powers}), so the shop can't sell it. Pick a role without staff powers.`;
+  if ((await h.core.module("leveling")?.rewardRoles(h.guild))?.includes(roleId)) return `${name} is a level reward, so the shop can't sell it.`;
   return "";
 }
 
@@ -314,7 +327,7 @@ export async function manageClick(h: Here, event: InteractionEvent, [area = "", 
     if (action === "role") {
       const roleId = event.values?.[0];
       if (!roleId) return itemMorePage(h, item, "Pick a role.");
-      const why = await roleProblem(h, roleId);
+      const why = await roleProblem(h, event.user.id, roleId);
       if (why) return itemMorePage(h, item, why);
       await h.ctx.sql.exec("update economy_items set role_id = ?, role_name = ? where guild_id = ? and id = ?", roleId, await roleNamed(h, event, roleId), h.guild, item.id);
     } else if (action === "norole") await h.ctx.sql.exec("update economy_items set role_id = null, role_name = '', duration_ms = null where guild_id = ? and id = ?", h.guild, item.id);
