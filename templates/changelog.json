@@ -395,7 +395,7 @@
         "ui/moderation.tsx"
       ],
       "data": false,
-      "summary": "Moderation now has a dashboard on the bot's page, where server managers see what needs a look and act on it, and a few card actions, such as lifting a ban or a timeout, now ask for the right permission first."
+      "summary": "New moderation bots come with a dashboard on the bot's page, and every moderation bot gets the card fixes, such as lifting a ban or a timeout now asking for the right permission first."
     }
   ]
 }
