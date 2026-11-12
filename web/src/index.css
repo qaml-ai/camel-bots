@@ -3321,7 +3321,8 @@
      bar, not on it. The toaster is the app's own (sonner): its place is set here only while such a bar shows. */
   body:has(.dash-save:not(.dash-window-body .dash-save)) [data-sonner-toaster][data-y-position="bottom"] { bottom: calc(var(--offset-bottom) + 80px) !important; }
   @media (max-width: 600px) {
-    body:has(.dash-save:not(.dash-window-body .dash-save)) [data-sonner-toaster][data-y-position="bottom"] { bottom: calc(var(--mobile-offset-bottom) + 80px) !important; }
+    /* A phone's bar takes two lines in longer languages. */
+    body:has(.dash-save:not(.dash-window-body .dash-save)) [data-sonner-toaster][data-y-position="bottom"] { bottom: calc(var(--mobile-offset-bottom) + 112px) !important; }
   }
   @media (min-width: 560px) {
     /* The window under it is not seen meanwhile, as under a confirm, and its dim is the only one. */
