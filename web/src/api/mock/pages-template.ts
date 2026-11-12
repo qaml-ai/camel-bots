@@ -191,7 +191,7 @@ export function templateBook(now = Date.now(), mode: TemplateMode = { empty: fal
     const rule = RULES[ruleId];
     // An appeal comes after its case (kit 2's dax appealed 20 minutes ago a ban of 15 minutes ago: seen in the pictures).
     const appeal: Appeal | null = record.appeal ? {
-      what: record.appeal.what, why: record.appeal.why, at: Math.max(record.appeal.at, record.at + MINUTE), gone: false,
+      what: record.appeal.what, why: record.appeal.why, at: Math.max(record.appeal.at, record.at + MINUTE), gone: false, // set below
       ...(record.appeal.state === "accepted" || record.appeal.state === "kept" ? { answer: record.appeal.state } : {}),
       ...(record.appeal.ticket_id ? { ticket: 412, ticketChannel: record.appeal.ticket_id } : {}),
     } : null;
@@ -258,6 +258,9 @@ export function templateBook(now = Date.now(), mode: TemplateMode = { empty: fal
     const set = own.filter(c => c.timed_out_until > c.at && c.status !== "undone" && c.status !== "accepted").at(-1);
     member.timedOutUntil = set && set.timed_out_until > now ? set.timed_out_until : 0;
   }
+  // A kick's or a ban's appeal is `gone` (appeals.ts goneKinds): they're out of the server, so they read the answer when
+  // they press Check my appeal, never by DM. Set once each case's kind is final (an earlier kick or ban is a timeout above).
+  for (const c of book.cases) if (c.appeal) c.appeal.gone = c.kind === "kick" || c.kind === "ban";
   // The raid: kit 2's 37 accounts, new, joined in the last few minutes. The first 9 caught were timed out for a day, as
   // its block says, and the raid keeps each of those ends (respond.ts noteRaidTimeout).
   if (kit.raid) {

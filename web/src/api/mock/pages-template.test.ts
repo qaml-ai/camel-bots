@@ -129,7 +129,7 @@ describe("the moderation template's page in the mock", () => {
     }
     book = fresh();
     expect(call(book, "moderation_appeal", { case: 1225, answer: "accept", note: "Thanks for explaining." })).toEqual({ done: "Accepted. Told them by DM." });
-    expect(call(book, "moderation_appeal", { case: 1226, answer: "keep" })).toEqual({ done: "Kept. Told them by DM." });
+    expect(call(book, "moderation_appeal", { case: 1226, answer: "keep" })).toEqual({ done: "Kept. They'll see it when they press Check my appeal." });
     call(book, "moderation_appeal", { case: 1226, answer: "stop" });
     call(book, "moderation_allow_appeals", { member: memberNamed(book, "tov") });
     expect(refusal(book, "moderation_allow_appeals", { member: memberNamed(book, "tov") })).toBe("Their appeals aren't stopped.");
@@ -243,10 +243,31 @@ describe("the moderation template's page in the mock", () => {
       const [history] = read(book, "moderation_cases", { view: "all", what: "all", by: "all", when: "all", q: String(row.case_id), page: 1, limit: 10 }).rows as Answer[];
       expect(row.what).toBe(history!.what);
     }
-    expect(rows[1]).toMatchObject({ accept_line: "The ban is lifted. They need an invite to join again. You can paste one in the note. dax is told by DM.", keep_line: "dax is told by DM." });
+    expect(rows[1]).toMatchObject({ accept_line: "The ban is lifted. They need an invite to join again. You can paste one in the note. dax sees it when they press Check my appeal.", keep_line: "dax sees it when they press Check my appeal." });
     expect(rows[2]).toMatchObject({ ticket_id: expect.any(String), ticket_name: "ticket-0412" });
     expect(rows[2]!.accept_line).toBeUndefined();
     expect(refusal(book, "moderation_appeal", { case: 1224, answer: "accept" })).toBe("This appeal is in a ticket. Answer it there.");
+  });
+
+  it("keeps a kick's or a ban's appeal `gone`, as appeals.ts does: they read the answer with Check my appeal, never by DM", () => {
+    let book = templateBook(NOW, BUSY);
+    // Every appeal in the book: gone exactly when its case is a kick or a ban (goneKinds), and none of those in a ticket.
+    const appealed = book.cases.filter(c => c.appeal);
+    expect(appealed.map(c => [c.case_id, c.appeal!.gone])).toEqual(appealed.map(c => [c.case_id, c.kind === "kick" || c.kind === "ban"]));
+    expect([appealed.some(c => c.appeal!.gone), appealed.some(c => !c.appeal!.gone)]).toEqual([true, true]);
+    expect(appealed.filter(c => c.appeal!.gone && c.appeal!.ticket)).toEqual([]);
+    // dax's ban, in its window and on its Appeals row: both lines say Check my appeal; tov's removal: by DM.
+    const CHECK = "dax sees it when they press Check my appeal.";
+    const rows = read(book, "moderation_cases", { view: "appeals", page: 1, limit: 10 }).rows as Answer[];
+    for (const lines of [read(book, "moderation_case", { case: 1226 }), rows.find(row => row.case_id === 1226)!]) {
+      expect(lines).toMatchObject({ accept_line: `The ban is lifted. They need an invite to join again. You can paste one in the note. ${CHECK}`, keep_line: CHECK });
+    }
+    expect(read(book, "moderation_case", { case: 1225 }).keep_line).toBe("tov is told by DM.");
+    // The answers' done words say the same.
+    expect(call(book, "moderation_appeal", { case: 1226, answer: "accept", note: "Welcome back." })).toEqual({ done: "Accepted. They'll see it when they press Check my appeal." });
+    expect(call(book, "moderation_appeal", { case: 1225, answer: "keep" })).toEqual({ done: "Kept. Told them by DM." });
+    book = templateBook(NOW, BUSY);
+    expect(call(book, "moderation_appeal", { case: 1226, answer: "keep" })).toEqual({ done: "Kept. They'll see it when they press Check my appeal." });
   });
 
   it("keeps the bot's role in mind: mika's record has no Kick or Ban, and Discord says no to her timeout", () => {
@@ -566,7 +587,7 @@ describe("the moderation template's page in the mock", () => {
     // A newer ban: the old ban's appeal can still be kept.
     book = templateBook(NOW, BUSY);
     book.cases.push(newer({ kind: "discord-ban", by_id: KAI, by_name: "kai" }));
-    expect(call(book, "moderation_appeal", { case: 1226, answer: "keep" })).toEqual({ done: "Kept. Told them by DM." });
+    expect(call(book, "moderation_appeal", { case: 1226, answer: "keep" })).toEqual({ done: "Kept. They'll see it when they press Check my appeal." });
   });
 
   it("answers P's last fix as the handlers do: Accept closes a ban's appeal once they were unbanned, lifting nothing, and a newer ban's is still refused", () => {
@@ -590,9 +611,8 @@ describe("the moderation template's page in the mock", () => {
       book = templateBook(NOW, BUSY);
       book.cases.push(newer(fields));
       expect(refusal(book, "moderation_appeal", { case: 1226, answer: "keep" })).toBe("They're unbanned now, so there's nothing to keep.");
-      // How it reaches dax is the book's (its appeals aren't `gone`, as a ban's is in the module: the mock's world).
-      const told = ban.appeal?.gone ? "They'll see it when they press Check my appeal." : "Told them by DM.";
-      expect(call(book, "moderation_appeal", { case: 1226, answer: "accept" })).toEqual({ done: `Accepted. ${closes} ${told}` });
+      // dax is out of the server, so reads the answer with Check my appeal (a ban's appeal is `gone`).
+      expect(call(book, "moderation_appeal", { case: 1226, answer: "accept" })).toEqual({ done: `Accepted. ${closes} They'll see it when they press Check my appeal.` });
       const after = book.cases.find(c => c.case_id === 1226)!;
       expect([after.status, after.appeal?.answer, book.cases.find(c => c.case_id === 1241)!.status]).toEqual(["accepted", "accepted", "right"]);
       expect([1, 2, 3].flatMap(page => read(book, "moderation_cases", { view: "appeals", page, limit: 25 }).rows as Answer[]).some(row => row.case_id === 1226)).toBe(false);
