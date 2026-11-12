@@ -1,72 +1,134 @@
-import type { PagePath } from "../shared/pages/tree.ts";
+/** A page's strings are always field names. Only this private-to-the-server marker means every array item. */
+export const PAGE_EACH = Symbol("page array item");
+export type PageNamePath = readonly (string | number | typeof PAGE_EACH)[];
+export const PAGE_NAME_PATHS = 2_000;
+export const PAGE_NAME_STEPS = 100_000;
 
-/** One trie for all displayed paths. Wildcard and explicit array paths share a visit. */
+/** The plain trie of kept paths. Window subtrees may be shared; wildcard and numeric children stay separate. */
 export interface PagePaths<T> {
   values: Set<T>;
-  children: Map<string, PagePaths<T>>;
-  arrays: Map<string, PagePaths<T>>;
+  children: Map<string | typeof PAGE_EACH, PagePaths<T>>;
+  /** Distinct terminal paths below this node, including this node. Formats at the same path count once. */
+  count: number;
 }
-const empty = <T>(): PagePaths<T> => ({ values: new Set(), children: new Map(), arrays: new Map() });
+const empty = <T>(): PagePaths<T> => ({ values: new Set(), children: new Map(), count: 0 });
+const keyOf = (part: PageNamePath[number]): string | typeof PAGE_EACH => part === PAGE_EACH ? part : String(part);
+export const pageNamePathKey = (path: PageNamePath) => JSON.stringify(path.map(part => part === PAGE_EACH ? null : String(part)));
+
+/** Caps during insertion, before any opener × Window product exists. Attached subtrees are copied only on change. */
+export class PagePathBuilder<T> {
+  root = empty<T>();
+  private owned = new WeakSet<PagePaths<T>>([this.root]);
+  get full() { return this.root.count >= PAGE_NAME_PATHS; }
+
+  private writable(node: PagePaths<T>): PagePaths<T> {
+    if (this.owned.has(node)) return node;
+    const copy = { values: new Set(node.values), children: new Map(node.children), count: node.count };
+    this.owned.add(copy);
+    return copy;
+  }
+
+  add(path: PageNamePath, value: T): void {
+    if (this.full) return;
+    const leaf = empty<T>();
+    leaf.values.add(value); leaf.count = 1;
+    this.attach(path, leaf);
+  }
+
+  /**
+   * Share each whole suffix that fits. Only an overlapping prefix or the final cut needs new nodes. These are unions
+   * at identical path keys, never the old wildcard/number specialization. Finish a source builder before attaching it.
+   */
+  attach(prefix: PageNamePath, paths: PagePaths<T>): void {
+    if (this.full || !paths.count) return;
+    const keep = (at: PagePaths<T> | undefined, source: PagePaths<T>, room: number): PagePaths<T> => {
+      if (at === source) return at;
+      if (!at && source.count <= room) return source;
+      const node = at ? this.writable(at) : empty<T>();
+      this.owned.add(node);
+      let added = 0;
+      if (source.values.size) {
+        if (!node.values.size) added++;
+        for (const value of source.values) node.values.add(value);
+      }
+      for (const [key, child] of source.children) {
+        if (added >= room) break;
+        const before = node.children.get(key), count = before?.count ?? 0;
+        const after = keep(before, child, room - added);
+        node.children.set(key, after);
+        added += after.count - count;
+      }
+      node.count += added;
+      return node;
+    };
+    // A shared Window is immutable to its caller. Copy only the prefix nodes when another read lands there.
+    this.root = this.writable(this.root);
+    const parents: PagePaths<T>[] = [];
+    let at: PagePaths<T> | undefined = this.root;
+    for (const part of prefix) {
+      const parent: PagePaths<T> = at ? this.writable(at) : empty<T>();
+      this.owned.add(parent);
+      if (parents.length) parents[parents.length - 1]!.children.set(keyOf(prefix[parents.length - 1]!), parent);
+      else this.root = parent;
+      parents.push(parent);
+      at = parent.children.get(keyOf(part));
+    }
+    const count = at?.count ?? 0;
+    const kept = keep(at, paths, PAGE_NAME_PATHS - this.root.count);
+    const added = kept.count - count;
+    if (!parents.length) this.root = kept;
+    else parents[parents.length - 1]!.children.set(keyOf(prefix[prefix.length - 1]!), kept);
+    for (const parent of parents) parent.count += added;
+  }
+}
+
+export function pagePaths<T>(paths: Iterable<{ path: PageNamePath; value: T }>): PagePaths<T> {
+  const builder = new PagePathBuilder<T>();
+  for (const { path, value } of paths) {
+    builder.add(path, value);
+    if (builder.full) break;
+  }
+  return builder.root;
+}
 
 /**
- * Nodes `prepare` may add when it merges a wildcard with numbered children. Pages hold far fewer; a page built to
- * multiply them (`*` beside numbers at many levels) stops here, and the walk then finds fewer names: ids stay ids, never
- * a wrong answer, and the event loop never waits on it.
+ * Charge every trie-node × answer-node visit, including child probes, before doing work. Numeric and wildcard paths
+ * make separate visits; only their leaf formats join. Copies only changed answer branches, even on a budget cut.
  */
-export const PAGE_PATH_MERGES = 20_000;
-
-export function pagePaths<T>(paths: Iterable<{ path: PagePath; value: T }>): PagePaths<T> {
-  const root = empty<T>();
-  let budget = PAGE_PATH_MERGES;
-  for (const { path, value } of paths) {
-    let at = root;
-    for (const key of path) {
-      const next = at.children.get(String(key)) ?? empty<T>();
-      at.children.set(String(key), next);
-      at = next;
-    }
-    at.values.add(value);
-  }
-  const merge = (a: PagePaths<T>, b: PagePaths<T>): PagePaths<T> => {
-    budget--;
-    const result = empty<T>();
-    result.values = new Set([...a.values, ...b.values]);
-    result.children = new Map(a.children);
-    for (const [key, child] of b.children) result.children.set(key, result.children.has(key) && budget > 0 ? merge(result.children.get(key)!, child) : result.children.get(key) ?? child);
-    return result;
-  };
-  const prepare = (node: PagePaths<T>): void => {
-    const wildcard = node.children.get("*");
-    for (const [key, child] of node.children) {
-      if (budget <= 0) return;
-      prepare(child);
-      if (wildcard && key !== "*" && /^(0|[1-9]\d*)$/.test(key) && budget > 0) {
-        const both = merge(wildcard, child);
-        prepare(both);
-        node.arrays.set(key, both);
-      }
-    }
-  };
-  prepare(root);
-  return root;
-}
-
-/** Work follows the answer's own keys, never paths × rows. Copies only branches whose values change. */
 export function walkPagePaths<T>(value: unknown, paths: PagePaths<T>, visit: (value: unknown, kinds: ReadonlySet<T>) => unknown, stop: () => boolean = () => false): unknown {
-  if (stop()) return value;
-  const result = paths.values.size ? visit(value, paths.values) : value;
-  if (!paths.children.size || !result || typeof result !== "object" || stop()) return result;
-  const array = Array.isArray(result), wildcard = array ? paths.children.get("*") : undefined;
-  let copy = result;
-  for (const key of Object.keys(result)) {
-    if (stop()) break;
-    const next = (array ? paths.arrays.get(key) : undefined) ?? paths.children.get(key) ?? wildcard;
-    if (!next) continue;
-    const before = (result as Record<string, unknown>)[key];
-    const after = walkPagePaths(before, next, visit, stop);
-    if (after === before) continue;
-    if (copy === result) copy = array ? [...result as unknown[]] : { ...result };
-    Object.defineProperty(copy, key, { value: after, enumerable: true, configurable: true, writable: true });
-  }
-  return copy;
+  let steps = 0;
+  const done = () => steps >= PAGE_NAME_STEPS || stop();
+  const walk = (value: unknown, nodes: readonly PagePaths<T>[]): unknown => {
+    const active: PagePaths<T>[] = [], kinds = new Set<T>();
+    for (const node of nodes) {
+      if (done()) break;
+      steps++;
+      active.push(node);
+      for (const kind of node.values) kinds.add(kind);
+    }
+    const result = kinds.size ? visit(value, kinds) : value;
+    if (!result || typeof result !== "object" || done() || !active.some(node => node.children.size)) return result;
+    const array = Array.isArray(result);
+    let copy = result;
+    for (const key of Object.keys(result)) {
+      if (done()) break;
+      const next: PagePaths<T>[] = [];
+      const index = array && /^(0|[1-9]\d*)$/.test(key);
+      for (const node of active) {
+        if (done()) break;
+        steps++; // Missing children cost work too; a wide answer cannot multiply free probes by overlapping paths.
+        const explicit = node.children.get(key), wildcard = index ? node.children.get(PAGE_EACH) : undefined;
+        if (explicit) next.push(explicit);
+        if (wildcard) next.push(wildcard);
+      }
+      if (!next.length || done()) continue;
+      const before = (result as Record<string, unknown>)[key];
+      const after = walk(before, next);
+      if (after === before) continue;
+      if (copy === result) copy = array ? [...result as unknown[]] : { ...result };
+      Object.defineProperty(copy, key, { value: after, enumerable: true, configurable: true, writable: true });
+    }
+    return copy;
+  };
+  return walk(value, [paths]);
 }

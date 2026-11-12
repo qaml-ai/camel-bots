@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { readFileSync, readdirSync } from "node:fs";
 import { compilePage, shownPageUserPaths } from "../src/shared/pages/compile.ts";
 import type { PageTree } from "../src/shared/pages/tree.ts";
+import { PAGE_EACH } from "../src/api/page-paths.ts";
 import { pageUserPaths } from "../src/api/page-users.ts";
 import { compilePages } from "../src/api/pages.ts";
 import type { BotManifest } from "../src/types.ts";
@@ -182,7 +183,7 @@ test("the compiler's shown paths match the server's rewrite walk for every fixtu
   for (const [label, tree] of trees) {
     const shown = shownPageUserPaths(tree);
     for (const name of new Set([...tree.data.map(fetch => fetch.name), "absent"])) {
-      assert.deepEqual(shown.filter(path => path.name === name).map(path => path.path), pageUserPaths([tree], name), `${label}: ${name}`);
+      assert.deepEqual(shown.filter(path => path.name === name).map(path => path.path.map(part => part === "*" ? PAGE_EACH : part)), pageUserPaths([tree], name), `${label}: ${name}`);
     }
   }
 });

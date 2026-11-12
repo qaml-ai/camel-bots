@@ -1,41 +1,46 @@
-import { pagePaths, walkPagePaths, type PagePaths } from "./page-paths.ts";
-import { isPageNode, type PageNode, type PagePath, type PageTree, type PageValue } from "../shared/pages/tree.ts";
+import { PAGE_EACH, PAGE_NAME_PATHS, pageNamePathKey, pagePaths, walkPagePaths, type PageNamePath, type PagePaths } from "./page-paths.ts";
+import { isPageNode, type PageNode, type PageTree, type PageValue } from "../shared/pages/tree.ts";
 
-const userPaths = new WeakMap<readonly PageTree[], Map<string, PagePath[]>>();
-const userTries = new WeakMap<readonly PagePath[], PagePaths<boolean>>();
+const userPaths = new WeakMap<readonly PageTree[], Map<string, PageNamePath[]>>();
+const userTries = new WeakMap<readonly PageNamePath[], PagePaths<boolean>>();
 
 /** Paths rewritten for one data name, in the same order across all of the viewer's pages. */
-export function pageUserPaths(trees: readonly PageTree[], name: string): PagePath[] {
+export function pageUserPaths(trees: readonly PageTree[], name: string): PageNamePath[] {
   const cached = userPaths.get(trees)?.get(name);
   if (cached) return cached;
-  const unique = new Map<string, PagePath>();
-  const add = (path: PagePath) => unique.set(JSON.stringify(path), path);
+  const unique = new Map<string, PageNamePath>();
+  const full = () => unique.size >= PAGE_NAME_PATHS;
+  const add = (path: PageNamePath) => { if (!full()) unique.set(pageNamePathKey(path), path); };
   for (const tree of trees) {
-    const visit = (node: PageNode, row?: PagePath) => {
-      const path = (v: unknown): PagePath | undefined => {
+    if (full()) break;
+    const visit = (node: PageNode, row?: PageNamePath) => {
+      if (full()) return;
+      const path = (v: unknown): PageNamePath | undefined => {
         if (!v || typeof v !== "object") return;
         const ref = v as PageValue;
         if ("data" in ref && tree.data[ref.data]?.name === name) return ref.path;
-        if ("row" in ref && row) return [...row, "*", ...ref.row];
+        if ("row" in ref && row) return [...row, PAGE_EACH, ...ref.row];
       };
       const format = node.p?.format;
       if (format && "lit" in format && format.lit === "user") {
         for (const prop of [node.p?.value, ...(node.c ?? []).filter(child => !isPageNode(child))]) {
+          if (full()) break;
           const found = path(prop); if (found) add(found);
         }
       }
       const of = path(node.p?.of);
       const columns = node.p?.columns;
       if (of && columns && "lit" in columns && Array.isArray(columns.lit)) for (const col of columns.lit) {
-        if (col && typeof col === "object" && !Array.isArray(col) && col.format === "user" && typeof col.key === "string") add([...of, "*", ...col.key.split(".")]);
+        if (full()) break;
+        if (col && typeof col === "object" && !Array.isArray(col) && col.format === "user" && typeof col.key === "string") add([...of, PAGE_EACH, ...col.key.split(".")]);
       }
-      for (const child of node.c ?? []) if (isPageNode(child)) visit(child, row);
+      for (const child of node.c ?? []) { if (full()) break; if (isPageNode(child)) visit(child, row); }
       if (node.row) visit(node.row, of);
     };
     visit(tree.root);
   }
   const paths = [...unique.values()];
-  const cache = userPaths.get(trees) ?? new Map<string, PagePath[]>();
+  const cache = userPaths.get(trees) ?? new Map<string, PageNamePath[]>();
   cache.set(name, paths); userPaths.set(trees, cache);
   return paths;
 }
