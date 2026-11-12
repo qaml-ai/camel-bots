@@ -22,6 +22,16 @@ const dashboard = (page: string, extra = "") => `/bots/bot_mochi/dashboard?mock=
 /** The first column's words, in the order the table shows them now. */
 const triggers = (page: Page) => page.locator(".dash-table-wrap.has-grip tbody tr td.dash-pin-end").allInnerTexts();
 const toast = (page: Page) => page.locator("[data-sonner-toast]").first();
+/** Every toast so far is bottom-centre, in one place (critic 1, item 5). */
+const oneToastPlace = async (page: Page) => expect(page.locator('[data-sonner-toaster]:not([data-x-position="center"]) [data-sonner-toast]')).toHaveCount(0);
+/** Every pill a cut line shows is whole: inside the line, never cut by its edge (critic 1, item 4). */
+const noCutPills = async (page: Page) => {
+  const cut = await page.locator(".dash-md-shown").evaluateAll(lines => lines.flatMap(line => {
+    const edge = line.getBoundingClientRect().right + 0.5;
+    return [...line.querySelectorAll(".dash-dcm-mention, .dash-dcm-code")].filter(pill => pill.getBoundingClientRect().right > edge).map(pill => pill.textContent);
+  }));
+  expect(cut).toEqual([]);
+};
 
 for (const width of [1920, 1440, 1100, 390]) {
   test(`kit 4 parts at full size ${width}`, async ({ page }) => {
@@ -88,9 +98,13 @@ for (const width of [1920, 1440, 1100, 390]) {
     await page.mouse.move(from.x + from.width / 2, from.y - 10, { steps: 4 });
     await page.mouse.move(from.x + from.width / 2, top.y + 6, { steps: 8 });
     await expect(page.locator(".dash-drop-line")).toBeVisible();
+    // A see-through copy follows the pointer; the row stays in its slot, faded.
+    await expect(replies.locator("table.dash-drag-copy")).toBeVisible();
+    await expect(replies.locator("tbody tr.is-ghost")).toHaveCount(1);
     await page.waitForTimeout(100);
     await part(replies, `k4p-26-replies-dragging-${width}`);
     await page.mouse.up();
+    await expect(replies.locator(".dash-drag-copy")).toHaveCount(0);
     await expect.poll(() => triggers(page)).toEqual(["!help", "!ip", "how do i get roles", "!rules", "!apply"]);
     await part(replies, `k4p-27-replies-dropped-${width}`);
 
@@ -100,6 +114,11 @@ for (const width of [1920, 1440, 1100, 390]) {
     const window = page.getByRole("dialog", { name: "Auto-reply" });
     await expect(window.getByRole("switch", { name: "On", exact: true })).toBeChecked();
     await page.waitForTimeout(300);
+    // Its three short tiles sit three across, a phone's window too.
+    const tiles = window.locator(".dash-stats-3[data-short] > .dash-stat");
+    await expect(tiles).toHaveCount(3);
+    const tops = await tiles.evaluateAll(list => list.map(tile => Math.round(tile.getBoundingClientRect().top)));
+    expect(new Set(tops).size).toBe(1);
     await shot(page, `k4p-03-reply-window-${width}`);
     await window.getByRole("switch", { name: "Delete the message that set it off" }).click();
     await expect(window.getByRole("switch", { name: "Delete the message that set it off" })).not.toBeChecked();
@@ -124,6 +143,9 @@ for (const width of [1920, 1440, 1100, 390]) {
     await roles.getByRole("switch", { name: "Old role" }).click();
     await expect(toast(page)).toContainText("That role was deleted in Discord.");
     await expect(roles.getByRole("switch", { name: "Old role" })).not.toBeChecked();
+    await oneToastPlace(page);
+    // A role's mention as the row's name is a title's size.
+    expect(await roles.locator(".dash-item .dash-row > p:first-child").first().evaluate(el => getComputedStyle(el).fontSize)).toBe("16px");
     await part(roles, `k4p-29-roles-moved-${width}`);
     await page.setViewportSize({ width, height });
     await shot(page, `k4p-05-roles-refused-${width}`);
@@ -132,6 +154,7 @@ for (const width of [1920, 1440, 1100, 390]) {
     await page.getByRole("tab", { name: /Reports/ }).click();
     const reports = page.locator(".dash-tab-panel .dash-card").first();
     await expect(reports.locator(".dash-cell-md").first()).toBeVisible();
+    await noCutPills(page);
     await part(reports, `k4p-30-reports-${width}`);
     // The Log tab: a Text of markdown with commands, `</name>` too.
     await page.getByRole("tab", { name: "Log", exact: true }).click();
@@ -164,6 +187,7 @@ for (const width of [1920, 1440, 1100, 390]) {
     // Rows that start with a person, put in order by hand, mid-drag.
     const staff = page.locator(".dash-card").filter({ hasText: "Who posts first" });
     await staff.evaluate(card => card.scrollIntoView({ block: "center" }));
+    await oneToastPlace(page);
     await staff.locator(".dash-item").first().hover();
     await part(staff, `k4p-32-staff-hover-${width}`);
     // Mika taken down past ada: the line between ada and rowan.
@@ -173,6 +197,8 @@ for (const width of [1920, 1440, 1100, 390]) {
     await page.mouse.down();
     await page.mouse.move(mika.x + mika.width / 2, last.y + 8, { steps: 10 });
     await expect(page.locator(".dash-drop-line")).toBeVisible();
+    await expect(staff.locator("li.dash-drag-copy")).toBeVisible();
+    await expect(staff.locator("li.dash-item.is-ghost")).toHaveCount(1);
     await page.waitForTimeout(100);
     await part(staff, `k4p-33-staff-dragging-${width}`);
     await page.mouse.up();
@@ -268,6 +294,13 @@ for (const width of [1440, 1100, 390]) {
     // The replies table in the narrow window: it scrolls sideways and says so.
     await mochi.locator(".dash-table-wrap.has-grip").evaluate(table => table.scrollIntoView({ block: "center" }));
     await page.waitForTimeout(200);
+    // With 480px of room the switches' column is pinned at the right edge, whole and in sight.
+    if (!mobile) {
+      const wrap = (await mochi.locator(".dash-table-wrap.has-grip").boundingBox())!;
+      const toggle = (await mochi.getByRole("switch", { name: "!rules" }).boundingBox())!;
+      expect(toggle.x + toggle.width).toBeLessThanOrEqual(wrap.x + wrap.width);
+    }
+    await noCutPills(page);
     await shot(page, `k4p-41-window-table-${width}`);
     await mochi.locator(".dash-table-wrap.has-grip").evaluate(table => { table.scrollLeft = table.scrollWidth; });
     await page.waitForTimeout(200);
