@@ -814,7 +814,7 @@ test("People: those with strikes now, most strikes first and then the latest cas
   const all = await read(rig, "people", { who: "all", limit: 100 });
   assert.equal(all.total, 7);
   assert.deepEqual(all.rows.map((row: Answer) => row.user_id), [IDS.bo, IDS.cy, ELI, FAY, KIM.id, SAM.id, GUS]);
-  assert.deepEqual(all.rows.at(-1), person(GUS, "Member", 0, "No timeout yet."));
+  assert.deepEqual(all.rows.at(-1), person(GUS, "Member", 0, "Only a strike"));
   assert.ok([...strikes.rows, ...all.rows].every((row: Answer) => row.id === row.user_id));
 });
 
@@ -833,13 +833,13 @@ test("a member's window: their strikes, what the next one brings, Warn's line wi
       told_line: TOLD_ON, now_line: "Timed out for 2 more hours.", ...flagsFor(true) });
     assert.deepEqual(await read(rig, "person", { member: IDS.bo }), { account_at: madeAt(IDS.bo), strikes: 2, next: "Kick", warn_line: "That will be strike 3. It sets off a kick.",
       told_line: TOLD_ON, now_line: "Banned.", ...flagsFor(false, false, true) });
-    assert.deepEqual(await read(rig, "person", { member: FAY }), { account_at: madeAt(FAY), strikes: 0, next: "No timeout yet.", warn_line: "That will be strike 1.",
+    assert.deepEqual(await read(rig, "person", { member: FAY }), { account_at: madeAt(FAY), strikes: 0, next: "Only a strike", warn_line: "That will be strike 1.",
       told_line: TOLD_ON, now_line: "Banned for 6 more days.", ...flagsFor(false, false, true) });
     assert.deepEqual(await read(rig, "person", { member: ELI }), { account_at: madeAt(ELI), strikes: 1, next: day, warn_line: `That will be strike 2. It sets off a 1${NBSP}day timeout.`,
       told_line: TOLD_ON, now_line: "Not in the server.", ...flagsFor(false) });
     // In the server and not timed out: no now line. Their appeals were stopped: Allow appeals.
     const sam = await read(rig, "person", { member: SAM.id });
-    assert.deepEqual(sam, { account_at: madeAt(SAM.id), joined_at: sam.joined_at, strikes: 0, next: "No timeout yet.", warn_line: "That will be strike 1.", told_line: TOLD_ON, ...flagsFor(true, true) });
+    assert.deepEqual(sam, { account_at: madeAt(SAM.id), joined_at: sam.joined_at, strikes: 0, next: "Only a strike", warn_line: "That will be strike 1.", told_line: TOLD_ON, ...flagsFor(true, true) });
     setMod(rig, { ...STEPS, dm: false });
     assert.equal((await read(rig, "person", { member: SAM.id })).told_line, "The bot doesn't tell them. Tell them by DM is off in /settings.");
     // Look ruling 15: a member the bot's role isn't above has no Time out, as no Kick or Ban (Warn is the bot's own case).

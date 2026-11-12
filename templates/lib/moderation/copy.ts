@@ -358,8 +358,8 @@ export const PAGE = {
     ? `This bans ${joinList([...names, ...(more ? [`${more} more`] : [])])}.` : `This bans ${plural(more, "account")}.`,
   /** Ban's answer: the accounts its window counted, queued, and those caught since, left for the next press. */
   raidBanning: (n: number, since: number) => `Banning ${plural(n, "account")}.${since ? ` ${since} more joined since.` : ""}`,
-  /** Next strike, when it sets off no step: what it does, in a reader's words. */
-  justStrike: "No timeout yet.",
+  /** Next strike, when it sets off no step: what it does (true beside a timeout that is on), a cell's fragment, no period. */
+  justStrike: "Only a strike",
   warn: (n: number, step: string) => `That will be strike ${n}.${step ? ` It sets off a ${step}.` : ""}`,
   /** Warn's line when the bot's role isn't above them: its step can't happen, and the strike is kept anyway. */
   warnCant: (n: number, step: "timeout" | "kick" | "ban", name: string) =>
