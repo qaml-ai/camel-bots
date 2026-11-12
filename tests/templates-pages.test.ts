@@ -549,7 +549,7 @@ test("release 19's lib/core can't hold a module's page: a bot left with one besi
   const problems = left.problems.join("\n");
   assert.match(problems, /^bot\.ts:\d+ Property 'ui' does not exist on type 'Composed'\.$/m);
   assert.match(problems, /^lib\/pagedemo\/index\.ts:\d+ Object literal may only specify known properties, and 'ui' does not exist in type 'Module</m);
-  assert.match(problems, /^ui\/pagedemo\.tsx:\d+ bot\.data\("pagedemo_notes"\) isn't in ui\.data \(have: none\)$/m);
+  assert.match(problems, /^ui\/pagedemo\.tsx:\d+ bot\.data\("pagedemo_notes"\) isn't in ui\.data \(have none\)\. /m);
   // The same module, page and bot.ts beside today's lib/core (what the update leaves the bot with) pass.
   assert.deepEqual((await checkBotClean({ ...today, ...added }, { pool })).problems, []);
 });
