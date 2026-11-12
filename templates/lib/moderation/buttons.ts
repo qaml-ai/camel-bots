@@ -119,6 +119,8 @@ export async function answerFlag(ctx: Ctx, core: ModCore, guild: string, actor: 
   if (!c) return refuse("gone", GONE);
   const simple = ANSWERS[answer];
   if (!simple?.on?.includes(kindOf(c)!)) return refuse("nothing", "");
+  // Saying the bot was right or wrong about one's own message is no one's own call (as every take-back: staff.ts).
+  if ((answer === "right" || answer === "fine") && c.user_id === actor.id) return refuse("target", REPLY.ownCase);
   const onCard = (await cardCases(ctx, guild, c.card_case || c.case_id)).map(one => one.case_id);
   if (!(await handle(ctx, guild, onCard, simple.from, simple.to, actor.id))) return refuse("handled", already(c));
   if (simple.learn) await learn(ctx, server, server.rules.find(found => found.id === c.rule_id), simple.learn);
@@ -139,6 +141,7 @@ export async function removeFlagged(ctx: Ctx, core: ModCore, guild: string, acto
   if (!c) return refuse("gone", GONE);
   const kind = kindOf(c);
   if (kind !== "unsure" && !(kind === "minorsHeld" && only)) return refuse("nothing", "");
+  if (c.user_id === actor.id) return refuse("target", REPLY.ownCase);
   const handled = CARD.handledBy(userMention(actor.id), Date.now());
   const rule = server.rules.find(found => found.id === c.rule_id);
   // The rule's response (its strike, timeout or step) is the bot's, as the server's rule, but staff pick it: only for a
@@ -265,8 +268,9 @@ export async function cardButton(event: InteractionEvent, ctx: Ctx, core: ModCor
     : null;
   if (result) {
     const staff = result.ok || result.why !== "staff";
-    // History is drawn again whatever was removed, and a note is answered whatever was kept.
-    if (action === "unstrike" && staff) {
+    // History is drawn again whatever was removed (a refusal with words says them instead), and a note is answered
+    // whatever was kept.
+    if (action === "unstrike" && staff && (result.ok || !result.text)) {
       const named = await getCase(ctx, guild, picked);
       await ctx.discord.edit(event.message!.id, await historyCard(ctx, await readServer(ctx, guild), await core.settings(guild), { id: first, name: named?.user_name ?? "them" }, 0));
     } else if (action === "note" && staff) await ctx.reply(privately(REPLY.noted));

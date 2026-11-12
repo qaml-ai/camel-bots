@@ -110,17 +110,17 @@ Data (read-only, `guild_id = ?` first; a field that doesn't apply is left out, n
   can_fine can_onit can_joke can_delete` with `remove_line gives_strike delete_line`. Case window. Keep it shows on
   `can_answer` and Accept on `can_accept` (an appeal's row has both): the same, but false when accepting would unban
   and the viewer lacks Ban Members, or lift a timeout and they lack Timeout Members. `can_undo` is false on the same
-  terms, and while an appeal the page can answer waits (Accept is the undo there). Undo, Accept, Remove strike and
-  Allow appeals never show on the viewer's own case.
+  terms, and while an appeal the page can answer waits (Accept is the undo there). Undo, Accept, Remove strike,
+  Allow appeals, Stop appeals, Right call, It's fine, Remove it and Delete it never show on the viewer's own case.
 
 Methods (all `needs` Manage Server; each plain function checks staff and the action's own permission again, fresh).
-Taking something back (Undo, Accept, Remove strike, Allow appeals) is also refused on the person's own case and on a
-member at or above their highest role, as giving it is. Done answers `{ done }`, the words to show after the press;
+Taking something back (Undo, Accept, Remove strike, Allow appeals) and Stop appeals are also refused on the person's
+own case and on a member at or above their highest role, as giving it is. Done answers `{ done }`, the words to show after the press;
 a part that didn't go is named after "Done.":
 
 - `moderation_answer`: `case`, `answer` (right, fine, remove, onit, joke, delete), `strike`. Staff; Remove it only on a
-  member below the presser. The card's Right call, It's fine, Remove it (with or without the strike), I'm on it, It was
-  a joke, Delete it.
+  member below the presser; Right call, It's fine, Remove it and Delete it never on the person's own message. The card's
+  Right call, It's fine, Remove it (with or without the strike), I'm on it, It was a joke, Delete it.
 - `moderation_undo`: `case`. Staff; what would unban (a ban, or a strike whose step banned them) needs Ban Members, a
   staff timeout Timeout Members (it is lifted only while it is still the case's, read first: when Discord doesn't
   answer that read, nothing is done). A ban is lifted only while it is the member's newest ban or unban: one a newer

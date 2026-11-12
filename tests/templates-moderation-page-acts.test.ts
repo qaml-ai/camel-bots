@@ -419,6 +419,56 @@ test("Undo, Accept, Remove strike and Allow appeals: never on one's own case, an
   } finally { rig.close(); }
 });
 
+// Security round three, ruling 44: one's own flag isn't one's to answer; Stop appeals asks the role order Allow
+// appeals asks; a refused Remove a strike on a card says why.
+test("Right call, It's fine and Remove it on one's own flag (flagged before they were staff) are refused on the card and the page, and the page offers none; Stop appeals is refused on a member at the presser's role; History's Remove a strike says why it was refused", options, async () => {
+  const rig = await rigWith();
+  try {
+    const mo = newAccount(300, "Mo"), ivy = newAccount(300, "Ivy");
+    const removal = await aiRemoval(rig, mo, snowflake()), unsure = await unsureFlag(rig, mo, snowflake());
+    decideWith(rig, {});
+    for (const person of [mo, ivy]) rig.roles.set(person.id, new Set([MODERATOR]));
+    rig.inServer.set(`${GUILD}:${mo.id}`, ["manageServer", "timeout", "kick", "ban", "manageMessages"]);
+    const asMo = (op: "data" | "method", name: string, args: Record<string, unknown>) => rig.page(op, `moderation_${name}`, args, { user: mo, rights: "manager" });
+    const own = "You can't answer your own case.";
+    const before = cases(rig);
+    const presses = [
+      await press(rig, `moderation:right:${removal}`, cardOf(rig, removal), { user: mo }), await press(rig, `moderation:fine:${unsure}`, cardOf(rig, unsure), { user: mo }),
+      await press(rig, `moderation:rm:${unsure}`, cardOf(rig, unsure), { user: mo }), await press(rig, `moderation:del:${unsure}`, cardOf(rig, unsure), { user: mo }),
+    ];
+    for (const run of presses) assert.equal(replyText(run), own);
+    for (const args of [{ case: removal, answer: "right" }, { case: unsure, answer: "fine" }, { case: unsure, answer: "remove" }, { case: unsure, answer: "remove", strike: false }]) {
+      refused(await asMo("method", "answer", args), own);
+    }
+    assert.deepEqual(cases(rig), before, "both flags still open, the rule untaught");
+    const rows = (await asMo("data", "cases", { view: "open" })).outcome.result as { rows: Array<Record<string, unknown>> };
+    assert.deepEqual(rows.rows.map(row => [row.case_id, row.can_right, row.can_undo, row.can_remove, row.can_fine]), [[removal, false, false, false, false], [unsure, false, false, false, false]]);
+    for (const id of [removal, unsure]) {
+      const window = (await asMo("data", "case", { case: id })).outcome.result as Record<string, unknown>;
+      assert.deepEqual([window.can_right, window.can_remove, window.can_fine], [false, false, false], `case ${id}`);
+    }
+
+    // Stop appeals: Ivy shares Mo's highest role.
+    ok(await rig.command("mod warn", { member: ivy.id, reason: "be kind" }));
+    const warn = lastCase(rig, ivy.id);
+    ok(await appealFrom(rig, warn, ivy));
+    const below = "You can only stop appeals of members whose highest role is below yours.";
+    assert.equal(replyText(await press(rig, `moderation:noappeal:${ivy.id}`, appealCardOf(rig, warn), { user: mo })), below);
+    refused(await asMo("method", "appeal", { case: warn, answer: "stop" }), below);
+    assert.equal(noAppeals(rig, ivy.id), 0);
+    ok(await method(rig, "appeal", { case: warn, answer: "stop" }));
+    assert.equal(noAppeals(rig, ivy.id), 1, "the owner's goes through");
+
+    // History's Remove a strike on Mo's own strike: refused, in words, and History is left as it was.
+    const history = await rig.command("mod history", { member: mo.id }, { user: mo, permissions: ["timeout"] });
+    ok(history);
+    const picked = await rig.click(`moderation:unstrike:${mo.id}`, { user: mo, messageId: rig.lastMessageId(history), values: [String(removal)] });
+    assert.equal(replyText(picked), own);
+    assert.deepEqual(picked.calls.filter(call => call.method === "edit"), []);
+    assert.deepEqual(rig.query("select case_id from moderation_cases where guild_id = ? and cleared = 1", GUILD), []);
+  } finally { rig.close(); }
+});
+
 // Security round three, ruling 42: an old ban case lifts only its own ban, never one a newer case made.
 test("A 1-day ban that ran out, then a 7-day ban: Undo on the old ban's card and Accept on its appeal on the page lift nothing, and say the ban changed since; the window says so before; the new ban stands", options, async () => {
   const rig = await rigWith();

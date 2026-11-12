@@ -195,11 +195,13 @@ export async function checkAppeal(event: InteractionEvent, ctx: Ctx, core: ModCo
   await ctx.reply(privately(text));
 }
 
-/** Stop their appeals (harassment): later ones are refused. */
+/** Stop their appeals (harassment): later ones are refused. Who it is about asks what Allow appeals asks: not one's own, and only below. */
 export async function stopAppeals(ctx: Ctx, core: ModCore, guild: string, by: Actor, member: string): Promise<Result> {
   const stop = await notStaff(ctx, core, guild, by.id);
   if (stop) return stop;
   if (!isId(member)) return refuse("nothing", "");
+  const theirs = await mayTakeBack(core, guild, by.id, member, "stop appeals of");
+  if (theirs) return theirs;
   await ctx.sql.exec("insert into moderation_members (guild_id, user_id, first_seen, no_appeals) values (?, ?, ?, 1) on conflict (guild_id, user_id) do update set no_appeals = 1", guild, member, Date.now());
   return { ok: true, text: "Their appeals will be refused from now on." };
 }

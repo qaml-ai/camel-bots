@@ -468,7 +468,7 @@ async function openRows(cases: Case[], view: View): Promise<Row[]> {
   const steps = parseSteps(settings.steps).steps, reach = await undoReach(ctx, guild, cases, now);
   const rows: Row[] = [];
   for (const c of cases) {
-    const name = view.name(c), kind = cardKind(c), deleted = (notesOf(c).embed?.title ?? "").startsWith("Deleted ·");
+    const name = view.name(c), kind = cardKind(c), deleted = (notesOf(c).embed?.title ?? "").startsWith("Deleted ·"), mine = c.user_id === who.user.id;
     const shown = kind ?? (c.kind === "remove" ? "removal" : c.kind);
     const urgent = shown === "urgent" || shown === "minorsHeld";
     const row: Row = {
@@ -477,10 +477,11 @@ async function openRows(cases: Case[], view: View): Promise<Row[]> {
       tone: urgent ? "danger" : shown === "unsure" || shown === "safety" ? "warning" : "default",
       ...(c.text ? { text: cut(cleanText(c.text), 500) } : { gone_line: onlyFiles(c, now) ? PAGE.files(filesOf(c)) : PAGE.textGone }), rule: ruleName(server, c),
       channel_id: c.channel_id, channel_name: await view.channel(c.channel_id),
-      can_right: staff && (kind === "removal" || kind === "urgent"),
-      can_undo: staff && c.user_id !== who.user.id && MERGED_UNDO.includes(kind ?? "") && (!reach.lifts(c) || await view.viewer.may("ban")),
-      can_remove: staff && kind === "unsure", can_fine: staff && kind === "unsure",
-      can_onit: staff && kind === "safety", can_joke: staff && kind === "safety", can_delete: staff && kind === "minorsHeld" && !deleted,
+      // Never the viewer's own flag: no Right call, It's fine, Remove it, Delete it or Undo on it (buttons.ts).
+      can_right: staff && !mine && (kind === "removal" || kind === "urgent"),
+      can_undo: staff && !mine && MERGED_UNDO.includes(kind ?? "") && (!reach.lifts(c) || await view.viewer.may("ban")),
+      can_remove: staff && !mine && kind === "unsure", can_fine: staff && !mine && kind === "unsure",
+      can_onit: staff && kind === "safety", can_joke: staff && kind === "safety", can_delete: staff && !mine && kind === "minorsHeld" && !deleted,
     };
     if (c.message_id && messageUp(c)) row.message_id = c.message_id;
     if (c.score > 0) row.ai_line = PAGE.ai(Math.round(c.score * 100));
@@ -646,26 +647,26 @@ async function caseDetail(args: Args, who: PageCaller, ctx: Ctx, core: ModCore):
   const guild = who.guild.id, now = Date.now(), kind = cardKind(c), appeal = appealOf(c);
   const server = await readServer(ctx, guild), settings = await core.settings(guild), view = viewer(who);
   const name = (await namesOf(ctx, guild, [c]))(c), handled = await handledName(ctx, core, who, c);
-  const removal = kind === "removal" || kind === "urgent";
-  const can_right = removal && c.status === "open" && await view.staff();
+  const removal = kind === "removal" || kind === "urgent", mine = c.user_id === who.user.id;
+  const can_right = removal && !mine && c.status === "open" && await view.staff();
   const undoable = ((removal || kind === "minorsHeld") && c.status === "open") || (kind === "staff" && c.status === "right");
   const reach = await undoReach(ctx, guild, [c], now);
   // Never on one's own case (a take-back: buttons.ts undoCase, mayTakeBack), nor beside Accept while an appeal the page
   // can answer waits: Accept is the undo there, and tells them (one in a ticket keeps Undo).
-  const mine = c.user_id === who.user.id, waits = Boolean(appeal && !appeal.answer && !inTicket(appeal));
+  const waits = Boolean(appeal && !appeal.answer && !inTicket(appeal));
   const can_undo = undoable && !mine && !waits && await view.staff() && (!reach.lifts(c) || await view.may("ban")) && (kind !== "staff" || c.kind !== "timeout" || await view.may("timeout"));
   const can_answer = waits && await view.staff();
   const has_message = !c.by_id && ["remove", "unsure", "urgent", "safety"].includes(c.kind);
   const row: Row = { has_message, can_right, can_undo, can_answer, can_accept: !mine && await mayAccept(c, can_answer, view, reach.standing),
-    can_stop: Boolean(appeal) && await view.staff() && !await stopped(ctx, guild, c.user_id),
+    can_stop: Boolean(appeal) && !mine && await view.staff() && !await stopped(ctx, guild, c.user_id),
     // A ban a newer case changed since doesn't stand, whatever its own status (standingBans).
     stands_line: c.kind === "ban" && c.status === "right" && !reach.standing.has(c.case_id) ? PAGE.stands.banChanged : stands(c, handled, kind === "safety") };
   // A flag still open has the buttons its Needs a look row has, with their lines (openRows), while Needs a look holds it
   // (its 30 days: older ones are History's alone).
   const flag = c.status === "open" && c.at > now - LOOK_MS && ["unsure", "safety", "minorsHeld"].includes(kind ?? "") && await view.staff();
   const deleted = (notesOf(c).embed?.title ?? "").startsWith("Deleted ·");
-  Object.assign(row, { can_remove: flag && kind === "unsure", can_fine: flag && kind === "unsure", can_onit: flag && kind === "safety", can_joke: flag && kind === "safety",
-    can_delete: flag && kind === "minorsHeld" && !deleted });
+  Object.assign(row, { can_remove: flag && !mine && kind === "unsure", can_fine: flag && !mine && kind === "unsure", can_onit: flag && kind === "safety", can_joke: flag && kind === "safety",
+    can_delete: flag && !mine && kind === "minorsHeld" && !deleted });
   if (row.can_remove) {
     const steps = parseSteps(settings.steps).steps, strikes = await strikesOf(ctx, guild, [c.user_id], settings, now);
     Object.assign(row, removeLine(ruleOf(server, c), server, name, steps, strikes.get(c.user_id) ?? 0));
