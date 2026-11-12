@@ -164,16 +164,21 @@ after the press; a part that didn't go is named after "Done.":
   one a newer case replaced (a timed ban that ran out too, as its end is a case) are refused before anything changes,
   so the member is never told their appeal was accepted while they stay banned. The refusal follows what replaced it:
   after an unban (its time's end, or anyone's) there is no ban to lift, and staff aren't told to unban. Accept on a
-  strike whose step's ban had its own appeal kept is refused the same way. The card's Undo: on a removal card, every
-  removal on it still open.
+  strike whose step's ban had its own appeal kept is refused the same way. The module knows a ban by its case: the
+  raid's bans, and bans this bot makes outside the module, write none, so for someone banned that way "no ban to lift"
+  and "join again" can be untrue. A ban or unban made in Discord itself is known from its audit log entry (the bot
+  asks for View Audit Log): without one, a timed ban's end can lift a newer ban given in Discord. The card's Undo: on
+  a removal card, every removal on it still open.
 - `moderation_unstrike`: `case`. Staff. The `/mod history` card's Remove a strike.
 - `moderation_act`: `member`, `what` (warn, timeout, kick, ban, note), `reason`, `note`, `length`, `delete`. Staff,
   and the action's own: Timeout Members (warn, timeout), Kick Members, Ban Members; a note needs staff only; a bot gets
   no strike. `/mod warn`,
   `timeout`, `kick`, `ban`, the card's forms, the `/mod history` card's Add a note.
 - `moderation_appeal`: `case`, `answer` (accept, keep, stop), `note`. Staff; accepting a ban's case needs Ban
-  Members, a timeout's appeal Timeout Members. The card's Accept, Keep it, Stop their appeals. An accepted kick's
-  answer (Check my appeal) says they can join again only while no ban of theirs stands.
+  Members, a timeout's appeal Timeout Members. The card's Accept, Keep it, Stop their appeals. While a ban of theirs
+  stands (another one, or one since), an accepted appeal's answer (its DM, or Check my appeal, read at the press) says
+  what was taken back and that they stay banned: never "Good news", "You're unbanned" or "join again". Accept on a
+  timed ban ends its timer, as Undo does.
 - `moderation_allow_appeals`: `member`. Staff. New, and it has no card: it clears what Stop their appeals set, and is
   recorded as a case (`allowappeals`, "Appeals allowed again by").
 - `moderation_raid`: `raid`, `what` (end, not, ban), `accounts` (Ban's window's count: it bans at most that many, the
