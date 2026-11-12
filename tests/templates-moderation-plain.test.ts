@@ -504,20 +504,22 @@ test("actOnMember: staff, then the action's own Discord permission, a length a f
     rig.refusals.set("ban", BOT_BELOW);
     const refused = await act(ADA, IDS.bo, BAN);
     rig.refusals.delete("ban");
-    assert.deepEqual(refused.answer, { ok: false, why: "discord", text: "Discord won't let the bot ban That member. Its role must be above theirs (Server Settings > Roles), and it needs Ban Members." });
+    // Bo has no case with his name, so his member's (code review L6; the test host names a member "user <id>").
+    assert.deepEqual(refused.answer, { ok: false, why: "discord", text: `Discord won't let the bot ban user ${IDS.bo}. Its role must be above theirs (Server Settings > Roles), and it needs Ban Members.` });
     assert.deepEqual(cards(refused.run), [], "no card for what didn't happen");
     assert.equal(calls(refused.run, "dm").length, 2, "told, then told it didn't happen");
     assert.equal(cases(rig).length, before, "no refusal left a case");
     assert.deepEqual([statusOf(rig, removal.caseId), statusOf(rig, unsure.case_id)], ["open", "open"]);
 
-    // Done. A flag that is another member's, or another server's, names nobody and is left alone.
+    // Done. A flag that is another member's, or another server's, is left alone, and its name isn't theirs: their
+    // member's is (code review L6).
     const strike = await act(ADA, ivy.id, { action: "warn", reason: "be kind" }, unsure.case_id);
     assert.deepEqual([strike.answer.ok, strike.answer.text], [true, `Gave <@${ivy.id}> a strike. They have 1 now.`]);
-    assert.equal(nameOn(rig, strike.answer.case!), "That member");
+    assert.equal(nameOn(rig, strike.answer.case!), `user ${ivy.id}`);
     assert.equal(statusOf(rig, unsure.case_id), "open");
     const other = await act(ADA, IDS.bo, AN_HOUR, 700);
     assert.deepEqual([other.answer.ok, other.answer.text], [true, `Timed out <@${IDS.bo}> for 1 hour.`]);
-    assert.equal(nameOn(rig, other.answer.case!), "That member");
+    assert.equal(nameOn(rig, other.answer.case!), `user ${IDS.bo}`);
     assert.equal(statusInB(rig, 700), "open");
 
     // From the member's own Unsure flag: their name, and the flag is a right call.

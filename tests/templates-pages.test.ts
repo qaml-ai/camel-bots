@@ -230,7 +230,8 @@ test("who may read and who may act, and what each check asks of Discord", option
       editor: { open: ["refused", M], manage: ["refused", P], bans: ["refused", P], staff: ["refused", P] },
       manager: { open: ["runs", M], manage: ["runs", P], bans: ["refused", P], staff: ["refused", P] },
       staff: { open: ["runs", M], manage: ["camel", NONE], bans: ["camel", NONE], staff: ["runs", P] },
-      member: { open: ["runs", M], manage: ["camel", NONE], bans: ["camel", NONE], staff: ["refused", P] },
+      // Someone who holds nothing at all is also read as a member: a timed-out member may hold that little (L7).
+      member: { open: ["runs", M], manage: ["camel", NONE], bans: ["camel", NONE], staff: ["refused", [...P, ...M]] },
     };
     assert.deepEqual(await gateTable(rig, "data", {}), reads);
     assert.deepEqual(await gateTable(rig, "method", {}), actions);

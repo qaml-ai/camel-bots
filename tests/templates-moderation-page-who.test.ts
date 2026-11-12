@@ -624,7 +624,8 @@ test("no input takes the server or the person (and one sent anyway is turned awa
   }
 
   // A method names exactly what is missing: for someone who holds nothing (whom camel calls owner), Manage Server alone.
-  for (const [short, args] of acts(w)) gated(await rig.pageAs("member", "method", name(short), args, { rights: "owner" }), WORDS.manage);
+  // (Holding nothing at all, their member is read too: a timed-out member may hold that little. Code review L7.)
+  for (const [short, args] of acts(w)) gated(await rig.pageAs("member", "method", name(short), args, { rights: "owner" }), WORDS.manage, ["memberPermissions", "fetchMember"]);
   // A read that needed anything past Manage Server would ask Discord about a manager and stop one who holds nothing.
   const key = `${GUILD_A}:${IDS.bo}`;
   rig.inServer.set(key, []);

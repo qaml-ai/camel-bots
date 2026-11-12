@@ -1250,7 +1250,15 @@ async function refusals(): Promise<Refusal[]> {
     rig.refusals.set("ban", "Discord refused it: 403 (50001) Missing Access");
     await no("act", "discord", "Discord said no. Try again in a minute.", call("act", { member: quinn.id, what: "ban" }), false);
     rig.refusals.set("ban", BOT_BELOW);
-    await no("act", "discord", "Discord won't let the bot ban them. Its role must be above theirs (Server Settings > Roles), and it needs Ban Members.", call("act", { member: quinn.id, what: "ban" }), false);
+    // Quinn has no case with a name, so his member's (code review L6), as a live server names him.
+    const named = host.fetchMember!;
+    host.fetchMember = async function (this: unknown, ...args: unknown[]) {
+      const member = (await named.apply(this, args)) as Record<string, unknown> | null;
+      return member && args[1] === quinn.id ? { ...member, name: "Quinn" } : member;
+    };
+    try {
+      await no("act", "discord", "Discord won't let the bot ban Quinn. Its role must be above theirs (Server Settings > Roles), and it needs Ban Members.", call("act", { member: quinn.id, what: "ban" }), false);
+    } finally { host.fetchMember = named; }
     rig.refusals.delete("ban");
 
     // moderation_allow_appeals

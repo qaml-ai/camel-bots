@@ -4,9 +4,10 @@
 // is camel's (rig.page, rig.pageAs), a press is Discord's (rig.click).
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import type { CommandPermission } from "../src/types.ts";
 import { IDS, type PageAs, type PagePerson, type Run, type TemplateRig } from "./template-harness.ts";
 import {
-  all, ALERTS, BO, cases, CY, DAY, decideWith, fireTimers, HOUR, message, MODERATOR, newAccount, ok, replyText, rigWith, send, skip, snowflake, TIMED_OUT,
+  all, ALERTS, BO, cases, CY, DAY, decideWith, fireTimers, host, HOUR, message, MODERATOR, newAccount, ok, replyText, rigWith, send, skip, snowflake, TIMED_OUT,
   type Person,
 } from "./templates-moderation-rig.ts";
 
@@ -85,7 +86,7 @@ function refused(run: Run, words: string) {
 }
 
 /** A moderator by role, with these Discord permissions (Ada, the owner, has every one). */
-function moderator(rig: TemplateRig, name: string, holds: string[]): Person {
+function moderator(rig: TemplateRig, name: string, holds: CommandPermission[]): Person {
   const person = newAccount(300, name);
   rig.roles.set(person.id, new Set([MODERATOR]));
   rig.inServer.set(`${GUILD}:${person.id}`, holds);
@@ -357,9 +358,16 @@ test("L6: Warn on the page for a member whose only case is a note (no name kept)
   try {
     decideWith(rig, {});
     const lee = newAccount(300, "Lee");
-    ok(await rig.member("join", { user: lee }));
     ok(await method(rig, "act", { member: lee.id, what: "note", note: "watch the links" }));
-    ok(await method(rig, "act", { member: lee.id, what: "warn", reason: "be kind" }));
+    // Lee's member as a live server gives it (the test host names only the event's person).
+    const real = host.fetchMember!;
+    host.fetchMember = async function (this: unknown, ...args: unknown[]) {
+      const member = (await real.apply(this, args)) as Record<string, unknown> | null;
+      return member && args[1] === lee.id ? { ...member, name: "Lee" } : member;
+    };
+    try {
+      ok(await method(rig, "act", { member: lee.id, what: "warn", reason: "be kind" }));
+    } finally { host.fetchMember = real; }
     assert.deepEqual(rig.query<{ kind: string; user_name: string }>("select kind, user_name from moderation_cases where guild_id = ? and user_id = ? order by case_id", GUILD, lee.id),
       [{ kind: "note", user_name: "" }, { kind: "warn", user_name: "Lee" }]);
   } finally { rig.close(); }
