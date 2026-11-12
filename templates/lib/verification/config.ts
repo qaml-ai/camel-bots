@@ -192,6 +192,8 @@ export const TEXT = {
   },
   approve: "Approve", deny: "Deny", more: "More",
   onlyStaff: "Only staff can do that.",
+  timedOut: "You're timed out in this server, so you can't do that until it ends.",
+  needKick: "You need Kick Members to remove them from the server. Deny without removing them, or ask someone who has it.",
   letIn: (staff: string, when: string) => `✅ ${staff} let them in ${when}.`,
   saidNo: (staff: string, when: string, reason: string | null) => `🛑 ${staff} said no ${when}.${reason ? ` They were told ${quote(reason)}.` : ""}`,
   alreadyLetIn: (staff: string) => `${staff} already let them in.`,
@@ -359,4 +361,111 @@ export const TEXT = {
   roleTooStrong: (role: string) => `${role} can manage the server or ban people. People who pass would get that too. Choose a role that only opens the server.`,
   roleManaged: (role: string) => `${role} is managed by an integration, so nobody can give it. Choose another role.`,
   roleIsStaff: (role: string) => `${role} is a staff role here. Choose a role that only opens the server.`,
+};
+
+const and = (words: readonly string[]) => (words.length < 2 ? words.join("") : `${words.slice(0, -1).join(", ")} and ${words[words.length - 1]}`);
+const people = (count: number) => `${count} ${count === 1 ? "person" : "people"}`;
+
+/**
+ * The dashboard's words (page.tsx, dashboard.ts): every sentence a handler sends to the page, in the cards' voice. The
+ * page's fixed labels are in page.tsx. No Discord markup here: names come in plain, ages and lengths written already
+ * ("5 hours"), commands as people type them ("verify pending").
+ */
+export const PAGE = {
+  setup: (setup: string) => `Not set up yet. Run /${setup} in Discord, in the channel where the Verify button should go.`,
+  help: (pending: string, lookup: string) => `Staff without Manage Server keep using the cards in your staff channel, /${pending} and /${lookup}.`,
+  oldest: (wait: string) => `The longest wait is ${wait}.`,
+  never: (count: number) => `${people(count)} joined in the last 7 days and never pressed Verify.`,
+
+  raidStarted: (ago: string, reason: string) => `Started ${ago} ago.${reason ? ` ${reason}` : ""}`,
+  raidEnds: (left: string) => `It ends by itself in ${left} if things calm down.`,
+  denyAllTitle: (count: number) => `Deny all ${count}?`,
+  denyAllLabel: (count: number) => TEXT.denyAll(count),
+  denyAllLine: `They'll be told “${DENY_ALL_REASON}” Anyone who starts waiting after this opened keeps waiting.`,
+  quietHint: (at: number, joins: boolean) =>
+    `Raid mode turns on at ${at} new accounts in 2 minutes, or ${at * RAID_ANY_AGE} of any age${joins ? `, or ${at} joins in a minute` : ""}.`,
+  quietManual: "Raid mode at is 0, so raid mode only turns on when staff turn it on.",
+
+  account: (made: string, joined: string | null) => `Their Discord account was made ${made} ago.${joined ? ` They joined ${joined} ago.` : ""}`,
+  /** Activity's Details: how old the account was. */
+  accountAge: (age: string) => `Account ${age} old.`,
+  why: (reasons: string) => TEXT.reviewWhy(reasons),
+  roblox: (name: string, rank: string | null) => `Their Roblox account is ${name}${rank ? `, ${rank}` : ""}.`,
+  minecraft: (name: string, edition: string) => `${name} (${edition}, claimed)`,
+  question: (question: string) => `They were asked “${question}”`,
+  misses: (count: number) => `Missed ${count} ${count === 1 ? "time" : "times"} in the last 24 hours.`,
+  onBreak: (left: string) => `On a break. They can try again in ${left}.`,
+  denials: (count: number) => `Turned away ${count} times.`,
+  someone: "someone",
+  staffMember: "a staff member",
+  you: "you",
+  unknown: "Unknown member",
+
+  tag: { left: "Left the server", deniedBefore: "Turned away before", denied: "Turned away", removed: "Verification removed", young: "New account" },
+  /** What each kind of event is called in Activity and a member's last 30 days, and the What filter's first choice. */
+  what: { all: "Everything", pass: "Got in", staff: "Waited for staff", miss: "Missed", start: "Pressed Verify", join: "Joined", kick: "Removed" },
+  /** Where someone stopped (their open step), and the Stopped at filter's first choice. */
+  step: { any: "Anywhere", emoji: "The emoji", question: "The question", agree: "The rules", roblox: "Linking Roblox", minecraft: "Their Minecraft name", break: "On a break", none: "Not on a step" },
+  by: { denied: (who: string) => `Turned away by ${who}.`, removed: (who: string) => `Verification removed by ${who}.` },
+
+  status: {
+    waiting: (wait: string, why: string) => `Waiting for staff for ${wait}${why ? ` because ${why}` : ""}.`,
+    denied: (who: string, ago: string) => `Turned away by ${who} ${ago} ago.`,
+    removed: TEXT.recordRemoved,
+    verified: (ago: string, how: string) => `Verified ${ago} ago${how ? ` ${how}` : ""}.`,
+    letIn: (who: string, ago: string) => `Let in by ${who} ${ago} ago.`,
+    away: (who: string) => `Let in by ${who} while they were away. They get in with one tap when they come back.`,
+    started: (ago: string) => `Pressed Verify ${ago} ago and didn't finish.`,
+    hasRole: "Has the Verified role.",
+    none: "Hasn't pressed Verify.",
+    notIn: "They aren't in the server.",
+    left: (ago: string) => `They left the server ${ago} ago.`,
+  },
+  missing: {
+    notStaff: "You can read this because you made or edit the bot. To act here, you need Manage Server in this server.",
+    kick: "You need Kick Members to remove them from the server too.",
+  },
+
+  refusal: {
+    staff: "Only verification staff can do that. Staff are people with a staff role or a moderator permission here.",
+    timedOut: TEXT.timedOut,
+    kick: TEXT.needKick,
+    own: "That's your own record. Ask another staff member to do it.",
+    letIn: (who: string) => `${who} already let them in.`,
+    saidNo: (who: string) => `${who} already turned them away.`,
+    notWaiting: "They aren't waiting for staff any more. Reload the page to see where they are.",
+    notIn: "They aren't in the server any more.",
+    verified: "They're verified already.",
+    notVerified: "They aren't verified, so there's nothing to remove.",
+    noLink: "They have no Minecraft name linked.",
+    nobody: "Nobody is waiting for staff now.",
+    raidOff: "Raid mode isn't on any more.",
+    raidOn: "Raid mode is on already. Press Keep it on for 2 hours to make it longer.",
+    length: "Pick a length from 5 minutes to 24 hours.",
+    notSetUp: (setup: string) => `Verification isn't set up yet. Run /${setup} in Discord first.`,
+    panel: "The bot couldn't post in the verify channel. Add the bot to that channel, then try again.",
+    hidden: "This setting isn't used in this bot. Reload the page.",
+    reload: "This page is out of date. Reload it and try again.",
+    busy: "Discord didn't answer. Try again in a minute.",
+  },
+  done: {
+    approved: "Approved. They get a ping in the verify channel.",
+    queued: "Approved. Their roles are on the way, which can take a minute or two.",
+    roleRefused: "Approved, but the bot couldn't give the Verified role. In Server Settings > Roles, drag the bot's role above it.",
+    left: "They left the server. If they come back, they get in with one tap.",
+    denied: "Turned away. They see your reason the next time they press Verify.",
+    deniedRemoved: "Turned away. They're being removed from the server too.",
+    deniedAll: (count: number, left: number) => `Turned away ${count}.${left ? ` ${people(left)} who started waiting since ${left === 1 ? "is" : "are"} still waiting.` : ""}`,
+    verified: "Verified. They have the Verified role now.",
+    verifyRefused: "The bot couldn't give the Verified role. In Server Settings > Roles, drag the bot's role above it.",
+    removed: "Their verification is removed. They verify again from the start.",
+    reset: "Reset. Their misses, breaks and any denial are cleared.",
+    unlinked: "Their Minecraft name is unlinked.",
+    raidOn: (left: string) => `Raid mode is on for ${left}.`,
+    raidOff: "Raid mode is off.",
+    raidKept: "Raid mode stays on for 2 more hours.",
+    posted: "Posted the Verify button again in the verify channel.",
+    saved: (labels: readonly string[]) => `Saved ${and(labels)}.`,
+    nothing: "Nothing changed.",
+  },
 };
