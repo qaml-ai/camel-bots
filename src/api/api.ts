@@ -1325,7 +1325,7 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
   route("GET", "/api/servers/:guild/bots/:bot/roles", async (_request, params, context) =>
     ok(S.ConfigRoles, await guildAccess().roles(signedIn(context), params.guild, params.bot)));
   route("GET", "/api/servers/:guild/bots/:bot/emojis", async (_request, params, context) =>
-    ok(ConfigEmojis, await guildAccess().emojis(signedIn(context), params.guild, params.bot)));
+    ok(ConfigEmojis, await pageApi().emojis(signedIn(context), params.guild, params.bot)));
   route("GET", "/api/guilds/:guild/channels", async (request, params, context) => {
     const session = signedIn(context);
     // ?bot: as that bot's own Discord app sees them, when it has one.

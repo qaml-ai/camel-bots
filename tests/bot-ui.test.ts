@@ -55,7 +55,7 @@ test("args are checked against the input: unknown fields, wrong types and bounds
   assert.match(jsonValueProblem(input, { limit: 1.5 })!, /integer/);
   assert.match(jsonValueProblem(DEFAULT_INPUT, { call: { rights: "owner" } })!, /call: no such field/);
   assert.match(jsonValueProblem(DEFAULT_INPUT, new Date())!, /plain JSON/);
-  assert.match(jsonValueProblem({ type: "object", properties: { s: { type: "string" } } }, { s: "x".repeat(40_000) })!, /32 KiB/);
+  assert.match(jsonValueProblem({ type: "object", properties: { s: { type: "string" } } }, { s: "x".repeat(140_000) })!, /128 KiB/);
 });
 
 test("the call is built from the server's viewer alone: nothing else in the request becomes part of it", () => {

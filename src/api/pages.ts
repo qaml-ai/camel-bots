@@ -131,6 +131,11 @@ function checkAcross(compiled: ReadonlyArray<{ path: string; result: Extract<Pag
       continue;
     }
     if (!checkedNames.has(key)) continue;
+    if (first.type === "reorder" || field.type === "reorder") {
+      refuse({ file: field.source.path, line: field.source.line, code: "field_conflict", part: field.part ?? "Field", prop: "name",
+        message: `bot.method("${field.method}") uses ids for its reorder list. Give the other control its own method. For example, write action={bot.method("saveFields")}.` });
+      continue;
+    }
     const declaration = (entry: typeof field) => entry.type === "FieldList" ? "a FieldList" : `type="${entry.type}"${entry.multiple ? " multiple" : " without multiple"}`;
     const [group, child] = first.name.split("[].");
     const exampleField = `<Field name="${child ?? first.name}" label="Choice" type="${first.type}"${first.multiple ? " multiple" : ""} />`;
@@ -154,6 +159,22 @@ function checkAcross(compiled: ReadonlyArray<{ path: string; result: Extract<Pag
       file: arg.source.path, line: arg.source.line, code: "field_arg_clash", part: arg.part, prop: "args",
       message: `bot.method("${arg.method}") gets "${arg.name}" from args here and from a ${field.type} Field in ${field.source.path}. The server checks that Field's value, so give the arg its own name. For example, write args={{ current_${arg.name}: row.${arg.name} }}.`,
     });
+  }
+  // Missing lists and ids are refused by the server, including calls from old tabs. Every authored caller must send them.
+  const callers = compiled.flatMap(({ result }) => result.methodCallers);
+  const requirements = new Map<string, { reorder: boolean; lists: Set<string> }>();
+  for (const caller of callers) {
+    const required = requirements.get(caller.method) ?? { reorder: false, lists: new Set<string>() };
+    required.reorder ||= caller.reorder;
+    for (const name of caller.lists) required.lists.add(name);
+    requirements.set(caller.method, required);
+  }
+  for (const caller of callers) {
+    const required = requirements.get(caller.method)!;
+    if (required.reorder && !caller.reorder || required.lists.size && (caller.part !== "Form" || [...required.lists].some(name => !caller.lists.includes(name)))) {
+      refuse({ file: caller.source.path, line: caller.source.line, code: "method_callers", part: caller.part, prop: "action",
+        message: `bot.method("${caller.method}") ${required.reorder ? "is a reorder method" : `requires every Form to hold the same FieldLists (${[...required.lists].join(", ")})`}. Give this caller its own method. For example, write action={bot.method("saveOther")}.` });
+    }
   }
 }
 

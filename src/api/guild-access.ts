@@ -54,7 +54,7 @@ function pageRightsFor(owner: boolean, other: boolean, member: ListedGuild | und
 }
 
 /** What channel and role settings need of Bots: the listings (as the bot's app sees them) and the save-time check. */
-export type ConfigTargets = Pick<Bots, "configChannels" | "configRoles" | "configEmojis" | "configMembers" | "checkLiveConfigTargets">;
+export type ConfigTargets = Pick<Bots, "configChannels" | "configRoles" | "pickerEmojis" | "configMembers" | "checkLiveConfigTargets">;
 
 export class GuildAccess {
   private readonly db: Db;
@@ -134,7 +134,8 @@ export class GuildAccess {
 
   /** Server emojis, with the same rights as the role picker. */
   async emojis(session: Session, guild: string, bot: string): Promise<{ emojis: ConfigEmoji[] }> {
-    return { emojis: await (await this.pickerAccess(session, guild, bot)).configEmojis(guild, bot) };
+    // PageRoutes charged this request already, even when the shared copy answers it without a Discord read.
+    return { emojis: await (await this.pickerAccess(session, guild, bot)).pickerEmojis(guild, bot, [], () => {}) };
   }
 
   /** People in the server, with the same access check as the settings' channel picker. */

@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { compilePage, type PageContext } from "../src/shared/pages/compile.ts";
 import { compilePages } from "../src/api/pages.ts";
-import { isPageNode, type PageNode } from "../src/shared/pages/tree.ts";
+import { isPageNode, prunePage, type PageNode } from "../src/shared/pages/tree.ts";
 import type { BotManifest } from "../src/types.ts";
 
 const page = (body: string) => `import { Page, Section, Text, Stat, Progress, Message, Table, List, Form, Field, FieldList, Switch, Button, Tabs, Tab, Window, bot, config } from "@camel/ui"; export default <Page title="Test">${body}</Page>;`;
@@ -61,6 +61,7 @@ test("FieldLists have local child paths and inherit their Form's method access",
   refused(form(group("")), "field_list_fields");
   refused(form(group(Array.from({length:6},(_,i)=>field(`f${i}`)).join(""))), "field_list_fields");
   refused(form(group(field()+field())), "duplicate_field");
+  refused(form(group()+group()), "duplicate_field");
   refused(form(group(field("bad.name"))), "field_list_name");
   refused(form(group(field(), 'min={3} max={2}')), "field_list_bounds");
   for (const value of ['{}','["bad"]','[{ other: "bad" }]','bot.data("x").rows']) refused(form(group(field(), `default={${value}}`)), "field_list_default");
@@ -171,7 +172,7 @@ test("builder guesses and short confirmations say what to write", () => {
   refused(form('<List of={bot.data("rows")}>{(row)=><Text>{row.name}</Text>}</List>'),"form_list");
   refused(form(field("value","text",'description="Help"')),"unknown_prop");
   refused('<Tabs><Tab title="Queue" badge={config.count} /></Tabs>',"unknown_prop");
-  for (const confirm of ['Save','Delete now']) refused(`<Button label="Save" action={bot.method("save")} confirm="${confirm}" />`,"confirm_sentence");
+  for (const confirm of ['Save','Delete now']) refused(`<Button label="Save" action={bot.method("save")} confirm="${confirm}"><Text>Details</Text></Button>`,"confirm_sentence");
   // A short question or sentence is a confirm, as kit 1 pages write it.
   for (const confirm of ['Save settings?','Sure?','Done.']) compiled(`<Button label="Save" action={bot.method("save")} confirm="${confirm}" />`);
   const result=refused('<Button label="Save" action="change" />',"method_action");
@@ -186,7 +187,7 @@ test("cross-page checks use FieldList paths and Switch booleans regardless of pa
     ['<Switch label="On" value={true} action={bot.method("save")} />',form(field("on","text"))],
     [form(group()),form(field("questions","text"))],
   ]) for (const pair of [[left!,right!],[right!,left!]]) assert.ok(cross(pair[0]!,pair[1]!).problems.some(problem=>problem.code==="field_conflict"));
-  assert.deepEqual(cross(form(group(field("channel","channel"))),form(field("channel","text"))).problems,[]);
+  assert.deepEqual(cross(form(group(field("channel","channel"))),form(group(field("label"))+field("channel","text"))).problems,[]);
   assert.ok(cross(form(group()),'<Button label="Save" action={bot.method("save")} args={{questions:[]}} />').problems.some(problem=>problem.code==="field_arg_clash"));
   const bool=form(field("on","boolean"));
   const switches='<Switch label="On" value={true} action={bot.method("save")} />';
@@ -216,4 +217,109 @@ test("live preview validates partial literals without applying a whole-object en
   compiled(form(body,'args={{id:config.id}}'),context);
   compiled(form(field("id")+body),context);
   refused(form(body,'args={{id:"2"}}'),"live_defaults",context);
+});
+
+
+test("reorder ids conflict with Fields, args, Switches and FieldLists in either page order", () => {
+  const reorder = '<List of={bot.data("items")} reorder={bot.method("save")}>{(row)=><Text>{row.name}</Text>}</List>';
+  const manifest = { ui: { data: { items: {} }, methods: { save: { access: "guildAdmin" } } } } as unknown as BotManifest;
+  const declared = compiled(reorder).methodFields[0]!;
+  assert.deepEqual([declared.name, declared.type, declared.checked, declared.part], ["ids", "reorder", true, "List"]);
+  for (const [other, code] of [
+    [form(field("ids", "channel", "multiple")), "field_conflict"],
+    [form(field("ids", "select", 'multiple choices={[{label:"One",value:"one"}]}')), "field_conflict"],
+    ['<Button label="Save" action={bot.method("save")} args={{ids:"elsewhere"}} />', "field_arg_clash"],
+    ['<Switch label="On" name="ids" value={true} action={bot.method("save")} />', "field_conflict"],
+    [form(group().replace('name="questions"', 'name="ids"')), "field_conflict"],
+  ]) for (const bodies of [[reorder, other!], [other!, reorder]]) {
+    const result = compilePages({ "ui/a.tsx": page(bodies[0]!), "ui/b.tsx": page(bodies[1]!) }, manifest);
+    assert.ok(result.problems.some(problem => problem.code === code), JSON.stringify(result.problems));
+    assert.ok(result.problems.some(problem => /own method/.test(problem.message)));
+  }
+});
+
+test("FieldList and reorder methods require compatible callers everywhere", () => {
+  const manifest = { ui: { data: { items: {} }, methods: { save: { access: "guildAdmin" }, other: {} } } } as unknown as BotManifest;
+  const reorder = '<Table of={bot.data("items")} reorder={bot.method("save")} columns={[{key:"name",label:"Name"}]} />';
+  const callers = [form(field("title")), '<Button label="Save" action={bot.method("save")} />', '<Switch label="On" value={true} action={bot.method("save")} />'];
+  for (const owner of [form(group()), reorder]) for (const caller of callers) for (const bodies of [[owner, caller], [caller, owner]]) {
+    const result = compilePages({ "ui/a.tsx": page(bodies[0]!), "ui/b.tsx": page(bodies[1]!) }, manifest);
+    const problem = result.problems.find(problem => problem.code === "method_callers");
+    assert.ok(problem, JSON.stringify(result));
+    assert.match(problem.message, /own method.*bot.method/);
+  }
+  const cross = (a: string, b: string) => compilePages({ "ui/a.tsx": page(a), "ui/b.tsx": page(b) }, manifest);
+  assert.deepEqual(cross(form(group()), form(group(field("label")))).problems, []);
+  assert.deepEqual(cross(reorder, reorder).problems, []);
+  assert.ok(cross(form(group()), form(group().replace('name="questions"', 'name="answers"'))).problems.some(p => p.code === "method_callers"));
+  assert.deepEqual(cross(form(group()), callers[1]!.replace('method("save")', 'method("other")')).problems, []);
+});
+
+test("Form args may be overwritten by Fields, but never by showIf Fields, including row cells", () => {
+  compiled(form(field("target"), 'args={{target:"original"}}'));
+  const manifest = {ui:{methods:{save:{access:"guildAdmin"}}}} as unknown as BotManifest;
+  assert.deepEqual(compilePages({"ui/index.tsx":page(form(field("target", "channel"), 'args={{target:"original"}}'))}, manifest).problems, []);
+  compiled(form(field("target") + field("target")));
+  const hidden = field("mode", "text") + field("target", "text", 'showIf={{key:"mode",equals:"pick"}}');
+  for (const body of [hidden, group(hidden)]) {
+    const result = refused(form(body, 'args={{target:"row-42"}}'), "show_if_arg");
+    assert.match(result.problems[0]!.message, /Rename the Field, or take it out of args/);
+  }
+  const window = '<List of={bot.data("items")} opens="edit">{(row)=><Text>{row.name}</Text>}</List><Window id="edit" title="Edit">{(row)=>' + form(hidden, 'args={{target:row.id}}') + '}</Window>';
+  refused(window, "show_if_arg");
+  refused('<Button label="Save" action={bot.method("save")} args={{target:"original"}} confirm="Save changes?">' + field("target") + '</Button>', "field_arg");
+});
+
+test("literal zones must equal Intl's canonical IANA spelling, and suggestions are usable", () => {
+  for (const [written, canonical] of [["tokyo", "Asia/Tokyo"], ["london", "Europe/London"], ["paris", "Europe/Paris"], ["Z", "UTC"], ["z", "UTC"], ["US/Eastern", "America/New_York"], ["asia/tokyo", "Asia/Tokyo"]]) {
+    const result = refused(form(field("at", "datetime", `zone="${written}"`)), "field_zone");
+    assert.ok(result.problems.some(problem => problem.message.includes(`zone="${canonical}"`)));
+  }
+  for (const zone of ["UTC", "Asia/Tokyo", "America/New_York"]) assert.deepEqual(first(form(field("at", "datetime", `zone="${zone}"`)), "Field").p!.zone, { lit: zone });
+});
+
+test("live Message own args survive compilation and pruning, with collisions refused", () => {
+  const body = form(field("text", "text", 'default="Hello"') + '<Message of={bot.data("preview", {kind:"welcome"})} live />', 'args={{panel:"main"}}');
+  const tree = compiled(body).tree;
+  const args = { kind: { lit: "welcome" }, panel: { lit: "main" }, text: { lit: "Hello" } };
+  assert.deepEqual(tree.data[0]!.args, args);
+  assert.deepEqual(prunePage(tree, "owner")!.data[0]!.args, args);
+  for (const body of [form('<Message of={bot.data("preview", {kind:"welcome"})} live />', 'args={{kind:"form"}}'), form(field("kind") + '<Message of={bot.data("preview", {kind:"welcome"})} live />')]) refused(body, "live_arg_clash");
+  const privateField = field("secret", "select", 'choices={bot.data("private").choices} default="secret"');
+  const withPrivate = compiled(form(privateField + '<Message of={bot.data("preview", {kind:"welcome"})} live />')).tree;
+  assert.deepEqual(prunePage(withPrivate, "owner", { data: { private: "guildAdmin", preview: "owner" } })!.data.at(-1)!.args, { kind: {lit:"welcome"}, secret: {lit:"secret"} });
+  const publicTree = { ...withPrivate, access: "member" as const };
+  assert.deepEqual(prunePage(publicTree, "member", { methods: {save:"member"}, data: {private:"owner",preview:"member"} })!.data[0]!.args, {kind:{lit:"welcome"}});
+  const window = compiled('<List of={bot.data("items")} opens="edit">{(row)=><Text>{row.name}</Text>}</List><Window id="edit" title="Edit">{(row)=>' + form(field("text") + '<Message of={bot.data("preview", {id:row.id})} live />') + '}</Window>').tree;
+  assert.deepEqual(window.data.at(-1)!.args, { id: {row:["id"]} });
+  assert.deepEqual(prunePage(window, "owner")!.data.at(-1)!.args, { id: {row:["id"]} });
+});
+
+test("kit 3 childless and Form confirms and duplicate Form fields still compile", () => {
+  for (const confirm of ["Delete", "Ban them", "このメンバーをサーバーから追放しますか？", "确定要删除所有记录吗？"]) {
+    compiled(`<Button label="Ban" action={bot.method("save")} confirm="${confirm}" tone="danger" />`);
+    compiled(form(field(), `confirm="${confirm}"`));
+  }
+  for (const confirm of ["保存しますか？", "保存しました。", "保存して！", "保存．"]) compiled(`<Button label="Save" action={bot.method("save")} confirm="${confirm}"><Text>Details</Text></Button>`);
+  compiled(form(field() + field()));
+  refused('<Button label="Ban" action={bot.method("save")} submit="Ban" />', "submit_confirm");
+});
+
+test("scalar value props require a data field path", () => {
+  for (const body of ['<Button label={bot.data("state")} action={bot.method("save")} />', '<Tabs><Tab title="Queue" count={bot.data("state")}><Text>Queue</Text></Tab></Tabs>', '<Switch label="On" value={bot.data("state")} action={bot.method("save")} />', '<Switch label={bot.data("state")} value={true} action={bot.method("save")} />']) refused(body, "value_field");
+  compiled('<Button label={bot.data("state").label} action={bot.method("save")} /><Switch label="On" value={bot.data("state").on} action={bot.method("save")} /><Tabs><Tab title="Queue" count={bot.data("state").total}><Text>Queue</Text></Tab></Tabs>');
+});
+
+test("time and emoji defaults use the server's exact syntax", () => {
+  for (const value of ["00:00", "23:59", "12:30"]) compiled(form(field("at", "time", `default=${JSON.stringify(value)}`)));
+  for (const value of ["24:00", "12:60", "1:30", "12:30:00", 1230]) refused(form(field("at", "time", `default={${JSON.stringify(value)}}`)), "time_default");
+  for (const value of ["🇺🇸", "1️⃣", "👩🏽‍💻", "👍🏿", "👨‍👩‍👧‍👦", "❤️", "<:party:123456789012345678>"]) compiled(form(field("emoji", "emoji", `default=${JSON.stringify(value)}`)));
+  for (const value of ["word", "🙂🙂", "a🙂", "🇦", "<:party:123>", "🙂\n", 1]) refused(form(field("emoji", "emoji", `default={${JSON.stringify(value)}}`)), "emoji_default");
+});
+
+
+test("FieldList row defaults check times and emojis too", () => {
+  compiled(form(group(field("at", "time") + field("emoji", "emoji"), 'default={[{at:"18:30",emoji:"🇺🇸"}]}')));
+  refused(form(group(field("at", "time"), 'default={[{at:"25:00"}]}')), "time_default");
+  refused(form(group(field("emoji", "emoji"), 'default={[{emoji:"word"}]}')), "emoji_default");
 });

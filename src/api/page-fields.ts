@@ -1,3 +1,4 @@
+import { pageColor, pageCustomEmoji, pageEmoji, pageTime } from "../shared/pages/field-values.ts";
 import { isPageNode, resolvePath, type PageNode, type PagePath, type PageProp, type PageTree } from "../shared/pages/tree.ts";
 
 export interface PagePickerField {
@@ -18,6 +19,8 @@ export interface PagePickerField {
   key?: string;
   /** The version declares it, but none of the caller's pruned Forms or Buttons offers it. */
   offered?: false;
+  /** Conflicting stored declarations must never be checked as the last type seen. */
+  conflict?: true;
 }
 const literal = (prop?: PageProp) => prop && "lit" in prop ? prop.lit : undefined;
 const strings = (value: unknown): string[] | undefined => Array.isArray(value) ? value.filter((entry): entry is string => typeof entry === "string") : undefined;
@@ -51,13 +54,19 @@ function methodFields(trees: readonly PageTree[], method: string, found: (node: 
 /** Checked fields merged across the method's forms. The compiler keeps their types alike, by path. */
 export function pagePickerFields(trees: readonly PageTree[], method: string, checked?: ReadonlySet<string>): PagePickerField[] {
   const fields = new Map<string, PagePickerField>();
-  methodFields(trees, method, (node, name, list, key) => {
+  const declarations: Array<{ node: PageNode; name: string; list?: string; key?: string }> = [];
+  methodFields(trees, method, (node, name, list, key) => declarations.push({ node, name, list, key }));
+  const checkedIds = new Set(checked);
+  for (const { node, name, list, key } of declarations) {
+    const type = literal(node.p?.type);
+    if (list || node.t !== "Field" || ["channel", "role", "member", "date", "datetime", "duration", "color", "emoji", "time"].includes(String(type)) || literal(node.p?.multiple) === true) checkedIds.add(fieldId(name, list, key));
+  }
+  for (const { node, name, list, key } of declarations) {
     const id = fieldId(name, list, key);
     const type = node.t === "FieldList" ? "list" : node.t === "Switch" ? "boolean"
       : node.t === "List" || node.t === "Table" ? "reorder" : literal(node.p?.type);
     const multiple = literal(node.p?.multiple) === true;
-    if (typeof type !== "string" || !(list || checked?.has(id) || node.t === "Switch" || ["list", "reorder", "channel", "role", "member", "date", "datetime", "duration", "color", "emoji", "time"].includes(type)
-      || (type === "select" || type === "text") && multiple)) return;
+    if (typeof type !== "string" || !checkedIds.has(id)) continue;
     const max = literal(node.p?.max), min = literal(node.p?.min), choices = literal(node.p?.choices);
     const field: PagePickerField = { name, type: type as PagePickerField["type"], multiple,
       max: type === "reorder" ? 200 : typeof max === "number" && Number.isFinite(max) ? Math.max(1, Math.min(type === "text" && multiple ? 1000 : 25, Math.floor(max))) : 25,
@@ -72,6 +81,7 @@ export function pagePickerFields(trees: readonly PageTree[], method: string, che
     };
     const before = fields.get(id);
     if (before) {
+      if (before.conflict || before.type !== field.type || before.multiple !== field.multiple) field.conflict = true;
       field.max = Math.max(before.max, field.max);
       if (type === "channel") field.channelTypes = before.channelTypes && field.channelTypes ? [...new Set([...before.channelTypes, ...field.channelTypes])] : undefined;
       if (type === "select") field.choices = before.choices && field.choices ? [...new Set([...before.choices, ...field.choices])] : undefined;
@@ -82,7 +92,7 @@ export function pagePickerFields(trees: readonly PageTree[], method: string, che
       }
     }
     fields.set(id, field);
-  });
+  }
   return [...fields.values()];
 }
 
@@ -91,7 +101,7 @@ export function offeredFields(all: readonly PageTree[], visible: readonly PageTr
   const fields = pagePickerFields(all, method);
   // A Switch can make a plain boolean Field on another page checked too. That Field still offers the argument.
   const offered = new Map(pagePickerFields(visible, method, new Set(fields.map(identity))).map(field => [identity(field), field]));
-  return fields.map(field => offered.get(identity(field)) ?? { ...field, offered: false });
+  return fields.map(field => field.conflict ? field : offered.get(identity(field)) ?? { ...field, offered: false });
 }
 
 /**
@@ -143,18 +153,43 @@ export interface PagePickerTargets {
   channels?: readonly { id: string; kind: string }[];
   roles?: readonly { id: string }[];
   members?: ReadonlySet<string>;
-  emojis?: readonly { id: string }[];
+  emojis?: readonly { id: string; name: string }[];
 }
 const realDate = (value: string) => /^\d{4}-\d{2}-\d{2}$/.test(value) && Number.isFinite(Date.parse(value)) && new Date(value).toISOString().slice(0, 10) === value;
-const graphemes = new Intl.Segmenter("en", { granularity: "grapheme" });
-export function pageEmojiId(value: unknown): string | undefined {
-  if (typeof value !== "string") return;
-  const match = /^<a?:[A-Za-z0-9_]{2,32}:(\d{15,21})>$/.exec(value);
-  return match?.[0] === value ? match[1] : undefined;
+export const pageEmojiId = (value: unknown): string | undefined => pageCustomEmoji(value)?.id;
+
+/** Convert old tabs' colour text, including row cells, without changing the caller's object. */
+export function pageNormalizedArgs(fields: readonly PagePickerField[], args: Record<string, unknown>): Record<string, unknown> {
+  const result = { ...args };
+  for (const field of fields) {
+    if (field.type !== "color") continue;
+    if (!field.list) {
+      const color = pageColor(result[field.name]);
+      if (color !== undefined) result[field.name] = color;
+    } else {
+      const rows = result[field.list];
+      if (Array.isArray(rows)) result[field.list] = rows.map(row => {
+        const color = pageColor(record(row)[field.key!]);
+        return color === undefined ? row : { ...record(row), [field.key!]: color };
+      });
+    }
+  }
+  return result;
+}
+
+/** A handler used by a live Message is charged for each new name it looks up, whichever fetch invokes it. */
+export function pageLiveData(trees: readonly PageTree[], name: string): boolean {
+  const visit = (node: PageNode, tree: PageTree): boolean => {
+    const of = node.p?.of;
+    return node.t === "Message" && literal(node.p?.live) === true && !!of && "data" in of && tree.data[of.data]?.name === name
+      || (node.c ?? []).some(child => isPageNode(child) && visit(child, tree)) || !!node.row && visit(node.row, tree);
+  };
+  return trees.some(tree => visit(tree.root, tree));
 }
 
 /** Check shape before asking Discord. Supplied lists then decide which ids belong to this server. */
 export function pagePickerProblem(field: PagePickerField, value: unknown, targets: PagePickerTargets = {}): string | null {
+  if (field.conflict) return PAGE_CHANGED;
   const words = field.type === "duration" ? "Enter a length of time." : field.type === "date" ? "Pick a date."
     : field.type === "datetime" ? "Pick a date and time." : field.type === "color" ? "Pick a colour."
     : field.type === "emoji" ? "Pick an emoji from the list." : field.type === "time" ? "Pick a time."
@@ -170,12 +205,12 @@ export function pagePickerProblem(field: PagePickerField, value: unknown, target
   if (field.type === "boolean") return typeof value === "boolean" ? null : words;
   if (field.type === "number") return typeof value === "number" && Number.isFinite(value) ? null : words;
   if (field.type === "text" && !field.multiple) return typeof value === "string" ? null : words;
-  if (field.type === "color") return typeof value === "number" && Number.isInteger(value) && value >= 0 && value <= 0xffffff ? null : words;
-  if (field.type === "time") return typeof value === "string" && value.length === 5 && /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(value) ? null : words;
+  if (field.type === "color") return pageColor(value) !== undefined ? null : words;
+  if (field.type === "time") return pageTime(value) ? null : words;
   if (field.type === "emoji") {
-    const id = pageEmojiId(value);
-    if (id) return !targets.emojis || targets.emojis.some(emoji => emoji.id === id) ? null : words;
-    return typeof value === "string" && value.length <= 32 && /\p{Extended_Pictographic}/u.test(value) && [...graphemes.segment(value)].length === 1 ? null : words;
+    const custom = pageCustomEmoji(value);
+    if (custom) return !targets.emojis || targets.emojis.some(emoji => emoji.id === custom.id && emoji.name === custom.name) ? null : words;
+    return pageEmoji(value) ? null : words;
   }
   if (field.type === "duration") return typeof value === "number" && Number.isSafeInteger(value) && value >= 0
     && (field.min === undefined || value >= field.min) && (field.maxMs === undefined || value <= field.maxMs) ? null : words;

@@ -168,12 +168,12 @@ test("Switches register their default or named boolean, and reorder registers un
 });
 
 test("color, time and emoji check exact shapes, and custom emojis belong to the supplied server", () => {
-  for (const value of [0, 0xffffff, 0x123456]) assert.equal(pagePickerProblem(picker("color"), value), null);
-  for (const value of ["#123456", "0", -1, 0x1000000, 0.5, NaN, null]) assert.equal(pagePickerProblem(picker("color"), value), "Pick a colour.");
+  for (const value of [0, 0xffffff, 0x123456, "#123456", "123456"]) assert.equal(pagePickerProblem(picker("color"), value), null);
+  for (const value of ["#123", "0", -1, 0x1000000, 0.5, NaN, null]) assert.equal(pagePickerProblem(picker("color"), value), "Pick a colour.");
   for (const value of ["00:00", "23:59", "12:30"]) assert.equal(pagePickerProblem(picker("time"), value), null);
   for (const value of ["24:00", "12:60", "1:30", "12:30\n", "12:30:00", 1230, null]) assert.equal(pagePickerProblem(picker("time"), value), "Pick a time.");
-  for (const value of ["🙂", "❤️", "👨‍👩‍👧‍👦", "👩🏽‍💻", `<:party:${R}>`, `<a:party:${R}>`]) assert.equal(pagePickerProblem(picker("emoji"), value, { emojis: [{ id: R }] }), null, value);
-  for (const value of ["", "hello", "a🙂", "🙂🙂", "🙂\n", "🙂".repeat(33), `<:party:${U}>`, `<:party:${R}>\n`, "<:party:123>", 1, null]) assert.equal(pagePickerProblem(picker("emoji"), value, { emojis: [{ id: R }] }), "Pick an emoji from the list.", String(value));
+  for (const value of ["🇺🇸", "1️⃣", "👍🏿", "🙂", "❤️", "👨‍👩‍👧‍👦", "👩🏽‍💻", `<:party:${R}>`, `<a:party:${R}>`]) assert.equal(pagePickerProblem(picker("emoji"), value, { emojis: [{ id: R, name: "party" }] }), null, value);
+  for (const value of ["", "hello", "a🙂", "🙂🙂", "🙂\n", "🙂".repeat(33), `<:party:${U}>`, `<:party:${R}>\n`, "<:party:123>", 1, null]) assert.equal(pagePickerProblem(picker("emoji"), value, { emojis: [{ id: R, name: "party" }] }), "Pick an emoji from the list.", String(value));
 });
 
 test("nonliteral multiple choices relax membership only, never shape or caller pruning", () => {

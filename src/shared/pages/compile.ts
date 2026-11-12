@@ -17,6 +17,7 @@
  * one version of a page from another.
  */
 import ts from "typescript";
+import { pageEmoji, pageTime } from "./field-values.ts";
 import { canonicalTimeZone, CONFIG_CHANNEL_KINDS } from "../bot-config.ts";
 import { DEFAULT_INPUT, jsonValueProblem, type JsonSchema } from "../bot-ui.ts";
 import {
@@ -59,7 +60,7 @@ export interface PageProblem {
 export type PageWarning = PageProblem;
 
 export type PageCompileResult =
-  | { ok: true; tree: PageTree; warnings: PageWarning[]; shownUsers: PageDataPath[]; sentValues: PageSentPath[]; openerSends: PageOpenerSends[]; methodFields: PageMethodField[]; methodArgs: PageMethodArg[] }
+  | { ok: true; tree: PageTree; warnings: PageWarning[]; shownUsers: PageDataPath[]; sentValues: PageSentPath[]; openerSends: PageOpenerSends[]; methodFields: PageMethodField[]; methodArgs: PageMethodArg[]; methodCallers: PageMethodCaller[] }
   | { ok: false; problems: PageProblem[]; warnings: PageWarning[] };
 
 /** At most this many problems in one check, then the `more_problems` line. Across pages (`compilePages`) too. */
@@ -79,7 +80,16 @@ export interface PageMethodField {
   multiple: boolean;
   /** Switches and FieldList paths must agree even with ordinary Fields. */
   checked?: boolean;
-  part?: "Field" | "FieldList" | "Switch";
+  part?: "Field" | "FieldList" | "Switch" | "List" | "Table";
+  source: { path: string; line: number; column: number };
+}
+
+/** Every way to call a method, including callers with no Fields or args. Not stored in the tree. */
+export interface PageMethodCaller {
+  method: string;
+  part: string;
+  lists: string[];
+  reorder: boolean;
   source: { path: string; line: number; column: number };
 }
 
@@ -449,14 +459,6 @@ const ACCESS_RULE: PropRule = { form: "literal", check: oneOf("access", ACCESSES
 const REFRESH_RULE: PropRule = { form: "literal", check: oneOf("refresh", REFRESHES) };
 const FORMAT_RULE: PropRule = { form: "literal", check: oneOf("format", FORMATS) };
 const TEXT_RULE: PropRule = { form: "literal", check: textOf("it") };
-const CONFIRM_RULE: PropRule = { form: "literal", check: value => {
-  const text = textOf("confirm")(value);
-  if (text) return text;
-  // A button's words ("Save", "Add it") where the window's sentence belongs; a short question ("Save settings?") is fine.
-  const words = (value as string).trim();
-  return words.split(/\s+/).filter(Boolean).length <= 2 && !/[.?!]$/.test(words)
-    ? refusal("confirm_sentence", "confirm is the sentence under the window's title, like 'They can join again with a new invite.' Put the button's words in submit='Save'.") : null;
-} };
 const FLAG_RULE: PropRule = { form: "literal", check: value => typeof value === "boolean" ? null : refusal("prop_boolean", `it is true or false, not ${show(value)}. For example, write required={true}.`) };
 /** `opens="id"` on a Table or a List: a press on a row opens that Window. An old tab ignores it, and its rows don't open. */
 const OPENS_RULE: PropRule = {
@@ -557,7 +559,7 @@ const RULES: Readonly<Record<Component, { children: Children; props: Readonly<Re
   },
   Form: {
     children: "fields",
-    props: { action: { form: "method", required: true }, submit: TEXT_RULE, confirm: CONFIRM_RULE, args: { form: "args" } },
+    props: { action: { form: "method", required: true }, submit: TEXT_RULE, confirm: TEXT_RULE, args: { form: "args" } },
   },
   Field: {
     children: "none",
@@ -606,7 +608,7 @@ const RULES: Readonly<Record<Component, { children: Children; props: Readonly<Re
       label: { form: "value", required: true, check: textOf("label") },
       submit: { ...TEXT_RULE, kit: 4 },
       args: { form: "args" },
-      confirm: CONFIRM_RULE,
+      confirm: TEXT_RULE,
       tone: { form: "literal", check: oneOf("tone", BUTTON_TONES) },
       // Kit 3: the button stays in its place, faded, and can't be pressed while the value is true (a full giveaway's
       // Enter). For looks, as `when`: the handler still checks. An old tab: a button that can be pressed.
@@ -916,6 +918,7 @@ class Compiler {
   readonly openerSends: PageOpenerSends[] = [];
   readonly methodFields: PageMethodField[] = [];
   readonly methodArgs: PageMethodArg[] = [];
+  readonly methodCallers: PageMethodCaller[] = [];
   shownUsers: PageDataPath[] = [];
 
   get treeWarnings(): PageWarning[] {
@@ -1107,7 +1110,7 @@ class Compiler {
 
   private readElement(element: ts.JsxElement | ts.JsxSelfClosingElement, parent: Component | undefined, rows: readonly RowScope[], depth: number, method?: string): PageNode {
     // Failed elements must not leave fetches, row reads or openers for the later checks to diagnose again.
-    const arrays = [this.data, this.meta, this.methods, this.configKeys, this.openers, this.sentValues, this.methodFields, this.methodArgs];
+    const arrays = [this.data, this.meta, this.methods, this.configKeys, this.openers, this.sentValues, this.methodFields, this.methodArgs, this.methodCallers];
     const lengths = arrays.map(array => array.length);
     const indexes = new Map(this.indexes);
     const windows = new Map(this.windows);
@@ -1276,11 +1279,20 @@ class Compiler {
     if (name === "Text" && given.has("title") && !node.c) this.fail(opening, "title_empty", "a title Text needs its words. <Text title>Ban {row.name}?</Text>.");
     if (name === "Form" || name === "FieldList" || name === "Button") this.checkFieldSiblings(node);
     if (name === "FieldList") this.checkFieldList(node, at, rows);
-    if (name === "Form") this.checkLiveForm(node);
+    if (name === "Form") {
+      this.checkHiddenFormArgs(node);
+      this.checkLiveForm(node);
+    }
     if (name === "Button" || name === "Form" || name === "Switch") {
       this.checkPickerAccess(node);
       const args = node.p?.args;
       if (args && "args" in args) for (const value of Object.values(args.args)) this.recordSend(value, opening, rows);
+    }
+    const reorder = this.literalProp(node, "reorder");
+    if (typeof reorder === "string") {
+      const source = { path: this.path, ...position(this.file, opening.getStart(this.file)) };
+      this.methodFields.push({ method: reorder, name: "ids", type: "reorder", multiple: false, checked: true, part: name as "List" | "Table", source });
+      this.methodCallers.push({ method: reorder, part: name, lists: [], reorder: true, source });
     }
     const reorderArgs = node.p?.reorderArgs;
     if (reorderArgs && "args" in reorderArgs) for (const [name, value] of Object.entries(reorderArgs.args)) {
@@ -1296,6 +1308,10 @@ class Compiler {
   private checkKit4Props(node: PageNode, at: ReadonlyMap<string, ts.Node>, given: ReadonlySet<string>, rows: readonly RowScope[], controlled: boolean): void {
     const props = node.p!;
     const ownWindow = !!rows[rows.length - 1]?.window;
+    for (const key of node.t === "Button" ? ["label"] : node.t === "Tab" ? ["count"] : node.t === "Switch" ? ["value", "label"] : []) {
+      const value = props[key];
+      if (value && "data" in value && !value.path.length) this.fail(at.get(key)!, "value_field", `${key} reads a field, not a whole data answer. Write ${key}={bot.data("state").${key}}.`);
+    }
     if (node.t === "Section" && this.literalProp(node, "columns") === 4) this.usesKit = 4;
     if (node.t === "Text" && ["markdown", "role"].includes(String(this.literalProp(node, "format")))) {
       this.usesKit = 4;
@@ -1321,8 +1337,14 @@ class Compiler {
         const zone = props.zone;
         if ("config" in zone) {
           if (this.context.configTypes && this.context.configTypes[zone.config] !== "timezone") this.fail(at.get("zone")!, "field_zone_config", 'zone reads a timezone setting. Declare zone with type "timezone" in manifest.config and write zone={config.zone}.');
-        } else if (!("lit" in zone && typeof zone.lit === "string" && /^[A-Za-z][A-Za-z0-9_+\/-]*$/.test(zone.lit) && canonicalTimeZone(zone.lit))) {
-          this.fail(at.get("zone")!, "field_zone", 'zone is an IANA name or a timezone setting, with no data or row reads. Write zone="America/New_York" or zone={config.zone}.');
+        } else {
+          const written = "lit" in zone && typeof zone.lit === "string" ? zone.lit : undefined;
+          let canonical: string | undefined;
+          if (written && /^[A-Za-z][A-Za-z0-9_+\/-]*$/.test(written)) try { canonical = new Intl.DateTimeFormat("en", { timeZone: written }).resolvedOptions().timeZone; } catch {}
+          if (!written || canonical !== written) {
+            const suggestion = written ? canonical ?? canonicalTimeZone(written) : undefined;
+            this.fail(at.get("zone")!, "field_zone", `zone is a canonical IANA name or a timezone setting, with no data or row reads. Write zone=${JSON.stringify(suggestion || "America/New_York")} or zone={config.zone}.`);
+          }
         }
       }
     }
@@ -1364,7 +1386,7 @@ class Compiler {
       const name = String(this.literalProp(field, "name"));
       const at = this.where.get(field)!;
       this.attempt(() => {
-        if (earlier.has(name) && node.t !== "Button") this.fail(at, "duplicate_field", 'Each field needs its own name. Write name="reason" on one and name="note" on the other.');
+        if (earlier.has(name) && (node.t === "FieldList" || node.t === "Form" && (field.t === "FieldList" || earlier.get(name)!.t === "FieldList"))) this.fail(at, "duplicate_field", 'Each field needs its own name. Write name="reason" on one and name="note" on the other.');
         const condition = this.literalProp(field, "showIf");
         if (condition === undefined) return;
         const scalar = (value: PageLiteral | undefined) => ["string", "number", "boolean"].includes(typeof value);
@@ -1386,6 +1408,17 @@ class Compiler {
     }
   }
 
+  private checkHiddenFormArgs(form: PageNode): void {
+    const args = form.p?.args;
+    if (!args || !("args" in args)) return;
+    const visit = (field: PageNode): void => {
+      const name = String(this.literalProp(field, "name"));
+      if (field.p?.showIf && Object.hasOwn(args.args, name)) this.attempt(() => this.fail(this.where.get(field)!, "show_if_arg", 'A hidden Field cannot have the name of a Form arg. Rename the Field, or take it out of args. For example, write name="otherTarget".'));
+      if (field.t === "FieldList") for (const child of (field.c ?? []).filter(isPageNode)) visit(child);
+    };
+    for (const field of (form.c ?? []).filter(isPageNode)) visit(field);
+  }
+
   private checkFieldList(node: PageNode, at: ReadonlyMap<string, ts.Node>, rows: readonly RowScope[]): void {
     const children = (node.c ?? []).filter(isPageNode);
     const where = this.where.get(node)!;
@@ -1404,6 +1437,14 @@ class Compiler {
     if (!("lit" in value && Array.isArray(value.lit) && value.lit.length >= min && value.lit.length <= max && value.lit.every(row => row && typeof row === "object" && !Array.isArray(row) && Object.keys(row).every(key => names.has(key))))) {
       this.fail(at.get("default")!, "field_list_default", 'A FieldList default is a list of row objects within min and max, config, or a row field in a Window. Use only its child names. For example, write default={[{ label: "Your question" }]}.');
     }
+    for (const row of value.lit) for (const field of children) {
+      const name = String(this.literalProp(field, "name"));
+      const cell = (row as Record<string, PageLiteral>)[name];
+      const type = this.literalProp(field, "type");
+      if (cell === undefined) continue;
+      if (type === "time" && !pageTime(cell)) this.fail(at.get("default")!, "time_default", `A time default uses HH:MM in 24-hour time. Write default={[{ ${name}: "18:30" }]}.`);
+      if (type === "emoji" && !pageEmoji(cell)) this.fail(at.get("default")!, "emoji_default", `An emoji default is one emoji or a custom emoji. Write default={[{ ${name}: "🇺🇸" }]}.`);
+    }
   }
 
   /** Preview defaults belong to this Form's own fetch, even if another part names the same handler. */
@@ -1414,15 +1455,19 @@ class Compiler {
     const preview = previews[0];
     const of = preview?.p?.of;
     if (!preview || !of || !("data" in of)) return;
-    const args: Record<string, PageValue> = {};
+    const fetch = this.data[of.data]!;
+    const args: Record<string, PageValue> = { ...fetch.args };
     const base = form.p?.args;
+    const fieldNames = new Set(parts.filter(part => part.t === "Field" || part.t === "FieldList").map(field => String(this.literalProp(field, "name"))));
+    for (const key of Object.keys(fetch.args)) {
+      if (fieldNames.has(key) || base && "args" in base && Object.hasOwn(base.args, key)) this.fail(this.where.get(preview)!, "live_arg_clash", `The preview's own arg "${key}" is also a Form arg or field. Give it its own name. For example, write bot.data("${fetch.name}", { previewKind: "welcome" }).`);
+    }
     if (base && "args" in base) for (const [key, value] of Object.entries(base.args)) if ("lit" in value) args[key] = value;
     const fields = parts.filter(part => part.t === "Field" || part.t === "FieldList");
     for (const field of fields) {
       const value = field.p?.default;
       if (value && "lit" in value) args[String(this.literalProp(field, "name"))] = value;
     }
-    const fetch = this.data[of.data]!;
     fetch.args = args;
     const declared = this.context.data?.[fetch.name];
     if (!declared) return;
@@ -1431,9 +1476,9 @@ class Compiler {
     const missing = fields.map(field => String(this.literalProp(field, "name"))).filter(name => !Object.hasOwn(properties, name));
     if (missing.length) this.warn(this.where.get(preview)!, "live_input", `bot.data("${fetch.name}")'s input does not list ${missing.join(", ")}, which this Form sends. Add these fields to input.properties. For example, add { text: { type: "string" } }.`);
     // Missing field declarations warn, as controls_input does. Declared defaults must still match their schema.
-    const literals = Object.fromEntries(Object.entries(args).filter(([key]) => !missing.includes(key)).map(([key, value]) => [key, (value as { lit: PageLiteral }).lit]));
+    const literals = Object.fromEntries(Object.entries(args).filter(([key, value]) => !missing.includes(key) && "lit" in value).map(([key, value]) => [key, (value as { lit: PageLiteral }).lit]));
     const known: PageSchema = { ...input, required: [] };
-    const dynamicArgs = base && "args" in base && Object.values(base.args).some(value => !("lit" in value));
+    const dynamicArgs = Object.values(args).some(value => !("lit" in value)) || base && "args" in base && Object.values(base.args).some(value => !("lit" in value));
     if (dynamicArgs || missing.length || fields.some(field => !field.p?.default || !("lit" in field.p.default))) delete known.enum;
     if (jsonValueProblem(known as unknown as JsonSchema, literals)) this.fail(this.where.get(preview)!, "live_defaults", 'The Form\'s literal args and defaults must match the preview handler\'s input. Declare the fields in input.properties. For example, give a text Field { text: { type: "string" } }.');
   }
@@ -1804,6 +1849,9 @@ class Compiler {
       if (typeof value === "string" && /^#[0-9a-fA-F]{6}$/.test(value)) node.p!.default = { lit: parseInt(value.slice(1), 16) };
       else if (value !== undefined && !(typeof value === "number" && Number.isInteger(value) && value >= 0 && value <= 0xffffff)) this.fail(at.get("default")!, "color_default", 'A color default is an integer from 0 to 16777215 or six hex digits. Write default="#5865f2" or default={5793266}.');
     }
+    const value = this.literalProp(node, "default");
+    if (value !== undefined && type === "time" && !pageTime(value)) this.fail(at.get("default")!, "time_default", 'A time default uses HH:MM in 24-hour time. Write default="18:30".');
+    if (value !== undefined && type === "emoji" && !pageEmoji(value)) this.fail(at.get("default")!, "emoji_default", 'An emoji default is one emoji or a custom emoji. Write default="🇺🇸" or default="<:party:123456789012345678>".');
     if (type === "duration") {
       for (const prop of ["min", "max", "default"]) {
         const value = this.literalProp(node, prop);
@@ -1825,8 +1873,13 @@ class Compiler {
 
   private checkPickerAccess(node: PageNode): void {
     const method = String(this.literalProp(node, "action"));
+    this.methodCallers.push({ method, part: node.t, reorder: false,
+      lists: (node.c ?? []).filter(isPageNode).filter(child => child.t === "FieldList").map(child => String(this.literalProp(child, "name"))),
+      source: { path: this.path, ...position(this.file, this.where.get(node)!.getStart(this.file)) } });
     const args = node.p?.args;
     if (args && "args" in args) for (const name of Object.keys(args.args)) {
+      // Forms write their fields over args. Button windows give args precedence and refuse the overlap.
+      if (node.t === "Form" && (node.c ?? []).some(child => isPageNode(child) && (child.t === "Field" || child.t === "FieldList") && this.literalProp(child, "name") === name)) continue;
       this.methodArgs.push({ method, name, part: node.t, source: { path: this.path, ...position(this.file, this.where.get(node)!.getStart(this.file)) } });
     }
     if (node.t === "Switch") {
@@ -1895,12 +1948,16 @@ class Compiler {
     const sent = args && "args" in args ? args.args : {};
     const confirm = this.literalProp(node, "confirm");
     const asks = typeof confirm === "string" && !!confirm.trim();
+    if (given.has("submit") && !asks) this.fail(opening, "submit_confirm", 'submit names the button in the window confirm opens. Write confirm too. For example, write confirm="Save these changes?" submit="Save".');
     const parts = (node.c ?? []).filter(isPageNode);
     if (!parts.length) {
       if (this.literalProp(node, "tone") === "danger" && !asks) {
         this.warn(opening, "danger_confirm", "A red button asks first. Add confirm=\"…\", one sentence that says what happens.");
       }
       return;
+    }
+    if (typeof confirm === "string" && confirm.trim().split(/\s+/).filter(Boolean).length <= 2 && !/[.?!？。！．]$/.test(confirm.trim())) {
+      this.fail(opening, "confirm_sentence", "confirm is the sentence under the window's title. Write confirm='They can join again with a new invite.' and submit='Save' for the button's words.");
     }
     this.usesKit = Math.max(this.usesKit, 2);
     if (!asks) this.fail(opening, "button_confirm", "a Button with parts inside needs confirm. Add confirm=\"…\", one sentence that says what happens.");
@@ -2532,7 +2589,7 @@ export function compilePage(path: string, source: string, context: PageContext =
   try {
     const tree = compiler.compile();
     if (compiler.problems.length || !tree) return { ok: false, problems: compiler.problems, warnings: compiler.treeWarnings };
-    return { ok: true, tree, warnings: compiler.treeWarnings, shownUsers: compiler.shownUsers, sentValues: compiler.sentValues, openerSends: compiler.openerSends, methodFields: compiler.methodFields, methodArgs: compiler.methodArgs };
+    return { ok: true, tree, warnings: compiler.treeWarnings, shownUsers: compiler.shownUsers, sentValues: compiler.sentValues, openerSends: compiler.openerSends, methodFields: compiler.methodFields, methodArgs: compiler.methodArgs, methodCallers: compiler.methodCallers };
   } catch (error) {
     if (error instanceof ProblemLimit) return { ok: false, problems: compiler.problems, warnings: compiler.treeWarnings };
     if (error instanceof RangeError) return { ok: false, problems: [{ path, line: 1, column: 1, code: "page_complexity", part: "Page", message: TOO_COMPLEX }], warnings: compiler.treeWarnings };

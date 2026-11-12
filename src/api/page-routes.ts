@@ -1,11 +1,11 @@
 import { formatPageUsers, formatPageTreeUsers, type PageUserNames } from "./page-users.ts";
-import { offeredFields, pageVisibleArgs, pageFieldValues, pageEmojiId, PAGE_CHANGED, pageMentionIds, pageMessagePaths, pagePickerProblem, serverPicker, type PageMentions, type PagePickerTargets } from "./page-fields.ts";
+import { pageLiveData, pageNormalizedArgs, offeredFields, pageVisibleArgs, pageFieldValues, pageEmojiId, PAGE_CHANGED, pageMentionIds, pageMessagePaths, pagePickerProblem, serverPicker, type PageMentions, type PagePickerTargets } from "./page-fields.ts";
 import { createHash, randomUUID } from "node:crypto";
 import { z } from "zod";
 import { pageEvent } from "../app/page-calls.ts";
 import { limitHit } from "../ops/limit-hits.ts";
 import { refusalWords } from "../runtime/run.ts";
-import { PAGE_CALL_ID, PAGE_NAME } from "../shared/bot-ui.ts";
+import { PAGE_CALL_ID, PAGE_NAME, PAGE_LIMITS as CALL_LIMITS } from "../shared/bot-ui.ts";
 import { mayAccess, prunePage, resolveValue, type PageNode, type PageTree } from "../shared/pages/tree.ts";
 import type { Session } from "./auth.ts";
 import { previewPagePeople, previewPageViewer, type Bots } from "./bots.ts";
@@ -40,6 +40,8 @@ function refuseLiveAs(scope: Scope) {
 
 /** The most people one call's member fields may name together: each is a Discord lookup (`present`). */
 export const PAGE_PICKED_PEOPLE = 25;
+/** Bound work on browser args before visibility or field checks; room for 1,000 chips. */
+export const PAGE_ARGS_BYTES = CALL_LIMITS.argsBytes;
 /**
  * How many mentioned people one request's answers look up at once (each a lookup through the bot's host, as
  * `present`'s): a data request of 30 fetches shares them (security review A3, finding 3).
@@ -235,6 +237,10 @@ export class PageRoutes {
 
   /** `turn`: the request's mention lookups, PAGE_MENTION_LOOKUPS at once across all its fetches. */
   private async run(session: Session, bot: string, scope: Scope, version: number, op: "data" | "method", name: string, args: Record<string, unknown>, id: string, names: PageUserNames = new Map(), turn = turns(PAGE_MENTION_LOOKUPS)): Promise<{ value: unknown; mentions?: PageMentions }> {
+    if (Buffer.byteLength(JSON.stringify(args)) > PAGE_ARGS_BYTES) {
+      limitHit("page_args_bytes", bot, session.user.id, PAGE_ARGS_BYTES);
+      throw new ApiError(400, "field_invalid", "That's too much to save at once.");
+    }
     const loaded = await this.load(session, bot, scope);
     if (loaded.closed) throw new ApiError(403, "page_forbidden", "You no longer have access");
     if (version !== loaded.build.version) throw new ApiError(409, "version_changed", "This page was updated. Reload");
@@ -250,7 +256,9 @@ export class PageRoutes {
       loaded.rights = current.rights;
       loaded.level = level;
     } else await this.bots.worked(session.user.id, bot);
-    if (op === "method") args = pageVisibleArgs(loaded.pages, name, args);
+    const declarations = op === "method" ? offeredFields(loaded.build.pages ?? [], loaded.pages, name) : [];
+    if (declarations.some(field => field.conflict)) throw new ApiError(400, "field_invalid", PAGE_CHANGED);
+    if (op === "method") args = pageNormalizedArgs(declarations, pageVisibleArgs(loaded.pages, name, args));
     const event = pageEvent({ bot, op, name, args, callId: id, version }, {
       user: loaded.viewer, rights: loaded.rights,
       guild: loaded.guild, surface: "web", preview: scope.preview,
@@ -266,7 +274,7 @@ export class PageRoutes {
     const spend = () => this.guard.charge(bot, session.user.id);
     if (op === "method") {
       // Which arguments are checked: the full build's. What each may hold: what the caller's own pages offer.
-      const fields = pageFieldValues(offeredFields(loaded.build.pages ?? [], loaded.pages, name), args);
+      const fields = pageFieldValues(declarations, args);
       if (loaded.rights === "member" && fields.some(({ field }) => serverPicker(field))) throw new ApiError(403, "page_forbidden", "You no longer have access.");
       const refuse = (problem: string | null, field?: string) => { if (problem) throw Object.assign(new ApiError(400, "field_invalid", problem), field ? { field } : {}); };
       for (const { field, value } of fields) {
@@ -319,8 +327,14 @@ export class PageRoutes {
     }
     if (op === "method") return { value: outcome.result ?? null };
     const raw = outcome.result ?? null;
-    const value = await formatPageUsers(loaded.pages, name, raw, names, member);
     const ids = pageMentionIds(raw, pageMessagePaths(loaded.pages, name));
+    if (pageLiveData(loaded.build.pages ?? [], name)) {
+      const ask = [...ids.users].filter(id => !names.has(id)).slice(0, Math.max(0, 100 - names.size));
+      if (ask.length) this.guard.take(bot, session.user.id, ask.length);
+      // Reserve the charged names synchronously, so concurrent fetches neither charge nor ask twice.
+      for (const id of ask) names.set(id, turn(() => member(id)).then(name => name ? `@${name}` : id).catch(() => id));
+    }
+    const value = await formatPageUsers(loaded.pages, name, raw, names, member);
     const mentions: PageMentions = {};
     // Every lookup is started (and kept in `names`, within its 100) before any is waited for, the request's
     // PAGE_MENTION_LOOKUPS at a time.
@@ -376,6 +390,12 @@ export class PageRoutes {
       if (!names.has(id) && names.size < 100) names.set(id, Promise.resolve(name ? `@${name}` : id));
     }
     return found;
+  }
+
+  /** Emoji browsing costs one page token per request, with the role picker's rights and the field check's shared read. */
+  async emojis(session: Session, guild: string, bot: string) {
+    this.guard.take(bot, session.user.id);
+    return this.access.emojis(session, guild, bot);
   }
 
   /**

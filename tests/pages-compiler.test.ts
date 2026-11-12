@@ -738,7 +738,7 @@ test("a Button's window: what it may hold, and what to write when it may not", (
       <Button action={bot.method("m")} label="Go" confirm="Save these changes?"><List of={bot.data("more")}>{(item) => <Text>{item.a}</Text>}</List></Button>)}</Table>`),
       "a Button's window holds Field, Person and Text. Put <List> on the page or in a Window. For example, put a <Text>Note</Text> in the Button."],
     [button(textField("a"), ``), needsConfirm],
-    [button(textField("a"), `confirm=""`), "confirm is the sentence under the window's title, like 'They can join again with a new invite.' Put the button's words in submit='Save'."],
+    [button(textField("a"), `confirm=""`), needsConfirm],
     [button(`<Text title>Sure?</Text>`, `tone="danger"`), needsConfirm],
     [button(["a", "b", "c", "d", "e", "f", "g", "h", "i"].map(name => textField(name)).join("")), "a Button's window has 8 fields at most, not 9. Ask for less, or use a Form on the page. For example, use <Form action={bot.method(\"save\")}> for the fields."],
     [button(`<Text>a</Text>`.repeat(13)), "a Button's window holds 12 parts at most, not 13. Put the rest on the page or in a Window. For example, move <Text>Details</Text> to a Section on the page."],

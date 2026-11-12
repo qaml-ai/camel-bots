@@ -335,23 +335,30 @@ function pruneNode(node: PageNode, prune: Prune): PageNode | undefined {
 }
 
 /** Live preview fetches carry copies of their Form's literals. Prune those copies with their source controls. */
-function livePreviewArgs(root: PageNode): Map<number, Record<string, PageValue>> {
-  const found = new Map<number, Record<string, PageValue>>();
+function livePreviewArgs(root: PageNode): Map<number, { args: Record<string, PageValue>; names: Set<string> }> {
+  const found = new Map<number, { args: Record<string, PageValue>; names: Set<string> }>();
   const visit = (node: PageNode): void => {
     if (node.t === "Form") {
       const fields = (node.c ?? []).filter(isPageNode);
       const args: Record<string, PageValue> = {};
+      const names = new Set<string>();
       const base = node.p?.args;
-      if (base && "args" in base) for (const [key, value] of Object.entries(base.args)) if ("lit" in value) args[key] = value;
+      if (base && "args" in base) for (const [key, value] of Object.entries(base.args)) {
+        names.add(key);
+        if ("lit" in value) args[key] = value;
+      }
       for (const field of fields) {
         if (field.t !== "Field" && field.t !== "FieldList") continue;
         const name = field.p?.name;
         const value = field.p?.default;
-        if (name && "lit" in name && typeof name.lit === "string" && value && "lit" in value) args[name.lit] = value;
+        if (name && "lit" in name && typeof name.lit === "string") {
+          names.add(name.lit);
+          if (value && "lit" in value) args[name.lit] = value;
+        }
       }
       for (const preview of fields) {
         const of = preview.p?.of;
-        if (preview.t === "Message" && preview.p?.live && of && "data" in of) found.set(of.data, args);
+        if (preview.t === "Message" && preview.p?.live && of && "data" in of) found.set(of.data, { args, names });
       }
     }
     for (const child of node.c ?? []) if (isPageNode(child)) visit(child);
@@ -393,7 +400,7 @@ export function prunePage(tree: PageTree, viewer: PageViewer, access: PageItemAc
   const permitted = new Set(methods);
   let root = pruneNode(tree.root, { viewer, data: indexes, methods: permitted });
   if (!root || ((tree.root.c?.length ?? 0) > 0 && !root.c?.length)) return null;
-  const live = new Set([...livePreviewArgs(tree.root).keys()].flatMap(index => indexes.has(index) ? [indexes.get(index)!] : []));
+  const live = new Map([...livePreviewArgs(tree.root)].flatMap(([index, form]) => indexes.has(index) ? [[indexes.get(index)!, form] as const] : []));
   if (live.size) {
     const surviving = livePreviewArgs(root);
     const remap = new Map<number, number>();
@@ -401,7 +408,9 @@ export function prunePage(tree: PageTree, viewer: PageViewer, access: PageItemAc
     data.forEach((fetch, index) => {
       if (live.has(index) && !surviving.has(index)) return;
       remap.set(index, kept.length);
-      kept.push(live.has(index) ? { ...fetch, args: surviving.get(index)! } : fetch);
+      const original = live.get(index);
+      const ownArgs = original ? Object.fromEntries(Object.entries(fetch.args).filter(([key]) => !original.names.has(key))) : {};
+      kept.push(original ? { ...fetch, args: { ...ownArgs, ...surviving.get(index)!.args } } : fetch);
     });
     data = kept;
     root = pruneNode(root, { viewer, data: remap, methods: permitted });
