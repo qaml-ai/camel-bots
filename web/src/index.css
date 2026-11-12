@@ -2870,7 +2870,10 @@
   .dash-flist-row { display: flex; align-items: flex-start; gap: 12px; min-width: 0; padding: 12px; border: 1px solid var(--border); border-radius: 8px; background: var(--muted); }
   .dash-flist-row.is-lifted { position: relative; z-index: 2; border-color: var(--dash-pop-edge); background: var(--dash-pop); box-shadow: 0 8px 24px rgb(0 0 0 / 55%); }
   .dash-flist-rows.is-dragging, .dash-flist-rows.is-dragging * { cursor: grabbing; }
-  .dash-flist-line { position: absolute; right: 0; left: 0; height: 2px; border-radius: 1px; background: var(--brand); pointer-events: none; }
+  .dash-flist-slot { position: absolute; right: 0; left: 0; z-index: 0; border: 1px dashed var(--input); border-radius: 8px; pointer-events: none; }
+  .dash-flist-row { position: relative; z-index: 1; }
+  /* Over the lifted row too: it marks where the row lands, wherever the row is held. */
+  .dash-flist-line { position: absolute; right: 0; left: 0; z-index: 3; height: 2px; border-radius: 1px; background: var(--brand); box-shadow: 0 0 0 1px rgb(0 0 0 / 40%); pointer-events: none; }
   .dash-flist-grip, .dash-flist-bin { display: grid; flex: none; place-items: center; width: 32px; height: 40px; border-radius: 6px; color: var(--muted-foreground); cursor: pointer; }
   .dash-flist-grip { cursor: grab; touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
   .dash-flist-grip:hover, .dash-flist-bin:hover { background: var(--accent); color: var(--dc-strong); }
@@ -2915,9 +2918,10 @@
   .dash-form-preview-title { color: var(--dc-strong); font-size: 14px; line-height: 20px; font-weight: 500; }
   .dash-form-preview-note { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted-foreground); font-size: 12px; line-height: 16px; }
   .dash-form-preview-box { min-width: 0; padding: 16px 16px 18px; border: 1px solid var(--border); border-radius: 8px; background: var(--dc-bg); }
-  .dash-form-preview-error { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 4px 8px; color: var(--dc-red-soft); font-size: 14px; line-height: 20px; }
+  /* A preview that failed: the sign, the words, and Try again under them, in the frame where the message was. */
+  .dash-form-preview-error { display: flex; align-items: flex-start; gap: 8px; color: var(--dc-red-soft); font-size: 14px; line-height: 20px; }
   .dash-form-preview-error > svg { flex: none; width: 16px; height: 16px; margin-top: 2px; }
-  .dash-form-preview-error > p { flex: 1 1 0; min-width: 0; }
+  .dash-form-preview-error-text { display: flex; flex: 1 1 0; flex-direction: column; align-items: flex-start; gap: 4px; min-width: 0; overflow-wrap: anywhere; }
   .dash-form-preview-none { color: var(--muted-foreground); font-size: 14px; line-height: 20px; }
   @container dash (max-width: 479.98px) {
     .dash-form-preview-box { padding-inline: 8px; }

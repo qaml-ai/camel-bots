@@ -4,7 +4,6 @@ import { Popover } from "radix-ui";
 import { cn } from "@/lib/utils";
 import { usePageHost, type ServerEmojiList } from "./host";
 import { CustomEmoji } from "./markdown-view";
-import { roomUnder } from "./pick";
 import { fieldFirst } from "./room";
 
 /**
@@ -64,7 +63,6 @@ export function EmojiField({ id, labelId, value, busy, invalid, describedBy, req
   const host = usePageHost();
   const { t } = host;
   const [open, setOpen] = useState(false);
-  const [place, setPlace] = useState<{ side: "bottom" | "top"; height: number } | null>(null);
   const box = useRef<HTMLButtonElement>(null);
   const valueId = `${id}-value`;
   // The server's emojis: a manager's page, never a member's (the route is for managers) nor a public dashboard's.
@@ -75,7 +73,7 @@ export function EmojiField({ id, labelId, value, busy, invalid, describedBy, req
       : <><span className="dash-emoji-chosen is-text">{value}</span><bdi className="dash-pick-name">{nameOf(value)}</bdi></>;
   return <Popover.Root open={open} onOpenChange={next => {
     if (next && busy) return;
-    if (next) { setPlace(roomUnder(box.current, 420)); void loadUnicode().catch(() => {}); }
+    if (next) void loadUnicode().catch(() => {});
     setOpen(next);
   }}>
     <Popover.Trigger asChild>
@@ -87,8 +85,8 @@ export function EmojiField({ id, labelId, value, busy, invalid, describedBy, req
       </button>
     </Popover.Trigger>
     <Popover.Portal>
+      {/* Under its field, or over it with more room there; kept inside the screen sideways (a phone is narrower than it). */}
       <Popover.Content className="dash-pick-menu is-field dash-emoji-menu" align="start" sideOffset={6} collisionPadding={8} aria-label={t("Choose an emoji")}
-        {...(place ? { side: place.side, avoidCollisions: false, style: { maxHeight: place.height } } : {})}
         onOpenAutoFocus={event => {
           event.preventDefault();
           const root = event.currentTarget as HTMLElement;
@@ -186,6 +184,7 @@ function EmojiPicker({ value, server, required, onPick }: { value: string; serve
   };
   const jump = (section: string) => {
     setQuery("");
+    setActive(-1);
     requestAnimationFrame(() => grid.current?.querySelector<HTMLElement>(`[data-section="${section}"]`)?.scrollIntoView({ block: "start" }));
   };
 

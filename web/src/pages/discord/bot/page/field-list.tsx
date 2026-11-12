@@ -174,6 +174,13 @@ export function FieldListBlock({ list, rows, base, busy, problem, problemId, lab
 
   // The line where a dragged row lands: over the row it goes before, or under the last.
   let line: number | null = null;
+  // Where the row was while it is held: a dashed outline of its size, so the list doesn't look broken under it.
+  let slot: { top: number; height: number } | null = null;
+  if (drag && box.current) {
+    const items = [...box.current.children].filter((child): child is HTMLElement => child instanceof HTMLElement && child.classList.contains("dash-flist-row"));
+    const held = items[drag.from];
+    if (held) slot = { top: held.offsetTop, height: held.offsetHeight };
+  }
   if (drag && drag.to !== drag.from && box.current) {
     const items = [...box.current.children].filter((child): child is HTMLElement => child instanceof HTMLElement && child.classList.contains("dash-flist-row"));
     const others = items.filter((_, index) => index !== drag.from);
@@ -198,6 +205,7 @@ export function FieldListBlock({ list, rows, base, busy, problem, problemId, lab
           </button>
         </li>;
       })}
+      {slot ? <li aria-hidden="true" className="dash-flist-slot" style={slot} /> : null}
       {line !== null ? <li aria-hidden="true" className="dash-flist-line" style={{ top: line }} /> : null}
     </ol> : <p className="dash-flist-empty">{t("None yet.")}</p>}
     {/* What the grip does, for a screen reader; what moved where, said once. */}

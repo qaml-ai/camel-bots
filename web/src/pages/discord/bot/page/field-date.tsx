@@ -239,6 +239,9 @@ function TimeBox({ id, label, value, busy, invalid, describedBy, locale, steps =
   const [active, setActive] = useState(-1);
   // The arrows were used since the last key typed: Enter takes the lit line, else what was typed (6:45 stays 6:45).
   const arrowed = useRef(false);
+  // The Escape the list's own layer took (it closes the list before this box hears the key): it is the list's, so a
+  // window around the box doesn't close on it too.
+  const escaped = useRef<Event | null>(null);
   const listId = useId();
   const input = useRef<HTMLInputElement>(null);
   const list = useRef<HTMLDivElement>(null);
@@ -299,7 +302,7 @@ function TimeBox({ id, label, value, busy, invalid, describedBy, locale, steps =
       const typed = parseTypedClock(text, locale);
       if (typed && !arrowed.current) take(typed);
       else if (active >= 0) take(steps[active]!);
-    } else if (event.key === "Escape" && open) { event.preventDefault(); event.stopPropagation(); setOpen(false); }
+    } else if (event.key === "Escape" && (open || escaped.current === event.nativeEvent)) { event.preventDefault(); event.stopPropagation(); setOpen(false); }
     else if (event.key === "Tab") setOpen(false);
   };
   const leave = () => {
@@ -323,6 +326,7 @@ function TimeBox({ id, label, value, busy, invalid, describedBy, locale, steps =
       <Popover.Content className="dash-pick-menu dash-time-menu is-field" align="end" sideOffset={6} collisionPadding={8}
         {...(place ? { side: place.side, avoidCollisions: false, style: { maxHeight: place.height } } : {})}
         onOpenAutoFocus={event => event.preventDefault()} onCloseAutoFocus={event => event.preventDefault()}
+        onEscapeKeyDown={event => { escaped.current = event; }}
         // The box is outside the list: pressing it again must not close what it opens.
         onInteractOutside={event => { if (event.target instanceof Node && input.current?.parentElement?.contains(event.target)) event.preventDefault(); }}>
         <div ref={list} id={listId} role="listbox" className="dash-pick-list" aria-label={label}>

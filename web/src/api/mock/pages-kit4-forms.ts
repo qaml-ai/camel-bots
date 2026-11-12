@@ -5,7 +5,7 @@ import type { PageMentions, PageScope } from "../pages";
 /**
  * Kit 4's form parts, imitated (`?mockPages=kit4-forms`, on bot_mochi beside its own pages; docs/design/pages.md and
  * the kit 4 spec, sections 1, 2, 4 and 6): a "Welcome" page with a live preview beside its form (a colour, an emoji, a
- * message with help words) and Settings in a half column; a "Tickets" page of FieldLists (questions with a field that
+ * message with help words) and Settings in a half column; a "Support" page of FieldLists (questions with a field that
  * shows for short answers only, reaction roles side by side, replies stacked); and an "AutoMod" page with fields that
  * show and hide, words as chips, a big Button window that scrolls, and times in a named zone. The call route answers
  * as the server would: `field_invalid` with a cell's path (`questions.1.label`) or none ("This page changed. Reload it
@@ -81,8 +81,8 @@ const WELCOME_TREE = tree("k4-welcome", "Welcome", [
 });
 
 /** Tickets: FieldLists, stacked and side by side, with a field that shows for some rows only. */
-const TICKETS_TREE = tree("k4-tickets", "Tickets", [
-  n("Section", { title: lit("Questions"), icon: lit("ticket"), description: lit("What someone answers when they open a ticket.") }, [
+const TICKETS_TREE = tree("k4-tickets", "Support", [
+  n("Section", { title: lit("Ticket form"), icon: lit("ticket"), description: lit("What someone answers when they open a ticket.") }, [
     n("Form", { action: lit("k4_questions_save"), submit: lit("Save questions") }, [
       n("FieldList", { name: lit("questions"), label: lit("Questions"), add: lit("Add a question"), min: lit(1), max: lit(5), hint: lit("Up to 5. People answer them in order."),
         default: lit([{ label: "What do you need help with?", style: "long", must: true }, { label: "Your in-game name", style: "short", must: true, example: "GoblinKing42" }]) }, [

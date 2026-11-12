@@ -70,8 +70,10 @@ export function LivePreview({ node, args }: {
         : state.status === "error"
           ? <div role="alert" className="dash-form-preview-error">
             <CircleAlert aria-hidden="true" />
-            <p>{errorHeadline(state.error, t)}</p>
-            {state.error.status !== 403 ? <button type="button" className="dash-pick-retry dash-focus" onClick={retry}>{t("Try again")}</button> : null}
+            <div className="dash-form-preview-error-text">
+              <p>{errorHeadline(state.error, t)}</p>
+              {state.error.status !== 403 ? <button type="button" className="dash-pick-retry dash-focus" onClick={retry}>{t("Try again")}</button> : null}
+            </div>
           </div>
           : shape ? <MentionsScope states={states} indexes={indexes}><DiscordMessage shape={shape} at={sent} /></MentionsScope>
             : <p className="dash-form-preview-none">{t("Nothing to show yet.")}</p>}
