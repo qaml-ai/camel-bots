@@ -345,7 +345,7 @@ const COLUMNS: Check = value => {
       if (UNIT_FORMATS.includes(column.format)) return refusal("unit_format", 'unit goes with a number. Leave format out, or write { key: "points", label: "Points", format: "number", unit: "XP" }.');
     }
     if (typeof column.key !== "string" || !column.key) return refusal("column_key", "a column's key is a field's name, in quotes. Write { key: \"points\", label: \"Points\" }.");
-    if (!column.key.split(".").every(part => part)) return refusal("column_key", "a column's key is a field's name, like \"points\" or \"user.id\".");
+    if (!column.key.split(".").every(part => part && part !== "*")) return refusal("column_key", "a column's key is a field's name, like \"points\" or \"user.id\".");
     if (typeof column.label !== "string") return refusal("column_label", "a column's label is text, in quotes. Write { key: \"points\", label: \"Points\" }.");
     for (const [name, example] of Object.entries(COLUMN_FIELDS)) {
       if (column[name] !== undefined && !isFieldName(column[name])) return refusal("column_field", `a column's ${name} is a field's name, in quotes, like "${example}", not ${show(column[name])}.`);

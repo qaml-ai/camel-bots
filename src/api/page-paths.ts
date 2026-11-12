@@ -8,8 +8,16 @@ export interface PagePaths<T> {
 }
 const empty = <T>(): PagePaths<T> => ({ values: new Set(), children: new Map(), arrays: new Map() });
 
+/**
+ * Nodes `prepare` may add when it merges a wildcard with numbered children. Pages hold far fewer; a page built to
+ * multiply them (`*` beside numbers at many levels) stops here, and the walk then finds fewer names: ids stay ids, never
+ * a wrong answer, and the event loop never waits on it.
+ */
+export const PAGE_PATH_MERGES = 20_000;
+
 export function pagePaths<T>(paths: Iterable<{ path: PagePath; value: T }>): PagePaths<T> {
   const root = empty<T>();
+  let budget = PAGE_PATH_MERGES;
   for (const { path, value } of paths) {
     let at = root;
     for (const key of path) {
@@ -20,17 +28,19 @@ export function pagePaths<T>(paths: Iterable<{ path: PagePath; value: T }>): Pag
     at.values.add(value);
   }
   const merge = (a: PagePaths<T>, b: PagePaths<T>): PagePaths<T> => {
+    budget--;
     const result = empty<T>();
     result.values = new Set([...a.values, ...b.values]);
     result.children = new Map(a.children);
-    for (const [key, child] of b.children) result.children.set(key, result.children.has(key) ? merge(result.children.get(key)!, child) : child);
+    for (const [key, child] of b.children) result.children.set(key, result.children.has(key) && budget > 0 ? merge(result.children.get(key)!, child) : result.children.get(key) ?? child);
     return result;
   };
   const prepare = (node: PagePaths<T>): void => {
     const wildcard = node.children.get("*");
     for (const [key, child] of node.children) {
+      if (budget <= 0) return;
       prepare(child);
-      if (wildcard && key !== "*" && /^(0|[1-9]\d*)$/.test(key)) {
+      if (wildcard && key !== "*" && /^(0|[1-9]\d*)$/.test(key) && budget > 0) {
         const both = merge(wildcard, child);
         prepare(both);
         node.arrays.set(key, both);

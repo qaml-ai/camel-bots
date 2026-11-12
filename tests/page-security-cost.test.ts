@@ -153,3 +153,23 @@ test("overlapping wildcard and explicit paths visit once and keep format meaning
   assert.deepEqual(await formatPageUsers(pages,"rows",{rows:[{id:"300000000000000001"}]},new Map(),async()=>{calls++;return "Here";}),{rows:[{id:"@Here"}]});
   assert.equal(calls,1);
 });
+
+test("round 3: a path trie built to multiply (a * beside numbers at many levels) stops at its merge budget, fast", async () => {
+  const { pagePaths, PAGE_PATH_MERGES } = await import("../src/api/page-paths.ts");
+  // The review's shape (security-3.md): for each depth d = 0..9 and leaf j = 0..6, the path rows.*.(*.)^d.j. Before the
+  // budget it took 157 ms at depth 6 and about 4-5 times more for each level deeper; depth 9 would block for seconds.
+  const paths = range(10).flatMap(depth => range(7).map(leaf => ({ path: ["rows", "*", ...Array(depth).fill("*"), String(leaf)], value: "markdown" })));
+  const started = performance.now();
+  const trie = pagePaths(paths);
+  const ms = performance.now() - started;
+  console.log(`# trie of ${paths.length} wildcard paths, depth 9: ${ms.toFixed(2)} ms (merge budget ${PAGE_PATH_MERGES})`);
+  assert.ok(trie.children.has("rows"));
+  assert.ok(ms < 250, `${ms} ms`);
+});
+
+test("round 3: a column key can't hold the path wildcard *", () => {
+  const result = compilePages({ "ui/index.tsx": page('<Table of={bot.data("rows")} columns={[{ key: "*.0", label: "Who", format: "user" }]} />') }, {
+    ui: { data: { rows: { access: "owner" } }, methods: {} },
+  } as unknown as BotManifest);
+  assert.equal(result.problems[0]?.code, "column_key");
+});
