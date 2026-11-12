@@ -78,7 +78,7 @@ handler's `needs`, never take one away, so that loosening who may ban is never a
 `released-ui.json` is the record (each released handler's `needs`, `input` and `output`),
 `src/templates/released-ui.ts` the rule, and `tests/templates-pages-copy.test.ts` the guard: it fails when the tree
 loses or narrows a released handler or takes a permission away from one, and when the record is behind the tree. The
-script refuses to record any of those without `--force`, which is for a person to type on purpose.
+script refuses to record any of those, `--force` or not (`--force` replaces `released.json`'s history only).
 
 **A bot from before pages updates first.** A module's page needs a `lib/core` that can hold one (version 4,
 `PAGES_CORE` in `src/templates/assemble.ts`), and adding a module never writes over the `lib/core` a bot has. So

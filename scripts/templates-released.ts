@@ -62,7 +62,7 @@ export function writeReleases(updates: Released["versions"], options: { dir?: st
 }
 
 const ADD_ONLY = (problems: string[]) =>
-  `Released page handlers are add-only (templates/README.md):\n${problems.join("\n")}\nKeep them, or use --force to replace history`;
+  `Released page handlers are add-only (templates/README.md):\n${problems.join("\n")}\nKeep them: --force replaces released.json's history, never this check`;
 
 /** What recording these page handlers as the released ones would break (src/templates/released-ui.ts). */
 export function releasedUiProblems(current: ReleasedUi, dir = TEMPLATES): string[] {
@@ -72,11 +72,13 @@ export function releasedUiProblems(current: ReleasedUi, dir = TEMPLATES): string
 
 /**
  * Record the modules' page handlers as the released ones. A release may add a permission to a handler's `needs`.
- * Losing a released handler, changing its shape or taking a permission away from its `needs` requires --force.
+ * Losing a released handler, changing its shape or taking a permission away from its `needs` is always refused:
+ * edited pages of old bots still call them. --force (released.json's history) never skips this; a separate, named
+ * flag would be needed, and there is none.
  */
-export function writeReleasedUi(current: ReleasedUi, options: { dir?: string; force?: boolean } = {}): string {
+export function writeReleasedUi(current: ReleasedUi, options: { dir?: string } = {}): string {
   const problems = releasedUiProblems(current, options.dir);
-  if (problems.length && !options.force) throw new Error(ADD_ONLY(problems));
+  if (problems.length) throw new Error(ADD_ONLY(problems));
   const path = posix.join(options.dir ?? TEMPLATES, "released-ui.json");
   writeFileSync(path, `${JSON.stringify(current, null, 2)}\n`);
   return path;
@@ -98,15 +100,15 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
       } else throw new Error(usage);
     }
     if (!Object.keys(updates).length) throw new Error(usage);
-    // --current records the modules' page handlers too. They are checked before anything is written, so a refusal
-    // leaves both files as they were.
+    // --current records the modules' page handlers too. They are checked before anything is written, --force or not,
+    // so a refusal leaves both files as they were.
     const ui = current ? await currentUi() : null;
-    if (ui && !force) {
+    if (ui) {
       const problems = releasedUiProblems(ui);
       if (problems.length) throw new Error(ADD_ONLY(problems));
     }
     console.log(writeReleases(updates, { force }));
-    if (ui) console.log(writeReleasedUi(ui, { force }));
+    if (ui) console.log(writeReleasedUi(ui));
   } catch (error) {
     console.error((error as Error).message);
     process.exitCode = 1;
