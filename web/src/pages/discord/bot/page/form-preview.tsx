@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { CircleAlert } from "lucide-react";
 import { resolveProps, type PageNode } from "@shared/pages";
 import { cn } from "@/lib/utils";
@@ -26,28 +26,34 @@ export const PREVIEW_WAIT_MS = 500;
 export const liveMessageOf = (form: PageNode): PageNode | undefined =>
   (form.c ?? []).find((child): child is PageNode => typeof child === "object" && child !== null && "t" in child && (child.t as string) === "Message" && child.p?.live !== undefined);
 
-/** `args` once they have stopped changing for `wait` ms: the same object while they are the same (compared as JSON). */
-export function useSettled<T>(args: T, wait = PREVIEW_WAIT_MS): T {
+/**
+ * `args` once they have stopped changing for `wait` ms: the same object while they are the same (compared as JSON).
+ * When `flush` changes (the form was saved), they settle at once: no wait, so no old answer outlives the save.
+ */
+export function useSettled<T>(args: T, wait = PREVIEW_WAIT_MS, flush = 0): T {
   const text = JSON.stringify(args);
-  const [settled, setSettled] = useState<{ text: string; args: T }>({ text, args });
+  const [settled, setSettled] = useState<{ text: string; args: T; flush: number }>({ text, args, flush });
+  if (flush !== settled.flush) setSettled({ text, args, flush });
   useEffect(() => {
     if (text === settled.text) return;
-    const timer = setTimeout(() => setSettled({ text, args }), wait);
+    const timer = setTimeout(() => setSettled(old => ({ text, args, flush: old.flush })), wait);
     return () => clearTimeout(timer);
     // `args` is read by its text: a new object with the same values is no change.
   }, [text]); // eslint-disable-line react-hooks/exhaustive-deps
   return settled.args;
 }
 
-export function LivePreview({ node, args }: {
+export function LivePreview({ node, args, flush = 0 }: {
   node: PageNode;
   /** What the form would send now (`formArgs`), or null while nothing has been changed: the compiled args stand. */
   args: Record<string, unknown> | null;
+  /** A count the form adds one to at each save that worked: the preview asks again at once with what the form shows. */
+  flush?: number;
 }) {
   const host = usePageHost();
   const { t } = host;
   const index = dataIndexOf(node.p?.of);
-  const settled = useSettled(args);
+  const settled = useSettled(args, PREVIEW_WAIT_MS, flush);
   const indexes = useMemo(() => (index === undefined ? [] : [index]), [index]);
   const over = useMemo(() => (index !== undefined && settled ? new Map([[index, settled]]) : undefined), [index, settled]);
   const row = useFetchRow();
@@ -58,11 +64,17 @@ export function LivePreview({ node, args }: {
   const props = state?.status === "ready" ? resolveProps(node, { data, config: host.config }) : null;
   const shape = props ? messageShape(props.of) : null;
   const sent = props && node.p?.time !== undefined ? pageDate(props.time)?.getTime() ?? null : null;
-  const stale = state?.status === "ready" && state.stale === true;
-  return <aside className="dash-form-preview" aria-label={t("Preview")} aria-busy={state?.status === "loading" || stale || undefined}>
+  // What the answer on screen was asked with: until the answer for what the form holds now lands, it is "Updating…".
+  const answered = useRef(JSON.stringify(null));
+  if (state?.status === "error" || (state?.status === "ready" && !state.stale)) answered.current = JSON.stringify(settled);
+  const updating = JSON.stringify(args) !== answered.current;
+  // No words while the form is as it was saved; from the first change, "Updating…" until the new answer is in, then
+  // "Not saved yet".
+  const note = updating ? t("Updating…") : args !== null ? t("Not saved yet") : null;
+  return <aside className="dash-form-preview" aria-label={t("Preview")} aria-busy={state?.status === "loading" || updating || undefined}>
     <div className="dash-form-preview-head">
       <span className="dash-form-preview-title">{t("Preview")}</span>
-      <span className={cn("dash-form-preview-note", stale && "is-busy")}>{stale ? t("Updating…") : t("Not saved yet")}</span>
+      {note ? <span className={cn("dash-form-preview-note", updating && "is-busy")} role="status">{note}</span> : null}
     </div>
     <div className="dash-form-preview-box">
       {!state || state.status === "loading"

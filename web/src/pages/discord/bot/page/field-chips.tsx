@@ -107,20 +107,24 @@ export function ChipsField({ id, label, value, max, chars, busy, invalid, descri
   const shown = refused ?? problem;
   const number = new Intl.NumberFormat(locale);
   return <>
-    <div className={cn("dash-input dash-chips is-typed", busy && "is-busy", (invalid || refused) && "is-invalid")} onClick={event => { if (event.target === event.currentTarget) input.current?.focus(); }}>
-      {value.length ? <ul ref={list} className="dash-chips-list" aria-label={t("Chosen for {setting}", { setting: label })}>
+    <div className={cn("dash-input dash-chips is-typed", busy && "is-busy", (invalid || refused) && "is-invalid")} onClick={event => { if (event.target === event.currentTarget || event.target === list.current) input.current?.focus(); }}>
+      {/* The box to type in is the list's last line item, so it follows the last chip on its line (and takes a line of
+          its own only while it is typed in and the line has no room). It is no item of the list for a screen reader. */}
+      <ul ref={list} className="dash-chips-list" aria-label={value.length ? t("Chosen for {setting}", { setting: label }) : undefined}>
         {value.map((word, index) => <li key={word} className="dash-chip">
           <bdi className="dash-pick-name">{word}</bdi>
           <button type="button" tabIndex={-1} className="dash-chip-x dash-focus" aria-label={t("Remove {name}", { name: word })}
             onClick={() => { remove(index); input.current?.focus(); }} onKeyDown={event => chipKeys(event, index)}><X aria-hidden="true" /></button>
         </li>)}
-      </ul> : null}
+        <li role="none" className="dash-chips-typing" data-typed={typed ? "" : undefined}>
+          <input ref={input} id={id} type="text" className="dash-chips-input" autoComplete="off" spellCheck={false} enterKeyHint="enter" readOnly={busy} value={typed}
+            placeholder={value.length ? undefined : t("Type, then press Enter or a comma")}
+            aria-invalid={invalid || refused ? true : undefined} aria-describedby={[value.length ? chosenId : "", shown ? (refused ? noteId : problemId ?? "") : "", describedBy ?? ""].filter(Boolean).join(" ") || undefined}
+            onChange={event => type(event.target.value)} onPaste={paste} onKeyDown={keys}
+            onBlur={() => { if (typed.trim()) add(wordsIn(typed)); }} />
+        </li>
+      </ul>
       <span id={chosenId} className="sr-only">{value.join(", ")}</span>
-      <input ref={input} id={id} type="text" className="dash-chips-input" autoComplete="off" spellCheck={false} enterKeyHint="enter" readOnly={busy} value={typed}
-        placeholder={value.length ? undefined : t("Type, then press Enter or a comma")}
-        aria-invalid={invalid || refused ? true : undefined} aria-describedby={[value.length ? chosenId : "", shown ? (refused ? noteId : problemId ?? "") : "", describedBy ?? ""].filter(Boolean).join(" ") || undefined}
-        onChange={event => type(event.target.value)} onPaste={paste} onKeyDown={keys}
-        onBlur={() => { if (typed.trim()) add(wordsIn(typed)); }} />
     </div>
     <div className="dash-field-under">
       {shown ? <p id={refused ? noteId : problemId} className="dash-error" role={refused ? "alert" : undefined}>{shown}</p> : <span />}

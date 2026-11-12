@@ -5,7 +5,7 @@ import { cn } from "@/lib/utils";
 import { DashSelect } from "./dash-select";
 import {
   addDays, addMonths, clock24, clockLabel, clockText, dayLabel, dayLong, dayText, DURATION_CHARS, DURATION_UNITS, durationAmount, durationValue, HALF_HOURS, joinWall, localZone, monthGrid, monthLabel, QUARTER_HOURS,
-  nextHalfHour, parseClock, parseDay, parseTypedClock, readDuration, sameDay, splitWall, unitWord, weekdayNames, weekStart, zonedParts, zoneShort,
+  nextHalfHour, parseClock, parseDay, parseTypedClock, readDuration, sameDay, splitWall, unitWord, weekdayNames, weekStart, zonedParts, zoneName, zoneShort,
   type Clock, type Day, type DurationUnit,
 } from "./dates";
 import { usePageHost } from "./host";
@@ -34,12 +34,12 @@ interface DayProps {
  * York time"), as on a time; the method still gets the day as "YYYY-MM-DD".
  */
 export function DateField({ zone, ...props }: DayProps & { zone?: string }) {
-  const { t } = usePageHost();
+  const { t, locale } = usePageHost();
   if (!zone) return <div className="dash-when is-day"><DayButton {...props} /></div>;
   const zoneId = `${props.id}-zone`;
   return <div className="dash-when-wrap">
     <div className="dash-when is-day"><DayButton {...props} zone={zone} describedBy={[props.describedBy, zoneId].filter(Boolean).join(" ")} /></div>
-    <p id={zoneId} className="dash-when-zone">{t("{zone} time", { zone: zoneShort(zone) })}</p>
+    <p id={zoneId} className="dash-when-zone">{zoneWords(zone, locale, t)}</p>
   </div>;
 }
 
@@ -168,7 +168,7 @@ export function DateTimeField({ id, labelId, label, value, busy, invalid, descri
         onChange={next => onChange(joinWall(day, next))} />
     </div>
     {/* One short name in every language: "UTC", or the zone's city. */}
-    <p id={zoneId} className="dash-when-zone">{own ? t("{zone} time", { zone: zoneShort(zone) }) : t("Times are in your time zone ({zone}).", { zone: zoneShort(zone) })}</p>
+    <p id={zoneId} className="dash-when-zone">{own ? zoneWords(zone, locale, t) : t("Times are in your time zone ({zone}).", { zone: zoneShort(zone) })}</p>
   </div>;
 }
 
@@ -210,8 +210,21 @@ export function TimeField({ id, label, value, busy, invalid, describedBy, zone, 
   const described = [describedBy, zone ? zoneId : ""].filter(Boolean).join(" ") || undefined;
   return <div className="dash-when-wrap">
     <div className="dash-when is-time"><TimeBox id={id} label={label} value={value} busy={busy} invalid={invalid} describedBy={described} locale={locale} steps={QUARTER_HOURS} labelled onChange={onChange} /></div>
-    {zone ? <p id={zoneId} className="dash-when-zone">{t("{zone} time", { zone: zoneShort(zone) })}</p> : null}
+    {zone ? <p id={zoneId} className="dash-when-zone">{zoneWords(zone, locale, t)}</p> : null}
   </div>;
+}
+
+/**
+ * A field's own zone in words, under it: "New York time", "heure de New York". In Japanese and Hindi a Latin city in
+ * the sentence reads badly, so there it is the zone's own name in the language (`longGeneric`: "アメリカ東部時間").
+ */
+export function zoneWords(zone: string, locale: string, t: (source: string, values?: Record<string, string | number>) => string): string {
+  const language = locale.split("-")[0];
+  if (language === "ja" || language === "hi") {
+    const name = zoneName(zone, locale);
+    if (name && name !== zone.replace(/_/g, " ")) return name;
+  }
+  return t("{zone} time", { zone: zoneShort(zone) });
 }
 
 /** The time a field shows for what it holds: the time in the person's words, nothing, or what they typed. */

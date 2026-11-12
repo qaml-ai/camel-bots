@@ -132,6 +132,11 @@ export interface PageHost {
    * emoji on its colour. Our own data, never the bot's. Without it the Message shows the name's first letter.
    */
   botFace?: { picture?: string | null; emoji?: string | null; color?: string | null };
+  /**
+   * Kit 4: the server the page is open in (the preview's: the server its test channel copies), as the frame names it:
+   * an emoji field's picker heads the server's own emojis with it, as Discord's does. Not there: "Server emojis".
+   */
+  server?: { name: string; iconUrl?: string | null };
   /** The bot's owner: errors say what the bot said,. */
   isOwner: boolean;
   preview: boolean;

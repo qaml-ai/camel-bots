@@ -27,11 +27,11 @@ export function PageLoading() {
  * `scope.as` (the preview only) draws it as the test server's admin or member sees it. Give it a `key` that changes
  * with the server, the page and its version, so nothing of one page stays on the next.
  */
-export function PageSurface({ bot, scope, view, reload }: { bot: Bot; scope: PageScope; view: BotPageView; reload: () => void }) {
+export function PageSurface({ bot, scope, view, reload, server }: { bot: Bot; scope: PageScope; view: BotPageView; reload: () => void; server?: { name: string; iconUrl?: string | null } }) {
   const renderSettings = useCallback((fields?: readonly string[]) => <PageSettings bot={bot} scope={scope} fields={fields} onSaved={reload} />, [bot, scope, reload]);
   // Looking as someone else, errors say what that person would read, not what the bot told its owner.
   const isOwner = !scope.as || scope.as === "owner";
-  const host = usePageSource(bot.id, view, scope, { isOwner, renderSettings, reload, botName: bot.name, botFace: faceOf(bot) });
+  const host = usePageSource(bot.id, view, scope, { isOwner, renderSettings, reload, botName: bot.name, botFace: faceOf(bot), server });
   return <PageView host={host} />;
 }
 

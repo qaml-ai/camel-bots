@@ -53,7 +53,7 @@ export function emojiMatches(query: string, item: { code: string; name: string }
 
 /** One emoji of the grid: a server's or a unicode one, with what it sends and its name. */
 interface Item { key: string; text: string; code: string; name: string; custom?: { id: string; name: string; animated: boolean } }
-interface Section { id: string; label: string; icon: LucideIcon; items: Item[] }
+interface Section { id: string; label: string; icon: LucideIcon; items: Item[]; server?: { name: string; iconUrl?: string | null } }
 const COLUMNS = 8;
 const GROUP_ICONS: Record<string, LucideIcon> = { server: Sticker, people: Smile, nature: Leaf, food: Apple, activities: Gamepad2, travel: Car, objects: Lightbulb, symbols: Heart, flags: Flag };
 
@@ -98,6 +98,15 @@ export function EmojiField({ id, labelId, value, busy, invalid, describedBy, req
   </Popover.Root>;
 }
 
+/** A server's picture as a small square (its first letters when it has none), as Discord marks a server's emojis. */
+function ServerMark({ server }: { server: { name: string; iconUrl?: string | null } }) {
+  const [broken, setBroken] = useState(false);
+  const letters = server.name.trim().split(/\s+/).slice(0, 2).map(word => Array.from(word)[0] ?? "").join("");
+  return <span className="dash-emoji-server" aria-hidden="true">
+    {server.iconUrl && !broken ? <img src={server.iconUrl} alt="" referrerPolicy="no-referrer" onError={() => setBroken(true)} /> : letters}
+  </span>;
+}
+
 /** A unicode emoji's `:name:`, once the list is in (else nothing: the emoji says enough). */
 function nameOf(value: string): string {
   for (const group of unicodeNow ?? []) for (const emoji of group.emojis) if (emoji.char === value) return `:${emoji.code}:`;
@@ -105,7 +114,8 @@ function nameOf(value: string): string {
 }
 
 function EmojiPicker({ value, server, required, onPick }: { value: string; server: ServerEmojiList | null; required: boolean; onPick: (next: string) => void }) {
-  const { t } = usePageHost();
+  const host = usePageHost();
+  const { t } = host;
   const [groups, setGroups] = useState<UnicodeGroup[] | null>(unicodeNow);
   const [failed, setFailed] = useState(false);
   const [query, setQuery] = useState("");
@@ -126,10 +136,11 @@ function EmojiPicker({ value, server, required, onPick }: { value: string; serve
     };
     const all: Section[] = [];
     const own = (server?.emojis ?? []).map(emoji => ({ key: `c${emoji.id}`, text: customText(emoji), code: emoji.name, name: emoji.name, custom: emoji }));
-    if (own.length) all.push({ id: "server", label: words.server!, icon: GROUP_ICONS.server!, items: own });
+    // Discord's own picker heads a server's emojis with the server: its picture and its name.
+    if (own.length) all.push({ id: "server", label: host.server?.name ?? words.server!, icon: GROUP_ICONS.server!, items: own, ...(host.server ? { server: host.server } : {}) });
     for (const group of groups ?? []) all.push({ id: group.id, label: words[group.id] ?? group.id, icon: GROUP_ICONS[group.id] ?? Smile, items: group.emojis.map(emoji => ({ key: emoji.char, text: emoji.char, code: emoji.code, name: emoji.name })) });
     return all;
-  }, [server?.emojis, groups, t]);
+  }, [server?.emojis, groups, t, host.server]);
   const typed = query.trim();
   // While something is typed: what matches, in one grid, the server's first.
   const shown = useMemo<Section[]>(() => (typed ? [{ id: "found", label: t("Results"), icon: Smile, items: sections.flatMap(section => section.items.filter(item => emojiMatches(typed, item))) }] : sections), [sections, typed, t]);
@@ -195,7 +206,7 @@ function EmojiPicker({ value, server, required, onPick }: { value: string; serve
       at += section.items.length;
       const headId = `${listId}-h-${section.id}`;
       return <div key={section.id} role="group" aria-labelledby={headId} data-section={section.id} className="dash-emoji-section">
-        <div id={headId} className="dash-emoji-head"><section.icon aria-hidden="true" />{section.label}</div>
+        <div id={headId} className="dash-emoji-head">{section.server ? <ServerMark server={section.server} /> : <section.icon aria-hidden="true" />}<bdi>{section.label}</bdi></div>
         <div className="dash-emoji-cells">
           {section.items.map((item, index) => <div key={item.key} id={`${listId}-${start + index}`} role="option" aria-selected={item.text === value} aria-label={item.custom ? `:${item.name}:` : item.name}
             className={cn("dash-emoji-cell", item.text === value && "is-on")} data-at={start + index}
@@ -216,7 +227,7 @@ function EmojiPicker({ value, server, required, onPick }: { value: string; serve
         value={query} onChange={event => { setQuery(event.target.value); setActive(event.target.value.trim() ? 0 : -1); }} onKeyDown={keys} />
       {!typed && sections.length > 1 ? <div className="dash-emoji-tabs" role="toolbar" aria-label={t("Categories")}>
         {sections.map(section => <button key={section.id} type="button" className="dash-emoji-tab dash-focus" aria-label={section.label} title={section.label} onClick={() => jump(section.id)}>
-          <section.icon aria-hidden="true" />
+          {section.server ? <ServerMark server={section.server} /> : <section.icon aria-hidden="true" />}
         </button>)}
       </div> : null}
     </div>

@@ -3,9 +3,10 @@ import type { PageNode } from "@shared/pages";
 import { fieldProblem, fieldShows, fieldsOf, formArgs, initialOf, invalidKey, listArgs, listsOf, MOST_WORDS, problemKey, rowValues, shownFields, submitOf, windowArgs, type ListRow } from "./actions";
 import { QUARTER_HOURS } from "./dates";
 import { addWords, wordsIn } from "./field-chips";
-import { colourText, COLOUR_PRESETS, tickIsDark } from "./field-color";
+import { colourText, COLOUR_PRESETS, hexToHsv, hsvToHex, tickIsDark, typedWhole } from "./field-color";
 import { customText, emojiMatches, readCustom } from "./field-emoji";
-import { fieldRoom, fitsAcross, landing, moveRow } from "./field-list";
+import { cellFlex, fieldRoom, fitsAcross, fullLine, landing, moveRow } from "./field-list";
+import { zoneWords } from "./field-date";
 import { liveMessageOf } from "./form-preview";
 import { dataIndexes } from "./host";
 import { widthMarks } from "./own-width";
@@ -266,7 +267,9 @@ describe("a Form's live preview (spec 4)", () => {
     expect(sent).toContainEqual({ name: "preview", args: { message: "Hi {user}" } });
     expect(out).toContain('class="dash-form dash-card has-preview"');
     expect(out).toContain('<aside class="dash-form-preview" aria-label="Preview">');
-    expect(out).toContain("Not saved yet");
+    // Nothing changed yet: no words over it.
+    expect(out).not.toContain("Not saved yet");
+    expect(out).not.toContain("Updating…");
     expect(out.indexOf("dash-form-fields")).toBeLessThan(out.indexOf("dash-form-preview"));
     expect(out.indexOf("dash-form-preview")).toBeLessThan(out.indexOf("dash-form-foot"));
     expect(out).toContain(">Mika</strong>");
@@ -319,6 +322,40 @@ describe("hints and new kinds drawn in a page's form", () => {
   it("draws an emoji field with the emoji chosen", () => {
     const out = html({ tree: treeOf([form(field({ name: "e", label: "Reaction", type: "emoji", default: "👋" }))]) });
     expect(out).toContain('<span class="dash-emoji-chosen is-text">👋</span>');
+  });
+});
+
+describe("kit 4 forms, critic round 1", () => {
+  it("turns a colour into hue, saturation and brightness and back", () => {
+    for (const hex of ["#5865f2", "#1abc9c", "#ffffff", "#000000", "#f0b232", "#992d22"]) expect(hsvToHex(hexToHsv(hex))).toBe(hex);
+    expect(hexToHsv("#ff0000")).toEqual({ h: 0, s: 1, v: 1 });
+    expect(hsvToHex({ h: 120, s: 1, v: 1 })).toBe("#00ff00");
+  });
+  it("takes a typed code while typing only once it has six digits", () => {
+    expect(typedWhole("#f0b")).toBe("");
+    expect(typedWhole("#f0b2")).toBe("");
+    expect(typedWhole("#F0B232")).toBe("#f0b232");
+    expect(typedWhole("f0b232")).toBe("#f0b232");
+  });
+  it("grows a row's cells by kind: words twice as fast, short values to their room and 60px more", () => {
+    expect(cellFlex(spec({ type: "text" }))).toEqual({ flex: "2 1 176px" });
+    expect(cellFlex(spec({ type: "select", choices: [{ label: "A", value: "a" }] }))).toEqual({ flex: "1 1 176px", maxWidth: 236 });
+    expect(cellFlex(spec({ type: "emoji" }))).toEqual({ flex: "1 1 136px", maxWidth: 196 });
+    expect(cellFlex(spec({ type: "boolean" }))).toEqual({ flex: "0 0 72px" });
+    expect(fullLine(spec({ type: "text", multiline: true }))).toBe(true);
+    expect(fullLine(spec({ type: "datetime" }))).toBe(true);
+    expect(fullLine(spec({ type: "role" }))).toBe(false);
+  });
+  it("names a zone in Japanese and Hindi by its own name there, else by its city", () => {
+    expect(zoneWords("Asia/Tokyo", "en", say)).toBe("Tokyo time");
+    expect(zoneWords("America/New_York", "fr", say)).toBe("New York time");
+    const ja = zoneWords("America/New_York", "ja", say);
+    expect(ja).not.toContain("New York");
+    expect(ja).toMatch(/時間/);
+  });
+  it("puts the box to type in inside the chips' list, after the last chip", () => {
+    const out = html({ tree: treeOf([form(field({ name: "w", label: "Words", type: "text", multiple: true, default: ["spam"] }))]) });
+    expect(out).toMatch(/<li class="dash-chip">.*?<\/li><li role="none" class="dash-chips-typing"><input/s);
   });
 });
 
