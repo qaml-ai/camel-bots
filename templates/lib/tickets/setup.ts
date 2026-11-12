@@ -5,10 +5,10 @@
 import type { ChannelInfo, ChannelPermissions, CommandEvent, Ctx, InteractionEvent, LayoutComponent, LayoutMessage } from "camel-bots";
 import { COLORS, card, channelMention, errorText, fitText, formatNumber, isBusy, joinList, roleMention, timestamp, userMention, type Timer } from "../core/index.ts";
 import { PANELS, ROLE_PINGS, TEXT, TICKET_TYPES, type Panel } from "./config.ts";
-import type { TicketsCore } from "./settings.ts";
+import type { SETTINGS, TicketsCore } from "./settings.ts";
 import { countOpen, dropPanel, getFaq, getState, listPanels, pingList, saveFaq, savePanel, saveState, setPings } from "./store.ts";
 import { button, fill, mentions, orBusy, orNull, panelMessage, panelVersion, row, showPrivately, staffChannelFirst, tell, typeOf } from "./cards.ts";
-import { rolePing, setAccess } from "./staff.ts";
+import { refuse, rolePing, setAccess, type Result } from "./staff.ts";
 
 /** What the card says besides its parts: the panel was updated, warnings, one notice, a channel to "Use it anyway". */
 interface View { updated?: boolean; warnings?: string[]; notice?: string; anyway?: string; tip?: boolean }
@@ -45,13 +45,13 @@ export async function setupCard(ctx: Ctx, core: TicketsCore, guild: string, user
 }
 
 /** Post (or update in place) a panel in this channel, then the card. A refusal is the card's only words. */
-async function postPanel(ctx: Ctx, core: TicketsCore, guild: string, channel: string, user: string, panel: Panel): Promise<LayoutMessage> {
-  const s = await core.settings(guild), refused = (said: string) => card({ text: said, color: COLORS.bad, ephemeral: true });
+export async function postPanelNow(ctx: Ctx, core: TicketsCore, guild: string, channel: string, user: string, panel: Panel): Promise<Result<{ updated: boolean; warnings: string[] }>> {
+  const s = await core.settings(guild);
   const warnings: string[] = [];
   if (s.where === "thread") {
     // A channel that can't be read is no reason to stop: post, and skip the check.
     const info = await ctx.discord.getChannel(channel).catch(orNull);
-    if (info && info.type !== "text") return refused(TEXT.notText);
+    if (info && info.type !== "text") return refuse("discord", "notText", TEXT.notText);
     if (info && everyoneDenies(info, guild, "threads")) warnings.push(TEXT.warnThreads);
     if (info) await core.problem(guild, "threads", warnings[0] ?? null);
   }
@@ -62,14 +62,19 @@ async function postPanel(ctx: Ctx, core: TicketsCore, guild: string, channel: st
   let id = here?.message_id ?? "";
   if (!updated) {
     const posted = await core.post({ guild, channel, purpose: "panel" }, message);
-    if (!posted.ok) return refused(fill(TEXT.cantPostPanel, { why: posted.text }));
+    if (!posted.ok) return refuse("discord", "cantPost", fill(TEXT.cantPostPanel, { why: posted.text }));
     id = posted.id;
   }
   await savePanel(ctx, guild, { message_id: id, panel_id: panel.id, channel_id: channel, posted_at: updated ? here!.posted_at : Date.now(), version: panelVersion(panel) }, user);
   // On the ping list from the start (pings turned off before stay off), and the setup person while Ticket staff is empty.
   await setPings(ctx, guild, user, TICKET_TYPES.map(type => type.id), true, true);
   if (!(await getState(ctx, guild)).setup_by) await saveState(ctx, guild, { setup_by: user });
-  return setupCard(ctx, core, guild, user, { updated, warnings });
+  return { ok: true, said: updated ? "updated" : "posted", text: "", updated, warnings };
+}
+
+async function postPanel(ctx: Ctx, core: TicketsCore, guild: string, channel: string, user: string, panel: Panel): Promise<LayoutMessage> {
+  const result = await postPanelNow(ctx, core, guild, channel, user, panel);
+  return result.ok ? setupCard(ctx, core, guild, user, result) : card({ text: result.text, color: COLORS.bad, ephemeral: true });
 }
 
 export async function panelCommand(event: CommandEvent, ctx: Ctx, core: TicketsCore): Promise<void> {
@@ -131,9 +136,7 @@ export async function setupClick(event: InteractionEvent, ctx: Ctx, core: Ticket
   else if (action === "anyway") view = await useChannel(ctx, core, guild, arg, true);
   else if (action === "make") view = await makeStaffChannel(ctx, core, guild, user);
   else if (action === "faq") {
-    const text = fitText((event.fields?.faq ?? "").trim(), 4_000);
-    await saveFaq(ctx, guild, { ...(await getFaq(ctx, guild)), text });
-    view = { notice: text ? fill(TEXT.faqSaved, { n: text.length }) : TEXT.faqCleared };
+    view = { notice: (await saveFaqText(ctx, guild, event.fields?.faq ?? "")).text };
   }
   await showPrivately(ctx, event, await setupCard(ctx, core, guild, user, view));
 }
@@ -168,3 +171,14 @@ export async function settingsChanged(guild: string, changed: readonly string[],
   const channel = (await core.settings(guild)).logChannel;
   if (changed.includes("logChannel") && channel) await core.post({ guild, channel, purpose: "staff" }, staffChannelFirst());
 }
+
+/** The same typed FAQ save for the setup form and the page. */
+export async function saveFaqText(ctx: Ctx, guild: string, text: string): Promise<Result> {
+  text = fitText(text.trim(), 4_000);
+  await saveFaq(ctx, guild, { ...(await getFaq(ctx, guild)), text });
+  return { ok: true, said: text ? "faqSaved" : "faqCleared", text: text ? fill(TEXT.faqSaved, { n: text.length }) : TEXT.faqCleared };
+}
+
+/** Shared with /settings and the page; unused fields must not be written through either door. */
+export const hidden = (guild: string, ctx: Ctx, core: TicketsCore): Array<keyof typeof SETTINGS> =>
+  [...(core.module("helpdesk") ? (["faqChannel"] as const) : []), ...(ROLE_PINGS ? [] : (["pingRole"] as const))];

@@ -8,7 +8,7 @@ import { CLOSED_WINDOW, MAX_REOPENS, TEXT } from "./config.ts";
 import type { TicketsCore } from "./settings.ts";
 import { getTicket, info, save, ticketIn, type Ticket } from "./store.ts";
 import { closedCard, closesAt, fill, inWindow, logCard, named, orNull, quietly, refreshCards, sendIn, tell, typeName } from "./cards.ts";
-import { isTicketStaff, notify, notifyAfter, saying, type Again } from "./staff.ts";
+import { notify, notifyAfter, refuse, saying, staffNow, staffTicket, type Actor, type Again, type Result } from "./staff.ts";
 import { askToClose, setCheck } from "./timers.ts";
 import { copyFile } from "./transcript.ts";
 
@@ -74,21 +74,36 @@ export const closeForm: Action = async (event, ctx, core, t) => {
 export async function closeCommand(event: CommandEvent, ctx: Ctx, core: TicketsCore): Promise<void> {
   const t = event.guild ? await ticketIn(ctx, event.guild, event.channel, true) : null;
   if (!t) return tell(ctx, TEXT.outside);
-  if (event.user.id !== t.opener_id && !(await isTicketStaff(ctx, core, t.guild_id, event.user.id, t.type))) return tell(ctx, TEXT.mayNotClose);
+  if (event.user.id !== t.opener_id) {
+    const may = await staffNow(ctx, core, t.guild_id, event.user.id, t.type);
+    if (may !== "yes") return tell(ctx, may === "timedOut" ? TEXT.timedOutStaff : TEXT.mayNotClose);
+  }
   await closeTicket(ctx, core, t, { by: event.user.id, reason: String(event.options.reason ?? "").trim(), reply: true });
+}
+
+/** Close from staff's card or the page; the welcome card still closes with its own reply. */
+export async function closeNow(ctx: Ctx, core: TicketsCore, guild: string, actor: Actor, number: number, reason: string): Promise<Result> {
+  const checked = await staffTicket(ctx, core, guild, actor.id, number, "open", "onlyStaff");
+  if (!checked.ok) return checked;
+  return await closeTicket(ctx, core, checked.t, { by: actor.id, reason })
+    ? { ok: true, said: "closed", text: TEXT.closedPrivately } : refuse("state", "alreadyClosed", "");
+}
+
+export async function askToCloseTicket(ctx: Ctx, core: TicketsCore, guild: string, actor: Actor, number: number, reason: string): Promise<Result<{ at: number }>> {
+  const checked = await staffTicket(ctx, core, guild, actor.id, number, "open", "onlyStaff");
+  if (!checked.ok) return checked;
+  const t = checked.t, s = await core.settings(guild);
+  await askToClose(ctx, core, t, s, actor.id, Date.now(), reason);
+  await setCheck(ctx, core, t, s);
+  const at = closesAt(t, s);
+  return { ok: true, said: "asked", text: fill(TEXT.asked, { when: timestamp(at) }), at };
 }
 
 /** The staff card's Close form: now, or "Ask them first" (the close request). */
 export const staffClose: Action = async (event, ctx, core, t) => {
   const reason = (event.fields?.reason ?? "").trim();
-  if (event.fields?.when !== "ask") {
-    if (await closeTicket(ctx, core, t, { by: event.user.id, reason })) await tell(ctx, TEXT.closedPrivately);
-    return;
-  }
-  const s = await core.settings(t.guild_id);
-  await askToClose(ctx, core, t, s, event.user.id, Date.now(), reason);
-  await setCheck(ctx, core, t, s);
-  await tell(ctx, fill(TEXT.asked, { when: timestamp(closesAt(t, s)) }));
+  const result = await (event.fields?.when === "ask" ? askToCloseTicket : closeNow)(ctx, core, event.guild!, event.user, t.number, reason);
+  if (result.text) await tell(ctx, !result.ok && result.said === "closed" ? TEXT.alreadyClosed : result.text);
 };
 
 /** The AI card's "Yes, close my ticket" (the opener): counted as solved by the AI. */
@@ -133,29 +148,49 @@ export async function rate(event: InteractionEvent, ctx: Ctx, core: TicketsCore,
 }
 
 /** Reopen (the opener or staff, within the window, MAX_REOPENS times): it waits on staff again. */
-export const reopen: Action = async (event, ctx, core, t) => {
+export async function reopenTicket(ctx: Ctx, core: TicketsCore, guild: string, actor: Actor, number: number, from: string | null,
+  answer?: (text: string, privateAnswer: boolean) => Promise<void>): Promise<Result> {
+  const checked = await staffTicket(ctx, core, guild, actor.id, number, "closed", "onlyStaff", "openerOrStaff");
+  if (!checked.ok) return checked;
+  const t = checked.t;
   const s = await core.settings(t.guild_id);
-  if (!inWindow(t, s)) return tell(ctx, TEXT.closedForGood);
-  if (t.extra.gone) return tell(ctx, TEXT.noReopenGone);
-  if (t.reopens >= MAX_REOPENS) return tell(ctx, TEXT.noMoreReopens);
+  if (!inWindow(t, s)) return refuse("state", "closedForGood", TEXT.closedForGood);
+  if (t.extra.gone) return refuse("state", "noReopenGone", TEXT.noReopenGone);
+  if (t.reopens >= MAX_REOPENS) return refuse("state", "noMoreReopens", TEXT.noMoreReopens);
   const before = { ...t }, now = Date.now();
   const opened = await save(ctx, t, {
     status: "open", closed_at: 0, closed_by: "", close_reason: "", outcome: "", reopens: t.reopens + 1, closed_message_id: "",
     last_side: "member", last_at: now, reminders: 0, ai_state: "off",
   }, "closed");
-  if (!opened) return;
+  if (!opened) return refuse("state", "open", "");
   // The unlock is the first change in Discord: a busy one throws (core undoes the save, the ticket stays closed as it was),
   // and from here on nothing may throw busy.
   if (t.kind === "thread") await ctx.discord.editThread(t.channel_id, { archived: false, locked: false }).catch(orNull);
   else for (const user of t.members) await ctx.discord.setPermissions(t.channel_id, { user }, { allow: ["view", "send", "history", "attach", "embed"] }).catch(orNull);
   await core.timers.cancel({ guild: t.guild_id, kind: "after", key: String(t.number) });
   if (before.closed_message_id) await quietly(ctx.discord.edit(before.closed_message_id, closedCard(before, s, Infinity), t.channel_id));
-  const line = fill(TEXT.reopened, { user: event.channel === t.channel_id ? userMention(event.user.id) : named(t, event.user.id) });
-  if (event.channel === t.channel_id) await quietly(ctx.reply(line));
-  else if (await sendIn(ctx, core, t, line).catch(() => null)) await tell(ctx, fill(TEXT.reopenedPrivately, { channel: channelMention(t.channel_id) }));
+  const line = fill(TEXT.reopened, { user: from === t.channel_id ? userMention(actor.id) : named(t, actor.id) });
+  let text = "";
+  if (from === t.channel_id && answer) await answer(line, false);
+  else if (await sendIn(ctx, core, t, line).catch(() => null)) {
+    if (from !== null) {
+      text = fill(TEXT.reopenedPrivately, { channel: channelMention(t.channel_id) });
+      if (answer) await answer(text, true);
+    }
+  }
   await refreshCards(ctx, core, t);
-  await notifyAfter(ctx, core, t, { do: "reopened", user: event.user.id });
+  await notifyAfter(ctx, core, t, { do: "reopened", user: actor.id });
   await setCheck(ctx, core, t, s);
+  return { ok: true, said: text ? "reopenedPrivately" : "reopened", text };
+}
+
+/** Card replies stay at their original point, before the cards, ping and timer. A page supplies no reply. */
+export const reopen: Action = async (event, ctx, core, t) => {
+  const result = await reopenTicket(ctx, core, event.guild!, event.user, t.number, event.channel, async (text, privateAnswer) => {
+    if (privateAnswer) await tell(ctx, text);
+    else await quietly(ctx.reply(text));
+  });
+  if (!result.ok && result.text) await tell(ctx, result.text);
 };
 
 /** Get a copy (the opener, people added, or staff), once a minute: the transcript without staff notes, privately. */

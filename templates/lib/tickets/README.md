@@ -46,8 +46,9 @@ close themselves politely, and a closed ticket leaves a rating, a reopen window 
 - **The message handler** costs one query outside a ticket and no Discord call; in a ticket one more write, a timer on
   a side's change, and a queued job for the opener's words while the AI may answer. It answers nothing and never STOPs.
 - **Staff** are the server's owner, General's staff roles, the type's team ("{Type} team" setting) or else Ticket
-  staff, and the panel's poster while Ticket staff is empty. Who may press each button is the `ACTIONS` table in
-  `index.ts`.
+  staff, and the panel's poster while Ticket staff is empty and they still hold Manage Server. Who may press each
+  button is the `ACTIONS` table in `index.ts`. Timed-out staff can read the queue and Stats but cannot act as staff or
+  change pings.
 
 ## Commands (group `ticket`)
 

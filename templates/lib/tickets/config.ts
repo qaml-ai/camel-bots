@@ -277,6 +277,7 @@ export const TEXT = {
 
   // Staff actions
   onlyStaff: "Only the staff can do that.",
+  timedOutStaff: "You're timed out in this server, so you can't do that until it ends.",
   onlyStaffJoin: "Only the staff can join tickets.",
   onlyStaffClaim: "Only the staff can claim tickets.",
   ticketClosed: "This ticket is closed.",
@@ -405,6 +406,9 @@ export const TEXT = {
  * shows none. `wait` and `left` are span()'s words ("2 hours"), `name` a member's cleaned name.
  */
 export const PAGE = {
+  everyType: "Every type",
+  roleWord: "role",
+  channelWord: "channel",
   intro: (queue: string) => `Your ticket staff keep working in Discord, on the staff cards and with ${queue}. This page shows the same tickets, and only people with Manage Server can open it.`,
 
   // A row's "Where it stands" and its tone, and the window's longer line
