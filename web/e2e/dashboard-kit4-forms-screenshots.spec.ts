@@ -40,8 +40,11 @@ function shooter(page: Page, lang: string, width: number) {
 const still = (of: Locator) => of.evaluate(el => Promise.all(el.getAnimations({ subtree: true }).map(one => one.finished.catch(() => null)))).then(() => undefined);
 /** A heading at the top of the page's scroll. */
 const toTop = (at: Locator) => at.evaluate(el => el.scrollIntoView({ block: "start" }));
-/** No toast left from before, so each picture shows its own. */
-const toastsGone = (page: Page) => expect(page.locator("[data-sonner-toast]")).toHaveCount(0, { timeout: 15_000 });
+/** No toast left from before, so each picture shows its own. The pointer leaves first: a toast under it waits. */
+const toastsGone = async (page: Page) => {
+  await page.mouse.move(1, 1);
+  await expect(page.locator("[data-sonner-toast]")).toHaveCount(0, { timeout: 15_000 });
+};
 /** A box of chips opens from its arrow: a press in its middle may land on a chip's cross, which takes it off. */
 const openChips = async (field: Locator) => {
   const box = await field.boundingBox();

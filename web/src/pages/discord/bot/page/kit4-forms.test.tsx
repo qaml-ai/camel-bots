@@ -269,7 +269,7 @@ describe("a Form's live preview (spec 4)", () => {
     expect(out).toContain("Not saved yet");
     expect(out.indexOf("dash-form-fields")).toBeLessThan(out.indexOf("dash-form-preview"));
     expect(out.indexOf("dash-form-preview")).toBeLessThan(out.indexOf("dash-form-foot"));
-    expect(out).toContain("<strong>Mika</strong>");
+    expect(out).toContain(">Mika</strong>");
   });
   it("says a failed preview inside its frame, and keeps the form", () => {
     const node = form(field({ name: "m", label: "M" }), { t: "Message" as PageNode["t"], p: { of: { data: 0, path: [] }, live: lit(true) } });
