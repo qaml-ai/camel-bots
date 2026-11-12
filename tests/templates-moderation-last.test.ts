@@ -101,6 +101,9 @@ const asManager = (rig: TemplateRig, person: Person, op: "data" | "method", name
 const REPLACED_CARD = "The ban was changed since. Unban with /unban, or answer the newer case.";
 const REPLACED_PAGE = "The ban was changed since. Unban them in Discord, or answer the newer case.";
 const REPLACED_LINE = "The ban was changed since. Unban with /unban in Discord, or answer the newer case.";
+/** Ruling 59 and the lead's addition: a ban an unban replaced (its time's end, or anyone's) leaves no ban to lift. */
+const ENDED = "The ban already ended, so there's no ban to lift.";
+const UNBANNED = "They were unbanned since, so there's no ban to lift.";
 const NEEDS_BAN = "You need Discord's Ban Members permission to unban from a card.";
 
 test("53: Undo and Accept on a ban's case a newer ban replaced ask for Ban Members first, on the card and the page (a moderator without it is told so), and then are refused by everyone; nothing is lifted, marked or sent", options, async () => {
@@ -132,7 +135,7 @@ test("53: Undo and Accept on a ban's case a newer ban replaced ask for Ban Membe
   } finally { rig.close(); }
 });
 
-test("53: a strike whose step banned them, then a newer ban: its Undo is refused (the page hides it and says why) and its Accept too; a step ban Discord won't lift leaves the appeal unanswered and sends nothing, and the strike stands", options, async () => {
+test("53 and 59: a strike whose step banned them, then unbanned with /mod unban: its Undo is refused saying there's no ban to lift (the page hides it and says why), and its Accept too; a step ban Discord won't lift leaves the appeal unanswered and sends nothing, and the strike stands", options, async () => {
   const rig = await rigWith(["moderation"], { steps: "1 = ban" });
   try {
     decideWith(rig, {});
@@ -142,13 +145,13 @@ test("53: a strike whose step banned them, then a newer ban: its Undo is refused
     assert.deepEqual([IDS.bo, IDS.cy].map(user => cases(rig, user).map(c => c.kind)), [["warn", "ban"], ["warn", "ban"]], "each step banned them");
     for (const [id, person] of [[bo, BO], [cy, CY]] as const) ok(await appealFrom(rig, id, person));
 
-    // Bo: unbanned with /mod unban since. His strike's ban was replaced.
+    // Bo: unbanned with /mod unban since. His strike's ban was replaced, and he has no ban to lift.
     ok(await rig.command("mod unban", { member: IDS.bo }));
     const undo = await press(rig, `moderation:sundo:${bo}`, cardOf(rig, bo));
-    assert.equal(replyText(undo), REPLACED_CARD);
-    refused(await method(rig, "appeal", { case: bo, answer: "accept" }), REPLACED_PAGE);
+    assert.equal(replyText(undo), UNBANNED);
+    refused(await method(rig, "appeal", { case: bo, answer: "accept" }), UNBANNED);
     const window = await read(rig, "case", { case: bo });
-    assert.deepEqual([window.can_accept, window.missing_line], [false, REPLACED_LINE]);
+    assert.deepEqual([window.can_accept, window.missing_line], [false, UNBANNED]);
     assert.equal(statusOf(rig, bo), "right");
 
     // Cy: Discord won't unban. Accept answers nothing, and tells Cy nothing.
@@ -669,5 +672,47 @@ test("58: a 7-day ban lifted early in Discord's Bans list, then a ban for good t
     const old = all(await fireTimers(rig, "unban"));
     assert.deepEqual(calls(old, "unban").map(call => call.args[1]), [IDS.cy]);
     assert.deepEqual(cases(rig, IDS.cy).map(c => [c.kind, c.by_id]), [["ban", IDS.ada], ["unban", ""]]);
+  } finally { rig.close(); }
+});
+
+// ── Ruling 59: no "you can join again" while a ban stands, and no "unban them" for someone who isn't banned ──
+
+test("59: a kick's accepted appeal tells Bo he can join again only while no ban of his stands: banned since, Check my appeal leaves it out; unbanned again, it says it", options, async () => {
+  const rig = await rigWith();
+  try {
+    decideWith(rig, {});
+    ok(await rig.command("mod kick", { member: IDS.bo, reason: "spam" }));
+    const kick = lastCase(rig, IDS.bo);
+    ok(await appealFrom(rig, kick, BO));
+    ok(await rig.command("mod ban", { member: IDS.bo, reason: "back and spamming" }));
+    ok(await acceptOnCard(rig, kick));
+    assert.equal(appealOf(rig, kick)?.answer, "accepted");
+    assert.equal(replyText(await checkAppeal(rig, kick, BO)), "**Good news.** The staff of **Test server** accepted your appeal.");
+    ok(await rig.command("mod unban", { member: IDS.bo }));
+    assert.equal(replyText(await checkAppeal(rig, kick, BO)), "**Good news.** The staff of **Test server** accepted your appeal. You can join again with an invite.");
+  } finally { rig.close(); }
+});
+
+test("59 and the lead's addition: a ban an unban replaced is never refused with \"unban them\": a 1-day ban that ran out says the ban already ended, one Kai lifted in Discord says they were unbanned since, on the card's Undo and Accept, the page's Undo and Accept and the case window; nothing is lifted, marked or sent", options, async () => {
+  const rig = await rigWith();
+  try {
+    decideWith(rig, {});
+    ok(await rig.command("mod ban", { member: IDS.bo, reason: "spam", for: "1" }));
+    ok(await rig.command("mod ban", { member: IDS.cy, reason: "spam" }));
+    const [bo, cy] = [lastCase(rig, IDS.bo), lastCase(rig, IDS.cy)];
+    for (const [id, person] of [[bo, BO], [cy, CY]] as const) ok(await appealFrom(rig, id, person));
+    ok(all(await fireTimers(rig, "unban")));
+    await audit(rig, { action: "unban", target: IDS.cy, user: newAccount(300, "Kai").id });
+    assert.deepEqual([IDS.bo, IDS.cy].map(user => cases(rig, user).map(c => c.kind)), [["ban", "unban"], ["ban", "discord-unban"]]);
+    for (const [id, words] of [[bo, ENDED], [cy, UNBANNED]] as const) {
+      const card = [await press(rig, `moderation:sundo:${id}`, cardOf(rig, id)), await acceptOnCard(rig, id)];
+      for (const run of card) assert.equal(replyText(run), words, `case ${id}`);
+      const page = [await method(rig, "undo", { case: id }), await method(rig, "appeal", { case: id, answer: "accept" })];
+      for (const run of page) refused(run, words);
+      const window = await read(rig, "case", { case: id });
+      assert.deepEqual([window.can_undo, window.can_accept, window.missing_line], [false, false, words], `case ${id}`);
+      assert.deepEqual([...card, ...page].flatMap(run => [...calls(run, "unban"), ...calls(run, "dm")]), [], `case ${id}`);
+      assert.deepEqual([statusOf(rig, id), appealOf(rig, id)?.answer], ["right", undefined], `case ${id}`);
+    }
   } finally { rig.close(); }
 });

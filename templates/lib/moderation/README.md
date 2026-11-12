@@ -157,16 +157,18 @@ after the press; a part that didn't go is named after "Done.":
   staff timeout Timeout Members (it is lifted only while it is still the case's, read first: when Discord doesn't
   answer that read, nothing is done). A ban stands while it is the member's newest ban or unban: Undo and Accept on
   one a newer case replaced (a timed ban that ran out too, as its end is a case) are refused before anything changes,
-  so the member is never told their appeal was accepted while they stay banned. So is Accept on a strike whose step's
-  ban had its own appeal kept. The card's Undo: on a removal card,
-  every removal on it still open.
+  so the member is never told their appeal was accepted while they stay banned. The refusal follows what replaced it:
+  after an unban (its time's end, or anyone's) there is no ban to lift, and staff aren't told to unban. Accept on a
+  strike whose step's ban had its own appeal kept is refused the same way. The card's Undo: on a removal card, every
+  removal on it still open.
 - `moderation_unstrike`: `case`. Staff. The `/mod history` card's Remove a strike.
 - `moderation_act`: `member`, `what` (warn, timeout, kick, ban, note), `reason`, `note`, `length`, `delete`. Staff,
   and the action's own: Timeout Members (warn, timeout), Kick Members, Ban Members; a note needs staff only; a bot gets
   no strike. `/mod warn`,
   `timeout`, `kick`, `ban`, the card's forms, the `/mod history` card's Add a note.
 - `moderation_appeal`: `case`, `answer` (accept, keep, stop), `note`. Staff; accepting a ban's case needs Ban
-  Members, a timeout's appeal Timeout Members. The card's Accept, Keep it, Stop their appeals.
+  Members, a timeout's appeal Timeout Members. The card's Accept, Keep it, Stop their appeals. An accepted kick's
+  answer (Check my appeal) says they can join again only while no ban of theirs stands.
 - `moderation_allow_appeals`: `member`. Staff. New, and it has no card: it clears what Stop their appeals set, and is
   recorded as a case (`allowappeals`, "Appeals allowed again by").
 - `moderation_raid`: `raid`, `what` (end, not, ban), `accounts` (Ban's window's count: it bans at most that many, the

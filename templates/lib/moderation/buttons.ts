@@ -12,7 +12,7 @@ import { CASE_TEXT_DAYS, LEARN, NEVER_LEARNS, PINGS_MAX } from "./config.ts";
 import { CARD, DM, PINGS, REPLY } from "./copy.ts";
 import { pingList, readServer, saveRow, saveRule, type Rule, type Server } from "./server.ts";
 import { auditReason, deleteMessages, orNull } from "./act.ts";
-import { cardCases, dropCase, getCase, handle, liftOwnTimeout, liftStepBan, markCard, noteOnCard, openOnCard, serverFacts, setCaseNotes, slash, banStates, timedOut, timeoutNow, type Case, type CardKind, type CardNotes, type TimeoutNow } from "./cases.ts";
+import { cardCases, dropCase, getCase, handle, liftOwnTimeout, liftStepBan, markCard, noteOnCard, openOnCard, replacedWords, serverFacts, setCaseNotes, banStates, timedOut, timeoutNow, type Case, type CardKind, type CardNotes, type TimeoutNow } from "./cases.ts";
 import { cachedMessages } from "./store.ts";
 import { blockedWords, findInvite, findLink, findWord, listOf } from "./checks.ts";
 import { mayDo } from "./exempt.ts";
@@ -198,13 +198,15 @@ export async function undoCase(ctx: Ctx, core: ModCore, guild: string, actor: Ac
   if (kind === "staff") return undoStaff(ctx, core, server, c, actor);
   if (kind !== "removal" && kind !== "urgent" && kind !== "minorsHeld") return refuse("nothing", "");
   // A ban a strike's step made goes with it, which takes the presser's own Ban Members whether or not it still stands:
-  // asked first, so nothing is half done. One a newer ban or unban replaced is that case's: refused.
+  // asked first, so nothing is half done. One a newer ban or unban replaced is refused, in words that follow what
+  // replaced it (replacedWords).
   const card = alone ? [c] : await cardCases(ctx, guild, c.card_case || c.case_id);
   const upto = most === undefined ? card.length : Math.max(most, card.findIndex(one => one.case_id === c.case_id) + 1);
   const reach = card.slice(0, upto).filter(openOnCard), left = card.slice(upto).filter(openOnCard).length;
   const bans = await banStates(ctx, guild, reach);
   if (reach.some(one => bans(one)) && !(await mayDo(ctx, server, actor.id, "ban"))) return refuse("permission", REPLY.noPermission("Ban Members", "unban"));
-  if (reach.some(one => bans(one)?.replaced)) return refuse("handled", REPLY.banReplaced(slash(core, "unban")));
+  const replaced = reach.map(one => bans(one)).find(ban => ban?.replaced);
+  if (replaced) return refuse("handled", replacedWords(core, replaced));
   // Then who it is about: never their own case, and only below them (as for every take-back).
   const theirs = await mayTakeBack(core, guild, actor.id, c.user_id, "undo cases of");
   if (theirs) return theirs;

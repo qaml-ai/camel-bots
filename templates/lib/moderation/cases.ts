@@ -81,10 +81,11 @@ const stepBanOf = (c: Pick<Case, "notes">) => (JSON.parse(c.notes || "{}") as Pa
 
 /**
  * The ban an Undo or Accept of a case is about (banStates): its case, whether it still stands (what they would lift),
- * whether a newer ban or unban of the member replaced it, and (`kept`) whether a strike step's ban had its own appeal
- * kept, so it holds though the strike's Undo or Accept won't lift it.
+ * whether a newer ban or unban of the member replaced it (`lifted`, when the newest is an unban: "time", the bot's at
+ * its time's end; "unban", anyone's), and (`kept`) whether a strike step's ban had its own appeal kept, so it holds
+ * though the strike's Undo or Accept won't lift it.
  */
-export interface BanState { id: number; standing: boolean; replaced: boolean; kept: boolean }
+export interface BanState { id: number; standing: boolean; replaced: boolean; lifted: "time" | "unban" | null; kept: boolean }
 type BanCase = Pick<Case, "notes" | "kind" | "case_id" | "user_id">;
 /** A case's ban (null: it has none), from banStates. */
 export type Bans = (c: BanCase) => BanState | null;
@@ -98,21 +99,32 @@ export type Bans = (c: BanCase) => BanState | null;
 export async function banStates(ctx: Ctx, guild: string, cases: readonly BanCase[]): Promise<Bans> {
   const idOf = (c: BanCase) => (c.kind === "ban" ? c.case_id : stepBanOf(c));
   const ids = [...new Set(cases.map(idOf).filter(id => id > 0))];
-  const rows = ids.length ? await ctx.sql.query<{ case_id: number; user_id: string; status: string; replaced: number }>(
-    `select b.case_id, b.user_id, b.status, exists (select 1 from moderation_cases n where n.guild_id = b.guild_id and n.user_id = b.user_id and n.case_id > b.case_id
-       and n.kind in ('ban', 'discord-ban', 'unban', 'discord-unban')) as replaced
-     from moderation_cases b where b.guild_id = ? and b.kind = 'ban' and b.case_id in (select value from json_each(?))`, guild, JSON.stringify(ids)) : [];
+  // With the member's newest ban or unban after it (n), if any: what replaced it.
+  const rows = ids.length ? await ctx.sql.query<{ case_id: number; user_id: string; status: string; newer: string | null; newer_by: string | null }>(
+    `select b.case_id, b.user_id, b.status, n.kind as newer, n.by_id as newer_by from moderation_cases b
+     left join moderation_cases n on n.guild_id = b.guild_id and n.case_id = (select max(m.case_id) from moderation_cases m where m.guild_id = b.guild_id
+       and m.user_id = b.user_id and m.case_id > b.case_id and m.kind in ('ban', 'discord-ban', 'unban', 'discord-unban'))
+     where b.guild_id = ? and b.kind = 'ban' and b.case_id in (select value from json_each(?))`, guild, JSON.stringify(ids)) : [];
   const found = new Map(rows.map(row => [row.case_id, row]));
   return c => {
     const id = idOf(c), row = found.get(id);
     if (!row || row.user_id !== c.user_id) return null;
-    const replaced = Boolean(row.replaced);
-    return { id, replaced, standing: !replaced && (c.kind === "ban" || row.status === "right"), kept: !replaced && c.kind !== "ban" && row.status === "kept" };
+    const replaced = Boolean(row.newer);
+    // Only banTimeUp writes an unban with no one on it.
+    const lifted = row.newer === "unban" && !row.newer_by ? "time" : row.newer === "unban" || row.newer === "discord-unban" ? "unban" : null;
+    return { id, replaced, lifted, standing: !replaced && (c.kind === "ban" || row.status === "right"), kept: !replaced && c.kind !== "ban" && row.status === "kept" };
   };
 }
 
 /** Whether undoing or accepting a case lifts a ban: a ban's own case, or a strike whose step's ban, while it still stands (`bans`, from banStates). */
 export const unbans = (c: BanCase, bans: Bans) => bans(c)?.standing === true;
+
+/**
+ * Undo's and Accept's refusal on a ban a newer case replaced, by what replaced it: after an unban (its time's end, or
+ * anyone's) there is no ban to lift, and staff are never told to unban; a newer ban is that case's.
+ */
+export const replacedWords = (core: ModCore, ban: Pick<BanState, "lifted">) =>
+  ban.lifted === "time" ? REPLY.banEnded : ban.lifted === "unban" ? REPLY.unbannedSince : REPLY.banReplaced(slash(core, "unban"));
 
 /** A member's timeout as Discord has it now (`until`: none when they have none, or aren't in the server). */
 export type TimeoutNow = { until?: number };

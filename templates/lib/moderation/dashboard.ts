@@ -2,7 +2,7 @@
 // plain functions as the cards, which check the person again. copy.ts keeps the page's words.
 import type { Ctx, JsonSchema } from "camel-bots";
 import { fitText, joinList, localDate, zonedTime, type ModuleUi, type PageCaller } from "../core/index.ts";
-import { PAGE, RAID_TEXT, actsFrom, agoWords, leftWords, lengthWords, stepWords } from "./copy.ts";
+import { PAGE, RAID_TEXT, REPLY, actsFrom, agoWords, leftWords, lengthWords, stepWords } from "./copy.ts";
 import { CASE_TEXT_DAYS, GENTLE, NEVER_LEARNS, RAID, SPOILERED } from "./config.ts";
 import { banStates, getCase, openOnCard, ruleNameOf, unbans, type Bans, type Case, type CardNotes } from "./cases.ts";
 import { gentleUntil, readServer, type Rule, type Server } from "./server.ts";
@@ -203,9 +203,10 @@ function resultWords(fn: string, result: Result, permission: string): string {
     case "permission": return PAGE.refusal.permission(/\b(?:Ban|Kick|Timeout) Members\b/.exec(result.text)?.[0] ?? permission);
     case "gone": return fn === "answerAppeal" ? PAGE.appealGone : fn === "endRaid" || fn === "banRaiders" ? PAGE.raidOver : fn === "removeStrike" ? PAGE.strikeGone : PAGE.caseGone;
     // A ban a newer case replaced (undoCase, answerAppeal), or a step's ban kept on its own appeal (answerAppeal): what
-    // to do instead, without the command's slash.
+    // to do instead, without the command's slash (after an unban, that there's no ban to lift).
     case "handled": return fn === "endRaid" ? PAGE.refusal.raidHandled : fn === "banRaiders" ? clean ? text : PAGE.refusal.banning
-      : /^The ban was changed since\./.test(text) ? PAGE.refusal.banReplaced : /^The ban's appeal was kept,/.test(text) ? PAGE.refusal.banKept : PAGE.handled;
+      : /^The ban was changed since\./.test(text) ? PAGE.refusal.banReplaced : /^The ban's appeal was kept,/.test(text) ? PAGE.refusal.banKept
+        : text === REPLY.banEnded ? PAGE.banEnded : text === REPLY.unbannedSince ? PAGE.unbannedSince : PAGE.handled;
     case "nothing": return fn === "answerFlag" || fn === "removeFlagged" ? PAGE.refusal.wrongCase : fn === "undoCase" ? PAGE.refusal.cannotUndo : fn === "removeStrike" ? PAGE.strikeDone : PAGE.reload;
     // The roles' own sentence (mayActOn), or a take-back on the person's own case.
     case "target": return clean ? text : PAGE.refusal.target;
@@ -386,7 +387,7 @@ const MERGED_UNDO = ["removal", "urgent", "minorsHeld"];
 /**
  * What an Undo of each case reaches, as undoCase undoes it: a removal's card and the removals merged onto it (any
  * other case: itself), whether a ban goes with it (`lifts`: a step's ban that still stands), whether it is a ban's
- * case at all (`asks` Ban Members), whether a newer case replaced one (`replaced`: Undo is refused), and how many of a
+ * case at all (`asks` Ban Members), the first a newer case replaced (`replaced`: Undo is refused), and how many of a
  * scam's other messages go back with it (`swept`; `back` for a case alone). Two reads for a list, three with a scam's
  * cleanup.
  */
@@ -402,7 +403,7 @@ async function undoReach(ctx: Ctx, guild: string, cases: readonly Case[], now: n
   // How many cases its card has now, whatever their status: what Undo's window counted (undoCase's `most`).
   const count = (c: Case) => (MERGED_UNDO.includes(cardKind(c) ?? "") ? cards.get(c.card_case || c.case_id)?.length : undefined) ?? 1;
   return { of, bans, back, count, lifts: (c: Case) => of(c).some(one => unbans(one, bans)), asks: (c: Case) => of(c).some(one => bans(one) !== null),
-    replaced: (c: Case) => of(c).some(one => bans(one)?.replaced === true), swept: (c: Case) => back(of(c)) };
+    replaced: (c: Case) => of(c).map(one => bans(one)).find(ban => ban?.replaced) ?? null, swept: (c: Case) => back(of(c)) };
 }
 
 /** Pass through only words that work away from Discord: a no is refused in them, a yes answers them as `done`. */
@@ -737,8 +738,10 @@ async function caseDetail(args: Args, who: PageCaller, ctx: Ctx, core: ModCore):
   // Why Undo or Accept is missing, in one line: a ban a newer case replaced, a step's ban kept on its own appeal, or the
   // viewer's permission (a ban's case, or lifting a timeout).
   const undoHidden = !mine && undoable && !waits && !can_undo && await view.staff(), acceptHidden = !mine && can_answer && !row.can_accept;
-  if ((undoHidden && reach.replaced(c)) || (acceptHidden && reach.bans(c)?.replaced)) row.missing_line = PAGE.banReplaced(unbanCommand(core));
-  else if (acceptHidden && reach.bans(c)?.kept) row.missing_line = PAGE.banKept(unbanCommand(core));
+  const accepting = acceptHidden ? reach.bans(c) : null, replaced = (undoHidden ? reach.replaced(c) : null) ?? (accepting?.replaced ? accepting : null);
+  // A ban an unban replaced has nothing to lift: never "unban them".
+  if (replaced) row.missing_line = replaced.lifted === "time" ? PAGE.banEnded : replaced.lifted === "unban" ? PAGE.unbannedSince : PAGE.banReplaced(unbanCommand(core));
+  else if (accepting?.kept) row.missing_line = PAGE.banKept(unbanCommand(core));
   else if ((undoHidden || acceptHidden) && (acceptHidden ? reach.bans(c) !== null : reach.asks(c)) && !await view.may("ban")) {
     row.missing_line = await timedOutViewer(core, who, view) ? PAGE.timedOut : PAGE.youNeed("Ban Members", "lift a ban");
   } else if ((undoHidden || acceptHidden) && c.kind === "timeout" && !await view.may("timeout")) {

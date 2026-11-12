@@ -226,6 +226,9 @@ export const REPLY = {
   stillBanned: (why: string) => `They're still banned. ${why}`,
   /** Undo or Accept on a ban case (or a strike whose step banned) that a newer ban or unban replaced: refused, as that case is the one that counts. */
   banReplaced: (unban: string) => `The ban was changed since. Unban with ${unban}, or answer the newer case.`,
+  /** The same, when an unban replaced it: its time's end, or someone's unban. There's no ban, so nothing to unban. */
+  banEnded: "The ban already ended, so there's no ban to lift.",
+  unbannedSince: "They were unbanned since, so there's no ban to lift.",
   /** Accept on a strike whose step's ban had its own appeal kept: that ban stays, so the strike's appeal isn't accepted. */
   banKept: (unban: string) => `The ban's appeal was kept, so the ban stays. Unban with ${unban}.`,
   timeoutChanged: "Their timeout changed since, so it stays.", timeoutOver: "Their timeout had already ended.",
@@ -442,6 +445,8 @@ export const PAGE = {
   unbannedInvite: "They're unbanned. They need an invite to join again.",
   /** Why Undo or Accept is missing on a ban a newer ban or unban replaced (they would be refused). */
   banReplaced: (unban: string) => `The ban was changed since. Unban with ${unban} in Discord, or answer the newer case.`,
+  /** The same, and the press's refusal, when an unban replaced it (its time's end, or someone's): the card's words. */
+  banEnded: REPLY.banEnded, unbannedSince: REPLY.unbannedSince,
   /** Why Accept is missing on a strike whose step's ban had its own appeal kept (it would be refused). */
   banKept: (unban: string) => `The ban's appeal was kept, so the ban stays. Unban with ${unban} in Discord.`,
   alsoBack: (back: number, others: number) => `This also puts back ${back < others ? `${back} of the other ${others} messages` : others === 1 ? "the other message" : `the other ${others} messages`} removed with it.`,

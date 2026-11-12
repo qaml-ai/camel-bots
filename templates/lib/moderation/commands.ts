@@ -12,7 +12,7 @@ import { readServer, type Server } from "./server.ts";
 import { mayDo } from "./exempt.ts";
 import { auditReason, deleteMessages, deletesNow, orNull, removalsNow, removeMember, tell, timeoutMember } from "./act.ts";
 import { activeStrikes, nextStep, parseSteps, stepFor } from "./strikes.ts";
-import { actRow, dropCase, getCase, handle, liftOwnTimeout, liftStepBan, markCard, newCase, postCard, refusedWords, ruleNameOf, serverFacts, slash, banStates, timedOut, timeoutNow, timeoutStillOn, type Case } from "./cases.ts";
+import { actRow, dropCase, getCase, handle, liftOwnTimeout, liftStepBan, markCard, newCase, postCard, refusedWords, replacedWords, ruleNameOf, serverFacts, banStates, timedOut, timeoutNow, timeoutStillOn, type Case } from "./cases.ts";
 import { accountMadeAt } from "./checks.ts";
 import { appealFor, dmCard, removalDm, takeBackRemoval } from "./respond.ts";
 import { setupCommand } from "./setup.ts";
@@ -183,10 +183,10 @@ async function staffCard(ctx: Ctx, core: ModCore, server: Server, settings: ModS
 export async function undoStaff(ctx: Ctx, core: ModCore, server: Server, c: Case, by: Actor): Promise<Result> {
   // A ban's case (a ban, or a strike whose step banned them) takes the presser's own Ban Members, as the card's Ban
   // does, whether or not that ban still stands: asked first, so nothing is half done. One a newer ban or unban replaced
-  // is that case's: refused.
+  // is refused, in words that follow what replaced it (replacedWords).
   const ban = (await banStates(ctx, server.guild, [c]))(c), unban = c.kind === "ban" && ban?.standing === true;
   if (ban && !(await mayDo(ctx, server, by.id, "ban"))) return refuse("permission", REPLY.noPermission("Ban Members", "unban"));
-  if (ban?.replaced) return refuse("handled", REPLY.banReplaced(slash(core, "unban")));
+  if (ban?.replaced) return refuse("handled", replacedWords(core, ban));
   // Lifting a timeout takes Timeout Members, as setting one does.
   if (c.kind === "timeout" && !(await mayDo(ctx, server, by.id, "timeout"))) return refuse("permission", REPLY.noPermission("Timeout Members", "lift a timeout"));
   // Then who it is about: never their own case, and only below them (as giving it was).
