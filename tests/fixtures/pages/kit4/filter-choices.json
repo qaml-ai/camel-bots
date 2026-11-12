@@ -1,0 +1,62 @@
+{
+  "v": 1,
+  "kit": 4,
+  "id": "filter-choices",
+  "title": {
+    "lit": "Kit 4"
+  },
+  "access": "guildAdmin",
+  "refresh": "live",
+  "data": [
+    {
+      "name": "shop",
+      "args": {}
+    }
+  ],
+  "methods": [],
+  "configKeys": [],
+  "root": {
+    "t": "Page",
+    "p": {
+      "title": {
+        "lit": "Kit 4"
+      },
+      "access": {
+        "lit": "guildAdmin"
+      }
+    },
+    "c": [
+      {
+        "t": "List",
+        "p": {
+          "of": {
+            "data": 0,
+            "path": [
+              "rows"
+            ]
+          },
+          "filters": {
+            "lit": [
+              {
+                "name": "item",
+                "label": "Item",
+                "choices": "items"
+              }
+            ]
+          }
+        },
+        "row": {
+          "t": "Text",
+          "p": {},
+          "c": [
+            {
+              "row": [
+                "name"
+              ]
+            }
+          ]
+        }
+      }
+    ]
+  }
+}

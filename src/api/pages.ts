@@ -6,7 +6,7 @@ import type { BotUi } from "../shared/bot-ui.ts";
 import { PAGE_LIMITS, prunePage, type PageTree } from "../shared/pages/tree.ts";
 
 /** Field types the server checks before a method runs (src/api/page-fields.ts): pickers, dates and durations. */
-const CHECKED_FIELD_TYPES: ReadonlySet<string> = new Set(["channel", "role", "member", "date", "datetime", "duration"]);
+const CHECKED_FIELD_TYPES: ReadonlySet<string> = new Set(["channel", "role", "member", "date", "datetime", "duration", "color", "emoji", "time", "FieldList"]);
 const pageAccess = (ui: BotUi | null | undefined) => ({
   data: Object.fromEntries(Object.entries(ui?.data ?? {}).map(([key, spec]) => [key, spec.access])),
   methods: Object.fromEntries(Object.entries(ui?.methods ?? {}).map(([key, spec]) => [key, spec.access])),
@@ -76,6 +76,7 @@ export function compilePages(files: Record<string, string>, manifest: BotManifes
     // P2 has already validated these closed JSON schemas. The compiler accepts an open schema record.
     const result = compilePage(path, source, {
       config: Object.keys(manifest.config ?? {}),
+      configTypes: Object.fromEntries(Object.entries(manifest.config ?? {}).map(([key, field]) => [key, field.type])),
       data: (manifest.ui?.data ?? {}) as unknown as PageContext["data"],
       methods: (manifest.ui?.methods ?? {}) as unknown as PageContext["methods"],
     });
@@ -117,31 +118,69 @@ function checkAcross(compiled: ReadonlyArray<{ path: string; result: Extract<Pag
   // that asks for them (src/api/page-fields.ts). Such a field must mean the same thing in Forms, Button windows and
   // row templates, including two asks on the same page. Plain text, number, boolean and select Fields are the
   // method's own business, as before kit 3.
-  const checked = (field: { type: string; multiple: boolean }) => field.multiple || CHECKED_FIELD_TYPES.has(field.type);
+  const checked = (field: { type: string; multiple: boolean; checked?: boolean }) => field.checked || field.multiple || CHECKED_FIELD_TYPES.has(field.type);
+  // A later Switch can make earlier plain Fields checked too. Decide that before comparing any declarations.
+  const hiddenNames = new Set(compiled.flatMap(({ result }) => result.methodFields.filter(field => field.hides).map(field => JSON.stringify([field.method, field.name]))));
+  const checkedNames = new Set(compiled.flatMap(({ result }) => result.methodFields.filter(checked).map(field => JSON.stringify([field.method, field.name]))));
   const fields = new Map<string, (typeof compiled)[number]["result"]["methodFields"][number]>();
   for (const { result } of compiled) for (const field of result.methodFields) {
     const key = JSON.stringify([field.method, field.name]);
     const first = fields.get(key);
     if (!first) { fields.set(key, field); continue; }
-    if (first.type === field.type && first.multiple === field.multiple) continue;
-    if (!checked(first) && !checked(field)) continue;
-    const declaration = (entry: typeof field) => `type="${entry.type}"${entry.multiple ? " multiple" : " without multiple"}`;
+    if (first.type === field.type && first.multiple === field.multiple) {
+      if (checked(field) && !checked(first)) fields.set(key, field);
+      continue;
+    }
+    if (!checkedNames.has(key)) continue;
+    if (first.type === "reorder" || field.type === "reorder") {
+      refuse({ file: field.source.path, line: field.source.line, code: "field_conflict", part: field.part ?? "Field", prop: "name",
+        message: `bot.method("${field.method}") uses ids for its reorder list. Give the other control its own method. For example, write action={bot.method("saveFields")}.` });
+      continue;
+    }
+    const declaration = (entry: typeof field) => entry.type === "FieldList" ? "a FieldList" : `type="${entry.type}"${entry.multiple ? " multiple" : " without multiple"}`;
+    const [group, child] = first.name.split("[].");
+    const exampleField = `<Field name="${child ?? first.name}" label="Choice" type="${first.type}"${first.multiple ? " multiple" : ""} />`;
+    const example = first.type === "FieldList"
+      ? `<FieldList name="${first.name}" label="Rows"><Field name="label" label="Label" type="text" /></FieldList>`
+      : child ? `<FieldList name="${group}" label="Rows">${exampleField}</FieldList>` : exampleField;
     const problem = {
-      file: field.source.path, line: field.source.line, code: "field_conflict", part: "Field",
+      file: field.source.path, line: field.source.line, code: "field_conflict", part: field.part ?? "Field",
       prop: first.type !== field.type ? "type" : "multiple",
-      message: `The field "${field.name}" for bot.method("${field.method}") disagrees between ${first.source.path} and ${field.source.path}. ${first.source.path} uses ${declaration(first)} and ${field.source.path} uses ${declaration(field)}. Use the same type and multiple everywhere. For example, write <Field name="${field.name}" label="Choice" type="${first.type}"${first.multiple ? " multiple" : ""} /> in both places.`,
+      message: `The field "${field.name}" for bot.method("${field.method}") disagrees between ${first.source.path} and ${field.source.path}. ${first.source.path} uses ${declaration(first)} and ${field.source.path} uses ${declaration(field)}. Use the same type and multiple everywhere. For example, write ${example} in both places.`,
     };
     refuse(problem);
+    if (checked(field) && !checked(first)) fields.set(key, field);
   }
   // An `args` name the server would check as one of the method's checked Fields: a row's channel id sent as an arg
   // would be refused once that channel is gone. Name them apart.
   for (const { result } of compiled) for (const arg of result.methodArgs) {
     const field = fields.get(JSON.stringify([arg.method, arg.name]));
-    if (!field || !checked(field)) continue;
+    if (hiddenNames.has(JSON.stringify([arg.method, arg.name]))) {
+      refuse({ file: arg.source.path, line: arg.source.line, code: "show_if_arg", part: arg.part, prop: arg.part === "Table" || arg.part === "List" ? "reorderArgs" : "args",
+        message: `A Field that can hide cannot share "${arg.name}" with another arg of bot.method("${arg.method}"). Rename the arg or the Field. For example, write args={{ rowId: row.id }}.` });
+      continue;
+    }
+    if (!field || arg.overwritten || !checkedNames.has(JSON.stringify([arg.method, arg.name]))) continue;
     refuse({
       file: arg.source.path, line: arg.source.line, code: "field_arg_clash", part: arg.part, prop: "args",
       message: `bot.method("${arg.method}") gets "${arg.name}" from args here and from a ${field.type} Field in ${field.source.path}. The server checks that Field's value, so give the arg its own name. For example, write args={{ current_${arg.name}: row.${arg.name} }}.`,
     });
+  }
+  // Missing lists and ids are refused by the server, including calls from old tabs. Every authored caller must send them.
+  const callers = compiled.flatMap(({ result }) => result.methodCallers);
+  const requirements = new Map<string, { reorder: boolean; lists: Set<string> }>();
+  for (const caller of callers) {
+    const required = requirements.get(caller.method) ?? { reorder: false, lists: new Set<string>() };
+    required.reorder ||= caller.reorder;
+    for (const name of caller.lists) required.lists.add(name);
+    requirements.set(caller.method, required);
+  }
+  for (const caller of callers) {
+    const required = requirements.get(caller.method)!;
+    if (required.reorder && !caller.reorder || required.lists.size && (caller.part !== "Form" || [...required.lists].some(name => !caller.lists.includes(name)))) {
+      refuse({ file: caller.source.path, line: caller.source.line, code: "method_callers", part: caller.part, prop: "action",
+        message: `bot.method("${caller.method}") ${required.reorder ? "is a reorder method" : `requires every Form to hold the same FieldLists (${[...required.lists].join(", ")})`}. Give this caller its own method. For example, write action={bot.method("saveOther")}.` });
+    }
   }
 }
 

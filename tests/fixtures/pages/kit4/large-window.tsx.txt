@@ -1,0 +1,5 @@
+import { Page, Section, Text, Stat, Table, List, Form, Field, FieldList, Switch, Button, Tabs, Tab, Window, Progress, Message, bot, config } from "@camel/ui";
+
+export default (<Page title="Kit 4" access="guildAdmin">
+  <Button label="Edit" action={bot.method("save")} confirm="Save these settings?"><Field name="f0" label="Field 0" type="text" /><Field name="f1" label="Field 1" type="text" /><Field name="f2" label="Field 2" type="text" /><Field name="f3" label="Field 3" type="text" /><Field name="f4" label="Field 4" type="text" /><Field name="f5" label="Field 5" type="text" /><Field name="f6" label="Field 6" type="text" /><Field name="f7" label="Field 7" type="text" /><Text>Note 0</Text><Text>Note 1</Text><Text>Note 2</Text><Text>Note 3</Text></Button>
+</Page>);

@@ -263,6 +263,12 @@ returned. It now ends the turn while the preview waits, and takes under a second
 
 ## Flaky tests fixed
 
+- web/e2e/discord-chat-server-copy.spec.ts, "the ⋯ menu names the server copied, …" (found in a kit 4 browser run,
+  2026-11-11; 1 of 30 runs failed at `--repeat-each=30 --workers=6`, on origin/main as on the branch, each with
+  "Target page, context or browser has been closed" at Authorize): the pretend Discord tab closes itself in the
+  button's click handler, so the click sometimes can't return. The test now uses `authorize` (e2e/mock-discord.ts),
+  which waits for the tab to close instead. At `--repeat-each=60 --workers=6` it passes 60 of 60.
+
 - web/e2e/discord-bot-page.spec.ts, "the invite link: a server its app was in already doesn't count, and one added
   after it does" (found on main, 2026-11-11: 3 of 6 pool runs failed, then 5 of 6 at `--repeat-each=6 --workers=6`,
   always at line 735, the waiting line gone): the page was wrong, not the test. Add to Discord takes the servers its

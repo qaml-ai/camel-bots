@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { readFileSync, readdirSync } from "node:fs";
 import { compilePage, shownPageUserPaths } from "../src/shared/pages/compile.ts";
 import type { PageTree } from "../src/shared/pages/tree.ts";
+import { PAGE_EACH } from "../src/api/page-paths.ts";
 import { pageUserPaths } from "../src/api/page-users.ts";
 import { compilePages } from "../src/api/pages.ts";
 import type { BotManifest } from "../src/types.ts";
@@ -130,7 +131,7 @@ test("checks across pages are bounded as one page's are (security B2, finding 1)
   const quiet = timedPages({
     "ui/a.tsx": page(`${range(200).map(index => `<Table of={bot.data("a").p${index}} columns={[{ key: "x", label: "X" }]} opens="w" />`).join("\n")}
 <Window id="w" title="W">{(row) => <Section><Button action={bot.method("kick")} label="Go" args={{ ${range(1000).map(index => `v${index}: row.v${index}`).join(", ")} }} /></Section>}</Window>`),
-    ...Object.fromEntries(others.map(file => [file, page(range(200).map(index => `<Table of={bot.data("a").p${index}} columns={[{ key: "uid", label: "U", format: "user" }]} />`).join("\n"))])),
+    ...Object.fromEntries(others.map(file => [file, page(range(64).map(index => `<Table of={bot.data("a").p${index}} columns={[{ key: "uid", label: "U", format: "user" }]} />`).join("\n"))])),
   });
   assert.deepEqual(quiet.codes, []);
   assert.ok(quiet.ms < 1000, `quiet took ${Math.round(quiet.ms)} ms`);
@@ -138,7 +139,7 @@ test("checks across pages are bounded as one page's are (security B2, finding 1)
   const sending = timedPages({
     "ui/a.tsx": page(`<Table of={bot.data("a")} columns={[{ key: "x", label: "X" }]} opens="w" />
 <Window id="w" title="W">{(row) => <Section>${range(500).map(index => `<Button action={bot.method("kick")} label="Go" args={{ v: row.v${index} }} />`).join("\n")}</Section>}</Window>`),
-    ...Object.fromEntries(others.map(file => [file, page(`<Table of={bot.data("a")} columns={[${range(500).map(index => `{ key: "v${index}", label: "V", format: "user" }`).join(", ")}]} />`)])),
+    ...Object.fromEntries(others.map(file => [file, page(`<Table of={bot.data("a")} columns={[${range(64).map(index => `{ key: "v${index}", label: "V", format: "user" }`).join(", ")}]} />`)])),
   });
   assert.deepEqual(sending.codes, [...range(20).map(() => "user_name_sent"), "more_problems"]);
   assert.ok(sending.ms < 1000, `sending took ${Math.round(sending.ms)} ms`);
@@ -182,7 +183,8 @@ test("the compiler's shown paths match the server's rewrite walk for every fixtu
   for (const [label, tree] of trees) {
     const shown = shownPageUserPaths(tree);
     for (const name of new Set([...tree.data.map(fetch => fetch.name), "absent"])) {
-      assert.deepEqual(shown.filter(path => path.name === name).map(path => path.path), pageUserPaths([tree], name), `${label}: ${name}`);
+      const expected = shown.filter(path => path.name === name).map(({ path }) => path.map(part => part === "*" ? PAGE_EACH : part));
+      assert.deepEqual(pageUserPaths([tree], name), expected, `${label}: ${name}`);
     }
   }
 });

@@ -1,0 +1,97 @@
+{
+  "v": 1,
+  "kit": 4,
+  "id": "time-zone",
+  "title": {
+    "lit": "Kit 4"
+  },
+  "access": "guildAdmin",
+  "refresh": "live",
+  "data": [],
+  "methods": [
+    "save"
+  ],
+  "configKeys": [
+    "zone"
+  ],
+  "root": {
+    "t": "Page",
+    "p": {
+      "title": {
+        "lit": "Kit 4"
+      },
+      "access": {
+        "lit": "guildAdmin"
+      }
+    },
+    "c": [
+      {
+        "t": "Form",
+        "p": {
+          "action": {
+            "lit": "save"
+          }
+        },
+        "c": [
+          {
+            "t": "Field",
+            "p": {
+              "name": {
+                "lit": "time"
+              },
+              "label": {
+                "lit": "Time"
+              },
+              "type": {
+                "lit": "time"
+              },
+              "zone": {
+                "lit": "America/New_York"
+              },
+              "hint": {
+                "lit": "New York time"
+              },
+              "default": {
+                "lit": "18:00"
+              }
+            }
+          },
+          {
+            "t": "Field",
+            "p": {
+              "name": {
+                "lit": "date"
+              },
+              "label": {
+                "lit": "Date"
+              },
+              "type": {
+                "lit": "date"
+              },
+              "zone": {
+                "config": "zone"
+              }
+            }
+          },
+          {
+            "t": "Field",
+            "p": {
+              "name": {
+                "lit": "at"
+              },
+              "label": {
+                "lit": "At"
+              },
+              "type": {
+                "lit": "datetime"
+              },
+              "zone": {
+                "lit": "UTC"
+              }
+            }
+          }
+        ]
+      }
+    ]
+  }
+}

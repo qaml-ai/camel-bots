@@ -1,0 +1,8 @@
+import { Page, Section, Text, Stat, Table, List, Form, Field, FieldList, Switch, Button, Tabs, Tab, Window, Progress, Message, bot, config } from "@camel/ui";
+
+export default (<Page title="Kit 4" access="guildAdmin">
+  <Message of={bot.data("preview")} /><Form action={bot.method("save")} args={{ kind: "welcome", dynamic: config.kind }}>
+    <Field name="text" label="Message" type="text" default="Hello" />
+    <Field name="color" label="Colour" type="color" default="#5865f2" />
+    <Message live of={bot.data("preview")} /></Form>
+</Page>);

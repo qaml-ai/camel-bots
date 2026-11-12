@@ -8,7 +8,7 @@ import { cn } from "@/lib/utils";
 import { ActionButton, BTN, ErrorDetails, FormBlock, GREY } from "./actions";
 import { DiscordLinkView, PersonView, TagView } from "./cells";
 import { ChartView } from "./chart";
-import { ControlsBar, controlsOf, listArgs, narrowed, Pager, SearchTimer, settle, useListState, type Answer, type ListControls } from "./controls";
+import { ControlsBar, controlsOf, firstState, listArgs, narrowed, Pager, SearchTimer, settle, useListState, withChoices, type Answer, type ListControls } from "./controls";
 import { formatPageValue, imageUrl, isSomething, keyPath, numberFormat, pageDate, plain } from "./format";
 import { dataIndexes, dataIndexOf, describeValue, errorHeadline, fetchArgs, isVersionChanged, PageHostProvider, refusalOf, useFetchRow, usePageHost, WindowRowContext, type DataState, type ListState, type PageHost } from "./host";
 import { Chevron, endButtons, FactsContext, Flow, isFact, isQuote, isSpoiler, MessageBlock, messageLength, MessageRow, MetaLine, OpenHidden, PlainRow, rowLines, rowParts, rowShape, shapeClasses, textParts, type RowShape } from "./message";
@@ -26,6 +26,11 @@ import type { PageMentions } from "@/api/pages";
 import { isCut, Tip } from "./tip";
 import { UnsavedGuarded, useUnsavedGuard } from "./unsaved-guard";
 import { RowWindow, useWindows, windowLayout, windowsOf, WindowsContext, type Windows } from "./window";
+/* ---- Kit 4: switch, reorder, role pills, markdown, tab counts */
+import { ChannelMentions, channelWords, Markdown, MarkdownLine, RoleMentions, roleWords, wordsOfMarkdown } from "./markdown-view";
+import { isControl } from "./message";
+import { LiveLine, reorderSpec, useReorder, type Reorder } from "./reorder";
+import { SwitchRow, SwitchView } from "./switch";
 
 /**
  * The page renderer (docs/design/pages.md §4 and §7, and Kit 2): one trusted component per node type, in a fixed
@@ -53,12 +58,24 @@ const PlaceContext = createContext<Place>("page");
 const FLUSH: ReadonlySet<string> = new Set(["Table", "List", "Chart", "Form"]);
 /** What draws its own tiles or cards, so a section holding one is a heading over them, not a card around them. */
 const OWN_CARDS: ReadonlySet<string> = new Set(["Stat", "Section", "Tabs", "Settings"]);
+/** Kit 4: a Switch is a Settings row where a block sits (the page, a card, a window), and the switch alone in a row. */
+const switchPlace = (place: Place) => (place === "page" || place === "card" || place === "window" ? "setting" as const : "row" as const);
+/**
+ * Kit 4: Switches that follow each other, as one card of rows (spec 3), as Discord's settings lists are. On the page
+ * they are a card of their own; in a section's card they lie flush in it, edge to edge (CardBlocks); inside a card's
+ * padding and in a row's window they are rows with no card around them.
+ */
+function SwitchRows({ place, children }: { place: Place; children: ReactNode }) {
+  if (place === "page") return <div className="dash-card dash-switches"><PlaceContext.Provider value="card">{children}</PlaceContext.Provider></div>;
+  return <div className="dash-switches is-bare">{children}</div>;
+}
 
 /**
  * The kit this renderer draws (docs/design/pages.md, Kit 2). A tree that needs a newer one asks for a reload. It draws
- * kit 3's charts, folds, icons and messages, so it is at least 3 whatever `PAGE_KIT` the shared types say yet.
+ * kit 4's parts (Switch, reorder, role and markdown formats, tab counts; FieldList and the new fields are the forms'
+ * side of the same kit), so it is at least 4 whatever `PAGE_KIT` the shared types say yet.
  */
-export const KIT = Math.max(PAGE_KIT, 3);
+export const KIT = PAGE_KIT;
 
 export function PageView({ host }: { host: PageHost }) {
   // The tips' provider is the page's own, so they work wherever a page is drawn. They wait as long as the app's.
@@ -78,11 +95,14 @@ function PageRoot() {
   const shown = open ? windows.get(open.id) : undefined;
   // Kit 3: a page's Messages beyond its budget draw folded (MESSAGE_BUDGET), ranked once from the tree.
   const ranks = useMemo(() => rankMessages(host.tree.root), [host.tree]);
-  return <WindowsContext.Provider value={api}><MessageRanksContext.Provider value={ranks}>
-    <NodeView node={host.tree.root} scope={null} />
+  // Kit 4: a page's markdown Texts beyond theirs draw as one line (MARKDOWN_BUDGET).
+  const markdownRanks = useMemo(() => rankMessages(host.tree.root, isMarkdownText), [host.tree]);
+  return <WindowsContext.Provider value={api}><MessageRanksContext.Provider value={ranks}><MarkdownRanksContext.Provider value={markdownRanks}>
+    {/* Kit 4: the hidden line a list put in order by hand speaks through (reorder.tsx). A row's window has its own. */}
+    <LiveLine><NodeView node={host.tree.root} scope={null} /></LiveLine>
     {/* The window's Messages that read its row get the names its list was answered with. */}
     {open && shown ? <MentionsContext.Provider value={open.mentions ?? {}}><WindowView key={open.at} node={shown} row={open.row} from={open.from} onClose={() => setOpen(null)} /></MentionsContext.Provider> : null}
-  </MessageRanksContext.Provider></WindowsContext.Provider>;
+  </MarkdownRanksContext.Provider></MessageRanksContext.Provider></WindowsContext.Provider>;
 }
 
 /**
@@ -215,7 +235,7 @@ const LONG_WIDTHS = ["72%", "56%", "64%"] as const;
  * is drawn as its real row is, with the lines its template will have (`rowLines`), so it is as tall as the rows that
  * come: a message's 16px around its name, its words and its small print, not two bars in a 56px row.
  */
-function ListLoading({ node, words, cards }: { node: PageNode; words?: ReactNode; cards?: 2 | 3 }) {
+function ListLoading({ node, words, cards }: { node: PageNode; words?: ReactNode; cards?: 2 | 3 | 4 }) {
   const lines = rowLines(node.row);
   const room = useRef<HTMLDivElement>(null);
   useRoom(room);
@@ -259,6 +279,13 @@ function Loading({ node }: { node: PageNode }) {
     <div className="dash-donut-legend">{LOADING_WIDTHS.map(width => <Skel key={width} width={Math.round(width * 0.8)} height={14} className="my-[5px]" />)}</div>
   </div></ChartCard>;
   if (node.t === "List" && (cardColumnsOf(node) ?? cards)) return <ListLoading node={node} words={words} cards={cardColumnsOf(node) ?? cards} />;
+  // Kit 4: a Switch's row with its words (they are the page's own, or a setting), and a switch's grey shape.
+  if (node.t === "Switch") {
+    const shape = <span className="dash-skel dash-switch-skel" />;
+    if (switchPlace(place) === "row") return <span className="dash-switch-alone" aria-busy="true">{words}{shape}</span>;
+    const label = asText(props.label), hint = asText(props.hint);
+    return <SwitchRow label={label ?? <Skel width={160} height={14} className="my-[3px]" />} hint={hint} busy>{shape}{words}</SwitchRow>;
+  }
   switch (node.t) {
     case "Stat": {
       // A tile with a small line under its number is taller. One read from data counts as there until it says otherwise.
@@ -333,9 +360,17 @@ const SIZE = { sm: "text-xs", md: "text-sm", lg: "text-base font-semibold text-d
 const TONE = { default: "", muted: "text-muted-foreground", success: "text-dc-green-text", warning: "text-warning", danger: "text-dc-red-soft" } as const;
 
 const asText = (value: unknown) => (value === undefined || value === null ? undefined : plain(value));
+/** The formats this renderer draws. Kit 4 adds markdown, and role and channel mentions, on Texts and columns. */
+const FORMATS: readonly PageFormat[] = ["number", "percent", "date", "datetime", "relative", "duration", "user", "markdown", "role", "channel"];
 const pick = <T extends string>(value: unknown, allowed: readonly T[]): T | undefined => allowed.find(option => option === value);
 const rowsOf = (value: unknown): unknown[] => (Array.isArray(value) ? value : []);
 const limitOf = (value: unknown) => Math.min(PAGE_LIMITS.rows, Math.max(1, typeof value === "number" && Number.isFinite(value) ? Math.floor(value) : PAGE_LIMITS.rowsDefault));
+/**
+ * How many rows a List or Table shows: its `limit`, else 50. Kit 4 (code review finding 1): one put in order by hand
+ * (`reorder`, which the compiler refuses with `limit`) shows up to 200, so its handles can move every row; past that it
+ * has none (`reorderSpec` with the answer's whole count).
+ */
+const rowsShown = (node: PageNode, props: Record<string, unknown>) => (node.p?.reorder !== undefined && node.p?.limit === undefined && typeof props.reorder === "string" ? PAGE_LIMITS.rows : limitOf(props.limit));
 const kidsOf = (node: PageNode): PageNode[] => (node.c ?? []).filter(isPageNode);
 const toneOfSection = (node: PageNode, props: Record<string, unknown>) => (node.p?.tone !== undefined ? pick(props.tone, ["danger", "warning"]) : undefined);
 
@@ -361,6 +396,15 @@ function hangOf(text: string): string | undefined {
  * head and a line, opened on a press.
  */
 export const MESSAGE_BUDGET = 40;
+/**
+ * Kit 4 (security review a2, finding 5): how many markdown Texts a page draws whole, counted as Messages are
+ * (`rankMessages`, a template's once for each row its list may draw). Data a member wrote can hold a thousand spoilers
+ * or time chips in one Text; past this many, a Text is one line cut by whole pieces (`MarkdownLine`, at most 160
+ * pieces), its whole words in the tip.
+ */
+export const MARKDOWN_BUDGET = 100;
+const isMarkdownText = (node: PageNode) => node.t === "Text" && litOf(node.p?.format) === "markdown" && node.p?.quote === undefined;
+const MarkdownRanksContext = createContext<ReadonlyMap<PageNode, MessageRank>>(new Map());
 type MessageRank = { at: number; perRow: number };
 const MessageRanksContext = createContext<ReadonlyMap<PageNode, MessageRank>>(new Map());
 /** The row of the List a part is drawn in: 0 outside one. */
@@ -370,7 +414,8 @@ const RowIndexContext = createContext(0);
  * writes as a number (a paged list's always), else 50; one that isn't a number counts as the most a list may hold.
  */
 function rowsMost(node: PageNode): number {
-  if (node.p?.limit === undefined) return PAGE_LIMITS.rowsDefault;
+  // Kit 4: a list put in order by hand shows every row, up to 200 (`rowsShown`).
+  if (node.p?.limit === undefined) return node.p?.reorder !== undefined ? PAGE_LIMITS.rows : PAGE_LIMITS.rowsDefault;
   const limit = litOf(node.p?.limit);
   return typeof limit === "number" && Number.isFinite(limit) ? Math.min(PAGE_LIMITS.rows, Math.max(1, Math.floor(limit))) : PAGE_LIMITS.rows;
 }
@@ -380,13 +425,13 @@ function rowsMost(node: PageNode): number {
  * Messages are walked, and the places of the rest of the rows its list may draw are kept for them. So the budget is
  * the whole page's, however many lists share it. The compiler refuses a list inside a template.
  */
-function rankMessages(root: PageNode): Map<PageNode, MessageRank> {
+function rankMessages(root: PageNode, isPart: (node: PageNode) => boolean = isMessageNode): Map<PageNode, MessageRank> {
   const out = new Map<PageNode, MessageRank>();
   let next = 0;
-  const count = (node: PageNode | undefined): number => (!node ? 0 : (isMessageNode(node) ? 1 : 0) + kidsOf(node).reduce((sum, kid) => sum + count(kid), 0) + count(node.row));
+  const count = (node: PageNode | undefined): number => (!node ? 0 : (isPart(node) ? 1 : 0) + kidsOf(node).reduce((sum, kid) => sum + count(kid), 0) + count(node.row));
   const walk = (node: PageNode | undefined, perRow: number) => {
     if (!node) return;
-    if (isMessageNode(node)) out.set(node, { at: next++, perRow });
+    if (isPart(node)) out.set(node, { at: next++, perRow });
     for (const kid of kidsOf(node)) walk(kid, perRow);
     if (!node.row) return;
     // A Window's content is drawn once, for the row it was opened from.
@@ -408,10 +453,10 @@ const cardColumnsOf = (node: PageNode): 2 | 3 | undefined => {
   const columns = node.t === "List" ? litOf(node.p?.columns) : undefined;
   return columns === 2 || columns === 3 ? columns : undefined;
 };
-const ListColumnsContext = createContext<2 | 3 | undefined>(undefined);
+const ListColumnsContext = createContext<2 | 3 | 4 | undefined>(undefined);
 
 /** How many tiles go across when the page has the room: what the section asked for, else what divides them evenly. */
-const tilesAcross = (count: number, asked?: 2 | 3) => asked ?? (count <= 2 ? 2 : count % 3 === 0 && count % 4 !== 0 ? 3 : 4);
+const tilesAcross = (count: number, asked?: 2 | 3 | 4) => asked ?? (count <= 2 ? 2 : count % 3 === 0 && count % 4 !== 0 ? 3 : 4);
 
 /** What a run of parts in a block is: a message (written as one, 13.5), or one part that shows. `at`: where it was written, its key. */
 type Piece = { message: PageNode[]; at: number } | { one: PageNode; at: number };
@@ -422,7 +467,7 @@ type Piece = { message: PageNode[]; at: number } | { one: PageNode; at: number }
  * and a quote right after it is a message (13.5), decided from the tree as written so nothing jumps while data loads.
  * `one`: a `<Section columns={1}>` around facts, each its own row.
  */
-function Blocks({ nodes, scope, across, one }: { nodes: readonly PageNode[]; scope: Scope; across?: 2 | 3; one?: boolean }) {
+function Blocks({ nodes, scope, across, one }: { nodes: readonly PageNode[]; scope: Scope; across?: 2 | 3 | 4; one?: boolean }) {
   const shown = new Set(useShown(nodes, scope?.row));
   const place = useContext(PlaceContext);
   const draw = (node: PageNode, key: number) => <NodeView key={key} node={node} scope={scope} />;
@@ -460,6 +505,12 @@ function Blocks({ nodes, scope, across, one }: { nodes: readonly PageNode[]; sco
       continue;
     }
     if (isFact(node)) { const facts = run(isFact); out.push(<FactsRow key={at} facts={facts} keys={facts.map(key)} scope={scope} one={one} />); continue; }
+    // Kit 4: Switches that follow each other are one card of rows.
+    if (node.t === "Switch" && switchPlace(place) === "setting") {
+      const switches = run(next => next.t === "Switch");
+      out.push(<SwitchRows key={at} place={place}>{switches.map(one => draw(one, key(one)))}</SwitchRows>);
+      continue;
+    }
     out.push(draw(node, at));
   }
   // An info box shown by `when` says so once when it appears, politely, and never takes the focus (spec 7.6).
@@ -479,7 +530,7 @@ function LiveTitle({ node, shown }: { node: PageNode; shown: boolean }) {
  * the row, as tall as a tile, with one Retry that asks again for every failed fetch of the row; the bot's words once
  * when every tile was refused with the same ones. While it asks again the tiles show their loading shape.
  */
-function TilesRow({ stats, keys, scope, across }: { stats: PageNode[]; keys: number[]; scope: Scope; across?: 2 | 3 }) {
+function TilesRow({ stats, keys, scope, across }: { stats: PageNode[]; keys: number[]; scope: Scope; across?: 2 | 3 | 4 }) {
   const count = stats.length, n = tilesAcross(count, across);
   // One or two tiles would each stretch across half the page, so they keep the width of three across. A section
   // that asks for two across and holds one or two tiles means the same thing: it has no third to give room to.
@@ -501,6 +552,13 @@ function fitTiles(grid: HTMLElement) {
   const tiles = [...grid.children].filter((el): el is HTMLElement => el instanceof HTMLElement && el.classList.contains("dash-stat"));
   const valueOf = (tile: HTMLElement) => tile.querySelector<HTMLElement>(":scope > .dash-stat-value");
   for (const tile of tiles) { tile.classList.remove("is-short", "is-wrapped"); valueOf(tile)?.style.removeProperty("font-size"); }
+  // Kit 4: every value is 6 characters or fewer ("812", "1,240"), unit and all: three such tiles fit across a phone.
+  const words = (tile: HTMLElement) => [...(valueOf(tile)?.querySelectorAll(":scope > .dash-stat-num:not(.is-short), :scope > .dash-stat-unit") ?? [])].map(part => part.textContent ?? "").join(" ").trim();
+  const short = tiles.length > 0 && !tiles.some(tile => tile.classList.contains("is-loading")) && tiles.every(tile => { const text = words(tile); return text.length > 0 && [...text].length <= 6; });
+  if (short !== ("short" in grid.dataset)) { if (short) grid.dataset.short = ""; else delete grid.dataset.short; }
+  // Probe re-run: three across only while every label still fits its two lines; a label that would be cut there
+  // ("Actions this…" on a phone) keeps the tiles two across, where it fits.
+  if (short && tiles.some(tile => { const label = tile.querySelector<HTMLElement>(".dash-stat-label"); return !!label && label.scrollHeight > label.clientHeight + 1; })) delete grid.dataset.short;
   const measure = () => tiles.flatMap(tile => {
     const value = valueOf(tile);
     if (!value) return [];
@@ -606,8 +664,17 @@ function CardBlocks({ nodes, scope }: { nodes: readonly PageNode[]; scope: Scope
   for (let i = 0; i < nodes.length; i++) {
     const node = nodes[i]!;
     if (FLUSH.has(node.t)) { if (shown.has(node)) out.push(<NodeView key={i} node={node} scope={scope} />); continue; }
+    // Kit 4: Switches that follow each other lie flush in the card, a row each, hairlines between.
+    if (node.t === "Switch") {
+      let end = i;
+      while (nodes[end]?.t === "Switch") end++;
+      const switches = nodes.slice(i, end).filter(one => shown.has(one));
+      if (switches.length) out.push(<div key={i} className="dash-switches">{switches.map(one => <NodeView key={nodes.indexOf(one)} node={one} scope={scope} />)}</div>);
+      i = end - 1;
+      continue;
+    }
     let end = i;
-    while (nodes[end] && !FLUSH.has(nodes[end]!.t)) end++;
+    while (nodes[end] && !FLUSH.has(nodes[end]!.t) && nodes[end]!.t !== "Switch") end++;
     const group = nodes.slice(i, end);
     if (group.some(part => shown.has(part))) out.push(<div key={i} className="dash-card-body"><Blocks nodes={group} scope={scope} /></div>);
     i = end - 1;
@@ -637,7 +704,8 @@ function SectionBlock({ node, props, scope }: { node: PageNode; props: Record<st
     body={() => (place === "row" ? <div className="dash-row"><RowFlow parts={kids} scope={scope} /></div> : <CardBlocks nodes={kids} scope={scope} />)} />;
   const icon = node.p?.icon !== undefined ? <PageIcon name={props.icon} className="dash-title-icon" /> : null;
   const heading = (className: string) => <h3 className={cn(className, icon && "has-icon")}>{icon}{title}</h3>;
-  const columns = props.columns === 2 || props.columns === 3 ? props.columns : undefined;
+  // Kit 4: four across too, two where the room is narrow (index.css).
+  const columns = props.columns === 2 || props.columns === 3 || props.columns === 4 ? props.columns : undefined;
   const one = props.columns === 1;
   const tone = toneOfSection(node, props);
   if (tone && place !== "row") return <InfoBox node={node} tone={tone} title={title} description={description} scope={scope} />;
@@ -655,7 +723,9 @@ function SectionBlock({ node, props, scope }: { node: PageNode; props: Record<st
   const cells = (parts: readonly PageNode[]) => parts.map(kid => (shown.has(kid) ? <NodeView key={kids.indexOf(kid)} node={kid} scope={scope} /> : null));
   // In a row's window: a titled Section is a heading over its parts, never a card in a card.
   if (place === "window") {
-    if (!title && !description) return <div className={cn("dash-win-stack", columns && `dash-cols dash-cols-${columns}`)}>{columns ? cells(rest) : <Blocks nodes={rest} scope={scope} across={columns} one={one} />}</div>;
+    // Kit 4: tiles alone in a columns Section are one row of tiles (TilesRow, by the window's width), not a cell each.
+    const cellsOf = columns && !(rest.length > 0 && rest.every(kid => kid.t === "Stat")) ? columns : undefined;
+    if (!title && !description) return <div className={cn("dash-win-stack", cellsOf && `dash-cols dash-cols-${cellsOf}`)}>{cellsOf ? cells(rest) : <Blocks nodes={rest} scope={scope} across={columns} one={one} />}</div>;
     return <section className="dash-win-section" aria-label={title}>
       <div className="dash-win-section-head">
         {title ? heading("dash-win-section-title") : null}
@@ -735,9 +805,9 @@ function Ready({ node, scope, data }: { node: PageNode; scope: Scope; data: read
   useEffect(() => {
     if (missing) for (const path of missing.split("\n")) host.reportMissing?.(path);
   }, [missing, host]);
-  const format = pick<PageFormat>(props.format, ["number", "percent", "date", "datetime", "relative", "duration", "user"]);
+  const format = pick<PageFormat>(props.format, FORMATS);
   const listColumns = useContext(ListColumnsContext);
-  const messageRanks = useContext(MessageRanksContext), rowIndex = useContext(RowIndexContext);
+  const messageRanks = useContext(MessageRanksContext), markdownRanks = useContext(MarkdownRanksContext), rowIndex = useContext(RowIndexContext);
   // Kit 3: a Progress (progress.tsx). On the page by itself it is a card; after another one, they share one (Blocks).
   if ((node.t as string) === "Progress") return <ProgressView value={props.value} max={props.max} label={textOf(props.label)} hint={textOf(props.hint)} tone={props.tone} format={format} unit={unitOf(props.unit)} icon={props.icon}
     locale={locale} t={t} card={place === "page"} row={place === "row"} />;
@@ -768,6 +838,15 @@ function Ready({ node, scope, data }: { node: PageNode; scope: Scope; data: read
       const veil = (words: ReactNode) => (isSpoiler(node) ? <Spoiler>{words}</Spoiler> : words);
       // Someone's words: the quote's bar, the words whole outside a row, in their own direction (spec 9.2).
       if (node.p?.quote !== undefined) return text ? <blockquote dir="auto" className={cn("dash-quote is-whole", tone)}>{veil(text)}</blockquote> : null;
+      // Kit 4: Discord's markdown, drawn as a message's words are (markdown-view.tsx), at the Text's size and tone;
+      // past the page's budget, one line (MARKDOWN_BUDGET).
+      if (format === "markdown") {
+        if (!text) return null;
+        const size = SIZE[place === "fact" ? "md" : pick(props.size, ["sm", "md", "lg"]) ?? "md"];
+        const rank = markdownRanks.get(node);
+        if (rank !== undefined && rank.at + rowIndex * rank.perRow >= MARKDOWN_BUDGET) return <p className={cn("dash-text-md is-line", size, tone)}><MarkdownLine source={text} /></p>;
+        return <div className={cn("dash-text-md", size, tone)}><Markdown source={text} page /></div>;
+      }
       // Kit 3: a line that starts with a list's mark ("1. ", "- ") hangs its wrapped lines under its words.
       const hang = hangOf(text);
       // A fact's value keeps its tone and its format; its size is the fact's. Each value in a box of its own direction.
@@ -798,15 +877,15 @@ function Ready({ node, scope, data }: { node: PageNode; scope: Scope; data: read
       </div>;
     }
     case "Table": {
-      const rows = rowsOf(props.of).slice(0, limitOf(props.limit));
+      const all = rowsOf(props.of), rows = all.slice(0, rowsShown(node, props));
       if (!rows.length) return <Empty text={asText(props.empty)} />;
-      return carded(place, <TableRows node={node} props={props} rows={rows} />);
+      return carded(place, <TableRows node={node} props={props} rows={rows} total={all.length} />);
     }
     case "List": {
-      const rows = rowsOf(props.of).slice(0, limitOf(props.limit));
+      const all = rowsOf(props.of), rows = all.slice(0, rowsShown(node, props));
       if (!rows.length) return <Empty text={asText(props.empty)} />;
       // Kit 3: rows as cards are cards themselves, with no card around them.
-      return cardColumnsOf(node) || listColumns ? <ListRows node={node} props={props} rows={rows} /> : carded(place, <ListRows node={node} props={props} rows={rows} />);
+      return cardColumnsOf(node) || listColumns ? <ListRows node={node} props={props} rows={rows} total={all.length} /> : carded(place, <ListRows node={node} props={props} rows={rows} total={all.length} />);
     }
     case "Chart": {
       const rows = rowsOf(props.of);
@@ -831,6 +910,8 @@ function Ready({ node, scope, data }: { node: PageNode; scope: Scope; data: read
       return <ActionButton node={node} at={at} method={props.action} label={asText(props.label) ?? props.action} args={props.args && typeof props.args === "object" ? props.args as Record<string, unknown> : {}}
         confirm={asText(props.confirm) || undefined} tone={props.tone === "danger" ? "danger" : "default"} place={place} disabled={isSomething(props.disabled)} />;
     }
+    // Kit 4: an on/off that saves when pressed (switch.tsx).
+    case "Switch": return <SwitchView props={props} place={switchPlace(place)} />;
     case "Tabs": return <TabsBlock tabs={kidsOf(node).filter(child => child.t === "Tab")} scope={scope} at={at} />;
     case "Tab": return <Blocks nodes={kidsOf(node)} scope={scope} />;
     case "Image": return <ImageBlock src={props.src} alt={asText(props.alt) ?? ""} width={props.width} height={props.height} />;
@@ -903,7 +984,7 @@ function columnsOf(value: unknown): Column[] {
     if (typeof c.key !== "string") return [];
     const avatar = fieldName(c.avatar), tag = avatar ? undefined : fieldName(c.tag), channel = avatar || tag ? undefined : fieldName(c.channel);
     const progress = avatar || tag || channel ? undefined : fieldName(c.progress);
-    const format = avatar || tag || channel || progress ? undefined : pick<PageFormat>(c.format, ["number", "percent", "date", "datetime", "relative", "duration", "user"]);
+    const format = avatar || tag || channel || progress ? undefined : pick<PageFormat>(c.format, FORMATS);
     // A unit follows a number or a bar, never a time, a person or a label.
     const unit = avatar || tag || channel || (format && format !== "number" && format !== "percent") ? undefined : unitOf(c.unit);
     return [{ key: c.key, label: typeof c.label === "string" ? c.label : c.key, format,
@@ -913,6 +994,9 @@ function columnsOf(value: unknown): Column[] {
 }
 
 
+/** Kit 4: a column of plain words, which may wrap narrower than its 240px when the table is tight (index.css). */
+const isTextColumn = (column: Column) => !column.avatar && !column.tag && !column.channel && !column.progress && column.align !== "end" && (!column.format || column.format === "user");
+
 /**
  * A table of people (decisions critic 1, item 3): its rows open a window and its first column is a person. Its heading
  * row is the boards' People one (36px).
@@ -921,9 +1005,10 @@ const isPeople = (columns: readonly Column[], opens: string | null) => opens !==
 
 /**
  * What a cell shows: the field as text, or the cell's kind. Words wrap inside their own 240px, never narrower than
- * their longest word, so a table too wide for its card scrolls rather than squeezing a column.
+ * their longest word, so a table too wide for its card scrolls rather than squeezing a column. `first`: the row's
+ * pinned first cell, its words two lines at most and whole on hover once cut (probe re-run R3).
  */
-function Cell({ column, row, locale }: { column: Column; row: unknown; locale: string }) {
+function Cell({ column, row, locale, first = false }: { column: Column; row: unknown; locale: string; first?: boolean }) {
   const { t } = usePageHost();
   const field = (name: string) => resolvePath(row, keyPath(name));
   if (column.avatar) return <PersonView name={field(column.key)} avatar={field(column.avatar)} size="cell" />;
@@ -934,7 +1019,25 @@ function Cell({ column, row, locale }: { column: Column; row: unknown; locale: s
   if (column.channel) return <DiscordLinkView to={{ channel: field(column.channel), message: column.message ? field(column.message) : undefined }} name={field(column.key) ?? ""} kind="channel" />;
   // Kit 3: a bar, and a unit after a value.
   if (column.progress) return <ProgressCell value={field(column.key)} max={field(column.progress)} unit={column.unit} label={column.label} locale={locale} t={t} />;
-  return <span className="dash-cell-text">{withUnit(formatPageValue(field(column.key), column.format, locale), column.unit)}</span>;
+  // Kit 4: Discord's markdown on one line, cut with "…"; a role as Discord's mention of it.
+  if (column.format === "markdown") return <MarkdownLine source={formatPageValue(field(column.key), column.format, locale)} />;
+  if (column.format === "role") return <span className="dash-cell-text"><RoleMentions value={field(column.key)} fallback={formatPageValue(field(column.key), column.format, locale)} /></span>;
+  // Kit 4: a channel id as Discord's #channel mention, named by the server ("No Access" where this viewer can't see it).
+  if (column.format === "channel") return <span className="dash-cell-text"><ChannelMentions value={field(column.key)} fallback={formatPageValue(field(column.key), column.format, locale)} /></span>;
+  const words = formatPageValue(field(column.key), column.format, locale);
+  const shown = <span className="dash-cell-text">{withUnit(words, column.unit)}</span>;
+  return first ? <Tip text={wholeTall(column.unit && words !== PAGE_MISSING_TEXT ? `${words} ${column.unit}` : words)}>{shown}</Tip> : shown;
+}
+
+/** Kit 4: a cell's words as a screen reader hears them, for the name of its row's handle ("Move @Moderators"). */
+function cellWords(column: Column | undefined, row: unknown, locale: string, mentions: PageMentions, deleted: string, locked: string): string {
+  if (!column) return "";
+  const value = resolvePath(row, keyPath(column.key));
+  const words = formatPageValue(value, column.format, locale);
+  if (column.format === "role") return roleWords(value, mentions.roles, deleted) ?? words;
+  if (column.format === "channel") return channelWords(value, mentions.channels, locked) ?? words;
+  if (column.format === "markdown") return wordsOfMarkdown(words);
+  return words === PAGE_MISSING_TEXT ? "" : words;
 }
 
 /** A list's or table's Window, when the tree this tab got has it: then its rows open it. */
@@ -998,28 +1101,35 @@ export function rowKeys(rows: readonly unknown[]): string[] {
  * pressed anywhere, and ends on a chevron when it shows no Button: in a column of its own, or in its empty actions
  * cell. The actions column is reached by scrolling, at the row's end.
  */
-function TableRows({ node, props, rows, dim }: { node: PageNode; props: Record<string, unknown>; rows: unknown[]; dim?: boolean }) {
+function TableRows({ node, props, rows, total = rows.length, dim, controlled = false }: { node: PageNode; props: Record<string, unknown>; rows: unknown[]; total?: number; dim?: boolean; controlled?: boolean }) {
   const { t, locale } = usePageHost();
+  const mentions = useMentions();
   const columns = columnsOf(props.columns);
   const numbered = props.numbered === true;
   const opens = useOpens(props);
-  const keys = rowKeys(rows);
+  // Kit 4: put in order by hand (reorder.tsx), each row named for its handle by its first column.
+  const reorder = useReorder({ rows, keys: rowKeys(rows), spec: reorderSpec(props, rows, controlled, total),
+    nameOf: (row, at) => cellWords(columns[0], row, locale, mentions, t("deleted-role"), t("No Access")) || t("Row {at}", { at: at + 1 }) });
+  const keys = reorder.keys;
   const room = useRef<HTMLDivElement>(null);
   useRoom(room);
   useScrollMarks(room);
   const pin = (at: number) => (at === 0 ? "dash-pin dash-pin-end" : undefined);
-  return <div ref={room} className={cn("dash-table-wrap", dim && "is-stale")} aria-busy={dim || undefined} onScroll={event => markScrolled(event.currentTarget, true)}>
+  // Kit 4: an actions column of Switches or Buttons only is pinned to the right edge with room (index.css).
+  const pinRight = Boolean(node.row) && rowParts(node.row).length > 0 && rowParts(node.row).every(isControl);
+  return <div ref={element => { room.current = element; reorder.setFrame(element); }} className={cn("dash-table-wrap", dim && "is-stale", reorder.on && "has-grip", pinRight && "has-pin-right")} aria-busy={dim || undefined} onScroll={event => markScrolled(event.currentTarget, true)}>
     <table role="table" className={cn("dash-table", isPeople(columns, opens) && "is-people", opens && "is-opens")}>
       <thead role="rowgroup">
         <tr role="row">
+          {reorder.on ? <th role="columnheader" scope="col" className="dash-grip-cell dash-pin"><span className="sr-only">{t("Move")}</span></th> : null}
           {numbered ? <th role="columnheader" scope="col" className="dash-rank dash-pin">#</th> : null}
-          {columns.map((column, at) => <th key={column.key} role="columnheader" scope="col" className={cn(pin(at), column.align === "end" && "dash-num", column.tag && "dash-tag-col", column.progress && "dash-progress-col") || undefined}>{column.label}</th>)}
-          {node.row ? <th role="columnheader" scope="col" className="dash-table-act"><span className="sr-only">{t("Actions")}</span></th>
+          {columns.map((column, at) => <th key={column.key} role="columnheader" scope="col" className={cn(pin(at), column.align === "end" && "dash-num", column.tag && "dash-tag-col", column.progress && "dash-progress-col", column.format === "markdown" && at > 0 && "dash-md-col", isTextColumn(column) && "dash-text-col") || undefined}>{column.label}</th>)}
+          {node.row ? <th role="columnheader" scope="col" className={cn("dash-table-act", pinRight && "dash-pin-right")}><span className="sr-only">{t("Actions")}</span></th>
             : opens ? <th role="columnheader" scope="col" className="dash-table-go"><span className="sr-only">{t("Open")}</span></th> : null}
         </tr>
       </thead>
-      <tbody role="rowgroup">
-        {rows.map((row, index) => <RowIndexContext.Provider key={keys[index]} value={index}><TableRow node={node} row={row} index={index} columns={columns} numbered={numbered} opens={opens} locale={locale} /></RowIndexContext.Provider>)}
+      <tbody role="rowgroup" ref={reorder.setBody}>
+        {reorder.rows.map((row, index) => <RowIndexContext.Provider key={keys[index]} value={index}><TableRow node={node} row={row} index={index} columns={columns} numbered={numbered} opens={opens} locale={locale} reorder={reorder} pinRight={pinRight} /></RowIndexContext.Provider>)}
       </tbody>
     </table>
     {/* A thin bar over the table's foot that shows how far along it is, while it is pointed at or scrolled (index.css). */}
@@ -1035,6 +1145,8 @@ const scrollTimers = new WeakMap<HTMLElement, ReturnType<typeof setTimeout>>();
  * at rest. The row's number is pinned with the first column: that column sits just after it (`--dash-pin-left`).
  */
 export function markScrolled(wrap: HTMLElement, scrolled = false) {
+  // Kit 4: as it is drawn or changes size (not as it scrolls), markdown columns give up width before the table scrolls.
+  if (!scrolled) fitMarkdownColumns(wrap);
   const at = Math.abs(wrap.scrollLeft);
   const mark = (name: "scrolled" | "more" | "scrolling", on: boolean) => {
     if (on === (name in wrap.dataset)) return;
@@ -1056,6 +1168,64 @@ export function markScrolled(wrap: HTMLElement, scrolled = false) {
   clearTimeout(scrollTimers.get(wrap));
   scrollTimers.set(wrap, setTimeout(() => mark("scrolling", false), 900));
 }
+/**
+ * The least width of a tight table's pinned first column, in px of words (probe re-run R3), measured on first-cell
+ * names in English, French and Japanese at 14px: at 128 a three-word name is one line ("Weekly game night" 126px,
+ * "毎週のゲームナイト" 128) and names up to about 190px take two ("Rappel des règles du serveur"); at 112 that one
+ * takes three, and 120 is the least for two. A column whose words are shorter keeps their width.
+ */
+const PIN_LEAST = 128;
+
+/**
+ * Kit 4: a table uses its width before it scrolls (probe re-run R1). Each time it is drawn or changes size, from the
+ * start:
+ * 1. Every column as wide as its words want: markdown columns uncapped, plain words wrapping at 240px.
+ * 2. Too wide for its box: markdown columns at 240px, their cap then raised to the narrowest one's own column when
+ *    that fits, so no line is cut short of its column's edge (`--dash-md-max`).
+ * 3. Still too wide: tight (`data-tight`, index.css, from 480px of room). Plain words wrap down to their longest word,
+ *    a label column is only as wide as its widest label, and cells keep 8px after their words. The pinned first
+ *    column keeps its words' one-line width up to PIN_LEAST (`--dash-pin-least`), two lines at most.
+ * 4. Still too wide: markdown columns down to 160px.
+ * 5. Still too wide: not tight after all (words squeezed a word a line and the table scrolling anyway is the worst of
+ *    both), and the table scrolls, its first column pinned. A phone (under 480px of room) always scrolls.
+ */
+export function fitMarkdownColumns(wrap: HTMLElement) {
+  const heads = [...wrap.querySelectorAll<HTMLElement>(":scope > table > thead th.dash-md-col")];
+  const texts = wrap.querySelector(":scope > table > thead :is(th.dash-text-col, th.dash-tag-col)") !== null;
+  if (!heads.length && !texts) return;
+  const set = (most: number | null) => { if (most === null) wrap.style.setProperty("--dash-md-max", "none"); else wrap.style.setProperty("--dash-md-max", `${most}px`); };
+  const over = () => wrap.scrollWidth - wrap.clientWidth;
+  /** With 240 fitting and room left, the cap goes up to the narrowest markdown column's words' room. */
+  const raise = () => {
+    const room = Math.min(...heads.map(head => { const style = getComputedStyle(head); return head.getBoundingClientRect().width - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight); }));
+    if (room > 240) set(Math.floor(room));
+  };
+  delete wrap.dataset.tight;
+  set(null);
+  // Probe re-run R3: tight, the pinned first column keeps its words' one-line width, up to PIN_LEAST, so the middle
+  // columns scroll before it is squeezed to a word a line. Measured here, at rest, where its words are one line.
+  if (texts) {
+    const pinned = [...wrap.querySelectorAll<HTMLElement>(":scope > table > tbody > tr > td.dash-pin-end .dash-cell-text")];
+    const widest = Math.max(0, ...pinned.map(words => words.getBoundingClientRect().width));
+    wrap.style.setProperty("--dash-pin-least", `${Math.ceil(Math.min(widest, PIN_LEAST))}px`);
+  }
+  if (over() <= 0) return;
+  if (heads.length) {
+    set(240);
+    if (over() <= 0) { raise(); return; }
+  }
+  if (texts) {
+    wrap.dataset.tight = "";
+    if (over() <= 0) { if (heads.length) raise(); return; }
+  }
+  if (heads.length) {
+    const most = Math.max(160, 240 - Math.ceil(over() / heads.length));
+    set(most);
+    if (over() > 0 && most > 160) set(160);
+  }
+  if (texts && over() > 0) delete wrap.dataset.tight;
+}
+
 /** The thumb dragged with a pointer scrolls the table, as a scrollbar's does. */
 function dragThumb(event: PointerEvent<HTMLElement>) {
   const thumb = event.currentTarget, wrap = thumb.closest<HTMLElement>(".dash-table-wrap");
@@ -1085,7 +1255,7 @@ function useScrollMarks(at: RefObject<HTMLElement | null>) {
     return () => { cancelAnimationFrame(frame); observer.disconnect(); };
   }, [at]);
 }
-function TableRow({ node, row, index, columns, numbered, opens, locale }: { node: PageNode; row: unknown; index: number; columns: Column[]; numbered: boolean; opens: string | null; locale: string }) {
+function TableRow({ node, row, index, columns, numbered, opens, locale, reorder, pinRight }: { node: PageNode; row: unknown; index: number; columns: Column[]; numbered: boolean; opens: string | null; locale: string; reorder: Reorder; pinRight: boolean }) {
   const host = usePageHost();
   const { t } = host;
   const press = useRowPress(opens, row);
@@ -1093,19 +1263,21 @@ function TableRow({ node, row, index, columns, numbered, opens, locale }: { node
   // with nothing in that cell ends on the chevron in its place.
   const acts = useShown(node.row ? [node.row] : [], row).length > 0;
   const go = opens !== null && !acts;
-  return <tr role="row" className={cn(opens && "is-opens")} onClick={press}>
+  const own = reorder.rowProps(index);
+  return <tr role="row" {...own} className={cn(opens && "is-opens", own.className)} onClick={press}>
+    {reorder.on ? <td role="cell" className="dash-grip-cell dash-pin">{reorder.grip(index)}</td> : null}
     {numbered ? <td role="cell" data-label="#" className="dash-rank dash-pin">{index + 1}</td> : null}
     {columns.map((column, at) => {
-      return <td key={column.key} role="cell" data-label={column.label} className={cn(at === 0 && "dash-pin dash-pin-end", column.align === "end" && "dash-num", column.format === "number" && "tabular-nums dash-count-cell", column.tag && "dash-tag-col", column.progress && "dash-progress-col",
+      return <td key={column.key} role="cell" data-label={column.label} className={cn(at === 0 && "dash-pin dash-pin-end", column.align === "end" && "dash-num", column.format === "number" && "tabular-nums dash-count-cell", column.tag && "dash-tag-col", column.progress && "dash-progress-col", isTextColumn(column) && "dash-text-col",
         column.avatar && "dash-person-cell") || undefined}>
         {/* The first cell's words are the row's button for the keyboard; a link there gets a hidden one beside it. */}
-        {opens && at === 0 && !column.channel ? <button type="button" className="dash-open"><Cell column={column} row={row} locale={locale} /></button>
-          : <>{<Cell column={column} row={row} locale={locale} />}{opens && at === 0 ? <button type="button" className="dash-open sr-only">{t("Open")}</button> : null}</>}
+        {opens && at === 0 && !column.channel ? <button type="button" className="dash-open"><Cell column={column} row={row} locale={locale} first /></button>
+          : <>{<Cell column={column} row={row} locale={locale} first={at === 0} />}{opens && at === 0 ? <button type="button" className="dash-open sr-only">{t("Open")}</button> : null}</>}
       </td>;
     })}
-    {node.row && acts ? <td role="cell" className="dash-table-act"><PlaceContext.Provider value="row"><NodeView node={node.row} scope={{ row }} /></PlaceContext.Provider></td>
+    {node.row && acts ? <td role="cell" className={cn("dash-table-act", pinRight && "dash-pin-right")}><PlaceContext.Provider value="row"><NodeView node={node.row} scope={{ row }} /></PlaceContext.Provider></td>
       : go ? <td role="cell" className="dash-table-go" aria-hidden="true"><ChevronRight /></td>
-        : node.row ? <td role="cell" className="dash-table-act" /> : null}
+        : node.row ? <td role="cell" className={cn("dash-table-act", pinRight && "dash-pin-right")} /> : null}
   </tr>;
 }
 
@@ -1113,10 +1285,11 @@ function TableRow({ node, row, index, columns, numbered, opens, locale }: { node
  * A List's rows: its template once for each, small and bare, by the row's rules (message.tsx). Whether its rows start
  * with a person, and which side columns they have, is decided once for the list from its template, so they line up.
  */
-function ListRows({ node, props, rows, dim }: { node: PageNode; props: Record<string, unknown>; rows: unknown[]; dim?: boolean }) {
+function ListRows({ node, props, rows, total = rows.length, dim, controlled = false }: { node: PageNode; props: Record<string, unknown>; rows: unknown[]; total?: number; dim?: boolean; controlled?: boolean }) {
+  const { t, locale, config } = usePageHost();
+  const mentions = useMentions();
   const opens = useOpens(props);
   const shape = rowShape(node.row, opens !== null);
-  const keys = rowKeys(rows);
   const room = useRef<HTMLUListElement>(null);
   // Kit 3: its rows as cards, 2 or 3 across where the page has the room (`columns`, or a `<Section columns>` around it).
   // Each card is narrow whatever the list's width, so its rows keep their narrow shapes: the list is not measured.
@@ -1124,13 +1297,33 @@ function ListRows({ node, props, rows, dim }: { node: PageNode; props: Record<st
   const cards = cardColumnsOf(node) ?? inSection;
   const unmeasured = useRef<HTMLUListElement>(null);
   useRoom(cards ? unmeasured : room);
-  return <ul ref={room} className={cn("dash-list", cards && `dash-cards dash-cards-${cards}`, shapeClasses(shape), dim && "is-stale")} aria-busy={dim || undefined}>
+  // Kit 4: put in order by hand (reorder.tsx), each row named for its handle by its first words. Not a grid of cards.
+  const reorder = useReorder({ rows, keys: rowKeys(rows), spec: cards ? null : reorderSpec(props, rows, controlled, total),
+    nameOf: (row, at) => rowWords(node.row, row, { config, locale, mentions, deleted: t("deleted-role"), locked: t("No Access") }) || t("Row {at}", { at: at + 1 }) });
+  const keys = reorder.keys;
+  return <ul ref={element => { room.current = element; reorder.setBody(element); reorder.setFrame(element); }}
+    className={cn("dash-list", cards && `dash-cards dash-cards-${cards}`, shapeClasses(shape), dim && "is-stale", reorder.on && "has-grip")} aria-busy={dim || undefined}>
     <ListColumnsContext.Provider value={undefined}>
-      <PlaceContext.Provider value="row">{rows.map((row, index) => <RowIndexContext.Provider key={keys[index]} value={index}><RowItem template={node.row} row={row} shape={shape} opens={opens} /></RowIndexContext.Provider>)}</PlaceContext.Provider>
+      <PlaceContext.Provider value="row">{reorder.rows.map((row, index) => <RowIndexContext.Provider key={keys[index]} value={index}><RowItem template={node.row} row={row} shape={shape} opens={opens} reorder={reorder} at={index} /></RowIndexContext.Provider>)}</PlaceContext.Provider>
     </ListColumnsContext.Provider>
   </ul>;
 }
-function RowItem({ template, row, shape, opens }: { template?: PageNode; row: unknown; shape: RowShape; opens: string | null }) {
+
+/** Kit 4: a List row's first words (its first Text or Person), for the name of its handle ("Move Moderators"). */
+function rowWords(template: PageNode | undefined, row: unknown, { config, locale, mentions, deleted, locked }: { config: Readonly<Record<string, unknown>>; locale: string; mentions: PageMentions; deleted: string; locked: string }): string {
+  const first = rowParts(template).find(part => part.t === "Text" || part.t === "Person");
+  if (!first) return "";
+  const at: PageResolver = { config, row };
+  if (first.t === "Person") { const name = resolveProps(first, at).name; return name === undefined || name === null ? "" : plain(name); }
+  const format = resolveProps(first, at).format;
+  const values = (first.c ?? []).flatMap(child => (isPageNode(child) ? [] : [resolveValue(child, at)]));
+  if (format === "role") return values.map(value => roleWords(value, mentions.roles, deleted) ?? formatPageValue(value, undefined, locale)).join("");
+  if (format === "channel") return values.map(value => channelWords(value, mentions.channels, locked) ?? formatPageValue(value, undefined, locale)).join("");
+  const words = values.map(value => formatPageValue(value, undefined, locale)).join("");
+  return format === "markdown" ? wordsOfMarkdown(words) : words === PAGE_MISSING_TEXT ? "" : words;
+}
+
+function RowItem({ template, row, shape, opens, reorder, at: index }: { template?: PageNode; row: unknown; shape: RowShape; opens: string | null; reorder: Reorder; at: number }) {
   const scope = { row };
   const parts = rowParts(template);
   const shown = useShown(parts, row);
@@ -1143,9 +1336,11 @@ function RowItem({ template, row, shape, opens }: { template?: PageNode; row: un
   const opener = opens ? { opens: true as const } : undefined;
   // Each row's own: it ends on the chevron when it opens a window and shows no Button (third addendum, item 13), and a
   // plain row's last Buttons that show take their own cell.
-  const go = opens !== null && !(titled ? titledShown : shown).some(part => part.t === "Button");
+  const go = opens !== null && !(titled ? titledShown : shown).some(isControl);
   const end = !titled && !message && endButtons(parts).some(part => shown.includes(part));
-  return <li className={cn("dash-item", message && "dash-msg", opens && "is-opens", message && go && "is-go", end && "has-end", !shown.some(isQuote) && "is-short", titled && template && isFold(template) && "has-fold")} onClick={press}>
+  const own = reorder.rowProps(index);
+  return <li {...own} className={cn("dash-item", message && "dash-msg", opens && "is-opens", message && go && "is-go", end && "has-end", !shown.some(isQuote) && "is-short", titled && template && isFold(template) && "has-fold", own.className)} onClick={press}>
+    {reorder.grip(index)}
     {!template ? null
       : titled ? (shown.length ? <>{<NodeView node={template} scope={scope} />}{opens ? <OpenHidden /> : null}{go ? <Chevron /> : null}</> : null)
         : message ? <MessageRow parts={shown} written={parts} row={row} shape={shape} draw={draw} opener={opener} go={go} />
@@ -1184,9 +1379,12 @@ function ControlledList({ node, scope }: { node: PageNode; scope: Scope }) {
   const { t } = host;
   const place = useContext(PlaceContext);
   const props = resolveProps(node, { data: NO_DATA, config: host.config, row: scope?.row });
-  const controls = controlsOf(props) as ListControls;
+  const written = controlsOf(props) as ListControls;
   const of = node.p?.of;
   const index = dataIndexOf(of) ?? -1;
+  // Kit 4: a filter whose choices the answer names takes them from the last answer the list had (`withChoices`).
+  const answered = useRef<unknown>(undefined);
+  const controls = withChoices(written, answered.current);
   const at = useFetchRow();
   // One state for each list, and in a Window for each row it was opened for.
   const key = `${index}:${JSON.stringify(fetchArgs(host.tree.data[index], { config: host.config, row: at.row }))}`;
@@ -1212,6 +1410,9 @@ function ControlledList({ node, scope }: { node: PageNode; scope: Scope }) {
   const ready = list?.status === "ready" && others.every(one => one?.status === "ready");
   const stale = list?.status === "ready" && list.stale === true;
   const answer: Answer | null = ready ? answerOf(of, data, controls) : null;
+  // The object the rows are in, for the filters whose choices it names (drawn with this answer, sent from the next).
+  if (list?.status === "ready" && of && !("args" in of) && "data" in of && of.path.at(-1) === "rows") answered.current = resolvePath(list.value, of.path.slice(0, -1));
+  const shown = withChoices(written, answered.current);
   // After an answer: a page past the end, or an empty page that is not the first, fetches the right one instead.
   useEffect(() => {
     if (!answer || stale) return;
@@ -1226,17 +1427,17 @@ function ControlledList({ node, scope }: { node: PageNode; scope: Scope }) {
     const list = box.current;
     if (list && list.getBoundingClientRect().top < seenTop(list)) list.scrollIntoView({ block: "start" });
   };
-  const clear = () => { steps.current = 0; timer.cancel(); set({ typed: "", q: "", filters: Object.fromEntries(controls.filters.map(filter => [filter.name, String(filter.choices[0]!.value)])), page: 1 }); };
+  const clear = () => { steps.current = 0; timer.cancel(); set(firstState(controls)); };
   const failed = [list, ...others].find((one): one is Extract<DataState, { status: "error" }> => one?.status === "error");
   const first = !ready && !failed;
   const rows = answer ? answer.rows.slice(0, controls.limit) : [];
   const words = <p className="sr-only">{t("Loading…")}</p>;
   const body = failed ? <PlaceContext.Provider value="card"><DataError node={node} error={failed.error} retry={retry} /></PlaceContext.Provider>
     : first ? (node.t === "List" ? <ListLoading node={node} words={words} /> : <PlaceContext.Provider value="card"><TableLoading node={node} words={words} /></PlaceContext.Provider>)
-      : !rows.length ? (narrowed(controls, state) ? <NoMatches onClear={clear} /> : <PlaceContext.Provider value="card"><Empty text={asText(props.empty)} /></PlaceContext.Provider>)
-        : node.t === "List" ? <ListRows node={node} props={props} rows={rows} dim={stale} /> : <TableRows node={node} props={props} rows={rows} dim={stale} />;
+      : !rows.length ? (narrowed(shown, state) ? <NoMatches onClear={clear} /> : <PlaceContext.Provider value="card"><Empty text={asText(props.empty)} /></PlaceContext.Provider>)
+        : node.t === "List" ? <ListRows node={node} props={props} rows={rows} dim={stale} controlled /> : <TableRows node={node} props={props} rows={rows} dim={stale} controlled />;
   return carded(place, <div ref={box} className="dash-listbox">
-    {controls.search !== undefined || controls.filters.length ? <ControlsBar controls={controls} state={state} timer={timer} off={first}
+    {controls.search !== undefined || controls.filters.length ? <ControlsBar controls={shown} state={state} timer={timer} off={first}
       set={next => { steps.current = 0; set(next); }} /> : null}
     <MentionsScope states={states} indexes={indexes}>{body}</MentionsScope>
     {controls.paged && answer && rows.length ? <Pager controls={controls} state={state} answer={answer} onPage={onPage} /> : null}
@@ -1307,7 +1508,7 @@ function WindowInside({ node, row, title, layout, from, onClose }: { node: PageN
   </div>;
   const body = refused !== null
     ? <div role="alert" className="dash-refuse dash-window-refused"><CircleAlert aria-hidden="true" /><div className="dash-refuse-text"><p>{refused}</p></div></div>
-    : <PlaceContext.Provider value="window"><Blocks nodes={layout.body} scope={scope} /></PlaceContext.Provider>;
+    : <PlaceContext.Provider value="window"><LiveLine><Blocks nodes={layout.body} scope={scope} /></LiveLine></PlaceContext.Provider>;
   const footer = <PlaceContext.Provider value="foot">{foot.map(button => <NodeView key={layout.foot.indexOf(button)} node={button} scope={scope} />)}</PlaceContext.Provider>;
   return <RowWindow title={title} row={row} from={from} head={head} body={body} foot={refused !== null ? null : footer} buttons={refused !== null ? 0 : foot.length} loading={loading} onClose={onClose} />;
 }
@@ -1325,7 +1526,7 @@ function TabsBlock({ tabs, scope, at }: { tabs: PageNode[]; scope: Scope; at: Pa
       {tabs.map((tab, index) => <TabsPrimitive.Trigger key={index} value={String(index)} className="dash-tab"
         onPointerDown={event => { event.currentTarget.dataset.pointer = ""; }}
         onKeyDown={event => { delete event.currentTarget.dataset.pointer; }}
-        onBlur={event => { delete event.currentTarget.dataset.pointer; }}>{asText(resolveProps(tab, at).title) ?? ""}</TabsPrimitive.Trigger>)}
+        onBlur={event => { delete event.currentTarget.dataset.pointer; }}>{asText(resolveProps(tab, at).title) ?? ""}<TabCount tab={tab} /></TabsPrimitive.Trigger>)}
     </TabsPrimitive.List>
     {/* Only the shown tab is mounted, so what is in the others loads when it opens. */}
     <UnsavedGuarded guard={guard}>
@@ -1334,6 +1535,35 @@ function TabsBlock({ tabs, scope, at }: { tabs: PageNode[]; scope: Scope; at: Pa
       </TabsPrimitive.Content>)}
     </UnsavedGuarded>
   </TabsPrimitive.Root>;
+}
+
+/**
+ * Kit 4: a Tab's `count` (spec 7), Discord's red badge after its title, for things waiting on someone: from data or a
+ * setting, never the row. Its data loads with the tabs, while its tab is not shown. Nothing while it loads, when it
+ * fails, or at 0; "99+" past 99.
+ */
+function TabCount({ tab }: { tab: PageNode }) {
+  const host = usePageHost();
+  const prop = tab.p?.count;
+  const index = dataIndexOf(prop);
+  const { states } = host.useData(index === undefined ? NO_INDEXES : [index], useFetchRow());
+  if (!prop || "args" in prop || "row" in prop) return null;
+  const data: unknown[] = [];
+  if (index !== undefined) {
+    const state = states.get(index);
+    if (state?.status !== "ready") return null;
+    data[index] = state.value;
+  }
+  const shown = countWords(resolveValue(prop, { data, config: host.config }));
+  // A space before it, so the tab's name reads "Reports 3", not "Reports3".
+  return shown ? <>{" "}<span className="dash-tab-count">{shown}</span></> : null;
+}
+const NO_INDEXES: readonly number[] = [];
+/** A count as the badge says it: a whole number from 1, "99+" past 99; null for nothing to say. */
+export function countWords(value: unknown): string | null {
+  const n = typeof value === "number" ? value : typeof value === "string" && /^\s*\d+\s*$/.test(value) ? Number(value) : NaN;
+  if (!Number.isFinite(n) || n < 1) return null;
+  return n > 99 ? "99+" : String(Math.floor(n));
 }
 
 function ImageBlock({ src, alt, width, height }: { src: unknown; alt: string; width: unknown; height: unknown }): ReactNode {

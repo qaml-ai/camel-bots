@@ -1,0 +1,225 @@
+{
+  "v": 1,
+  "kit": 4,
+  "id": "window-fields",
+  "title": {
+    "lit": "Kit 4"
+  },
+  "access": "guildAdmin",
+  "refresh": "live",
+  "data": [
+    {
+      "name": "items",
+      "args": {}
+    },
+    {
+      "name": "children",
+      "args": {
+        "id": {
+          "row": [
+            "id"
+          ]
+        }
+      }
+    }
+  ],
+  "methods": [
+    "save",
+    "enable",
+    "move"
+  ],
+  "configKeys": [],
+  "root": {
+    "t": "Page",
+    "p": {
+      "title": {
+        "lit": "Kit 4"
+      },
+      "access": {
+        "lit": "guildAdmin"
+      }
+    },
+    "c": [
+      {
+        "t": "List",
+        "p": {
+          "of": {
+            "data": 0,
+            "path": []
+          },
+          "opens": {
+            "lit": "item"
+          }
+        },
+        "row": {
+          "t": "Text",
+          "p": {},
+          "c": [
+            {
+              "row": [
+                "name"
+              ]
+            }
+          ]
+        }
+      },
+      {
+        "t": "Window",
+        "p": {
+          "id": {
+            "lit": "item"
+          },
+          "title": {
+            "lit": "Item"
+          }
+        },
+        "row": {
+          "t": "Section",
+          "p": {},
+          "c": [
+            {
+              "t": "Text",
+              "p": {
+                "title": {
+                  "lit": true
+                }
+              },
+              "c": [
+                {
+                  "row": [
+                    "name"
+                  ]
+                }
+              ]
+            },
+            {
+              "t": "Form",
+              "p": {
+                "action": {
+                  "lit": "save"
+                },
+                "args": {
+                  "args": {
+                    "id": {
+                      "row": [
+                        "id"
+                      ]
+                    }
+                  }
+                }
+              },
+              "c": [
+                {
+                  "t": "FieldList",
+                  "p": {
+                    "name": {
+                      "lit": "questions"
+                    },
+                    "label": {
+                      "lit": "Questions"
+                    },
+                    "hint": {
+                      "row": [
+                        "hint"
+                      ]
+                    },
+                    "default": {
+                      "row": [
+                        "questions"
+                      ]
+                    }
+                  },
+                  "c": [
+                    {
+                      "t": "Field",
+                      "p": {
+                        "name": {
+                          "lit": "kind"
+                        },
+                        "label": {
+                          "lit": "Kind"
+                        },
+                        "type": {
+                          "lit": "select"
+                        },
+                        "choices": {
+                          "row": [
+                            "choices"
+                          ]
+                        },
+                        "hint": {
+                          "row": [
+                            "hint"
+                          ]
+                        }
+                      }
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "t": "Switch",
+              "p": {
+                "label": {
+                  "row": [
+                    "name"
+                  ]
+                },
+                "value": {
+                  "row": [
+                    "on"
+                  ]
+                },
+                "action": {
+                  "lit": "enable"
+                },
+                "args": {
+                  "args": {
+                    "id": {
+                      "row": [
+                        "id"
+                      ]
+                    }
+                  }
+                }
+              }
+            },
+            {
+              "t": "List",
+              "p": {
+                "of": {
+                  "data": 1,
+                  "path": []
+                },
+                "reorder": {
+                  "lit": "move"
+                },
+                "reorderArgs": {
+                  "args": {
+                    "panel": {
+                      "row": [
+                        "id"
+                      ]
+                    }
+                  }
+                }
+              },
+              "row": {
+                "t": "Text",
+                "p": {},
+                "c": [
+                  {
+                    "row": [
+                      "name"
+                    ]
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      }
+    ]
+  }
+}

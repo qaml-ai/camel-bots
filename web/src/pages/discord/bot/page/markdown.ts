@@ -52,6 +52,8 @@ const R = {
   role: sticky(String.raw`<@&(${ID})>`),
   channel: sticky(String.raw`<#(${ID})>`),
   command: sticky(String.raw`<\/([-_\p{L}\p{N}][-_ \p{L}\p{N}]{0,95}):(${ID})>`, "u"),
+  // Kit 4, a page's markdown only: `</name>`, a command named without its id. Lower case, as command names are.
+  bareCommand: sticky(String.raw`<\/([-_\p{Ll}\p{Lo}\p{N}][-_ \p{Ll}\p{Lo}\p{N}]{0,95})>`, "u"),
   emoji: sticky(String.raw`<(a?):([A-Za-z0-9_]{2,32}):(${ID})>`),
   time: sticky(String.raw`<t:(-?\d{1,13})(?::([tTdDfFR]))?>`),
   autolink: sticky(String.raw`<(https?:\/\/[^\s>]+)>`),
@@ -77,6 +79,14 @@ const timeOf = (seconds: string): number | null => {
   const ms = Number(seconds) * 1000;
   return Number.isFinite(ms) && Math.abs(ms) <= 8.64e15 ? ms : null;
 };
+
+/**
+ * Kit 4: while a page's own markdown is read (`parsePageMarkdown`), `</name>` is a command too. Discord itself needs
+ * the command's id, which a bot rarely has at hand; a message preview keeps Discord's rule. An HTML closing tag
+ * (`</b>`, `</div>`) stays words.
+ */
+let bareCommands = false;
+const HTML_CLOSE = /^(a|b|i|u|s|p|q|em|strong|small|span|div|code|pre|br|hr|sub|sup|li|ul|ol|h[1-6]|blockquote|table|tr|td|th|img|del|ins|mark)$/;
 
 /** Where an inline rule can start: everything else is words. */
 const STARTS = new Set(["\\", "<", "h", "[", "@", "`", "|", "*", "_", "~"]);
@@ -172,6 +182,7 @@ export function parseInline(source: string, inLink = false, depth = 0): MdInline
       if ((m = match(R.role, text, at))) { push({ k: "role", id: m[1]! }); at += m[0].length; continue; }
       if ((m = match(R.channel, text, at))) { push({ k: "channel", id: m[1]! }); at += m[0].length; continue; }
       if ((m = match(R.command, text, at))) { push({ k: "command", name: m[1]!, id: m[2]! }); at += m[0].length; continue; }
+      if (bareCommands && (m = match(R.bareCommand, text, at)) && !HTML_CLOSE.test(m[1]!)) { push({ k: "command", name: m[1]!, id: "" }); at += m[0].length; continue; }
       if ((m = match(R.emoji, text, at))) { push({ k: "emoji", animated: m[1] === "a", name: m[2]!, id: m[3]! }); at += m[0].length; continue; }
       if ((m = match(R.time, text, at))) {
         const ms = timeOf(m[1]!);
@@ -362,6 +373,38 @@ export function parseMarkdown(source: string): MdBlock[] {
     if (index < pieces.length - 1 && words.endsWith("\n")) words = words.slice(0, -1);
     if (words) blocksOf(words, false, out);
   });
+  return out;
+}
+
+/**
+ * Kit 4: a page's Text or Table cell with `format="markdown"` (spec 7), read as a message's words are, with `</name>`
+ * a command too (`bareCommands`). Reading is synchronous, so the switch is never seen by another read.
+ */
+export function parsePageMarkdown(source: string): MdBlock[] {
+  bareCommands = true;
+  try { return parseMarkdown(source); } finally { bareCommands = false; }
+}
+
+/**
+ * Some blocks as one line of marks (a Table cell's one line): a heading's, a list item's, a quote's and small text's
+ * words joined by spaces, a code block as code.
+ */
+export function flatInline(blocks: readonly MdBlock[]): MdInline[] {
+  const out: MdInline[] = [];
+  const add = (nodes: readonly MdInline[]) => {
+    if (!nodes.length) return;
+    if (out.length) out.push({ k: "text", v: " " });
+    for (const node of nodes) out.push(node.k === "text" ? { k: "text", v: node.v.replace(/\s*\n\s*/g, " ") } : node);
+  };
+  const walk = (list: readonly MdBlock[]) => {
+    for (const block of list) {
+      if (block.k === "p" || block.k === "h" || block.k === "sub") add(block.c);
+      else if (block.k === "quote") walk(block.c);
+      else if (block.k === "list") for (const item of block.items) walk(item);
+      else add([{ k: "code", v: block.v.replace(/\s*\n\s*/g, " ") }]);
+    }
+  };
+  walk(blocks);
   return out;
 }
 

@@ -5,7 +5,7 @@ import { cn } from "@/lib/utils";
 import { Avatar, DiscordLinkView, PersonTime } from "./cells";
 import { formatPageValue, plain } from "./format";
 import { dataIndexes, useFetchRow, usePageHost } from "./host";
-import { Spoiler } from "./markdown-view";
+import { ChannelMentions, MarkdownLine, RoleMentions, Spoiler } from "./markdown-view";
 import { isCut, Tip } from "./tip";
 
 /**
@@ -49,8 +49,14 @@ const kidsOf = (node: PageNode | undefined) => (node?.c ?? []).filter(isPageNode
  */
 export const rowParts = (root: PageNode | undefined): PageNode[] => (!root ? [] : root.t === "Section" && root.p?.title === undefined ? kidsOf(root) : [root]);
 
-/** Whether a row written this way can show no Button: it has none, or `when` may hide each one. */
-const canShowNoButton = (parts: readonly PageNode[]) => parts.every(part => part.t !== "Button" || part.p?.when !== undefined || part.p?.unless !== undefined);
+/**
+ * What a row's controls are: its Buttons and (kit 4) its Switches. They take the row's end, its actions' column in a
+ * message row, and a row that shows one has no chevron.
+ */
+export const isControl = (node: PageNode) => node.t === "Button" || node.t === "Switch";
+
+/** Whether a row written this way can show no control: it has none, or `when` may hide each one. */
+const canShowNoButton = (parts: readonly PageNode[]) => parts.every(part => !isControl(part) || part.p?.when !== undefined || part.p?.unless !== undefined);
 
 /** A Text of the usual size and tone, not a quote, a spoiler or a title: plain words. */
 const isPlainText = (node: PageNode) => node.t === "Text" && !isSmall(node) && !isQuote(node) && !isSpoiler(node) && node.p?.title === undefined
@@ -71,7 +77,7 @@ const isPlainText = (node: PageNode) => node.t === "Text" && !isSmall(node) && !
 export interface RowShape { person: boolean; tag: boolean; acts: boolean; go: boolean; ends: boolean; name: boolean }
 export function rowShape(root: PageNode | undefined, opens: boolean): RowShape {
   const parts = rowParts(root);
-  const acts = parts.some(part => part.t === "Button");
+  const acts = parts.some(isControl);
   const person = parts[0]?.t === "Person";
   const first = parts[0], lines = rowLines(root);
   return {
@@ -88,7 +94,7 @@ export function rowShape(root: PageNode | undefined, opens: boolean): RowShape {
  */
 export function endButtons(written: readonly PageNode[]): readonly PageNode[] {
   let start = written.length;
-  while (start > 0 && written[start - 1]!.t === "Button") start--;
+  while (start > 0 && isControl(written[start - 1]!)) start--;
   return start > 0 ? written.slice(start) : [];
 }
 
@@ -101,7 +107,7 @@ export function endButtons(written: readonly PageNode[]): readonly PageNode[] {
  */
 export interface RowLines { person: boolean; quote: boolean; words: boolean; small: boolean }
 export function rowLines(root: PageNode | undefined): RowLines {
-  const parts = rowParts(root).filter(part => part.t !== "Tag" && part.t !== "Button");
+  const parts = rowParts(root).filter(part => part.t !== "Tag" && !isControl(part));
   const under = parts.slice(1);
   const readable = parts.some(part => part.t === "Text" || part.t === "DiscordLink" || part.t === "Person");
   return {
@@ -152,9 +158,19 @@ export function textOf(node: PageNode, at: PageResolver, locale: string): string
  * words take their direction as a whole (`dir="auto"`), which a `<bdi>` inside would hide from it.
  */
 export function textParts(children: PageNode["c"], at: PageResolver, format: PageFormat | undefined, locale: string): ReactNode[] {
+  // Kit 4: Discord's markdown, read from the Text's words together (a mark may open in one part and close in another),
+  // on one line here; a page's Text draws its blocks (render.tsx).
+  if (format === "markdown") {
+    const source = (children ?? []).map(child => (isPageNode(child) ? "" : formatPageValue(resolveValue(child, at), format, locale))).join("");
+    return [<MarkdownLine key="md" source={source} />];
+  }
   return (children ?? []).map((child, index) => {
     if (isPageNode(child)) return null;
-    const words = formatPageValue(resolveValue(child, at), format, locale);
+    const value = resolveValue(child, at);
+    const words = formatPageValue(value, format, locale);
+    // Kit 4: a role id, or a channel id, drawn as Discord's mention of it, named by the server.
+    if (format === "role" && !("lit" in child)) return <bdi key={index}><RoleMentions value={value} fallback={words} /></bdi>;
+    if (format === "channel" && !("lit" in child)) return <bdi key={index}><ChannelMentions value={value} fallback={words} /></bdi>;
     return "lit" in child ? <span key={index}>{words}</span> : <bdi key={index}>{words}</bdi>;
   });
 }
@@ -276,8 +292,8 @@ export function MessageRow({ parts, written = parts, row, shape, draw, opener, g
   const key = (node: PageNode) => written.indexOf(node);
   const person = parts[0]!;
   const tags = parts.filter(part => part.t === "Tag");
-  const buttons = parts.filter(part => part.t === "Button");
-  const rest = parts.slice(1).filter(part => part.t !== "Tag" && part.t !== "Button");
+  const buttons = parts.filter(isControl);
+  const rest = parts.slice(1).filter(part => part.t !== "Tag" && !isControl(part));
   return <>
     <Picture person={person} row={row} />
     <div className="dash-msg-body">

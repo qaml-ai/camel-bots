@@ -58,7 +58,7 @@ test("public dashboards: shared servers, authorization, cached reads and fresh w
       runPage: async (bot: string, _user: string, _build: unknown, event: PageEvent) => {
         state.runs++;
         assert.equal(bot, BOT);
-        assert.ok(event.pageAuth!.guilds.every(guild => guild.id === event.guild));
+        assert.ok((event.pageAuth!.guilds ?? []).every(guild => guild.id === event.guild));
         await authorize(event, 0);
         return { ok: true, result: { guild: event.call.guild.id, rights: event.call.rights } };
       },
