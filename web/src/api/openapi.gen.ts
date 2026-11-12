@@ -3353,7 +3353,7 @@ export interface components {
             name: string;
             contentType: string;
             size: number;
-            /** @description Where the bot (and anyone with the link) reads it, for a week */
+            /** @description Its link, signed for an hour: until then the bot, camelRun and anyone with it can download the file; after that only the bot's owner and editors, signed in. Files are kept a week */
             url: string;
             voice?: {
                 seconds: number;

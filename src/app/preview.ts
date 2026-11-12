@@ -287,7 +287,10 @@ export class RecordingDiscordHost implements DiscordHost {
     for (const { message, files } of this.attached.splice(0)) {
       for (const [index, file] of files.entries()) {
         try { message.files![index].url = await keep(file); }
-        catch (error) { console.error(JSON.stringify({ type: "preview_file_keep_failed", bot: this.event.bot, error: (error as Error).message })); }
+        catch (error) {
+          // A limit of theirs (PreviewFiles' room) is counted there: the file shows by its name only.
+          if ((error as { status?: number }).status !== 429) console.error(JSON.stringify({ type: "preview_file_keep_failed", bot: this.event.bot, error: (error as Error).message }));
+        }
       }
     }
   }

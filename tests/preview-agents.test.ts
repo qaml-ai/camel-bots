@@ -300,15 +300,21 @@ test("files in previews: uploads attached to a message (a voice message too), th
   };
   const image = await upload(new Uint8Array([137, 80, 78, 71]), "my cat.png", "image/png");
   assert.equal(image.status, 201, JSON.stringify(image.body));
-  assert.match(image.body.url, new RegExp(`^${publicUrl}/preview-files/pf_[0-9a-f]{32}$`));
+  assert.match(image.body.url, new RegExp(`^${publicUrl}/preview-files/pf_[0-9a-f]{32}\\?ex=\\d+&hm=[\\w-]{43}$`));
   const voice = await upload(new Uint8Array(64), "voice-message.ogg", "audio/ogg", { "x-voice-seconds": "4.5" });
   assert.deepEqual(voice.body.voice, { seconds: 4.5 });
-  // Served to anyone with the link: shown when a browser may show it, else as a download.
-  const served = await fetch(`${node.url}${new URL(image.body.url).pathname}`);
+  // Served to anyone by its signed link (an hour), as a download; the owner's browser shows it when it may.
+  const here = (url: string) => { const parsed = new URL(url); return `${node.url}${parsed.pathname}${parsed.search}`; };
+  const served = await fetch(here(image.body.url));
   assert.deepEqual([served.status, served.headers.get("content-type"), served.headers.get("content-disposition"), [...new Uint8Array(await served.arrayBuffer())]],
-    [200, "image/png", "inline; filename*=UTF-8''my%20cat.png", [137, 80, 78, 71]]);
+    [200, "image/png", "attachment; filename*=UTF-8''my%20cat.png", [137, 80, 78, 71]]);
+  // Without it (the test channel's kept links, an old tab's): only to the bot's owner and editors, signed in.
+  const unsigned = `${node.url}${new URL(image.body.url).pathname}`;
+  assert.equal((await fetch(unsigned)).status, 404);
+  const shown = await fetch(unsigned, { headers: { cookie: ana } });
+  assert.deepEqual([shown.status, shown.headers.get("content-disposition")], [200, "inline; filename*=UTF-8''my%20cat.png"]);
   const page = await upload(new TextEncoder().encode("<script>alert(1)</script>"), "x.html", "text/html");
-  const html = await fetch(`${node.url}${new URL(page.body.url).pathname}`);
+  const html = await fetch(here(page.body.url));
   assert.deepEqual([html.headers.get("content-type"), html.headers.get("content-disposition")?.split(";")[0], html.headers.get("x-content-type-options")], ["application/octet-stream", "attachment", "nosniff"]);
   assert.equal((await fetch(`${node.url}/preview-files/pf_${"0".repeat(32)}`)).status, 404);
   // Too large for Discord: refused.
@@ -330,7 +336,7 @@ test("files in previews: uploads attached to a message (a voice message too), th
   assert.equal(tried.actions[0].message.content, "got cat.png:image/png:-");
   const echo = tried.actions[0].message.files[0];
   assert.deepEqual([echo.name, echo.contentType, echo.size], ["echo.txt", "text/plain", 2]);
-  assert.equal(await (await fetch(`${node.url}${new URL(echo.url).pathname}`)).text(), "hi");
+  assert.equal(await (await fetch(here(echo.url))).text(), "hi");
   assert.match(await tool("preview", { bot: "filer", kind: "message", content: "x", attachments: [{ path: "/etc/passwd" }] }), /attach a file under \/workspace or \/bot/);
   const voiced = await tool("preview", { bot: "filer", kind: "message", content: "", attachments: [{ path: "/bot/cat.png", voice: 3 }] });
   assert.equal(voiced.actions[0].message.content, "got cat.png:image/png:3");
@@ -340,7 +346,7 @@ test("files in previews: uploads attached to a message (a voice message too), th
   assert.equal(uploaded.outcome.ok, true, uploaded.outcome.error);
   assert.equal(uploaded.actions[0].message.content, "upload cat.png:image/png:4:true");
   assert.equal(uploaded.request.attachments[0].name, "cat.png");
-  assert.match((await tool("preview_transcript", { bot: "filer", limit: 1 })).runs, /used \/upload with cat\.png \(image\/png, https:\/\/[^ ]+\/preview-files\/pf_[0-9a-f]{32}\)/);
+  assert.match((await tool("preview_transcript", { bot: "filer", limit: 1 })).runs, /used \/upload with cat\.png \(image\/png, https:\/\/[^ ]+\/preview-files\/pf_[0-9a-f]{32}\?ex=\d+&hm=[\w-]+\)/);
   assert.match(await tool("preview", { bot: "filer", kind: "command", command: "upload", options: { file: "cat.png" } }), /file is a file: attach one/);
   // #513: a required file left out is refused, as Discord never sends the command without it (the handler never gets it undefined).
   assert.match(await tool("preview", { bot: "filer", kind: "command", command: "upload" }), /\/upload needs file \(a file: attachments, in the order of its attachment options\): Discord doesn't send it without them/);
@@ -351,7 +357,8 @@ test("files in previews: uploads attached to a message (a voice message too), th
 
   // A reset drops the test data's files.
   assert.equal((await call("DELETE", `/api/bots/${bot.id}/preview`)).status, 204);
-  assert.equal((await fetch(`${node.url}${new URL(image.body.url).pathname}`)).status, 404);
+  assert.equal((await fetch(here(image.body.url))).status, 404);
+  assert.equal((await fetch(unsigned, { headers: { cookie: ana } })).status, 404);
 });
 
 const LOOKER = `
@@ -382,7 +389,7 @@ test("pictures in previews: ctx.ai shows the model the test channel's images, by
   const looked = await tool("preview", { bot: "looker", kind: "message", content: "looker, what is this?", attachments: [{ path: "/bot/cat.png" }] });
   assert.equal(looked.outcome.ok, true, looked.outcome.error);
   const [file] = looked.request.attachments;
-  assert.match(file.url, new RegExp(`^${publicUrl}/preview-files/pf_[0-9a-f]{32}$`));
+  assert.match(file.url, new RegExp(`^${publicUrl}/preview-files/pf_[0-9a-f]{32}\\?ex=\\d+&hm=[\\w-]{43}$`));
   // camelRun fetches it from its link in the test channel, as it would Discord's.
   assert.deepEqual(camelRun.runs.slice(asked).map(run => run.input), [[{ type: "text", text: "Describe this picture" }, { type: "file", url: file.url, name: "cat.png", contentType: "image/png" }]]);
   assert.equal(looked.costUsd, 0.02);
@@ -427,7 +434,7 @@ test("pictures in previews: an agent sees the test channel's images and bytes (a
   const volume = camelRun.volumes.get(volumeId)!;
   volume.files.set("/bot.ts", { content: Buffer.from(PICTURES), version: ++volume.seq });
   volume.files.set("/cat.png", { content: Buffer.from([137, 80, 78, 71]), version: ++volume.seq });
-  const linked = new RegExp(`^${publicUrl}/preview-files/pf_[0-9a-f]{32}$`);
+  const linked = new RegExp(`^${publicUrl}/preview-files/pf_[0-9a-f]{32}\\?ex=\\d+&hm=[\\w-]{43}$`);
 
   // The preview's own agent gets the picture by its link in the test channel, and the bytes inline. The preview waits
   // for the turn's answer, so the turn ends while it waits.
@@ -452,9 +459,13 @@ test("pictures in previews: an agent sees the test channel's images and bytes (a
   assert.equal(shown.outcome.ok, true, shown.outcome.error);
   const [upload] = shown.request.attachments;
   assert.match(upload.url, linked);
-  assert.deepEqual(camelRun.runs.slice(asked).map(run => run.input), [
-    [{ type: "text", text: "Describe the earlier picture" }, { type: "file", url: cat.url, name: "cat.png", contentType: "image/png" }],
-    [{ type: "text", text: "Describe the photo" }, { type: "file", url: upload.url, name: "cat.png", contentType: "image/png" }],
+  // fetchMessages gives the earlier picture by its link signed again (the run's may be past its hour).
+  const inputs = camelRun.runs.slice(asked).map(run => run.input as Array<{ url?: string }>);
+  assert.match(inputs[0]![1]!.url!, linked);
+  const file = (url: string) => new URL(url).pathname;
+  assert.deepEqual(inputs.map(input => input.map(part => part.url ? { ...part, url: file(part.url) } : part)), [
+    [{ type: "text", text: "Describe the earlier picture" }, { type: "file", url: file(cat.url), name: "cat.png", contentType: "image/png" }],
+    [{ type: "text", text: "Describe the photo" }, { type: "file", url: file(upload.url), name: "cat.png", contentType: "image/png" }],
   ]);
 
   // Pictures alone: a few neutral words go with them, as camelRun takes files without words only for audio.
@@ -682,7 +693,7 @@ test("forms and pickers in previews: a button opens its form by name, the submit
     permissions: [...COMMAND_PERMISSIONS],
     resolved: { users: { "200000000000000102": { id: "200000000000000102", name: "Sam", avatar: avatarUrl({ id: "200000000000000102" }) } }, roles: { "100000000000000011": { id: "100000000000000011", name: "Moderator" } } },
   });
-  assert.match((await tool("preview_transcript", { bot: "former", limit: 1 })).runs, /submitted form apply \(from apply:1\) \(why="I like it", team="mods", vouch=\[sam, moderator\], rules=true, file cat\.png \(image\/png, https:\/\/[^ ]+\/preview-files\/pf_[0-9a-f]{32}\)\)/);
+  assert.match((await tool("preview_transcript", { bot: "former", limit: 1 })).runs, /submitted form apply \(from apply:1\) \(why="I like it", team="mods", vouch=\[sam, moderator\], rules=true, file cat\.png \(image\/png, https:\/\/[^ ]+\/preview-files\/pf_[0-9a-f]{32}\?ex=\d+&hm=[\w-]+\)\)/);
   // Checked as Discord's modal would be.
   assert.match(await tool("preview", { bot: "former", kind: "interaction", modal: "apply", customId: "apply:1", fields: { why: "hi", team: "mods" } }), /Why\? takes 3 to 4000 characters/);
   assert.match(await tool("preview", { bot: "former", kind: "interaction", modal: "apply", customId: "apply:1", fields: { why: "Because" } }), /The form needs Team/);
