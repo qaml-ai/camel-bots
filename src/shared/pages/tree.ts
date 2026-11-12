@@ -67,7 +67,9 @@ export const PAGE_LIMITS = Object.freeze({
 
 export type PageAccess = "owner" | "guildAdmin" | "member";
 export type PageRefresh = "live" | "off";
-export type PageFormat = "number" | "percent" | "date" | "datetime" | "relative" | "duration" | "user";
+export type PageFormat = "number" | "percent" | "date" | "datetime" | "relative" | "duration" | "user" |
+  // Kit 4 (Text and Table columns only): Discord's markdown, and a role id drawn as its mention.
+  "markdown" | "role";
 
 /** JSON a page can carry: no `undefined`, no functions, no cycles. */
 export type PageLiteral = string | number | boolean | null | PageLiteral[] | { [key: string]: PageLiteral };
@@ -102,7 +104,9 @@ export type PageNodeType = "Page" | "Section" | "Text" | "Stat" | "Table" | "Lis
   // Kit 2. A renderer from before it draws nothing for these.
   "Person" | "Tag" | "DiscordLink" | "Window" |
   // Kit 3. Data-bound leaves use the same props and pruning as Stat.
-  "Progress" | "Message";
+  "Progress" | "Message" |
+  // Kit 4. A list of rows inside a Form (its child Fields in `c`), and an on/off that saves when pressed.
+  "FieldList" | "Switch";
 
 export interface PageNode {
   /** The component (`@camel/ui`'s name). */
