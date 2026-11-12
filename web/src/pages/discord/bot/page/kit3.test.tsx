@@ -47,10 +47,11 @@ describe("what a picker field sends", () => {
     expect(spec({ type: "role", multiple: true, default: R1 }).initial).toEqual([R1]);
     expect(spec({ type: "role", multiple: true, default: [R1, R1, R2] }).initial).toEqual([R1, R2]);
   });
-  it("reads `channelTypes` on a channel only, and `multiple` on a select or a picker only", () => {
+  it("reads `channelTypes` on a channel only, and `multiple` on a select, a picker or (kit 4) text only", () => {
     expect(spec({ type: "channel", channelTypes: ["text", "announcement"] }).channelTypes).toEqual(["text", "announcement"]);
     expect(spec({ type: "role", channelTypes: ["text"] }).channelTypes).toBeUndefined();
-    expect(spec({ type: "text", multiple: true }).multiple).toBe(false);
+    // Kit 4: on text it is words as chips (kit4-forms.test.tsx); on a number it still means nothing.
+    expect(spec({ type: "number", multiple: true }).multiple).toBe(false);
     expect(spec({ type: "member", multiple: true }).multiple).toBe(true);
   });
   it("takes `max` with `multiple` as how many, 1 to 25, 25 when none is given; text and numbers keep its old meaning", () => {

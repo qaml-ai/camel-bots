@@ -1,7 +1,7 @@
 import { createContext, useContext, type ReactNode } from "react";
 import { isPageNode, resolveValue, type PageDataFetch, type PageNode, type PagePath, type PageProp, type PageTree, type PageValue } from "@shared/pages";
 import type { PageError, PageMentions } from "@/api/pages";
-import type { ConfigChannel, ConfigRole, ServerMember } from "@/api/types";
+import type { ConfigChannel, ConfigRole, ServerEmoji, ServerMember } from "@/api/types";
 
 export const isVersionChanged = (error: PageError) => error.code === "version_changed" || (error.status === 409 && error.code !== "config_conflict");
 
@@ -145,7 +145,16 @@ export interface PageHost {
    * (an older host, a test): no list, and the field takes a pasted id or mention.
    */
   usePickList?: (kind: PickKind, q: string, ids?: readonly string[]) => PickList;
+  /**
+   * Kit 4: a hook, the server's own emojis for an emoji field's picker, asked for once `wanted` (the picker opened),
+   * the same on every render of a component. Live: `GET /api/servers/:guild/bots/:bot/emojis` (managers); preview: the
+   * test server's. Not there (a public dashboard, a test): unicode emojis only.
+   */
+  useServerEmojis?: (wanted: boolean) => ServerEmojiList;
 }
+
+/** Kit 4: a server's emojis as an emoji field lists them, or why there are none yet. */
+export interface ServerEmojiList { emojis?: ServerEmoji[]; loading: boolean; error: unknown }
 
 /** What a picker field lists (kit 3). */
 export type PickKind = "channel" | "role" | "member";
@@ -212,6 +221,11 @@ export function dataIndexes(node: PageNode): number[] {
   for (const child of node.c ?? []) {
     if (!isPageNode(child)) valueIndexes(child, into);
     else if (node.t === "Form" && child.t === "Field") for (const prop of Object.values(child.p ?? {})) valueIndexes(prop, into);
+    // Kit 4: a FieldList's props and its Fields' (a field's choices from data); never a live Message's, which fetches by itself.
+    else if (node.t === "Form" && (child.t as string) === "FieldList") {
+      for (const [name, prop] of Object.entries(child.p ?? {})) if (name !== "when" && name !== "unless") valueIndexes(prop, into);
+      for (const field of child.c ?? []) if (isPageNode(field) && field.t === "Field") for (const prop of Object.values(field.p ?? {})) valueIndexes(prop, into);
+    }
   }
   return [...into].sort((a, b) => a - b);
 }

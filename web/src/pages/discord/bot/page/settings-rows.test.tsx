@@ -36,7 +36,7 @@ type ViewProps = ComponentProps<typeof SettingsView>;
 const NOOP = () => {};
 function draw(data: BotConfigView, draft: SettingsDraft = NO_DRAFT, more: Partial<ViewProps> = {}) {
   const props: ViewProps = {
-    formId: "the-form", idBase: `config-live-${data.guild ?? "defaults"}`, data: draft.base ?? data, draft, saving: false, failure: null, asking: false, targetsFor, botName: "mochi",
+    formId: "the-form", idBase: `config-live-${data.guild ?? "defaults"}`, data: draft.base ?? data, draft, saving: false, failure: null, asking: false, targetsFor,
     onEdit: NOOP, onLeave: NOOP, onResetRow: NOOP, onResetEdits: NOOP, onSave: NOOP, onLoadAgain: NOOP, onAskResetAll: NOOP, onResetAll: NOOP, ...more,
   };
   return renderToStaticMarkup(createElement(SettingsView, props)).replaceAll("&#x27;", "'");
@@ -178,17 +178,18 @@ describe("the rows", () => {
   });
 });
 
-describe("the line above the rows", () => {
-  it("names the bot and the server in a server", () => {
-    expect(draw(view())).toContain('<p class="dash-sub dash-settings-lead">How mochi works in Dice Goblins.</p>');
+describe("no line above the rows (kit 4, probe-critic R2)", () => {
+  it("never says which server or bot the rows are for: the page is about one", () => {
+    expect(draw(view())).not.toContain("dash-settings-lead");
+    expect(draw(view({}, { guild: null }))).not.toContain("How mochi works");
   });
-  it("says the bot's own defaults are for every server", () => {
-    expect(draw(view({}, { guild: null }))).toContain('<p class="dash-sub dash-settings-lead">How mochi works in every server, unless a server changes it.</p>');
-  });
-  it("isn't there without the names", () => {
-    expect(draw(view(), NO_DRAFT, { botName: undefined })).not.toContain("dash-settings-lead");
-    expect(draw(view({}, { guild: null }), NO_DRAFT, { botName: undefined })).not.toContain("dash-settings-lead");
-    expect(draw(view({}, { guilds: [] }))).not.toContain("dash-settings-lead");
+  it("has no heading over a group that is the only one", () => {
+    const one = draw(narrowedTo(view(), ["greeting", "tone"]));
+    expect(one).not.toContain("dash-settings-group");
+    expect(rows(one).map(row => row.label)).toEqual(["Greeting", "Tone"]);
+    // Two groups still have theirs, one with no name beside one with a name included.
+    expect(draw(narrowedTo(view(), ["greeting", "cooldown"]))).toContain('<h3 class="dash-settings-group">Messages</h3>');
+    expect([...draw(narrowedTo(view(), ["greeting", "watched"])).matchAll(/<h3 class="dash-settings-group">([^<]*)<\/h3>/g)].map(match => match[1])).toEqual(["Messages", "Server"]);
   });
 });
 
@@ -452,11 +453,11 @@ const swapped: (props: ComponentProps<typeof ConfigForm>) => unknown = SettingsR
 void swapped;
 
 describe("SettingsRows", () => {
-  it("draws the rows from what ConfigForm is given, with the names for the line above", () => {
+  it("draws the rows from what ConfigForm is given", () => {
     const client = new QueryClient();
     const out = renderToStaticMarkup(createElement(QueryClientProvider, { client },
-      createElement(SettingsRows, { bot: "bot_mochi", preview: false, data: view({ cooldown: 90 }), onStateChange: NOOP, botName: "mochi" })));
-    expect(out).toContain("How mochi works in Dice Goblins.");
+      createElement(SettingsRows, { bot: "bot_mochi", preview: false, data: view({ cooldown: 90 }), onStateChange: NOOP })));
+    expect(out).not.toContain("How mochi works");
     expect(rows(out)).toHaveLength(11);
     expect(tag(out, ID("cooldown"))).toContain('value="90"');
     expect(resets(out)).toEqual(["Cooldown"]);

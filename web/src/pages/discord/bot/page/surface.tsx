@@ -53,5 +53,5 @@ export function PageSettings({ bot, scope, fields, onSaved }: { bot: Bot; scope:
   if (failed) return <LoadError onRetry={() => void failed.refetch()} />;
   if (guild === null || !query.data) return <div aria-busy="true"><span className="sr-only">{t("Loading…")}</span><Skeleton className="h-24 w-full" /></div>;
   const data = fields ? narrowedTo(query.data, fields) : query.data;
-  return <SettingsRows key={`${scope.preview}:${guild}`} bot={bot.id} preview={scope.preview} data={data} onStateChange={report} onSaved={onSaved} botName={bot.name} />;
+  return <SettingsRows key={`${scope.preview}:${guild}`} bot={bot.id} preview={scope.preview} data={data} onStateChange={report} onSaved={onSaved} />;
 }

@@ -4,7 +4,7 @@ import { Popover } from "radix-ui";
 import { cn } from "@/lib/utils";
 import { DashSelect } from "./dash-select";
 import {
-  addDays, addMonths, clock24, clockLabel, clockText, dayLabel, dayLong, dayText, DURATION_CHARS, DURATION_UNITS, durationAmount, durationValue, HALF_HOURS, joinWall, localZone, monthGrid, monthLabel,
+  addDays, addMonths, clock24, clockLabel, clockText, dayLabel, dayLong, dayText, DURATION_CHARS, DURATION_UNITS, durationAmount, durationValue, HALF_HOURS, joinWall, localZone, monthGrid, monthLabel, QUARTER_HOURS,
   nextHalfHour, parseClock, parseDay, parseTypedClock, readDuration, sameDay, splitWall, unitWord, weekdayNames, weekStart, zonedParts, zoneShort,
   type Clock, type Day, type DurationUnit,
 } from "./dates";
@@ -29,8 +29,18 @@ interface DayProps {
   onChange: (next: string) => void;
 }
 
-export function DateField(props: DayProps) {
-  return <div className="dash-when is-day"><DayButton {...props} /></div>;
+/**
+ * `date`. Kit 4: with the Field's own `zone`, "today" is that zone's, and its short name shows under the field ("New
+ * York time"), as on a time; the method still gets the day as "YYYY-MM-DD".
+ */
+export function DateField({ zone, ...props }: DayProps & { zone?: string }) {
+  const { t } = usePageHost();
+  if (!zone) return <div className="dash-when is-day"><DayButton {...props} /></div>;
+  const zoneId = `${props.id}-zone`;
+  return <div className="dash-when-wrap">
+    <div className="dash-when is-day"><DayButton {...props} zone={zone} describedBy={[props.describedBy, zoneId].filter(Boolean).join(" ")} /></div>
+    <p id={zoneId} className="dash-when-zone">{t("{zone} time", { zone: zoneShort(zone) })}</p>
+  </div>;
 }
 
 /** A pressed field shows no ring when its list closes and focus comes back to it (as the app's Select does). */
@@ -140,7 +150,9 @@ function Calendar({ picked, today, locale, required, onPick, onClose }: { picked
  * `datetime`: the day and the time side by side, and the person's time zone under them. Picking a day with no time yet
  * starts the time at the next half hour, as Discord's events do.
  */
-export function DateTimeField({ id, labelId, label, value, busy, invalid, describedBy, required, onChange, zone = localZone() }: DayProps & { label: string; zone?: string }) {
+export function DateTimeField({ id, labelId, label, value, busy, invalid, describedBy, required, onChange, zone: own }: DayProps & { label: string; zone?: string }) {
+  // Kit 4: the Field's own zone (`zone`), picked on its clock and named by it; else the person's own.
+  const zone = own ?? localZone();
   const { t, locale } = usePageHost();
   const { day, time } = splitWall(value);
   const picked = parseDay(day), clock = parseClock(time);
@@ -156,7 +168,7 @@ export function DateTimeField({ id, labelId, label, value, busy, invalid, descri
         onChange={next => onChange(joinWall(day, next))} />
     </div>
     {/* One short name in every language: "UTC", or the zone's city. */}
-    <p id={zoneId} className="dash-when-zone">{t("Times are in your time zone ({zone}).", { zone: zoneShort(zone) })}</p>
+    <p id={zoneId} className="dash-when-zone">{own ? t("{zone} time", { zone: zoneShort(zone) }) : t("Times are in your time zone ({zone}).", { zone: zoneShort(zone) })}</p>
   </div>;
 }
 
@@ -185,6 +197,23 @@ export function DurationField({ id, label, value, busy, invalid, describedBy, on
   </div>;
 }
 
+/**
+ * `time` (kit 4): a time of day, "HH:MM" to the method, shown in the person's own way ("6:00 PM", "18:00"), typed or
+ * picked from the day's quarter hours (kit 3's time box). With the Field's own `zone`, its short name shows under it
+ * ("New York time"); the time is that zone's, so nothing is converted.
+ */
+export function TimeField({ id, label, value, busy, invalid, describedBy, zone, onChange }: {
+  id: string; label: string; value: string; busy: boolean; invalid?: boolean; describedBy?: string; zone?: string; onChange: (next: string) => void;
+}) {
+  const { t, locale } = usePageHost();
+  const zoneId = `${id}-zone`;
+  const described = [describedBy, zone ? zoneId : ""].filter(Boolean).join(" ") || undefined;
+  return <div className="dash-when-wrap">
+    <div className="dash-when is-time"><TimeBox id={id} label={label} value={value} busy={busy} invalid={invalid} describedBy={described} locale={locale} steps={QUARTER_HOURS} labelled onChange={onChange} /></div>
+    {zone ? <p id={zoneId} className="dash-when-zone">{t("{zone} time", { zone: zoneShort(zone) })}</p> : null}
+  </div>;
+}
+
 /** The time a field shows for what it holds: the time in the person's words, nothing, or what they typed. */
 const shownTime = (value: string, locale: string) => {
   const clock = parseClock(value);
@@ -196,8 +225,13 @@ const shownTime = (value: string, locale: string) => {
  * the focus. The arrows move along the list, Enter takes the lit one (or what was typed), Escape closes the list.
  * What can't be read as a time is kept as typed, and the field says so when it is sent.
  */
-function TimeBox({ id, label, value, busy, invalid, describedBy, locale, onChange }: {
-  id: string; label: string; value: string; busy: boolean; invalid?: boolean; describedBy?: string; locale: string; onChange: (next: string) => void;
+function TimeBox({ id, label, value, busy, invalid, describedBy, locale, steps = HALF_HOURS, labelled = false, onChange }: {
+  id: string; label: string; value: string; busy: boolean; invalid?: boolean; describedBy?: string; locale: string;
+  /** The times its list offers: the half hours (a datetime's), or the quarter hours (kit 4's time). */
+  steps?: readonly Clock[];
+  /** Its field's own label names it (kit 4's time), so it takes no `aria-label` of its own. */
+  labelled?: boolean;
+  onChange: (next: string) => void;
 }) {
   const { t } = usePageHost();
   const [text, setText] = useState(() => shownTime(value, locale));
@@ -216,7 +250,8 @@ function TimeBox({ id, label, value, busy, invalid, describedBy, locale, onChang
     if (value !== "?") setText(shownTime(value, locale));
   }, [value, locale]);
   const set = (next: string) => { held.current = next; onChange(next); };
-  const nearest = (clock: Clock | null) => (clock ? Math.min(HALF_HOURS.length - 1, Math.round((clock.h * 60 + clock.min) / 30)) : 18);
+  const every = (24 * 60) / steps.length;
+  const nearest = (clock: Clock | null) => (clock ? Math.min(steps.length - 1, Math.round((clock.h * 60 + clock.min) / every)) : Math.round((9 * 60) / every));
   // Its list opens under the box, as tall as the room below (pick.tsx's rule).
   const [place, setPlace] = useState<{ side: "bottom" | "top"; height: number } | null>(null);
   const openList = () => {
@@ -255,7 +290,7 @@ function TimeBox({ id, label, value, busy, invalid, describedBy, locale, onChang
       event.preventDefault();
       if (!open) return openList();
       arrowed.current = true;
-      setActive(at => Math.max(0, Math.min(HALF_HOURS.length - 1, (at < 0 ? nearest(null) : at) + (event.key === "ArrowDown" ? 1 : -1))));
+      setActive(at => Math.max(0, Math.min(steps.length - 1, (at < 0 ? nearest(null) : at) + (event.key === "ArrowDown" ? 1 : -1))));
     } else if (event.key === "Enter" && !event.nativeEvent.isComposing) {
       if (!open) return;
       // Taking a time is not sending the form: the window's Enter is for a closed list.
@@ -263,7 +298,7 @@ function TimeBox({ id, label, value, busy, invalid, describedBy, locale, onChang
       event.stopPropagation();
       const typed = parseTypedClock(text, locale);
       if (typed && !arrowed.current) take(typed);
-      else if (active >= 0) take(HALF_HOURS[active]!);
+      else if (active >= 0) take(steps[active]!);
     } else if (event.key === "Escape" && open) { event.preventDefault(); event.stopPropagation(); setOpen(false); }
     else if (event.key === "Tab") setOpen(false);
   };
@@ -276,7 +311,7 @@ function TimeBox({ id, label, value, busy, invalid, describedBy, locale, onChang
   return <Popover.Root open={open} onOpenChange={next => { if (!next) setOpen(false); }}>
     <Popover.Anchor asChild>
       <div className={cn("dash-input dash-time", invalid && "is-invalid", clock24(locale) && "is-24h")}>
-        <input ref={input} id={id} type="text" role="combobox" inputMode="text" autoComplete="off" spellCheck={false} className="dash-time-input" aria-label={label}
+        <input ref={input} id={id} type="text" role="combobox" inputMode="text" autoComplete="off" spellCheck={false} className="dash-time-input" aria-label={labelled ? undefined : label}
           aria-autocomplete="list" aria-expanded={open} aria-controls={open ? listId : undefined} aria-activedescendant={activeId} aria-invalid={invalid || undefined}
           aria-describedby={describedBy} readOnly={busy} placeholder={t("Time")} value={text}
           onChange={event => type(event.target.value)} onKeyDown={keys} onClick={openList} onBlur={leave} />
@@ -291,7 +326,7 @@ function TimeBox({ id, label, value, busy, invalid, describedBy, locale, onChang
         // The box is outside the list: pressing it again must not close what it opens.
         onInteractOutside={event => { if (event.target instanceof Node && input.current?.parentElement?.contains(event.target)) event.preventDefault(); }}>
         <div ref={list} id={listId} role="listbox" className="dash-pick-list" aria-label={label}>
-          {HALF_HOURS.map((clock, index) => {
+          {steps.map((clock, index) => {
             const on = value === clockText(clock);
             return <div key={index} id={`${listId}-${index}`} role="option" aria-selected={on} className="dash-pick-line" data-active={index === active || undefined}
               onPointerMove={() => setActive(index)} onPointerDown={event => event.preventDefault()} onClick={() => take(clock)}>
