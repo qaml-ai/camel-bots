@@ -233,6 +233,7 @@ export const TEXT = {
   resetDone: (mention: string) => `${mention}'s misses, breaks and any denial are cleared.`,
   unlinked: (mention: string) => `${mention}'s Minecraft name is unlinked.`,
   notInServer: "They aren't in the server.",
+  noAnswer: "Discord didn't answer. Try again in a minute.",
 
   log: {
     emoji: (who: string, made: string) => `✅ ${who} verified by tapping the emoji. Account made ${made} ago.`,

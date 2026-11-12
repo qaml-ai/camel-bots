@@ -99,13 +99,20 @@ export async function setupClick(event: InteractionEvent, ctx: Ctx, core: Verifi
 
 /** Why a role can't be the Verified (or an Also give) role, in plain words: it would hand out staff powers, or an
  * integration manages it. Null when it's fine (or one the bot can't read, where the give test catches what it can't do). */
-export async function roleRefusal(ctx: Ctx, core: VerificationCore, guild: string, role: string): Promise<string | null> {
-  if ((await core.staffRoles(guild)).includes(role)) return TEXT.roleIsStaff(roleMention(role));
+export async function roleProblem(ctx: Ctx, core: VerificationCore, guild: string, role: string): Promise<{ why: "staff" | "managed" | "strong"; name: string } | null> {
+  const staff = (await core.staffRoles(guild)).includes(role);
   const found = (await ctx.discord.listRoles(guild)).find(entry => entry.id === role);
+  const name = found?.name ?? "that role";
+  if (staff) return { why: "staff", name };
   if (!found) return null;
-  if (found.managed) return TEXT.roleManaged(roleMention(role));
-  if (found.permissions.some(permission => permission === "administrator" || permission === "ban" || permission === "manageServer")) return TEXT.roleTooStrong(roleMention(role));
+  if (found.managed) return { why: "managed", name };
+  if (found.permissions.some(permission => permission === "administrator" || permission === "ban" || permission === "manageServer")) return { why: "strong", name };
   return null;
+}
+
+export async function roleRefusal(ctx: Ctx, core: VerificationCore, guild: string, role: string): Promise<string | null> {
+  const problem = await roleProblem(ctx, core, guild, role);
+  return !problem ? null : problem.why === "staff" ? TEXT.roleIsStaff(roleMention(role)) : problem.why === "managed" ? TEXT.roleManaged(roleMention(role)) : TEXT.roleTooStrong(roleMention(role));
 }
 
 /**
@@ -193,7 +200,7 @@ export function panelMode(core: VerificationCore, settings: VerificationSettings
 }
 
 /** Post the panel in `channel` (the event's), and keep it: a gate's start too, when there was none. */
-async function postPanel(ctx: Ctx, core: VerificationCore, guild: string, channel: string): Promise<string> {
+export async function postPanel(ctx: Ctx, core: VerificationCore, guild: string, channel: string): Promise<string> {
   const settings = await core.settings(guild);
   const info = await ctx.discord.getServer(guild);
   try {

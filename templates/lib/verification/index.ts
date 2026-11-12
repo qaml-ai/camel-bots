@@ -1,10 +1,10 @@
 // Verification: new members press Verify and pass a check that fits how risky the account looks before they see the
 // rest of the server; staff review what the checks can't settle; raid mode makes it stricter when many new accounts
 // arrive at once. By default it asks servers for Manage Roles only. README.md says what to change where.
-import type { Command, Manifest, ModalField } from "camel-bots";
+import type { Command, Ctx, Manifest, ModalField } from "camel-bots";
 import { defineModule, idParts, privately, timestamp } from "../core/index.ts";
 import { CHANNELS, GAME, KICKS, TEXT } from "./config.ts";
-import { SETTINGS } from "./settings.ts";
+import { SETTINGS, hiddenKeys as settingsHiddenKeys, type VerificationCore } from "./settings.ts";
 import { MIGRATIONS, eventCounts, getServer, pending, tidy } from "./store.ts";
 import { press } from "./check.ts";
 import { pressAgree, submitAnswer, tapEmoji } from "./challenge.ts";
@@ -16,7 +16,7 @@ import { cleanupTimer, editPanel, refuseStrongRoles, seesJoins, setupClick, setu
 import { permJob, verifyChannelChanged } from "./channels.ts";
 import { kickJob, memberEvent, removeTimer } from "./join.ts";
 import { kickTimer } from "./kicks.ts";
-import { robloxApi } from "./roblox.ts";
+import { dashboardUi } from "./dashboard.ts";
 
 // Staff commands have `requires`, so Discord hides them from members (servers change who sees them in Server Settings >
 // Integrations). `lookup`, not `member`, keeps clear of roster's.
@@ -61,6 +61,7 @@ export default defineModule({
   description: "A Verify button, a check that fits how risky the account looks, staff review and raid mode.",
   migrations: MIGRATIONS,
   settings: SETTINGS,
+  ui: dashboardUi,
   staff: true,
   // `roles`: giving the Verified role (and making it), reading members' roles. `members`: joins and leaves, while the
   // app has Discord's Server Members intent (it asks servers for nothing). CHANNELS adds Manage Channels; KICKS adds
@@ -127,23 +128,8 @@ export default defineModule({
     verifiedRole: async guild => (await core.settings(guild)).verifiedRole,
   }),
 
-  // Settings this bot doesn't use: by its switches, and with welcome (whose rules are the bot's) or roblox.
-  hidden(guild, ctx, core) {
-    return [
-      ...(CHANNELS ? [] : ["hideVerify" as const]),
-      ...(robloxApi(core) ? [] : ["robloxRequired" as const]),
-      ...(GAME === "minecraft" ? [] : ["minecraftRequired" as const, "minecraftOnePer" as const, "minecraftNames" as const]),
-      ...(KICKS ? [] : ["removeAfter" as const, "removeMisses" as const]),
-      ...(core.module("welcome") ? ["rules" as const, "rulesChannel" as const] : []),
-    ];
-  },
-
-  async settingsChanged(guild, changed, ctx, core) {
-    const panel = ["panelMessage", "robloxRequired", "minecraftRequired"] as const;
-    if (changed.some(key => (panel as readonly string[]).includes(key))) await editPanel(ctx, core, guild);
-    if (changed.some(key => key === "verifiedRole" || key === "alsoGive")) await refuseStrongRoles(ctx, core, guild);
-    if (CHANNELS && changed.some(key => key === "hideVerify" || key === "core.staffRoles")) await verifyChannelChanged(ctx, core, guild);
-  },
+  hidden: (guild, ctx, core) => hiddenKeys(core),
+  settingsChanged,
 
   async sweep(sweep, ctx) {
     if (sweep.daily) await tidy(ctx);
@@ -165,3 +151,15 @@ export default defineModule({
     ].filter(Boolean).join("\n");
   },
 });
+
+// Settings this bot doesn't use: by its switches, and with welcome (whose rules are the bot's) or roblox.
+export function hiddenKeys(core: VerificationCore): Array<keyof typeof SETTINGS> {
+  return settingsHiddenKeys(core);
+}
+
+export async function settingsChanged(guild: string, changed: readonly string[], ctx: Ctx, core: VerificationCore): Promise<void> {
+  const panel = ["panelMessage", "robloxRequired", "minecraftRequired"] as const;
+  if (changed.some(key => (panel as readonly string[]).includes(key))) await editPanel(ctx, core, guild);
+  if (changed.some(key => key === "verifiedRole" || key === "alsoGive")) await refuseStrongRoles(ctx, core, guild);
+  if (CHANNELS && changed.some(key => key === "hideVerify" || key === "core.staffRoles")) await verifyChannelChanged(ctx, core, guild);
+}
