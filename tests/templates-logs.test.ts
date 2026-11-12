@@ -3,59 +3,9 @@
 // here, run through the real runtime as a preview runs a bot (tests/template-harness.ts).
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync } from "node:fs";
-import { V8Exec, v8ExecBinary } from "../src/runtime/index.ts";
 import { assembleTemplate } from "../src/templates/assemble.ts";
-import type { BotEvent } from "../src/types.ts";
-import { BOT, checkBot, checkBotClean, IDS, TemplateRig, type Run } from "./template-harness.ts";
-
-const skip = !existsSync(v8ExecBinary()) && !process.env.CI && "v8-exec is not built (npm run build:v8-exec)";
-const pool = new V8Exec({ prespawn: skip ? 0 : 1 });
-test.after(() => pool.close());
-
-type Person = { id: string; name: string };
-const BO: Person = { id: IDS.bo, name: "Bo" };
-const CY: Person = { id: IDS.cy, name: "Cy" };
-const LOG = IDS.levels;
-const A = "200000000000000031", B = "200000000000000032";
-const DAY = 86_400_000;
-
-let serial = 0;
-/** A Discord id made `ago` ms ago (a message's, or an account's: its age is in its id). */
-const snowflake = (ago = 0) => (((BigInt(Date.now() - ago) - 1_420_070_400_000n) << 22n) + BigInt(++serial % 4_000_000)).toString();
-const send = (rig: TemplateRig, event: Record<string, unknown>) => (rig as unknown as { run(event: BotEvent): Promise<Run> }).run({ bot: BOT, at: Date.now(), ...event } as unknown as BotEvent);
-const message = (rig: TemplateRig, content: string, options: { user?: Person; channel?: string; id?: string } = {}) => send(rig, {
-  kind: "message", guild: IDS.guildA, channel: options.channel ?? IDS.general, user: options.user ?? BO,
-  message: { id: options.id ?? snowflake(), content, mentionsBot: false },
-});
-const deleted = (rig: TemplateRig, messages: string[], channel: string = IDS.general) => send(rig, { kind: "messageDeleted", guild: IDS.guildA, channel, user: null, messages });
-const edited = (rig: TemplateRig, id: string, content: string, channel: string = IDS.general) => send(rig, { kind: "messageEdited", guild: IDS.guildA, channel, user: BO, message: { id, content, editedAt: Date.now() } });
-const audit = (rig: TemplateRig, entry: Record<string, unknown>) => send(rig, { kind: "audit", guild: IDS.guildA, channel: null, user: { id: IDS.ada, name: "" }, entry: { id: snowflake(), type: 0, user: IDS.ada, reason: null, at: Date.now(), ...entry } });
-
-type Sent = { embeds?: Array<{ title?: string; description?: string; fields?: Array<{ name: string; value: string }> }>; files?: Array<{ name: string }> };
-const calls = (run: Run, method: string) => run.calls.filter(call => call.method === method);
-/** What the log posted: its flush timer made due and fired. */
-async function flushed(rig: TemplateRig): Promise<Sent[]> {
-  rig.exec("update core_timers set due = ? where kind = 'flush'", Date.now() - 1);
-  rig.alarms.set("core:timer", Date.now() - 1);
-  const run = await rig.alarm();
-  return run ? calls(run, "send").filter(call => call.args[0] === LOG).map(call => call.args[1] as Sent) : [];
-}
-const embeds = (sent: Sent[]) => sent.flatMap(one => one.embeds ?? []);
-const field = (embed: { fields?: Array<{ name: string; value: string }> } | undefined, name: string) => embed?.fields?.find(found => found.name === name)?.value ?? "";
-const setModule = (rig: TemplateRig, module: string, values: Record<string, unknown>) =>
-  rig.exec("insert into core_settings (guild, module, value) values (?, ?, ?) on conflict (guild, module) do update set value = excluded.value", IDS.guildA, module, JSON.stringify(values));
-
-async function rigWith(ids: string[]): Promise<TemplateRig> {
-  const rig = await TemplateRig.start(ids, pool);
-  await rig.command("help");
-  setModule(rig, "logs", { logChannel: LOG });
-  if (ids.includes("moderation")) {
-    setModule(rig, "moderation", { alertChannel: IDS.spam });
-    rig.exec("insert into moderation_server (guild_id, key, value) values (?, 'ended_gentle', '1')", IDS.guildA);
-  }
-  return rig;
-}
+import { A, B, C, BO, CY, DAY, LOG, armFlush, audit, bufferRows, calls, chars, deleted, edited, embeds, field, flushRun, flushed, logSends, longEdits, message, pool, rigWith, sentTo, setModule, skip, snowflake } from "./templates-logs-rig.ts";
+import { BOT, checkBotClean, IDS, TemplateRig } from "./template-harness.ts";
 
 test("the catalog entry checks clean alone and with moderation; alone, a message costs nothing until a log channel is set", { skip, timeout: 180_000 }, async () => {
   for (const ids of [["logs"], ["moderation", "logs"]]) {
@@ -154,25 +104,6 @@ test("with moderation: the bot's own deletes aren't logged; an edit is checked a
 
 // ── From the first review: B8, the flush ──
 
-/** Ten long edits are buffered, as in a busy channel. */
-async function longEdits(rig: TemplateRig, count = 10): Promise<void> {
-  const long = (n: number) => `v${n} ${"a long message about the raid boss strategy and who brings what ".repeat(16)}`;
-  for (let i = 0; i < count; i++) {
-    const id = snowflake();
-    await message(rig, long(i), { id, user: CY });
-    await edited(rig, id, `${long(i)} edited`);
-  }
-}
-const bufferRows = (rig: TemplateRig) => rig.query<{ n: number }>("select count(*) as n from logs_buffer")[0]!.n;
-const chars = (sent: Sent) => (sent.embeds ?? []).reduce((sum, embed) => sum + (embed.title?.length ?? 0) + (embed.description?.length ?? 0) + (embed.fields ?? []).reduce((all, one) => all + one.name.length + one.value.length, 0), 0);
-/** Fire the flush timer: the run. */
-async function flushRun(rig: TemplateRig): Promise<Run> {
-  rig.exec("update core_timers set due = ? where kind = 'flush'", Date.now() - 1);
-  rig.alarms.set("core:timer", Date.now() - 1);
-  return (await rig.alarm())!;
-}
-const logSends = (run: Run) => calls(run, "send").filter(call => call.args[0] === LOG).map(call => call.args[1] as Sent);
-
 test("B8: ten long edits within five seconds are packed under Discord's 6,000 characters a message, all of them posted, and the buffer emptied", { skip, timeout: 60_000 }, async () => {
   for (const ids of [["logs"], ["moderation", "logs"]]) {
     const rig = await rigWith(ids);
@@ -250,5 +181,112 @@ test("B8: a log Discord won't take (no permission) keeps its entries for the hou
     await longEdits(rig, 1);
     assert.equal(embeds(logSends(await flushRun(rig))).length, 3, "the next entry brings the two kept ones with it");
     assert.equal(bufferRows(rig), 0);
+  } finally { rig.close(); }
+});
+
+test("groups send messages to their own channel and joins, roles, server changes and old rows to the server log", { skip, timeout: 60_000 }, async () => {
+  const rig = await rigWith(["logs"]);
+  try {
+    setModule(rig, "logs", { logChannel: LOG, messagesChannel: A });
+    const id = snowflake();
+    await message(rig, "The lobby is open.", { id });
+    await deleted(rig, [id]);
+    await rig.member("join", { user: { id: snowflake(2 * DAY), name: "Kit" } });
+    await audit(rig, { action: "memberRoleUpdate", target: IDS.bo, changes: [{ key: "$add", new: [{ name: "Helper" }] }] });
+    await audit(rig, { action: "channelCreate", target: B, changes: [{ key: "name", new: "announcements" }] });
+    rig.exec("insert into logs_buffer (guild_id, id, data, at) values (?, 100, ?, ?)", IDS.guildA, JSON.stringify({ embed: { title: "Before groups", description: "An older queued entry." } }), Date.now());
+    const run = await flushRun(rig);
+    assert.equal(run.outcome.ok, true, run.outcome.error);
+    assert.deepEqual(embeds(sentTo(run, A)).map(embed => embed.title), ["Message deleted"]);
+    assert.deepEqual(embeds(sentTo(run, LOG)).map(embed => embed.title), ["Joined", "Roles changed", "Channel created", "Before groups"]);
+    assert.equal(calls(run, "send").length, 2, "one packed message per channel");
+    assert.equal(bufferRows(rig), 0);
+  } finally { rig.close(); }
+});
+
+test("a group channel equal to the server log packs with it under the log purpose", { skip, timeout: 60_000 }, async () => {
+  const rig = await rigWith(["logs"]);
+  try {
+    setModule(rig, "logs", { logChannel: LOG, messagesChannel: LOG });
+    const id = snowflake();
+    await message(rig, "Meet at the checkpoint.", { id });
+    await deleted(rig, [id]);
+    await rig.member("join", { user: { id: snowflake(2 * DAY), name: "Kit" } });
+    rig.refuse.set(LOG, "Missing Permissions (50013)");
+    const refused = await flushRun(rig);
+    assert.equal(refused.outcome.ok, true, refused.outcome.error);
+    assert.equal(calls(refused, "send").length, 1);
+    assert.equal(embeds(sentTo(refused, LOG)).length, 2);
+    assert.deepEqual(rig.query("select purpose, channel_id, failures from core_problems"), [{ purpose: "log", channel_id: LOG, failures: 1 }]);
+    rig.refuse.delete(LOG);
+    armFlush(rig);
+    const sent = await flushRun(rig);
+    assert.equal(sentTo(sent, LOG).length, 1);
+    assert.equal(embeds(sentTo(sent, LOG)).length, 2);
+    assert.equal(bufferRows(rig), 0);
+  } finally { rig.close(); }
+});
+
+test("a refusing group keeps its rows and its own problem while the other channels continue", { skip, timeout: 60_000 }, async () => {
+  const rig = await rigWith(["logs"]);
+  try {
+    setModule(rig, "logs", { logChannel: LOG, messagesChannel: A, rolesChannel: B });
+    const id = snowflake();
+    await message(rig, "Save my spot.", { id });
+    await deleted(rig, [id]);
+    await rig.member("join", { user: { id: snowflake(2 * DAY), name: "Kit" } });
+    await audit(rig, { action: "ban", target: IDS.cy, reason: "Invite spam" });
+    rig.refuse.set(A, "Missing Permissions (50013)");
+    const run = await flushRun(rig);
+    assert.equal(run.outcome.ok, true, run.outcome.error);
+    assert.deepEqual(run.actions.filter(action => action.type === "send").map(action => action.channel), [LOG, B]);
+    assert.deepEqual(rig.query("select json_extract(data, '$.to') as destination from logs_buffer"), [{ destination: "messages" }]);
+    assert.deepEqual(rig.query("select purpose, channel_id, failures, kind from core_problems"), [{ purpose: "log-messages", channel_id: A, failures: 1, kind: "no_permission" }]);
+    rig.refuse.delete(A);
+    armFlush(rig);
+    const later = await flushRun(rig);
+    assert.equal(embeds(sentTo(later, A)).length, 1);
+    assert.deepEqual(sentTo(later, LOG), []);
+    assert.equal(bufferRows(rig), 0);
+    assert.deepEqual(rig.query("select * from core_problems"), []);
+  } finally { rig.close(); }
+});
+
+test("two groups sharing an own channel pack together and share that channel's refusal purpose", { skip, timeout: 60_000 }, async () => {
+  const rig = await rigWith(["logs"]);
+  try {
+    setModule(rig, "logs", { logChannel: LOG, messagesChannel: A, rolesChannel: A });
+    const id = snowflake();
+    await message(rig, "I'll be there at nine.", { id });
+    await deleted(rig, [id]);
+    await audit(rig, { action: "ban", target: IDS.cy, reason: "Invite spam" });
+    rig.refuse.set(A, "Missing Permissions (50013)");
+    const run = await flushRun(rig);
+    assert.equal(calls(run, "send").length, 1);
+    assert.equal(embeds(sentTo(run, A)).length, 2);
+    assert.equal(bufferRows(rig), 2);
+    assert.deepEqual(rig.query("select purpose, failures from core_problems"), [{ purpose: "log-messages", failures: 1 }]);
+    rig.refuse.delete(A);
+    armFlush(rig);
+    const later = await flushRun(rig);
+    assert.equal(sentTo(later, A).length, 1);
+    assert.deepEqual(embeds(sentTo(later, A)).map(embed => embed.title), ["Message deleted", "Member banned"]);
+    assert.equal(bufferRows(rig), 0);
+  } finally { rig.close(); }
+});
+
+test("messages in any group's own channel are never cached, edited or logged as deletes", { skip, timeout: 60_000 }, async () => {
+  const rig = await rigWith(["logs"]);
+  try {
+    setModule(rig, "logs", { logChannel: LOG, messagesChannel: A, joinsChannel: B, rolesChannel: C, serverChannel: IDS.spam });
+    for (const channel of [LOG, A, B, C, IDS.spam]) {
+      const id = snowflake();
+      await message(rig, "This is a log's message.", { id, channel });
+      await edited(rig, id, "This is still a log's message.", channel);
+      await deleted(rig, [id], channel);
+    }
+    assert.deepEqual(rig.query("select * from logs_messages"), []);
+    assert.equal(bufferRows(rig), 0);
+    assert.deepEqual(calls(await flushRun(rig), "send"), []);
   } finally { rig.close(); }
 });
