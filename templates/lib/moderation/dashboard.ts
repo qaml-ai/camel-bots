@@ -3,7 +3,7 @@
 import type { Ctx, JsonSchema } from "camel-bots";
 import { fitText, joinList, localDate, zonedTime, type ModuleUi, type PageCaller } from "../core/index.ts";
 import { PAGE, RAID_TEXT, actsFrom, agoWords, leftWords, lengthWords, stepWords } from "./copy.ts";
-import { CASE_TEXT_DAYS, GENTLE, NEVER_LEARNS, RAID } from "./config.ts";
+import { CASE_TEXT_DAYS, GENTLE, NEVER_LEARNS, RAID, SPOILERED } from "./config.ts";
 import { getCase, openOnCard, ruleNameOf, standingBans, unbans, type Case, type CardNotes } from "./cases.ts";
 import { gentleUntil, readServer, type Rule, type Server } from "./server.ts";
 import { activeStrikes, parseSteps, stepFor, type Step } from "./strikes.ts";
@@ -98,6 +98,12 @@ function stands(c: Case, who: string, safety: boolean): string {
 
 /** What Undo or Accept does to a staff timeout: lifts it while it is the case's own (undoStaff, answerAppeal). */
 const staffTimeout = (c: Case, now: number) => c.timed_out_until > now ? PAGE.timeoutUnlessChanged : PAGE.timeoutEnded;
+
+/**
+ * A message's words as the page shows them: a safety rule's (SPOILERED: sexual content, Protect minors, self-harm) as
+ * `spoiler_text`, which the page hides until pressed, as the card's spoiler does (an old tab shows the words).
+ */
+const messageWords = (c: Case, text: string) => (SPOILERED.includes(c.rule_id) ? { spoiler_text: text } : { text });
 
 /** How many files a case's message had. */
 const filesOf = (c: Case) => (JSON.parse(c.files || "[]") as string[]).length;
@@ -480,7 +486,7 @@ async function openRows(cases: Case[], view: View): Promise<Row[]> {
       ...identity(c, view), username: c.user_id,
       tag: urgent ? PAGE.tag.urgent : shown === "unsure" ? PAGE.tag.unsure : shown === "safety" ? PAGE.tag.checkOn : PAGE.tag.removed,
       tone: urgent ? "danger" : shown === "unsure" || shown === "safety" ? "warning" : "default",
-      ...(c.text ? { text: cut(cleanText(c.text), 500) } : { gone_line: onlyFiles(c, now) ? PAGE.files(filesOf(c)) : PAGE.textGone }), rule: ruleName(server, c),
+      ...(c.text ? messageWords(c, cut(cleanText(c.text), 500)) : { gone_line: onlyFiles(c, now) ? PAGE.files(filesOf(c)) : PAGE.textGone }), rule: ruleName(server, c),
       channel_id: c.channel_id, channel_name: await view.channel(c.channel_id),
       // Never the viewer's own flag: no Right call, It's fine, Remove it, Delete it or Undo on it (buttons.ts).
       can_right: staff && !mine && (kind === "removal" || kind === "urgent"),
@@ -710,7 +716,7 @@ async function caseDetail(args: Args, who: PageCaller, ctx: Ctx, core: ModCore):
   // A Check on them case says what its buttons do, as its row does.
   if (row.can_onit) row.report_line = PAGE.safety;
   // A message that had only files says so in its files line alone.
-  if (has_message) Object.assign(row, c.text ? { text: cleanText(c.text) } : onlyFiles(c, now) ? {} : { gone_line: PAGE.textGone });
+  if (has_message) Object.assign(row, c.text ? messageWords(c, cleanText(c.text)) : onlyFiles(c, now) ? {} : { gone_line: PAGE.textGone });
   if (filesOf(c)) row.files_line = PAGE.files(filesOf(c));
   if (!c.by_id) {
     row.rule = ruleName(server, c);
@@ -844,7 +850,7 @@ const listOutput = (row: JsonSchema) => object({ rows: { type: "array", items: r
 const emptyList = { rows: [], total: 0 };
 const caseRow = object({
   ...fields(integer, "id case_id"), ...fields(number, "at appeal_at"),
-  ...fields(string, "user_id name avatar username tag tone text gone_line rule channel_id channel_name message_id ai_line times_line note_line undo_line remove_line delete_line headline case_line appeal what accept_line keep_line ticket_id ticket_name by reason unstrike_line"),
+  ...fields(string, "user_id name avatar username tag tone text spoiler_text gone_line rule channel_id channel_name message_id ai_line times_line note_line undo_line remove_line delete_line headline case_line appeal what accept_line keep_line ticket_id ticket_name by reason unstrike_line"),
   ...fields(boolean, "can_right can_undo can_remove can_fine can_onit can_joke can_delete gives_strike can_answer can_accept counts"),
 }, ["id", "case_id"]);
 const personFlags = fields(boolean, "can_warn can_timeout can_kick can_ban can_allow");
@@ -867,7 +873,7 @@ export const dashboardUi: ModuleUi<typeof SETTINGS> = {
       output: object({ ...personFlags, strikes: integer, ...fields(number, "account_at joined_at"), ...fields(string, "next warn_line told_line now_line missing_line") }, ["strikes", ...Object.keys(personFlags)]) },
     case: { needs, run: caseDetail, input: caseInput,
       empty: { has_message: false, can_right: false, can_undo: false, can_answer: false, can_accept: false, can_stop: false, can_remove: false, can_fine: false, can_onit: false, can_joke: false, can_delete: false },
-      output: object({ ...caseFlags, gives_strike: boolean, ...fields(string, "text gone_line files_line rule channel_id channel_name message_id stands_line why_line reason report_line appeal_what appeal_why answer_line ticket_id ticket_name undo_line accept_line keep_line remove_line delete_line missing_line") }, Object.keys(caseFlags)) },
+      output: object({ ...caseFlags, gives_strike: boolean, ...fields(string, "text spoiler_text gone_line files_line rule channel_id channel_name message_id stands_line why_line reason report_line appeal_what appeal_why answer_line ticket_id ticket_name undo_line accept_line keep_line remove_line delete_line missing_line") }, Object.keys(caseFlags)) },
   },
   methods: {
     answer: method(object({ case: caseId, answer: oneOf("right", "fine", "remove", "onit", "joke", "delete"), strike: boolean }, ["case", "answer"]), answer),

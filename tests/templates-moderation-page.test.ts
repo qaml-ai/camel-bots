@@ -220,14 +220,14 @@ test("the moderation bot, page and all, checks with no problems and no warnings"
   assert.deepEqual([checked.problems, checked.warnings], [[], []]);
 });
 
-test("the compiled page: 177 parts, 8 fetches in the plan's order, its 7 methods; its bytes", options, async () => {
+test("the compiled page: 179 parts, 8 fetches in the plan's order, its 7 methods; its bytes", options, async () => {
   const { files, checked, page } = await compiled();
   assert.deepEqual(checked.problems, []);
   assert.deepEqual([page.access, lit(page.title)], ["guildAdmin", "Moderation"]);
   const parts: Record<string, number> = {};
   for (const node of nodes(page.root)) parts[node.t] = (parts[node.t] ?? 0) + 1;
-  assert.deepEqual(parts, { Text: 80, Button: 29, Section: 23, Field: 14, Stat: 6, Person: 5, Tab: 4, List: 4, Tag: 3, DiscordLink: 4, Window: 2, Page: 1, Tabs: 1, Table: 1 });
-  assert.equal(Object.values(parts).reduce((sum, n) => sum + n, 0), 177);
+  assert.deepEqual(parts, { Text: 82, Button: 29, Section: 23, Field: 14, Stat: 6, Person: 5, Tab: 4, List: 4, Tag: 3, DiscordLink: 4, Window: 2, Page: 1, Tabs: 1, Table: 1 });
+  assert.equal(Object.values(parts).reduce((sum, n) => sum + n, 0), 179);
   // A.3's table: the overview once, the four tabs' lists with their first page, then each Window's own.
   assert.deepEqual(page.data.map(fetch => [fetch.name, Object.fromEntries(Object.entries(fetch.args).map(([key, value]) => [key, shown(value)]))]), [
     ["moderation_overview", {}],
@@ -242,7 +242,7 @@ test("the compiled page: 177 parts, 8 fetches in the plan's order, its 7 methods
   assert.deepEqual([...page.methods].sort(), ["moderation_act", "moderation_allow_appeals", "moderation_answer", "moderation_appeal", "moderation_raid", "moderation_undo", "moderation_unstrike"]);
   const treeBytes = Buffer.byteLength(JSON.stringify(page)), sourceBytes = Buffer.byteLength(files["ui/moderation.tsx"]!);
   assert.ok(treeBytes <= PAGE_LIMITS.treeBytes && sourceBytes <= PAGE_LIMITS.sourceBytes, `${treeBytes} / ${sourceBytes}`);
-  console.log(JSON.stringify({ moderationPage: { parts: 177, fetches: page.data.length, treeBytes, sourceBytes } }));
+  console.log(JSON.stringify({ moderationPage: { parts: 179, fetches: page.data.length, treeBytes, sourceBytes } }));
 });
 
 test("the page's fixed labels are the cards' own: each it shares with a card is on that card as the module draws it (or in RAID_TEXT), and the rest are the page's only", options, async () => {
@@ -309,6 +309,28 @@ test("the look rulings' sizes and tones: the foot line at the lead line's 14px, 
   // Round two's look ruling 11: a note's and a reason's words in the record are in the board's colour, not muted.
   const reasons = showing(page, "Text", "reason");
   assert.deepEqual(reasons.map(node => [lit(node.p?.size), lit(node.p?.tone)]), [[undefined, undefined]]);
+});
+
+// Round two's look ruling 21: a spoilered rule's words are a spoiler on the page too (kit 3's <Text quote spoiler>).
+test("the words of a sexual content, Protect minors or self-harm message are hidden until pressed, on Needs a look's rows and in the case window, and nothing else is; with the spoilers taken out it is the kit 2 page an old tab draws, the words shown", options, async () => {
+  const { files, page } = await compiled();
+  const spoilers = [...nodes(page.root)].filter(node => node.t === "Text" && lit(node.p?.spoiler) === true);
+  assert.deepEqual(spoilers.map(node => [lit(node.p?.quote), JSON.stringify(node.p?.when).includes('"spoiler_text"')]), [[true, true], [true, true]]);
+  assert.equal(page.kit, 3, "the spoiler is kit 3's");
+  const source = files["ui/moderation.tsx"]!;
+  assert.equal(source.split(" quote spoiler ").length, 3);
+  const plain = await checkBotClean({ ...files, "ui/moderation.tsx": source.replaceAll(" quote spoiler ", " quote ") }, { pool });
+  const old = plain.pages?.find(found => found.id === "moderation");
+  assert.ok(old, plain.problems.join("; "));
+  assert.equal(old.kit, 2, "nothing else on the page is newer than kit 2");
+  const unspoiled = JSON.parse(JSON.stringify(page, (key, value) => (key === "spoiler" ? undefined : value))) as PageTree;
+  assert.deepEqual({ ...unspoiled, kit: 2, sourceHash: old.sourceHash }, old, "an old tab, which skips the spoiler, draws the page that shows the words");
+  // The handler puts those rules' words in spoiler_text, and every other's in text.
+  const { rig } = await board();
+  const rows = (await read(rig, "cases", { view: "open", limit: 25 })).rows as Answer[];
+  assert.deepEqual(rows.map(row => [row.case_id, row.rule, "text" in row, "spoiler_text" in row]),
+    [[14, "Protect minors", false, true], [13, "Check on people at risk", false, true], [11, "Be respectful", true, false], [12, "Be respectful", true, false]]);
+  assert.deepEqual([(await read(rig, "case", { case: 13 })).spoiler_text, (await read(rig, "case", { case: 11 })).text], [SAM_TEXT, BO_TEXT]);
 });
 
 test("pruned for a member there is no page; for a manager and for the owner every fetch and method stays, and each list that opens a Window finds it, with something after its head", options, async () => {
@@ -456,8 +478,8 @@ test("Needs a look: Urgent, then Check on them, then the rest oldest first; each
   assert.ok([11, 12].every(id => stored(rig, id).score > 0), "the AI's flags carry how sure it was");
   const answer = await read(rig, "cases", { view: "open", limit: 25 });
   assert.deepEqual(answer, { total: 4, rows: [
-    { ...base(14, "Kim", A), tag: "Urgent", tone: "danger", text: KIM_TEXT, rule: "Protect minors", ...flags(["can_right", "can_undo"]), undo_line: KIM_UNDO },
-    { ...base(13, "Sam", C), tag: "Check on them", tone: "warning", text: SAM_TEXT, rule: "Check on people at risk", message_id: messages.sam,
+    { ...base(14, "Kim", A), tag: "Urgent", tone: "danger", spoiler_text: KIM_TEXT, rule: "Protect minors", ...flags(["can_right", "can_undo"]), undo_line: KIM_UNDO },
+    { ...base(13, "Sam", C), tag: "Check on them", tone: "warning", spoiler_text: SAM_TEXT, rule: "Check on people at risk", message_id: messages.sam,
       note_line: SAFETY, ...flags(["can_onit", "can_joke"]) },
     { ...base(11, "Bo", IDS.general), tag: "Removed", tone: "default", text: BO_TEXT, rule: "Be respectful", times_line: "3 times in 30 days",
       note_line: "The bot timed them out too.", ...flags(["can_right", "can_undo"]), undo_line: BO_UNDO },
@@ -649,14 +671,14 @@ test("a held Protect minors flag: its row links to the message still up, says it
   const row = (await read(rig, "cases", { view: "open", limit: 25 })).rows.find((found: Answer) => found.case_id === held);
   assert.deepEqual(row, {
     id: held, case_id: held, user_id: KIM.id, name: "Kim", avatar: avatarOf(KIM.id, c.user_avatar), username: KIM.id, at: c.at, tag: "Urgent", tone: "danger",
-    text: KIM_TEXT, rule: "Protect minors", channel_id: IDS.general, channel_name: "deleted-channel", message_id: kim, ...aiLine(c),
+    spoiler_text: KIM_TEXT, rule: "Protect minors", channel_id: IDS.general, channel_name: "deleted-channel", message_id: kim, ...aiLine(c),
     note_line: "The message stays up for 10 minutes so staff can report it.", ...flags(["can_undo", "can_delete"]),
     undo_line: `The message stays up. ${KIM_UNDO}`, delete_line: "It goes now, not in 10 minutes. Kim stays timed out.",
   });
   const { why_line, ...detail } = await read(rig, "case", { case: held });
   assert.match(why_line, /^The AI was \d+% sure/);
   assert.deepEqual(detail, {
-    has_message: true, text: KIM_TEXT, rule: "Protect minors", channel_id: IDS.general, channel_name: "deleted-channel", message_id: kim, stands_line: "Nobody has looked yet.",
+    has_message: true, spoiler_text: KIM_TEXT, rule: "Protect minors", channel_id: IDS.general, channel_name: "deleted-channel", message_id: kim, stands_line: "Nobody has looked yet.",
     report_line: "If it's real, report their account to Discord: open their profile, press ⋯ and Report. The bot deletes it 10 minutes after it was posted, so you can report it until then. How to report: dis.gd/report.",
     can_right: false, can_undo: true, undo_line: `The message stays up. ${KIM_UNDO}`, can_answer: false, can_accept: false, can_stop: false,
     can_remove: false, can_fine: false, can_onit: false, can_joke: false, can_delete: true, delete_line: "It goes now, not in 10 minutes. Kim stays timed out.",
@@ -911,7 +933,7 @@ test("the case window, field by field: the message and its rule, where it was, w
     ...none, can_right: true, can_undo: true, undo_line: BO_UNDO });
   const { why_line: why14, ...kim } = await detail(14);
   assert.match(why14, /^The AI was \d+% sure/);
-  assert.deepEqual(kim, { has_message: true, text: KIM_TEXT, rule: "Protect minors", ...at(A), stands_line: "Nobody has looked yet.",
+  assert.deepEqual(kim, { has_message: true, spoiler_text: KIM_TEXT, rule: "Protect minors", ...at(A), stands_line: "Nobody has looked yet.",
     report_line: `If it's real, report their account to Discord: open their profile, press ⋯ and Report. The message is gone, so give Discord their user ID (${KIM.id}) and what it said. How to report: dis.gd/report.`,
     ...none, can_right: true, can_undo: true, undo_line: KIM_UNDO });
   // Still up: an Unsure flag's and a safety flag's message are linked.

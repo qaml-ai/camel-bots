@@ -33,6 +33,7 @@ export default (
               <Person name={row.name} avatar={row.avatar} time={row.at} />
               <Tag text={row.tag} tone={row.tone} />
               <Text quote when={row.text}>{row.text}</Text>
+              <Text quote spoiler when={row.spoiler_text}>{row.spoiler_text}</Text>
               <Text tone="muted" when={row.gone_line}>{row.gone_line}</Text>
               <Text size="sm" tone="muted">{row.rule}</Text>
               <DiscordLink channel={row.channel_id} message={row.message_id} name={row.channel_name} />
@@ -237,6 +238,7 @@ export default (
           <Section>
             <Person name={row.name} avatar={row.avatar} time={row.at} />
             <Text quote when={bot.data("moderation_case", { case: row.case_id }).text}>{bot.data("moderation_case", { case: row.case_id }).text}</Text>
+            <Text quote spoiler when={bot.data("moderation_case", { case: row.case_id }).spoiler_text}>{bot.data("moderation_case", { case: row.case_id }).spoiler_text}</Text>
             <Text tone="muted" when={bot.data("moderation_case", { case: row.case_id }).gone_line}>{bot.data("moderation_case", { case: row.case_id }).gone_line}</Text>
             <Text size="sm" tone="muted" when={bot.data("moderation_case", { case: row.case_id }).files_line}>{bot.data("moderation_case", { case: row.case_id }).files_line}</Text>
           </Section>
