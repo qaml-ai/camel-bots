@@ -452,7 +452,9 @@ const TEXT_RULE: PropRule = { form: "literal", check: textOf("it") };
 const CONFIRM_RULE: PropRule = { form: "literal", check: value => {
   const text = textOf("confirm")(value);
   if (text) return text;
-  return (value as string).trim().split(/\s+/).filter(Boolean).length <= 2
+  // A button's words ("Save", "Add it") where the window's sentence belongs; a short question ("Save settings?") is fine.
+  const words = (value as string).trim();
+  return words.split(/\s+/).filter(Boolean).length <= 2 && !/[.?!]$/.test(words)
     ? refusal("confirm_sentence", "confirm is the sentence under the window's title, like 'They can join again with a new invite.' Put the button's words in submit='Save'.") : null;
 } };
 const FLAG_RULE: PropRule = { form: "literal", check: value => typeof value === "boolean" ? null : refusal("prop_boolean", `it is true or false, not ${show(value)}. For example, write required={true}.`) };

@@ -172,6 +172,8 @@ test("builder guesses and short confirmations say what to write", () => {
   refused(form(field("value","text",'description="Help"')),"unknown_prop");
   refused('<Tabs><Tab title="Queue" badge={config.count} /></Tabs>',"unknown_prop");
   for (const confirm of ['Save','Delete now']) refused(`<Button label="Save" action={bot.method("save")} confirm="${confirm}" />`,"confirm_sentence");
+  // A short question or sentence is a confirm, as kit 1 pages write it.
+  for (const confirm of ['Save settings?','Sure?','Done.']) compiled(`<Button label="Save" action={bot.method("save")} confirm="${confirm}" />`);
   const result=refused('<Button label="Save" action="change" />',"method_action");
   assert.equal(result.problems[0]!.message,'Write action={bot.method("change")}.');
 });
