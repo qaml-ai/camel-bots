@@ -104,10 +104,21 @@ Data (read-only, `guild_id = ?` first; a field that doesn't apply is left out, n
   accounts ban_title ban_line can_ban`, only while it runs; `ban_line` names up to five of the accounts). The tiles,
   foot line and raid block.
 - `moderation_cases`: `view` (open, appeals, all, member), `page` (1,000 at most), `limit`, `q`, `what`, `by`, `when`
-  (all), `member` (member). `rows` (every field of every view, each `can_*` true only for staff and only when it
-  applies) and `total`. Needs a look is `open`, Appeals `appeals`, History `all`, a member's record `member`. A removal
-  whose card holds others says so in its `note_line` and `undo_line`, as Undo undoes them all. A scam link's
-  `undo_line` and `accept_line` also count the member's other messages its cleanup deleted, while their words are kept.
+  (all), `member` (member). `rows` and `total`. Needs a look is `open`, Appeals `appeals`, History `all`, a member's
+  record `member`. Each row has `id case_id at`, and by view (`caseRow` in `dashboard.ts` is the whole list; each
+  `can_*` is true only for staff and only when it applies; a field marked ? only when it does):
+  - `open`: `user_id name avatar username tag tone`, the message (`text`, or `spoiler_text` for a safety rule's, or
+    `gone_line`), `rule channel_id channel_name message_id? ai_line? times_line? note_line?`, `can_right can_undo
+    can_remove can_fine can_onit can_joke can_delete`, and their lines `undo_line? undo_cases? remove_line?
+    gives_strike? delete_line?`.
+  - `appeals`: `user_id name avatar headline case_line appeal_at appeal what rule?`, `can_answer can_accept`,
+    `accept_line? keep_line?`, `ticket_id? ticket_name?` while it waits in a ticket.
+  - `all`: `user_id name avatar what headline by case_line tag? tone? gives_strike?`.
+  - `member`: `what by case_line tag? tone? rule? reason? counts unstrike_line?`.
+
+  A removal whose card holds others says so in its `note_line` and `undo_line`, as Undo undoes them all
+  (`undo_cases`: how many its card holds, which Undo sends). A scam link's `undo_line` and `accept_line` also count
+  the member's other messages its cleanup deleted, while their words are kept.
 - `moderation_people`: `page`, `limit`, `q`, `who` (strikes, all). `rows` (`strikes next last_at cases`) and `total`.
   People tab.
 - `moderation_person`: `member`. Dates, `strikes`, `next`, `warn_line`, `told_line`, `now_line`, `missing_line`, and
