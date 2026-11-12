@@ -18,6 +18,7 @@ import { transcriptJob } from "./transcript.ts";
 import { queueCard, statsCard } from "./queue.ts";
 import { LISTENERS } from "./events.ts";
 import { ticketsApi } from "./api.ts";
+import { dashboardUi } from "./dashboard.ts";
 
 const COMMANDS: Command[] = [
   { name: "panel", group: "ticket", description: "Post the ticket panel here and set up tickets", requires: ["manageServer"], ephemeral: true },
@@ -149,4 +150,5 @@ export default defineModule({
   hidden: (guild, ctx, core) => [...(core.module("helpdesk") ? (["faqChannel"] as const) : []), ...(ROLE_PINGS ? [] : (["pingRole"] as const))],
   on: LISTENERS,
   api: ticketsApi,
+  ui: dashboardUi,
 });
