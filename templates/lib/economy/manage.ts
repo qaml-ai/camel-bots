@@ -133,9 +133,10 @@ async function itemCard(h: Here, item: Item, said = ""): Promise<LayoutMessage> 
 /**
  * Why a role can't be a shop role ("" when it can): Discord's to manage, above the bot's own role, not below the
  * presser's own highest role (the server's owner may pick any), with staff powers, one of the bot's staff roles (core's
- * General setting, which makes its holders staff here), or a level reward. Whoever sets an item's role can buy it, so
- * without these the shop would sell them more than they have. The top role is read as leveling's checkReward reads it
- * (lib/leveling/admin.ts). A buy checks staff powers and staff roles again (shop.ts): both can change.
+ * General setting, which makes its holders staff here), verification's Verified role (bought, it would skip the gate),
+ * or a level reward. Whoever sets an item's role can buy it, so without these the shop would sell them more than they
+ * have. These are leveling's checkReward's checks (lib/leveling/admin.ts), and the top role is read as it reads it. A
+ * buy checks staff powers and staff roles again (shop.ts): both can change.
  */
 async function roleProblem(h: Here, presser: string, roleId: string): Promise<string> {
   const roles = roleId === h.guild ? [] : await h.ctx.discord.listRoles(h.guild), found = roles.find(known => known.id === roleId);
@@ -152,6 +153,7 @@ async function roleProblem(h: Here, presser: string, roleId: string): Promise<st
   const powers = staffPowers(found.permissions);
   if (powers) return `${name} has staff powers (${powers}), so the shop can't sell it. Pick a role without staff powers.`;
   if ((await h.core.staffRoles(h.guild)).includes(roleId)) return `${name} is one of the bot's staff roles, so the shop can't sell it. Pick another role.`;
+  if ((await h.core.module("verification")?.verifiedRole(h.guild)) === roleId) return `${name} is the role members get when they verify, so the shop can't sell it. Pick another role.`;
   if ((await h.core.module("leveling")?.rewardRoles(h.guild))?.includes(roleId)) return `${name} is a level reward, so the shop can't sell it.`;
   return "";
 }

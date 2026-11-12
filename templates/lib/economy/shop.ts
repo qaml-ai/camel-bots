@@ -73,7 +73,8 @@ export async function ensureSeeded(h: Here): Promise<void> {
 
 /**
  * What one member can and can't buy: their wallet, what they hold, their roles (when an item needs them), gone roles,
- * and roles the shop can't sell (staff powers, or one of the bot's staff roles), with why.
+ * and roles the shop can't sell them (staff powers, one of the bot's staff roles, or above their own if they are staff
+ * by their roles), with why.
  */
 interface Shopper { w: Wallet; held: Map<number, Held>; roles: string[]; gone: Set<string>; barred: Map<string, string>; shop: ShopRole[] }
 
@@ -85,6 +86,10 @@ async function shopper(h: Here, user: string, items: readonly Item[]): Promise<S
   const gone = new Set<string>(), barred = new Map<string, string>();
   if (items.some(item => item.role_id)) {
     const known = new Map((await h.ctx.discord.listRoles(h.guild)).map(role => [role.id, role])), staff = await h.core.staffRoles(h.guild);
+    // A buyer whose roles give a staff power can't buy a role above their own highest one: the shop would lift them past
+    // what other staff gave them. From the same reads, so no other call to Discord.
+    const theirs = roles.map(id => known.get(id)).filter(role => role !== undefined);
+    const top = Math.max(0, ...theirs.map(role => role.position)), strong = theirs.some(role => staffPowers(role.permissions));
     for (const item of items) {
       if (!item.role_id) continue;
       const role = known.get(item.role_id);
@@ -102,6 +107,9 @@ async function shopper(h: Here, user: string, items: readonly Item[]): Promise<S
       } else if (staff.includes(item.role_id)) {
         barred.set(item.role_id, "Its role is one of the bot's staff roles, so it can't be bought until staff change the item. They have been told.");
         await h.core.problem(h.guild, "shop-roles", `${named} is one of the bot's staff roles, so it can't be bought. Give the item another role with ${cmd(h, "manage")}.`);
+      } else if (strong && role.position >= top && !roles.includes(item.role_id)) {
+        // This buyer's alone, so no problem for staff. A role they hold already (their highest) is left to "You have this".
+        barred.set(item.role_id, "Its role is above your own highest role, and you have staff powers, so you can't buy it.");
       }
     }
   }

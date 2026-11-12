@@ -19,6 +19,13 @@ with money, never cashed out (`config.ts`, founder decisions 5, 9 and 10).
 - **Clicks check again when they land.** Confirms are one-use rows (`economy_pending`); the buy confirm charges only
   the price the member saw. A role buy charges first, then gives the role; Discord refusing undoes the purchase in the
   same event, and "too busy" keeps the sale and queues the role in core's moderation lane (100 a minute).
+- **Shop roles never sell staff rights** (`roleProblem` in `manage.ts`, `shopper` in `shop.ts`). Whoever sets an
+  item's role can buy it, so the shop refuses a role with a staff power (`STAFF_POWERS` in `format.ts`, leveling's
+  list), one of the bot's staff roles, verification's Verified role (it would skip the gate), a level reward, and one
+  that isn't below the presser's highest role (the server's owner may pick any), as well as one the bot can't give.
+  A buy reads the roles again before the charge: a role given a staff power or made a staff role since isn't sold,
+  and staff see a problem in /settings. A buyer whose own roles give them a staff power can't buy a role above their
+  highest one.
 - **Alt rules** bind the sender only: new Discord accounts (14 days) and new members (3 days) can't send, and nobody
   gets more than 10,000 coins a day from other members. Earning, buying and playing are never limited.
 - **The casino** is on in a new server and each server can turn it off. It keeps a stated edge (2.5% on the flip,

@@ -23,18 +23,18 @@ const MANAGER: CommandPermission[] = ["manageServer"];
 
 /**
  * The test server's roles besides the preview's, under the bot's own (position 10): Head above Bo, Staff his highest,
- * Mods (no permissions: a staff role only by the bot's setting), one role for each staff power below him, and VIP, a
- * plain role. Tests change a role's permissions in place (a role given powers after it went in the shop), so each test
- * starts them again.
+ * Mods (no permissions: a staff role only by the bot's setting), one role for each staff power below him, VIP, a plain
+ * role, and Verified, for verification to give. Tests change a role's permissions in place (a role given powers after
+ * it went in the shop), so each test starts them again.
  */
-const HEAD = "400000000000000011", STAFF = "400000000000000012", MODS = "400000000000000013";
+const HEAD = "400000000000000011", STAFF = "400000000000000012", MODS = "400000000000000013", VERIFIED = "400000000000000014";
 const powerRole = (power: string) => `4000000000000002${String(POWERS.indexOf(power)).padStart(2, "0")}`;
 const role = (id: string, name: string, position: number, permissions: CommandPermission[] = []): GuildRole =>
   ({ id, name, position, color: 0, managed: false, permissions, mentionable: false, hoist: false });
 const fresh = () => [
   role(HEAD, "Head", 8), role(STAFF, "Staff", 7), role(MODS, "Mods", 5),
   ...POWERS.map(power => role(powerRole(power), `Power ${power}`, 4, [power as CommandPermission])),
-  role(IDS.roleA, "VIP", 3),
+  role(IDS.roleA, "VIP", 3), role(VERIFIED, "Verified", 2),
 ];
 let extra = fresh();
 const host = RecordingDiscordHost.prototype;
@@ -245,5 +245,63 @@ test("one of the bot's staff roles can't be put in the shop or bought, even by t
     ok(await rig.click(again.confirm, { messageId: again.msg, user: cy }));
     assert.equal(balance(rig, IDS.cy), 2_000);
     assert.equal(rig.roles.get(IDS.cy)?.has(IDS.roleA), true);
+  } finally { rig.close(); }
+});
+
+test("a buyer whose roles give a staff power can't buy a role above their own highest, and a plain member still can", { skip }, async () => {
+  const rig = await startRig();
+  try {
+    const msg = await manage(rig, ada);
+    const head = await addItem(rig, msg, ada, "Head pass", "1000");
+    assert.match(await pickRole(rig, msg, ada, head, HEAD), /Saved\./);
+    const vip = await addItem(rig, msg, ada, "VIP pass", "1000");
+    assert.match(await pickRole(rig, msg, ada, vip, IDS.roleA), /Saved\./);
+    await fund(rig, IDS.cy, 5_000);
+
+    // Cy opens the confirm as a plain member, then is made a mod with Kick (position 4, under Head's 8): the confirm refuses.
+    const opened = await pressBuy(rig, head, cy);
+    assert.ok(opened.confirm, `a buy asks to confirm: ${reply(opened.click)}`);
+    rig.roles.set(IDS.cy, new Set([powerRole("kick")]));
+    const refusal = /Its role is above your own highest role, and you have staff powers, so you can't buy it\./;
+    const refused = ok(await rig.click(opened.confirm, { messageId: opened.msg, user: cy }));
+    assert.match(reply(refused), refusal);
+    assert.equal(called(refused, "addRole").length, 0, "no role is given");
+    assert.equal(rig.roles.get(IDS.cy)?.has(HEAD), false);
+    assert.equal(balance(rig, IDS.cy), 5_000, "nothing is charged");
+    assert.equal(bought(rig, IDS.cy), 0);
+    assert.equal(item(rig, head).sold, 0);
+    const press = await pressBuy(rig, head, cy);
+    assert.equal(press.confirm, undefined, "no confirm is offered");
+    assert.match(reply(press.click), refusal);
+
+    // A role below their highest still sells to them.
+    const below = await pressBuy(rig, vip, cy);
+    assert.ok(below.confirm, reply(below.click));
+    ok(await rig.click(below.confirm, { messageId: below.msg, user: cy }));
+    assert.equal(balance(rig, IDS.cy), 4_000);
+    assert.equal(rig.roles.get(IDS.cy)?.has(IDS.roleA), true);
+
+    // A plain member, with no role at all, buys the role above everything they have.
+    rig.roles.set(IDS.bo, new Set());
+    await fund(rig, IDS.bo, 1_000);
+    const plain = await pressBuy(rig, head, bo);
+    assert.ok(plain.confirm, reply(plain.click));
+    ok(await rig.click(plain.confirm, { messageId: plain.msg, user: bo }));
+    assert.equal(balance(rig, IDS.bo), 0);
+    assert.equal(rig.roles.get(IDS.bo)?.has(HEAD), true);
+    assert.equal(problems(rig), "", "a buyer's own refusal is no problem for staff");
+  } finally { rig.close(); }
+});
+
+test("verification's Verified role can't be put in the shop", { skip }, async () => {
+  const rig = await TemplateRig.start(["economy", "verification"], pool);
+  try {
+    const msg = await manage(rig, ada);
+    rig.exec("insert into core_settings (guild, module, value) values (?, 'verification', ?) on conflict (guild, module) do update set value = excluded.value", A, JSON.stringify({ verifiedRole: VERIFIED }));
+    const id = await addItem(rig, msg, ada, "Skip the gate", "1000");
+    assert.match(await pickRole(rig, msg, ada, id, VERIFIED), /@Verified is the role members get when they verify, so the shop can't sell it\. Pick another role\./);
+    assert.equal(item(rig, id).role_id, null);
+    assert.match(await pickRole(rig, msg, ada, id, IDS.roleA), /Saved\./);
+    assert.equal(item(rig, id).role_id, IDS.roleA);
   } finally { rig.close(); }
 });
