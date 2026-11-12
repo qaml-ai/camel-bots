@@ -350,6 +350,21 @@ test("L5: the tile beside \"Bot removals today\" is \"Undone of those\" and coun
   } finally { rig.close(); }
 });
 
+// ── Code review L6: a new case's name is the member's own before "That member" ──
+
+test("L6: Warn on the page for a member whose only case is a note (no name kept) names the new case by their member's name", options, async () => {
+  const rig = await rigWith();
+  try {
+    decideWith(rig, {});
+    const lee = newAccount(300, "Lee");
+    ok(await rig.member("join", { user: lee }));
+    ok(await method(rig, "act", { member: lee.id, what: "note", note: "watch the links" }));
+    ok(await method(rig, "act", { member: lee.id, what: "warn", reason: "be kind" }));
+    assert.deepEqual(rig.query<{ kind: string; user_name: string }>("select kind, user_name from moderation_cases where guild_id = ? and user_id = ? order by case_id", GUILD, lee.id),
+      [{ kind: "note", user_name: "" }, { kind: "warn", user_name: "Lee" }]);
+  } finally { rig.close(); }
+});
+
 // ── Code review M5: a raid's hold renewal never cuts or brings back a timeout staff set ──
 
 test("M5: the raid's hold renewal renews only the holds still the raid's own: a held account Ada timed out for 28 days keeps it, one she let go stays free, the rest are held another hour", options, async () => {

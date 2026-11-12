@@ -11,7 +11,7 @@ import { COLORS, channelMention, escapeMarkdown, fitText, privately, userMention
 import { CASE_TEXT_DAYS, LEARN, NEVER_LEARNS, PINGS_MAX } from "./config.ts";
 import { CARD, DM, PINGS, REPLY } from "./copy.ts";
 import { pingList, readServer, saveRow, saveRule, type Rule, type Server } from "./server.ts";
-import { auditReason, deleteMessages } from "./act.ts";
+import { auditReason, deleteMessages, orNull } from "./act.ts";
 import { cardCases, dropCase, getCase, handle, liftOwnTimeout, liftStepBan, markCard, noteOnCard, openOnCard, serverFacts, setCaseNotes, slash, banStates, timedOut, timeoutNow, type Case, type CardKind, type CardNotes, type TimeoutNow } from "./cases.ts";
 import { cachedMessages } from "./store.ts";
 import { blockedWords, findInvite, findLink, findWord, listOf } from "./checks.ts";
@@ -243,7 +243,9 @@ export async function actOnMember(ctx: Ctx, core: ModCore, guild: string, actor:
   const found = flag ? await getCase(ctx, guild, flag) : null;
   const c = found?.user_id === member ? found : null;
   const avatar = c?.user_avatar || named?.avatar;
-  const target = { id: member, name: c?.user_name || named?.name || "That member", ...(avatar ? { avatar } : {}) };
+  // No case or page has their name (a member whose cases are notes or Discord's own): their member's, read only then.
+  const name = c?.user_name || named?.name || (await orNull(core.member(guild, member)))?.name;
+  const target = { id: member, name: name || "That member", ...(avatar ? { avatar } : {}) };
   const result = await staffAct(ctx, core, server, settings, actor, target, { ...what, reason: formText(what.reason, 300) });
   // On an Unsure card, acting on the member counts as a right call, once it was done: a refusal leaves the flag open.
   if (result.ok && c?.kind === "unsure" && (await handle(ctx, guild, [c.case_id], ["open"], "right", actor.id))) {
