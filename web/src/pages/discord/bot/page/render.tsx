@@ -1005,9 +1005,10 @@ const isPeople = (columns: readonly Column[], opens: string | null) => opens !==
 
 /**
  * What a cell shows: the field as text, or the cell's kind. Words wrap inside their own 240px, never narrower than
- * their longest word, so a table too wide for its card scrolls rather than squeezing a column.
+ * their longest word, so a table too wide for its card scrolls rather than squeezing a column. `first`: the row's
+ * pinned first cell, its words two lines at most and whole on hover once cut (probe re-run R3).
  */
-function Cell({ column, row, locale }: { column: Column; row: unknown; locale: string }) {
+function Cell({ column, row, locale, first = false }: { column: Column; row: unknown; locale: string; first?: boolean }) {
   const { t } = usePageHost();
   const field = (name: string) => resolvePath(row, keyPath(name));
   if (column.avatar) return <PersonView name={field(column.key)} avatar={field(column.avatar)} size="cell" />;
@@ -1023,7 +1024,9 @@ function Cell({ column, row, locale }: { column: Column; row: unknown; locale: s
   if (column.format === "role") return <span className="dash-cell-text"><RoleMentions value={field(column.key)} fallback={formatPageValue(field(column.key), column.format, locale)} /></span>;
   // Kit 4: a channel id as Discord's #channel mention, named by the server ("No Access" where this viewer can't see it).
   if (column.format === "channel") return <span className="dash-cell-text"><ChannelMentions value={field(column.key)} fallback={formatPageValue(field(column.key), column.format, locale)} /></span>;
-  return <span className="dash-cell-text">{withUnit(formatPageValue(field(column.key), column.format, locale), column.unit)}</span>;
+  const words = formatPageValue(field(column.key), column.format, locale);
+  const shown = <span className="dash-cell-text">{withUnit(words, column.unit)}</span>;
+  return first ? <Tip text={wholeTall(column.unit && words !== PAGE_MISSING_TEXT ? `${words} ${column.unit}` : words)}>{shown}</Tip> : shown;
 }
 
 /** Kit 4: a cell's words as a screen reader hears them, for the name of its row's handle ("Move @Moderators"). */
@@ -1166,13 +1169,22 @@ export function markScrolled(wrap: HTMLElement, scrolled = false) {
   scrollTimers.set(wrap, setTimeout(() => mark("scrolling", false), 900));
 }
 /**
+ * The least width of a tight table's pinned first column, in px of words (probe re-run R3), measured on first-cell
+ * names in English, French and Japanese at 14px: at 128 a three-word name is one line ("Weekly game night" 126px,
+ * "毎週のゲームナイト" 128) and names up to about 190px take two ("Rappel des règles du serveur"); at 112 that one
+ * takes three, and 120 is the least for two. A column whose words are shorter keeps their width.
+ */
+const PIN_LEAST = 128;
+
+/**
  * Kit 4: a table uses its width before it scrolls (probe re-run R1). Each time it is drawn or changes size, from the
  * start:
  * 1. Every column as wide as its words want: markdown columns uncapped, plain words wrapping at 240px.
  * 2. Too wide for its box: markdown columns at 240px, their cap then raised to the narrowest one's own column when
  *    that fits, so no line is cut short of its column's edge (`--dash-md-max`).
  * 3. Still too wide: tight (`data-tight`, index.css, from 480px of room). Plain words wrap down to their longest word,
- *    a label column is only as wide as its widest label, and cells keep 8px after their words.
+ *    a label column is only as wide as its widest label, and cells keep 8px after their words. The pinned first
+ *    column keeps its words' one-line width up to PIN_LEAST (`--dash-pin-least`), two lines at most.
  * 4. Still too wide: markdown columns down to 160px.
  * 5. Still too wide: not tight after all (words squeezed a word a line and the table scrolling anyway is the worst of
  *    both), and the table scrolls, its first column pinned. A phone (under 480px of room) always scrolls.
@@ -1190,6 +1202,13 @@ export function fitMarkdownColumns(wrap: HTMLElement) {
   };
   delete wrap.dataset.tight;
   set(null);
+  // Probe re-run R3: tight, the pinned first column keeps its words' one-line width, up to PIN_LEAST, so the middle
+  // columns scroll before it is squeezed to a word a line. Measured here, at rest, where its words are one line.
+  if (texts) {
+    const pinned = [...wrap.querySelectorAll<HTMLElement>(":scope > table > tbody > tr > td.dash-pin-end .dash-cell-text")];
+    const widest = Math.max(0, ...pinned.map(words => words.getBoundingClientRect().width));
+    wrap.style.setProperty("--dash-pin-least", `${Math.ceil(Math.min(widest, PIN_LEAST))}px`);
+  }
   if (over() <= 0) return;
   if (heads.length) {
     set(240);
@@ -1252,8 +1271,8 @@ function TableRow({ node, row, index, columns, numbered, opens, locale, reorder,
       return <td key={column.key} role="cell" data-label={column.label} className={cn(at === 0 && "dash-pin dash-pin-end", column.align === "end" && "dash-num", column.format === "number" && "tabular-nums dash-count-cell", column.tag && "dash-tag-col", column.progress && "dash-progress-col", isTextColumn(column) && "dash-text-col",
         column.avatar && "dash-person-cell") || undefined}>
         {/* The first cell's words are the row's button for the keyboard; a link there gets a hidden one beside it. */}
-        {opens && at === 0 && !column.channel ? <button type="button" className="dash-open"><Cell column={column} row={row} locale={locale} /></button>
-          : <>{<Cell column={column} row={row} locale={locale} />}{opens && at === 0 ? <button type="button" className="dash-open sr-only">{t("Open")}</button> : null}</>}
+        {opens && at === 0 && !column.channel ? <button type="button" className="dash-open"><Cell column={column} row={row} locale={locale} first /></button>
+          : <>{<Cell column={column} row={row} locale={locale} first={at === 0} />}{opens && at === 0 ? <button type="button" className="dash-open sr-only">{t("Open")}</button> : null}</>}
       </td>;
     })}
     {node.row && acts ? <td role="cell" className={cn("dash-table-act", pinRight && "dash-pin-right")}><PlaceContext.Provider value="row"><NodeView node={node.row} scope={{ row }} /></PlaceContext.Provider></td>

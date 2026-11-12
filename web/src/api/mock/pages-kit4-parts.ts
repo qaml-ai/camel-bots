@@ -255,7 +255,7 @@ export function kit4PartsData(book: Kit4PartsBook, name: string, now = Date.now(
     case "k4_history": return { value: { rows: [
       { id: "h1", name: "Weekly game night", channel: CHANNEL.announcements, when: "Fri, Nov 7, 6:00 PM", status: "Posted", tone: "success", why: "" },
       { id: "h2", name: "Server rules reminder", channel: CHANNEL.hidden, when: "Sat, Nov 1, 12:00 PM", status: "Failed", tone: "danger", why: "The bot can't post in that channel. Give it Send Messages there." },
-      { id: "h3", name: "Patch notes", channel: CHANNEL.updates, when: "Wed, Oct 29, 9:00 AM", status: "Posted", tone: "success", why: "" },
+      { id: "h3", name: "Patch notes for the spring update: new commands, the shop's sale and every fix since March", channel: CHANNEL.updates, when: "Wed, Oct 29, 9:00 AM", status: "Posted", tone: "success", why: "" },
     ] }, mentions: MENTIONS };
     case "k4_card": return { value: { card: { embeds: [{
       author: { name: "Dice Goblins" }, title: "Welcome, Mika!", color: 0x5865f2,
