@@ -572,8 +572,8 @@ server the caps never matter; in a 50,000-member server they keep Mod alerts rea
 **An Unsure card** (the message stays):
 
 - Yellow. Title "Unsure · Be respectful". Description as above, with a link **Go to it**.
-- **Why**: "The AI was 82% sure. It acts from 90%." **Done**: "Nothing yet. The message is still up. Remove it
-  deletes it and gives a strike, as the rule says."
+- **Why**: "The AI was 82% sure. It removes a message on its own when it's 90% sure." **Done**: "Nothing yet. The
+  message is still up. Remove it deletes it and gives a strike, as the rule says."
 - Row 1: **Remove it** (danger; the rule's response) · **Delete only** · **It's fine** (success) · **Go to it** (link)
   · **History**.
 - Row 2: **Time out** · **Kick** · **Ban**.

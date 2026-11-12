@@ -755,8 +755,8 @@ export interface BotHost {
     fetchMember(guild: Snowflake, user: Snowflake): Promise<GuildMember | null>;
     /**
      * A member's permissions by name, in the server or (`channel`) in one of its channels, its overwrites applied: all of
-     * them for its owner or an Administrator, none in a channel they can't view. null when they aren't in the server.
-     * With `moderation` or `roles`.
+     * them for its owner or an Administrator, none in a channel they can't view, only `view` and `history` while they are
+     * timed out (as Discord leaves a timed-out member). null when they aren't in the server. With `moderation` or `roles`.
      */
     memberPermissions(guild: Snowflake, user: Snowflake, channel: Snowflake | null): Promise<CommandPermission[] | null>;
     /**

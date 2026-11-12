@@ -71,24 +71,32 @@ they have no group (`/setup`, `/warn`). Copy that names one uses `slash(core, "s
 ## Dashboard (`page.tsx`, `dashboard.ts`, words in `PAGE` in `copy.ts`)
 
 `page.tsx` is a bot's `ui/moderation.tsx`. Server managers open it (`access="guildAdmin"`, and every handler needs
-`manageServer`). From the top: four tiles (Needs a look, Bot removals today, Undone today, People with strikes), four tabs,
-and a foot line (`help_line`, which names the commands to change rules and settings in Discord).
+`manageServer`). From the top: four tiles (Needs a look, Bot removals today, Undone today, People with strikes), four
+tabs, and a foot line (`help_line`, which names the commands to change rules and settings in Discord).
 
 Who sees what: everyone with Manage Server in the server can open it and read the flagged messages, appeals and
 notes. So can the bot's owner and its editors, in servers the bot reached without a public link. Each action also
 needs that action's own Discord permission in the server, checked on every press: Ban Members to ban or lift a ban,
-Kick Members to kick, Timeout Members to warn, time out or lift a timeout.
+Kick Members to kick, Timeout Members to warn, time out or lift a timeout someone set. A moderator Discord timed out
+can do nothing here or on the cards until it ends (Discord leaves them only reading, whatever their roles), and is
+told so.
 
 Where an action reaches past that, by design: Warn needs Timeout Members alone, and when the strike reaches a kick or
 ban step the bot kicks or bans (the server's own steps). Warn also takes someone who isn't in the server: the strike
-is kept for when they come back. The raid's Ban asks no role order of each account (a raid's accounts are new and
-have no roles).
+is kept for when they come back. Remove it gives the rule's own response (its timeout, its strike and that strike's
+step) with no Timeout, Kick or Ban Members from the presser, only the role order: it is the server's rule acting. A
+timeout the bot set (a rule's response or a strike's step) is lifted by whoever may undo the bot's case, as on the
+cards: staff review the bot's own actions. Bans are the exception: letting someone back in always needs Ban Members.
+The raid's Ban asks no role order of each account (a raid's accounts are new and have no roles).
 
 - **Needs a look**: the raid block (only while a raid runs), then the open flags of the last 30 days (as long as a
-  message's words are kept; older ones are History's), urgent first. **People**: members with strikes, or anyone with
+  message's words are kept; older ones are History's, and their case window offers no flag buttons), urgent first. A
+  sexual content, Protect minors or self-harm message's words are a spoiler there and in its case window
+  (`spoiler_text`, kit 3), as on its card. **People**: members with strikes, or anyone with
   a record. **Appeals**: waiting appeals. **History**: every case, with filters.
 - **Member** window (a click on a person): dates, strikes, their record, Add a note, and Allow appeals, Warn, Time out,
-  Kick, Ban. **Case** window (a click on a case or appeal): the message, rule, why, appeal, and the answers.
+  Kick, Ban. **Case** window (a click on a case or appeal): the message, rule, why, appeal, and the answers. Each says
+  in one line why a button is missing (`missing_line`).
 
 Data (read-only, `guild_id = ?` first; a field that doesn't apply is left out, never null):
 
@@ -102,12 +110,14 @@ Data (read-only, `guild_id = ?` first; a field that doesn't apply is left out, n
   `undo_line` and `accept_line` also count the member's other messages its cleanup deleted, while their words are kept.
 - `moderation_people`: `page`, `limit`, `q`, `who` (strikes, all). `rows` (`strikes next last_at cases`) and `total`.
   People tab.
-- `moderation_person`: `member`. Dates, `strikes`, `next`, `warn_line`, `told_line`, `now_line`, and `can_warn
-  can_timeout can_kick can_ban` (also the roles and the bot's) and `can_allow`. Member window.
-- `moderation_case`: `case`. The whole text, `rule`, `channel_*`, `stands_line`, `why_line`, `reason`, `report_line`,
-  the appeal and its answer (or `ticket_id ticket_name` while it waits in a ticket), `undo_line`, `accept_line`,
-  `keep_line`, and `can_right can_undo can_answer can_accept can_stop`; for a flag still open, its row's `can_remove
-  can_fine can_onit can_joke can_delete` with `remove_line gives_strike delete_line`. Case window. Keep it shows on
+- `moderation_person`: `member`. Dates, `strikes`, `next`, `warn_line`, `told_line`, `now_line`, `missing_line`, and
+  `can_warn can_timeout can_kick can_ban` (also the roles and the bot's; no Warn or Ban for someone banned) and
+  `can_allow`. Member window.
+- `moderation_case`: `case`. The whole text (`text`, or `spoiler_text` for a safety rule's), `rule`, `channel_*`,
+  `stands_line`, `why_line`, `reason`, `report_line`, the appeal and its answer (or `ticket_id ticket_name` while it
+  waits in a ticket), `undo_line`, `accept_line`, `keep_line`, `missing_line`, and `can_right can_undo can_answer
+  can_accept can_stop`; for a flag still open (within the 30 days), its row's `can_remove can_fine can_onit can_joke
+  can_delete` with `remove_line gives_strike delete_line`. Case window. Keep it shows on
   `can_answer` and Accept on `can_accept` (an appeal's row has both): the same, but false when accepting would unban
   and the viewer lacks Ban Members, or lift a timeout and they lack Timeout Members. `can_undo` is false on the same
   terms, and while an appeal the page can answer waits (Accept is the undo there). Undo, Accept, Remove strike,
@@ -115,8 +125,8 @@ Data (read-only, `guild_id = ?` first; a field that doesn't apply is left out, n
 
 Methods (all `needs` Manage Server; each plain function checks staff and the action's own permission again, fresh).
 Taking something back (Undo, Accept, Remove strike, Allow appeals) and Stop appeals are also refused on the person's
-own case and on a member at or above their highest role, as giving it is. Done answers `{ done }`, the words to show after the press;
-a part that didn't go is named after "Done.":
+own case and on a member at or above their highest role, as giving it is. Done answers `{ done }`, the words to show
+after the press; a part that didn't go is named after "Done.":
 
 - `moderation_answer`: `case`, `answer` (right, fine, remove, onit, joke, delete), `strike`. Staff; Remove it only on a
   member below the presser; Right call, It's fine, Remove it and Delete it never on the person's own message. The card's
