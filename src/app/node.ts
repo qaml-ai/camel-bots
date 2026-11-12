@@ -33,7 +33,11 @@ import { placeUnplaced } from "../discord/guilds.ts";
 import { MADE_WITH_LINE } from "../shared/made-with.ts";
 import { DICTATION_LIMITS } from "../shared/dictation.ts";
 import { BUNDLE_LIMITS, V8Exec, type CodeExecutor } from "../runtime/index.ts";
-import { BotStore, Ownership, SnapshotGc, type ObjectStore } from "../storage/index.ts";
+import { BotStore, Ownership, SnapshotGc, S3ObjectStore, type ObjectStore } from "../storage/index.ts";
+import { S3Client } from "@aws-sdk/client-s3";
+import { PagePictures, PictureCleanup } from "../api/page-pictures.ts";
+import { PictureWorker } from "../runtime/pictures.ts";
+import { pictureBodyLimit, PICTURE_LIMITS, PICTURE_WORDS } from "../runtime/picture.ts";
 import { AiCallStats, CamelRunAi } from "./ai.ts";
 import { BotAgents, type PreviewTurn } from "./agents.ts";
 import { Turns } from "./turns.ts";
@@ -770,6 +774,8 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
   };
   const creditLedger = new CreditLedger({ db, credits });
   let api: ((request: Request) => Promise<Response | null>) | undefined;
+  let pictureWorker: PictureWorker | undefined;
+  let pictureCleanup: PictureCleanup | undefined;
   let robloxLink: RobloxLinkPages | undefined;
   let reports: IssueReports | undefined;
   let help: Help | undefined;
@@ -984,7 +990,24 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
       discord: { clientId: config.discord.applicationId, clientSecret: config.web.clientSecret, ...(config.discord.apiBase ? { apiBase: config.discord.apiBase } : {}), ...(config.web.oauthBase ? { oauthBase: config.web.oauthBase } : {}) },
       ...(config.roblox?.oauth ? { oauth: { ...config.roblox.oauth, ...(config.roblox.oauthBase ? { base: config.roblox.oauthBase } : {}) } } : {}),
     });
-    api = createApi({ publicLinks, pagesEnabled: process.env.PAGES_ENABLED !== "false", pageImageHost: process.env.PAGES_IMAGE_HOST, ...(robloxLink ? { robloxLink } : {}), auth, bots, guildAccess: new GuildAccess({ db, auth, targets: bots }), serverCopies: copies, testServers, journey, referrals, rewards, creators, ideas: new Ideas(db), templateStarts: new TemplateStarts(db, config.templateStarts, config.ops?.mcpUsers ?? OPS_MCP_USERS), builder, dictate: (audio, signal) => ai.dictate(audio, signal), firstUsers: hellos, directory, mcp, ops: { db, team, readTokens: OpsReadTokens.from(config.ops?.readTokens, config.ops?.readTokensPerMinute), triage: triageReader, referrals: referrals.options, rewards: rewards.options }, ...(apps ? { apps } : {}), ...(authorizations ? { authorizations: { store: authorizations, dispatch: (event: AuthorizedEvent, key: string) => inbox.submit(key, [event]) } } : {}), publicUrl: config.web.publicUrl, discord: { clientId: config.discord.applicationId, clientSecret: config.web.clientSecret, ...(config.discord.apiBase ? { apiBase: config.discord.apiBase } : {}) }, help, emails, frontDoor: new FrontDoorCounts(db), ...(paidCredits ? { paidCredits } : {}), creditLedger });
+    const pageImageHost = process.env.PAGES_IMAGE_HOST;
+    const pictureBucket = process.env.PAGES_PICTURE_BUCKET;
+    let pagePictures: PagePictures | undefined;
+    if (pictureBucket) {
+      const client = new S3Client({});
+      started.push(() => client.destroy());
+      const objects = new S3ObjectStore(client, { bucket: pictureBucket });
+      pictureWorker = new PictureWorker();
+      const worker = pictureWorker;
+      started.push(() => { void worker.close(); });
+      pagePictures = new PagePictures({ db, objects, host: await objects.host(),
+        sign: (key, type, seconds) => objects.signedGet(key, type, seconds), redraw: bytes => worker.redraw(bytes) });
+      pictureCleanup = new PictureCleanup(pagePictures, ownership);
+      pictureCleanup.start();
+      const cleanup = pictureCleanup;
+      started.push(() => cleanup.stop());
+    }
+    api = createApi({ publicLinks, pagePictures, pagesEnabled: process.env.PAGES_ENABLED !== "false", pageImageHost, ...(robloxLink ? { robloxLink } : {}), auth, bots, guildAccess: new GuildAccess({ db, auth, targets: bots }), serverCopies: copies, testServers, journey, referrals, rewards, creators, ideas: new Ideas(db), templateStarts: new TemplateStarts(db, config.templateStarts, config.ops?.mcpUsers ?? OPS_MCP_USERS), builder, dictate: (audio, signal) => ai.dictate(audio, signal), firstUsers: hellos, directory, mcp, ops: { db, team, readTokens: OpsReadTokens.from(config.ops?.readTokens, config.ops?.readTokensPerMinute), triage: triageReader, referrals: referrals.options, rewards: rewards.options }, ...(apps ? { apps } : {}), ...(authorizations ? { authorizations: { store: authorizations, dispatch: (event: AuthorizedEvent, key: string) => inbox.submit(key, [event]) } } : {}), publicUrl: config.web.publicUrl, discord: { clientId: config.discord.applicationId, clientSecret: config.web.clientSecret, ...(config.discord.apiBase ? { apiBase: config.discord.apiBase } : {}) }, help, emails, frontDoor: new FrontDoorCounts(db), ...(paidCredits ? { paidCredits } : {}), creditLedger });
   }
 
   // The operator API and the watcher read camel-builder's histories in camelRun.
@@ -1091,7 +1114,11 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
   // more than a megabyte. The public preview takes only an event.
   const previewForwardBytes = 6 * BUNDLE_LIMITS.scriptBytes + (1 << 20);
   // A test channel's file uploads take up to a file's limit, a dictation its recording, a webhook its body's; other routes a megabyte.
-  const server: Server = createServer(nodeListener(handler, { maxBodyBytes: (url, headers) => url === "/internal/preview" && sameSecret(headers.get(INTERNAL_SECRET_HEADER), config.internalSecret) ? previewForwardBytes : PREVIEW_UPLOAD.test(url) ? PREVIEW_FILE_LIMITS.bytes + 65_536 : url === "/api/dictation" ? DICTATION_LIMITS.bytes : url.startsWith("/hooks/") ? WEBHOOK_LIMITS.bodyBytes : 1 << 20, closing: () => !accepting }));
+  const server: Server = createServer(nodeListener(handler, { maxBodyBytes: (url, headers) => url === "/internal/preview" && sameSecret(headers.get(INTERNAL_SECRET_HEADER), config.internalSecret) ? previewForwardBytes : pictureBodyLimit(url, headers) ?? (PREVIEW_UPLOAD.test(url) ? PREVIEW_FILE_LIMITS.bytes + 65_536 : url === "/api/dictation" ? DICTATION_LIMITS.bytes : url.startsWith("/hooks/") ? WEBHOOK_LIMITS.bodyBytes : 1 << 20), bodyTooLarge: (url, headers) => {
+    if (pictureBodyLimit(url, headers) === undefined) return undefined;
+    limitHit("picture_input", null, null, PICTURE_LIMITS.inputBytes);
+    return json({ error: { code: "picture_input", message: PICTURE_WORDS.input } }, 413);
+  }, closing: () => !accepting }));
   // Idle keep-alive sockets outlive the load balancer's (its idle timeout is 120 s): it closes them, never this node
   // under a request it just sent (an ELB 502). Headers' timeout past it, as Node requires.
   server.keepAliveTimeout = HTTP_KEEP_ALIVE_MS;
@@ -1444,6 +1471,8 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
     else server.closeAllConnections();
   });
   const stopTaking = () => {
+    pictureCleanup?.stop();
+    void pictureWorker?.close();
     creditsSetup?.stop();
     snapshotGc.stop();
     watcher.stop();

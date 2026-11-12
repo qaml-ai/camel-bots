@@ -146,6 +146,12 @@ exact HTTPS hostname of the operator's object-store image host. The proxy also a
 `media.discordapp.net`. It rejects redirects, credentials in URLs, non-default ports and images over 5 MB, and sniffs
 PNG, JPEG, GIF, WebP and AVIF; SVG is not served.
 
+`PAGES_PICTURE_BUCKET` names a separate private, unversioned S3 bucket for dashboard pictures. Without it the picture
+routes return 503 `pictures_off`. `PAGES_ENABLED=false` disables them too. Even with a bucket, uploads currently fail
+closed: `checkPicture` answers `unavailable` until a real content check is connected. The decoder runs in its own
+process. Pictures get private S3 GET links lasting 10 minutes; removal deletes the object immediately. Daily cleanup
+deletes previews older than 30 days and live pictures 30 days after their bot leaves the server or is deleted.
+
 Page reads use the released version, or only the current draft and preview generation when `preview=true`.
 Choose an installed server with `guild`; a preview can omit it to select the test server. A preview version is a
 numeric fingerprint of draft source and generation. Live versions are release numbers. The API prunes inaccessible

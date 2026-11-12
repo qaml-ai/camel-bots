@@ -1120,6 +1120,12 @@ export class Bots {
     return { guilds: [{ id: copied?.copy?.guild ?? PREVIEW_GUILD, name: copied?.copy?.server.name ?? "Test server" }], selection };
   }
 
+  /** Pictures use the page preview's test server, including a copied server, without compiling the draft. */
+  async pagePictureGuild(user: string, bot: string): Promise<string> {
+    await this.worked(user, bot);
+    return (await this.configGuildChoices(user, bot, true)).guilds[0].id;
+  }
+
   private async previewConfigDeclaration(bot: string, generation: number) {
     // camelRun failing is reach's 503; Drafts.read keeps its own 413 as problems, which is the 400 below.
     const draft = await reach(() => this.deps.drafts.read(bot));

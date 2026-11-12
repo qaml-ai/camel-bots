@@ -54,6 +54,8 @@ import { READ_TOKEN_EXCLUDED, type OpsReadTokens } from "../ops/read-tokens.ts";
 import { OPENAI_APPS_CHALLENGE } from "./apps-challenge.ts";
 import { managesGuild } from "./signup-context.ts";
 import type { GuildAccess } from "./guild-access.ts";
+import type { PagePictures, PictureScope } from "./page-pictures.ts";
+import { pictureContentType, PICTURE_WORDS } from "../runtime/picture.ts";
 import { TERMS_VERSION } from "../shared/legal.ts";
 import * as S from "./schemas.ts";
 import { TIPS_STOP_PATH, helloChannelOf, tipsUserOf, type FirstUsers } from "./first-users.ts";
@@ -124,6 +126,7 @@ export interface ApiConfig {
   guildAccess?: GuildAccess;
   pagesEnabled?: boolean;
   pageImageHost?: string;
+  pagePictures?: PagePictures;
 }
 
 /** How long /api/me waits for a person's wallet (camelRun's balance) before answering without it. */
@@ -1328,6 +1331,41 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
     ok(S.ConfigChannels, await guildAccess().channels(signedIn(context), params.guild, params.bot)));
   route("GET", "/api/servers/:guild/bots/:bot/roles", async (_request, params, context) =>
     ok(S.ConfigRoles, await guildAccess().roles(signedIn(context), params.guild, params.bot)));
+  const picturesOn = () => {
+    if (config.pagesEnabled === false) throw new ApiError(404, "pages_off", "Pages are disabled");
+    if (!config.pagePictures) throw new ApiError(503, "pictures_off", "Picture upload isn't on yet.");
+    return config.pagePictures;
+  };
+  const pictureScope = (request: Request, params: Params): PictureScope => {
+    const preview = new URL(request.url).searchParams.get("preview");
+    if (preview !== null && preview !== "true" && preview !== "false") throw badRequest("Choose a valid preview");
+    return { bot: params.bot, guild: params.guild, preview: preview === "true" };
+  };
+  const authorizePictures = async (session: Session, scope: PictureScope) => {
+    if (scope.preview) {
+      if (await bots.pagePictureGuild(session.user.id, scope.bot) !== scope.guild) throw notFound("Choose the test server");
+    } else {
+      // The same owner/manager installation check used by the role picker, including link-added servers.
+      await guildAccess().pictureAccess(session, scope.guild, scope.bot);
+    }
+  };
+  route("POST", "/api/servers/:guild/bots/:bot/pictures", async (request, params, context) => {
+    const session = signedIn(context), pictures = picturesOn(), scope = pictureScope(request, params);
+    await authorizePictures(session, scope);
+    if (!pictureContentType(request.headers.get("content-type"))) throw new ApiError(400, "picture_type", PICTURE_WORDS.type);
+    return json(await pictures.upload(scope, session.user.id, new Uint8Array(await request.arrayBuffer()), () => authorizePictures(session, scope)));
+  });
+  route("GET", "/api/servers/:guild/bots/:bot/pictures", async (request, params, context) => {
+    const session = signedIn(context), pictures = picturesOn(), scope = pictureScope(request, params);
+    await authorizePictures(session, scope);
+    return json(await pictures.list(scope));
+  });
+  route("DELETE", "/api/servers/:guild/bots/:bot/pictures/:id", async (request, params, context) => {
+    const session = signedIn(context), pictures = picturesOn(), scope = pictureScope(request, params);
+    await authorizePictures(session, scope);
+    await pictures.remove(scope, params.id, session.user.id);
+    return json({ ok: true });
+  });
   route("GET", "/api/servers/:guild/bots/:bot/emojis", async (_request, params, context) =>
     ok(ConfigEmojis, await pageApi().emojis(signedIn(context), params.guild, params.bot)));
   route("GET", "/api/guilds/:guild/channels", async (request, params, context) => {
@@ -1950,7 +1988,12 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
 }
 
 /** The routes, for openapi.json (scripts/openapi.ts): method, path, request and response schemas. */
+const PictureUpload = z.object({ id: z.string(), width: z.number(), height: z.number(), url: z.string() }).meta({ id: "PictureUpload" });
+const PictureList = z.object({ pictures: PictureUpload.extend({ bytes: z.number(), at: z.string() }).array(), used: z.number(), max: z.number() }).meta({ id: "PictureList" });
 export const API_ROUTES: Array<{ method: string; path: string; summary: string; body?: z.ZodType; response?: z.ZodType; status?: number; query?: Record<string, string>; produces?: string | string[] }> = [
+  { method: "POST", path: "/api/servers/{guildId}/bots/{botId}/pictures", summary: "Upload a raw PNG, JPEG, WebP or GIF, at most 10 MB; redrawn and checked before storage. Owner, editor or server manager only. 503 pictures_off without a bucket; uploads fail closed until scanning is connected", query: { preview: "true for the owner's or editor's selected test server" }, response: PictureUpload },
+  { method: "GET", path: "/api/servers/{guildId}/bots/{botId}/pictures", summary: "This server's pictures, newest first, with fresh 10-minute private links; the same rights as uploading", query: { preview: "true for the selected test server" }, response: PictureList },
+  { method: "DELETE", path: "/api/servers/{guildId}/bots/{botId}/pictures/{id}", summary: "Remove a picture and delete its stored object immediately; posted Discord copies remain. The same rights as uploading", query: { preview: "true for the selected test server" }, response: S.Ok },
   { method: "GET", path: "/api/creators/me", summary: "Creator eligibility, application, limits, growth and 10 newest videos", response: S.CreatorMe },
   { method: "GET", path: "/api/creators/code", summary: "Check a creator code while typing; 30 a minute per user", query: { code: "The creator code to check; trimmed and upper-cased" }, response: S.CreatorCodeCheck },
   { method: "POST", path: "/api/creators/apply", summary: "Apply for a creator account or edit a pending application; 10 attempts per user per minute", body: S.ApplyCreator, response: S.CreatorMe },
