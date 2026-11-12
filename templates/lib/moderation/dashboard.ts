@@ -103,7 +103,7 @@ const staffTimeout = (c: Case, now: number) => c.timed_out_until > now ? PAGE.ti
  * A message's words as the page shows them: a safety rule's (SPOILERED: sexual content, Protect minors, self-harm) as
  * `spoiler_text`, which the page hides until pressed, as the card's spoiler does (an old tab shows the words).
  */
-const messageWords = (c: Case, text: string) => (SPOILERED.includes(c.rule_id) ? { spoiler_text: text } : { text });
+const messageWords = (c: Case, text: string): Record<string, string> => (SPOILERED.includes(c.rule_id) ? { spoiler_text: text } : { text });
 
 /** How many files a case's message had. */
 const filesOf = (c: Case) => (JSON.parse(c.files || "[]") as string[]).length;
