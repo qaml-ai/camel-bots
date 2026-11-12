@@ -210,7 +210,8 @@ function resultWords(fn: string, result: Result, permission: string): string {
     case "nothing": return fn === "answerFlag" || fn === "removeFlagged" ? PAGE.refusal.wrongCase : fn === "undoCase" ? PAGE.refusal.cannotUndo : fn === "removeStrike" ? PAGE.strikeDone : PAGE.reload;
     // The roles' own sentence (mayActOn), or a take-back on the person's own case.
     case "target": return clean ? text : PAGE.refusal.target;
-    case "bot": return fn === "actOnMember" ? clean ? text : PAGE.refusal.bot : PAGE.reload;
+    // The bot's role (actOnMember; a timeout it can't lift: undoCase, answerAppeal): its own sentence, as the roles'.
+    case "bot": return clean ? text : fn === "actOnMember" ? PAGE.refusal.bot : PAGE.reload;
     case "limit": return clean ? text : PAGE.refusal.limit;
     // A delete the bot has no Manage Messages for (DONE.noDelete) says so: trying again in a minute never works.
     case "discord": return clean ? text : /needs Manage Messages/.test(text) ? PAGE.refusal.noDelete : PAGE.refusal.discord;
@@ -346,13 +347,20 @@ function statusTag(c: Case): Row {
 }
 
 /**
+ * Whether the bot could lift a staff timeout that is still on: its role above the member's, as look-two ruling 15 asks
+ * of Time out (core's botMayActOn: a read that fails leaves it to Discord). Any other case, or one ended: yes, no read.
+ */
+const liftable = async (core: ModCore, guild: string, c: Case, now: number) =>
+  c.kind !== "timeout" || c.timed_out_until <= now || (await core.botMayActOn(guild, c.user_id, "time out")) === null;
+
+/**
  * Whether Accept shows: as Keep it does (`can_answer`), but not on a ban's case (a ban, or a strike whose step banned)
  * whose ban a newer case replaced, nor on one when the viewer lacks Ban Members, nor when it lifts a timeout and they
- * lack Timeout Members. answerAppeal checks again.
+ * lack Timeout Members or the bot can't (`lifts`, read last). answerAppeal checks again.
  */
-async function mayAccept(c: Case, can_answer: boolean, view: ReturnType<typeof viewer>, bans: Bans): Promise<boolean> {
+async function mayAccept(c: Case, can_answer: boolean, view: ReturnType<typeof viewer>, bans: Bans, lifts: () => Promise<boolean>): Promise<boolean> {
   const ban = bans(c);
-  return can_answer && !ban?.replaced && (!ban || await view.may("ban")) && (c.kind !== "timeout" || await view.may("timeout"));
+  return can_answer && !ban?.replaced && (!ban || await view.may("ban")) && (c.kind !== "timeout" || (await view.may("timeout") && await lifts()));
 }
 
 /** `swept`: the case's own scam cleanup that can go back, as Accept undoes the case alone (appeals.ts answerAppeal). */
@@ -544,7 +552,7 @@ async function appealRows(cases: Case[], view: View): Promise<Row[]> {
     rows.push({
       ...identity(c, view), headline: words.headline,
       case_line: PAGE.caseLine(c.case_id), appeal_at: appeal.at, appeal: cut(cleanText(appeal.what), 500), what: words.what,
-      ...(!c.by_id ? { rule: ruleName(view.server, c) } : {}), can_answer, can_accept: c.user_id !== view.who.user.id && await mayAccept(c, can_answer, view.viewer, bans),
+      ...(!c.by_id ? { rule: ruleName(view.server, c) } : {}), can_answer, can_accept: c.user_id !== view.who.user.id && await mayAccept(c, can_answer, view.viewer, bans, () => liftable(view.core, view.who.guild.id, c, view.now)),
       ...(can_answer ? appealLines(c, name, appeal, view.now, bans, swept([c])) : {}),
       ...(ticket ? { ticket_id: appeal.ticketChannel!, ticket_name: await view.channel(appeal.ticketChannel!, `ticket ${appeal.ticket}`) } : {}),
     });
@@ -713,10 +721,14 @@ async function caseDetail(args: Args, who: PageCaller, ctx: Ctx, core: ModCore):
   // Never on one's own case (a take-back: buttons.ts undoCase, mayTakeBack), nor beside Accept while an appeal the page
   // can answer waits: Accept is the undo there, and tells them (one in a ticket keeps Undo).
   const waits = Boolean(appeal && !appeal.answer && !inTicket(appeal) && openOnCard(c));
-  const can_undo = undoable && !mine && !waits && await view.staff() && !reach.replaced(c) && (!reach.asks(c) || await view.may("ban")) && (kind !== "staff" || c.kind !== "timeout" || await view.may("timeout"));
+  // A staff timeout still on is lifted by the bot, whose role must be above theirs (read once, and only then).
+  let liftRead: Promise<boolean> | undefined;
+  const lifts = () => (liftRead ??= liftable(core, guild, c, now));
+  const can_undo = undoable && !mine && !waits && await view.staff() && !reach.replaced(c) && (!reach.asks(c) || await view.may("ban"))
+    && (kind !== "staff" || c.kind !== "timeout" || (await view.may("timeout") && await lifts()));
   const can_answer = waits && await view.staff();
   const has_message = !c.by_id && ["remove", "unsure", "urgent", "safety"].includes(c.kind);
-  const row: Row = { has_message, can_right, can_undo, can_answer, can_accept: !mine && await mayAccept(c, can_answer, view, reach.bans),
+  const row: Row = { has_message, can_right, can_undo, can_answer, can_accept: !mine && await mayAccept(c, can_answer, view, reach.bans, lifts),
     can_stop: Boolean(appeal) && !mine && await view.staff() && !await stopped(ctx, guild, c.user_id),
     // While an appeal waits, that is where it stands ("Appealed 3 hours ago.", as the board); a ban a newer case changed
     // since doesn't stand, whatever its own status (banStates).
@@ -730,7 +742,7 @@ async function caseDetail(args: Args, who: PageCaller, ctx: Ctx, core: ModCore):
     row.missing_line = await timedOutViewer(core, who, view) ? PAGE.timedOut : PAGE.youNeed("Ban Members", "lift a ban");
   } else if ((undoHidden || acceptHidden) && c.kind === "timeout" && !await view.may("timeout")) {
     row.missing_line = await timedOutViewer(core, who, view) ? PAGE.timedOut : PAGE.youNeed("Timeout Members", "lift a timeout");
-  }
+  } else if ((undoHidden || acceptHidden) && c.kind === "timeout" && !await lifts()) row.missing_line = PAGE.cantLift(name);
   // A flag still open has the buttons its Needs a look row has, with their lines (openRows), while Needs a look holds it
   // (its 30 days: older ones are History's alone).
   const flag = c.status === "open" && c.at > now - LOOK_MS && ["unsure", "safety", "minorsHeld"].includes(kind ?? "") && await view.staff();

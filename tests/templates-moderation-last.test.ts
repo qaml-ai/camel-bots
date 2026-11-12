@@ -468,6 +468,39 @@ test("L14: removals summed onto the raid's card stay out of Needs a look and its
   } finally { rig.close(); }
 });
 
+// ── Code review ruling 22 (the lead's, after the final pictures): a timeout the bot's role can't lift ──
+
+test("22: a staff timeout on a member the bot's role isn't above: no Undo and no Accept on the page, and the window says why; the card's and the page's press is refused in the lift's words; with the bot above them again, both are back", options, async () => {
+  const rig = await rigWith();
+  try {
+    decideWith(rig, {});
+    for (const id of [IDS.bo, IDS.cy]) ok(await rig.command("mod timeout", { member: id, duration: "1h", reason: "loud" }));
+    const [bo, cy] = [lastCase(rig, IDS.bo), lastCase(rig, IDS.cy)];
+    ok(await appealFrom(rig, bo, BO));
+    for (const id of [IDS.bo, IDS.cy]) rig.roles.set(id, new Set([MODERATOR]));
+    rig.botRole = { id: "100000000000000099", name: "camel", position: 0 };
+    rig.refusals.set("timeout", "Discord won't let the bot time out that member: its app's highest role must be above the member's");
+    const words = (name: string) => `The bot's role isn't above ${name}, so it can't lift their timeout.`;
+    const [boWindow, cyWindow] = [await read(rig, "case", { case: bo }), await read(rig, "case", { case: cy })];
+    assert.deepEqual([boWindow.can_answer, boWindow.can_accept, boWindow.missing_line], [true, false, words("Bo")]);
+    assert.deepEqual([cyWindow.can_undo, cyWindow.missing_line], [false, words("Cy")]);
+    const [row] = (await rowsOf(rig, { view: "appeals" })).rows;
+    assert.deepEqual([row?.case_id, row?.can_answer, row?.can_accept], [bo, true, false]);
+    assert.equal(replyText(await acceptOnCard(rig, bo)), words("Bo"));
+    refused(await method(rig, "appeal", { case: bo, answer: "accept" }), words("Bo"));
+    assert.equal(replyText(await press(rig, `moderation:sundo:${cy}`, cardOf(rig, cy))), words("Cy"));
+    refused(await method(rig, "undo", { case: cy }), words("Cy"));
+    assert.deepEqual([statusOf(rig, bo), statusOf(rig, cy), appealOf(rig, bo)?.answer], ["right", "right", undefined], "nothing changed");
+    rig.botRole = undefined;
+    rig.refusals.delete("timeout");
+    assert.equal((await read(rig, "case", { case: cy })).can_undo, true);
+    assert.equal((await read(rig, "case", { case: bo })).can_accept, true);
+  } finally {
+    rig.botRole = undefined;
+    rig.close();
+  }
+});
+
 // ── Code review M5: a raid's hold renewal never cuts or brings back a timeout staff set ──
 
 test("M5: the raid's hold renewal renews only the holds still the raid's own: a held account Ada timed out for 28 days keeps it, one she let go stays free, the rest are held another hour", options, async () => {

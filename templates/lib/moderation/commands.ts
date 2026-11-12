@@ -200,9 +200,11 @@ export async function undoStaff(ctx: Ctx, core: ModCore, server: Server, c: Case
   // Only the case's own timeout is lifted: one changed since (by staff above them, say) is theirs to keep.
   const lift = c.kind === "timeout" && timeoutStillOn(c, now);
   const refused = lift ? await timeoutMember(ctx, server.guild, who, 0, reason) : unban ? await removeMember(ctx, server, "unban", who, reason) : null;
-  // Discord wouldn't (a member already out is as good): it is still on, so the case stands and Undo works again.
+  // Discord wouldn't (a member already out is as good): it is still on, so the case stands and Undo works again. A
+  // timeout the bot's role isn't above can't be lifted any more than set: said as the lift.
   if (refused && refused.why !== "gone") {
     await handle(ctx, server.guild, [c.case_id], ["undone"], "right", "");
+    if (lift && refused.why === "role") return refuse("bot", REPLY.cantLift(c.user_name || "them"));
     return refuse("discord", refusedWords(refused, "Press Undo again in a minute."));
   }
   if (unban) await core.timers.cancel({ guild: server.guild, kind: "unban", key: c.user_id });

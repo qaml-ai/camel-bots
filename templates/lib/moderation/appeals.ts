@@ -163,7 +163,9 @@ export async function answerAppeal(ctx: Ctx, core: ModCore, guild: string, by: A
     const who = { id: c.user_id, name: c.user_name }, reason = auditReason("Appeal accepted", by.name, c.case_id);
     const refused = c.kind === "ban" ? await removeMember(ctx, server, "unban", who, reason) : lift ? await timeoutMember(ctx, guild, who, 0, reason)
       : stepBan ? await removeMember(ctx, server, "unban", who, auditReason("Appeal accepted", by.name, stepBan)) : null;
-    // Discord wouldn't (a member already out is as good): nothing is answered yet, and Accept works again.
+    // Discord wouldn't (a member already out is as good): nothing is answered yet, and Accept works again. A timeout the
+    // bot's role isn't above can't be lifted any more than set: said as the lift.
+    if (refused && refused.why === "role" && lift) return refuse("bot", REPLY.cantLift(c.user_name || "them"));
     if (refused && refused.why !== "gone") return refuse("discord", refusedWords(refused, "Press Accept again in a minute."));
     if (stepBan) await handle(ctx, guild, [stepBan], ["right"], "accepted", by.id);
     if (c.kind !== "ban" && c.kind !== "kick") done = await undo(ctx, core, server, settings, c, by, { learns: !c.by_id, merged: false, to: "accepted", timeout: now });

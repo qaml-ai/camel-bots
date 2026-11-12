@@ -120,7 +120,8 @@ Data (read-only, `guild_id = ?` first; a field that doesn't apply is left out, n
   can_delete` with `remove_line gives_strike delete_line`. Case window. Keep it shows on
   `can_answer` and Accept on `can_accept` (an appeal's row has both): the same, but false on a ban's case (a ban, or a
   strike whose step banned) when the viewer lacks Ban Members or a newer ban or unban replaced that ban, or when it
-  would lift a timeout and they lack Timeout Members. `can_undo` is false on the same
+  would lift a timeout and they lack Timeout Members or the bot's role isn't above the member's (it can't lift one
+  any more than set one: the press says so). `can_undo` is false on the same
   terms, and while an appeal the page can answer waits (Accept is the undo there). Undo, Accept, Remove strike,
   Allow appeals, Stop appeals, Right call, It's fine, Remove it, Delete it, I'm on it and It was a joke never show on
   the viewer's own case.

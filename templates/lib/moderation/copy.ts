@@ -247,6 +247,8 @@ export const REPLY = {
   notIn: (name: string) => `${name} isn't in this server.`,
   notBanned: (name: string) => `${name} isn't banned here.`,
   badLength: "Write a time like 10m, 2h or 1d, up to 28 days. 0 lifts a timeout.",
+  /** Undo or Accept of a staff timeout the bot's role isn't above (Discord refuses the lift as it refuses setting one). */
+  cantLift: (name: string) => `The bot's role isn't above ${name}, so it can't lift their timeout.`,
   botRefused: (verb: string, name: string, permission: string) => `Discord won't let the bot ${verb} ${name}. Its role must be above theirs (Server Settings > Roles), and it needs ${permission}.`,
   noted: "Note added.",
   botStrikes: "Bots don't get strikes.",
@@ -373,6 +375,8 @@ export const PAGE = {
   /** The same, for a viewer Discord timed out: what they lack comes back when it ends. */
   timedOut: REPLY.youreTimedOut,
   botBelow: (name: string) => `The bot's role isn't above ${name}, so it can only warn them.`,
+  /** Why Undo or Accept is missing on a staff timeout still on, when the bot's role isn't above theirs. */
+  cantLift: (name: string) => REPLY.cantLift(name),
   toldOn: "The bot tells them by DM, with your reason. Your name isn't in it.",
   toldOff: (settings: string) => `The bot doesn't tell them. Tell them by DM is off in ${settings}.`,
   timedOutFor: (left: string) => `Timed out for ${left}.`,
