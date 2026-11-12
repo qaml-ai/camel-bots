@@ -720,7 +720,7 @@ the owner's own view, never more. A live request with `as`, or an unknown value,
 The P4 request explicitly admits verified ordinary server members on web pages, extending §3's Activity-only member
 rule. They receive only `member` pages, nodes and handlers. Managers still need Manage Server and an installed bot;
 an owner may be outside the selected server. The request and the executor both check access, including before replay
-of a method result. The executor receives a session hash and the request's guild snapshot, stripped before crossing into the sandbox. Data requests share one Discord answer. Methods refresh it before dispatch, and again after a turn wait over three seconds. Only the selected server's entry crosses internal events; long-wait checks resolve the session hash locally. Preview checks compare saved-source and reset metadata without reading or bundling source.
+of a method result. The executor receives a session hash and the servers the request's own rights check judged by (none for an owner or a preview, and a later check that needs them refuses), stripped before crossing into the sandbox. Data requests share one Discord answer. Methods refresh it before dispatch, and again after a turn wait over three seconds. Only the selected server's entry crosses internal events; long-wait checks resolve the session hash locally. Preview checks compare saved-source and reset metadata without reading or bundling source.
 
 `format="user"` is resolved server-side, through the bot's Discord host. Lookups share a 100-id budget across a
 viewer's data batches for the same bot, server and version for 60 seconds. Unresolved ids remain ids. Config values

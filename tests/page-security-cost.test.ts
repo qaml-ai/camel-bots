@@ -11,11 +11,12 @@ import { offeredFields, pageBoundedArgs, pageFieldValues, pageMentionIds, pageMe
 import { PAGE_ARGS_BYTES, PAGE_VIEW_BYTES, PAGE_VIEW_IDLE_MS, PageRoutes } from "../src/api/page-routes.ts";
 import { formatPageUsers, formatPageTreeUsers, pageUserPaths, preparePageUsers } from "../src/api/page-users.ts";
 import { Bots, PAGE_PREVIEW_BUILDS, PAGE_PREVIEW_BUILD_MS, PAGE_PREVIEW_BUILDS_PER_MINUTE } from "../src/api/bots.ts";
+import { GuildAccess } from "../src/api/guild-access.ts";
 import { ApiError } from "../src/api/http.ts";
 import { Versions } from "../src/app/versions.ts";
 import { builds, problem } from "../src/runtime/build.ts";
 import { takeLimitHits } from "../src/ops/limit-hits.ts";
-import type { BotManifest } from "../src/types.ts";
+import type { BotManifest, PageEvent } from "../src/types.ts";
 
 const U = "300000000000000001", V = "300000000000000002", W = "300000000000000003", G = "100000000000000001";
 const range = (length: number) => Array.from({ length }, (_, i) => i);
@@ -1128,70 +1129,81 @@ test("security 12: 60 live calls and 60 data requests with runs held open togeth
   assert.equal(h.state.builds, 121, "only the warmup and the requests' first loads read builds");
 });
 
-test("security 13: 60 preview calls and fetches hold under 20 MB when owner/admin views evict each other", async t => {
-  if (!globalThis.gc) { t.skip("Run with node --expose-gc to measure retained heap"); return; }
+/**
+ * 60 preview calls or one-fetch reads of a real preview build (10 pages over 0.5 MB, a 4 MB script) under real Bots,
+ * PageRoutes and its guard, alternating owner and admin views so every request makes a new pruned view, with every run
+ * held open. `pendingServers`: another request of the same person is reading their Discord servers all the while.
+ */
+async function previewRunsHeld(t: TestContext, route: "call" | "data", pendingServers = false) {
   const manifest = { ui: { data: { rows: { access: "guildAdmin" } }, methods: { save: { access: "guildAdmin" } } }, config: {} } as unknown as BotManifest;
   const files = { "ui/index.tsx": page('<Form action={bot.method("save")}><Field name="text" label="Text" type="text" /></Form><Text>{bot.data("rows")}</Text>'),
     ...Object.fromEntries(range(9).map(i => [`ui/f${i}.tsx`, page(range(540).map(k => `<Text>{"p${i}n${k} ${"y".repeat(60)}"}</Text>`).join(""))])) };
-  for (const route of ["call", "data"] as const) {
-    let bundles = 0, runs = 0, release!: () => void;
-    const gate = new Promise<void>(resolve => { release = resolve; });
-    const bots = new Bots({ db: { query: async () => ({ rows: [], rowCount: 0 }) }, rest: {},
-      drafts: { read: async () => ({ files, problems: [], ignored: [] }) },
-      dispatcher: { preview: async () => { runs++; await gate; return { outcome: { ok: true, result: "done" } }; } },
-    } as any);
-    bots.worked = async (_user, bot) => ({ bot, previewGeneration: 1, owner: U });
-    (bots as any).configGuildChoices = async () => ({ guilds: [{ id: G, name: "Test server" }] });
-    bots.pageRevision = async () => ({ generation: 1, savedHash: "saved", version: null, pageMadeAt: new Date() });
-    bots.bundle = async () => {
-      bundles++;
-      const compiled = compilePages(files, manifest);
-      assert.deepEqual(compiled.problems, []);
-      assert.equal(compiled.pages.length, 10);
-      assert.ok(JSON.stringify(compiled.pages).length > 500_000);
-      return { ok: true, script: "s".repeat(4 << 20), manifest, handlers: [], pages: compiled.pages, warnings: [] };
-    };
-    const builds: WeakRef<object>[] = [], views: WeakRef<object>[] = [], seenViews = new WeakSet<object>();
-    const pageBuild = bots.pageBuild.bind(bots);
-    bots.pageBuild = async (...args) => { const build = await pageBuild(...args); builds.push(new WeakRef(build)); return build; };
-    const runPage = bots.runPage.bind(bots);
-    bots.runPage = async (bot, user, build, event) => {
-      assert.deepEqual(Object.keys(build!).sort(), ["generation", "manifest", "script"]);
-      return runPage(bot, user, build, event);
-    };
-    const routes = new PageRoutes(bots, {} as any), session = routeHarness([]).session();
-    const view = (routes as any).view.bind(routes);
-    (routes as any).view = (...args: unknown[]) => {
-      const result = view(...args);
-      if (!seenViews.has(result.pages)) { seenViews.add(result.pages); views.push(new WeakRef(result.pages)); }
-      return result;
-    };
-    const version = (await bots.pageBuild(U, "bot", true, G)).version;
-    for (const as of ["owner", "admin"]) await (routes as any).load(session, "bot", { guild: G, preview: true, as });
-    builds.length = 0; views.length = 0;
-    await tick(); globalThis.gc();
-    const heap = () => { const usage = process.memoryUsage(); return usage.heapUsed + usage.external; };
-    const before = heap();
-    const pending = range(60).map(i => {
-      const scope = { guild: G, preview: true, version, as: i % 2 ? "admin" as const : "owner" as const };
-      return route === "call"
-        ? routes.call(session, "bot", { ...scope, id: `security-13-preview-${i}`, method: "save", args: { text: "Hello" } }).then(answer => answer.ok)
-        : routes.data(session, "bot", { ...scope, fetches: [{ name: "rows", args: {} }] }).then(batch => batch[0]!.ok);
-    });
-    try {
-      await tick(); await tick(); globalThis.gc();
-      assert.equal(runs, 60, "all requests reach the held run under the real guard");
-      assert.equal(bundles, 1, "preview calls share the cached bundle");
-      assert.equal(views.length, 60, "alternating rights force a new pruned view for every request");
-      assert.equal(builds.length, 60);
-      assert.ok(builds.every(ref => ref.deref() === undefined), "preview runs and request memos release the build wrappers");
-      assert.equal(views.filter(ref => ref.deref()).length, 1, "only the last cached view survives");
-      const held = heap() - before;
-      t.diagnostic(`60 open preview ${route} runs hold ${(held / 1_000_000).toFixed(2)} MB`);
-      assert.ok(held < 20_000_000, `${route}: held ${held} bytes across 60 runs`);
-    } finally { release(); }
-    assert.ok((await Promise.all(pending)).every(Boolean));
-  }
+  let bundles = 0, runs = 0, release!: () => void, answerServers!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  const servers = new Promise<Array<{ id: string }>>(resolve => { answerServers = () => resolve([{ id: G }]); });
+  const bots = new Bots({ db: { query: async () => ({ rows: [], rowCount: 0 }) }, rest: {},
+    drafts: { read: async () => ({ files, problems: [], ignored: [] }) },
+    dispatcher: { preview: async () => { runs++; await gate; return { outcome: { ok: true, result: "done" } }; } },
+  } as any);
+  bots.worked = async (_user, bot) => ({ bot, previewGeneration: 1, owner: U });
+  (bots as any).configGuildChoices = async () => ({ guilds: [{ id: G, name: "Test server" }] });
+  bots.pageRevision = async () => ({ generation: 1, savedHash: "saved", version: null, pageMadeAt: new Date() });
+  bots.bundle = async () => {
+    bundles++;
+    const compiled = compilePages(files, manifest);
+    assert.deepEqual(compiled.problems, []);
+    assert.equal(compiled.pages.length, 10);
+    assert.ok(JSON.stringify(compiled.pages).length > 500_000);
+    return { ok: true, script: "s".repeat(4 << 20), manifest, handlers: [], pages: compiled.pages, warnings: [] };
+  };
+  const builds: WeakRef<object>[] = [], views: WeakRef<object>[] = [], seenViews = new WeakSet<object>();
+  const pageBuild = bots.pageBuild.bind(bots);
+  bots.pageBuild = async (...args) => { const build = await pageBuild(...args); builds.push(new WeakRef(build)); return build; };
+  const runPage = bots.runPage.bind(bots);
+  bots.runPage = async (bot, user, build, event) => {
+    assert.deepEqual(Object.keys(build!).sort(), ["generation", "manifest", "script"]);
+    return runPage(bot, user, build, event);
+  };
+  const routes = new PageRoutes(bots, { memberGuilds: () => servers } as any), session = routeHarness([]).session();
+  const view = (routes as any).view.bind(routes);
+  (routes as any).view = (...args: unknown[]) => {
+    const result = view(...args);
+    if (!seenViews.has(result.pages)) { seenViews.add(result.pages); views.push(new WeakRef(result.pages)); }
+    return result;
+  };
+  const version = (await bots.pageBuild(U, "bot", true, G)).version;
+  for (const as of ["owner", "admin"]) await (routes as any).load(session, "bot", { guild: G, preview: true, as });
+  // As a live page of a bot they don't own does: the person's shared server list, its Discord read still waiting.
+  if (pendingServers) (routes as any).snapshot(session);
+  builds.length = 0; views.length = 0;
+  await tick(); globalThis.gc!();
+  const heap = () => { const usage = process.memoryUsage(); return usage.heapUsed + usage.external; };
+  const before = heap();
+  const pending = range(60).map(i => {
+    const scope = { guild: G, preview: true, version, as: i % 2 ? "admin" as const : "owner" as const };
+    return route === "call"
+      ? routes.call(session, "bot", { ...scope, id: `security-13-preview-${i}`, method: "save", args: { text: "Hello" } }).then(answer => answer.ok)
+      : routes.data(session, "bot", { ...scope, fetches: [{ name: "rows", args: {} }] }).then(batch => batch[0]!.ok);
+  });
+  const label = `60 open preview ${route} runs${pendingServers ? " beside another request's Discord read" : ""}`;
+  try {
+    await tick(); await tick(); globalThis.gc!();
+    assert.equal(runs, 60, `${label}: all requests reach the held run under the real guard`);
+    assert.equal(bundles, 1, "preview calls share the cached bundle");
+    assert.equal(views.length, 60, "alternating rights force a new pruned view for every request");
+    assert.equal(builds.length, 60);
+    assert.ok(builds.every(ref => ref.deref() === undefined), `${label}: preview runs and request memos release the build wrappers`);
+    assert.equal(views.filter(ref => ref.deref()).length, 1, "only the last cached view survives");
+    const held = heap() - before;
+    t.diagnostic(`${label} hold ${(held / 1_000_000).toFixed(2)} MB`);
+    assert.ok(held < 20_000_000, `${label}: held ${held} bytes`);
+  } finally { release(); answerServers(); }
+  assert.ok((await Promise.all(pending)).every(Boolean));
+}
+
+test("security 13: 60 preview calls and fetches hold under 20 MB when owner/admin views evict each other", async t => {
+  if (!globalThis.gc) { t.skip("Run with node --expose-gc to measure retained heap"); return; }
+  for (const route of ["call", "data"] as const) await previewRunsHeld(t, route);
 });
 
 test("security 13: a live method waiting for fresh Discord rights holds no build", async t => {
@@ -1239,4 +1251,190 @@ test("security 13: live methods refuse failed rights before loading or comparing
     assert.equal(h.state.builds, change === "rights" ? 0 : 1);
     assert.equal(h.state.runs, 0);
   }
+});
+
+/**
+ * One admin (Manage Server) of a bot someone else owns, over real PageRoutes, its authorizer and real GuildAccess, as
+ * the review's s14/crosswait.ts has it. The database answers each statement after `dbMs`, Discord each read after
+ * `discordMs`, and a Discord read in flight is shared, as Auth.discord shares it. `holdNextQuery` holds the next
+ * statement until released, `gateNextRead` the next Discord read until opened or failed; `holdRuns` holds every run.
+ */
+function adminHarness(options: { dbMs?: number; discordMs?: number; large?: boolean; holdRuns?: boolean } = {}) {
+  const manifest = { ui: { data: { rows: { access: "guildAdmin" } }, methods: { save: { access: "guildAdmin" } } }, config: {} } as unknown as BotManifest;
+  const compiled = compilePages({ "ui/index.tsx": page('<Form action={bot.method("save")}><Field name="text" label="Text" type="text" /></Form><Text>{bot.data("rows")}</Text>'),
+    ...Object.fromEntries(options.large ? range(9).map(i => [`ui/f${i}.tsx`, page(range(540).map(k => `<Text>{"p${i}n${k} ${"y".repeat(60)}"}</Text>`).join(""))]) : []) }, manifest);
+  assert.deepEqual(compiled.problems, []);
+  const encoded = JSON.stringify(compiled.pages);
+  const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
+  const state = { reads: 0, runs: 0, afterBuild: undefined as (() => unknown) | undefined, onQuery: undefined as ((sql: string) => void) | undefined };
+  const refs: WeakRef<object>[] = [];
+  let nextQuery: Promise<void> | undefined, nextRead: Promise<void> | undefined, asking: Promise<unknown> | undefined;
+  const db = { query: async (sql: string) => {
+    state.onQuery?.(sql);
+    const held = nextQuery; nextQuery = undefined;
+    if (held) await held;
+    if (options.dbMs) await sleep(options.dbMs);
+    if (sql.includes("from (select 1) x left join app_bots o")) return { rows: [{ owner: W, other: false, per_server: false, blocked: false, version: 1, stranger: false, config: null }] };
+    if (sql.includes("left join bot_shares")) return { rows: [{ owner: W, shared: false, collaborator: false }] };
+    if (sql.includes("b.guild = $2")) return { rows: [{ id: G, name: "Server" }] };
+    throw new Error(`unexpected statement: ${sql.slice(0, 80)}`);
+  } };
+  const auth = { accessToken: async () => "token", discord: async () => {
+    if (asking) return await asking;
+    const gate = nextRead; nextRead = undefined;
+    const asked = (async () => {
+      state.reads++;
+      if (gate) await gate;
+      else if (options.discordMs) await sleep(options.discordMs);
+      return [{ id: G, name: "Server", icon: null, permissions: "32" }];
+    })();
+    asking = asked;
+    try { return await asked; } finally { if (asking === asked) asking = undefined; }
+  } };
+  const access = new GuildAccess({ db: db as any, auth: auth as any });
+  let authorize!: Parameters<Bots["setPageAuthorizer"]>[0], releaseRuns!: () => void;
+  const runs = new Promise<void>(resolve => { releaseRuns = resolve; });
+  // As Dispatcher.pageAuthorization: a refusal is the call's outcome, and nothing runs.
+  const dispatcher = { dispatch: async (event: PageEvent) => {
+    try { await authorize(event, 0); }
+    catch (error) {
+      const { code, status } = error as ApiError;
+      return { ran: true, outcome: { ok: false, error: "no",
+        reason: code === "version_changed" ? code : !status || status === 429 || status >= 500 ? "page_unavailable" : "page_forbidden" } };
+    }
+    state.runs++;
+    if (options.holdRuns) await runs;
+    return { ran: true, outcome: { ok: true, result: event.op === "data" ? { rows: [] } : "done" } };
+  } };
+  const bots = {
+    setPageAuthorizer(fn: typeof authorize) { authorize = fn; }, worked: async () => {},
+    pageRevision: async () => ({ generation: 0, savedHash: null, version: 1, pageMadeAt: null }),
+    pageBuild: async (_user: string, _bot: string, _preview: boolean, guild: string) => {
+      if (options.dbMs) await sleep(2 * options.dbMs);
+      const build = { version: 1, manifest: structuredClone(manifest), pages: JSON.parse(encoded), config: {}, guild: { id: guild, name: "Server" } };
+      refs.push(new WeakRef(build));
+      const after = state.afterBuild; state.afterBuild = undefined;
+      await after?.();
+      return build;
+    },
+    runPage: (bot: string, user: string, build: Parameters<Bots["runPage"]>[2], event: PageEvent) =>
+      Bots.prototype.runPage.call({ deps: { dispatcher } } as unknown as Bots, bot, user, build, event),
+  };
+  const routes = new PageRoutes(bots as unknown as Bots, access), session = routeHarness([]).session();
+  const scope = { guild: G, preview: false, version: 1 };
+  const answer = (error: unknown) => error instanceof ApiError ? `${error.status} ${error.code}` : Promise.reject(error);
+  return {
+    routes, state, refs, releaseRuns,
+    warm: () => (routes as any).load(session, "bot", scope),
+    call: (id: string) => routes.call(session, "bot", { ...scope, id, method: "save", args: { text: "Hi" } }).then(() => "ok", answer),
+    data: () => routes.data(session, "bot", { ...scope, fetches: [{ name: "rows", args: {} }] })
+      .then(([result]) => !result ? "no answer" : result.ok ? "ok" : `${result.error.status} ${result.error.code}`),
+    holdNextQuery: () => { let release!: () => void; nextQuery = new Promise(resolve => { release = resolve; }); return release; },
+    gateNextRead: () => {
+      let open!: () => void, fail!: (error: ApiError) => void;
+      nextRead = new Promise((resolve, reject) => { open = resolve; fail = reject; });
+      return { open, fail };
+    },
+  };
+}
+const ticksUntil = async (done: () => boolean, most = 200) => { for (let i = 0; i < most && !done(); i++) await tick(); };
+
+test("security 14: an admin's overlapping page requests all run, and a Discord failure stays the failing call's 503", async t => {
+  await t.test("a second press during the first's fresh read", async () => {
+    // Its own fresh read drops the session's shared server list at once and makes a new one only after its database
+    // reads (held here). The first call's later checks judge by the servers it read, so it never meets that gap, where
+    // no servers would have been a 403.
+    const h = adminHarness();
+    const read = h.gateNextRead();
+    const first = h.call("security-14-first");
+    await ticksUntil(() => h.state.reads === 1);
+    assert.equal(h.state.reads, 1, "the first call's fresh read is in flight");
+    const release = h.holdNextQuery();
+    const second = h.call("security-14-second");
+    read.open();
+    assert.equal(await first, "ok", "the first call runs on the servers it read");
+    release();
+    assert.equal(await second, "ok");
+    assert.deepEqual([h.state.reads, h.state.runs], [2, 2]);
+  });
+  await t.test("a press just before a data fetch's proof is made", async () => {
+    // The fetch still runs as the admin its checks found.
+    const h = adminHarness();
+    let second: Promise<string> | undefined, release: (() => void) | undefined, installs = 0;
+    // The fetch's second installation read (its check after the load) is its last statement before the proof.
+    h.state.onQuery = sql => {
+      if (!sql.includes("b.guild = $2") || ++installs !== 2) return;
+      release = h.holdNextQuery();
+      second = h.call("security-14-second");
+    };
+    assert.equal(await h.data(), "ok", "the fetch runs on the servers it read");
+    h.state.onQuery = undefined;
+    release!();
+    assert.equal(await second, "ok");
+    assert.equal(h.state.runs, 2);
+  });
+  await t.test("a second press whose fresh read fails, once the first has its build", async () => {
+    // The failure is the second call's answer (503, try again shortly): the first never waits on that read with its
+    // build, nor turns its failure into a 403.
+    const h = adminHarness();
+    let second: Promise<string> | undefined, read: ReturnType<typeof h.gateNextRead> | undefined;
+    h.state.afterBuild = async () => {
+      read = h.gateNextRead();
+      second = h.call("security-14-second");
+      await ticksUntil(() => h.state.reads === 2);
+    };
+    const first = h.call("security-14-first");
+    await ticksUntil(() => h.state.runs === 1);
+    read!.fail(new ApiError(503, "discord_unavailable", "Couldn't reach Discord; try again", undefined, 5));
+    assert.equal(await first, "ok");
+    assert.equal(await second, "503 page_unavailable");
+    assert.equal(h.state.runs, 1);
+  });
+  await t.test("s14/crosswait.ts's timings", async () => {
+    // The database 1 ms a statement, Discord 5 ms a read, a method press N ms after a press or a fetch. Before, a band
+    // of offsets refused the first request 403.
+    const refused: string[] = [];
+    for (const first of ["call", "data"] as const) for (let offset = 0; offset <= 32; offset++) {
+      const h = adminHarness({ dbMs: 1, discordMs: 5 });
+      const before = first === "call" ? h.call(`security-14-before-${offset}`) : h.data();
+      await new Promise(resolve => setTimeout(resolve, offset));
+      const answers = await Promise.all([before, h.call(`security-14-after-${offset}`)]);
+      if (answers.some(answer => answer !== "ok")) refused.push(`${first}, then a call ${offset} ms later: ${answers.join(", ")}`);
+    }
+    assert.deepEqual(refused, []);
+  });
+});
+
+test("security 14: 60 preview calls and 60 live data fetches beside another request's Discord read hold under 20 MB", async t => {
+  if (!globalThis.gc) { t.skip("Run with node --expose-gc to measure retained heap"); return; }
+  // Previews never use the person's servers, so they never wait on them.
+  for (const route of ["call", "data"] as const) await t.test(`preview ${route}s`, async t => { await previewRunsHeld(t, route, true); });
+  await t.test("live data fetches", async t => {
+    // Live fetches that loaded their builds before a newer method press began its fresh read judge by the servers they
+    // read: they reach their runs (held open here) and keep no build while that read waits.
+    const h = adminHarness({ large: true, holdRuns: true });
+    // 61 requests of one viewer are more than the guard's burst of 60.
+    (h.routes as any).guard.take = () => {};
+    await h.warm();
+    h.refs.length = 0;
+    await tick(); globalThis.gc!();
+    const heap = () => { const usage = process.memoryUsage(); return usage.heapUsed + usage.external; };
+    const before = heap();
+    let newer: Promise<string> | undefined, read: ReturnType<typeof h.gateNextRead> | undefined;
+    h.state.afterBuild = () => { read = h.gateNextRead(); newer = h.call("security-14-newer"); };
+    const pending = range(60).map(() => h.data());
+    try {
+      await ticksUntil(() => h.state.runs === 60, 400);
+      globalThis.gc!();
+      assert.equal(h.state.reads, 2, "the newer press's fresh read still waits");
+      assert.equal(h.state.runs, 60, "every fetch reaches its run without waiting on that read");
+      assert.equal(h.refs.length, 60);
+      assert.ok(h.refs.every(ref => ref.deref() === undefined), "no fetch keeps its build");
+      const held = heap() - before;
+      t.diagnostic(`60 open live data runs beside another request's Discord read hold ${(held / 1_000_000).toFixed(2)} MB`);
+      assert.ok(held < 20_000_000, `held ${held} bytes across 60 fetches`);
+    } finally { read?.open(); h.releaseRuns(); }
+    assert.ok((await Promise.all(pending)).every(answer => answer === "ok"));
+    assert.equal(await newer, "ok");
+  });
 });

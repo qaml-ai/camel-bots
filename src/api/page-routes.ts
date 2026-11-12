@@ -181,9 +181,9 @@ export class PageRoutes {
       const session: Session = { id: proof.session, user: { ...event.call.user, avatarUrl: null } };
       // A preview is its owner's, also when they look at it as an admin or as its member: the check stays on the owner,
       // and the rights are the narrower ones the call was made with.
-      const actor = event.call.preview ? null : await this.access.pageRights(session, event.bot, event.guild, event.op === "data" ? async () => proof.guilds : async () => {
+      const actor = event.call.preview ? null : await this.access.pageRights(session, event.bot, event.guild, event.op === "data" ? judgedServers(proof.guilds) : async () => {
         if (waitMs > 3_000) proof.guilds = (await this.access.pageGuildsFromHash(session)).filter(guild => guild.id === event.guild);
-        return proof.guilds;
+        return judgedServers(proof.guilds)();
       });
       // A closed viewer (a stranger's server, one database) runs nothing: no data and no methods.
       if (actor?.closed) throw new ApiError(403, "page_forbidden", "You no longer have access");
@@ -217,10 +217,16 @@ export class PageRoutes {
       throw error;
     });
   }
-  /** `guilds`: the person's Discord servers to judge by, the cached snapshot unless a method passes its fresh answer. */
+  /**
+   * `guilds`: the person's Discord servers to judge by, the cached snapshot unless the caller passes the ones its request
+   * already judged by. `servers` is what this check judged by (`guild`'s entry, if any), undefined when it needed none
+   * (an owner): the request carries it, so no later check reads the shared snapshot another request may be replacing.
+   */
   private async rights(session: Session, bot: string, guild: string, guilds: () => Promise<ListedGuild[]> = () => this.snapshot(session)) {
+    let servers: ListedGuild[] | undefined;
     try {
-      return await this.access.pageRights(session, bot, guild, guilds);
+      const actor = await this.access.pageRights(session, bot, guild, async () => servers = (await guilds()).filter(entry => entry.id === guild));
+      return { ...actor, servers };
     }
     catch (error) {
       if (error instanceof ApiError && [429, 503].includes(error.status) && error.code !== "page_unavailable") throw new ApiError(error.status, "page_unavailable", "Couldn't check Discord permissions. Try again shortly", undefined, error.retryAfter ?? 5);
@@ -256,11 +262,11 @@ export class PageRoutes {
     return { owner, botId: owner || servers.some(server => server.rights === "manager") ? bot : null, servers };
   }
 
-  private async load(session: Session, bot: string, scope: Scope, guilds?: () => Promise<ListedGuild[]>) {
+  private async load(session: Session, bot: string, scope: Scope) {
     refuseLiveAs(scope);
     // Authorize before reading source/config. A preview is always the owner's isolated test server.
     const actor = scope.preview ? (await this.bots.worked(session.user.id, bot), null)
-      : await this.rights(session, bot, scope.guild ?? "", guilds);
+      : await this.rights(session, bot, scope.guild ?? "");
     const build = await this.bots.pageBuild(session.user.id, bot, scope.preview, scope.guild);
     if (!scope.preview && build.version !== actor!.version) throw new ApiError(409, "version_changed", "This page was updated. Reload");
     // Only after the owner check above, and only ever narrower than the owner: a server admin's rights or a member's.
@@ -269,7 +275,8 @@ export class PageRoutes {
     const viewer = scope.preview ? previewPageViewer(rights, me) : me;
     const level: "owner" | "guildAdmin" | "member" = rights === "manager" ? "guildAdmin" : rights;
     const closed = actor?.closed ?? false;
-    return { build, rights, closed, level, ...this.view(bot, scope.preview, build, level, closed), viewer, guild: actor?.guild ?? build.guild };
+    return { build, rights, closed, level, ...this.view(bot, scope.preview, build, level, closed), viewer, guild: actor?.guild ?? build.guild,
+      servers: actor?.servers };
   }
 
   async list(session: Session, bot: string, scope: Scope) {
@@ -366,19 +373,18 @@ export class PageRoutes {
       throw new ApiError(400, "field_invalid", "That's too much to save at once.");
     }
     // A live method asks Discord for the person's servers fresh, once, before its build loads (dedupe retries too): no
-    // build is held while Discord answers. The check after the load reads the database again with that same answer, so
-    // a transfer or storage change made meanwhile is refused before dispatch. Someone who needed no answer before the
-    // load (an owner) has none after it: Discord is never asked with the build held.
-    const fresh = op === "method" && !scope.preview && !request;
-    let guilds: Promise<ListedGuild[]> | undefined;
-    if (fresh) this.guilds.delete(session.id);
-    const loaded = { ...await (request ? request.load() : this.load(session, bot, scope, fresh ? () => guilds ??= this.snapshot(session) : undefined)) };
+    // build is held while Discord answers. The check after the load (a data fetch's too) reads the database again with
+    // the servers the check before it judged by, so a transfer or storage change made meanwhile is refused before
+    // dispatch, and no request waits for the person's servers (its own read or another request's) with its build.
+    // Someone who needed no servers before the load (an owner) has none after it: a check that needs them is refused.
+    if (op === "method" && !scope.preview && !request) this.guilds.delete(session.id);
+    const loaded = { ...await (request ? request.load() : this.load(session, bot, scope)) };
     if (loaded.closed) throw new ApiError(403, "page_forbidden", "You no longer have access");
     if (version !== loaded.build.version) throw new ApiError(409, "version_changed", "This page was updated. Reload");
     const spec = (op === "data" ? loaded.build.manifest.ui?.data : loaded.build.manifest.ui?.methods)?.[name];
     if (!spec || !mayAccess(loaded.level, spec.access ?? "owner")) throw new ApiError(403, "page_forbidden", "You no longer have access");
     if (!scope.preview) {
-      const current = await this.rights(session, bot, loaded.guild.id, fresh ? () => guilds ?? Promise.resolve([]) : undefined);
+      const current = await this.rights(session, bot, loaded.guild.id, judgedServers(loaded.servers));
       if (current.closed || !mayAccess(current.rights === "manager" ? "guildAdmin" : current.rights, spec.access ?? "owner")) throw new ApiError(403, "page_forbidden", "You no longer have access");
       const level = current.rights === "manager" ? "guildAdmin" : current.rights;
       // What the viewer may see (and so send) follows the rights the call is made with.
@@ -399,8 +405,10 @@ export class PageRoutes {
       user: loaded.viewer, rights: loaded.rights,
       guild: loaded.guild, surface: "web", preview: scope.preview,
     });
+    // The servers this request's rights were judged by, already only this server's entry: never the session's shared
+    // snapshot read now, which another request may be replacing. A preview needs none.
     event.pageAuth = { session: createHash("sha256").update(session.id).digest("hex"), version,
-      guilds: (await (this.guilds.get(session.id)?.values ?? Promise.resolve([])).catch(() => [])).filter(guild => guild.id === loaded.guild.id), access: spec.access ?? "owner",
+      ...(loaded.servers ? { guilds: loaded.servers } : {}), access: spec.access ?? "owner",
       ...(loaded.build.generation !== undefined ? { generation: loaded.build.generation, savedHash: loaded.build.savedHash } : {}),
       ...(scope.preview && loaded.rights !== "owner" ? { viewAs: { owner: session.user.id, rights: loaded.rights } } : {}) };
     const fields = checks.flatMap(check => pageFieldValues(check.fields, args));
@@ -654,6 +662,18 @@ function viewerPages(build: { pages?: PageTree[]; manifest: import("../types.ts"
   };
   return sortPages(closed ? compilePages({}, build.manifest).pages : build.pages ?? compilePages({}, build.manifest).pages)
     .map(tree => prunePage(tree, level, access)).filter((tree): tree is PageTree => tree !== null);
+}
+
+/**
+ * A later check of one request judges by the servers its first check judged by. A request whose first check needed
+ * none (an owner) has none, never an empty list: a later check that needs them means its rights changed, so it is
+ * refused, and Discord is not asked again with the request's build or inside the bot's turn.
+ */
+function judgedServers(servers: ListedGuild[] | undefined) {
+  return async () => {
+    if (!servers) throw new ApiError(403, "page_forbidden", "You no longer have access");
+    return servers;
+  };
 }
 
 /** Runs the calls it is given, at most `most` at once, the rest in the order given as each ends. */

@@ -78,7 +78,7 @@ test("HTTP pages: access matrix, pruning, read-only runs, dedupe, preview and fr
   const api = createApi({ publicUrl: "https://example.test", bots, auth, guildAccess: access } as any);
   const authorize = node.dispatcher.authorizePage!;
   node.dispatcher.authorizePage = async (event, waitMs) => {
-    assert.ok(event.pageAuth!.guilds.every(guild => guild.id === G), "internal events include only the selected server");
+    assert.ok((event.pageAuth!.guilds ?? []).every(guild => guild.id === G), "internal events include only the selected server");
     return authorize(event, waitMs);
   };
   const request = async (path: string, input?: unknown) => {
