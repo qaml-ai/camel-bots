@@ -730,7 +730,8 @@ test("Remove it on an Unsure flag: gives_strike is true and remove_line says the
   }
 });
 
-test("Appeals: those waiting, oldest appeal first, each with its case's words, the rule for a case by the bot, and Accept's and Keep it's lines", options, async () => {
+// Round two's look ruling 14: an Appeals row says what happened in History's words for the same case.
+test("Appeals: those waiting, oldest appeal first, each with its case's words (History's: a timeout says how long), the rule for a case by the bot, and Accept's and Keep it's lines", options, async () => {
   const { rig } = await board();
   const head = (id: number, name: string) => {
     const c = stored(rig, id);
@@ -741,7 +742,7 @@ test("Appeals: those waiting, oldest appeal first, each with its case's words, t
     { ...head(16, "Bo"), headline: "Banned by Ada", appeal: "I posted a link once", what: "Banned", can_answer: true, can_accept: true,
       accept_line: "The ban is lifted. They need an invite to join again. You can paste one in the note. Bo sees it when they press Check my appeal.",
       keep_line: "Bo sees it when they press Check my appeal." },
-    { ...head(15, "Cy"), headline: "Timed out by Ada", appeal: "I was quiet", what: "Timed out", can_answer: true, can_accept: true,
+    { ...head(15, "Cy"), headline: "Timed out by Ada", appeal: "I was quiet", what: "Timed out for 1 hour", can_answer: true, can_accept: true,
       accept_line: `${TIMEOUT_UNDO} Cy is told by DM.`, keep_line: "Cy is told by DM." },
     { ...head(2, "Bo"), headline: "Removed by the bot", appeal: "That word was a name", what: "Removed", rule: "No blocked words", can_answer: true, can_accept: true,
       accept_line: "The strike comes off. Bo is told by DM.", keep_line: "Bo is told by DM." },

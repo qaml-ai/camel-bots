@@ -510,11 +510,12 @@ async function appealRows(cases: Case[], view: View): Promise<Row[]> {
   const rows: Row[] = [], standing = await standingBans(view.ctx, view.who.guild.id, cases);
   const swept = await sweptBack(view.ctx, view.who.guild.id, cases, view.now);
   for (const c of cases) {
-    const appeal = appealOf(c)!, name = view.name(c), ticket = inTicket(appeal);
+    const appeal = appealOf(c)!, name = view.name(c), ticket = inTicket(appeal), words = caseWords(c, fieldOf(c, "Length"));
     const can_answer = !ticket && await view.viewer.staff();
+    // What happened, in History's words for the same case ("Removed and timed out", "Banned for 7 days").
     rows.push({
-      ...identity(c, view), headline: caseWords(c, fieldOf(c, "Length")).headline,
-      case_line: PAGE.caseLine(c.case_id), appeal_at: appeal.at, appeal: cut(cleanText(appeal.what), 500), what: PAGE.short[c.kind] ?? PAGE.tag.removed,
+      ...identity(c, view), headline: words.headline,
+      case_line: PAGE.caseLine(c.case_id), appeal_at: appeal.at, appeal: cut(cleanText(appeal.what), 500), what: words.what,
       ...(!c.by_id ? { rule: ruleName(view.server, c) } : {}), can_answer, can_accept: c.user_id !== view.who.user.id && await mayAccept(c, can_answer, view.viewer, standing),
       ...(can_answer ? appealLines(c, name, appeal, view.now, standing, swept([c]), unbanCommand(view.core)) : {}),
       ...(ticket ? { ticket_id: appeal.ticketChannel!, ticket_name: await view.channel(appeal.ticketChannel!, `ticket ${appeal.ticket}`) } : {}),

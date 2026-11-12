@@ -373,7 +373,6 @@ export const PAGE = {
   notIn: "Not in the server.",
   caseLine: (n: number) => `Case ${n}`,
   fromCase: (n: string) => `From case ${n}.`,
-  short: { ban: "Banned", kick: "Kicked", timeout: "Timed out", warn: "Warned" } as Readonly<Record<string, string>>,
   upper: (text: string) => text.replace(/^./, first => first.toUpperCase()),
   sentence: (words: string): string => `${PAGE.upper(words)}.`,
   you: "you", bot: "the bot", moderator: "a moderator",
