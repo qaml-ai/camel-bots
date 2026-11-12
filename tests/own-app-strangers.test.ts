@@ -300,14 +300,27 @@ test("own-app pages in servers owned by other people", async t => {
     }
   });
 
-  await t.test("camelBot leaving deletes an own-app binding kept from a public-link install", async () => {
+  await t.test("camelBot leaving keeps an own-app bot first added by link; Camel's-app bots added by link leave", async () => {
     const f = await fixture();
-    await db.query("insert into bot_public_servers (bot, guild) values ($1, $2)", [f.bot, f.stranger]);
-    // P8 side finding, fix separately
+    // A bot still on Camel's app, added to the same server by its link, with an add still waiting there.
+    const camel = `b${(++serial).toString(16).padStart(15, "0")}`, camelCode = `camel${serial}`;
+    await db.query("insert into discord_bots (bot, name) values ($1, $2)", [camel, `tofu${serial}`]);
+    await db.query("insert into app_bots (bot, owner) values ($1, $2)", [camel, OWNER]);
+    await db.query("insert into bot_public_links (bot, code, made_by) values ($1, $2, $3)", [camel, camelCode, OWNER]);
+    await db.query("insert into discord_bindings (bot, guild) values ($1, $2)", [camel, f.stranger]);
+    await db.query("insert into bot_public_adds (code, guild, expires) values ($1, $2, $3)", [camelCode, f.stranger, Date.now() + 60_000]);
+    // The own-app bot was added there by link before it moved to its own app; the move kept these rows.
+    for (const bot of [f.bot, camel]) await db.query("insert into bot_public_servers (bot, guild) values ($1, $2)", [bot, f.stranger]);
     await new PgBotDirectory(db).guildRemoved(f.stranger, true);
-    assert.equal((await db.query("select 1 from discord_bindings where bot = $1 and guild = $2", [f.bot, f.stranger])).rowCount, 0);
-    assert.equal((await db.query("select 1 from bot_public_servers where bot = $1 and guild = $2", [f.bot, f.stranger])).rowCount, 0);
+    const here = async (table: string, bot: string) => (await db.query(`select 1 from ${table} where bot = $1 and guild = $2`, [bot, f.stranger])).rowCount;
+    // Its own app is still in that server, so it keeps its channels and what the server's managers agreed to.
     assert.equal((await db.query("select installed from app_guilds where app = $1 and guild = $2", [f.app, f.stranger])).rows[0].installed, true);
+    assert.equal(await here("discord_bindings", f.bot), 1);
+    assert.equal(await here("bot_public_servers", f.bot), 1);
     assert.equal((await db.query("select 1 from discord_bindings where bot = $1 and guild = $2", [f.bot, f.own])).rowCount, 1);
+    // The bot on Camel's app left with camelBot, and so did the add waiting for camelBot there.
+    assert.equal(await here("discord_bindings", camel), 0);
+    assert.equal(await here("bot_public_servers", camel), 0);
+    assert.equal((await db.query("select 1 from bot_public_adds where guild = $1", [f.stranger])).rowCount, 0);
   });
 });
