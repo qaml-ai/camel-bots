@@ -217,7 +217,8 @@ async function personDetail(person: Person, who: PageCaller, ctx: Ctx, core: Rob
     const staff = clean((await getPerson(ctx, guild, person.allowed_by))?.dname ?? "") || PAGE.aStaffMember;
     detail.allowed_line = clean(PAGE.allowed(PAGE.rule[person.flag], staff), 500);
   }
-  if (RANKING && settings.group > 0 && !["off", "noGroup", "badName", "missing"].includes((await keyState(ctx, guild, settings, now)).state)) {
+  // Someone who unlinked has no account to rank (the press refuses them too).
+  if (RANKING && settings.group > 0 && person.flag !== "unlinked" && !["off", "noGroup", "badName", "missing"].includes((await keyState(ctx, guild, settings, now)).state)) {
     const roles = (await core.member(guild, viewer))?.roles ?? [];
     let reason = "";
     if (!(await core.isStaff(guild, viewer, roles)) && !hasAnyRole(roles, settings.rankRoles)) reason = PAGE.cantRank.staff;
@@ -246,20 +247,19 @@ async function members(args: Args, who: PageCaller, ctx: Ctx, core: RobloxCore):
   }
   const show = choice(args.show, ["all", "held", "allowed", "notin", "kept"], who, "all");
   const q = textArg(args.q, who).trim().slice(0, 100), { limit, offset } = pageOf(args);
-  const where = ["guild_id = ?", "status = 'linked'"], values: Array<string | number> = [guild];
-  if (show === "held") where.push("flag in ('young', 'group', 'banned', 'shared') and allowed_by = ''");
-  if (show === "allowed") where.push("flag is not null and flag <> 'unlinked' and allowed_by <> ''");
-  if (show === "notin") where.push("main_rank = 0");
-  if (show === "kept") where.push("flag = 'unlinked'");
-  if (q) {
-    where.push(`(user_id = ? or roblox_name like ? escape '\\' collate nocase or display_name like ? escape '\\' collate nocase or dname like ? escape '\\' collate nocase${/^\d+$/.test(q) ? " or roblox_id = ?" : ""})`);
-    values.push(q, like(q), like(q), like(q));
-    if (/^\d+$/.test(q)) values.push(q);
-  }
-  const filter = where.join(" and ");
-  const [count] = await ctx.sql.query<{ n: number }>(`select count(*) as n from roblox_people where ${filter}`, ...values);
+  // The list and its count share every condition and bound value; the SQL text is fixed (draft-lint).
+  const values = [guild, show, show, show, show, show, q, q, /^\d+$/.test(q) ? q : -1, like(q), like(q), like(q)];
+  const [count] = await ctx.sql.query<{ n: number }>(
+    `select count(*) as n from roblox_people where guild_id = ? and status = 'linked'
+       and (? = 'all' or (? = 'held' and flag in ('young', 'group', 'banned', 'shared') and allowed_by = '')
+         or (? = 'allowed' and flag is not null and flag <> 'unlinked' and allowed_by <> '') or (? = 'notin' and main_rank = 0) or (? = 'kept' and flag = 'unlinked'))
+       and (? = '' or user_id = ? or roblox_id = ? or roblox_name like ? escape '\\' collate nocase or display_name like ? escape '\\' collate nocase or dname like ? escape '\\' collate nocase)`, ...values);
   const rows = await ctx.sql.query<Person>(
-    `select * from roblox_people where ${filter} order by case when flag in ('young', 'group', 'banned', 'shared') and allowed_by = '' then 0 else 1 end, linked_at desc, user_id limit ? offset ?`, ...values, limit, offset);
+    `select * from roblox_people where guild_id = ? and status = 'linked'
+       and (? = 'all' or (? = 'held' and flag in ('young', 'group', 'banned', 'shared') and allowed_by = '')
+         or (? = 'allowed' and flag is not null and flag <> 'unlinked' and allowed_by <> '') or (? = 'notin' and main_rank = 0) or (? = 'kept' and flag = 'unlinked'))
+       and (? = '' or user_id = ? or roblox_id = ? or roblox_name like ? escape '\\' collate nocase or display_name like ? escape '\\' collate nocase or dname like ? escape '\\' collate nocase)
+     order by case when flag in ('young', 'group', 'banned', 'shared') and allowed_by = '' then 0 else 1 end, linked_at desc, user_id limit ? offset ?`, ...values, limit, offset);
   return { rows: rows.map(row => memberRow(row, settings, group)), total: count?.n ?? 0 };
 }
 
@@ -305,25 +305,26 @@ async function binds(_args: Args, who: PageCaller, ctx: Ctx, core: RobloxCore): 
 async function ranks(args: Args, who: PageCaller, ctx: Ctx, core: RobloxCore): Promise<{ rows: Row[]; total: number }> {
   const guild = who.guild.id, settings = await core.settings(guild), { limit, offset } = pageOf(args);
   const show = choice(args.show, ["all", "up", "down", "staff", "apps", "roblox"], who, "all"), q = textArg(args.q, who).trim().slice(0, 100);
-  const where = ["r.guild_id = ?"], values: Array<string | number> = [guild];
-  if (show === "up") where.push("r.to_rank > r.from_rank");
-  if (show === "down") where.push("r.to_rank < r.from_rank");
-  if (show === "staff") where.push("r.by <> '' and r.by not glob '*[^0-9]*'");
-  if (show === "apps") where.push("r.by like 'applications:%'");
-  if (show === "roblox") where.push("r.by = ''");
-  if (q) {
-    where.push(`(r.reason like ? escape '\\' collate nocase or r.user_id = ? or r.roblox_id = ? or exists (
-      select 1 from roblox_people p where p.guild_id = ? and (p.user_id = r.user_id or p.roblox_id = r.roblox_id)
-        and (p.dname like ? escape '\\' collate nocase or p.roblox_name like ? escape '\\' collate nocase or p.display_name like ? escape '\\' collate nocase)))`);
-    values.push(like(q), q, q, guild, like(q), like(q), like(q));
-  }
-  const filter = where.join(" and ");
-  const [count] = await ctx.sql.query<{ n: number }>(`select count(*) as n from roblox_ranks r where ${filter}`, ...values);
+  // The list and its count share every condition and bound value; the SQL text is fixed (draft-lint).
+  const values = [guild, show, show, show, show, show, show, q, like(q), q, /^\d+$/.test(q) ? q : -1, guild, like(q), like(q), like(q)];
+  const [count] = await ctx.sql.query<{ n: number }>(
+    `select count(*) as n from roblox_ranks r where r.guild_id = ?
+       and (? = 'all' or (? = 'up' and r.to_rank > r.from_rank) or (? = 'down' and r.to_rank < r.from_rank)
+         or (? = 'staff' and r.by <> '' and r.by not glob '*[^0-9]*') or (? = 'apps' and r.by like 'applications:%') or (? = 'roblox' and r.by = ''))
+       and (? = '' or r.reason like ? escape '\\' collate nocase or r.user_id = ? or r.roblox_id = ? or exists (
+         select 1 from roblox_people p where p.guild_id = ? and (p.user_id = r.user_id or p.roblox_id = r.roblox_id)
+           and (p.dname like ? escape '\\' collate nocase or p.roblox_name like ? escape '\\' collate nocase or p.display_name like ? escape '\\' collate nocase)))`, ...values);
   // An account can have several holders. Pick one for a log without a Discord id, so a change stays one row.
   const found = await ctx.sql.query<RankRow & { dname: string | null; roblox_name: string | null }>(
     `select r.*, p.dname, p.roblox_name from roblox_ranks r left join roblox_people p on p.guild_id = ? and p.user_id =
       case when r.user_id <> '' then r.user_id else (select user_id from roblox_people where guild_id = ? and roblox_id = r.roblox_id order by user_id limit 1) end
-     where ${filter} order by r.n desc limit ? offset ?`, guild, guild, ...values, limit, offset);
+     where r.guild_id = ?
+       and (? = 'all' or (? = 'up' and r.to_rank > r.from_rank) or (? = 'down' and r.to_rank < r.from_rank)
+         or (? = 'staff' and r.by <> '' and r.by not glob '*[^0-9]*') or (? = 'apps' and r.by like 'applications:%') or (? = 'roblox' and r.by = ''))
+       and (? = '' or r.reason like ? escape '\\' collate nocase or r.user_id = ? or r.roblox_id = ? or exists (
+         select 1 from roblox_people p where p.guild_id = ? and (p.user_id = r.user_id or p.roblox_id = r.roblox_id)
+           and (p.dname like ? escape '\\' collate nocase or p.roblox_name like ? escape '\\' collate nocase or p.display_name like ? escape '\\' collate nocase)))
+     order by r.n desc limit ? offset ?`, guild, guild, ...values, limit, offset);
   const staff = await ctx.sql.query<{ user_id: string; dname: string }>(
     "select user_id, dname from roblox_people where guild_id = ? and user_id in (select value from json_each(?))",
     guild, JSON.stringify([...new Set(found.map(row => row.by).filter(by => /^\d+$/.test(by)))]));
