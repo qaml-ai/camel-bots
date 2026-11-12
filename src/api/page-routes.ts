@@ -283,21 +283,28 @@ export class PageRoutes {
   }
 
   private async prepareList(session: Session, bot: string, scope: Scope) {
-    const loaded = await this.load(session, bot, scope);
-    const { pages, build } = loaded;
-    const request = { load: async () => loaded, budget: pageNameBudget(1 + pages.filter(tree => "data" in tree.title).length) };
+    let loaded: Promise<Awaited<ReturnType<PageRoutes["load"]>>> | undefined = this.load(session, bot, scope);
+    // Resolve titles and fetch inputs before any check waits. Only the droppable memo keeps the build.
+    const { version, entries } = await loaded.then(({ pages, build }) => ({ version: build.version, entries: pages.map(tree => {
+      const fetch = "data" in tree.title ? tree.data[tree.title.data] : undefined;
+      return {
+        // `sourceHash` is the tree's own, so a reader can tell which pages changed without opening each.
+        info: { id: tree.id, access: tree.access, sourceHash: tree.sourceHash, ...(isGeneratedPage(tree) ? { generated: true } : {}) },
+        title: "data" in tree.title ? tree.title : { lit: String(resolveValue(tree.title, { config: build.config }) ?? "—") },
+        fetch: fetch ? { name: fetch.name,
+          args: Object.fromEntries(Object.entries(fetch.args).map(([key, value]) => [key, resolveValue(value, { config: build.config })])) } : undefined,
+      };
+    }) }));
+    const request = { load: () => loaded ??= this.load(session, bot, scope), drop: () => { loaded = undefined; },
+      budget: pageNameBudget(1 + entries.filter(entry => entry.fetch).length) };
     const turn = turns(PAGE_MENTION_LOOKUPS);
-    return Promise.all(pages.map(async tree => {
+    return Promise.all(entries.map(async ({ info, title, fetch }) => {
       let answer: PageAnswer | undefined;
-      if ("data" in tree.title) {
-        const fetch = tree.data[tree.title.data];
-        const args = Object.fromEntries(Object.entries(fetch.args).map(([key, value]) => [key, resolveValue(value, { config: build.config })]));
+      if (fetch) {
         this.guard.take(bot, session.user.id);
-        answer = await this.prepareRun(session, bot, scope, build.version, "data", fetch.name, args, randomUUID(), this.userNames(session, bot, scope, build.version), turn, request);
+        answer = await this.prepareRun(session, bot, scope, version, "data", fetch.name, fetch.args, randomUUID(), this.userNames(session, bot, scope, version), turn, request);
       }
-      // `sourceHash` is the tree's own, from the one build above: a reader can tell which pages changed without opening each.
-      return { info: { id: tree.id, access: tree.access, sourceHash: tree.sourceHash, ...(isGeneratedPage(tree) ? { generated: true } : {}) },
-        title: "data" in tree.title ? tree.title : { lit: String(resolveValue(tree.title, { config: build.config }) ?? "—") }, answer };
+      return { info, title, answer };
     }));
   }
 
@@ -420,6 +427,11 @@ export class PageRoutes {
         if (current.version !== version) throw new ApiError(409, "version_changed", "This page was updated. Reload");
         if (current.closed || current.rights !== prepared.event.call.rights) throw new ApiError(403, "page_forbidden", "You no longer have access");
       }
+    }
+    // Live dispatch uses only the event. Keep no per-request build while it waits for a turn or runs.
+    if (!scope.preview) {
+      prepared.loaded = undefined;
+      request?.drop?.();
     }
     return prepared;
   }

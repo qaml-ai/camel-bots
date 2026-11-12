@@ -559,6 +559,8 @@ test("security 9: preview routes reuse draft compilation for 30 seconds, with ne
   const routes = new PageRoutes(bots, {} as any), session = routeHarness([]).session();
   const scope = { guild: G, preview: true };
   const first = await bots.pageBuild(U, "bot", true, G);
+  assert.ok("script" in first, "preview builds keep the cached bundle's script");
+  assert.equal(first.script, "");
   const input = { ...scope, version: first.version, fetches: [{ name: "rows", args: {} }] };
   const [a, b, tree, list] = await Promise.all([
     routes.data(session, "bot", input), routes.data(session, "bot", input),
@@ -905,30 +907,39 @@ test("security 10: picker waits recheck live and preview revisions and reject ch
   }
 });
 
-// Real pageBuild, Versions.released/get and live runPage, with storage and dispatch counted at their boundaries.
-function fieldInvocationHarness(type: "text" | "member" | "channel" | "role", large = false) {
-  const manifest = { ui: { data: { draft: { access: "guildAdmin" } }, methods: { save: { access: "guildAdmin" } } } } as unknown as BotManifest;
-  const files = { "ui/index.tsx": page(`<Form action={bot.method("save")}><Field name="value" label="Value" type="${type}" /><Message of={bot.data("draft")} live /></Form>`),
+// Real pageBuild, Versions.releasedPage and live runPage, with storage and dispatch counted at their boundaries.
+function fieldInvocationHarness(type: "text" | "member" | "channel" | "role", large = false, options: { title?: boolean; holdRuns?: boolean } = {}) {
+  const manifest = { ui: { data: { draft: { access: "guildAdmin", input: { type: "object", properties: { value: { type: "string" } } } } }, methods: { save: { access: "guildAdmin" } } } } as unknown as BotManifest;
+  const main = page(`<Form action={bot.method("save")}><Field name="value" label="Value" type="${type}" /><Message of={bot.data("draft")} live /></Form>`);
+  const files = { "ui/index.tsx": options.title ? main.replace('title="Test" access="member"', `title={bot.data("draft", { value: "${U}" }).t} access="guildAdmin"`) : main,
     ...Object.fromEntries(large ? range(9).map(i => [`ui/f${i}.tsx`, page(`<Text>${"x".repeat(55_000)}${i}</Text>`)]) : []) };
   const compiled = compilePages(files, manifest);
   assert.deepEqual(compiled.problems, []);
   const encoded = JSON.stringify(compiled.pages), script = JSON.stringify(large ? "s".repeat(4 << 20) : "");
   const state = { version: 1, builds: 0, versions: 0, pointers: 0, rights: 0, lookups: 0, runs: 0 };
   const refs: WeakRef<object>[] = [];
+  const queries: string[] = [];
   let release!: () => void;
   const gate = new Promise<void>(resolve => { release = resolve; });
   const db = { query: async (sql: string) => {
+    queries.push(sql);
     if (sql === "select version from bot_releases where bot = $1") {
       state.pointers++; return { rows: [{ version: state.version }] };
     }
-    assert.match(sql, /from bot_versions where bot = \$1 and version = \$2/);
+    if (sql.includes("from bot_releases r")) {
+      assert.match(sql, /join bot_versions v on v.bot = r.bot and v.version = r.version where r.bot = \$1/);
+      state.pointers++;
+    } else assert.match(sql, /from bot_versions where bot = \$1 and version = \$2/);
     state.versions++;
-    return { rows: [{ version: state.version, script: JSON.parse(script), manifest: structuredClone(manifest), pages: JSON.parse(encoded), created_at: 0 }] };
+    // Model the database projection: an unused script must not be transferred or parsed in the first place.
+    return { rows: [{ version: state.version, ...(/\bscript\b|\*/.test(sql) ? { script: JSON.parse(script) } : {}),
+      manifest: structuredClone(manifest), pages: JSON.parse(encoded), created_at: 0 }] };
   } };
   const bots = new Bots({ db, versions: new Versions(db as any), rest: {}, admin: { directory: { bot: async () => ({ app: null }) } },
     dispatcher: { dispatch: async (event: any) => {
       state.runs++; assert.equal(event.version, state.version);
-      return { ran: true, outcome: { ok: true, result: event.op === "data" ? { content: "Hello" } : event.args } };
+      if (options.holdRuns) await gate;
+      return { ran: true, outcome: { ok: true, result: event.op === "data" ? { content: "Hello", t: "Title" } : event.args } };
     } },
   } as any);
   const pageBuild = bots.pageBuild.bind(bots);
@@ -946,7 +957,7 @@ function fieldInvocationHarness(type: "text" | "member" | "channel" | "role", la
   const scope = { guild: G, preview: false, version: 1 };
   const call = (value: string, id = "security-11-call") => routes.call(session, "bot", { ...scope, method: "save", args: { value }, id });
   const data = (value: string) => routes.data(session, "bot", { ...scope, fetches: [{ name: "draft", args: { value } }] });
-  return { bots, routes, session, scope, state, refs, release, call, data };
+  return { bots, routes, session, scope, state, refs, queries, release, call, data };
 }
 
 test("security 11: 30 data fetches waiting on member checks release their builds and hold under 20 MB", async t => {
@@ -1050,4 +1061,68 @@ test("security 11: known picker targets do not recheck; shared pending picker re
     assert.equal(h.state.rights, 8, `${type}: both waiting routes recheck rights`);
     assert.equal(h.state.builds, 3);
   }
+});
+
+test("security 12: live page builds neither read nor carry a script", async () => {
+  const h = fieldInvocationHarness("text", true);
+  const build = await h.bots.pageBuild(U, "bot", false, G);
+  assert.equal("script" in build, false);
+  assert.equal(build.version, 1);
+  assert.equal(build.pages?.length, 10);
+  assert.ok(build.manifest.ui?.methods?.save);
+  assert.equal(h.queries.length, 1, "the page and release pointer are read together");
+  assert.match(h.queries[0]!, /select v.version, v.manifest, v.pages from bot_releases/);
+  assert.doesNotMatch(h.queries[0]!, /\bscript\b|\*/);
+});
+
+test("security 12: 20 lists waiting on title member checks release their builds and hold under 20 MB", async t => {
+  if (!globalThis.gc) { t.skip("Run with node --expose-gc to measure retained heap"); return; }
+  const h = fieldInvocationHarness("member", true, { title: true });
+  await (h.routes as any).load(h.session, "bot", h.scope);
+  h.refs.length = 0;
+  await tick(); globalThis.gc();
+  const heap = () => { const usage = process.memoryUsage(); return usage.heapUsed + usage.external; };
+  const before = heap();
+  const pending = range(20).map(() => h.routes.list(h.session, "bot", h.scope));
+  try {
+    await tick(); await tick(); globalThis.gc();
+    assert.equal(h.state.lookups, 20, "list, title fetch and member check each spend one of the real 60 burst tokens");
+    assert.equal(h.state.runs, 0);
+    assert.equal(h.refs.length, 20);
+    assert.ok(h.refs.every(ref => ref.deref() === undefined), "neither list preparation nor its title fetches keep a build");
+    const held = heap() - before;
+    t.diagnostic(`20 waiting lists hold ${(held / 1_000_000).toFixed(2)} MB`);
+    assert.ok(held < 20_000_000, `held ${held} bytes across 20 lists`);
+  } finally { h.release(); }
+  const answers = await Promise.all(pending);
+  assert.ok(answers.every(entries => entries.length === 10 && entries.some(entry => entry.title === "Title")));
+  assert.equal(h.state.runs, 20);
+  assert.equal(h.state.builds, 21, "only the warmup and the requests' first loads read builds");
+});
+
+test("security 12: 60 live calls and 60 data requests with runs held open together hold under 20 MB", async t => {
+  if (!globalThis.gc) { t.skip("Run with node --expose-gc to measure retained heap"); return; }
+  const h = fieldInvocationHarness("text", true, { holdRuns: true });
+  await (h.routes as any).load(h.session, "bot", h.scope);
+  h.refs.length = 0;
+  await tick(); globalThis.gc();
+  const heap = () => { const usage = process.memoryUsage(); return usage.heapUsed + usage.external; };
+  const before = heap();
+  // Two viewers each fill their own burst. All 120 runs stay open during the same measurement.
+  const viewer = routeHarness([]).session(V);
+  const calls = range(60).map(i => h.call("Hello", `security-12-call-${i}`));
+  const data = range(60).map(() => h.routes.data(viewer, "bot", { ...h.scope, fetches: [{ name: "draft", args: { value: "Hello" } }] }));
+  try {
+    await tick(); await tick(); globalThis.gc();
+    assert.equal(h.state.lookups, 0);
+    assert.equal(h.state.runs, 120, "all calls and one-fetch requests reach dispatch under the real guard");
+    assert.equal(h.refs.length, 120);
+    assert.ok(h.refs.every(ref => ref.deref() === undefined), "live runs and data memos keep no per-request build");
+    const held = heap() - before;
+    t.diagnostic(`120 open live runs hold ${(held / 1_000_000).toFixed(2)} MB`);
+    assert.ok(held < 20_000_000, `held ${held} bytes across 120 runs`);
+  } finally { h.release(); }
+  assert.ok((await Promise.all(calls)).every(answer => answer.ok));
+  assert.ok((await Promise.all(data)).every(batch => batch[0]!.ok));
+  assert.equal(h.state.builds, 121, "only the warmup and the requests' first loads read builds");
 });

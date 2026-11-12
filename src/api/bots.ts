@@ -1039,7 +1039,7 @@ export class Bots {
       return { ...build, version, config, guild: choices.guilds.find(choice => choice.id === guild)!, generation, savedHash: revision?.savedHash };
     }
     if (!guild) throw badRequest("Choose a server");
-    const build = await this.deps.versions.released(bot);
+    const build = await this.deps.versions.releasedPage(bot);
     if (!build) throw notFound("This bot has no released page");
     const config = await new BotConfig(this.deps.db).snapshot(bot, "live", build.manifest.config, guild, true);
     return { ...build, config, guild: { id: guild, name: guild }, generation: undefined };
