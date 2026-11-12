@@ -223,6 +223,9 @@ for (const lang of ["en", "fr", "ja"] as const) {
       await rows.nth(1).locator("input").first().fill("Which server are you in?");
       await page.getByRole("button", { name: "Save questions" }).click();
       await expect(page.locator('[data-sonner-toast][data-type="success"]', { hasText: "Saved. 5 questions." })).toBeVisible();
+      // The list starts from the saved questions (a data default): after the save it shows all five, as saved.
+      await expect(rows).toHaveCount(5);
+      await expect(rows.nth(3).locator("input").first()).toHaveValue("Your age");
       await shot("28-saved");
       await toastsGone(page);
 

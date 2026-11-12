@@ -13,7 +13,7 @@ import type { PageMentions, PageScope } from "../pages";
  */
 
 export const KIT4_FORMS_ACCESS: { data: Record<string, PageAccess>; methods: Record<string, PageAccess> } = {
-  data: { k4_welcome_preview: "guildAdmin", k4_rules: "guildAdmin" },
+  data: { k4_welcome_preview: "guildAdmin", k4_rules: "guildAdmin", k4_panel: "guildAdmin" },
   methods: { k4_welcome_save: "guildAdmin", k4_questions_save: "guildAdmin", k4_roles_save: "guildAdmin", k4_replies_save: "guildAdmin", k4_rule_save: "guildAdmin", k4_announce: "guildAdmin", k4_hours_save: "guildAdmin" },
 };
 export const isKit4FormsData = (name: string): boolean => Object.hasOwn(KIT4_FORMS_ACCESS.data, name);
@@ -85,7 +85,8 @@ const TICKETS_TREE = tree("k4-tickets", "Support", [
   n("Section", { title: lit("Ticket form"), icon: lit("ticket"), description: lit("What someone answers when they open a ticket.") }, [
     n("Form", { action: lit("k4_questions_save"), submit: lit("Save questions") }, [
       n("FieldList", { name: lit("questions"), label: lit("Questions"), add: lit("Add a question"), min: lit(1), max: lit(5), hint: lit("Up to 5. People answer them in order."),
-        default: lit([{ label: "What do you need help with?", style: "long", must: true }, { label: "Your in-game name", style: "short", must: true, example: "GoblinKing42" }]) }, [
+        // The saved questions (kit 4: a FieldList's default may be a data field): after a save the list shows them.
+        default: data(0, "questions") }, [
         field({ name: "label", label: "Question", type: "text", required: true, max: 45 }),
         field({ name: "style", label: "Answer", type: "select", choices: [{ label: "Short", value: "short" }, { label: "Long", value: "long" }] }),
         field({ name: "example", label: "Example answer", type: "text", showIf: { key: "style", equals: "short" } }),
@@ -111,7 +112,7 @@ const TICKETS_TREE = tree("k4-tickets", "Support", [
       ]),
     ]),
   ]),
-], { methods: ["k4_questions_save", "k4_roles_save", "k4_replies_save"] });
+], { data: [{ name: "k4_panel", args: {} }], methods: ["k4_questions_save", "k4_roles_save", "k4_replies_save"] });
 
 const DAYS = [{ label: "Monday", value: "mon" }, { label: "Tuesday", value: "tue" }, { label: "Wednesday", value: "wed" }, { label: "Thursday", value: "thu" },
   { label: "Friday", value: "fri" }, { label: "Saturday", value: "sat" }, { label: "Sunday", value: "sun" }];
@@ -170,7 +171,14 @@ function welcomeOf(args: Record<string, unknown>): { value: unknown; mentions?: 
   };
 }
 
+/** The ticket form's questions as saved: what its FieldList starts from. One copy for the page load. */
+const FIRST_QUESTIONS: ReadonlyArray<Record<string, unknown>> = [{ label: "What do you need help with?", style: "long", must: true }, { label: "Your in-game name", style: "short", must: true, example: "GoblinKing42" }];
+let questions: Array<Record<string, unknown>> = FIRST_QUESTIONS.map(row => ({ ...row }));
+/** For tests: the questions as they first were. */
+export function resetKit4Forms() { questions = FIRST_QUESTIONS.map(row => ({ ...row })); }
+
 export function kit4FormsData(name: string, args: Record<string, unknown>): { value: unknown; mentions?: PageMentions } {
+  if (name === "k4_panel") return { value: { questions: questions.map(row => ({ ...row })) } };
   if (name === "k4_welcome_preview") {
     // A preview that fails, for its error state: a message with "fail" in it.
     if (typeof args.message === "string" && /\bfail\b/i.test(args.message)) throw new ApiError(500, "handler_error", "Error in data \"k4_welcome_preview\": Cannot read properties of undefined (reading 'name')");
@@ -205,6 +213,7 @@ export function kit4FormsCall(method: string, args: Record<string, unknown>, vie
         if (typeof row.label !== "string" || !row.label.trim()) invalid(`questions.${index}.label`, "Write the question.");
         if (/https?:|www\./i.test(row.label)) invalid(`questions.${index}.label`, "A question can't hold a link.");
       });
+      questions = rows.map(row => Object.fromEntries(["label", "style", "example", "must"].filter(key => Object.hasOwn(row, key)).map(key => [key, row[key] as unknown])));
       return { ok: true, done: `Saved. ${rows.length === 1 ? "1 question" : `${rows.length} questions`}.` };
     }
     case "k4_roles_save": {

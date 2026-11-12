@@ -9,9 +9,10 @@ import { MentionsScope } from "./mentions";
 
 /**
  * A Form's live preview (kit 4, spec 4: `<Message of={bot.data("welcomePreview")} live />` inside a Form): the bot's
- * message as it would post it with what is in the form now, not what was saved. Its fetch is its own. Until something
- * is changed it asks with its compiled args (the form's own args and its fields' defaults); after a change it asks
- * again with the form's values written over them, once the changes have stopped for half a second. The last answer
+ * message as it would post it with what is in the form now, not what was saved. Its fetch is its own. From the first
+ * draw it asks with exactly what Save would send (the Form's args, config, data and a Window's row resolved, each
+ * field as the method gets it, a field Save leaves out left out) over the preview's own args; after a change it asks
+ * again once the changes have stopped for half a second. The last answer
  * stays on screen while the next one loads, so the message never flashes back to its loading shape; a preview that
  * fails says so inside its frame, and the fields go on working.
  *
@@ -43,10 +44,12 @@ export function useSettled<T>(args: T, wait = PREVIEW_WAIT_MS, flush = 0): T {
   return settled.args;
 }
 
-export function LivePreview({ node, args, flush = 0 }: {
+export function LivePreview({ node, args, changed = false, flush = 0 }: {
   node: PageNode;
-  /** What the form would send now (`formArgs`), or null while nothing has been changed: the compiled args stand. */
-  args: Record<string, unknown> | null;
+  /** What the form would send now, every field it holds named (actions.tsx, `previewArgs`), written over the preview's own args. */
+  args: Record<string, unknown>;
+  /** Something in the form was changed since it opened or was saved. */
+  changed?: boolean;
   /** A count the form adds one to at each save that worked: the preview asks again at once with what the form shows. */
   flush?: number;
 }) {
@@ -55,7 +58,7 @@ export function LivePreview({ node, args, flush = 0 }: {
   const index = dataIndexOf(node.p?.of);
   const settled = useSettled(args, PREVIEW_WAIT_MS, flush);
   const indexes = useMemo(() => (index === undefined ? [] : [index]), [index]);
-  const over = useMemo(() => (index !== undefined && settled ? new Map([[index, settled]]) : undefined), [index, settled]);
+  const over = useMemo(() => (index !== undefined ? new Map([[index, settled]]) : undefined), [index, settled]);
   const row = useFetchRow();
   const { states, retry } = host.useData(indexes, { ...row, ...(over ? { args: over } : {}), keep: true });
   const state: DataState | undefined = index === undefined ? undefined : states.get(index);
@@ -65,12 +68,13 @@ export function LivePreview({ node, args, flush = 0 }: {
   const shape = props ? messageShape(props.of) : null;
   const sent = props && node.p?.time !== undefined ? pageDate(props.time)?.getTime() ?? null : null;
   // What the answer on screen was asked with: until the answer for what the form holds now lands, it is "Updating…".
-  const answered = useRef(JSON.stringify(null));
+  // Nothing before the first answer, so the first load says nothing.
+  const answered = useRef<string | null>(null);
   if (state?.status === "error" || (state?.status === "ready" && !state.stale)) answered.current = JSON.stringify(settled);
-  const updating = JSON.stringify(args) !== answered.current;
-  // No words while the form is as it was saved; from the first change, "Updating…" until the new answer is in, then
-  // "Not saved yet".
-  const note = updating ? t("Updating…") : args !== null ? t("Not saved yet") : null;
+  const updating = answered.current !== null && JSON.stringify(args) !== answered.current;
+  // No words while the form is as it opened or was saved; from the first change, "Updating…" until the new answer is
+  // in, then "Not saved yet".
+  const note = updating ? t("Updating…") : changed ? t("Not saved yet") : null;
   return <aside className="dash-form-preview" aria-label={t("Preview")} aria-busy={state?.status === "loading" || updating || undefined}>
     <div className="dash-form-preview-head">
       <span className="dash-form-preview-title">{t("Preview")}</span>

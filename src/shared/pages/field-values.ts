@@ -2,8 +2,11 @@
 export const pageTime = (value: unknown): value is string =>
   typeof value === "string" && value.length === 5 && /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(value);
 
-// /^\p{RGI_Emoji}$/v, constructed so this module also typechecks with the ES2023 target.
-const rgiEmoji = new RegExp("^\\p{RGI_Emoji}$", "v");
+// /^\p{RGI_Emoji}$/v, constructed so this module also typechecks with the ES2023 target. The web app imports this
+// module too (the showIf matcher), and a browser without the `v` flag (Safari before 17) throws on it: there the
+// module still loads, and only `pageEmoji`, which the web doesn't call, can't read a unicode emoji.
+let rgiEmoji: RegExp | null = null;
+try { rgiEmoji = new RegExp("^\\p{RGI_Emoji}$", "v"); } catch { /* an engine without the v flag */ }
 export const PAGE_CUSTOM_EMOJI = /^<a?:([A-Za-z0-9_]{2,32}):(\d{15,21})>$/;
 export function pageCustomEmoji(value: unknown): { name: string; id: string } | undefined {
   if (typeof value !== "string") return;
@@ -11,7 +14,7 @@ export function pageCustomEmoji(value: unknown): { name: string; id: string } | 
   return match?.[0] === value ? { name: match[1], id: match[2] } : undefined;
 }
 export const pageEmoji = (value: unknown): boolean =>
-  typeof value === "string" && (rgiEmoji.exec(value)?.[0] === value || pageCustomEmoji(value) !== undefined);
+  typeof value === "string" && (rgiEmoji?.exec(value)?.[0] === value || pageCustomEmoji(value) !== undefined);
 
 /** Older tabs submit colour text. Only six hex digits, with an optional #, can become an integer. */
 export function pageColor(value: unknown): number | undefined {

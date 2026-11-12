@@ -2,7 +2,8 @@ import { createContext, useCallback, useContext, useEffect, useId, useLayoutEffe
 import { Check, ChevronDown, CircleAlert } from "lucide-react";
 import { AlertDialog as AlertDialogPrimitive, Popover as PopoverPrimitive } from "radix-ui";
 import { toast } from "sonner";
-import { isPageNode, resolveProps, resolveValue, type PageFormat, type PageNode, type PageResolver } from "@shared/pages";
+import { formPreviewArgs, isPageNode, resolveProps, resolveValue, type PageFormat, type PageNode, type PageResolver } from "@shared/pages";
+import { showIfMatches } from "@shared/pages/field-values";
 import { parseDuration } from "@shared/bot-config";
 import { Dots } from "@/components/discord/dots";
 import { AlertDialog, AlertDialogOverlay, AlertDialogPortal } from "@/components/ui/alert-dialog";
@@ -277,8 +278,10 @@ function useHeldTop(): (element: HTMLElement | null) => void {
  */
 function ModalScroll({ children }: { children: ReactNode }) {
   const box = useRef<HTMLDivElement>(null);
+  const inner = useRef<HTMLDivElement>(null);
+  // Watched once for the window's life: its own size (the screen's), and its content's, whatever the fields do.
   useLayoutEffect(() => {
-    const element = box.current;
+    const element = box.current, content = inner.current;
     if (!element) return;
     const mark = () => {
       const top = element.scrollTop > 0, more = element.scrollTop + element.clientHeight < element.scrollHeight - 1;
@@ -289,10 +292,10 @@ function ModalScroll({ children }: { children: ReactNode }) {
     element.addEventListener("scroll", mark, { passive: true });
     const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(mark);
     observer?.observe(element);
-    for (const child of element.children) observer?.observe(child);
+    if (content) observer?.observe(content);
     return () => { element.removeEventListener("scroll", mark); observer?.disconnect(); };
-  });
-  return <div ref={box} className="dash-modal-scroll">{children}</div>;
+  }, []);
+  return <div ref={box} className="dash-modal-scroll"><div ref={inner} className="dash-modal-scroll-in">{children}</div></div>;
 }
 
 /**
@@ -432,8 +435,8 @@ export type FieldValue = string | boolean | string[];
 const PICKS: ReadonlySet<FieldType> = new Set(["channel", "role", "member"]);
 /** The most a `multiple` field may hold, and what it holds with no `max` of its own. */
 export const MOST_PICKS = 25;
-/** Kit 4: the most words a `text multiple` may hold (Discord's AutoMod keyword list), and the most characters of one. */
-export const MOST_WORDS = 1000, WORD_CHARS = 100;
+/** Kit 4: the most words a `text multiple` may hold (500, so the list fits a 32 KiB save), and the most characters of one. */
+export const MOST_WORDS = 500, WORD_CHARS = 100;
 
 /**
  * Kit 4 (`showIf={{ key, equals }}`): the field shows only while the earlier field `key` holds one of `equals` (for a
@@ -508,20 +511,16 @@ function showIfOf(raw: unknown): ShowIf | undefined {
  * it names must be one of `fields` (a sibling; one hidden by `when` hides it too). There are no chains (the compiler
  * refuses them), so the named field's own `showIf` is not followed. Compared as text, so a choice `1` matches 1.
  */
-export function fieldShows(field: FieldSpec, fields: readonly FieldSpec[], values: Readonly<Record<string, FieldValue>>): boolean {
+export function fieldShows(field: FieldSpec, fields: readonly FieldSpec[], values: Readonly<Record<string, FieldValue>>, zone = localZone()): boolean {
   if (!field.showIf) return true;
   const key = field.showIf.key;
   const controller = fields.find(one => one.name === key && one !== field);
-  return controller ? matches(controller, values[key] ?? controller.initial, field.showIf.equals) : false;
-}
-function matches(controller: FieldSpec, value: FieldValue, equals: readonly unknown[]): boolean {
-  const wanted = equals.map(one => String(one));
-  if (Array.isArray(value)) return value.some(one => wanted.includes(one));
-  if (typeof value === "boolean") return wanted.includes(String(value));
-  return wanted.includes(controller.type === "text" ? value.trim() : value);
+  // What the named field would send (a choice's own value, untrimmed words, nothing for an empty one), read by the
+  // matcher the server reads it with (`pageVisibleArgs`), so the two never disagree on what shows.
+  return controller ? showIfMatches(sentValue(controller, values[key] ?? controller.initial, zone).value, field.showIf.equals) : false;
 }
 /** The fields that show now, in their order. */
-export const shownFields = (fields: readonly FieldSpec[], values: Readonly<Record<string, FieldValue>>) => fields.filter(field => fieldShows(field, fields, values));
+export const shownFields = (fields: readonly FieldSpec[], values: Readonly<Record<string, FieldValue>>, zone = localZone()) => fields.filter(field => fieldShows(field, fields, values, zone));
 
 /**
  * A Form's or a Button's fields. A Field whose `when` is nothing is left out here (kit 2): it is not drawn, not
@@ -539,7 +538,7 @@ export function fieldsOf(node: PageNode, at: PageResolver, zone = localZone()): 
     // Kit 3: `multiple` on a select or a picker only; kit 4 on text (chips); elsewhere it means nothing (as an older tab reads it).
     const multiple = p.multiple === true && (type === "select" || type === "text" || PICKS.has(type));
     const choices = Array.isArray(p.choices) ? p.choices.flatMap((choice: unknown) => choice && typeof choice === "object" && "value" in choice ? [{ label: plain((choice as { label?: unknown }).label ?? (choice as { value: unknown }).value), value: (choice as { value: unknown }).value }] : []) : [];
-    // With `multiple`, `max` is how many may be picked: 1 to 25 (words: 1 to 1,000). Its old meaning stays for text and number.
+    // With `multiple`, `max` is how many may be picked: 1 to 25 (words: 1 to 500). Its old meaning stays for text and number.
     const most = type === "text" ? MOST_WORDS : MOST_PICKS;
     const max = typeof p.max === "number" && Number.isFinite(p.max) ? (multiple ? Math.min(most, Math.max(1, Math.floor(p.max))) : p.max) : undefined;
     const channelTypes = type === "channel" && Array.isArray(p.channelTypes) ? p.channelTypes.filter((kind: unknown): kind is string => typeof kind === "string") : undefined;
@@ -564,30 +563,45 @@ export function fieldsOf(node: PageNode, at: PageResolver, zone = localZone()): 
  */
 export function formArgs(fields: readonly FieldSpec[], values: Readonly<Record<string, FieldValue>>, base: unknown, zone = localZone()): Record<string, unknown> {
   const out: Record<string, unknown> = { ...(base && typeof base === "object" ? base as Record<string, unknown> : {}) };
-  for (const field of shownFields(fields, values)) {
-    const raw = values[field.name] ?? field.initial;
-    if (field.type === "boolean") out[field.name] = raw === true;
-    else if (field.multiple) {
-      const picked = [...new Set(Array.isArray(raw) ? raw : [])];
-      out[field.name] = field.type === "select" ? field.choices.filter(choice => picked.includes(String(choice.value))).map(choice => choice.value) : picked;
-    } else if (raw === "" || raw === undefined || typeof raw !== "string") continue;
-    else if (field.type === "number") out[field.name] = Number(raw);
-    else if (field.type === "select") out[field.name] = field.choices.find(choice => String(choice.value) === raw)?.value ?? raw;
-    else if (field.type === "date") { if (parseDay(raw)) out[field.name] = raw.trim(); }
-    else if (field.type === "datetime") {
-      const { day, time } = splitWall(raw);
-      const picked = parseDay(day), clock = parseClock(time);
-      if (picked && clock) out[field.name] = utcIso(picked, clock, field.zone ?? zone);
-    } else if (field.type === "duration") {
-      const ms = durationMs(raw);
-      if (ms !== null) out[field.name] = ms;
-    } else if (field.type === "color") {
-      const hex = colourText(raw);
-      if (hex) out[field.name] = Number.parseInt(hex.slice(1), 16);
-    } else if (field.type === "time") { if (parseClock(raw)) out[field.name] = raw; }
-    else out[field.name] = field.type === "emoji" ? raw.trim() : raw;
+  for (const field of shownFields(fields, values, zone)) {
+    const sent = sentValue(field, values[field.name] ?? field.initial, zone);
+    if (sent.has) out[field.name] = sent.value;
   }
   return out;
+}
+
+/**
+ * What one field sends for what it holds (`formArgs`), and whether it sends anything: a switch true or false, a list
+ * (no repeats; a select's in its choices' order), a number, a choice's own value, a day, a moment in UTC, whole ms, a
+ * colour's integer, a time, an emoji, words as typed. An empty text or number, and what isn't whole yet, send nothing.
+ */
+export function sentValue(field: FieldSpec, raw: FieldValue | undefined, zone = localZone()): { has: boolean; value?: unknown } {
+  const none = { has: false } as const;
+  const some = (value: unknown) => ({ has: true, value });
+  if (field.type === "boolean") return some(raw === true);
+  if (field.multiple) {
+    const picked = [...new Set(Array.isArray(raw) ? raw : [])];
+    return some(field.type === "select" ? field.choices.filter(choice => picked.includes(String(choice.value))).map(choice => choice.value) : picked);
+  }
+  if (raw === "" || raw === undefined || typeof raw !== "string") return none;
+  if (field.type === "number") return some(Number(raw));
+  if (field.type === "select") return some(field.choices.find(choice => String(choice.value) === raw)?.value ?? raw);
+  if (field.type === "date") return parseDay(raw) ? some(raw.trim()) : none;
+  if (field.type === "datetime") {
+    const { day, time } = splitWall(raw);
+    const picked = parseDay(day), clock = parseClock(time);
+    return picked && clock ? some(utcIso(picked, clock, field.zone ?? zone)) : none;
+  }
+  if (field.type === "duration") {
+    const ms = durationMs(raw);
+    return ms !== null ? some(ms) : none;
+  }
+  if (field.type === "color") {
+    const hex = colourText(raw);
+    return hex ? some(Number.parseInt(hex.slice(1), 16)) : none;
+  }
+  if (field.type === "time") return parseClock(raw) ? some(raw) : none;
+  return some(field.type === "emoji" ? raw.trim() : raw);
 }
 
 /**
@@ -1061,8 +1075,14 @@ export function FormBlock({ node, at, props, place = "page" }: { node: PageNode;
   const confirm = typeof props.confirm === "string" && props.confirm ? props.confirm : undefined;
   const rowsOf = (list: ListSpec) => rows[list.name] ?? list.initial;
   const cellId = (list: ListSpec, row: ListRow, field: FieldSpec) => `${base}-${list.name}-${row.key}-${field.name}`;
-  /** What the form sends now: its args, the shown fields' values, each FieldList's rows. */
+  /** What the form sends now (Save's call, and its live preview): its args, the shown fields' values, each FieldList's rows. */
   const argsNow = () => ({ ...formArgs(fields, values, props.args), ...Object.fromEntries(lists.map(list => [list.name, listArgs(list, rowsOf(list))])) });
+  /**
+   * What a live preview asks with, from the first draw: what Save would send, over the preview's own args. Every field
+   * and list the Form holds is named, `undefined` where Save sends nothing (an emptied field, one `showIf` or `when`
+   * hides), so the compiled copy of its default never stands in for it (`fetchArgs` drops an undefined).
+   */
+  const previewArgs = () => ({ ...Object.fromEntries([...formPreviewArgs(node).names].map(name => [name, undefined])), ...argsNow() });
   const forget = (key: string) => setProblems(old => (Object.hasOwn(old, key) ? Object.fromEntries(Object.entries(old).filter(([name]) => name !== key)) : old));
   /** Sends the form; false when a call of it was already running, so this press did nothing. */
   const run = async (): Promise<boolean> => {
@@ -1162,7 +1182,7 @@ export function FormBlock({ node, at, props, place = "page" }: { node: PageNode;
   return <form ref={form} noValidate aria-busy={action.busy || undefined} className={cn("dash-form", place === "page" && "dash-card", flat && "dash-form-flat", labelled && "has-labels", live && "has-preview")} onSubmit={event => { event.preventDefault(); send(); }}>
     {live ? <>
       <div className="dash-form-fields">{items}</div>
-      <LivePreview node={live} args={changed ? argsNow() : null} flush={saves} />
+      <LivePreview node={live} args={previewArgs()} changed={changed} flush={saves} />
       <div className="dash-form-foot">{button}{problemLine}</div>
     </> : <>{items}{button}{problemLine}</>}
     {asking ? <Confirm question={confirm!} action={submitLabel} tone="default" busy={action.busy} onCancel={() => setAsking(false)} onConfirm={() => void run().then(ran => { if (ran) setAsking(false); }, () => setAsking(false))} /> : null}

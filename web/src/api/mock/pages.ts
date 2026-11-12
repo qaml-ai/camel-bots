@@ -7,7 +7,7 @@ import { GIVEAWAYS_TREE, isKit3Data, isKit3Method, KIT3_ACCESS, kit3Book, kit3Ca
 import { isKit3Data as isKit3PartsData, isKit3Method as isKit3PartsMethod, KIT3_ACCESS as KIT3_PARTS_ACCESS, kit3Data as kit3PartsData, KIT3_TREES } from "./pages-kit3";
 import { LEADERBOARD_TREE, TICKETS_TREE } from "./pages-trees";
 import { isKit4PartsData, isKit4PartsMethod, KIT4_PARTS_ACCESS, kit4PartsBook, kit4PartsCall, kit4PartsData, KIT4_PARTS_TREES, type Kit4PartsBook } from "./pages-kit4-parts";
-import { isKit4FormsData, isKit4FormsMethod, KIT4_FORMS_ACCESS, KIT4_FORMS_TREES, kit4FormsCall, kit4FormsData } from "./pages-kit4-forms";
+import { isKit4FormsData, isKit4FormsMethod, KIT4_FORMS_ACCESS, KIT4_FORMS_TREES, kit4FormsCall, kit4FormsData, resetKit4Forms } from "./pages-kit4-forms";
 
 /**
  * The pages routes, imitated (docs/design/pages.md §3–§4): bot_mochi has the doc's two example pages (the leaderboard
@@ -365,5 +365,6 @@ export const mockPages = {
   reset() {
     books.live = fresh(false);
     books.preview = fresh(true);
+    resetKit4Forms();
   },
 };
