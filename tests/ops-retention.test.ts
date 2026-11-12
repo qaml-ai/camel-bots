@@ -9,40 +9,43 @@ import assert from "node:assert/strict";
 import { BOT_ROLLUP_KEY, keepDeletedBot, rollUpBots } from "../src/ops/activity.ts";
 import { opsTools } from "../src/ops/mcp.ts";
 import type { Db } from "../src/db.ts";
-import { testDatabase } from "./storage-helpers.ts";
+import { lastTenth, testDatabase } from "./storage-helpers.ts";
 
 /** The team's Discord user (OPS_MCP_USERS here); a pw_ account is the team's too. */
 const TEAM = "300000000000000900";
 const ANA = "300000000000000001";
 
-/** A fresh schema, and its tools as the team's dashboard calls them (the input parsed as /ops/mcp parses it). */
+/**
+ * A fresh schema whose clock stands still at one moment, `now`, the last tenth of a second of a day (testDatabase's
+ * `now`), with the times of clock(now), and its tools as the team's dashboard calls them (the input parsed as /ops/mcp
+ * parses it). The rows, rollups, tools and the days a test expects all read that moment. On the database's clock, a
+ * test running across midnight made its rows on one day and read them on the next.
+ */
 async function world() {
-  const { pool } = await testDatabase();
+  const now = lastTenth();
+  const { pool } = await testDatabase({ now });
   const db = pool();
   const tools = opsTools(db, [TEAM]);
   const tool = (name: string) => tools.find(entry => entry.name === name)!;
   const rows = async (name: string, args: Record<string, unknown> = {}) => (await tool(name).run(tool(name).input.parse(args))).rows as any[];
-  return { db, tool, rows };
+  return { db, tool, rows, now, ...clock(now) };
 }
 
 /**
- * Times for rows and checks, as of `now` (one fixed moment, in SQL as `NOW`), or else as of the database's clock when
- * each statement runs: `day(n)`, the UTC day `n` days back, in SQL, and `at(n)` noon on it; `TODAY_AT`, a moment today
- * (UTC) already past: a minute ago, or midnight just gone; `dayAgo(n)`, the UTC day `n` days back, as the tools write it.
+ * Times for rows and checks, as of `now` (in SQL as `NOW`): `day(n)`, the UTC day `n` days back, in SQL, and `at(n)`
+ * noon on it; `TODAY_AT`, a moment today (UTC) already past: a minute ago, or midnight just gone; `dayAgo(n)`, the UTC
+ * day `n` days back, as the tools write it.
  */
-function clock(now?: Date) {
-  const NOW = now ? `'${now.toISOString()}'::timestamptz` : "now()";
+function clock(now: Date) {
+  const NOW = `'${now.toISOString()}'::timestamptz`;
   const day = (n: number) => `((${NOW} at time zone 'utc')::date - ${n})`;
   return {
     NOW, day,
     at: (n: number) => `((${day(n)} + time '12:00') at time zone 'utc')`,
     TODAY_AT: `greatest(${NOW} - interval '1 minute', (${NOW} at time zone 'utc')::date::timestamp at time zone 'utc')`,
-    dayAgo: (n: number) => new Date((now?.getTime() ?? Date.now()) - n * 86_400_000).toISOString().slice(0, 10),
+    dayAgo: (n: number) => new Date(now.getTime() - n * 86_400_000).toISOString().slice(0, 10),
   };
 }
-const { day, at, TODAY_AT, dayAgo } = clock();
-/** 23:59:59.9 UTC yesterday: the last tenth of a second of a day, when a day worked out twice moves on to the next. */
-const lastTenth = () => new Date(Math.floor(Date.now() / 86_400_000) * 86_400_000 - 100);
 
 /** A bot event: `when` is SQL (at(n), TODAY_AT); acted and worked as Dispatcher.record writes them (null: from before). */
 const event = (db: Db, bot: string, when: string, kind: string, fields: { ok?: boolean; acted?: boolean | null; worked?: boolean | null } = {}) =>
@@ -67,12 +70,10 @@ async function deleteRows(db: Db, bot: string) {
 }
 
 test("the bot rollup keeps bots' lives and days in use: used and quiet count; heard, failed, untracked and AI work don't; again, the same rows", async () => {
-  const { db } = await world();
   // Its rows and every rollup as of one moment, the last tenth of a second of a day. As of the clock instead, a run
   // started at 23:59:57 UTC (2026-11-11) had the second rollup read its last minutes as two days, one each side of
   // midnight.
-  const now = lastTenth();
-  const { NOW, at, TODAY_AT, dayAgo } = clock(now);
+  const { db, now, NOW, at, TODAY_AT, dayAgo } = await world();
   const [R1, R2, R3, ORPHAN] = ["b0000000000000r01", "b0000000000000r02", "b0000000000000r03", "b0000000000000r09"];
   await db.query("insert into users (id, name) values ($1, 'Ana'), ($2, 'Teammate')", [ANA, TEAM]);
   // Ana's bot, made 12 days ago, live 10 days ago (and again 3 days ago); her draft, never published; the team's bot.
@@ -147,7 +148,7 @@ test("the bot rollup keeps bots' lives and days in use: used and quiet count; he
 });
 
 test("a deleted bot's days stay, those no rollup read yet too; the next rollup anonymizes them, and removes the team's", async () => {
-  const { db, rows } = await world();
+  const { db, rows, now, day, at, TODAY_AT, dayAgo } = await world();
   const DEE = "300000000000000002", REVIEWER = "pw_retention000001";
   const [GONE, KEPT, QUICK, TEAMS, REVIEWED] = ["b0000000000000g01", "b0000000000000g02", "b0000000000000g03", "b0000000000000g04", "b0000000000000g05"];
   await db.query("insert into users (id, name) values ($1, 'Ana'), ($2, 'Dee'), ($3, 'Teammate'), ($4, 'Reviewer')", [ANA, DEE, TEAM, REVIEWER]);
@@ -183,7 +184,7 @@ test("a deleted bot's days stay, those no rollup read yet too; the next rollup a
 
   // A day of a bot gone with no life kept (made after a round and deleted before the next by a node from before this
   // release, without keepDeletedBot): nothing to keep it by.
-  await db.query("insert into bot_days (bot, owner, day) values ('b0000000000000g06', $1, (now() at time zone 'utc')::date)", [DEE]);
+  await db.query(`insert into bot_days (bot, owner, day) values ('b0000000000000g06', $1, ${day(0)})`, [DEE]);
 
   // The next rollup: Dee's two under random ids with no owner, their times cut to the UTC day; the team's gone, and the
   // day of the one never kept.
@@ -201,7 +202,7 @@ test("a deleted bot's days stay, those no rollup read yet too; the next rollup a
     for (const time of [row.created_at, row.first_live_at, row.deleted_at]) assert.equal((time as Date).toISOString().slice(10), "T00:00:00.000Z");
   }
   const anonymousOf = (live: Date) => anonymous.find(row => row.first_live_at.toISOString().slice(0, 10) === live.toISOString().slice(0, 10))!;
-  const [goneNow, quickNow] = [anonymousOf(firstLive), anonymousOf(new Date())];
+  const [goneNow, quickNow] = [anonymousOf(firstLive), anonymousOf(now)];
   assert.notEqual(goneNow.bot, quickNow.bot);
   assert.deepEqual(days.filter(row => row.bot === goneNow.bot).map(row => [row.owner, row.day]), [[null, dayAgo(14)], [null, dayAgo(1)], [null, dayAgo(0)]]);
   assert.deepEqual(days.filter(row => row.bot === quickNow.bot).map(row => [row.owner, row.day]), [[null, dayAgo(0)]]);
@@ -218,7 +219,7 @@ test("a deleted bot's days stay, those no rollup read yet too; the next rollup a
   const fifteen = (await rows("actives", { days: 15 })).find(entry => entry.day === dayAgo(14));
   assert.equal(fifteen.bots, 1);
   const weekOf = (n: number) => {
-    const date = new Date(Date.now() - n * 86_400_000);
+    const date = new Date(now.getTime() - n * 86_400_000);
     date.setUTCDate(date.getUTCDate() - ((date.getUTCDay() + 6) % 7));
     return date.toISOString().slice(0, 10);
   };
@@ -228,7 +229,7 @@ test("a deleted bot's days stay, those no rollup read yet too; the next rollup a
 });
 
 test("actives: per UTC day, who was active that day and in the 7 and 30 days ending it, and of the 7 days' ones who is new, returning or back, and who was lost", async () => {
-  const { db, tool, rows } = await world();
+  const { db, tool, rows, day, at, TODAY_AT, dayAgo } = await world();
   const people = ["P1", "P2", "P3", "P4", "P5", "P6", "P7", "P8", "P9"].map((name, index) => ({ name, id: `30000000000000010${index}` }));
   const id = (name: string) => people.find(person => person.name === name)!.id;
   await db.query("insert into users (id, name) select unnest($1::text[]), unnest($2::text[])", [people.map(person => person.id), people.map(person => person.name)]);
@@ -302,12 +303,12 @@ test("actives: per UTC day, who was active that day and in the 7 and 30 days end
 });
 
 test("bot_cohorts: outside bots by the UTC week they went live, and how many were in use each week since; never used, deleted, minimum, complete", async () => {
-  const { db, tool, rows } = await world();
+  const { db, tool, rows, now, NOW, TODAY_AT } = await world();
   await db.query("insert into users (id, name) values ($1, 'Ana'), ($2, 'Teammate')", [ANA, TEAM]);
   // Mondays (UTC) n days before this week's, in SQL, and as the tools write them; today's day of the week (0: Monday).
-  const monday = (n: number) => `(date_trunc('week', (now() at time zone 'utc')::date::timestamp)::date - ${n})`;
+  const monday = (n: number) => `(date_trunc('week', (${NOW} at time zone 'utc')::date::timestamp)::date - ${n})`;
   const noon = (n: number, plus = 0) => `((${monday(n)} + ${plus} + time '12:00') at time zone 'utc')`;
-  const weekday = (new Date().getUTCDay() + 6) % 7;
+  const weekday = (now.getUTCDay() + 6) % 7;
   const [weeks21, weeks7, weeks0] = (await db.query(`select to_char(${monday(21)}, 'YYYY-MM-DD') as a, to_char(${monday(7)}, 'YYYY-MM-DD') as b, to_char(${monday(0)}, 'YYYY-MM-DD') as c`)).rows
     .map(row => [row.a, row.b, row.c])[0];
   const bot = (name: string) => `b0000000000000${name}`;

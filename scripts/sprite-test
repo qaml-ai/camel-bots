@@ -24,9 +24,13 @@ sprite_build_path=sandbox/v8-exec
 # the web app's screenshots show Japanese titles as people see them.
 sprite_apt="postgresql-client gcc libc6-dev libseccomp-dev libsqlite3-dev fonts-noto-cjk"
 sprite_pg_env=TEST_DATABASE_URL
+# /dev/shm as CI's runners have it (half their memory; a sprite's is 64 MB): the template tests keep their bots' databases
+# there, off the disk (tests/template-harness.ts). It takes memory only as files fill it. A stopped run's go.
 read -r -d '' sprite_prepare <<'PREPARE' || true
 [ "$(cat ~/.v8 2>/dev/null)" = "$build" ] || { echo '== building v8-exec (sandbox/v8-exec changed)'; npm run -s build:v8-exec >/dev/null && sync && echo "$build" > ~/.v8; } || exit 1
 npm run -s build:native >/dev/null || { echo '== build:native failed'; exit 1; }
+[ "$(df -k --output=size /dev/shm | tail -1)" -ge 2097152 ] || sudo -n mount -o remount,size=2G /dev/shm || echo '== /dev/shm stays small: the template tests keep their databases on disk'
+rm -rf /dev/shm/camel-template-rig-*
 PREPARE
 # CI's pass (.github/actions/ci-test and ci-web): each shard runs its part of the unit suite, shard 1 the rest.
 sprite_default_job() { echo "bash scripts/sprite-checks $1 $2"; }

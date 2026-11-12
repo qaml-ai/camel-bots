@@ -263,6 +263,36 @@ returned. It now ends the turn while the preview waits, and takes under a second
 
 ## Flaky tests fixed
 
+- tests/templates-leveling.test.ts, "day one at 250000 rows" (#784's full run, once: "The statement ran longer than
+  1000 ms"): not a slow query. Alone on a sprite its slowest statement is the reset batch, 47 to 124 ms. With 12
+  copies at once on one sprite, origin/main failed 9 and 14 of 60 files in two runs, and the statements that ran out
+  of time (counts, mostly) used 4 to 78 ms of CPU and a second of wall time: the disk was saturated (writeback up to
+  320 MB/s, iowait up to 55%), the rig's database was on it, and the statement deadline (live's 1 s, guard.c) is
+  wall-clock. The template rig keeps its database in /dev/shm now when it has a gigabyte free (CI's runners give it
+  half their memory), and scripts/sprite-test gives the pool's sprites 2 GB (theirs is 64 MB). The limit and the guard
+  stay live's. 0 of 60 failed in each of two runs at the same load, the slowest statement 347 ms (118 ms of CPU), with
+  /dev/shm at 638 MB at most.
+
+- web/e2e/discord-voice-announcement-mobile.spec.ts, "phone: penny's LiveBar wins; …" (#784's full browser run,
+  once): the bar slides in for 300 ms and counts as visible from its first frame, so the test measured × while it was
+  still moving (133 to 167 ms in on an idle sprite, up to 0.4 px between two reads). Its taps go 21.5 px from ×'s
+  middle, inside a 22 px reach: on a busy machine the next step came later, the bar had moved up, and they missed.
+  With 100 ms between measuring × and tapping round it, 9 of 10 runs failed. The test now waits for the bar's
+  animations to end (`settled`) before measuring: 60 of 60 runs pass at 8 workers beside two full shards of 4, and 10
+  of 10 with the 100 ms gap.
+
+- tests/ops-retention.test.ts (the deleted bots, actives and bot_cohorts tests) and tests/ops-event-rollup.test.ts
+  (left by #780): they made their rows on the database's clock, one statement at a time, and worked out the days they
+  expected from `Date.now()`, while the rollups and tools read the database's clock themselves. A run across UTC
+  midnight put the rows on one day and the checks on the next. With both clocks started just before midnight as each
+  test began, the deleted bots and actives tests failed from 23:59:59.8, the event backfill at 23:59:59.8, and
+  bot_cohorts, from Sunday into Monday (its weeks), at 23:59:59.95.
+  `testDatabase({ now })` (tests/storage-helpers.ts) now stops a schema's clock: its own now() comes before Postgres's
+  in the search path and is made before the migrations, so the tables' defaults, the code under test and the dashboard
+  queries all read that moment. Every test in both files runs as of 23:59:59.9 UTC the day before (`lastTenth`), and
+  passes with the clock started at each moment from 23:59:57 to 23:59:59.95, on a weekday and from Sunday into Monday.
+  As that moment is never today, anything still reading Postgres's own clock would fail every run.
+
 - web/e2e/discord-chat-server-copy.spec.ts, "the ⋯ menu names the server copied, …" (found in a kit 4 browser run,
   2026-11-11; 1 of 30 runs failed at `--repeat-each=30 --workers=6`, on origin/main as on the branch, each with
   "Target page, context or browser has been closed" at Authorize): the pretend Discord tab closes itself in the

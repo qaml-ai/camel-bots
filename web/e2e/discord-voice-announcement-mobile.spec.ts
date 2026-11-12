@@ -15,6 +15,12 @@ const copy = ANNOUNCEMENT_COPY[VOICE_ANNOUNCEMENT];
 const bar = (page: Page) => page.getByRole("region", { name: copy.headline });
 const box = (page: Page) => page.getByRole("combobox", { name: "Message camel-builder" });
 const noSideScroll = async (page: Page) => expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+/**
+ * Once the bar's way in (300 ms, sliding up 4 px) is over. It is visible from its first frame, so measured straight
+ * after, it is still moving: the × was measured 133 to 167 ms in, and on a busy machine the next step comes later, with
+ * the bar higher, so the taps 21.5 px around ×'s middle fell outside its 22 px reach.
+ */
+const settled = (page: Page) => bar(page).evaluate((element) => Promise.all(element.getAnimations({ subtree: true }).map((animation) => animation.finished.catch(() => {}))));
 /** `VOICE_BAR_SHOTS=<dir>`: screenshots there, once the box's glow is over. */
 const shot = process.env.VOICE_BAR_SHOTS;
 const snap = async (page: Page, file: string, part?: Locator) => {
@@ -41,6 +47,7 @@ test("phone: penny's LiveBar wins; on mochi the bar is one short row over the bo
 
   await box(page).fill("@mochi ");
   await expect(bar(page)).toBeVisible();
+  await settled(page);
   await noSideScroll(page);
   const area = (await bar(page).boundingBox())!;
   const field = (await box(page).boundingBox())!;

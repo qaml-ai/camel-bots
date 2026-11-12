@@ -7,7 +7,7 @@
 // given. A module's dashboard page (ui/<id>.tsx) is compiled by the real page compiler, and its data and methods are
 // called as camel calls them (`page`, `pageAs` and PAGE_PEOPLE). templates/README.md ("Testing a module") says how to
 // use it.
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, statfsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { lintDraft } from "../src/api/draft-lint.ts";
@@ -25,6 +25,21 @@ import { assembleTemplate } from "../src/templates/assemble.ts";
 import type { AgentSendOptions, BotEvent, BotHost, BotManifest, BotVersion, CommandPermission, DecisionItem, EventOutcome, Feeds, FetchedMessage, FetchOptions, HandlerName, Json, RobloxHost, SqlRow, SqlValue, TwitchHost } from "../src/types.ts";
 
 export const BOT = "btemplatetest0001";
+/**
+ * Where a rig keeps its bot's database: in memory, /dev/shm, when it has a gigabyte free (CI's runners give it half
+ * their memory, scripts/sprite-test the pool's sprites 2 GB), else the temp dir. On a disk other tests are writing to,
+ * a statement can wait a second for it, and the statement deadline is wall-clock (live's 1 s, DEFAULT_LIMITS): with the
+ * disk busy, leveling's counts over 250,000 members, 5 ms of work, ran out of time.
+ */
+const RIG_DIR = (() => {
+  try {
+    const { bavail, bsize } = statfsSync("/dev/shm");
+    if (bavail * bsize >= 2 ** 30) return "/dev/shm";
+  } catch {
+    // None (macOS).
+  }
+  return tmpdir();
+})();
 /** Snowflake-shaped ids: two servers, their channels, three people. */
 export const IDS = {
   guildA: "100000000000000001", guildB: "100000000000000002",
@@ -326,7 +341,7 @@ export class TemplateRig {
   private constructor(version: BotVersion, pool: V8Exec) {
     this.version = version;
     this.pool = pool;
-    this.dir = mkdtempSync(join(tmpdir(), "camel-template-rig-"));
+    this.dir = mkdtempSync(join(RIG_DIR, "camel-template-rig-"));
     this.db = new LocalDatabase(join(this.dir, "bot.sqlite"), DEFAULT_LIMITS);
     this.db.restore({ rows: [] });
   }

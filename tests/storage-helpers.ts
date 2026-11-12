@@ -20,17 +20,27 @@ after(async () => {
   if (errors.length) throw new AggregateError(errors, "Storage test cleanup failed");
 });
 
-/** A fresh schema with every migration applied (or those up to `upTo`), so test files running in parallel never share rows. */
-export async function testDatabase(options: { upTo?: string } = {}) {
+/**
+ * A fresh schema with every migration applied (or those up to `upTo`), so test files running in parallel never share rows.
+ *
+ * `now`: the schema's clock, stopped there. Its own now() comes before Postgres's (pg_catalog is named last in the
+ * search path, so the schema's names win), and is made before the migrations, so the tables' defaults use it too: the
+ * rows, the code under test and the dashboard queries all read that moment, as the test does. (current_date and
+ * current_timestamp still read Postgres's clock; the ops code doesn't use them.)
+ */
+export async function testDatabase(options: { upTo?: string; now?: Date } = {}) {
   const admin = new pg.Client({ connectionString: TEST_DATABASE_URL, connectionTimeoutMillis: 5_000 });
   const schema = `test_${randomBytes(6).toString("hex")}`;
   try {
     try { await admin.connect(); }
     catch (error) { throw new Error(`The storage tests need Postgres at ${TEST_DATABASE_URL} (set TEST_DATABASE_URL): ${(error as Error).message}`); }
     await admin.query(`create schema ${schema}`);
+    if (options.now) {
+      await admin.query(`create function ${schema}.now() returns timestamptz language sql stable as $$ select '${options.now.toISOString()}'::timestamptz $$`);
+    }
   } finally { await admin.end(); }
   const url = new URL(TEST_DATABASE_URL);
-  url.searchParams.set("options", `-c search_path=${schema}`);
+  url.searchParams.set("options", options.now ? `-c search_path=${schema},pg_catalog` : `-c search_path=${schema}`);
   const pools: pg.Pool[] = [];
   const pool = () => { const created = new pg.Pool({ connectionString: url.toString(), max: 4 }); pools.push(created); return created; };
   // Register before migration: failed setup must still drop its schema. Neither setup-only connection stays open
@@ -56,6 +66,9 @@ export async function testDatabase(options: { upTo?: string } = {}) {
   } finally { await migration.end(); }
   return { pool, schema };
 }
+
+/** 23:59:59.9 UTC yesterday: the last tenth of a second of a day, when a day worked out twice moves on to the next. */
+export const lastTenth = () => new Date(Math.floor(Date.now() / 86_400_000) * 86_400_000 - 100);
 
 export function tempDir() {
   const dir = mkdtempSync(join(tmpdir(), "camel-bots-storage-"));
