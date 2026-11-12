@@ -10,7 +10,7 @@ import { COLORS, fitText, privately, userMention } from "../core/index.ts";
 import { APPEAL_DAYS, APPEALS_AS_TICKETS } from "./config.ts";
 import { APPEAL, CARD, DM, REPLY, quoted } from "./copy.ts";
 import { readServer, type Server } from "./server.ts";
-import { alertsChannel, getCase, handle, newCase, refusedWords, ruleNameOf, serverFacts, setCaseNotes, slash, banStates, timedOut, timeoutNow, timeoutStillOn, type Case, type CardNotes } from "./cases.ts";
+import { alertsChannel, getCase, handle, newCase, openOnCard, refusedWords, ruleNameOf, serverFacts, setCaseNotes, slash, banStates, timedOut, timeoutNow, timeoutStillOn, type Case, type CardNotes } from "./cases.ts";
 import { auditReason, removeMember, tell, timeoutMember } from "./act.ts";
 import { undo } from "./buttons.ts";
 import { mayDo } from "./exempt.ts";
@@ -137,6 +137,9 @@ export async function answerAppeal(ctx: Ctx, core: ModCore, guild: string, by: A
   const appeal = c && appealOf(c);
   if (!c || !appeal) return refuse("gone", "That appeal is gone.");
   if (appeal.answer) return refuse("handled", CARD.already(c.handled_by ? userMention(c.handled_by) : "someone"));
+  // A case undone since (its card's Undo, Put one back) leaves the appeal nothing to answer: Keep it would tell them
+  // the opposite of the truth, and Accept would take back nothing.
+  if (!openOnCard(c)) return refuse("handled", REPLY.appealUndone);
   const note = formText(words, 500);
   // A ban's case (a ban, or a strike whose step banned them) takes the answerer's own Ban Members, as the card's Ban
   // does, whether or not that ban still stands: asked first, so nothing is half done and the appeal isn't used up. A

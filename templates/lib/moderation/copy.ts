@@ -251,6 +251,8 @@ export const REPLY = {
   noted: "Note added.",
   botStrikes: "Bots don't get strikes.",
   ownCase: "You can't answer your own case.",
+  /** An appeal whose case was undone since (Undo, Put one back): Keep it would tell them the opposite of the truth. */
+  appealUndone: "This case was undone, so the appeal has nothing left to answer.",
   /** A moderator Discord timed out: Discord leaves them only reading until it ends, whatever their roles. */
   youreTimedOut: "You're timed out in this server, so you can't do that until it ends.",
   serverOnly:"Moderation is per server. Use this in one.",
@@ -472,6 +474,7 @@ export const PAGE = {
   writeReason: "Write a reason first.",
   writeNote: "Write the note first.",
   appealGone: "That appeal is gone.",
+  appealUndone: "This case was undone, so the appeal has nothing left to answer.",
   inTicket: "This appeal is in a ticket. Answer it there.",
   alreadyStopped: "Their appeals are already stopped.",
   notStopped: "Their appeals aren't stopped.",

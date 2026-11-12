@@ -288,7 +288,7 @@ const lookSince = () => Date.now() - 30 * DAY;
 /** Each view's rows and order, in our own words. */
 const VIEWS = {
   open: { where: OPEN, order: "kind <> 'urgent', kind <> 'safety', case_id" },
-  appeals: { where: "appeal <> '' and json_type(appeal, '$.answer') is null", order: "json_extract(appeal, '$.at'), case_id" },
+  appeals: { where: "appeal <> '' and json_type(appeal, '$.answer') is null and status in ('open', 'right')", order: "json_extract(appeal, '$.at'), case_id" },
   all: { where: "1 = 1", order: "case_id desc" },
   member: { where: "user_id = ?", order: "case_id desc" },
 };

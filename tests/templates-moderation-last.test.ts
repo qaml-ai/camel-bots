@@ -197,6 +197,29 @@ test("54: a warn's step timeout camel said to wait on is its case's: undone befo
   } finally { rig.close(); }
 });
 
+// ── Code review M1: an appeal on a case undone since has nothing left to answer ──
+
+test("M1: an appeal on a removal undone since leaves Appeals and its count, its window offers no answer and says it was undone, and Accept and Keep it are refused on the card and the page: no \"kept\" DM after the sorry one", options, async () => {
+  const rig = await rigWith();
+  try {
+    const removal = await aiRemoval(rig, BO);
+    decideWith(rig, {});
+    ok(await appealFrom(rig, removal, BO));
+    assert.equal((await rowsOf(rig, { view: "appeals" })).total, 1);
+    ok(await method(rig, "undo", { case: removal }));
+    assert.deepEqual(await rowsOf(rig, { view: "appeals" }), { rows: [], total: 0 }, "nothing left to answer");
+    const window = await read(rig, "case", { case: removal });
+    assert.deepEqual([window.can_answer, window.can_accept, window.stands_line], [false, false, "Undone by you."]);
+    const words = "This case was undone, so the appeal has nothing left to answer.";
+    const card = [await press(rig, `moderation:keep:${removal}`, appealCardOf(rig, removal), { modal: "moderation-answer", fields: { note: "" } }), await acceptOnCard(rig, removal)];
+    for (const run of card) assert.equal(replyText(run), words);
+    for (const answer of ["keep", "accept"]) refused(await method(rig, "appeal", { case: removal, answer }), words);
+    assert.deepEqual(card.flatMap(dms), []);
+    assert.equal(appealOf(rig, removal)?.answer, undefined);
+    assert.equal(statusOf(rig, removal), "undone");
+  } finally { rig.close(); }
+});
+
 // ── Code review M5: a raid's hold renewal never cuts or brings back a timeout staff set ──
 
 test("M5: the raid's hold renewal renews only the holds still the raid's own: a held account Ada timed out for 28 days keeps it, one she let go stays free, the rest are held another hour", options, async () => {

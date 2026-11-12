@@ -574,10 +574,11 @@ async function cases(args: Args, who: PageCaller, ctx: Ctx, core: ModCore) {
       "select count(*) as n from moderation_cases where guild_id = ? and status = 'open' and by_id = '' and kind in ('remove','unsure','urgent','safety') and at > ?", ...query.values);
   } else if (query.view === "appeals") {
     found = await ctx.sql.query<Case>(
-      `select * from moderation_cases where guild_id = ? and appeal != '' and json_extract(appeal, '$.answer') is null
+      `select * from moderation_cases where guild_id = ? and appeal != '' and json_extract(appeal, '$.answer') is null and status in ('open', 'right')
        order by json_extract(appeal, '$.at'), case_id limit ? offset ?`, ...query.values, limit, offset);
+    // An appeal whose case was undone since has nothing left to answer (answerAppeal refuses it): not listed.
     [count] = await ctx.sql.query<{ n: number }>(
-      "select count(*) as n from moderation_cases where guild_id = ? and appeal != '' and json_extract(appeal, '$.answer') is null", ...query.values);
+      "select count(*) as n from moderation_cases where guild_id = ? and appeal != '' and json_extract(appeal, '$.answer') is null and status in ('open', 'right')", ...query.values);
   } else if (query.view === "member") {
     found = await ctx.sql.query<Case>("select * from moderation_cases where guild_id = ? and user_id = ? order by case_id desc limit ? offset ?", ...query.values, limit, offset);
     [count] = await ctx.sql.query<{ n: number }>("select count(*) as n from moderation_cases where guild_id = ? and user_id = ?", ...query.values);
@@ -693,7 +694,7 @@ async function caseDetail(args: Args, who: PageCaller, ctx: Ctx, core: ModCore):
   const reach = await undoReach(ctx, guild, [c], now);
   // Never on one's own case (a take-back: buttons.ts undoCase, mayTakeBack), nor beside Accept while an appeal the page
   // can answer waits: Accept is the undo there, and tells them (one in a ticket keeps Undo).
-  const waits = Boolean(appeal && !appeal.answer && !inTicket(appeal));
+  const waits = Boolean(appeal && !appeal.answer && !inTicket(appeal) && openOnCard(c));
   const can_undo = undoable && !mine && !waits && await view.staff() && !reach.replaced(c) && (!reach.asks(c) || await view.may("ban")) && (kind !== "staff" || c.kind !== "timeout" || await view.may("timeout"));
   const can_answer = waits && await view.staff();
   const has_message = !c.by_id && ["remove", "unsure", "urgent", "safety"].includes(c.kind);
@@ -701,7 +702,7 @@ async function caseDetail(args: Args, who: PageCaller, ctx: Ctx, core: ModCore):
     can_stop: Boolean(appeal) && !mine && await view.staff() && !await stopped(ctx, guild, c.user_id),
     // While an appeal waits, that is where it stands ("Appealed 3 hours ago.", as the board); a ban a newer case changed
     // since doesn't stand, whatever its own status (banStates).
-    stands_line: appeal && !appeal.answer ? PAGE.appealed(agoWords(now - appeal.at))
+    stands_line: appeal && !appeal.answer && openOnCard(c) ? PAGE.appealed(agoWords(now - appeal.at))
       : c.kind === "ban" && c.status === "right" && reach.bans(c)?.replaced ? PAGE.stands.banChanged : stands(c, handled, kind === "safety") };
   // Why Undo or Accept is missing, in one line: a ban a newer case replaced, or the viewer's permission (a ban's case,
   // or lifting a timeout).
@@ -821,6 +822,7 @@ async function appeal(args: Args, who: PageCaller, ctx: Ctx, core: ModCore) {
     return pageWords(who, "stopAppeals", await stopAppeals(ctx, core, who.guild.id, who.user, c.user_id));
   }
   if (appeal.answer) who.refuse(PAGE.handled);
+  if (!openOnCard(c)) who.refuse(PAGE.appealUndone);
   if (inTicket(appeal)) who.refuse(PAGE.inTicket);
   return pageWords(who, "answerAppeal", await answerAppeal(ctx, core, who.guild.id, who.user, id, answer === "accept", note));
 }
