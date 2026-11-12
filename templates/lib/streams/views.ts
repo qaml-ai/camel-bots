@@ -224,3 +224,116 @@ export function proofCard(code: string): LayoutMessage {
     ] }],
   });
 }
+
+// ── The dashboard (page.tsx, dashboard.ts) ──
+// Every sentence the page shows that its handlers write: plain words, no Discord markup, periods between ideas. The page
+// isn't the bot speaking, so it says "the bot". Names, titles and games are a stranger's words: dashboard.ts cleans and
+// cuts them before they go in.
+
+type Why = "not_added" | "no_permission" | "no_access" | "gone" | "stopped" | "no_channel" | "error" | "other";
+/** Why a post didn't go, after its first sentence: "it" for one channel's alert, "they" for a kind of alert. */
+function whyNot(why: string, it: "it" | "they"): string {
+  const where = it === "it" ? "the channel it posts in" : "the channel they post in";
+  const words: Record<Why, string> = {
+    not_added: `The bot isn't added to ${where}.`,
+    no_permission: `The bot needs Send Messages and Embed Links in ${where}.`,
+    no_access: `The bot needs View Channel in ${where}.`,
+    gone: `${it === "it" ? "Its" : "Their"} channel was deleted. Pick another one.`,
+    stopped: "The bot stopped trying there after 3 refusals in a row. Press Test alert once it's fixed.",
+    no_channel: "There's no alerts channel. Pick one in Settings.",
+    error: "Something went wrong in the bot. Its owner can see why in its logs.",
+    other: "Discord refused it. Press Test alert to try again.",
+  };
+  return words[why as Why] ?? words.other;
+}
+
+export const PAGE = {
+  /** A tile's small line under its count. */
+  of: (max: number) => `of ${max}`,
+  platform: { twitch: "Twitch", youtube: "YouTube" } as Readonly<Record<string, string>>,
+  handle: (platform: string, key: string) => (platform === "twitch" ? `twitch.tv/${key}` : "YouTube channel"),
+  memberDetail: "A member's channel",
+  /** A channel's Status, and a member's. */
+  status: { live: "Live", on: "Following", trouble: "Needs a look", posting: "Posting", held: "Held back", blocked: "Blocked" },
+
+  /** One line per thing that needs a look: the notice box and the channel's window. */
+  gone: (name: string) => `Twitch can't find ${name} any more. They may have changed their name. Add the new name, then remove this one.`,
+  feedQuiet: (name: string, days: number) => `YouTube hasn't answered about ${name} for ${days <= 1 ? "a day" : `${days} days`}. The bot keeps trying.`,
+  failed: (name: string, why: string) => `${name}'s last alert didn't post. ${whyNot(why, "it")}`,
+  /** A kind of post that isn't going out, as core keeps it (no one channel to name). */
+  postProblem: (purpose: string, kind: string) => `${({
+    live: "Live alerts aren't posting.", "member-live": "Members' live alerts aren't posting.", video: "New videos aren't posting.",
+    test: "The last test alert didn't post.", panel: "The members' panel didn't post.",
+  } as Readonly<Record<string, string>>)[purpose] ?? "Some alerts aren't posting."} ${whyNot(kind, "they")}`,
+  pingRole: "The ping role needs a look. Pick it again in Settings to see why.",
+  notifyRole: "Notify me can't give out the ping role. Press Make a ping role for one members can join.",
+  otherProblem: "Stream alerts had a problem. The bot keeps trying.",
+  /** The notice box past its first lines. */
+  more: (n: number) => `And ${n} more in Channels.`,
+
+  /** Why a member's stream was held back (members.ts). */
+  held: {
+    unsafe: "Its title or channel name looked against the rules here.",
+    topic: "It didn't seem to fit the server's topic.",
+    mature: "Twitch marks it for mature audiences, and this server doesn't post those.",
+    role: "They don't have the role this server needs for it.",
+  } as Readonly<Record<string, string>>,
+  heldLine: (why: string) => `Their last stream wasn't posted. ${PAGE.held[why] ?? ""}`.trim(),
+  blockedLine: "Staff removed it. They can't link it again unless you add it back with Add channels.",
+
+  /** Remove's window. */
+  removeLine: "Its alerts stop here. Alerts already posted stay up.",
+  removeMemberLine: "Their alerts stop, and they can't link it again here unless you add it back.",
+
+  /** The channel window's Own message hint, by platform. */
+  messageHint: {
+    twitch: "Leave it empty for the server's Live message. {ping} is the ping role and {name} the channel. You can also use {title} and {game}.",
+    youtube: "Leave it empty for the server's New video message. {ping} is the ping role, {name} the channel and {title} the video's title. The video's link goes under it.",
+  } as Readonly<Record<string, string>>,
+  lastVideo: (title: string) => `Last video: ${title}`,
+
+  /** History: a tag and a line for each kind of entry. */
+  tag: {
+    live: "Went live", ended: "Ended", video: "Video", short: "Short", held: "Held back", failed: "Didn't post",
+    gone: "Not found", back: "Found again", renamed: "Renamed",
+  } as Readonly<Record<string, string>>,
+  wentLive: (game: string) => (game ? `Went live in ${game}.` : "Went live."),
+  ended: (length: string) => `The stream ended after ${length}.`,
+  video: (short: boolean) => (short ? "Posted a new Short." : "Posted a new video."),
+  heldEntry: (why: string) => `The stream was held back. ${PAGE.held[why] ?? ""}`.trim(),
+  failedEntry: (why: string) => `The alert didn't post. ${whyNot(why, "it")}`,
+  goneEntry: "Twitch couldn't find this channel. They may have changed their name.",
+  backEntry: "Twitch found this channel again.",
+  renamed: (from: string) => `Changed their Twitch name from ${from}.`,
+
+  /** Settings: the ping role's line beside Make a ping role, and where the members' panel is posted from. */
+  noPing: "Alerts ping nobody. Pick a Ping role, or press Make a ping role.",
+  pickedRole: "Members can't add this ping role themselves. Press Make a ping role to give them one they can.",
+  madeRole: "Members get the ping role with Notify me on each alert.",
+  panel: (command: string) => `To post the members' panel, use /${command} in Discord, in the channel where it should go, and press Post the panel.`,
+
+  /** Done words. */
+  saved: "Saved.",
+  savedChannel: (name: string) => `Saved. ${name}'s next alert uses it.`,
+  notMentionable: (role: string) => `Bots can't ping @${role} yet. In Server Settings, Roles, ${role}, turn on Allow anyone to @mention this role.`,
+  tested: (members: boolean) => `Posted a test in the alerts channel${members ? " and the members' alerts channel" : ""}. Nobody was pinged.`,
+  testedRole: { ok: "The ping role can be pinged.", none: "There's no ping role, so nobody is pinged.", deleted: "The ping role was deleted. Pick another one in Settings." },
+  membersTestFailed: (why: string) => `The test in the members' alerts channel didn't post. ${whyNot(why, "it")}`,
+  roleMade: "Made @Stream pings and set it as the ping role. Members get it with Notify me on each alert.",
+
+  /** Refusals: what to do next, in plain words. */
+  reload: "That didn't work. Reload the page and try again.",
+  notListed: "That channel isn't on the list any more.",
+  memberRow: "A member's channel can't be changed here. Remove it, or pick the Members' alerts channel in Settings.",
+  pickChannel: "Pick a text or announcement channel in this server.",
+  pickRole: "Pick a role in this server. It can't be @everyone or a bot's role.",
+  noLinks: "Paste a Twitch or YouTube channel, one a line.",
+  messageLong: "Keep the message to 300 characters.",
+  testFailed: (why: string) => `The test didn't post. ${whyNot(why, "it")}`,
+  testWait: "You just sent a test. Try again in a few seconds.",
+  roleThere: (name: string) => `The bot made @${name} already. Pick it as the Ping role in Settings.`,
+  roleFailed: "The bot couldn't make the role. It needs Manage Roles.",
+  noMakeRole: "Pick a Ping role in Settings.",
+  settingBad: (label: string) => `${label} doesn't fit. Check it and try again.`,
+  checkLater: "Couldn't check that just now. Try again in a minute.",
+};

@@ -12,9 +12,10 @@ import { fanOut, featuredRows, later, stopHearing, systemChannel, type Video } f
 import { checkPingRole, joinRole, notifyRole, pingFor } from "./pings.ts";
 import { feedUrl, fillLine, readFeedUrl, safe, videoOf, type FeedKind } from "./links.ts";
 import { moreVideos, videoPost } from "./views.ts";
+import { logEvent } from "./history.ts";
 
 /** The bot's watch of one channel: which feed, whether its Shorts feed too, and daily reads in a row that threw. */
-export interface FeedState { feed: "uploads" | "all"; shorts: boolean; fails: number }
+export interface FeedState { feed: "uploads" | "all"; shorts: boolean; fails: number; since?: number }
 const stateKey = (id: string) => `streams:yt:${id}`;
 const isFeatured = (id: string) => FEATURED.some(entry => entry.platform === "youtube" && entry.id === id);
 const SHORT_MESSAGE = "{ping} **{name}** posted a new Short!";
@@ -69,6 +70,9 @@ export async function postVideo(ctx: Ctx, core: StreamsCore, row: Channel, video
   if (!posted.ok && posted.problem === "no_channel") await core.problem(guild, "video", "Pick an Alerts channel on this page.");
   if (posted.ok && mention) row.last_ping_at = now;
   await saveRow(ctx, row);
+  await logEvent(ctx, guild, { platform: "youtube", key: row.key, name: row.name, channel: channel ?? undefined,
+    ...(posted.ok ? { kind: "video", title: video.title, url: video.url, short: video.short, alert: posted.id }
+      : { kind: "failed", why: posted.problem }) });
   if (posted.ok) {
     await core.emit("streams:video", { guild, channel: channel ?? "", message: posted.id, streamer: { key: row.key, name: row.name, url: row.url }, title: video.title, url: video.url, short: video.short });
   }
@@ -181,10 +185,12 @@ export async function dailyFeeds(ctx: Ctx, core: StreamsCore): Promise<void> {
       await ctx.feeds.read(feedUrl(id, state.feed));
       if (state.fails >= 2) for (const row of rows) await core.problem(row.guild_id, `youtube ${id}`, null);
       state.fails = 0;
+      delete state.since;
       if (state.feed === "all" && await reads(ctx, feedUrl(id, "uploads"))) await switchFeed(ctx, id, state, "uploads");
     } catch (error) {
       // The owner's 30 reads a minute: it waits a day, uncounted.
       if (/per owner per minute/.test(errorText(error))) continue;
+      if (state.fails === 0) state.since = Date.now();
       state.fails++;
       if (state.fails >= 2) {
         for (const row of rows) await core.problem(row.guild_id, `youtube ${id}`, `YouTube hasn't answered about **${name}** for a day. I'll keep trying.`);
@@ -208,6 +214,7 @@ async function switchFeed(ctx: Ctx, id: string, state: FeedState, to: FeedState[
   if (!(isFeatured(id) && state.feed === "uploads")) await setWatch(ctx, feedUrl(id, state.feed), false);
   if (to === "all" && state.shorts) await setWatch(ctx, feedUrl(id, "shorts"), false);
   Object.assign(state, { feed: to, shorts: to === "all" ? false : state.shorts, fails: to === "uploads" ? 0 : state.fails });
+  if (to === "uploads") delete state.since;
 }
 
 /**

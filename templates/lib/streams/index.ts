@@ -9,11 +9,13 @@ import { MEMBER_KEYS, SETTINGS } from "./settings.ts";
 import { MIGRATIONS, channelPingRoles, counts, serverRows } from "./store.ts";
 import { inServer, rowNow, seedFeatured, type Payload } from "./deliver.ts";
 import { dailyTwitch, goLive, goOffline, liveSafetyNet, onTwitch, refreshAlert } from "./live.ts";
-import { dailyFeeds, onFeed, postVideo, syncWatch } from "./youtube.ts";
+import { dailyFeeds, onFeed, postVideo } from "./youtube.ts";
 import { checkPingRole, notifyClick, roleJob } from "./pings.ts";
 import { cancelProof, checkProof, linkCard, linkForm, unlink } from "./members.ts";
-import { listCommand, setupClick, setupView } from "./setup.ts";
+import { listCommand, onSettingsChanged, setupClick, setupView } from "./setup.ts";
 import { feedUrl } from "./links.ts";
+import { pruneLog } from "./history.ts";
+import { dashboardUi } from "./dashboard.ts";
 
 const COMMANDS: Command[] = [
   { name: "setup", group: "stream", description: "Set up stream alerts", requires: ["manageServer"], ephemeral: true },
@@ -41,6 +43,7 @@ export default defineModule({
   sharedMigrations: MIGRATIONS,
   sharedSettings: true,
   settings: SETTINGS,
+  ui: dashboardUi,
   // No `mentionRoles`: an alert names the one role it may ping (`pingRoles`), which reaches a persona too while the
   // role is mentionable. `roles`: Notify me and Make a ping role. Twitch hears go-lives and their ends; FEATURED's
   // YouTube channels are the manifest's feeds (the rest are watched from code).
@@ -102,6 +105,7 @@ export default defineModule({
       if (core.callsLeft() < 300) break;
       if (Date.now() - (value.at ?? 0) > 86_400_000) await ctx.shared.kv.delete(key);
     }
+    await pruneLog(ctx, Date.now());
     if (TWITCH) await dailyTwitch(ctx, core);
     await dailyFeeds(ctx, core);
   },
@@ -111,18 +115,7 @@ export default defineModule({
     return TWITCH && (await core.settings(guild)).memberAdds ? [] : [...MEMBER_KEYS, ...(TWITCH ? [] : ["memberAdds" as const])];
   },
 
-  async settingsChanged(guild, changed, ctx, core) {
-    const settings = await core.settings(guild);
-    if (changed.includes("pingRole")) {
-      if (settings.pingRole) await checkPingRole(ctx, core, guild, settings.pingRole);
-      else await core.problem(guild, "ping-role", null);
-    }
-    if (changed.includes("shorts")) {
-      // Shorts are watched bot-wide while any server following the channel wants them.
-      await ctx.shared.sql.exec("update streams_channels set shorts = ? where guild_id = ? and platform = 'youtube'", settings.shorts ? 1 : 0, guild);
-      for (const row of (await serverRows(ctx, guild)).filter(found => found.platform === "youtube")) await syncWatch(ctx, row.key);
-    }
-  },
+  settingsChanged: onSettingsChanged,
 
   async recheck(guild, purpose, ctx, core) {
     if (purpose === "notify-role") return "🔔 Notify me gives only a role made with Make a ping role, and never one with permissions.";

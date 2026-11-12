@@ -699,7 +699,7 @@ test("34. A feed that fails two days running is reported on /settings, stays wat
     feeds.fail("read", "The feed answered HTTP 404");
     ok(await sweep(rig));
     assert.deepEqual(problems(rig), [], "one day failing is not yet the server's problem");
-    assert.deepEqual(kv(rig, `streams:yt:${UC}`), { feed: "uploads", shorts: false, fails: 1 });
+    assert.deepEqual({ ...kv<Record<string, unknown>>(rig, `streams:yt:${UC}`), since: typeof kv<{ since: number }>(rig, `streams:yt:${UC}`)?.since }, { feed: "uploads", shorts: false, fails: 1, since: "number" });
     ok(await sweep(rig));
     assert.equal(feeds.reads.filter(url => url === YT).length, reads + 2, "one read a day, not one a retry");
     // The second day it also tries the channel's own feed, the fallback an uploads feed has.
@@ -789,7 +789,7 @@ test("A followed channel whose uploads feed fails two days running falls back to
     assert.deepEqual(feeds.watches, [YT], "one failing day changes nothing");
     feeds.serve(YT_ALL, [{ title: "A video", link: "https://www.youtube.com/watch?v=abc", author: "Sam Plays" }]);
     ok(await sweep(rig));
-    assert.deepEqual(kv(rig, `streams:yt:${UC}`), { feed: "all", shorts: false, fails: 2 });
+    assert.deepEqual({ ...kv<Record<string, unknown>>(rig, `streams:yt:${UC}`), since: typeof kv<{ since: number }>(rig, `streams:yt:${UC}`)?.since }, { feed: "all", shorts: false, fails: 2, since: "number" });
     assert.deepEqual(feeds.watches, [YT, YT_ALL]);
     assert.deepEqual(feeds.unwatches, [YT]);
     assert.match(problems(rig)[0]!.detail, /YouTube hasn't answered about \*\*Sam Plays\*\* for a day/);
