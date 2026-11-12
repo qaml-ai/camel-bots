@@ -195,11 +195,13 @@ export async function answerAppeal(ctx: Ctx, core: ModCore, guild: string, by: A
 /**
  * What the member is told of the answer (moderators unnamed). `timeoutStays`: a timeout that wasn't lifted (it ended,
  * changed since, or Discord refused), so the answer says nothing of one. `banned`: a ban of theirs stands now, so an
- * accepted appeal says plainly what was taken back and that they stay banned: never "Good news", never "join again".
+ * accepted appeal says plainly what was taken back (only what was: a kick's, or a timeout's that stayed, says its appeal
+ * was accepted) and that they stay banned: never "Good news", never "join again".
  */
 function answerText(c: Case, accept: boolean, note: string, server: string, unbanned = false, timeoutStays = false, banned = false): string {
   const what = c.kind === "ban" ? APPEAL.acceptedWhat.ban : c.kind === "kick" ? APPEAL.acceptedWhat.kick : timeoutStays ? "" : c.timed_out_until > Date.now() || c.kind === "timeout" ? APPEAL.acceptedWhat.timeout : APPEAL.acceptedWhat.strike;
-  const taken = c.kind === "ban" || c.kind === "kick" || c.kind === "timeout" ? APPEAL.takenBack[c.kind] : APPEAL.takenBack.strike;
+  const taken = c.kind === "timeout" && timeoutStays ? APPEAL.takenBack.timeoutStays
+    : c.kind === "ban" || c.kind === "kick" || c.kind === "timeout" ? APPEAL.takenBack[c.kind] : APPEAL.takenBack.strike;
   const head = !accept ? APPEAL.kept(server) : banned ? APPEAL.acceptedBanned(server, taken, c.kind === "ban" || unbanned)
     : [APPEAL.accepted(server), what, unbanned ? APPEAL.acceptedWhat.ban : ""].filter(Boolean).join(" ");
   return note ? `${head}\n${DM.theySaid}\n${quoted(note)}` : head;

@@ -690,8 +690,8 @@ test("59: a kick's accepted appeal tells Bo he can join again only while no ban 
     rig.inServer.set(`${GUILD}:${IDS.bo}`, null);
     ok(await acceptOnCard(rig, kick));
     assert.equal(appealOf(rig, kick)?.answer, "accepted");
-    // Ruling 63: nor "Good news" (its own test is below).
-    assert.equal(replyText(await checkAppeal(rig, kick, BO)), "The staff of **Test server** looked at your appeal and took back the kick. You're still banned from **Test server**.");
+    // Ruling 63: nor "Good news" (its own test is below); ruling 69: a kick can't be taken back, so its appeal was accepted.
+    assert.equal(replyText(await checkAppeal(rig, kick, BO)), "The staff of **Test server** accepted your appeal of the kick. You're still banned from **Test server**.");
     ok(await rig.command("mod unban", { member: IDS.bo }));
     assert.equal(replyText(await checkAppeal(rig, kick, BO)), "**Good news.** The staff of **Test server** accepted your appeal. You can join again with an invite.");
   } finally { rig.close(); }
@@ -750,6 +750,8 @@ test("62: a ban's appeal accepted, then banned again before reading it (Bo with 
 // ── Ruling 63: an accepted appeal while a ban of theirs stands is never "Good news" ──
 
 const STILL_BANNED = (what: string) => `The staff of **Test server** looked at your appeal and took back ${what}. You're still banned from **Test server**.`;
+/** Ruling 69: what can't be taken back (a kick, a timeout that wasn't lifted) is said as the appeal accepted. */
+const ACCEPTED_BANNED = (what: string) => `The staff of **Test server** accepted your appeal of ${what}. You're still banned from **Test server**.`;
 
 test("63: while a ban of theirs stands, an accepted appeal says what was taken back and that they're still banned, never \"Good news\" or \"join again\": Bo's kick (Check my appeal) and Cy's strike (the page's Accept: its DM, and Check my appeal)", options, async () => {
   const rig = await rigWith();
@@ -768,7 +770,7 @@ test("63: while a ban of theirs stands, an accepted appeal says what was taken b
     const card = await acceptOnCard(rig, kick);
     ok(card);
     assert.deepEqual(dms(card), [], "a kick's answer waits for Check my appeal");
-    assert.equal(replyText(await checkAppeal(rig, kick, BO)), STILL_BANNED("the kick"));
+    assert.equal(replyText(await checkAppeal(rig, kick, BO)), ACCEPTED_BANNED("the kick"));
 
     const page = await method(rig, "appeal", { case: strike, answer: "accept" });
     ok(page);
@@ -894,5 +896,34 @@ test("68: a 1-day ban that ended on a bot from before version 20 (no case for it
     assert.equal(answerText(failed), "Accepted. Told them by DM.");
     assert.deepEqual(calls(failed, "dm").map(call => call.args[1]), [STILL_BANNED("the strike")]);
     assert.deepEqual([bo, cy, old].map(id => statusOf(rig, id)), ["accepted", "accepted", "accepted"]);
+  } finally { rig.close(); }
+});
+
+// ── Ruling 69: the banned member's answer names only what was taken back ──
+
+test("69: while a ban of theirs stands, an accepted appeal names only what was taken back: Bo's kick says its appeal was accepted (Check my appeal), so does Cy's staff timeout that ended before the answer (the page), and Mo's, lifted by the answer, says the timeout was taken back (the card)", options, async () => {
+  const rig = await rigWith();
+  try {
+    decideWith(rig, {});
+    const mo = newAccount(300, "Mo");
+    ok(await rig.command("mod kick", { member: IDS.bo, reason: "spam" }));
+    for (const person of [CY, mo]) ok(await rig.command("mod timeout", { member: person.id, duration: "1h", reason: "loud" }));
+    const [kick, ended, lifted] = [lastCase(rig, IDS.bo), lastCase(rig, IDS.cy), lastCase(rig, mo.id)];
+    for (const [id, person] of [[kick, BO], [ended, CY], [lifted, mo]] as const) ok(await appealFrom(rig, id, person));
+    rig.exec("update moderation_cases set timed_out_until = ? where guild_id = ? and case_id = ?", Date.now() - 60_000, GUILD, ended);
+    for (const person of [BO, CY, mo]) {
+      ok(await rig.command("mod ban", { member: person.id, reason: "back and spamming" }));
+      rig.inServer.set(`${GUILD}:${person.id}`, null);
+    }
+
+    ok(await acceptOnCard(rig, kick));
+    assert.equal(replyText(await checkAppeal(rig, kick, BO)), ACCEPTED_BANNED("the kick"));
+    const page = await method(rig, "appeal", { case: ended, answer: "accept" });
+    assert.equal(answerText(page), "Accepted. Told them by DM.");
+    assert.deepEqual(calls(page, "dm").map(call => call.args[1]), [ACCEPTED_BANNED("the timeout")]);
+    const card = await acceptOnCard(rig, lifted);
+    assert.ok(calls(card, "timeout").some(call => call.args[1] === mo.id), "the answer lifted Mo's timeout");
+    assert.deepEqual(calls(card, "dm").map(call => call.args[1]), [STILL_BANNED("the timeout")]);
+    assert.deepEqual([kick, ended, lifted].map(id => statusOf(rig, id)), ["accepted", "accepted", "accepted"]);
   } finally { rig.close(); }
 });
