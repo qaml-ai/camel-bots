@@ -689,7 +689,7 @@ test("answerAppeal and stopAppeals: only staff, only this server's appeals; acce
 
     // Keep it, on a timeout: they're told by DM.
     const second = await inDm(rig, `moderation:appeal:${IDS.guildA}:${toId}`, { user: CY, modal: "moderation-appeal", fields: { what: "I was quiet", why: "Please" } });
-    assert.equal(replyText(second), "Your appeal is with the staff of **Test server**. You'll hear back here.");
+    assert.equal(replyText(second), "Your appeal is with the staff of **Test server**. You'll see the answer when you press **Check my appeal** on this message.");
     const kept = await plain(rig, "answerAppeal", { case: toId, accept: false });
     assert.deepEqual(kept.answer, { ok: true, text: "Kept by <@300000000000000001>. Told them by DM." });
     assert.equal(statusOf(rig, toId), "kept");

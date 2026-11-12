@@ -121,7 +121,7 @@ test("DM appeals authenticate their owner and reach only the case's server", { t
   assert.match(textOf(lastMessage(denied)), /isn't your case/);
   const accepted = await submit(IDS.bo);
   assert.equal(accepted.outcome.ok, true, accepted.outcome.error);
-  assert.match(textOf(lastMessage(accepted)), /submitted/);
+  assert.equal(textOf(lastMessage(accepted)), "Your appeal is sent. You'll see the answer when you press Check my appeal on this message.\nCheck my appeal", "where the answer is, and its button");
   assert.ok(!accepted.sql.some(sql => /\b(?:from|update) moderation_cases\b/i.test(sql)), "the DM must not read full case records");
   assert.equal((await rig.alarm("moderation:appeals", IDS.guildB))?.outcome.ok, true);
   assert.equal(rig.queryIn<{ n: number }>(IDS.guildB, "select count(*) as n from moderation_cases where appeal is not null and appeal != ''")[0]!.n, 0);

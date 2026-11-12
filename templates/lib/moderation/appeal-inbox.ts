@@ -4,6 +4,8 @@ import { APPEAL_DAYS, CASE_TEXT_DAYS } from "./config.ts";
 
 export const APPEAL_POLL = "moderation:appeals";
 export const APPEAL_POLL_MS = 5 * 60_000;
+/** What the member reads once their appeal is queued: where the answer will be. */
+export const APPEAL_QUEUED = "Your appeal is sent. You'll see the answer when you press Check my appeal on this message.";
 export interface Receipt { user: string; expires: number; status?: string; submitted?: boolean; answered?: boolean; retainUntil?: number }
 interface Pending { at: number; user: { id: string; name: string }; fields: Record<string, string> }
 const receiptKey = (guild: string, id: number) => `moderation:appeal:${guild}:${id}`;
@@ -37,7 +39,7 @@ export async function queueAppeal(ctx: Ctx, guild: string, id: number, event: In
   await ctx.shared.kv.set(key, { at: event.at, user: { id: event.user.id, name: event.user.name }, fields: {
     what: (event.fields?.what ?? "").slice(0, 1000), why: (event.fields?.why ?? "").slice(0, 500),
   } });
-  return "Your appeal has been submitted. The server will receive it shortly.";
+  return APPEAL_QUEUED;
 }
 
 export async function appealStatus(ctx: Ctx, guild: string, id: number, status: string, answered = false): Promise<void> {

@@ -252,7 +252,7 @@ export const PAGE = {
   withStrikes: (k: number, name: string, n: number, then: string) => `With ${k === 1 ? "a strike" : "2 strikes"}, ${name} is at ${plural(n, "strike")}${then}.`,
   thenTimeout: (step: string) => ` and gets a ${step}`,
   thenKick: " and is kicked", thenBan: " and is banned",
-  keepLine: (name: string, gone: boolean) => gone ? `${name} sees it when they press Check my appeal.` : `${name} is told by DM.`,
+  keepLine: (name: string, gone: boolean) => gone ? `${name} sees it when they press Check my appeal.` : `${name} is told by DM when the bot can reach them, and sees it when they press Check my appeal.`,
   accept: {
     ban: "The ban is lifted. They need an invite to join again. You can paste one in the note.",
     kick: "Being kicked can't be taken back, so this only marks it. They can join again with an invite.",

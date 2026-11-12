@@ -720,14 +720,16 @@ No files or images are kept: file names only.
   for a ban, and tells them. **Keep it** tells them, with the note if given. The card edits to "Accepted by @Ann" or
   "Kept by @Ann".
 - **Telling them the outcome**:
-  - Still in the server (strikes, timeouts): `ctx.discord.dm`, with the note.
-  - Kicked or banned: camel's `dm` needs a shared server, and the bot can only edit a DM message while answering a
-    press on it. So on submit, the bot edits the DM it's on (the form's `event.message`) to say "Appeal sent <t:…:R>"
-    and swaps **Appeal** for **Check my appeal**. Pressing it answers privately with where it stands ("Staff haven't
-    answered yet." / the accepted or kept text, with the note) and edits the DM to match. The sent message says so:
-    "You'll see the answer when you press Check my appeal on this message."
-  - The card says which: "Told them by DM." / "They'll see it when they press Check my appeal." / "Couldn't tell
-    them. Their DMs are closed."
+  - Every appeal: camel's `dm` needs a shared server, the bot can only edit a DM message while answering a press on
+    it, and a page opened by staff DMs only members of its server (docs/design/pages.md, "Pages opened by others stay
+    in their server"). So once an appeal is delivered, the bot edits the DM it's on (the form's `event.message`) to say
+    "Appeal sent <t:…:R>" and swaps **Appeal** for **Check my appeal** (a ticket's DM has it too). Pressing it answers
+    privately with where it stands ("Staff haven't answered yet." / the accepted or kept text, with the note) and
+    edits the DM to match. The sent message says so: "You'll see the answer when you press Check my appeal on this
+    message." (template version 22).
+  - Still in the server (strikes, timeouts): also `ctx.discord.dm`, with the note.
+  - The card says which: "Told them by DM." / "They'll see it when they press Check my appeal." / "Couldn't DM
+    them. They'll see it when they press Check my appeal."
 - **Moderators stay unnamed** to the member in every appeal message.
 - **The seam to tickets** (core v2's event bus, as tickets' §5.9 defines it: no module imports another's files).
   When the member is still in the server (a strike or timeout), `appeals.ts`'s `deliverAppeal(ctx, core, appeal)`
@@ -985,8 +987,8 @@ purpose).
 **Appeals**:
 - Form `moderation-appeal`, title "Appeal". Fields: "What happened?" (paragraph, required, 1,000), "Why should staff
   change it?" (paragraph, optional, 500).
-- Sent: "Your appeal is with the staff of **{server}**. You'll hear back here." (Kicked or banned: "Your appeal is
-  with the staff of **{server}**. You'll see the answer when you press **Check my appeal** on this message.")
+- Sent: "Your appeal is with the staff of **{server}**. You'll see the answer when you press **Check my appeal** on
+  this message." (every appeal, since template version 22).
 - Check my appeal, still waiting: "Staff haven't answered yet. Check again later."
 - Refused: "You already appealed this." · "Appeals are off in {server}." · "{server} doesn't take appeals for bans." ·
   "This was over 30 days ago, so it can't be appealed." · "This was already undone." · "{server} isn't taking appeals

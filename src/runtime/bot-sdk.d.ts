@@ -1757,6 +1757,11 @@ export type ConfigOverrides = Record<string, { type: ConfigOption["type"]; value
   export interface PageCall {
     id: string;
     user: { id: string; name: string };
+    /**
+     * "owner": the bot's owner or an editor, in any server but one that added the bot through its link. Any other
+     * rights keep the handler's Discord and voice calls in call.guild.id: another server's channels, threads, messages
+     * and roles throw, and `dm` reaches only that server's members.
+     */
     rights: PageRights;
     guild: { id: string; name: string };
     channel: string | null;
