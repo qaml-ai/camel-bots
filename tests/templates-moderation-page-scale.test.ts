@@ -511,12 +511,14 @@ test("guild B's 300 cases never show in guild A's answers, and guild A's 10,000 
   assert.equal(overviewB.open, countOf(rig, B, OPEN, lookSince()));
   assert.equal(overviewB.raid, undefined, "guild A's raid is guild A's");
   assert.equal((await read(rig, "person", { member: shared }, "otherServer")).strikes, peopleB.find(person => person.id === shared)!.strikes);
-  assert.match((await read(rig, "case", { case: 5 }, "otherServer")).text, /^GUILD-B 5 /);
+  // A message's words: a safety rule's come as spoiler_text (look ruling 21), case 5 is one in each server.
+  const words = (answer: Record<string, any>) => answer.text ?? answer.spoiler_text;
+  assert.match(words(await read(rig, "case", { case: 5 }, "otherServer")), /^GUILD-B 5 /);
   const gone = await rig.pageAs("otherServer", "data", "moderation_case", { case: 9_876 });
   assert.equal(gone.outcome.reason, "refused");
   assert.equal(gone.outcome.error, "That case is gone.");
   // Guild A, for the same numbers and member: A's alone.
-  assert.match((await read(rig, "case", { case: 5 })).text, /^GUILD-A 5 /);
+  assert.match(words(await read(rig, "case", { case: 5 })), /^GUILD-A 5 /);
   assert.equal((await read(rig, "person", { member: shared })).strikes, peopleIn(rig, A).find(person => person.id === shared)!.strikes);
   await pages(rig, "A member 5", "cases", { view: "member", member: shared }, MOST.member, caseIds(rig, A, VIEWS.member.where, [shared], VIEWS.member.order), true);
   // Every answer this file read, by server: nothing of the other server's in it.
