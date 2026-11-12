@@ -114,6 +114,8 @@ export interface PageSentPath extends PageDataPath {
 
 /** The compiler's walk of fields displayed as user names; guarded against page-users.ts's walk by fixture tests. */
 export function shownPageUserPaths(tree: PageTree): PageDataPath[] {
+  // The server names no path longer than this (PAGE_NAME_DEPTH in src/api/page-paths.ts): check lengths before copying.
+  const DEPTH = 32;
   const shown: PageDataPath[] = [];
   const visit = (node: PageNode, row?: PageDataPath): void => {
     const path = (value: PageProp | undefined): PageDataPath | undefined => {
@@ -122,7 +124,7 @@ export function shownPageUserPaths(tree: PageTree): PageDataPath[] {
         const fetch = tree.data[value.data];
         if (fetch) return { name: fetch.name, path: value.path };
       }
-      if ("row" in value && row) return { name: row.name, path: [...row.path, "*", ...value.row] };
+      if ("row" in value && row && row.path.length + 1 + value.row.length <= DEPTH) return { name: row.name, path: [...row.path, "*", ...value.row] };
     };
     const format = node.p?.format;
     if (format && "lit" in format && format.lit === "user") {
@@ -132,9 +134,10 @@ export function shownPageUserPaths(tree: PageTree): PageDataPath[] {
     }
     const of = path(node.p?.of);
     const columns = node.p?.columns;
-    if (of && columns && "lit" in columns && Array.isArray(columns.lit)) for (const column of columns.lit) {
+    if (of && of.path.length + 2 <= DEPTH && columns && "lit" in columns && Array.isArray(columns.lit)) for (const column of columns.lit) {
       if (column && typeof column === "object" && !Array.isArray(column) && column.format === "user" && typeof column.key === "string") {
-        shown.push({ name: of.name, path: [...of.path, "*", ...column.key.split(".")] });
+        const parts = column.key.split(".", DEPTH);
+        if (of.path.length + 1 + parts.length <= DEPTH) shown.push({ name: of.name, path: [...of.path, "*", ...parts] });
       }
     }
     for (const child of node.c ?? []) if (isPageNode(child)) visit(child, row);

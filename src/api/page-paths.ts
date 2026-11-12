@@ -30,7 +30,6 @@ export function pageColumnPath(of: PageNamePath, key: string): PageNamePath | un
 export class PagePathBuilder<T> {
   root = empty<T>();
   private owned = new WeakSet<PagePaths<T>>([this.root]);
-  private trimmed = new WeakMap<PagePaths<T>, Map<number, PagePaths<T>>>();
   get full() { return this.root.count >= PAGE_NAME_PATHS; }
 
   private writable(node: PagePaths<T>): PagePaths<T> {
@@ -47,34 +46,14 @@ export class PagePathBuilder<T> {
     this.attach(path, leaf);
   }
 
-  /** A Window can have many openers at the same depth. Trim its suffix once for each available depth. */
-  private withinDepth(source: PagePaths<T>, depth: number): PagePaths<T> {
-    if (source.depth <= depth) return source;
-    const cached = this.trimmed.get(source)?.get(depth);
-    if (cached) return cached;
-    const node = empty<T>();
-    node.values = source.values;
-    node.count = node.values.size ? 1 : 0;
-    if (depth > 0) for (const [key, child] of source.children) {
-      const kept = this.withinDepth(child, depth - 1);
-      if (!kept.count) continue;
-      node.children.set(key, kept);
-      node.count += kept.count;
-      node.depth = Math.max(node.depth, kept.depth + 1);
-    }
-    const cache = this.trimmed.get(source) ?? new Map<number, PagePaths<T>>();
-    cache.set(depth, node); this.trimmed.set(source, cache);
-    return node;
-  }
-
   /**
    * Share each whole suffix that fits. Only an overlapping prefix or the final cut needs new nodes. These are unions
    * at identical path keys, never the old wildcard/number specialization. Finish a source builder before attaching it.
    */
   attach(prefix: PageNamePath, paths: PagePaths<T>): void {
-    if (this.full || prefix.length > PAGE_NAME_DEPTH || !paths.count) return;
-    paths = this.withinDepth(paths, PAGE_NAME_DEPTH - prefix.length);
-    if (!paths.count) return;
+    // A Window's paths are attached whole, never cut to fit under a deep opener: the walk stops at
+    // PAGE_NAME_DEPTH parts, so a part past it is never read, and counting it only means fewer names, never more work.
+    if (this.full || prefix.length >= PAGE_NAME_DEPTH || !paths.count) return;
     const keep = (at: PagePaths<T> | undefined, source: PagePaths<T>, room: number): PagePaths<T> => {
       if (at === source) return at;
       if (!at && source.count <= room) return source;

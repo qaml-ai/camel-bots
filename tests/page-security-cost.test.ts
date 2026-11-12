@@ -446,3 +446,19 @@ test("security 5: a 2,500-deep answer and even an unchecked deep trie never over
   assert.equal(result[0]?.ok, true);
   if (result[0]?.ok) assert.equal(result[0].value, people);
 });
+
+test("security 6: openers at every depth 1 to 31 over one Window of 31-part reads keep nothing and cost nothing", async t => {
+  for (const count of [1, 3, 10]) {
+    // The review's shape (security-6.md): before Windows were attached whole, each opener depth rebuilt the Window's
+    // trie cut to fit, 516 ms over 10 pages while keeping no path at all.
+    const deep = (n: number) => range(n).map(() => "o").join(".");
+    const reads = range(430).map(i => `{row.${range(30).map(() => "k").join(".")}.r${i}}`).join("");
+    const pages = compile(range(count).map(() => range(31).map(d => `<Table of={bot.data("rows").${deep(d + 1)}} opens="w" columns={[{ key: "id", label: "Id" }]} />`).join("")
+      + `<Window id="w" title="Row">{(row) => <Section><Text format="markdown">${reads}</Text></Section>}</Window>`));
+    await measured(t, `${count} pages, 31 opener depths × 430 deep reads`, () => {
+      const paths = pageMessagePaths(pages, "rows");
+      assert.ok(paths.count <= PAGE_NAME_PATHS);
+      pageMentionIds({ o: [{ k: [] }] }, paths);
+    });
+  }
+});
