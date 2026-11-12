@@ -151,11 +151,11 @@ after the press; a part that didn't go is named after "Done.":
   one a newer case replaced (a timed ban that ran out too, as its end is a case) are refused before anything changes,
   so the member is never told their appeal was accepted while they stay banned. The card's Undo: on a removal card,
   every removal on it still open.
-- `moderation_unstrike`: `case`. Staff. History's Remove a strike.
+- `moderation_unstrike`: `case`. Staff. The `/mod history` card's Remove a strike.
 - `moderation_act`: `member`, `what` (warn, timeout, kick, ban, note), `reason`, `note`, `length`, `delete`. Staff,
   and the action's own: Timeout Members (warn, timeout), Kick Members, Ban Members; a note needs staff only; a bot gets
   no strike. `/mod warn`,
-  `timeout`, `kick`, `ban`, the card's forms, History's Add a note.
+  `timeout`, `kick`, `ban`, the card's forms, the `/mod history` card's Add a note.
 - `moderation_appeal`: `case`, `answer` (accept, keep, stop), `note`. Staff; accepting a ban's case needs Ban
   Members, a timeout's appeal Timeout Members. The card's Accept, Keep it, Stop their appeals.
 - `moderation_allow_appeals`: `member`. Staff. New, and it has no card: it clears what Stop their appeals set, and is
@@ -170,7 +170,8 @@ words in `PAGE`.
 
 Not safe to change, as bots keep old copies of the page: a released handler's name, args and fields (add-only: new
 names, optional args and fields are free; `released-ui.json` and `tests/templates-pages-copy.test.ts` guard it);
-`needs` (only grows); the checks inside each method (staff, the action's own permission, the role order, the case's
+`needs` (only grows; it holds Manage Server alone, and Ban, Kick and Timeout Members are checked inside each method,
+which no record guards); the checks inside each method (staff, the action's own permission, the role order, the case's
 state read fresh); `guild_id = ?` on every read; `pageOf` as the one place page and limit are read; data stays
 read-only (no write, no send). A refusal goes through `who.refuse` with page words (`PAGE`), never a card's text, which
 can hold mentions and slash commands. A safety fix never touches a handler.

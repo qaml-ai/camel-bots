@@ -502,7 +502,7 @@ async function openRows(cases: Case[], view: View): Promise<Row[]> {
   const flags = new Map(flagged.map(row => [row.user_id, row.n]));
   const texts = [...new Set(cases.map(c => c.text).filter(Boolean))];
   const same = texts.length ? await ctx.sql.query<{ text: string; n: number }>(
-    "select text, count(distinct user_id) as n from moderation_cases where guild_id = ? and status = 'open' and text in (select value from json_each(?)) group by text", guild, JSON.stringify(texts)) : [];
+    "select text, count(distinct user_id) as n from moderation_cases where guild_id = ? and status = 'open' and by_id = '' and at > ? and text in (select value from json_each(?)) group by text", guild, now - LOOK_MS, JSON.stringify(texts)) : [];
   const repeats = new Map(same.map(row => [row.text, row.n]));
   const staff = cases.some(c => ["removal", "urgent", "unsure", "safety", "minorsHeld"].includes(cardKind(c) ?? "")) && await view.viewer.staff();
   const strikes = await strikesOf(ctx, guild, staff ? [...new Set(cases.filter(c => cardKind(c) === "unsure").map(c => c.user_id))] : [], settings, now);
@@ -680,7 +680,7 @@ async function person(args: Args, who: PageCaller, ctx: Ctx, core: ModCore) {
   const now_line = absent ? absent.line : (found!.timedOutUntil ?? 0) > now ? PAGE.timedOutFor(leftWords(found!.timedOutUntil! - now)) : "";
   // Someone banned has nothing to ban or warn, as Discord's Bans list: lifting it is the ban case's Undo.
   const flags = {
-    can_warn: !banned && holds.timeout && order === null, can_timeout: Boolean(found) && holds.timeout && order === null && bot,
+    can_warn: !banned && !found?.bot && holds.timeout && order === null, can_timeout: Boolean(found) && holds.timeout && order === null && bot,
     can_kick: Boolean(found) && holds.kick && order === null && bot, can_ban: !banned && holds.ban && order === null && bot,
   };
   // Warn never promises a step the bot can't take: the strike is kept, and the window says the step won't happen.

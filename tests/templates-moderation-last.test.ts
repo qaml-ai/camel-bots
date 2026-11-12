@@ -501,6 +501,22 @@ test("22: a staff timeout on a member the bot's role isn't above: no Undo and no
   }
 });
 
+// ── The code review's nits taken ──
+
+test("nits: a bot's member window offers no Warn (staffAct refuses a bot a strike); a person's does", options, async () => {
+  const rig = await rigWith();
+  try {
+    const helper = newAccount(300, "Helper bot"), real = host.fetchMember!;
+    host.fetchMember = async function (this: unknown, ...args: unknown[]) {
+      const member = (await real.apply(this, args)) as Record<string, unknown> | null;
+      return member && args[1] === helper.id ? { ...member, bot: true } : member;
+    };
+    try {
+      assert.deepEqual([(await read(rig, "person", { member: helper.id })).can_warn, (await read(rig, "person", { member: IDS.bo })).can_warn], [false, true]);
+    } finally { host.fetchMember = real; }
+  } finally { rig.close(); }
+});
+
 // ── Code review M5: a raid's hold renewal never cuts or brings back a timeout staff set ──
 
 test("M5: the raid's hold renewal renews only the holds still the raid's own: a held account Ada timed out for 28 days keeps it, one she let go stays free, the rest are held another hour", options, async () => {
