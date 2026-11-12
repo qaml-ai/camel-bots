@@ -78,7 +78,8 @@ const REPLIES_TREE: PageTree = {
       ]),
       // Its count's data fails: no badge.
       n("Tab", { title: lit("Log"), count: data(3, "count") }, [
-        n("Text", { format: lit("markdown") }, [lit("Nothing logged **yet**. Try </replies list> or </help:123456789012345678> in Discord, or ask <@&444444444444444444>.")]),
+        // The bot's words from data, so the server names the role in them (fixed words get no names).
+        n("Text", { format: lit("markdown") }, [data(2, "log_line")]),
       ]),
     ]),
     n("Window", { id: lit("reply"), title: lit("Auto-reply") }, undefined, { row: n("Section", {}, [
@@ -208,7 +209,8 @@ export function kit4PartsData(book: Kit4PartsBook, name: string, now = Date.now(
   switch (name) {
     case "k4_overview": return { value: { today: 312, saved: book.replies.length, pickable: book.roles.filter(one => one.pickable).length, read: 96 } };
     case "k4_features": return { value: { ...book.features } };
-    case "k4_counts": return { value: { replies: 0, waiting: 3, reports: 128 } };
+    case "k4_counts": return { value: { replies: 0, waiting: 3, reports: 128,
+      log_line: `Nothing logged **yet**. Try </replies list> or </help:123456789012345678> in Discord, or ask <@&${ROLE.mods}>.` }, mentions: MENTIONS };
     case "k4_broken": throw new ApiError(500, "handler_error", 'Error in data "k4_broken": Cannot read properties of undefined (reading \'count\')');
     case "k4_replies": return { value: { rows: book.replies.map(one => ({ ...one })) }, mentions: MENTIONS };
     case "k4_roles": return { value: { rows: book.roles.map(one => ({ id: one.id, name: one.name, members_line: `${one.members.toLocaleString("en")} members`, pickable: one.pickable })) }, mentions: MENTIONS };
