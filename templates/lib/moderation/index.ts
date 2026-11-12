@@ -11,15 +11,14 @@ import { onDeleted, onEdit, onMessage, runBatch } from "./automod.ts";
 import { readServer } from "./server.ts";
 import { queueStepAgain, runJob } from "./respond.ts";
 import { cardButton, deleteHeld } from "./buttons.ts";
-import { answerAppeal, checkAppeal, stopAppeals, submitAppeal } from "./appeals.ts";
-import { COMMANDS, command, recordStaffAction } from "./commands.ts";
+import { answerAppeal, appealTicketClosed, checkAppeal, stopAppeals, submitAppeal } from "./appeals.ts";
+import { COMMANDS, banTimeUp, command, recordStaffAction } from "./commands.ts";
 import { rulesClick } from "./rules.ts";
 import { setupClick } from "./setup.ts";
 import { editCard, onJoin, onRaidEnded, onRaidStarted, raidBanJob, raidButton, renewHolds } from "./raid.ts";
 import { postIntro, postSummary } from "./cases.ts";
 import { panelText } from "./status.ts";
 import { sweep } from "./sweep.ts";
-import { removeMember, auditReason } from "./act.ts";
 import { activeStrikes } from "./strikes.ts";
 import { dashboardUi } from "./dashboard.ts";
 
@@ -113,7 +112,7 @@ export default defineModule({
     else if (timer.kind === "minors") await deleteHeld(ctx, core, await readServer(ctx, timer.guild), Number(timer.key));
     else if (timer.kind === "step") await queueStepAgain(core, timer.guild, timer.data);
     else if (timer.kind === "raid:renew") await renewHolds(ctx, core, timer.guild);
-    else if (timer.kind === "unban") await removeMember(ctx, await readServer(ctx, timer.guild), "unban", { id: timer.key, name: data.name ?? "them" }, auditReason("The ban's time is up", null));
+    else if (timer.kind === "unban") await banTimeUp(ctx, await readServer(ctx, timer.guild), timer.key, data.name ?? "");
   },
 
   async job(job, ctx, core) {
@@ -127,6 +126,8 @@ export default defineModule({
   on: {
     "raid:started": (data, ctx, core) => onRaidStarted(data, ctx, core),
     "raid:ended": (data, ctx, core) => onRaidEnded(data, ctx, core),
+    // An appeal's ticket closed unanswered: the page answers the appeal (Tickets' own event; only ours are read).
+    "tickets:closed": (data, ctx) => appealTicketClosed(ctx, data),
   },
 
   // What other modules may read: a member's active strikes (and, by its being there, that moderation is in the bot).

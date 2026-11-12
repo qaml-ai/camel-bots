@@ -114,8 +114,9 @@ export function planUpdate(input: PlanInput): UpdatePlan {
   }
   const byPath = new Map(result.files.map(file => [file.path, file]));
   result.pending = changelog.entries.filter(entry => entry.files.some(path => {
-    // A fix to a page is pending only for a bot whose copy of the page moves.
-    if (isPage(path)) return byPath.get(path)?.after !== undefined && byPath.get(path)!.baseVersion < entry.version;
+    // A fix to a page is pending only for a bot whose copy of the page moves, or goes when the release removes it (so
+    // that entry's kind decides, as for any other change).
+    if (isPage(path)) return byPath.has(path) && byPath.get(path)!.baseVersion < entry.version;
     if (!belongs(path) || !Object.hasOwn(latest, path)) return false;
     const file = byPath.get(path);
     return file?.action === "add" || (bases.get(path) ?? file?.baseVersion ?? result.fromTemplates) < entry.version;

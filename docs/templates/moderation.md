@@ -1053,24 +1053,28 @@ purpose).
 
 The bot's web page has a Moderation dashboard (a bot's `ui/moderation.tsx`, from `lib/moderation/page.tsx`; its reads
 and actions are in `dashboard.ts` and listed in the module README's Dashboard section). Four tiles (Needs a look,
-Removed today, Undone today, People with strikes) and four tabs:
+Bot removals today, Undone of those: today's bot removals undone since, People with strikes) and four tabs:
 
 - **Needs a look**: the raid block while a raid runs, then the open flags of the last 30 days, urgent first, with the
   card's own answers (Right call, Undo, Remove it, It's fine, I'm on it, It was a joke, Delete it).
 - **People**: members with strikes, or anyone with a record. A member's window has their record, Add a note, Allow
   appeals, Warn, Time out, Kick and Ban.
-- **Appeals**: waiting appeals, with Accept, Keep it and Stop appeals. An appeal in a ticket is answered there.
+- **Appeals**: waiting appeals, with Accept and Keep it (Stop appeals is in the case window). An appeal in a ticket
+  is answered there; one whose ticket closed unanswered is answered here.
 - **History**: every case, with search and filters. A case's window has the message, the rule, why, the appeal and
   the answers.
 
 Rules stay in `/mod rules` and settings in `/settings`, and the foot line says so. Each button does what the same
-button or form on a card does, through the same plain functions; Allow appeals is the page's own (it takes Stop their
-appeals back).
+button or form on a card does, through the same plain functions (answerFlag, removeFlagged, undoCase, actOnMember,
+removeStrike, addNote, answerAppeal, stopAppeals, allowAppeals, endRaid, banRaiders); Allow appeals is the page's own
+(it takes Stop their appeals back).
 
 **Who sees what.** Everyone with Manage Server in the server can open it and read the flagged messages, appeals and
 notes. So can the bot's owner and its editors, in servers the bot reached without a public link. Each action also
-needs that action's own Discord permission in the server, checked on every press: Ban Members to ban or lift a ban,
-Kick Members to kick, Timeout Members to warn, time out or lift a timeout. The member is never told about notes.
+needs that action's own Discord permission in the server, checked on every press: Ban Members to ban or for any
+ban's case, Kick Members to kick, Timeout Members to warn, time out or lift a timeout someone set. A timeout the bot
+set (a rule's response or a strike's step) is lifted by whoever may undo the bot's case, as on the cards; letting
+someone back in always needs Ban Members. The member is never told about notes.
 
 **Refusals are the module's words.** When the bot says no (someone already handled it, a permission is missing, the
 member's role is too high), the page shows the module's own sentence in plain words (`PAGE` in `copy.ts`). It never

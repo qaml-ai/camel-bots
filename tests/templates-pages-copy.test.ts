@@ -471,18 +471,16 @@ test("released page handlers are add-only: the tree keeps every name and shape t
   const stricter = changed(now => { now.demo.methods.close.needs = ["ban", "kick", "manageServer"]; });
   writeReleasedUi(stricter, { dir: from.dir });
   assert.deepEqual(readReleasedUi(from.dir), stricter);
-  // Taking a permission away again (who may close would widen) is refused unless forced by hand.
+  // Taking a permission away again (who may close would widen) is refused, with no way past it here (code review M7:
+  // --force replaces released.json's history, never this check).
   assert.deepEqual(releasedUiProblems(WAS, from.dir), ['demo ui.methods.close: needs: it no longer asks for "kick". A release may add a permission, never take one away']);
-  assert.throws(() => writeReleasedUi(WAS, { dir: from.dir }), /add-only[\s\S]*demo ui\.methods\.close: needs: it no longer asks for "kick"[\s\S]*--force/);
+  assert.throws(() => writeReleasedUi(WAS, { dir: from.dir }), /add-only[\s\S]*demo ui\.methods\.close: needs: it no longer asks for "kick"[\s\S]*never this check/);
+  assert.throws(() => writeReleasedUi(WAS, { dir: from.dir, force: true } as { dir: string }), /add-only/, "a force asked for anyway changes nothing");
   assert.deepEqual(readReleasedUi(from.dir), stricter, "a refusal writes nothing");
-  writeReleasedUi(WAS, { dir: from.dir, force: true });
-  assert.deepEqual(readReleasedUi(from.dir), WAS);
   // So is losing a released handler.
-  const less = changed(now => { delete now.demo.methods.sweep; });
+  const less = changed(now => { delete now.demo.methods.sweep; now.demo.methods.close.needs = ["ban", "kick", "manageServer"]; });
   assert.throws(() => writeReleasedUi(less, { dir: from.dir }), /add-only[\s\S]*demo ui\.methods\.sweep: it was released and is gone/);
-  assert.deepEqual(readReleasedUi(from.dir), WAS, "a refusal writes nothing");
-  writeReleasedUi(less, { dir: from.dir, force: true });
-  assert.deepEqual(readReleasedUi(from.dir), less);
+  assert.deepEqual(readReleasedUi(from.dir), stricter, "a refusal writes nothing");
 });
 
 test("a released page handler can't lose its name, an argument, an answer field or a permission it needs", () => {

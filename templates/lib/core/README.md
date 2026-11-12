@@ -132,7 +132,7 @@ ui: {
   this ready. Try again in a moment." until the bot's next event brings them up. A method runs as a tool does, with
   every module's tables brought up to date first.
 - **Keep it small**: a bot has 32 page data and 32 page methods for all its modules and its own pages. A module has 4
-  data and 5 methods at most.
+  data and 5 methods at most (moderation, the flagship, 5 and 7).
 
 ## Settings
 

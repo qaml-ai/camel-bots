@@ -5,7 +5,7 @@ export default (
     <Section>
       <Stat label="Needs a look" value={bot.data("moderation_overview").open} format="number" />
       <Stat label="Bot removals today" value={bot.data("moderation_overview").removed} format="number" />
-      <Stat label="Undone today" value={bot.data("moderation_overview").undone} format="number" />
+      <Stat label="Undone of those" value={bot.data("moderation_overview").undone} format="number" />
       <Stat label="People with strikes" value={bot.data("moderation_overview").people} format="number" />
     </Section>
 
@@ -17,7 +17,7 @@ export default (
           <Button action={bot.method("moderation_raid")} label="End raid mode"
             args={{ raid: bot.data("moderation_overview").raid.raid_id, what: "end" }} />
           <Button action={bot.method("moderation_raid")} label="It's not a raid"
-            args={{ raid: bot.data("moderation_overview").raid.raid_id, what: "not" }} />
+            args={{ raid: bot.data("moderation_overview").raid.raid_id, what: "not" }} when={bot.data("moderation_overview").raid.can_not} />
           <Button action={bot.method("moderation_raid")} label="Ban the spam accounts" tone="danger"
             args={{ raid: bot.data("moderation_overview").raid.raid_id, what: "ban", accounts: bot.data("moderation_overview").raid.accounts }}
             when={bot.data("moderation_overview").raid.can_ban} confirm="Their messages from the last day are deleted too.">
@@ -47,7 +47,7 @@ export default (
                 <Text title>Delete this message?</Text>
                 <Text>{row.delete_line}</Text>
               </Button>
-              <Button action={bot.method("moderation_undo")} args={{ case: row.case_id }} label="Undo" when={row.can_undo}
+              <Button action={bot.method("moderation_undo")} args={{ case: row.case_id, cases: row.undo_cases }} label="Undo" when={row.can_undo}
                 confirm="This takes back what was done.">
                 <Text title>Undo this?</Text>
                 <Text>{row.undo_line}</Text>
@@ -290,7 +290,7 @@ export default (
             <Text title>Delete this message?</Text>
             <Text>{bot.data("moderation_case", { case: row.case_id }).delete_line}</Text>
           </Button>
-          <Button action={bot.method("moderation_undo")} args={{ case: row.case_id }} label="Undo" when={bot.data("moderation_case", { case: row.case_id }).can_undo}
+          <Button action={bot.method("moderation_undo")} args={{ case: row.case_id, cases: bot.data("moderation_case", { case: row.case_id }).undo_cases }} label="Undo" when={bot.data("moderation_case", { case: row.case_id }).can_undo}
             confirm="This takes back what was done.">
             <Text title>Undo this?</Text>
             <Text>{bot.data("moderation_case", { case: row.case_id }).undo_line}</Text>

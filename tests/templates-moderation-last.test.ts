@@ -1,0 +1,608 @@
+// The moderation dashboard's last fixes before its PR, each on the card and on the page where it has both: the final
+// security check's rulings 53 to 56 (S/templates/decisions-security-mod.md) and the code review's (decisions-code-review.md),
+// one test or more each, named by its ruling. The rig is the moderation tests' (templates-moderation-rig.ts); a page call
+// is camel's (rig.page, rig.pageAs), a press is Discord's (rig.click).
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import type { CommandPermission } from "../src/types.ts";
+import { IDS, type PageAs, type PagePerson, type Run, type TemplateRig } from "./template-harness.ts";
+import {
+  all, ALERTS, BO, cases, CY, DAY, decideWith, fireTimers, host, HOUR, message, MODERATOR, newAccount, ok, replyText, rigWith, send, skip, snowflake, TIMED_OUT,
+  type Person,
+} from "./templates-moderation-rig.ts";
+
+const options = { skip, timeout: 180_000 };
+const GUILD = IDS.guildA;
+const RUDE = "you're so dumb nobody wants you here";
+const RUDER = "you are such a dumb idiot honestly";
+const BOT_BELOW = "Discord won't let the bot ban that member: its app's highest role must be above the member's";
+
+const lastCase = (rig: TemplateRig, user: string) => cases(rig, user).at(-1)!.case_id;
+const statusOf = (rig: TemplateRig, id: number) => cases(rig).find(c => c.case_id === id)?.status;
+const notesOf = (rig: TemplateRig, id: number) =>
+  JSON.parse(rig.query<{ notes: string }>("select notes from moderation_cases where guild_id = ? and case_id = ?", GUILD, id)[0]?.notes || "{}") as Record<string, unknown>;
+const appealOf = (rig: TemplateRig, id: number) => {
+  const [row] = rig.query<{ appeal: string }>("select appeal from moderation_cases where guild_id = ? and case_id = ?", GUILD, id);
+  return row?.appeal ? JSON.parse(row.appeal) as { answer?: string; ticket?: number; ticketChannel?: string } : null;
+};
+function cardOf(rig: TemplateRig, id: number): string {
+  const [row] = rig.query<{ card_id: string }>("select card_id from moderation_cases where guild_id = ? and case_id = ?", GUILD, id);
+  assert.ok(row?.card_id, `case ${id} has a card`);
+  return row.card_id;
+}
+function appealCardOf(rig: TemplateRig, id: number): string {
+  const card = notesOf(rig, id).appealCard;
+  assert.ok(typeof card === "string" && card, `case ${id} has an appeal card`);
+  return card;
+}
+const calls = (run: Run, method: string) => run.calls.filter(call => call.method === method);
+const dms = (run: Run) => calls(run, "dm").map(call => JSON.stringify(call.args[1]));
+
+/** An AI removal (the first pass and the second look both sure): its case. */
+async function aiRemoval(rig: TemplateRig, user: Person, text = RUDE, channel: string = IDS.general): Promise<number> {
+  decideWith(rig, { respect: 0.95 }, { respect: 0.96 });
+  ok(await message(rig, text, { user, channel, id: snowflake() }));
+  const c = cases(rig, user.id).at(-1)!;
+  assert.equal(c.kind, "remove");
+  return c.case_id;
+}
+/** An Unsure flag (the second look below the line): its case. */
+async function unsureFlag(rig: TemplateRig, user: Person, text = "honestly you're a clown"): Promise<number> {
+  decideWith(rig, { respect: 0.95 }, { respect: 0.82 });
+  ok(await message(rig, text, { user, id: snowflake() }));
+  const c = cases(rig, user.id).at(-1)!;
+  assert.equal(c.kind, "unsure");
+  return c.case_id;
+}
+
+/** The member's Appeal form, sent from their DM (which has no server). */
+const appealFrom = (rig: TemplateRig, caseId: number, user: Person) => send(rig, {
+  kind: "interaction", guild: null, channel: "200000000000000077", user, customId: `moderation:appeal:${GUILD}:${caseId}`, interaction: { id: snowflake(), token: "rig" },
+  modal: "moderation-appeal", fields: { what: "I didn't mean it", why: "It won't happen again" },
+});
+/** Check my appeal, pressed on their DM. */
+const checkAppeal = (rig: TemplateRig, caseId: number, user: Person) => send(rig, {
+  kind: "interaction", guild: null, channel: "200000000000000077", user, customId: `moderation:check:${GUILD}:${caseId}`, interaction: { id: snowflake(), token: "rig" },
+});
+
+type ClickOptions = NonNullable<Parameters<TemplateRig["click"]>[1]>;
+/** A press on a card in Mod alerts (Ada's, unless told), as Discord sends it. */
+const press = (rig: TemplateRig, customId: string, messageId: string, more: ClickOptions = {}) => rig.click(customId, { messageId, channel: ALERTS, ...more });
+/** Accept on an appeal card: its form, with no note. */
+const acceptOnCard = (rig: TemplateRig, id: number, more: ClickOptions = {}) => press(rig, `moderation:acc:${id}`, appealCardOf(rig, id), { modal: "moderation-answer", fields: { note: "" }, ...more });
+/** A page method or read, as camel calls it (the bot's owner, Ada, unless told). */
+const method = (rig: TemplateRig, name: string, args: Record<string, unknown>, who: PagePerson = "owner", as: PageAs = {}) => rig.pageAs(who, "method", `moderation_${name}`, args, as);
+async function read<T = Record<string, any>>(rig: TemplateRig, name: string, args: Record<string, unknown> = {}, who: PagePerson = "owner", as: PageAs = {}): Promise<T> {
+  const run = await rig.pageAs(who, "data", `moderation_${name}`, args, as);
+  ok(run);
+  return run.outcome.result as T;
+}
+const rowsOf = async (rig: TemplateRig, args: Record<string, unknown>, who: PagePerson = "owner") => (await read<{ rows: Array<Record<string, any>>; total: number }>(rig, "cases", { limit: 25, ...args }, who));
+const answerText = (run: Run) => (run.outcome.result as { done?: string } | null | undefined)?.done ?? "";
+function refused(run: Run, words: string) {
+  assert.equal(run.outcome.ok, false, "it went through");
+  assert.equal(run.outcome.reason, "refused", run.outcome.error);
+  assert.equal(run.outcome.error, words);
+}
+
+/** A moderator by role, with these Discord permissions (Ada, the owner, has every one). */
+function moderator(rig: TemplateRig, name: string, holds: CommandPermission[]): Person {
+  const person = newAccount(300, name);
+  rig.roles.set(person.id, new Set([MODERATOR]));
+  rig.inServer.set(`${GUILD}:${person.id}`, holds);
+  return person;
+}
+/** A page call as that moderator, whom camel calls a manager (they have Manage Server). */
+const asManager = (rig: TemplateRig, person: Person, op: "data" | "method", name: string, args: Record<string, unknown>) =>
+  rig.page(op, `moderation_${name}`, args, { user: person, rights: "manager" });
+
+// ── Security ruling 53: a replaced ban takes Ban Members like any ban, and is never "accepted" while banned ──
+
+const REPLACED_CARD = "The ban was changed since. Unban with /unban, or answer the newer case.";
+const REPLACED_PAGE = "The ban was changed since. Unban them in Discord, or answer the newer case.";
+const REPLACED_LINE = "The ban was changed since. Unban with /unban in Discord, or answer the newer case.";
+const NEEDS_BAN = "You need Discord's Ban Members permission to unban from a card.";
+
+test("53: Undo and Accept on a ban's case a newer ban replaced ask for Ban Members first, on the card and the page (a moderator without it is told so), and then are refused by everyone; nothing is lifted, marked or sent", options, async () => {
+  const rig = await rigWith();
+  try {
+    decideWith(rig, {});
+    ok(await rig.command("mod ban", { member: IDS.bo, reason: "spam", for: "1" }));
+    const old = lastCase(rig, IDS.bo);
+    ok(await appealFrom(rig, old, BO));
+    ok(all(await fireTimers(rig, "unban")));
+    ok(await rig.command("mod ban", { member: IDS.bo, reason: "spam again" }));
+    const kai = moderator(rig, "Kai", ["manageServer", "timeout", "kick"]);
+    const runs = [
+      await press(rig, `moderation:sundo:${old}`, cardOf(rig, old), { user: kai }), await acceptOnCard(rig, old, { user: kai }),
+    ];
+    for (const run of runs) assert.equal(replyText(run), NEEDS_BAN);
+    refused(await asManager(rig, kai, "method", "undo", { case: old }), "You need Ban Members in this server to do that.");
+    refused(await asManager(rig, kai, "method", "appeal", { case: old, answer: "accept" }), "You need Ban Members in this server to do that.");
+    const window = await asManager(rig, kai, "data", "case", { case: old });
+    ok(window);
+    assert.deepEqual([(window.outcome.result as Record<string, unknown>).can_accept, (window.outcome.result as Record<string, unknown>).missing_line], [false, REPLACED_LINE]);
+    // Ada holds Ban Members: refused all the same, before anything changes.
+    const owner = [await press(rig, `moderation:sundo:${old}`, cardOf(rig, old)), await acceptOnCard(rig, old)];
+    for (const run of owner) assert.equal(replyText(run), REPLACED_CARD);
+    refused(await method(rig, "appeal", { case: old, answer: "accept" }), REPLACED_PAGE);
+    assert.deepEqual([...runs, ...owner].flatMap(run => [...calls(run, "unban"), ...calls(run, "dm")]), []);
+    assert.deepEqual([statusOf(rig, old), appealOf(rig, old)?.answer], ["right", undefined]);
+    assert.doesNotMatch(replyText(await checkAppeal(rig, old, BO)), /Good news/, "Check my appeal still says it waits");
+  } finally { rig.close(); }
+});
+
+test("53: a strike whose step banned them, then a newer ban: its Undo is refused (the page hides it and says why) and its Accept too; a step ban Discord won't lift leaves the appeal unanswered and sends nothing, and the strike stands", options, async () => {
+  const rig = await rigWith(["moderation"], { steps: "1 = ban" });
+  try {
+    decideWith(rig, {});
+    for (const person of [BO, CY]) ok(await rig.command("mod warn", { member: person.id, reason: "spam" }));
+    const [bo, cy] = [cases(rig, IDS.bo)[0]!.case_id, cases(rig, IDS.cy)[0]!.case_id];
+    ok(all(await fireTimers(rig, "queue")));
+    assert.deepEqual([IDS.bo, IDS.cy].map(user => cases(rig, user).map(c => c.kind)), [["warn", "ban"], ["warn", "ban"]], "each step banned them");
+    for (const [id, person] of [[bo, BO], [cy, CY]] as const) ok(await appealFrom(rig, id, person));
+
+    // Bo: unbanned with /mod unban since. His strike's ban was replaced.
+    ok(await rig.command("mod unban", { member: IDS.bo }));
+    const undo = await press(rig, `moderation:sundo:${bo}`, cardOf(rig, bo));
+    assert.equal(replyText(undo), REPLACED_CARD);
+    refused(await method(rig, "appeal", { case: bo, answer: "accept" }), REPLACED_PAGE);
+    const window = await read(rig, "case", { case: bo });
+    assert.deepEqual([window.can_accept, window.missing_line], [false, REPLACED_LINE]);
+    assert.equal(statusOf(rig, bo), "right");
+
+    // Cy: Discord won't unban. Accept answers nothing, and tells Cy nothing.
+    rig.refusals.set("unban", "Discord is not letting the bot unban that member");
+    const accept = await acceptOnCard(rig, cy);
+    assert.match(replyText(accept), /^Discord refused to unban Cy\./);
+    const page = await method(rig, "appeal", { case: cy, answer: "accept" });
+    refused(page, "Discord said no. Try again in a minute.");
+    assert.deepEqual([...dms(accept), ...dms(page)], []);
+    assert.deepEqual(cases(rig, IDS.cy).map(c => c.status), ["right", "right"], "the strike and its ban stand");
+    assert.equal(appealOf(rig, cy)?.answer, undefined);
+    // Once Discord lets it: unbanned, the strike gone, and told so.
+    rig.refusals.delete("unban");
+    const went = await acceptOnCard(rig, cy);
+    assert.deepEqual(calls(went, "unban").map(call => call.args[1]), [IDS.cy], "one unban, not two");
+    assert.deepEqual(cases(rig, IDS.cy).map(c => c.status), ["accepted", "accepted"]);
+    assert.match(dms(went).join(""), /Good news.*The strike is gone\. You're unbanned\./);
+  } finally { rig.close(); }
+});
+
+// ── Security ruling 54 (code review L2): the queued step timeout is its case's ──
+
+test("54: a warn's step timeout camel said to wait on is its case's: undone before the queue runs, it is never set; set later, its case keeps it, so the strike's Undo lifts it; and it never cuts a longer timeout set since", options, async () => {
+  const rig = await rigWith(["moderation"], { steps: "1 = 1h" });
+  try {
+    decideWith(rig, {});
+    const people = [newAccount(300, "Lee"), newAccount(300, "Max"), newAccount(300, "Sam")];
+    rig.refusals.set("timeout", "slow down: too many moderation actions this minute");
+    for (const person of people) ok(await rig.command("mod warn", { member: person.id, reason: "be kind" }));
+    rig.refusals.delete("timeout");
+    const [lee, max, sam] = people.map(person => lastCase(rig, person.id)) as [number, number, number];
+    const queued = rig.query<{ data: string }>("select data from core_queue where module = 'moderation' and kind = 'timeout' order by id");
+    assert.deepEqual(queued.map(row => (JSON.parse(row.data) as { case: number }).case), [lee, max, sam], "each queued with its case");
+
+    assert.equal(replyText(await press(rig, `moderation:sundo:${lee}`, cardOf(rig, lee))), "Undone. The strike is gone.");
+    TIMED_OUT.set(people[2]!.id, Date.now() + 7 * DAY);
+    const ran = all(await fireTimers(rig, "queue"));
+    assert.deepEqual(calls(ran, "timeout").map(call => call.args[1]), [people[1]!.id], "Lee's strike was undone, and Sam's week stays");
+    const kept = cases(rig, people[1]!.id)[0]!.timed_out_until;
+    assert.ok(kept > Date.now() + HOUR - 60_000 && kept <= Date.now() + HOUR, "Max's case keeps when it ends");
+    const undo = await press(rig, `moderation:sundo:${max}`, cardOf(rig, max));
+    assert.equal(replyText(undo), "Undone. The strike is gone. Their timeout is lifted too.");
+    assert.deepEqual(calls(undo, "timeout").map(call => [call.args[1], call.args[2]]), [[people[1]!.id, null]]);
+    assert.equal(statusOf(rig, sam), "right");
+  } finally { rig.close(); }
+});
+
+// ── Code review M1: an appeal on a case undone since has nothing left to answer ──
+
+test("M1: an appeal on a removal undone since leaves Appeals and its count, its window offers no answer and says it was undone, and Accept and Keep it are refused on the card and the page: no \"kept\" DM after the sorry one", options, async () => {
+  const rig = await rigWith();
+  try {
+    const removal = await aiRemoval(rig, BO);
+    decideWith(rig, {});
+    ok(await appealFrom(rig, removal, BO));
+    assert.equal((await rowsOf(rig, { view: "appeals" })).total, 1);
+    ok(await method(rig, "undo", { case: removal }));
+    assert.deepEqual(await rowsOf(rig, { view: "appeals" }), { rows: [], total: 0 }, "nothing left to answer");
+    const window = await read(rig, "case", { case: removal });
+    assert.deepEqual([window.can_answer, window.can_accept, window.stands_line], [false, false, "Undone by you."]);
+    const words = "This case was undone, so the appeal has nothing left to answer.";
+    const card = [await press(rig, `moderation:keep:${removal}`, appealCardOf(rig, removal), { modal: "moderation-answer", fields: { note: "" } }), await acceptOnCard(rig, removal)];
+    for (const run of card) assert.equal(replyText(run), words);
+    for (const answer of ["keep", "accept"]) refused(await method(rig, "appeal", { case: removal, answer }), words);
+    assert.deepEqual(card.flatMap(dms), []);
+    assert.equal(appealOf(rig, removal)?.answer, undefined);
+    assert.equal(statusOf(rig, removal), "undone");
+  } finally { rig.close(); }
+});
+
+// ── Code review M2: Remove it leaves nothing new in Needs a look ──
+
+test("M2: Remove it on an Unsure flag, on the page or the card: its removal is the presser's right call as it is made, so Needs a look and its count go down by one, no new row asks for a Right call, and the rule learns once", options, async () => {
+  const rig = await rigWith();
+  try {
+    const [page, card] = [await unsureFlag(rig, BO), await unsureFlag(rig, CY, "honestly you are kind of an idiot sometimes")];
+    decideWith(rig, {});
+    const nudge = () => (rig.query<{ value: string }>("select value from moderation_server where guild_id = ? and key = 'rule:respect'", GUILD).map(row => JSON.parse(row.value) as { nudge: number })[0]?.nudge ?? 0);
+    const before = { open: (await read(rig, "overview")).open, nudge: nudge() };
+    assert.equal(before.open, 2);
+    ok(await method(rig, "answer", { case: page, answer: "remove" }));
+    const once = nudge();
+    assert.notEqual(once, before.nudge, "the rule learned");
+    ok(await press(rig, `moderation:rm:${card}`, cardOf(rig, card)));
+    for (const user of [IDS.bo, IDS.cy]) assert.deepEqual(cases(rig, user).map(c => [c.kind, c.status]), [["unsure", "right"], ["remove", "right"]]);
+    assert.equal((await read(rig, "overview")).open, 0);
+    assert.deepEqual(await rowsOf(rig, { view: "open" }), { rows: [], total: 0 });
+    assert.equal(nudge() - once, once - before.nudge, "each Remove it taught the rule once");
+  } finally { rig.close(); }
+});
+
+// ── Code review M4: Undo takes back what its window counted ──
+
+test("M4: a removal merged onto Bo's card after Undo's window opened is left: the page's Undo takes back the cases its window counted and says one more was removed since; that one's own window counts the card as it is now (an old tab's Undo, with no count, and the card's take back all: page-acts' merged-card tests)", options, async () => {
+  const rig = await rigWith();
+  try {
+    const first = await aiRemoval(rig, BO);
+    const [row] = (await rowsOf(rig, { view: "open" })).rows;
+    assert.deepEqual([row?.case_id, row?.undo_cases], [first, 1], "the window counts the card's one case");
+    const window = await read(rig, "case", { case: first });
+    assert.equal(window.undo_cases, 1);
+    const second = await aiRemoval(rig, BO, RUDER);
+    assert.equal(cases(rig).find(c => c.case_id === second)!.card_id, cardOf(rig, first), "merged onto the same card since");
+    decideWith(rig, {});
+    const undone = await method(rig, "undo", { case: first, cases: row!.undo_cases });
+    ok(undone);
+    assert.match(answerText(undone), / 1 more message was removed since\. It stays removed\.$/);
+    assert.deepEqual([statusOf(rig, first), statusOf(rig, second)], ["undone", "open"]);
+    assert.deepEqual(calls(undone, "send").filter(call => JSON.stringify(call.args[1]).includes(RUDER)), [], "the newer message stays removed");
+    // The newer one's own window counts the card as it is now (both), and an Undo with that count takes back what is left.
+    assert.equal((await read(rig, "case", { case: second })).undo_cases, 2);
+    const rest = await method(rig, "undo", { case: second, cases: 2 });
+    ok(rest);
+    assert.doesNotMatch(answerText(rest), /since/);
+    assert.equal(statusOf(rig, second), "undone");
+  } finally { rig.close(); }
+});
+
+// ── Code review L1: the accepted appeal's DM says the timeout is lifted only when it was ──
+
+test("L1: an accepted appeal on a removal whose step timed them out: lifted, the DM says so; lengthened by staff since, or refused by Discord, it says nothing of a timeout", options, async () => {
+  const rig = await rigWith(["moderation"], { steps: "1 = 10m" });
+  try {
+    const mika = newAccount(300, "Mika"), lee = newAccount(300, "Lee");
+    const [bo, mi, le] = [await aiRemoval(rig, BO), await aiRemoval(rig, mika), await aiRemoval(rig, lee)];
+    decideWith(rig, {});
+    assert.ok([bo, mi, le].every(id => cases(rig).find(c => c.case_id === id)!.timed_out_until > Date.now()), "each strike's step timed them out");
+    for (const [id, person] of [[bo, BO], [mi, mika], [le, lee]] as const) ok(await appealFrom(rig, id, person));
+    ok(await rig.command("mod timeout", { member: mika.id, duration: "28d", reason: "worse since" }));
+    const told = async (id: number) => {
+      const run = await method(rig, "appeal", { case: id, answer: "accept" });
+      ok(run);
+      return dms(run).join("");
+    };
+    assert.match(await told(bo), /accepted your appeal\. Your timeout is lifted\./);
+    assert.doesNotMatch(await told(mi), /timeout/, "Mika's 28 days stay, and the DM doesn't say otherwise");
+    rig.refusals.set("timeout", "Discord won't let the bot time out that member: its app's highest role must be above the member's");
+    assert.doesNotMatch(await told(le), /timeout/, "Discord refused the lift");
+  } finally { rig.close(); }
+});
+
+// ── Code review L3: It's not a raid only for those who may lift the timeouts ──
+
+test("L3: It's not a raid shows only to a viewer with Timeout Members (can_not); on a raid already over, the card's It's not a raid says it is over, whoever presses, before it asks for the permission", options, async () => {
+  const rig = await rigWith();
+  try {
+    decideWith(rig, {});
+    for (let i = 0; i < 12; i++) ok(await rig.member("join", { user: newAccount(1, `J${i}`) }));
+    const [row] = rig.query<{ raid_id: number; card_id: string }>("select raid_id, card_id from moderation_raids where guild_id = ? and state = 'on'", GUILD);
+    assert.ok(row, "raid mode is on");
+    const kai = moderator(rig, "Kai", ["manageServer", "kick"]);
+    assert.equal((await read(rig, "overview")).raid.can_not, true, "the owner's");
+    const asKai = await asManager(rig, kai, "data", "overview", {});
+    ok(asKai);
+    assert.equal((asKai.outcome.result as { raid: { can_not: boolean } }).raid.can_not, false, "Kai has no Timeout Members");
+    assert.equal(replyText(await press(rig, `moderation:raid:not:${row!.raid_id}`, row!.card_id, { user: kai })), "You need Discord's Timeout Members permission to lift timeouts from a card.");
+    ok(await method(rig, "raid", { raid: String(row!.raid_id), what: "end" }));
+    assert.equal(replyText(await press(rig, `moderation:raid:not:${row!.raid_id}`, row!.card_id, { user: kai })), `Ended by <@${IDS.ada}>.`);
+  } finally { rig.close(); }
+});
+
+// ── Code review L4: an appeal whose ticket closed unanswered is the page's to answer ──
+
+test("L4: an appeal ticket closed with no answer keeps its number and drops its channel, so Appeals offers Accept and Keep it and the page answers it", options, async () => {
+  const rig = await rigWith(["moderation", "tickets"]);
+  try {
+    ok(await rig.command("ticket panel", {}, { channel: IDS.general }));
+    decideWith(rig, {});
+    ok(await rig.command("mod timeout", { member: IDS.bo, duration: "1h", reason: "loud" }));
+    const caseId = lastCase(rig, IDS.bo);
+    ok(await appealFrom(rig, caseId, BO));
+    const appeal = appealOf(rig, caseId)!;
+    assert.ok(appeal.ticket && appeal.ticketChannel, "the appeal became a ticket");
+    ok(await rig.command("ticket close", { reason: "talked it over" }, { channel: appeal.ticketChannel }));
+    assert.deepEqual(appealOf(rig, caseId), JSON.parse(JSON.stringify({ ...appeal, ticketChannel: undefined })), "its number kept, its channel gone");
+    const [row] = (await rowsOf(rig, { view: "appeals" })).rows;
+    assert.deepEqual([row?.case_id, row?.can_answer, row?.can_accept, row?.ticket_id], [caseId, true, true, undefined]);
+    ok(await method(rig, "appeal", { case: caseId, answer: "keep" }));
+    assert.equal(appealOf(rig, caseId)?.answer, "kept");
+  } finally { rig.close(); }
+});
+
+// ── Code review L5: "Undone of those" ──
+
+test("L5: the tile beside \"Bot removals today\" is \"Undone of those\" and counts only today's bot removals undone since: a strike step's ban undone with its strike is no removal", options, async () => {
+  const rig = await rigWith(["moderation"], { steps: "1 = ban" });
+  try {
+    const removal = await aiRemoval(rig, BO);
+    decideWith(rig, {});
+    ok(await rig.command("mod warn", { member: IDS.cy, reason: "spam" }));
+    const strike = lastCase(rig, IDS.cy);
+    ok(all(await fireTimers(rig, "queue")));
+    ok(await press(rig, `moderation:sundo:${strike}`, cardOf(rig, strike)));
+    assert.deepEqual(cases(rig, IDS.cy).map(c => [c.kind, c.by_id, c.status]), [["warn", IDS.ada, "undone"], ["ban", "", "undone"]], "the bot's step ban, undone with it");
+    ok(await method(rig, "undo", { case: removal }));
+    const overview = await read(rig, "overview");
+    assert.deepEqual([overview.removed, overview.undone], [1, 1]);
+  } finally { rig.close(); }
+});
+
+// ── Code review L6: a new case's name is the member's own before "That member" ──
+
+test("L6: Warn on the page for a member whose only case is a note (no name kept) names the new case by their member's name", options, async () => {
+  const rig = await rigWith();
+  try {
+    decideWith(rig, {});
+    const lee = newAccount(300, "Lee");
+    ok(await method(rig, "act", { member: lee.id, what: "note", note: "watch the links" }));
+    // Lee's member as a live server gives it (the test host names only the event's person).
+    const real = host.fetchMember!;
+    host.fetchMember = async function (this: unknown, ...args: unknown[]) {
+      const member = (await real.apply(this, args)) as Record<string, unknown> | null;
+      return member && args[1] === lee.id ? { ...member, name: "Lee" } : member;
+    };
+    try {
+      ok(await method(rig, "act", { member: lee.id, what: "warn", reason: "be kind" }));
+    } finally { host.fetchMember = real; }
+    assert.deepEqual(rig.query<{ kind: string; user_name: string }>("select kind, user_name from moderation_cases where guild_id = ? and user_id = ? order by case_id", GUILD, lee.id),
+      [{ kind: "note", user_name: "" }, { kind: "warn", user_name: "Lee" }]);
+  } finally { rig.close(); }
+});
+
+// ── Code review L10: I'm on it and It was a joke aren't one's own flag's either ──
+
+test("L10: a Check on them flag about a moderator (from before they were staff): I'm on it and It was a joke are refused to them on the card and the page, and the page offers neither; another moderator's go through", options, async () => {
+  const rig = await rigWith();
+  try {
+    const mo = newAccount(300, "Mo");
+    decideWith(rig, { selfharm: 0.95 });
+    ok(await message(rig, "i don't want to be here anymore honestly", { user: mo, id: snowflake() }));
+    const flag = cases(rig, mo.id).at(-1)!;
+    assert.equal(flag.kind, "safety");
+    decideWith(rig, {});
+    rig.roles.set(mo.id, new Set([MODERATOR]));
+    rig.inServer.set(`${GUILD}:${mo.id}`, ["manageServer", "timeout", "kick", "ban", "manageMessages"]);
+    const own = "You can't answer your own case.";
+    for (const answer of ["onit", "joke"]) {
+      assert.equal(replyText(await press(rig, `moderation:${answer}:${flag.case_id}`, flag.card_id, { user: mo })), own);
+      refused(await asManager(rig, mo, "method", "answer", { case: flag.case_id, answer }), own);
+    }
+    const list = await asManager(rig, mo, "data", "cases", { view: "open" });
+    ok(list);
+    const [row] = (list.outcome.result as { rows: Array<Record<string, unknown>> }).rows;
+    assert.deepEqual([row?.case_id, row?.can_onit, row?.can_joke], [flag.case_id, false, false]);
+    const window = await asManager(rig, mo, "data", "case", { case: flag.case_id });
+    ok(window);
+    assert.deepEqual([(window.outcome.result as Record<string, unknown>).can_onit, (window.outcome.result as Record<string, unknown>).can_joke], [false, false]);
+    assert.equal(statusOf(rig, flag.case_id), "open");
+    ok(await method(rig, "answer", { case: flag.case_id, answer: "onit" }));
+    assert.equal(statusOf(rig, flag.case_id), "onit", "the owner's I'm on it");
+  } finally { rig.close(); }
+});
+
+// ── Code review L11: Remove a strike only while it counts ──
+
+test("L11: History's Remove a strike from a stale card, on a strike undone since: nothing is removed or kept, Bo isn't told, and History is drawn again", options, async () => {
+  const rig = await rigWith();
+  try {
+    const removal = await aiRemoval(rig, BO);
+    decideWith(rig, {});
+    const history = await rig.command("mod history", { member: IDS.bo });
+    ok(history);
+    ok(await method(rig, "undo", { case: removal }));
+    rig.exec("delete from core_queue");
+    const picked = await rig.click(`moderation:unstrike:${IDS.bo}`, { messageId: rig.lastMessageId(history), values: [String(removal)] });
+    ok(picked);
+    assert.deepEqual(cases(rig, IDS.bo).map(c => c.kind), ["remove"], "no unstrike case");
+    assert.deepEqual(rig.query("select kind from core_queue where module = 'moderation'"), [], "no DM");
+    assert.equal(rig.query<{ cleared: number }>("select cleared from moderation_cases where guild_id = ? and case_id = ?", GUILD, removal)[0]!.cleared, 0);
+    assert.equal(calls(picked, "edit").length, 1, "History drawn again");
+  } finally { rig.close(); }
+});
+
+// ── Code review L12: a role-order read Discord doesn't answer refuses in words, for every moderator ──
+
+test("L12: a moderator's Undo, Remove it and Warn when Discord doesn't answer the member read for role order: refused \"Discord didn't answer. Try again in a minute.\" on the card and the page, and nothing is done", options, async () => {
+  const rig = await rigWith();
+  try {
+    const flag = await unsureFlag(rig, CY);
+    decideWith(rig, {});
+    ok(await rig.command("mod timeout", { member: IDS.bo, duration: "1h", reason: "loud" }));
+    const timeout = lastCase(rig, IDS.bo);
+    const mo = moderator(rig, "Mo", ["manageServer", "timeout", "kick", "ban", "manageMessages"]);
+    const words = "Discord didn't answer. Try again in a minute.";
+    const before = cases(rig);
+    rig.refusals.set("fetchMember", "Discord is unavailable");
+    const cards = [await press(rig, `moderation:sundo:${timeout}`, cardOf(rig, timeout), { user: mo }), await press(rig, `moderation:rm:${flag}`, cardOf(rig, flag), { user: mo })];
+    for (const run of cards) assert.equal(replyText(run), words);
+    for (const [name, args] of [["undo", { case: timeout }], ["answer", { case: flag, answer: "remove" }], ["act", { member: IDS.bo, what: "warn", reason: "x" }]] as const) {
+      refused(await asManager(rig, mo, "method", name, args), words);
+    }
+    rig.refusals.delete("fetchMember");
+    assert.deepEqual(cases(rig), before, "nothing done");
+    assert.deepEqual(cards.flatMap(run => [...calls(run, "timeout"), ...calls(run, "deleteMessage")]), []);
+  } finally { rig.close(); }
+});
+
+// ── Code review L14: a raid's removals are the raid's, not Needs a look's ──
+
+test("L14: removals summed onto the raid's card stay out of Needs a look and its count (the raid block has them) and are in History; a member's removal outside the raid is listed as before", options, async () => {
+  const rig = await rigWith();
+  try {
+    decideWith(rig, {});
+    const joiners = Array.from({ length: 12 }, (_, i) => newAccount(1, `J${i}`));
+    for (const user of joiners) ok(await rig.member("join", { user }));
+    for (const user of joiners.slice(0, 2)) ok(await message(rig, `join my server https://discord.gg/abc${user.name}`, { user, id: snowflake() }));
+    const raiders = rig.query<{ case_id: number; notes: string }>("select case_id, notes from moderation_cases where guild_id = ? and kind = 'remove'", GUILD);
+    assert.ok(raiders.length >= 1 && raiders.every(c => (JSON.parse(c.notes) as { raid?: boolean }).raid === true), "the raiders' removals are the raid's");
+    const removal = await aiRemoval(rig, BO);
+    const open = await rowsOf(rig, { view: "open" });
+    assert.deepEqual([open.total, open.rows.map(row => row.case_id)], [1, [removal]]);
+    assert.equal((await read(rig, "overview")).open, 1);
+    const history = (await rowsOf(rig, { view: "all" })).rows.map(row => row.case_id);
+    assert.ok(raiders.every(c => history.includes(c.case_id)), "History has them");
+  } finally { rig.close(); }
+});
+
+// ── Code review ruling 22 (the lead's, after the final pictures): a timeout the bot's role can't lift ──
+
+test("22: a staff timeout on a member the bot's role isn't above: no Undo and no Accept on the page, and the window says why; the card's and the page's press is refused in the lift's words; with the bot above them again, both are back", options, async () => {
+  const rig = await rigWith();
+  try {
+    decideWith(rig, {});
+    for (const id of [IDS.bo, IDS.cy]) ok(await rig.command("mod timeout", { member: id, duration: "1h", reason: "loud" }));
+    const [bo, cy] = [lastCase(rig, IDS.bo), lastCase(rig, IDS.cy)];
+    ok(await appealFrom(rig, bo, BO));
+    for (const id of [IDS.bo, IDS.cy]) rig.roles.set(id, new Set([MODERATOR]));
+    rig.botRole = { id: "100000000000000099", name: "camel", position: 0 };
+    rig.refusals.set("timeout", "Discord won't let the bot time out that member: its app's highest role must be above the member's");
+    const words = (name: string) => `The bot's role isn't above ${name}, so it can't lift their timeout.`;
+    const [boWindow, cyWindow] = [await read(rig, "case", { case: bo }), await read(rig, "case", { case: cy })];
+    assert.deepEqual([boWindow.can_answer, boWindow.can_accept, boWindow.missing_line], [true, false, words("Bo")]);
+    assert.deepEqual([cyWindow.can_undo, cyWindow.missing_line], [false, words("Cy")]);
+    const [row] = (await rowsOf(rig, { view: "appeals" })).rows;
+    assert.deepEqual([row?.case_id, row?.can_answer, row?.can_accept], [bo, true, false]);
+    assert.equal(replyText(await acceptOnCard(rig, bo)), words("Bo"));
+    refused(await method(rig, "appeal", { case: bo, answer: "accept" }), words("Bo"));
+    assert.equal(replyText(await press(rig, `moderation:sundo:${cy}`, cardOf(rig, cy))), words("Cy"));
+    refused(await method(rig, "undo", { case: cy }), words("Cy"));
+    assert.deepEqual([statusOf(rig, bo), statusOf(rig, cy), appealOf(rig, bo)?.answer], ["right", "right", undefined], "nothing changed");
+    rig.botRole = undefined;
+    rig.refusals.delete("timeout");
+    assert.equal((await read(rig, "case", { case: cy })).can_undo, true);
+    assert.equal((await read(rig, "case", { case: bo })).can_accept, true);
+  } finally {
+    rig.botRole = undefined;
+    rig.close();
+  }
+});
+
+// ── The code review's nits taken ──
+
+test("nits: a bot's member window offers no Warn (staffAct refuses a bot a strike); a person's does", options, async () => {
+  const rig = await rigWith();
+  try {
+    const helper = newAccount(300, "Helper bot"), real = host.fetchMember!;
+    host.fetchMember = async function (this: unknown, ...args: unknown[]) {
+      const member = (await real.apply(this, args)) as Record<string, unknown> | null;
+      return member && args[1] === helper.id ? { ...member, bot: true } : member;
+    };
+    try {
+      assert.deepEqual([(await read(rig, "person", { member: helper.id })).can_warn, (await read(rig, "person", { member: IDS.bo })).can_warn], [false, true]);
+    } finally { host.fetchMember = real; }
+  } finally { rig.close(); }
+});
+
+// ── Code review M5: a raid's hold renewal never cuts or brings back a timeout staff set ──
+
+test("M5: the raid's hold renewal renews only the holds still the raid's own: a held account Ada timed out for 28 days keeps it, one she let go stays free, the rest are held another hour", options, async () => {
+  const rig = await rigWith();
+  try {
+    decideWith(rig, {});
+    const joiners = Array.from({ length: 12 }, (_, i) => newAccount(1, `J${i}`));
+    for (const user of joiners) ok(await rig.member("join", { user }));
+    const [row] = rig.query<{ held: string }>("select held from moderation_raids where guild_id = ? and state = 'on'", GUILD);
+    const held = JSON.parse(row!.held) as string[];
+    assert.ok(held.length >= 3, `held accounts (${held.length})`);
+    ok(all(await fireTimers(rig, "queue")));
+    assert.ok(held.every(user => (TIMED_OUT.get(user) ?? 0) > Date.now()), "each held for an hour");
+    ok(await rig.command("mod timeout", { member: held[0]!, duration: "28d", reason: "a real troll" }));
+    ok(await rig.command("mod timeout", { member: held[1]!, duration: "0", reason: "a friend" }));
+    const troll = TIMED_OUT.get(held[0]!);
+    ok(all(await fireTimers(rig, "raid:renew")));
+    const renewed = all(await fireTimers(rig, "queue"));
+    const set = calls(renewed, "timeout").map(call => call.args[1] as string);
+    assert.deepEqual([...set].sort(), held.slice(2).sort(), "the raid's own holds, renewed");
+    assert.equal(TIMED_OUT.get(held[0]!), troll, "Ada's 28 days stand");
+    assert.equal(TIMED_OUT.has(held[1]!), false, "the one Ada let go stays free");
+  } finally { rig.close(); }
+});
+
+// ── Security ruling 56: a timed-out moderator's lines on the page ──
+
+test("56: a moderator Discord timed out (camel still calls him a manager) reads why the buttons are missing as his timeout, in the member window and the case window; one who simply lacks the permissions reads what he needs", options, async () => {
+  const rig = await rigWith();
+  try {
+    decideWith(rig, {});
+    const troll = newAccount(300, "Troll");
+    ok(await rig.command("mod timeout", { member: troll.id, duration: "1h", reason: "loud" }));
+    const timeout = lastCase(rig, troll.id);
+    const mo = moderator(rig, "Mo", ["view", "history"]), kai = moderator(rig, "Kai", ["manageServer"]);
+    TIMED_OUT.set(mo.id, Date.now() + DAY);
+    const timedOut = "You're timed out in this server, so you can't do that until it ends.";
+    const line = async (person: Person, name: string, args: Record<string, unknown>) => {
+      const run = await asManager(rig, person, "data", name, args);
+      ok(run);
+      return (run.outcome.result as { missing_line?: string }).missing_line;
+    };
+    assert.deepEqual([await line(mo, "person", { member: troll.id }), await line(mo, "case", { case: timeout })], [timedOut, timedOut]);
+    assert.deepEqual([await line(kai, "person", { member: troll.id }), await line(kai, "case", { case: timeout })],
+      ["You need Timeout Members, Kick Members and Ban Members to warn, time out, kick or ban.", "You need Timeout Members to lift a timeout."]);
+  } finally { rig.close(); }
+});
+
+// ── Code review L7: the page's door says "timed out" whatever the masked list holds ──
+
+test("L7: a timed-out moderator in a server where only channels' own rules give View Channel (Discord's answer holds nothing) is told at the page's door that he is timed out", options, async () => {
+  const rig = await rigWith();
+  try {
+    const mo = moderator(rig, "Mo", []);
+    TIMED_OUT.set(mo.id, Date.now() + DAY);
+    refused(await asManager(rig, mo, "method", "act", { member: IDS.bo, what: "warn", reason: "x" }), "You're timed out in this server, so you can't do that until it ends.");
+    TIMED_OUT.delete(mo.id);
+    refused(await asManager(rig, mo, "method", "act", { member: IDS.bo, what: "warn", reason: "x" }), "You need Manage Server in this server to do that.");
+  } finally { rig.close(); }
+});
+
+// ── Code review M6: a step's ban is its own member's, and a dropped one leaves its strike ──
+
+test("M6: a strike's step ban Discord refuses for good leaves the strike with no ban; the server's next case (Cy's warn, under the same number) is never claimed by the strike's Undo, nor is a number kept from before", options, async () => {
+  const rig = await rigWith(["moderation"], { steps: "1 = ban" });
+  try {
+    decideWith(rig, {});
+    ok(await rig.command("mod warn", { member: IDS.bo, reason: "spam" }));
+    const strike = lastCase(rig, IDS.bo);
+    rig.refusals.set("ban", BOT_BELOW);
+    const stepped = all(await fireTimers(rig, "queue"));
+    assert.equal(calls(stepped, "ban").length, 1, "the step's ban was asked for");
+    rig.refusals.delete("ban");
+    assert.deepEqual(cases(rig, IDS.bo).map(c => c.kind), ["warn"], "the refused ban's case is gone");
+    assert.equal(notesOf(rig, strike).ban, undefined, "and its number left the strike");
+    ok(await rig.command("mod warn", { member: IDS.cy, reason: "be kind" }));
+    const reused = lastCase(rig, IDS.cy);
+    assert.equal(reused, strike + 1, "Cy's warn took the dropped case's number");
+
+    // A strike that still keeps that number (written before this fix): Cy's warn is no ban of Bo's.
+    rig.exec("update moderation_cases set notes = ? where guild_id = ? and case_id = ?", JSON.stringify({ ...notesOf(rig, strike), ban: reused }), GUILD, strike);
+    const mo = moderator(rig, "Mo", ["manageServer", "timeout", "kick"]);
+    const window = await asManager(rig, mo, "data", "case", { case: strike });
+    ok(window);
+    assert.equal((window.outcome.result as { can_undo: boolean }).can_undo, true, "no Ban Members asked for a ban that isn't Bo's");
+    const undone = await press(rig, `moderation:sundo:${strike}`, cardOf(rig, strike), { user: mo });
+    assert.equal(replyText(undone), "Undone. The strike is gone.");
+    assert.deepEqual(calls(undone, "unban"), []);
+    assert.deepEqual([statusOf(rig, strike), statusOf(rig, reused)], ["undone", "right"], "Cy's warn still counts");
+  } finally { rig.close(); }
+});
