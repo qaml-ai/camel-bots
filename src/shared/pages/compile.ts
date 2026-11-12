@@ -1474,8 +1474,12 @@ class Compiler {
     const fetch = this.data[of.data]!;
     const defaults = formPreviewArgs(form);
     const base = form.p?.args;
+    const formArgs = base && "args" in base ? base.args : {};
+    const fieldNames = new Set(parts.filter(part => part.t === "Field" || part.t === "FieldList").map(part => part.p?.name).flatMap(name => name && "lit" in name && typeof name.lit === "string" ? [name.lit] : []));
     for (const key of Object.keys(fetch.args)) {
-      if (defaults.names.has(key)) this.fail(this.where.get(preview)!, "live_arg_clash", `The preview's own arg "${key}" is also a Form arg or field. Give it its own name. For example, write bot.data("${fetch.name}", { previewKind: "welcome" }).`);
+      // The same arg written the same way on the preview and its Form (`{ id: row.id }` in a row's window) is one arg.
+      const same = !fieldNames.has(key) && key in formArgs && JSON.stringify(formArgs[key]) === JSON.stringify(fetch.args[key]);
+      if (defaults.names.has(key) && !same) this.fail(this.where.get(preview)!, "live_arg_clash", `The preview's own arg "${key}" is also a Form arg or field. Give it its own name. For example, write bot.data("${fetch.name}", { previewKind: "welcome" }).`);
     }
     const args = { ...fetch.args, ...defaults.args };
     const fields = parts.filter(part => part.t === "Field" || part.t === "FieldList");

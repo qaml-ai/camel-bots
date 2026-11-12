@@ -2133,7 +2133,7 @@ declare module "@camel/ui" {
    * ("2026-11-12T15:00:00.000Z"), picked in the person's own time zone; `duration` whole milliseconds; `channel`, `role`,
    * `member` a Discord id, checked by the server to be in this server. Channel, role and member pickers are for a
    * method with `access: "guildAdmin"` or "owner". `multiple` (text, select, channel, role, member) sends a list, at most `max`
-   * (25, up to 1,000 for text chips). `channelTypes` narrows a channel picker. `color` sends an integer from 0 to
+   * (25, up to 500 for text chips). `channelTypes` narrows a channel picker. `color` sends an integer from 0 to
    * 16777215, `emoji` one emoji, `time` "HH:MM". `zone` reads an IANA name or a timezone setting. `hint` reads fixed
    * words, config or a Window row. `showIf` names an earlier sibling without showIf. Required applies while shown.
    * Dynamic choices are checked for shape by the server. Check membership in the method.

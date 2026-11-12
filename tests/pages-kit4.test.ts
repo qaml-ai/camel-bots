@@ -287,6 +287,8 @@ test("live Message own args survive compilation and pruning, with collisions ref
   assert.deepEqual(tree.data[0]!.args, args);
   assert.deepEqual(prunePage(tree, "owner")!.data[0]!.args, args);
   for (const body of [form('<Message of={bot.data("preview", {kind:"welcome"})} live />', 'args={{kind:"form"}}'), form(field("kind") + '<Message of={bot.data("preview", {kind:"welcome"})} live />')]) refused(body, "live_arg_clash");
+  // The same arg written the same way on the preview and its Form is one arg, not a clash.
+  compiled(form('<Message of={bot.data("preview", {kind:"welcome"})} live />', 'args={{kind:"welcome"}}'));
   const privateField = field("secret", "select", 'choices={bot.data("private").choices} default="secret"');
   const withPrivate = compiled(form(privateField + '<Message of={bot.data("preview", {kind:"welcome"})} live />')).tree;
   assert.deepEqual(prunePage(withPrivate, "owner", { data: { private: "guildAdmin", preview: "owner" } })!.data.at(-1)!.args, { kind: {lit:"welcome"}, secret: {lit:"secret"} });
