@@ -410,7 +410,7 @@ test("the overview in a raid: every raid field; Ban 3 accounts? for three spam a
   const overview = await read(rig, "overview");
   assert.deepEqual(Object.keys(overview).sort(), ["help_line", "open", "people", "raid", "removed", "undone"]);
   assert.match(overview.raid.started_line, started);
-  assert.deepEqual({ ...overview.raid, started_line: "", ban_line: "" }, { raid_id: String(raid), started_line: "", done_line: done, accounts: 3, ban_title: "Ban 3 accounts?", ban_line: "", can_ban: true });
+  assert.deepEqual({ ...overview.raid, started_line: "", ban_line: "" }, { raid_id: String(raid), started_line: "", done_line: done, accounts: 3, ban_title: "Ban 3 accounts?", ban_line: "", can_ban: true, can_not: true });
   // Look ruling 17: Ban's window says who, by the names the accounts posted under.
   assert.match(overview.raid.ban_line, /^This bans J\d+, J\d+ and J\d+\.$/);
 

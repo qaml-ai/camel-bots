@@ -17,7 +17,7 @@ export default (
           <Button action={bot.method("moderation_raid")} label="End raid mode"
             args={{ raid: bot.data("moderation_overview").raid.raid_id, what: "end" }} />
           <Button action={bot.method("moderation_raid")} label="It's not a raid"
-            args={{ raid: bot.data("moderation_overview").raid.raid_id, what: "not" }} />
+            args={{ raid: bot.data("moderation_overview").raid.raid_id, what: "not" }} when={bot.data("moderation_overview").raid.can_not} />
           <Button action={bot.method("moderation_raid")} label="Ban the spam accounts" tone="danger"
             args={{ raid: bot.data("moderation_overview").raid.raid_id, what: "ban", accounts: bot.data("moderation_overview").raid.accounts }}
             when={bot.data("moderation_overview").raid.can_ban} confirm="Their messages from the last day are deleted too.">

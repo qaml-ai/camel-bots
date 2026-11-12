@@ -269,9 +269,10 @@ async function raidFor(ctx: Ctx, core: ModCore, guild: string, by: Actor, id: nu
 export async function endRaid(ctx: Ctx, core: ModCore, guild: string, by: Actor, id: number, not = false): Promise<Result> {
   const row = await raidFor(ctx, core, guild, by, id);
   if ("ok" in row) return row;
-  // Not a raid lifts the raiders' timeouts, which takes Timeout Members, as setting one does.
-  if (not && !(await mayDo(ctx, await readServer(ctx, guild), by.id, "timeout"))) return refuse("permission", REPLY.noPermission("Timeout Members", "lift timeouts"));
+  // A raid already over says so first, whoever asks. Not a raid lifts the raiders' timeouts, which takes Timeout
+  // Members, as setting one does.
   if (row.state !== "on") return refuse("handled", endedLine(row));
+  if (not && !(await mayDo(ctx, await readServer(ctx, guild), by.id, "timeout"))) return refuse("permission", REPLY.noPermission("Timeout Members", "lift timeouts"));
   await core.raid.end(guild, by.id);
   if (not) {
     await ctx.sql.exec("update moderation_raids set state = 'not', by = ? where guild_id = ? and raid_id = ?", by.id, guild, id);

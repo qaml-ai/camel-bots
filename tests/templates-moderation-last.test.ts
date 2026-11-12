@@ -291,6 +291,26 @@ test("L1: an accepted appeal on a removal whose step timed them out: lifted, the
   } finally { rig.close(); }
 });
 
+// ── Code review L3: It's not a raid only for those who may lift the timeouts ──
+
+test("L3: It's not a raid shows only to a viewer with Timeout Members (can_not); on a raid already over, the card's It's not a raid says it is over, whoever presses, before it asks for the permission", options, async () => {
+  const rig = await rigWith();
+  try {
+    decideWith(rig, {});
+    for (let i = 0; i < 12; i++) ok(await rig.member("join", { user: newAccount(1, `J${i}`) }));
+    const [row] = rig.query<{ raid_id: number; card_id: string }>("select raid_id, card_id from moderation_raids where guild_id = ? and state = 'on'", GUILD);
+    assert.ok(row, "raid mode is on");
+    const kai = moderator(rig, "Kai", ["manageServer", "kick"]);
+    assert.equal((await read(rig, "overview")).raid.can_not, true, "the owner's");
+    const asKai = await asManager(rig, kai, "data", "overview", {});
+    ok(asKai);
+    assert.equal((asKai.outcome.result as { raid: { can_not: boolean } }).raid.can_not, false, "Kai has no Timeout Members");
+    assert.equal(replyText(await press(rig, `moderation:raid:not:${row!.raid_id}`, row!.card_id, { user: kai })), "You need Discord's Timeout Members permission to lift timeouts from a card.");
+    ok(await method(rig, "raid", { raid: String(row!.raid_id), what: "end" }));
+    assert.equal(replyText(await press(rig, `moderation:raid:not:${row!.raid_id}`, row!.card_id, { user: kai })), `Ended by <@${IDS.ada}>.`);
+  } finally { rig.close(); }
+});
+
 // ── Code review M5: a raid's hold renewal never cuts or brings back a timeout staff set ──
 
 test("M5: the raid's hold renewal renews only the holds still the raid's own: a held account Ada timed out for 28 days keeps it, one she let go stays free, the rest are held another hour", options, async () => {

@@ -423,7 +423,7 @@ async function overview(_args: Args, who: PageCaller, ctx: Ctx, core: ModCore) {
        coalesce(sum(by_id = '' and at >= ? and status = 'undone'), 0) as undone,
        (select count(*) from (select user_id from moderation_cases where guild_id = ? and strikes > 0 and cleared = 0 and status not in ('undone','accepted') and at > ? group by user_id)) as people
      from moderation_cases where guild_id = ?`, now - LOOK_MS, since, since, guild, now - settings.strikesLast, guild);
-  const raid = await latestRaid(ctx, guild);
+  const raid = await latestRaid(ctx, guild), view = viewer(who);
   let active;
   if (raid?.state === "on") {
     const counts = JSON.parse(raid.counts) as { deleted: number; timedOut: number; held: number; banned: number; ban: number };
@@ -432,7 +432,8 @@ async function overview(_args: Args, who: PageCaller, ctx: Ctx, core: ModCore) {
       raid_id: String(raid.raid_id), accounts,
       started_line: PAGE.raidStarted(agoWords(now - raid.started_at), raid.signs.split("\n").filter(Boolean).join(" ")),
       done_line: PAGE.raidDone(RAID_TEXT.done(counts.deleted, counts.timedOut, counts.held, counts.banned, counts.ban)),
-      ban_title: PAGE.banTitle(accounts), ban_line: await banLine(ctx, guild, left), can_ban: accounts > 0 && await viewer(who).may("ban"),
+      // It's not a raid lifts the raid's timeouts, which takes Timeout Members (raid.ts endRaid).
+      ban_title: PAGE.banTitle(accounts), ban_line: await banLine(ctx, guild, left), can_ban: accounts > 0 && await view.may("ban"), can_not: await view.may("timeout"),
     };
   }
   return { ...(row ?? { open: 0, removed: 0, undone: 0, people: 0 }), help_line: PAGE.help(`/${core.command("rules", "mod")}`, settingsCommand(ctx)), ...(active ? { raid: active } : {}) };
@@ -888,7 +889,7 @@ export const dashboardUi: ModuleUi<typeof SETTINGS> = {
   data: {
     overview: { needs, run: overview, empty: { open: 0, removed: 0, undone: 0, people: 0 },
       output: object({ ...fields(integer, "open removed undone people"), help_line: string,
-        raid: object({ ...fields(string, "raid_id started_line done_line ban_title ban_line"), accounts: integer, can_ban: boolean }),
+        raid: object({ ...fields(string, "raid_id started_line done_line ban_title ban_line"), accounts: integer, can_ban: boolean, can_not: boolean }),
       }, ["open", "removed", "undone", "people"]) },
     cases: { needs, run: cases, empty: emptyList, output: listOutput(caseRow),
       input: object({ ...paging, view: oneOf("open", "appeals", "all", "member"), what: oneOf("all", "warn", "timeout", "kick", "ban", "remove", "note"),
