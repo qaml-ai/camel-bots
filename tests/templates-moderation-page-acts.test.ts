@@ -1070,7 +1070,7 @@ test("A held Protect minors message the bot couldn't delete at its 10 minutes (n
     rig.refusals.set("deleteMessage", NO_DELETE);
     const [timer] = await fireTimers(rig, "minors");
     ok(timer);
-    assert.deepEqual(deletedIds(timer), []);
+    assert.equal(statusOf(rig, c), "open", "the delete was refused, so the case stays open");
     const drawn = timer.calls.filter(call => call.method === "edit" && call.args[1] === cardOf(rig, c)).at(-1)!.args[2] as { embeds?: Array<{ fields?: Array<{ name: string; value: string }> }> };
     assert.match(drawn.embeds?.[0]?.fields?.find(field => field.name === "Done")?.value ?? "", /Couldn't delete it\. The bot needs Manage Messages in <#\d+>\./, "the card says so");
 
@@ -1184,7 +1184,8 @@ async function refusals(): Promise<Refusal[]> {
     await done(call("answer", { case: removal, answer: "right" }));
     await no("answer", "handled", "Someone already handled this.", call("answer", { case: removal, answer: "right" }));
     rig.refusals.set("deleteMessage", NO_DELETE);
-    await no("answer", "discord", "Discord said no. Try again in a minute.", call("answer", { case: unsure, answer: "remove", strike: false }), false);
+    // Security round three, ruling 47: a delete the bot has no Manage Messages for says so.
+    await no("answer", "discord", "The bot can't delete messages in that channel. Give it Manage Messages there.", call("answer", { case: unsure, answer: "remove", strike: false }), false);
     rig.refusals.delete("deleteMessage");
     // The builder's preview, viewing as a stand-in with no permissions: camel lets the call in, the module's own check doesn't.
     await no("answer", "staff", "Only staff can do this.", call("answer", { case: unsure, answer: "fine" }, "member", { rights: "manager", preview: true }));
