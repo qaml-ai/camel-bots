@@ -632,6 +632,30 @@ test("Remove it whose strike's timeout step Discord refuses with words the modul
   assert.deepEqual(pageRuns.map(answerText), ["Done. They couldn't be timed out."]);
 });
 
+// Security round three, ruling 46: the two answers that still said "Done." alone name the part that didn't go.
+test("A warn whose step timeout Discord refuses (the bot's role) answers \"Done. They couldn't be timed out.\"; an Undo whose lift Discord refuses says so on the card and answers \"Done. Their timeout couldn't be lifted.\", never that a timeout wasn't set", options, async () => {
+  const rig = await rigWith(["moderation"], { steps: "1 = 10m" });
+  try {
+    const below = "Discord won't let the bot time out that member: its app's highest role must be above the member's";
+    const [bo, cy] = [await aiRemoval(rig, BO, snowflake()), await aiRemoval(rig, CY, snowflake())];
+    decideWith(rig, {});
+    assert.ok([bo, cy].every(id => cases(rig).find(c => c.case_id === id)!.timed_out_until > Date.now()), "each removal's strike timed them out");
+    const lee = newAccount(300, "Lee");
+    rig.refusals.set("timeout", below);
+    const warned = await method(rig, "act", { member: lee.id, what: "warn", reason: "be kind" });
+    ok(warned);
+    assert.equal(answerText(warned), "Done. They couldn't be timed out.");
+
+    const page = await method(rig, "undo", { case: bo });
+    ok(page);
+    assert.equal(answerText(page), "Done. Their timeout couldn't be lifted.");
+    const card = await press(rig, `moderation:undo:${cy}`, cardOf(rig, cy));
+    assert.match(replyText(card), /\nTheir timeout couldn't be lifted\. The bot's role must be above theirs \(Server Settings > Roles\), and it needs Timeout Members\.$/);
+    assert.doesNotMatch(replyText(card), /their timeout is lifted/i);
+    assert.deepEqual([statusOf(rig, bo), statusOf(rig, cy)], ["undone", "undone"], "the rest of each Undo went");
+  } finally { rig.close(); }
+});
+
 test("Delete it on the page does what a held Protect minors card's Delete it does: the message goes now, the case a right call, the rule never tuned", options, async () => {
   const id = snowflake(), cy = newAccount(200, "Kid");
   const { page, seeded } = await sameAsCard({

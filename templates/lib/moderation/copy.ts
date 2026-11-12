@@ -227,6 +227,10 @@ export const REPLY = {
   /** Undo or Accept on a ban case a newer ban or unban changed since: nothing is lifted, as that case is the one that counts. */
   banChanged: (unban: string) => `Their ban changed since, so it stays as it is. To lift it, use ${unban} or the newer case.`,
   timeoutChanged: "Their timeout changed since, so it stays.", timeoutOver: "Their timeout had already ended.",
+  /** A lift Discord refused: what stays, then why (never in the words "time out", which name a timeout that wasn't set). */
+  timeoutStays: (why: string) => `Their timeout couldn't be lifted.${why ? ` ${why}` : ""}`,
+  botBelow: "The bot's role must be above theirs (Server Settings > Roles), and it needs Timeout Members.",
+  liftLater: (timeout: string) => `Lift it with ${timeout} and 0 in a minute.`,
   /** A read of their timeout that Discord didn't answer: refused before anything changes, as nothing is lifted blind. */
   noAnswer: "Discord didn't answer. Try again in a minute.",
   wait: "Discord asked the bot to wait.",
@@ -456,6 +460,6 @@ export const PAGE = {
   notDone: {
     timeout: "They couldn't be timed out.", kick: "They couldn't be kicked.", ban: "They couldn't be banned.",
     unban: "Their ban couldn't be lifted.", delete: "A message couldn't be deleted.", back: "A message couldn't be put back.",
-    banStays: "Their ban changed since, so it stays as it is.",
+    banStays: "Their ban changed since, so it stays as it is.", lift: "Their timeout couldn't be lifted.",
   },
 };

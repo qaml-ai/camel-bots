@@ -166,11 +166,12 @@ function acceptLine(c: Case, name: string, gone: boolean, now: number, standing:
  * or the module's own), each named in the page's words.
  */
 const NOT_DONE: ReadonlyArray<readonly [RegExp, string]> = [
-  [/Discord refused to time out |Couldn't time them out\./, PAGE.notDone.timeout],
-  [/Discord refused to kick |I can't kick /, PAGE.notDone.kick],
-  [/Discord refused to ban |I can't ban /, PAGE.notDone.ban],
+  [/Discord refused to time out |Discord won't let the bot time out |Couldn't time them out\.| isn't in this server\./, PAGE.notDone.timeout],
+  [/Discord refused to kick |Discord won't let the bot kick |I can't kick /, PAGE.notDone.kick],
+  [/Discord refused to ban |Discord won't let the bot ban |I can't ban /, PAGE.notDone.ban],
   [/Discord refused to unban |They're still banned\./, PAGE.notDone.unban],
   [/Their ban changed since, so it stays as it is\./, PAGE.notDone.banStays],
+  [/Their timeout couldn't be lifted\./, PAGE.notDone.lift],
   [/Discord refused to delete messages of /, PAGE.notDone.delete],
   [/Couldn't put it back in /, PAGE.notDone.back],
 ];

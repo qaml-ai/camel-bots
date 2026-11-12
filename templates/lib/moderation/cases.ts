@@ -122,9 +122,17 @@ export function timeoutStillOn(c: Case, now: TimeoutNow): boolean {
   return now.until === undefined || Math.abs(now.until - c.timed_out_until) < 60_000;
 }
 
-/** Lift a timeout the bot set for a case, unless staff changed it since (then it's theirs to keep). True when lifted. */
-export async function liftOwnTimeout(ctx: Ctx, server: Server, c: Case, by: { id: string; name: string }, now: TimeoutNow): Promise<boolean> {
-  return timeoutStillOn(c, now) && !(await timeoutMember(ctx, server.guild, { id: c.user_id, name: c.user_name }, 0, auditReason("Undone", by.name, c.case_id)));
+/**
+ * Lift a timeout the bot set for a case, unless staff changed it since (then it's theirs to keep). True when lifted;
+ * false when there was none to lift (or they left); else the words for staff when Discord refused, which never
+ * say "time out" (a done answer names a refused timeout by those: dashboard.ts NOT_DONE).
+ */
+export async function liftOwnTimeout(ctx: Ctx, core: ModCore, server: Server, c: Case, by: { id: string; name: string }, now: TimeoutNow): Promise<boolean | string> {
+  if (!timeoutStillOn(c, now)) return false;
+  const refused = await timeoutMember(ctx, server.guild, { id: c.user_id, name: c.user_name }, 0, auditReason("Undone", by.name, c.case_id));
+  if (!refused || refused.why === "gone") return !refused;
+  return REPLY.timeoutStays(refused.why === "role" ? REPLY.botBelow : refused.why === "busy" || refused.why === "rate" ? `${REPLY.wait} ${REPLY.liftLater(slash(core, "timeout"))}`
+    : refused.why === "breaker" ? refused.text : "");
 }
 
 /** A case for something Discord then refused to do: gone, so History never lists what didn't happen. */

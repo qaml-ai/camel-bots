@@ -46,7 +46,9 @@ export async function undo(ctx: Ctx, core: ModCore, server: Server, settings: Mo
   for (const one of cases) {
     // Only what was true is said: a strike given, a timeout the bot set, a message put back, a ban its step made.
     done.struck ||= one.strikes > 0 && !one.cleared;
-    if (await liftOwnTimeout(ctx, server, one, by, options.timeout)) done.lifted = true;
+    const lift = await liftOwnTimeout(ctx, core, server, one, by, options.timeout);
+    if (lift === true) done.lifted = true;
+    else if (lift) done.lost.push(lift);
     const lifted = await liftStepBan(ctx, core, server, one, by, options.to ?? "undone");
     if (typeof lifted === "string") done.lost.push(lifted); else done.unbanned ||= lifted;
     const back = await putBack(ctx, one);

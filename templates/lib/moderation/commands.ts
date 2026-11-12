@@ -204,10 +204,10 @@ export async function undoStaff(ctx: Ctx, core: ModCore, server: Server, c: Case
   if (unban) await core.timers.cancel({ guild: server.guild, kind: "unban", key: c.user_id });
   // A strike from staff may have pushed them to a timeout or a ban step: that goes with it.
   const lifted = await liftStepBan(ctx, core, server, c, by, "undone");
-  const timeout = c.kind === "warn" && (await liftOwnTimeout(ctx, server, c, by, now));
+  const timeout = c.kind === "warn" ? await liftOwnTimeout(ctx, core, server, c, by, now) : false;
   await markCard(ctx, c, CARD.handled.undone, CARD.handledBy(userMention(by.id), Date.now()));
   const timeoutLine = lift ? "Their timeout is lifted." : c.timed_out_until > Date.now() ? REPLY.timeoutChanged : REPLY.timeoutOver;
-  return { ok: true, text: `Undone. ${c.kind === "warn" ? "The strike is gone." : c.kind === "ban" ? unban ? "They're unbanned." : REPLY.banChanged(slash(core, "unban")) : timeoutLine}${timeout ? " Their timeout is lifted too." : ""}${lifted === true ? " They're unbanned too." : lifted ? ` ${lifted}` : ""}` };
+  return { ok: true, text: `Undone. ${c.kind === "warn" ? "The strike is gone." : c.kind === "ban" ? unban ? "They're unbanned." : REPLY.banChanged(slash(core, "unban")) : timeoutLine}${timeout === true ? " Their timeout is lifted too." : timeout ? ` ${timeout}` : ""}${lifted === true ? " They're unbanned too." : lifted ? ` ${lifted}` : ""}` };
 }
 
 /** Staff's bans, kicks and timeouts in Discord itself (the audit log): a case each, so History is complete, and no card. */
