@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { pastedOf, searchTargets, type PickerTarget } from "../config-pickers";
 import { Avatar } from "./cells";
+import { fieldFirst } from "./room";
 
 /**
  * The dashboard's one picker (Settings' channel and role rows, and kit 3's picker fields): a closed field showing what
@@ -306,7 +307,13 @@ export function Pick({ id, look, many, max, label, value, onChange, known, loadi
     <Popover.Portal>
       <Popover.Content className={cn("dash-pick-menu", chips && "is-chips", inForm && "is-field")} align="start" sideOffset={inForm ? 6 : 4} collisionPadding={8} aria-label={label}
         {...(inForm && place ? { side: place.side, avoidCollisions: false, style: { maxHeight: place.height } } : {})}
-        onOpenAutoFocus={event => { event.preventDefault(); (searchable ? search.current : known ? list.current : paste.current ?? list.current)?.focus(); }}>
+        // The focus in its search, its list, or the box to paste into. With a finger, never in a box typed into: its
+        // keyboard would come up over the list (`fieldFirst`); the list itself, when it takes the focus, still does.
+        onOpenAutoFocus={event => {
+          event.preventDefault();
+          const to = searchable ? search.current : known ? list.current : paste.current ?? list.current;
+          if (to && (fieldFirst() || !(to instanceof HTMLInputElement))) to.focus();
+        }}>
         {searchable ? <input ref={search} type="text" role="combobox" className="dash-input dash-pick-search" autoComplete="off" spellCheck={false}
           aria-label={words.search} placeholder={words.search}
           aria-expanded="true" aria-controls={listId} aria-autocomplete="list" aria-activedescendant={activeId}

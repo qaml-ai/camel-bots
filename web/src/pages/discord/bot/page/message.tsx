@@ -52,16 +52,33 @@ export const rowParts = (root: PageNode | undefined): PageNode[] => (!root ? [] 
 /** Whether a row written this way can show no Button: it has none, or `when` may hide each one. */
 const canShowNoButton = (parts: readonly PageNode[]) => parts.every(part => part.t !== "Button" || part.p?.when !== undefined || part.p?.unless !== undefined);
 
+/** A Text of the usual size and tone, not a quote, a spoiler or a title: plain words. */
+const isPlainText = (node: PageNode) => node.t === "Text" && !isSmall(node) && !isQuote(node) && !isSpoiler(node) && node.p?.title === undefined
+  && (node.p?.size === undefined || ("lit" in node.p.size && node.p.size.lit === "md")) && (node.p?.tone === undefined || ("lit" in node.p.tone && node.p.tone.lit === "default"));
+
 /**
  * A list's rows' shape, decided once from the template as written, so every row of the list lines up even when `when`
  * hides some row's buttons: whether its rows start with a person, have a Tag, have Buttons, and (opening a window, when
  * a row can show no Button) keep a place for the chevron. Which rows end on one is each row's own (`RowItem`).
+ *
+ * For a row that does not start with a Person: `ends`, whether its last Buttons can take a column of their own
+ * (`endButtons`), so every row's Tag follows its first line's words, with that row's Buttons shown or not (index.css);
+ * and `name`, whether its first part is its name: plain words that always show, with a line of words or small print
+ * under them, drawn in the strong colour at 500 as a Discord list row's name over its quieter lines (the boards'
+ * record, `.m-case-line b`). Words with only a Tag or Buttons beside them (a report's message and its Remove it) are
+ * no name over anything, and a row of one Text is a list of lines: both keep their plain look.
  */
-export interface RowShape { person: boolean; tag: boolean; acts: boolean; go: boolean }
+export interface RowShape { person: boolean; tag: boolean; acts: boolean; go: boolean; ends: boolean; name: boolean }
 export function rowShape(root: PageNode | undefined, opens: boolean): RowShape {
   const parts = rowParts(root);
   const acts = parts.some(part => part.t === "Button");
-  return { person: parts[0]?.t === "Person", tag: parts.some(part => part.t === "Tag"), acts, go: opens && canShowNoButton(parts) };
+  const person = parts[0]?.t === "Person";
+  const first = parts[0], lines = rowLines(root);
+  return {
+    person, tag: parts.some(part => part.t === "Tag"), acts, go: opens && canShowNoButton(parts),
+    ends: !person && endButtons(parts).length > 0,
+    name: !person && first !== undefined && isPlainText(first) && first.p?.when === undefined && first.p?.unless === undefined && (lines.words || lines.small),
+  };
 }
 
 /**
@@ -75,8 +92,28 @@ export function endButtons(written: readonly PageNode[]): readonly PageNode[] {
   return start > 0 ? written.slice(start) : [];
 }
 
+/**
+ * The lines a list's rows will have, read from its template as written, for its first load (render.tsx): a row that
+ * starts with a Person has its name's line, a line of words when a quote or other words come under the name, and a
+ * line of small print when small parts do; any other row its first line, a second when more words follow, and the
+ * small print. `when` is not asked, as the rows' shape never is. Tags and Buttons draw nothing while it loads (C11).
+ * A template with no words to read keeps the two lines a loading row always had.
+ */
+export interface RowLines { person: boolean; quote: boolean; words: boolean; small: boolean }
+export function rowLines(root: PageNode | undefined): RowLines {
+  const parts = rowParts(root).filter(part => part.t !== "Tag" && part.t !== "Button");
+  const under = parts.slice(1);
+  const readable = parts.some(part => part.t === "Text" || part.t === "DiscordLink" || part.t === "Person");
+  return {
+    person: parts[0]?.t === "Person",
+    quote: under.some(isQuote),
+    words: under.some(part => isQuote(part) || (part.t === "Text" && !isSmall(part))),
+    small: under.some(isSmall) || !readable,
+  };
+}
+
 /** The classes a list of these rows takes: the shape of its columns (index.css). */
-export const shapeClasses = (shape: RowShape) => cn(shape.person && "is-msgs", shape.tag && "has-tag", shape.acts && "has-acts", shape.go && "has-go");
+export const shapeClasses = (shape: RowShape) => cn(shape.person && "is-msgs", shape.tag && "has-tag", shape.acts && "has-acts", shape.go && "has-go", shape.ends && "has-ends", shape.name && "has-name");
 
 /**
  * A row that opens a window (window.tsx): the whole row is the target, and its name (or first part) is a real button

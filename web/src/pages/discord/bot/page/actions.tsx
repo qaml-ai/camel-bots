@@ -17,6 +17,7 @@ import { isSomething, plain } from "./format";
 import { dataIndexes, errorHeadline, useFetchRow, usePageHost, type CallResult, type DataState, type PageHost } from "./host";
 import { Spoiler } from "./markdown-view";
 import { isSpoiler, textParts } from "./message";
+import { fieldFirst } from "./room";
 
 /**
  * Button and Form (docs/design/pages.md §1, and Kit 2's "Button children"): they call a method; every click carries a
@@ -149,7 +150,8 @@ export const InWindowContext = createContext(false);
  * at full width (index.css, by the screen's width, because the window opens outside the page).
  *
  * The cross does what Cancel does and is always named `close` ("Close window"), never the action's word. It is the
- * last thing in the window, so the keyboard still starts on Cancel, or on the first field when there is one.
+ * last thing in the window, so the keyboard still starts on Cancel, or with a mouse on the first field when there is
+ * one (`fieldFirst`: on a touch screen a field with the focus brings up the keyboard over the window).
  *
  * The window stays open while its action's call runs (`busy`): the button that acts shows the dots at its own width
  * and fill, and nothing in the window takes a press (Cancel, the cross and Escape included) until the caller closes
@@ -177,10 +179,10 @@ export function ConfirmWindow({ title, text, hidden, body, problem, action, canc
     <AlertDialogPortal>
       <AlertDialogOverlay className={cn("dash-dim bg-black/70", stacked && "is-stacked")} />
       <AlertDialogPrimitive.Content ref={box} className="dash-modal duration-200 data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:zoom-in-95"
-        // Read before the dialog moves focus to Cancel (ours runs first). With fields, the first one has it.
+        // Read before the dialog moves focus to Cancel (ours runs first). With fields and a mouse, the first one has it.
         onOpenAutoFocus={event => {
           opener.current = document.activeElement;
-          const field = first?.();
+          const field = fieldFirst() ? first?.() : null;
           if (field) { event.preventDefault(); field.focus(); }
         }}
         onEscapeKeyDown={event => { given.current = event; if (busy) event.preventDefault(); }}

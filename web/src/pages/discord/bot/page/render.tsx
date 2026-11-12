@@ -11,7 +11,7 @@ import { ChartView } from "./chart";
 import { ControlsBar, controlsOf, listArgs, narrowed, Pager, SearchTimer, settle, useListState, type Answer, type ListControls } from "./controls";
 import { formatPageValue, imageUrl, isSomething, keyPath, numberFormat, pageDate, plain } from "./format";
 import { dataIndexes, dataIndexOf, describeValue, errorHeadline, fetchArgs, isVersionChanged, PageHostProvider, refusalOf, useFetchRow, usePageHost, WindowRowContext, type DataState, type ListState, type PageHost } from "./host";
-import { Chevron, endButtons, FactsContext, Flow, isFact, isQuote, isSpoiler, MessageBlock, messageLength, MessageRow, MetaLine, OpenHidden, PlainRow, rowParts, rowShape, shapeClasses, textParts, type RowShape } from "./message";
+import { Chevron, endButtons, FactsContext, Flow, isFact, isQuote, isSpoiler, MessageBlock, messageLength, MessageRow, MetaLine, OpenHidden, PlainRow, rowLines, rowParts, rowShape, shapeClasses, textParts, type RowShape } from "./message";
 import { ProgressCell, ProgressLoading, ProgressView, textOf, unitOf, withUnit } from "./progress";
 import { useRoom } from "./room";
 import { isCondition, useShown } from "./shown";
@@ -205,26 +205,38 @@ function TableLoading({ node, words }: { node: PageNode; words: ReactNode }) {
   </div>);
 }
 
-/** The first part of a List's row (or a Window's content): the root's, or its own first child when it is a Section with no title. */
-export function firstPart(root: PageNode | undefined): PageNode | undefined {
-  if (!root) return undefined;
-  return root.t === "Section" && root.p?.title === undefined ? kidsOf(root)[0] : root;
-}
+/** A loading row's line of words (20px), or of small print (16px), in the place its row's real line takes (index.css). */
+const SkelLine = ({ width, small }: { width: number | string; small?: boolean }) => <span className={cn("dash-skel-words", small && "is-small")}><Skel width={width} height={small ? 10 : 14} className="my-[3px]" /></span>;
+const LONG_WIDTHS = ["72%", "56%", "64%"] as const;
 
 /**
  * A List's first load (C11): three still rows, the picture (when its rows start with a person) and lines of words
- * only. No blocks for a tag or buttons, no pulse. Not ten: these lists are short far more often than full.
+ * only. No blocks for a tag or buttons, no pulse. Not ten: these lists are short far more often than full. Each row
+ * is drawn as its real row is, with the lines its template will have (`rowLines`), so it is as tall as the rows that
+ * come: a message's 16px around its name, its words and its small print, not two bars in a 56px row.
  */
 function ListLoading({ node, words, cards }: { node: PageNode; words?: ReactNode; cards?: 2 | 3 }) {
-  const person = firstPart(node.row)?.t === "Person";
+  const lines = rowLines(node.row);
   const room = useRef<HTMLDivElement>(null);
   useRoom(room);
   return <div ref={room} className={cn("dash-list", cards && `dash-cards dash-cards-${cards}`)} aria-busy="true">
     {words}
-    {LOADING_WIDTHS.map(width => <div key={width} className={cn("dash-item is-loading", person && "has-pic")}>
-      {person ? <span className="dash-skel dash-skel-pic" /> : null}
-      <span className="dash-skel-lines"><Skel width={width} height={14} className="my-[3px]" /><Skel width={Math.round(width * 1.4)} height={10} /></span>
-    </div>)}
+    {LOADING_WIDTHS.map((width, index) => lines.person
+      ? <div key={width} className={cn("dash-item dash-msg is-loading", !lines.quote && "is-short")}>
+        <div className="dash-msg-pic"><span className="dash-skel dash-skel-pic" /></div>
+        <div className="dash-msg-body">
+          <div className="dash-msg-head"><Skel width={Math.round(width * 0.6)} height={14} className="my-[3px]" /></div>
+          {lines.words ? <SkelLine width={LONG_WIDTHS[index]!} /> : null}
+          {lines.small ? <SkelLine width={Math.round(width * 1.4)} small /> : null}
+        </div>
+      </div>
+      : <div key={width} className="dash-item is-loading">
+        <div className="dash-row">
+          <SkelLine width={width} />
+          {lines.words ? <SkelLine width={LONG_WIDTHS[index]!} /> : null}
+          {lines.small ? <SkelLine width={Math.round(width * 1.4)} small /> : null}
+        </div>
+      </div>)}
   </div>;
 }
 
@@ -834,15 +846,32 @@ function Ready({ node, scope, data }: { node: PageNode; scope: Scope; data: read
   }
 }
 
+/**
+ * The words for nothing here as Discord's empty states draw them: the first sentence is the title, the rest a quieter
+ * note under it. Sentences are found by the browser's own rules (`Intl.Segmenter`), so "。" ends one in Japanese and
+ * "e.g. " ends none. One sentence, or no way to tell, and it is all the title.
+ */
+export function emptyWords(text: string, locale: string): { title: string; note?: string } {
+  try {
+    const [first] = new Intl.Segmenter(locale, { granularity: "sentence" }).segment(text);
+    const note = first ? text.slice(first.index + first.segment.length).trim() : "";
+    return first && note ? { title: first.segment.trim(), note } : { title: text };
+  } catch {
+    return { title: text };
+  }
+}
+
 /** `chart`: in place of a chart, so as tall as one. */
 function Empty({ text, chart }: { text?: string; chart?: boolean }) {
-  const { t } = usePageHost();
+  const { t, locale } = usePageHost();
   const place = useContext(PlaceContext);
   const words = text || t("Nothing here yet.");
   if (place === "row") return <p className="dash-sub">{words}</p>;
+  const { title, note } = emptyWords(words, locale);
   return carded(place, <div className={cn("dash-empty", chart && "is-chart")}>
     <span className="dash-empty-icon"><Inbox aria-hidden="true" /></span>
-    <p className="dash-empty-title">{words}</p>
+    <p className="dash-empty-title">{title}</p>
+    {note ? <p className="dash-empty-note">{note}</p> : null}
   </div>);
 }
 
@@ -1263,6 +1292,8 @@ function WindowInside({ node, row, title, layout, from, onClose }: { node: PageN
   const { states } = host.useData(reads, { row });
   const refusals = reads.map(index => states.get(index)).map(state => (state?.status === "error" ? refusalOf(state.error) : null));
   const refused = reads.length > 0 && refusals.every(words => words !== null && words === refusals[0]) ? refusals[0] : null;
+  // Some of its data is still coming (not yet in, nor failed): the window keeps room for it (window.tsx).
+  const loading = reads.some(index => { const state = states.get(index); return !state || state.status === "loading"; });
   const at: PageResolver = { config: host.config, row };
   const head = layout.head?.t === "Person" ? (() => {
     const p = resolveProps(layout.head, at);
@@ -1278,7 +1309,7 @@ function WindowInside({ node, row, title, layout, from, onClose }: { node: PageN
     ? <div role="alert" className="dash-refuse dash-window-refused"><CircleAlert aria-hidden="true" /><div className="dash-refuse-text"><p>{refused}</p></div></div>
     : <PlaceContext.Provider value="window"><Blocks nodes={layout.body} scope={scope} /></PlaceContext.Provider>;
   const footer = <PlaceContext.Provider value="foot">{foot.map(button => <NodeView key={layout.foot.indexOf(button)} node={button} scope={scope} />)}</PlaceContext.Provider>;
-  return <RowWindow title={title} row={row} from={from} head={head} body={body} foot={refused !== null ? null : footer} buttons={refused !== null ? 0 : foot.length} onClose={onClose} />;
+  return <RowWindow title={title} row={row} from={from} head={head} body={body} foot={refused !== null ? null : footer} buttons={refused !== null ? 0 : foot.length} loading={loading} onClose={onClose} />;
 }
 
 function TabsBlock({ tabs, scope, at }: { tabs: PageNode[]; scope: Scope; at: PageResolver }) {

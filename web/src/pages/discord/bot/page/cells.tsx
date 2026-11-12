@@ -61,7 +61,7 @@ export function PersonTime({ value }: { value: unknown }) {
   const date = pageDate(value);
   if (!date) return null;
   const full = dateFormat(locale, { dateStyle: "full", timeStyle: "short" }).format(date);
-  return <Tip text={() => ({ main: full })}><time className="dash-time" dateTime={date.toISOString()}>{chatTime(date.getTime(), Date.now(), locale, t)}</time></Tip>;
+  return <Tip text={() => ({ main: full })}><time className="dash-stamp" dateTime={date.toISOString()}>{chatTime(date.getTime(), Date.now(), locale, t)}</time></Tip>;
 }
 
 export type PersonSize = "part" | "cell" | "fact" | "head";

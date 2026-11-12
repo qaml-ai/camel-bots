@@ -27,3 +27,12 @@ export function useRoom(at: RefObject<HTMLElement | null>) {
     return () => observer.disconnect();
   }, [at]);
 }
+
+/**
+ * Whether opening something may put the focus in a field that is typed into (a window's first field, a picker's
+ * search): only with a mouse (a fine pointer). On a phone or a tablet a field with the focus brings up the screen's
+ * keyboard over what just opened, which Discord's own phone app never does; there the window opens on Cancel and the
+ * picker on its list, nothing typed into (public-link.tsx's search does the same). With no way to ask (an old browser,
+ * a test), a mouse.
+ */
+export const fieldFirst = (media: ((query: string) => { matches: boolean }) | undefined = globalThis.matchMedia?.bind(globalThis)) => media?.("(pointer: fine)").matches ?? true;

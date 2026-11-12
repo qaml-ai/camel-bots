@@ -667,4 +667,4 @@ Asking first: `confirm="…"` on a Button opens a window holding `<Text title>Ba
 Saying no: `call.refuse("You need Ban Members")` stops the handler, undoes its writes and shows those words to whoever pressed; a method returning `{ done: "Banned." }` shows its words after. Plain text, 200 characters, never an error's message. Check first, act after; anything else thrown is a crash.
 `when={row.x}` hides a part while the value is false, 0, empty or missing, `when={!row.x}` while it isn't; the handler still checks. `<Section tone="danger" title="…">` is a red notice box (`warning` amber). `order={10}` on Page sorts pages.
 `<Section title="Joined" fact>` is a small label over one Text, Tag, DiscordLink or Person.
-One `<Settings />` per page or Tab. A bot without `ui/` gets a page of its Settings. After saving, run preview_ui as owner then member, fix problems, then point to the bot's page on bots.camelai.com and Server settings (admins).
+One `<Settings />` per page or Tab. A bot without `ui/` gets a Settings page. After saving, run preview_ui as owner then member, fix problems, then point to its page on bots.camelai.com, and admins to Settings → Server settings.

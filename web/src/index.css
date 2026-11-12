@@ -981,8 +981,9 @@
     color: var(--dc-subtle);
   }
   .dash-empty-icon svg { width: 20px; height: 20px; }
-  .dash-empty-title { max-width: 100%; color: var(--dc-strong); font-weight: 500; overflow-wrap: anywhere; }
-  .dash-empty-note { max-width: 100%; margin-top: 4px; color: var(--muted-foreground); overflow-wrap: anywhere; }
+  /* Their lines balanced, so a wrapped one never leaves a word alone on its last line ("here."). */
+  .dash-empty-title { max-width: 100%; color: var(--dc-strong); font-weight: 500; overflow-wrap: anywhere; text-wrap: balance; }
+  .dash-empty-note { max-width: 100%; margin-top: 4px; color: var(--muted-foreground); overflow-wrap: anywhere; text-wrap: balance; }
   .dash-empty > .dash-btn { margin-top: 14px; }
   /* In place of a chart: as tall as the chart would be, so its card is the same size with points or without. The
      padding leaves room for an error's sentence, a 40px button on a phone and the owner's closed "Details". */
@@ -1494,7 +1495,15 @@
   .dash-person.is-head .dash-person-name { font-size: 20px; line-height: 24px; font-weight: 600; }
   .dash-person-sub { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted-foreground); font-size: 12px; line-height: 16px; }
   .dash-person.is-head .dash-person-sub { font-size: 14px; line-height: 20px; }
-  .dash-time { flex: none; color: var(--muted-foreground); font-size: 12px; line-height: 16px; font-weight: 400; white-space: nowrap; }
+  /* A person's time (cells.tsx, `PersonTime`). Its own class: `.dash-time` is a date field's time box (field-date.tsx),
+     whose flex box would keep "…" from showing. */
+  .dash-stamp { flex: none; color: var(--muted-foreground); font-size: 12px; line-height: 16px; font-weight: 400; white-space: nowrap; }
+  /* A name and its time on one line (a person, a message's head): the name keeps its room and the time gives way
+     first, cut with "…" (its tip says the whole date). The name is cut only once the time has no room left, so a phone
+     shows "oleander Today at 10:…", never "ole… Today at 10:05 PM", as Discord lets the time go first. Only a name with
+     its time after it: a name with none keeps its own limit (a table's 200px). */
+  :is(.dash-person-line, .dash-msg-head) > :is(.dash-person-name, .dash-msg-name):has(+ .dash-stamp) { flex: none; max-width: 100%; }
+  :is(.dash-person-line, .dash-msg-head) > .dash-stamp { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 
   /* A label (`<Tag>`): one grey pill. A tone is an 8px dot before the word; danger is the one filled tag. Cut with
      "…" when it is wider than its room (160px at most, or its column). */
@@ -1740,12 +1749,17 @@
   @media (pointer: coarse) {
     .dash-search > input { font-size: 16px; }
   }
-  /* A list's first load: three still rows, the picture and lines of words. */
-  .dash-item.is-loading.has-pic { flex-direction: row; align-items: flex-start; justify-content: flex-start; gap: 12px; }
+  /* A list's first load: three still rows drawn as its rows are (render.tsx, `ListLoading`), the picture and lines of
+     words where the real ones go, so they are as tall: a line of words is 20px, a line of small print 16px, spaced as
+     a message's quote and dot line (4px and 6px under the name) and as a plain row's lines (2px, then 8px). */
   .dash-skel-pic { width: 32px; height: 32px; border-radius: 50%; }
   .dash-skel-lines { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+  .dash-skel-words { display: block; min-width: 0; }
+  .dash-msg-body > .dash-skel-words { margin-top: 4px; }
+  .dash-msg-body > .dash-skel-words.is-small { margin-top: 6px; }
+  .dash-msg-head + .dash-skel-words.is-small { margin-top: 4px; }
+  .dash-row > .dash-skel-words + .dash-skel-words:not(.is-small) { margin-top: -6px; }
   /* By the room the card has (data-room, room.ts). */
-  .dash-item.is-loading.has-pic:where([data-room~="560"] *) { gap: 16px; }
   .dash-skel-pic:where([data-room~="560"] *) { width: 40px; height: 40px; }
 
 
@@ -1773,6 +1787,10 @@
   .dash-row-first { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; min-width: 0; }
   .dash-row-lead { flex: 1 1 auto; min-width: 0; }
   .dash-row-tags { display: flex; flex: none; flex-wrap: wrap; justify-content: flex-end; gap: 4px; max-width: 50%; }
+  /* A plain row's name (message.tsx, `has-name`): its first Text, plain words with more under them, is 500 in the
+     strong colour, as a Discord list row's name stands over its quieter lines (the boards' record, `.m-case-line b`). */
+  .dash-list.has-name > .dash-item > .dash-row > p:first-child,
+  .dash-list.has-name > .dash-item > .dash-row-body > .dash-row-first > .dash-row-lead > :is(p, .dash-open-lead):first-child { color: var(--dc-strong); font-weight: 500; }
   .dash-item.is-opens:not(.dash-msg) { flex-direction: row; align-items: center; gap: 12px; }
   .dash-item.is-opens:not(.dash-msg) > .dash-row-body { flex: 1 1 auto; }
   /* Its Buttons written last (message.tsx, `dash-row-end`): under its words, 8px down, until the row has 560px of room
@@ -1780,18 +1798,20 @@
      12px from the words and centred on them (the boards' record, `.m-case`). Every such row, on every page. */
   .dash-item.is-opens.has-end:not(.dash-msg) { flex-direction: column; align-items: stretch; row-gap: 8px; }
   /* With the Buttons in their column, a Tag follows the first line's words, 8px after them (the boards' record): pinned
-     to the end of the words' cell it would float in the middle of the row. Under that it stays at the right end. */
+     to the end of the words' cell it would float in the middle of the row. That is the list's, not the row's
+     (`has-ends`, message.tsx): a row whose Buttons `when` hides keeps its Tag after its words too, so a list's Tags
+     never stand in two places. Under that room every Tag stays at the right end. */
   .dash-item.has-end:where([data-room~="560"] *) { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: 12px; }
   .dash-item.has-end:where([data-room~="560"] *) > * { align-self: center; }
   .dash-row-end:where([data-room~="560"] *) { flex-wrap: nowrap; justify-content: flex-end; }
-  .dash-item.has-end:where([data-room~="560"] *) > .dash-row-body > .dash-row-first { justify-content: flex-start; gap: 8px; }
-  .dash-item.has-end:where([data-room~="560"] *) > .dash-row-body > .dash-row-first > .dash-row-lead { flex: 0 1 auto; }
+  .dash-list.has-ends > .dash-item:where([data-room~="560"] *) > .dash-row-body > .dash-row-first { justify-content: flex-start; gap: 8px; }
+  .dash-list.has-ends > .dash-item:where([data-room~="560"] *) > .dash-row-body > .dash-row-first > .dash-row-lead { flex: 0 1 auto; }
   @media (min-width: 560px) {
     .dash-item.has-end:where(.dash-window-body *) { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: 12px; }
     .dash-item.has-end:where(.dash-window-body *) > * { align-self: center; }
     .dash-row-end:where(.dash-window-body *) { flex-wrap: nowrap; justify-content: flex-end; }
-    .dash-item.has-end:where(.dash-window-body *) > .dash-row-body > .dash-row-first { justify-content: flex-start; gap: 8px; }
-    .dash-item.has-end:where(.dash-window-body *) > .dash-row-body > .dash-row-first > .dash-row-lead { flex: 0 1 auto; }
+    .dash-list.has-ends > .dash-item:where(.dash-window-body *) > .dash-row-body > .dash-row-first { justify-content: flex-start; gap: 8px; }
+    .dash-list.has-ends > .dash-item:where(.dash-window-body *) > .dash-row-body > .dash-row-first > .dash-row-lead { flex: 0 1 auto; }
   }
 
   /* The " · " line: small parts that follow each other. The dot is drawn in the 16px before each part and the line
@@ -2023,6 +2043,12 @@
   @media (min-width: 560px) {
     .dash-dim.is-stacked { background: transparent; }
     body:has(.dash-modal) .dash-window { opacity: 0; }
+    /* Open, its top stays where centring put it (window.tsx, `holdHead`): data that lands later grows it downward, as
+       far as the 7.5% of the screen under it, and never moves its head up under the pointer. While its first data
+       loads it is at least 640px tall (85% of a shorter screen), so it opens about where it will stay; one that turns
+       out shorter shrinks from the bottom. */
+    .dash-window[data-held] { margin-top: var(--dash-window-top); margin-bottom: auto; max-height: min(85dvh, calc(92.5dvh - var(--dash-window-top))); }
+    .dash-window.is-loading { min-height: min(85dvh, 640px); }
   }
   /* A phone: the whole screen, the app's phone header with the back arrow at the top, no cross, the footer above the
      phone's own bar. Its buttons share one line in equal parts; five or more go three to a line. */

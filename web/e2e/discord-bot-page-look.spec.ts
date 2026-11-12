@@ -249,23 +249,35 @@ test("a window's tile shows its whole value on a phone, and a page's tile too: i
 
 test("a window of an odd height still draws its edge and its lines one pixel sharp", async ({ page }) => {
   await moderation(page, 1440, 620);
-  const window = await tovsCase(page);
-  await window.locator(".dash-window-body").hover();
-  await page.mouse.wheel(0, 160);
-  await expect(window).toHaveClass(/is-scrolled/);
-  await page.mouse.move(0, 0);
-  await still(window);
-  const box = await rect(window);
-  // 85% of a 620px screen: 527px, so a window centred by half its size would sit on a half pixel.
-  expect(Math.round(box.height) % 2).toBe(1);
-  const x = Math.round(box.left) + 20;
-  const edge = rgb(await window.evaluate(el => getComputedStyle(el).borderTopColor));
-  const head = window.locator(".dash-window-head"), foot = window.locator(".dash-window-foot");
-  const line = rgb(await head.evaluate(el => getComputedStyle(el).borderBottomColor));
-  expect(sharp(await column(page, x, Math.floor(box.top) - 3, 7), edge)).toBe(1);
-  expect(sharp(await column(page, x, Math.floor((await rect(head)).bottom) - 4, 7), line)).toBe(1);
-  expect(sharp(await column(page, x, Math.floor((await rect(foot)).top) - 3, 7), line)).toBe(1);
-  expect(sharp(await column(page, x, Math.floor(box.bottom) - 4, 7), edge)).toBe(1);
+  // Its edge, the line under its head, the line over its footer and its bottom edge, each one pixel.
+  const sharpLines = async (window: Locator) => {
+    await window.locator(".dash-window-body").hover();
+    await page.mouse.wheel(0, 160);
+    await expect(window).toHaveClass(/is-scrolled/);
+    await page.mouse.move(0, 0);
+    await still(window);
+    const box = await rect(window);
+    // 85% of a 620px screen: 527px, so a window centred by half its size sits on a half pixel.
+    expect(Math.round(box.height) % 2).toBe(1);
+    const x = Math.round(box.left) + 20;
+    const edge = rgb(await window.evaluate(el => getComputedStyle(el).borderTopColor));
+    const head = window.locator(".dash-window-head"), foot = window.locator(".dash-window-foot");
+    const line = rgb(await head.evaluate(el => getComputedStyle(el).borderBottomColor));
+    expect(sharp(await column(page, x, Math.floor(box.top) - 3, 7), edge)).toBe(1);
+    expect(sharp(await column(page, x, Math.floor((await rect(head)).bottom) - 4, 7), line)).toBe(1);
+    expect(sharp(await column(page, x, Math.floor((await rect(foot)).top) - 3, 7), line)).toBe(1);
+    expect(sharp(await column(page, x, Math.floor(box.bottom) - 4, 7), edge)).toBe(1);
+    return box;
+  };
+  // The first time, its data comes after it opens: it opens as tall as its data will make it (85% of this screen,
+  // while it loads), and keeps that top (window.tsx, holdHead).
+  const first = await sharpLines(await tovsCase(page));
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("dialog", { name: "Case" })).toHaveCount(0);
+  // Again, its data in as it opens: centred whole, in the same place.
+  const again = await sharpLines(await tovsCase(page));
+  expect(again.top).toBe(first.top);
+  expect(again.height).toBe(first.height);
 });
 
 test("a confirm whose action is too long for half its line stacks the two at full width, the action on top", async ({ page }) => {
