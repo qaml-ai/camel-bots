@@ -11,7 +11,7 @@ import { expect, test, type Locator, type Page } from "@playwright/test";
  * web/test-results/replay/<module>/) as <module>-<tab or window>-<width>-<locale>.png, with INDEX.md there, one line
  * each. What to click comes from the recorded tree. Run with
  * `SHOTS=1 REPLAY=moderation npx playwright test --project=screenshots e2e/replay-screenshots.spec.ts`.
- * Without SHOTS, one plain test: the recorded moderation page opens and shows its title and a row, with no console error.
+ * e2e/replay-page.spec.ts is the plain test that the recorded moderation page opens.
  */
 
 const MODULE = process.env.REPLAY ?? "moderation";
@@ -65,30 +65,15 @@ const loaded = async (scope: Locator) => {
   await expect(scope.locator('[aria-busy="true"]')).toHaveCount(0, { timeout: 15_000 });
 };
 
-// The page's pictures go through its image proxy, which the mock has no server for: the pictures fetch Discord's own
-// file (people's default avatars), so they show what a viewer sees; the plain test answers a blank picture.
-const PIXEL = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGNgYGD4DwABBAEAwS2OUAAAAABJRU5ErkJggg==", "base64");
-async function avatars(page: Page, real: boolean) {
+// The page's pictures go through its image proxy, which the mock has no server for: here it answers with Discord's own
+// file (people's default avatars), so the pictures show what a viewer sees. Anything else, or no network: not found.
+async function avatars(page: Page) {
   await page.route("**/api/pages/img?*", async route => {
     const target = new URL(route.request().url()).searchParams.get("u");
-    if (!real) return route.fulfill({ status: 200, contentType: "image/png", body: PIXEL });
     if (!target?.startsWith("https://cdn.discordapp.com/")) return route.fulfill({ status: 404 });
     try { await route.fulfill({ response: await route.fetch({ url: target }) }); } catch { await route.fulfill({ status: 502 }); }
   });
 }
-
-test("the recorded moderation page opens on bot_mochi with its rows and no console error", async ({ page }) => {
-  const errors: string[] = [];
-  page.on("console", message => { if (message.type() === "error") errors.push(message.text()); });
-  page.on("pageerror", error => errors.push(error.message));
-  await avatars(page, false);
-  await page.setViewportSize({ width: 1440, height: 900 });
-  await page.goto("/bots/bot_mochi/dashboard?mock=seeded&fast&mockPages=replay-moderation&page=moderation");
-  await expect(page.getByRole("heading", { name: "Moderation", level: 2 })).toBeVisible();
-  await expect(page.locator(".dash-tab-panel ul.dash-list > li.dash-item").first()).toBeVisible();
-  await loaded(page.locator(".dash-tab-panel"));
-  expect(errors).toEqual([]);
-});
 
 test.describe("pictures of a recorded page", () => {
   test.skip(!process.env.SHOTS, "set SHOTS=1 (and REPLAY=<module>) to take pictures");
@@ -130,7 +115,7 @@ test.describe("pictures of a recorded page", () => {
           await page.keyboard.press("Escape");
           await expect(asks).toHaveCount(0);
         };
-        await avatars(page, true);
+        await avatars(page);
         await page.setViewportSize(normal(width));
         await page.goto(dashboard(locale));
         await expect(page.locator("html")).toHaveAttribute("lang", locale);
