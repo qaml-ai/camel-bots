@@ -58,9 +58,13 @@ async function rig(existing: Record<string, string> = {}) {
       return Response.json([{ path: "/bot", volumeId: volume, mode: "rw" }]);
     } },
   });
+  // This fixture exercises template writes as the bot's manager, with a runtime brief identity.
+  await db.query("insert into bot_managers (bot, agent) values ($1, $2)", [bot, AGENT]);
+  await db.query(`insert into manager_briefs (id, bot, agent, person, builder_agent, request, notice, task, prompt, state)
+    values ($1,$1,$2,$3,$2,$1,$1 || '-answer','Template test','Template test','sent')`, [bot, AGENT, OWNER]);
   const unexpected = async (): Promise<never> => { throw new Error("Unexpected user input"); };
   const context: ToolContext = {
-    identity: { user: OWNER, subject: OWNER, tenant: "test", agent: AGENT, context: { builder: "user" } },
+    identity: { user: OWNER, subject: OWNER, tenant: "test", agent: AGENT, requestId: bot, context: { builder: "manager", bot } },
     signal: new AbortController().signal, idempotencyKey: bot, callId: bot, progress: () => {},
     confirm: unexpected, ask: unexpected, requireUrl: unexpected,
   };

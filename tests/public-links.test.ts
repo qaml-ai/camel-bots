@@ -17,9 +17,13 @@ import { BOT_PERMISSIONS, MODERATION_PERMISSIONS, SHARED_APP_PERMISSIONS, botPer
 import { publicReports, CHECK_CLASS } from "../src/ops/watcher.ts";
 import { publicServers } from "../src/discord/public-consent.ts";
 import { PublicLinks } from "../src/api/public-links.ts";
+import { GuildAccess } from "../src/api/guild-access.ts";
+import { createApi } from "../src/api/api.ts";
+import { compilePages } from "../src/api/pages.ts";
 import { OwnerNotices, publicAddNotice } from "../src/ops/owner-notices.ts";
 import type { Bots } from "../src/api/bots.ts";
-import type { MessageEvent } from "../src/types.ts";
+import type { BotManifest, MessageEvent } from "../src/types.ts";
+import type { PageTree } from "../src/shared/pages/tree.ts";
 
 const APP = "500000000000000001", GUILD = "100000000000000002", OWN = "100000000000000003";
 const GENERAL = "200000000000000002", OTHER_CHANNEL = "200000000000000003";
@@ -33,6 +37,86 @@ const seal = (claim: unknown) => {
   return `${value}.${createHmac("sha256", secret).update(value).digest("base64url")}`;
 };
 const pickToken = (html: string) => /name="t" value="([^"]+)"/.exec(html)?.[1];
+
+test("public bot exposes only whether a released dashboard is available, never its bot id or page details", async () => {
+  const bot = "b0123456789abcdef", code = "dashboard1";
+  const manifest: BotManifest = { ui: { data: { secret: { access: "owner", input: { type: "object" } } }, methods: {} } };
+  const compile = (source: string) => {
+    const result = compilePages({ "ui/index.tsx": source }, manifest);
+    assert.deepEqual(result.problems, []);
+    return result.pages;
+  };
+  const member = compile('import { Page, Text } from "@camel/ui"; export default <Page title="Hidden title" access="member"><Text>Members</Text></Page>;');
+  const owner = compile('import { Page, Text } from "@camel/ui"; export default <Page title="Hidden title"><Text>Owner only</Text></Page>;');
+  const pruned = compile('import { Page, Text, bot } from "@camel/ui"; export default <Page title="Hidden title" access="guildAdmin"><Text>{bot.data("secret")}</Text></Page>;');
+  const row = { bot, app: null as string | null, version: 0, manifest };
+  let releasedPages: PageTree[] | null = member, pageReads = 0;
+  const links = Object.assign(new PublicLinks({ publicUrl: origin, bots: {} as Bots, db: {
+    query: async (sql: string, values: unknown[]) => {
+      assert.equal(sql, "select pages, manifest from bot_versions where bot = $1 and version = $2");
+      assert.deepEqual(values, [bot, row.version]);
+      pageReads++;
+      return { rows: [{ pages: releasedPages, manifest: row.manifest }] };
+    },
+  } as any }), { page: async () => row, publicBot: async () => ({ code, ownApp: !!row.app,
+    bot: { name: "mochi", avatarEmoji: null, avatarColor: null, picture: null, about: null, commands: [], asks: [] } }) });
+  const makeApi = (pagesEnabled = true, configured = true) => createApi({ publicUrl: origin,
+    auth: { session: async () => null, seal: () => "fake-claim" }, bots: { setPageAuthorizer() {} },
+    guildAccess: configured ? {} : undefined, pagesEnabled,
+    publicLinks: links,
+  } as any);
+  const cases: Array<{ pages: PageTree[] | null; config?: BotManifest["config"]; expected: boolean }> = [
+    { pages: member, expected: true }, { pages: owner, expected: false }, { pages: pruned, expected: false },
+    { pages: null, expected: false }, { pages: [], expected: false },
+    { pages: null, config: { greeting: { type: "text", label: "Greeting", default: "hi" } }, expected: true },
+    { pages: null, config: { greeting: { type: "text", label: "Greeting", default: "hi", scope: "bot" } }, expected: false },
+  ];
+  for (const app of [null, APP]) for (const entry of cases) {
+    row.app = app; row.version++; releasedPages = entry.pages; row.manifest = { ...manifest, config: entry.config };
+    const before = pageReads, api = makeApi();
+    for (let i = 0; i < 2; i++) {
+      const response = (await api(new Request(`${origin}/api/public-bots/${code}`)))!;
+      assert.equal(response.status, 200);
+      const value = await response.json();
+      assert.equal(value.dashboard, entry.expected);
+      assert.deepEqual(Object.keys(value).sort(), ["addUrl", "bot", "code", "dashboard", "ownApp"]);
+      for (const hidden of [bot, "Hidden title", "sourceHash", "secret", "greeting"]) assert.ok(!JSON.stringify(value).includes(hidden), hidden);
+      assert.equal(pageReads, before + 1, "both true and false stay cached for the release");
+    }
+  }
+  row.version++; releasedPages = member;
+  const before = pageReads;
+  for (const api of [makeApi(false), makeApi(true, false)]) {
+    const response = (await api(new Request(`${origin}/api/public-bots/${code}`)))!;
+    assert.equal(response.status, 200); assert.equal((await response.json()).dashboard, false);
+  }
+  assert.equal(pageReads, before, "disabled pages skip the dashboard read");
+});
+
+test("About and shared availability share at most 500 releases, including concurrent reads, and separate bots", async () => {
+  let pageReads = 0, version = 1;
+  const db = { query: async (sql: string) => {
+    if (sql === "select version from bot_releases where bot = $1") return { rows: [{ version }] };
+    assert.equal(sql, "select pages, manifest from bot_versions where bot = $1 and version = $2");
+    pageReads++;
+    await new Promise(resolve => setImmediate(resolve));
+    return { rows: [{ pages: null, manifest: {} }] };
+  } } as any;
+  const links = new PublicLinks({ publicUrl: origin, bots: {} as Bots, db });
+  const access = new GuildAccess({ db, auth: {} as any });
+  const unavailable = { member: false, manager: false };
+  const row = { bot: "bot", version: 1, manifest: {} } as Parameters<PublicLinks["dashboard"]>[0];
+  assert.deepEqual(await Promise.all([links.dashboard(row), access.pageAvailability("bot")]), [false, unavailable]);
+  assert.equal(pageReads, 1, "concurrent consumers share the page read");
+  assert.equal(await links.dashboard({ ...row, bot: "other" }), false);
+  assert.equal(pageReads, 2);
+  for (version = 2; version <= 500; version++) assert.deepEqual(await access.pageAvailability("bot"), unavailable);
+  assert.equal(pageReads, 501);
+  assert.equal(await links.dashboard({ ...row, version: 500 }), false);
+  assert.equal(pageReads, 501);
+  assert.equal(await links.dashboard(row), false);
+  assert.equal(pageReads, 502, "the oldest release was evicted");
+});
 
 test("public links, installs, lifecycle, reports and the team kill switch", { skip, timeout: 120_000 }, async t => {
   const fake = await new FakeRest().start(), runtime = await fakeCamelRun(), v8 = new V8Exec({ prespawn: 1 });

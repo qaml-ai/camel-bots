@@ -1,0 +1,60 @@
+{
+  "v": 1,
+  "kit": 3,
+  "id": "chart-names",
+  "title": {
+    "lit": "Moderation"
+  },
+  "access": "owner",
+  "refresh": "live",
+  "data": [
+    {
+      "name": "days",
+      "args": {}
+    }
+  ],
+  "methods": [],
+  "configKeys": [],
+  "root": {
+    "t": "Page",
+    "p": {
+      "title": {
+        "lit": "Moderation"
+      }
+    },
+    "c": [
+      {
+        "t": "Chart",
+        "p": {
+          "of": {
+            "data": 0,
+            "path": []
+          },
+          "kind": {
+            "lit": "bar"
+          },
+          "x": {
+            "lit": "day"
+          },
+          "y": {
+            "lit": [
+              "warns",
+              "mutes",
+              "bans"
+            ]
+          },
+          "names": {
+            "lit": {
+              "warns": "Warnings",
+              "mutes": "Mutes",
+              "bans": "Bans"
+            }
+          },
+          "label": {
+            "lit": "Actions this week"
+          }
+        }
+      }
+    ]
+  }
+}

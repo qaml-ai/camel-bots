@@ -321,7 +321,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** What happened with an announcement above the chat (one of the signed-in user's announcements): each action is kept the first time only; one they don't have now changes nothing. tried and dismissed close it for good. 204 */
+        /** What happened with an announcement in the chat: each action is kept the first time only. Windows show once; tried and dismissed can still close a shown window while it is running. Other announcements must be in the signed-in user's audience now. Returns recorded: whether this action was recorded now. A window opens only after shown returns recorded: true */
         post: operations["postApiMeAnnouncement"];
         delete?: never;
         options?: never;
@@ -421,7 +421,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** The team's dashboard (OPS_MCP_USERS only: 403 not_team for anyone else), or a bearer OPS_READ_TOKEN (401 invalid_token for another; 429 rate_limited past 60 a minute; 403 not_for_read_token for spend, purchases, money, referrals, rewards, creators, blockers, triage and triage_problem): what /ops/mcp's tool of that name answers (users, bots, signups_daily, after_signin, events_hourly, findings, health, voice, dms, test_servers, front_door_daily, daily, actives, servers, bot_insights, prompt_categories, reports, errors, cohorts, bot_cohorts, first_users, spend, purchases, money, referrals, creators, blockers, bio_test, triage, triage_problem), with its arguments from the query; blockers takes days (1 to 14 UTC days, today's included; 7 by default) and parts (all, the default, or days: the days alone); triage_problem takes key (a problem's key, or its issue's number; 404 triage_off where the triage agent is off) */
+        /** The team's dashboard (OPS_MCP_USERS only: 403 not_team for anyone else), or a bearer OPS_READ_TOKEN (401 invalid_token for another; 429 rate_limited past 60 a minute; 403 not_for_read_token for spend, purchases, money, referrals, rewards, creators, blockers, triage and triage_problem): what /ops/mcp's tool of that name answers (users, bots, signups_daily, after_signin, events_hourly, findings, health, voice, dms, test_servers, front_door_daily, daily, actives, servers, bot_insights, prompt_categories, reports, errors, cohorts, bot_cohorts, first_users, template_starts, announcements, spend, purchases, money, referrals, creators, blockers, bio_test, triage, triage_problem), with its arguments from the query; blockers takes days (1 to 14 UTC days, today's included; 7 by default) and parts (all, the default, or days: the days alone); triage_problem takes key (a problem's key, or its issue's number; 404 triage_off where the triage agent is off) */
         get: operations["getApiOpsBy_tool"];
         put?: never;
         post?: never;
@@ -516,6 +516,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/servers/{guildId}/bots/{botId}/members": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Find people in the server through the bot's Discord app. At most 25; the same words in the same server are answered again from a copy for 10 seconds. Rights and failures as for channels; 429 page_rate_limited (with retryAfterMs) past the person's page budget for the bot (300 a minute, 60 at once, shared with its page reads and calls); 404 pages_off when pages are off */
+        get: operations["getApiServersBy_guildIdBotsBy_botIdMembers"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/servers/{guildId}/bots/{botId}/settings": {
         parameters: {
             query?: never;
@@ -523,7 +540,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** One bot's settings for this server: its server fields only (never bot-only fields or other servers), each with its inherited value and source. For its owner or the server's managers; 404 when the bot isn't installed there, 403 not_a_manager, 503 discord_unavailable */
+        /** One bot's settings for this server: its server fields only (never bot-only fields or other servers), each with its inherited value and source. For its owner, editors or the server's managers; they get 404 when the bot isn't installed there. Everyone else gets the same 403 not_a_manager for an absent installation or insufficient rights; 503 discord_unavailable */
         get: operations["getApiServersBy_guildIdBotsBy_botIdSettings"];
         put?: never;
         post?: never;
@@ -945,8 +962,93 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Page method with fresh authorization and transactional call-id dedupe */
+        /** Page method with fresh authorization and transactional call-id dedupe. Picker values are checked before the method runs. 400 field_invalid for a bad pick, with `error.field` the Field's name (also past 25 people across the method's member fields), or with no field when the bot's app is no longer in the server. Each person it asks Discord about, and each Discord request a channel or role check sends, costs one more of the page budget's 300 a minute (429 page_rate_limited). 503 page_unavailable when Discord can't answer the check quickly */
         post: operations["postApiBotsBy_idPagesCall"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/public-bots/{code}/dashboard": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Signed-in viewer's shared servers for a public bot's dashboard; bot id only for owners, editors and managers */
+        get: operations["getApiPublicbotsBy_codeDashboard"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/public-bots/{code}/pages": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Accessible released pages through a public code; no preview or view-as */
+        get: operations["getApiPublicbotsBy_codePages"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/public-bots/{code}/pages/{page}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** A released page pruned for the signed-in viewer through a public code */
+        get: operations["getApiPublicbotsBy_codePagesBy_page"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/public-bots/{code}/pages/data": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Read-only page data through a public code; no preview or view-as */
+        post: operations["postApiPublicbotsBy_codePagesData"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/public-bots/{code}/pages/call": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Page method through a public code with fresh authorization and call-id dedupe */
+        post: operations["postApiPublicbotsBy_codePagesCall"];
         delete?: never;
         options?: never;
         head?: never;
@@ -995,7 +1097,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** The test server's channels and roles (made-up, or the copied server's), for the Preview settings' pickers. Owner only */
+        /** The test server's channels, roles and people, for Preview pickers. Channels and roles may come from a copied server. People are the owner (when they signed in with Discord), Alex and Sam. Owner only */
         get: operations["getApiBotsBy_idConfigPreviewtargets"];
         put?: never;
         post?: never;
@@ -2062,6 +2164,8 @@ export interface components {
                     handle: string;
                     url: string;
                 };
+                /** @description field_invalid: the name of the page Field whose value was refused */
+                field?: string;
             };
         };
         Me: {
@@ -2113,8 +2217,8 @@ export interface components {
                  */
                 bucket: "shown" | "holdout";
             } | null;
-            /** @description The announcements above their chat with camel-builder now (src/shared/announcements.ts), until each ends or they try or dismiss it. creator-2026-11: creator accounts, for people with at least three active days, a published bot and no application; invite-2026-10: invite friends, for builders with a live bot; voice-2026-10: voice bots, for builders with a live bot and none that listens in voice yet */
-            announcements: ("creator-2026-11" | "invite-2026-10" | "voice-2026-10")[];
+            /** @description The announcements in their chat with camel-builder now (src/shared/announcements.ts), until each ends, a bar is tried or dismissed, or a window first shows. dashboards-2026-11: a window shown once, for returning web visitors with a live bot and no page of their own; creator-2026-11: creator accounts, for people with at least three active days, a published bot and no application; invite-2026-10: invite friends, for builders with a live bot; voice-2026-10: voice bots, for builders with a live bot and none that listens in voice yet */
+            announcements: ("dashboards-2026-11" | "creator-2026-11" | "invite-2026-10" | "voice-2026-10")[];
             /** @description Paid AI credits (docs/paid-credits.md), for the account menu; absent while they are off (CREDIT_SKUS unset) */
             credits?: {
                 /** @description Whole credits they hold, packs' and the plan's together; below zero when they owe credits from a refunded purchase they had already spent (their next purchase pays them first); null when it couldn't be read just now (camelRun slow or down) */
@@ -2204,15 +2308,18 @@ export interface components {
         };
         AnnouncementEvent: {
             /**
-             * @description Which announcement (one of the signed-in user's announcements)
+             * @description Which announcement (eligible now, or a shown window still running)
              * @enum {string}
              */
-            announcement: "creator-2026-11" | "invite-2026-10" | "voice-2026-10";
+            announcement: "dashboards-2026-11" | "creator-2026-11" | "invite-2026-10" | "voice-2026-10";
             /**
-             * @description shown: the bar showed; tried: its button (Try it); dismissed: its ×. Try it and × close it for good
+             * @description shown: the bar showed, or claims the one showing of a window; tried: its button; dismissed: it was closed. Windows show once, bars until tried or dismissed
              * @enum {string}
              */
             action: "shown" | "tried" | "dismissed";
+        };
+        AnnouncementRecorded: {
+            recorded: boolean;
         };
         FrontDoorEvent: {
             /**
@@ -3874,9 +3981,19 @@ export interface components {
         ConfigRoles: {
             roles: components["schemas"]["ConfigRole"][];
         };
+        ConfigMember: {
+            id: string;
+            name: string;
+            username: string;
+            avatar: string | null;
+        };
+        ConfigMembers: {
+            members: components["schemas"]["ConfigMember"][];
+        };
         ConfigTargets: {
             channels: components["schemas"]["ConfigChannel"][];
             roles: components["schemas"]["ConfigRole"][];
+            members: components["schemas"]["ConfigMember"][];
         };
         BotSecret: {
             hosts: string[] | null;
@@ -4399,6 +4516,18 @@ export interface components {
                 }[];
                 asks: string[];
             };
+            dashboard?: boolean;
+        };
+        PublicDashboard: {
+            owner: boolean;
+            botId: string | null;
+            servers: {
+                id: string;
+                name: string;
+                iconUrl: string | null;
+                /** @enum {string} */
+                rights: "manager" | "member";
+            }[];
         };
         PublicBotText: {
             code: string;
@@ -4473,6 +4602,29 @@ export interface components {
                 [key: string]: unknown;
             };
         };
+        PublicPageDataInput: {
+            guild: string | null;
+            version: number;
+            fetches: {
+                name: string;
+                args: {
+                    [key: string]: unknown;
+                };
+            }[];
+            preview?: boolean;
+            as?: unknown;
+        };
+        PublicPageCallInput: {
+            guild: string | null;
+            version: number;
+            id: string;
+            method: string;
+            args: {
+                [key: string]: unknown;
+            };
+            preview?: boolean;
+            as?: unknown;
+        };
         PageSummary: {
             id: string;
             title: string;
@@ -4499,6 +4651,21 @@ export interface components {
             /** @enum {boolean} */
             ok: true;
             value: unknown;
+            /** @description Names from this server for mentions drawn by Message. Missing people and roles are left out. A channel this viewer cannot see is null. */
+            mentions?: {
+                users?: {
+                    [key: string]: string;
+                };
+                roles?: {
+                    [key: string]: {
+                        name: string;
+                        color: number;
+                    };
+                };
+                channels?: {
+                    [key: string]: string | null;
+                };
+            };
         } | {
             /** @enum {boolean} */
             ok: false;
@@ -5165,12 +5332,14 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Done */
-            204: {
+            /** @description OK */
+            200: {
                 headers: {
                     [name: string]: unknown;
                 };
-                content?: never;
+                content: {
+                    "application/json": components["schemas"]["AnnouncementRecorded"];
+                };
             };
             /** @description An error */
             default: {
@@ -5359,7 +5528,7 @@ export interface operations {
                 category?: string;
                 /** @description bot_insights: review, only bots that need a look */
                 risk?: string;
-                /** @description spend and test_servers: true to include the team's accounts (false by default); spend also lists them */
+                /** @description announcements, template_starts, spend and test_servers: true to include the team's accounts (false by default); spend also lists them */
                 team?: string;
             };
             header?: never;
@@ -5535,6 +5704,41 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ConfigRoles"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    getApiServersBy_guildIdBotsBy_botIdMembers: {
+        parameters: {
+            query?: {
+                /** @description Name to find, or a Discord id (17 to 20 digits) for that one member if they are in the server (else an empty list). Required. 1 to 100 characters. */
+                q?: string;
+            };
+            header?: never;
+            path: {
+                guildId: string;
+                botId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConfigMembers"];
                 };
             };
             /** @description An error */
@@ -6662,7 +6866,7 @@ export interface operations {
                 preview?: string;
                 /** @description With preview=true: owner (the default), admin or member, as on the list */
                 as?: string;
-                /** @description The kit the asking tab draws (2). Without it, a page that needs a newer kit starts with a Text line asking to reload the tab */
+                /** @description The kit the asking tab draws (3). A tab from before kits (kit 1 or none) gets a Text line asking to reload when the page needs a newer kit. Tabs on kit 2 or later draw their own line */
                 kit?: string;
             };
             header?: never;
@@ -6741,6 +6945,176 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["PageCallInput"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PageCallResult"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    getApiPublicbotsBy_codeDashboard: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                code: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PublicDashboard"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    getApiPublicbotsBy_codePages: {
+        parameters: {
+            query?: {
+                /** @description Installed server id */
+                guild?: string;
+            };
+            header?: never;
+            path: {
+                code: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PageSummary"][];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    getApiPublicbotsBy_codePagesBy_page: {
+        parameters: {
+            query?: {
+                /** @description Installed server id */
+                guild?: string;
+            };
+            header?: never;
+            path: {
+                code: string;
+                page: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PageView"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    postApiPublicbotsBy_codePagesData: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                code: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PublicPageDataInput"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PageDataResult"][];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    postApiPublicbotsBy_codePagesCall: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                code: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PublicPageCallInput"];
             };
         };
         responses: {

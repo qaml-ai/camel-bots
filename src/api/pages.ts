@@ -1,19 +1,62 @@
 import type { BotManifest } from "../types.ts";
-import { checkPageUserPaths, compilePage, type PageCompileResult, type PageContext } from "../shared/pages/compile.ts";
-import { PAGE_LIMITS, type PageTree } from "../shared/pages/tree.ts";
+import type { Db } from "../db.ts";
+import { MAX_PAGE_PROBLEMS, MORE_PROBLEMS, PAGE_REFUSAL_BUDGET, checkPageUserPaths, compilePage, type PageCompileResult, type PageContext } from "../shared/pages/compile.ts";
+import { isServerField, type ConfigSchema } from "../shared/bot-config.ts";
+import type { BotUi } from "../shared/bot-ui.ts";
+import { PAGE_LIMITS, prunePage, type PageTree } from "../shared/pages/tree.ts";
+
+/** Field types the server checks before a method runs (src/api/page-fields.ts): pickers, dates and durations. */
+const CHECKED_FIELD_TYPES: ReadonlySet<string> = new Set(["channel", "role", "member", "date", "datetime", "duration"]);
+type PageAvailability = { member: boolean; manager: boolean };
+const releasedAvailability = new WeakMap<Db, Map<string, Promise<PageAvailability>>>();
+
+/** About and shared-server lists share both levels by bot and release. Keep at most 500 entries per database, oldest first. */
+export async function releasedPageAvailability(db: Db, bot: string, version: number | null): Promise<PageAvailability> {
+  if (version === null) return { member: false, manager: false };
+  let cache = releasedAvailability.get(db);
+  if (!cache) { cache = new Map(); releasedAvailability.set(db, cache); }
+  const key = JSON.stringify([bot, version]);
+  const cached = cache.get(key);
+  if (cached) return cached;
+  const pending = db.query<{ pages: PageTree[] | null; manifest: BotManifest }>(
+    "select pages, manifest from bot_versions where bot = $1 and version = $2", [bot, version],
+  ).then(({ rows: [release] }) => ({
+    member: !!release && hasPageAt(release.pages, release.manifest.ui, release.manifest.config, "member"),
+    manager: !!release && hasPageAt(release.pages, release.manifest.ui, release.manifest.config, "guildAdmin"),
+  }));
+  cache.set(key, pending);
+  if (cache.size > 500) cache.delete(cache.keys().next().value!);
+  try { return await pending; }
+  catch (error) {
+    if (cache.get(key) === pending) cache.delete(key);
+    throw error;
+  }
+}
+
+/** Whether a released page survives for this viewer, or server settings supply the generated page. */
+export function hasPageAt(pages: PageTree[] | null, ui: BotUi | null | undefined, config: ConfigSchema | null | undefined, level: "owner" | "guildAdmin" | "member"): boolean {
+  const serverSettings = Object.values(config ?? {}).some(isServerField);
+  return pages?.length
+    ? pages.some(page => (!isGeneratedPage(page) || serverSettings) && prunePage(page, level, { data: Object.fromEntries(Object.entries(ui?.data ?? {}).map(([key, spec]) => [key, spec.access])), methods: Object.fromEntries(Object.entries(ui?.methods ?? {}).map(([key, spec]) => [key, spec.access])) }) !== null)
+    : level !== "member" && serverSettings;
+}
 
 /** The page a bot with no `ui/` files gets: its settings, for its servers' admins. */
 const GENERATED_PAGE = 'import { Page, Settings } from "@camel/ui"; export default (<Page title="Settings" access="guildAdmin"><Settings /></Page>);';
+
+type PagesProblem = { file: string; line: number; message: string; code: string; part: string; prop?: string };
+/** Thrown to end the checks across pages once they have said all they will. */
+class Full {}
 
 /** Compile against the loaded backend declaration, identically for checks, previews and releases. */
 export function compilePages(files: Record<string, string>, manifest: BotManifest) {
   const pages: PageTree[] = [];
   const compiled: Array<{ path: string; result: Extract<PageCompileResult, { ok: true }> }> = [];
-  const problems: { file: string; line: number; message: string }[] = [];
+  const problems: PagesProblem[] = [];
   const warnings: string[] = [];
   const entries = Object.entries(files).filter(([path]) => path.startsWith("ui/")).sort(([a], [b]) => a.localeCompare(b));
   if (entries.length > PAGE_LIMITS.pages) {
-    problems.push({ file: entries[PAGE_LIMITS.pages][0], line: 1, message: `A bot can have at most ${PAGE_LIMITS.pages} pages; combine or remove pages.` });
+    problems.push({ file: entries[PAGE_LIMITS.pages][0], line: 1, code: "pages_limit", part: "Page", message: `A bot can have at most ${PAGE_LIMITS.pages} pages; combine or remove pages.` });
     return { pages, problems, warnings };
   }
   if (!entries.length) entries.push(["ui/index.tsx", GENERATED_PAGE]);
@@ -26,15 +69,68 @@ export function compilePages(files: Record<string, string>, manifest: BotManifes
     });
     warnings.push(...result.warnings.map(warning => `${warning.path}:${warning.line}: ${warning.message}`));
     if (result.ok) { pages.push(result.tree); compiled.push({ path, result }); }
-    else problems.push(...result.problems.map(({ path, line, message }) => ({ file: path, line, message })));
+    else problems.push(...result.problems.map(({ path, line, message, code, part, prop }) => ({ file: path, line, message, code, part, ...(prop ? { prop } : {}) })));
   }
-  for (const sending of compiled) for (const showing of compiled) {
-    if (sending === showing) continue;
-    checkPageUserPaths(showing.result.shownUsers, sending.result.sentValues, (sent, message) => {
-      problems.push({ file: sent.source.path, line: sent.source.line, message });
-    }, showing.path);
+  // The checks across pages are bounded as one page's are: each refusal counts toward PAGE_REFUSAL_BUDGET, and past it
+  // or past MAX_PAGE_PROBLEMS of their own they stop with the line that says there are more.
+  let refusals = 0;
+  let added = 0;
+  const refuse = (problem: PagesProblem) => {
+    if (++refusals > PAGE_REFUSAL_BUDGET || added >= MAX_PAGE_PROBLEMS) {
+      problems.push({ file: problem.file, line: problem.line, code: "more_problems", part: "Page", message: MORE_PROBLEMS });
+      throw new Full();
+    }
+    added++;
+    problems.push(problem);
+  };
+  try {
+    checkAcross(compiled, refuse);
+  } catch (error) {
+    if (!(error instanceof Full)) throw error;
   }
   return { pages: sortPages(pages), problems, warnings };
+}
+
+/** What one page means to another: a field another page shows as a name, and a method's Fields and args on every page. */
+function checkAcross(compiled: ReadonlyArray<{ path: string; result: Extract<PageCompileResult, { ok: true }> }>, refuse: (problem: PagesProblem) => void): void {
+  // Each page's sends against every other page's shown fields at once: a place is refused once, naming the first
+  // page (in path order) that shows what it sends.
+  for (const sending of compiled) {
+    const shown = compiled.flatMap(showing => showing === sending ? [] : showing.result.shownUsers.map(user => ({ ...user, file: showing.path })));
+    checkPageUserPaths(shown, sending.result, (sent, message) => {
+      refuse({ file: sent.source.path, line: sent.source.line, code: "user_name_sent", part: "Page", message });
+    });
+  }
+  // The server checks a method's picker, date and duration Fields (and any Field with multiple) against every page
+  // that asks for them (src/api/page-fields.ts). Such a field must mean the same thing in Forms, Button windows and
+  // row templates, including two asks on the same page. Plain text, number, boolean and select Fields are the
+  // method's own business, as before kit 3.
+  const checked = (field: { type: string; multiple: boolean }) => field.multiple || CHECKED_FIELD_TYPES.has(field.type);
+  const fields = new Map<string, (typeof compiled)[number]["result"]["methodFields"][number]>();
+  for (const { result } of compiled) for (const field of result.methodFields) {
+    const key = JSON.stringify([field.method, field.name]);
+    const first = fields.get(key);
+    if (!first) { fields.set(key, field); continue; }
+    if (first.type === field.type && first.multiple === field.multiple) continue;
+    if (!checked(first) && !checked(field)) continue;
+    const declaration = (entry: typeof field) => `type="${entry.type}"${entry.multiple ? " multiple" : " without multiple"}`;
+    const problem = {
+      file: field.source.path, line: field.source.line, code: "field_conflict", part: "Field",
+      prop: first.type !== field.type ? "type" : "multiple",
+      message: `The field "${field.name}" for bot.method("${field.method}") disagrees between ${first.source.path} and ${field.source.path}. ${first.source.path} uses ${declaration(first)} and ${field.source.path} uses ${declaration(field)}. Use the same type and multiple everywhere. For example, write <Field name="${field.name}" label="Choice" type="${first.type}"${first.multiple ? " multiple" : ""} /> in both places.`,
+    };
+    refuse(problem);
+  }
+  // An `args` name the server would check as one of the method's checked Fields: a row's channel id sent as an arg
+  // would be refused once that channel is gone. Name them apart.
+  for (const { result } of compiled) for (const arg of result.methodArgs) {
+    const field = fields.get(JSON.stringify([arg.method, arg.name]));
+    if (!field || !checked(field)) continue;
+    refuse({
+      file: arg.source.path, line: arg.source.line, code: "field_arg_clash", part: arg.part, prop: "args",
+      message: `bot.method("${arg.method}") gets "${arg.name}" from args here and from a ${field.type} Field in ${field.source.path}. The server checks that Field's value, so give the arg its own name. For example, write args={{ current_${arg.name}: row.${arg.name} }}.`,
+    });
+  }
 }
 
 /** Order first (index defaults to 0), then path. Copy the list so stored versions stay untouched. */
@@ -43,9 +139,11 @@ export function sortPages(pages: readonly PageTree[]): PageTree[] {
   return [...pages].sort((a, b) => rank(a) === rank(b) ? `ui/${a.id}.tsx`.localeCompare(`ui/${b.id}.tsx`) : rank(a) < rank(b) ? -1 : 1);
 }
 
+/** Generated Settings sources already stored in releases, before and after access="guildAdmin". */
+export const GENERATED_PAGE_HASHES: readonly string[] = ["ea66914f68905f22", "be10f038197b9ee9"];
 let generatedHash: string | undefined;
 /** Whether a page is the generated Settings page, not one the bot's code has: a stored release's too, by its source. */
 export function isGeneratedPage(tree: Pick<PageTree, "id" | "sourceHash">): boolean {
   generatedHash ??= compilePages({}, {} as BotManifest).pages[0]?.sourceHash;
-  return tree.id === "index" && tree.sourceHash === generatedHash;
+  return tree.id === "index" && (tree.sourceHash === generatedHash || GENERATED_PAGE_HASHES.includes(tree.sourceHash));
 }

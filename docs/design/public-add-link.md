@@ -105,7 +105,8 @@ behave as before, and a bot with no other servers pays nothing extra.
 - **Nothing reaches across.** A call into an other server needs an event from that server. DMs there go only to the
   person whose event it is. Roles and channel overwrites the bot makes or edits there can't carry more permissions
   than that server granted. A voice bot's automatic every-channel binding opens no channel for sends or reads. Audit
-  log events need its consent. Owner and editor binds there never lift its consent. Web pages and server settings there require that server's managers.
+  log events need its consent. Owner and editor binds there never lift its consent. Member pages there admit members
+  when the released manifest has `storage: "server"`; one-database bots require managers. Server settings require managers.
 - **Breaker per server.** In other servers the moderation breaker counts per (bot, server) at the defaults, also
   counting timeouts, role removals and edits with permissions, channel permission changes, nicknames and channel
   renames, so a stranger can't trip the bot everywhere. Trips in at least two different other servers within 24 hours

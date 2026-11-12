@@ -28,6 +28,7 @@ export const ApiErrorBody = z.object({
     retryAfter: z.number().int().optional().describe("A 429: whole seconds until asking again works (also the Retry-After header)"),
     addUrl: z.string().optional().describe("not_added: Discord's screen that adds the bot's app to that server"),
     profile: z.object({ platform: z.enum(CREATOR_PLATFORMS), handle: z.string(), url: z.string() }).optional(),
+    field: z.string().optional().describe("field_invalid: the name of the page Field whose value was refused"),
   }),
 }).meta({ id: "Error" });
 
@@ -56,7 +57,7 @@ export const Me = z.object({
     botId: z.string().describe("Their first live bot: the card is on its page"),
     bucket: z.enum(["shown", "holdout"]).describe("shown: the card shows; holdout: it never does (the A/B test's other half)"),
   }).nullable().describe(`The camelAI community card (src/api/community-card.ts): for ${COMMUNITY_CARD_DAYS} days after their first bot went live (its first version), until they join or dismiss it; null: none`),
-  announcements: z.array(z.enum(ANNOUNCEMENTS)).describe("The announcements above their chat with camel-builder now (src/shared/announcements.ts), until each ends or they try or dismiss it. creator-2026-11: creator accounts, for people with at least three active days, a published bot and no application; invite-2026-10: invite friends, for builders with a live bot; voice-2026-10: voice bots, for builders with a live bot and none that listens in voice yet"),
+  announcements: z.array(z.enum(ANNOUNCEMENTS)).describe("The announcements in their chat with camel-builder now (src/shared/announcements.ts), until each ends, a bar is tried or dismissed, or a window first shows. dashboards-2026-11: a window shown once, for returning web visitors with a live bot and no page of their own; creator-2026-11: creator accounts, for people with at least three active days, a published bot and no application; invite-2026-10: invite friends, for builders with a live bot; voice-2026-10: voice bots, for builders with a live bot and none that listens in voice yet"),
   credits: z.object({
     balance: z.number().int().nullable().describe("Whole credits they hold, packs' and the plan's together; below zero when they owe credits from a refunded purchase they had already spent (their next purchase pays them first); null when it couldn't be read just now (camelRun slow or down)"),
     plan: z.object({
@@ -92,9 +93,10 @@ export const PaywallEvent = z.object({
   product: z.enum(CREDIT_PRODUCTS).optional(),
 }).meta({ id: "PaywallEvent" });
 export const AnnouncementEvent = z.object({
-  announcement: z.enum(ANNOUNCEMENTS).describe("Which announcement (one of the signed-in user's announcements)"),
-  action: z.enum(ANNOUNCEMENT_ACTIONS).describe("shown: the bar showed; tried: its button (Try it); dismissed: its ×. Try it and × close it for good"),
+  announcement: z.enum(ANNOUNCEMENTS).describe("Which announcement (eligible now, or a shown window still running)"),
+  action: z.enum(ANNOUNCEMENT_ACTIONS).describe("shown: the bar showed, or claims the one showing of a window; tried: its button; dismissed: it was closed. Windows show once, bars until tried or dismissed"),
 }).meta({ id: "AnnouncementEvent" });
+export const AnnouncementRecorded = z.object({ recorded: z.boolean() }).meta({ id: "AnnouncementRecorded" });
 export const FrontDoorEvent = z.object({
   event: z.enum(FRONT_DOOR_EVENTS).describe("view: bots.camelai.com/ showed signed out (the sign-in page); sign_in: its Sign in with Discord was pressed"),
   source: z.enum(FRONT_DOOR_SOURCES).describe("How the visit came: ref (with a ?ref= the server keeps), referrer (from another site's page), direct (neither), retry (back from a sign-in that didn't finish)"),
@@ -682,7 +684,9 @@ export const ConfigChannel = z.object({
 export const ConfigRole = z.object({ id: snowflake, name: z.string(), color: z.number().int().describe("0: no colour") }).meta({ id: "ConfigRole" });
 export const ConfigChannels = z.object({ channels: z.array(ConfigChannel) }).meta({ id: "ConfigChannels" });
 export const ConfigRoles = z.object({ roles: z.array(ConfigRole) }).meta({ id: "ConfigRoles" });
-export const ConfigTargets = z.object({ channels: z.array(ConfigChannel), roles: z.array(ConfigRole) }).meta({ id: "ConfigTargets" });
+export const ConfigMember = z.object({ id: snowflake, name: z.string(), username: z.string(), avatar: z.string().nullable() }).meta({ id: "ConfigMember" });
+export const ConfigMembers = z.object({ members: z.array(ConfigMember).max(25) }).meta({ id: "ConfigMembers" });
+export const ConfigTargets = z.object({ channels: z.array(ConfigChannel), roles: z.array(ConfigRole), members: z.array(ConfigMember) }).meta({ id: "ConfigTargets" });
 export const BotSecret = z.object({
   hosts: z.array(z.string()).nullable(),
   inBody: z.boolean(),
@@ -869,7 +873,10 @@ export const PublicBotLook = z.object({
   name: z.string(), avatarEmoji: z.string().nullable(), avatarColor: z.string().nullable(), picture: z.string().nullable(),
   about: z.string().nullable(), commands: z.array(z.object({ name: z.string(), description: z.string() })), asks: z.array(z.string()),
 });
-export const PublicBot = z.object({ code: z.string(), ownApp: z.boolean(), addUrl: z.string(), bot: PublicBotLook }).meta({ id: "PublicBot" });
+export const PublicBot = z.object({ code: z.string(), ownApp: z.boolean(), addUrl: z.string(), bot: PublicBotLook, dashboard: z.boolean().optional() }).meta({ id: "PublicBot" });
+export const PublicDashboard = z.object({ owner: z.boolean(), botId: z.string().nullable(), servers: z.array(z.object({
+  id: z.string(), name: z.string(), iconUrl: z.string().nullable(), rights: z.enum(["manager", "member"]),
+})) }).meta({ id: "PublicDashboard" });
 export const PublicTextKind = z.enum(PUBLIC_TEXT_KINDS);
 export const LegalFacts = z.object({ storage: z.enum(["bot", "server"]), sharedData: z.boolean(), messages: z.enum(["none", "all", "addressed"]),
   dms: z.boolean(), history: z.boolean(), members: z.boolean(), presence: z.boolean(), listen: z.boolean(), recordVoice: z.boolean(),

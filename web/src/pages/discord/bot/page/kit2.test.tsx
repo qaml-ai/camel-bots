@@ -1,9 +1,10 @@
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { prunePage, type PageNode, type PageTree } from "@shared/pages";
 import { KIT2_TREES } from "@/api/mock/pages-kit2-trees";
-import { rowKeys } from "./render";
+import { KIT, rowKeys } from "./render";
 import { bidiParts, html, lit, ready, treeOf } from "./test-host";
-import { windowLayout, windowsOf } from "./window";
+import { holdHead, LIFT_MOST, liftToFit, windowLayout, windowsOf } from "./window";
 
 /** Kit 2 as the page draws it (docs/design/pages.md, Kit 2): `when`, tiles, the info box, facts, rows, windows, the reload line. */
 
@@ -212,11 +213,64 @@ describe("a List's row (13.1)", () => {
     expect(list(node("Section", {}, [text("a"), button("One"), text("b")]), [{}])).not.toContain("dash-row-end");
     expect(list(node("Section", {}, [button("One"), button("Two")]), [{}])).not.toContain("dash-row-end");
   });
+  it("puts every row's Tag after its first words when the list's last Buttons take a column, a row whose Buttons are hidden too", () => {
+    const record = node("Section", {}, [node("Text", {}, [row("what")]), node("Tag", { text: row("tag") }), button("Remove strike", { when: row("counts") })]);
+    const out = list(record, [{ what: "Removed", tag: "Undone", counts: true }, { what: "Banned", tag: "Undone", counts: false }]);
+    // The list says it (index.css puts the Tag after the words for its every row), not each row with a Button.
+    expect(out).toMatch(/<ul class="dash-list[^"]* has-ends[ "]/);
+    expect(out.match(/class="dash-item has-end/g)).toHaveLength(1);
+    expect(out.match(/class="dash-row-first"/g)).toHaveLength(2);
+    const css = readFileSync(new URL("../../../../index.css", import.meta.url), "utf8");
+    expect(css).toContain('.dash-list.has-ends > .dash-item:where([data-room~="560"] *) > .dash-row-body > .dash-row-first { justify-content: flex-start; gap: 8px; }');
+    expect(css).toContain(".dash-list.has-ends > .dash-item:where(.dash-window-body *) > .dash-row-body > .dash-row-first { justify-content: flex-start; gap: 8px; }");
+    expect(css).not.toMatch(/\.dash-item\.has-end[^{]*> \.dash-row-body > \.dash-row-first/);
+    // A list whose rows have no last Buttons keeps its Tags at the right end.
+    expect(list(node("Section", {}, [node("Text", {}, [row("what")]), node("Tag", { text: row("tag") })]), [{ what: "Warned", tag: "Kept" }])).not.toContain("has-ends");
+  });
+  it("draws a plain row's first words as its name when a line comes under them: 500, in the strong colour", () => {
+    const named = (first: PageNode, ...rest: PageNode[]) => /<ul class="([^"]*)"/.exec(list(node("Section", {}, [first, ...rest]), [{ what: "Warned", by: "by kai" }]))![1]!.split(" ");
+    const by = node("Text", { size: lit("sm"), tone: lit("muted") }, [row("by")]);
+    expect(named(node("Text", {}, [row("what")]), by)).toContain("has-name");
+    expect(named(node("Text", { size: lit("md"), tone: lit("default") }, [row("what")]), node("Tag", { text: row("by") }), node("Text", { tone: lit("muted") }, [row("by")]), button("Undo"))).toContain("has-name");
+    expect(named(node("Text", {}, [row("what")]), node("DiscordLink", { channel: row("by"), label: lit("here") }))).toContain("has-name");
+    // Words with only a Tag or Buttons beside them are no name over anything (a report's message and its Remove it).
+    expect(named(node("Text", {}, [row("what")]), button("Remove it"))).not.toContain("has-name");
+    expect(named(node("Text", {}, [row("what")]), node("Tag", { text: row("by") }))).not.toContain("has-name");
+    // A list of lines, words the bot made small or quiet, a quote, and words that may not show are not a name.
+    expect(named(node("Text", {}, [row("what")]))).not.toContain("has-name");
+    expect(named(node("Text", { tone: lit("muted") }, [row("what")]), by)).not.toContain("has-name");
+    expect(named(node("Text", { size: lit("sm") }, [row("what")]), by)).not.toContain("has-name");
+    expect(named(node("Text", { quote: lit(true) }, [row("what")]), by)).not.toContain("has-name");
+    expect(named(node("Text", { when: row("what") }, [row("what")]), by)).not.toContain("has-name");
+    // A message's name is its Person's.
+    expect(named(node("Person", { name: row("what") }), by)).not.toContain("has-name");
+    // index.css: the first Text of each row, drawn as words or as the button that opens its window.
+    const css = readFileSync(new URL("../../../../index.css", import.meta.url), "utf8");
+    expect(css).toContain(".dash-list.has-name > .dash-item > .dash-row > p:first-child,\n  .dash-list.has-name > .dash-item > .dash-row-body > .dash-row-first > .dash-row-lead > :is(p, .dash-open-lead):first-child { color: var(--dc-strong); font-weight: 500; }");
+  });
   it("draws a Person with a time and a quote after it in a Section as one message, and the Text after a Tag outside it", () => {
     const out = html({ tree: tree([node("Section", {}, [node("Person", { name: lit("dax"), avatar: lit(null), time: lit(Date.now()) }), node("Text", { quote: lit(true) }, [lit("free skins")]), node("Text", { size: lit("sm") }, [lit("It had a file.")]), node("Tag", { text: lit("Urgent"), tone: lit("danger") }), text("after the tag")])]) });
     expect(out.match(/class="dash-msg is-block"/g)).toHaveLength(1);
     expect(out).toMatch(/dash-msg is-block.*free skins.*It had a file\..*<\/div><\/div>.*Urgent.*after the tag/s);
     expect(out).toContain('<blockquote dir="auto" class="dash-quote is-whole">free skins</blockquote>');
+  });
+  it("loads as three rows drawn as its rows are, with the lines its template will have", () => {
+    const loading = (template: PageNode) => html({ tree: tree([node("List", { of: data(0) }, undefined, { row: template })]) });
+    const lines = (out: string) => [...out.matchAll(/<div class="dash-item[^"]*"|class="dash-skel-words( is-small)?"/g)].map(m => m[0]);
+    // A message: the picture, the name, a line of words for its quote, a line of small print. Its Tag and Buttons draw nothing.
+    const flags = loading(flagged);
+    expect(flags.match(/class="dash-item dash-msg is-loading"/g)).toHaveLength(3);
+    expect(flags.match(/class="dash-msg-head"><span class="dash-skel/g)).toHaveLength(3);
+    expect(lines(flags).slice(0, 3)).toEqual(['<div class="dash-item dash-msg is-loading"', 'class="dash-skel-words"', 'class="dash-skel-words is-small"']);
+    expect(flags).not.toContain("dash-skel-tag");
+    // With no quote it is a short message: the name and its small print.
+    const history = loading(node("Section", {}, [node("Person", { name: row("name"), avatar: row("avatar"), time: row("at") }), node("Tag", { text: row("tag"), when: row("tag") }), node("Text", { size: lit("sm") }, [row("by")])]));
+    expect(lines(history).slice(0, 2)).toEqual(['<div class="dash-item dash-msg is-loading is-short"', 'class="dash-skel-words is-small"']);
+    // A plain row: its first line, a second for the words after it, its small print.
+    const record = loading(node("Section", {}, [text("what"), node("Tag", { text: row("tag") }), node("Text", { tone: lit("muted"), when: row("reason") }, [row("reason")]), node("Text", { size: lit("sm") }, [row("by")]), button("Remove strike")]));
+    expect(lines(record).slice(0, 4)).toEqual(['<div class="dash-item is-loading"', 'class="dash-skel-words"', 'class="dash-skel-words"', 'class="dash-skel-words is-small"']);
+    // One Text alone: one line.
+    expect(lines(loading(text("name"))).slice(0, 3)).toEqual(['<div class="dash-item is-loading"', 'class="dash-skel-words"', '<div class="dash-item is-loading"']);
   });
 });
 
@@ -231,22 +285,22 @@ describe("a table of people (decisions critic 1, item 3)", () => {
   ]);
   const people = [{ name: "mika", avatar: null, strikes: 3, next: "1 day timeout", last_at: Date.now(), cases: 7 }];
   const table = (p: PageNode["p"], kids: PageNode[] = [window]) => html({ tree: tree([node("Table", { of: data(0), columns, ...p }), ...kids]), data: { 0: ready(people) } });
-  it("folds into the boards' member row: the person with its line, the first number at the right, the rest for a screen reader", () => {
+  it("stays a table at every width: the person pinned first and its row's button, every other column a cell of its own", () => {
     const out = table({ opens: lit("member") });
-    expect(out).toContain('class="dash-table is-people is-wide is-opens"');
+    expect(out).toContain('class="dash-table is-people is-opens"');
     expect(out).not.toContain("dash-table-fold");
-    // The person's line under the name; the row's button keeps the name alone.
-    expect(out).toContain('<td role="cell" data-label="Member" class="dash-person-cell dash-fold-lead"><button type="button" class="dash-open">');
-    expect(out).toContain('<span class="dash-person-sub dash-fold-sub" aria-hidden="true">Next strike: 1 day timeout</span>');
-    expect(out).toContain('data-label="Strikes" class="tabular-nums dash-count-cell dash-fold-num">3</td>');
-    expect(out).toContain('data-label="Next strike" class="dash-fold-off">1 day timeout</td>');
-    expect(out).toContain('data-label="Cases" class="tabular-nums dash-count-cell dash-fold-off">7</td>');
+    // The person is the pinned first column, its name the row's button.
+    expect(out).toContain('<td role="cell" data-label="Member" class="dash-pin dash-pin-end dash-person-cell"><button type="button" class="dash-open">');
+    expect(out).not.toContain("dash-fold");
+    expect(out).toContain('data-label="Strikes" class="tabular-nums dash-count-cell"><span class="dash-cell-text">3</span></td>');
+    expect(out).toContain('data-label="Next strike"><span class="dash-cell-text">1 day timeout</span></td>');
+    expect(out).toContain('data-label="Cases" class="tabular-nums dash-count-cell"><span class="dash-cell-text">7</span></td>');
+    expect(out).toContain('<th role="columnheader" scope="col" class="dash-pin dash-pin-end">Member</th>');
     expect(out).toContain('<td role="cell" class="dash-table-go" aria-hidden="true">');
   });
-  it("is only a table whose rows open a window and whose first column is a person: any other folds as it did", () => {
-    expect(table({}, [])).toContain('class="dash-table dash-table-fold is-wide"');
+  it("is only a table whose rows open a window and whose first column is a person", () => {
+    expect(table({}, [])).toContain('class="dash-table"');
     expect(table({ opens: lit("member") }, [])).not.toContain("is-people");
-    expect(table({}, [])).not.toContain("dash-fold-sub");
   });
   it("draws a person in a table cell at 32px, and as a fact's value at 24px", () => {
     expect(table({})).toMatch(/class="dash-person is-cell"><span aria-hidden="true" class="dash-pic dash-avatar[^"]*" style="--size:32px/);
@@ -290,11 +344,83 @@ describe("a Window (6.4)", () => {
     expect(windowsOf(kept.root).has("w")).toBe(true);
     expect(html({ tree: kept, data: { 0: ready([{ name: "mika", id: "1" }]) } })).toContain("dash-open");
   });
+  it("keeps its top where it opened while its data lands, so it grows downward; a new screen size centres it again", () => {
+    // A window on a screen, laid out as index.css lays it: centred by its margins, at most 85% of the screen, until
+    // it is held; then its top is the one it was held at.
+    const screen = { height: 1000, content: 512 };
+    const props = new Map<string, string>();
+    const box = { dataset: {} as DOMStringMap, style: { setProperty: (k: string, v: string) => { props.set(k, v); }, removeProperty: (k: string) => { props.delete(k); return ""; } } as unknown as CSSStyleDeclaration, offsetTop: 0 };
+    const listeners = new Set<() => void>();
+    const view = {
+      getComputedStyle: () => ({ marginTop: box.dataset.held !== undefined ? props.get("--dash-window-top")! : `${(screen.height - Math.min(screen.content, screen.height * 0.85)) / 2}px` }) as CSSStyleDeclaration,
+      addEventListener: (_: string, go: () => void) => { listeners.add(go); },
+      removeEventListener: (_: string, go: () => void) => { listeners.delete(go); },
+    } as unknown as Window;
+    const top = () => (box.dataset.held !== undefined ? props.get("--dash-window-top") : "centred");
+    const stop = holdHead(box, view);
+    // Opened while its record loads (512px): centred, 244px down, and held there.
+    expect(top()).toBe("244px");
+    // The record lands (850px): the head does not move.
+    screen.content = 850;
+    expect(top()).toBe("244px");
+    // The screen gets shorter: centred again for it, at its height now.
+    screen.height = 900;
+    for (const go of listeners) go();
+    expect(top()).toBe("67.5px");
+    // Closed: nothing listens any more.
+    stop();
+    expect(listeners.size).toBe(0);
+    // A browser that answers the margin as written ("auto"): its top in whole pixels, as laid out.
+    const odd = { ...box, dataset: {} as DOMStringMap, offsetTop: 312 };
+    holdHead(odd, { ...view, getComputedStyle: () => ({ marginTop: "auto" }) as unknown as CSSStyleDeclaration } as unknown as Window)();
+    expect(props.get("--dash-window-top")).toBe("312px");
+  });
+  it("is held only on a computer, under its own top, never past the screen's margin under it", () => {
+    const css = readFileSync(new URL("../../../../index.css", import.meta.url), "utf8");
+    const wide = css.slice(css.indexOf("@media (min-width: 560px) {\n    .dash-dim.is-stacked"));
+    const rule = /\.dash-window\[data-held\] \{([^}]*)\}/.exec(wide.slice(0, wide.indexOf("\n  }\n")))?.[1] ?? "";
+    expect(rule).toContain("margin-top: var(--dash-window-top)");
+    expect(rule).toContain("margin-bottom: auto");
+    expect(rule).toContain("max-height: min(85dvh, calc(92.5dvh - var(--dash-window-top)))");
+    // While its first data loads, at least 640px tall (85% of a shorter screen), on a computer only.
+    const block = wide.slice(0, wide.indexOf("\n  }\n"));
+    expect(block).toContain(".dash-window.is-loading { min-height: min(85dvh, 640px); }");
+  });
+  it("is lifted once its data is in by what it lacks of the height it wants, when that is 24px or less", () => {
+    // A held window: its top, its height as laid out, and its body's words past the bottom.
+    const held = (top: number, height: number, over: number) => {
+      const props = new Map([["--dash-window-top", `${top}px`]]);
+      const body = { scrollHeight: 400 + over, clientHeight: 400 };
+      const box = {
+        dataset: { held: "" } as DOMStringMap, offsetHeight: height,
+        style: { getPropertyValue: (k: string) => props.get(k) ?? "", setProperty: (k: string, v: string) => { props.set(k, v); } } as unknown as CSSStyleDeclaration,
+        querySelector: (selector: string) => (selector === ".dash-window-body" ? body : null),
+      } as unknown as HTMLElement;
+      return { box, top: () => props.get("--dash-window-top") };
+    };
+    const lift = (top: number, height: number, over: number, screen = 1000) => { const one = held(top, height, over); return { by: liftToFit(one.box, { innerHeight: screen } as Window), top: one.top() }; };
+    // A case window 7px short of its content at 1440×1000: lifted 7px, so it fits.
+    expect(lift(384, 541, 7)).toEqual({ by: 7, top: "377px" });
+    // A record far past what fits: its body scrolls, its head stays.
+    expect(lift(180, 745, 105)).toEqual({ by: 0, top: "180px" });
+    // A record on a 768px screen, 6.4px short of 85%: lifted to its full height, not by all its rows.
+    const laptop = lift(64, 646.4, 200, 768);
+    expect(laptop.by).toBeCloseTo(6.4);
+    expect(parseFloat(laptop.top!)).toBeCloseTo(57.6);
+    // Nothing past the bottom (a short window, shrunk from the bottom): nothing moves.
+    expect(lift(180, 548, 0)).toEqual({ by: 0, top: "180px" });
+    // Not held (a phone's whole screen): nothing.
+    const phone = held(0, 844, 300);
+    delete phone.box.dataset.held;
+    expect(liftToFit(phone.box, { innerHeight: 844 } as Window)).toBe(0);
+    expect(LIFT_MOST).toBe(24);
+  });
 });
 
 describe("the reload line (1.3)", () => {
   it("shows above a page that needs a newer kit than this tab's, and not on one it knows", () => {
-    expect(html({ tree: { ...tree([text("hi")]), kit: 3 } })).toContain("This page has parts this tab can&#x27;t show yet. Reload the page.");
+    expect(html({ tree: { ...tree([text("hi")]), kit: KIT + 1 } })).toContain("This page has parts this tab can&#x27;t show yet. Reload the page.");
+    expect(html({ tree: { ...tree([text("hi")]), kit: KIT } })).not.toContain("Reload the page");
     expect(html({ tree: { ...tree([text("hi")]), kit: 2 } })).not.toContain("Reload the page");
   });
 });

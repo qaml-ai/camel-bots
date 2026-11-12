@@ -1,0 +1,94 @@
+{
+  "v": 1,
+  "kit": 3,
+  "id": "fold",
+  "title": {
+    "lit": "Rules"
+  },
+  "access": "guildAdmin",
+  "refresh": "live",
+  "data": [],
+  "methods": [],
+  "configKeys": [
+    "rulesTitle"
+  ],
+  "root": {
+    "t": "Page",
+    "p": {
+      "title": {
+        "lit": "Rules"
+      },
+      "access": {
+        "lit": "guildAdmin"
+      }
+    },
+    "c": [
+      {
+        "t": "Section",
+        "p": {
+          "title": {
+            "lit": "Rules"
+          },
+          "fold": {
+            "lit": true
+          }
+        },
+        "c": [
+          {
+            "t": "Text",
+            "p": {},
+            "c": [
+              {
+                "lit": "Be kind. Keep spoilers in their channel."
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "t": "Tabs",
+        "p": {},
+        "c": [
+          {
+            "t": "Tab",
+            "p": {
+              "title": {
+                "lit": "Details"
+              }
+            },
+            "c": [
+              {
+                "t": "Section",
+                "p": {
+                  "title": {
+                    "config": "rulesTitle"
+                  },
+                  "fold": {
+                    "lit": true
+                  },
+                  "columns": {
+                    "lit": 2
+                  },
+                  "description": {
+                    "lit": "More about the server"
+                  }
+                },
+                "c": [
+                  {
+                    "t": "Text",
+                    "p": {},
+                    "c": [
+                      {
+                        "lit": "Ask staff for help."
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}

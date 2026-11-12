@@ -1,0 +1,53 @@
+{
+  "v": 1,
+  "kit": 3,
+  "id": "progress-column",
+  "title": {
+    "lit": "Level progress"
+  },
+  "access": "guildAdmin",
+  "refresh": "live",
+  "data": [
+    {
+      "name": "levels",
+      "args": {}
+    }
+  ],
+  "methods": [],
+  "configKeys": [],
+  "root": {
+    "t": "Page",
+    "p": {
+      "title": {
+        "lit": "Level progress"
+      },
+      "access": {
+        "lit": "guildAdmin"
+      }
+    },
+    "c": [
+      {
+        "t": "Table",
+        "p": {
+          "of": {
+            "data": 0,
+            "path": []
+          },
+          "columns": {
+            "lit": [
+              {
+                "key": "name",
+                "label": "Member"
+              },
+              {
+                "key": "points",
+                "label": "Progress",
+                "progress": "level.goal"
+              }
+            ]
+          }
+        }
+      }
+    ]
+  }
+}

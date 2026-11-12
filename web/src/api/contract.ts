@@ -10,7 +10,7 @@ import type {
   TemplateStart, TemplateStarted, StartTemplate, AppErrorReport,
   HelloAction, HelloDraft,
   OpsActiveDay, OpsBlockerDay, OpsBlockers, OpsBot, OpsBotCohort, OpsBotInsights, OpsCohort, OpsDay, OpsFinding, OpsHealth, OpsHour, OpsRange, OpsReport, OpsServer, OpsMoney, OpsSignup, OpsSpend, OpsTriage, OpsTriageProblem, OpsUser,
-  AppCheck, Dictation, BotChanges, BuilderFile, BotReach, NextSteps, SecretRequest, AppGuild, AppPatch, Bot, BuilderBudget, BuilderState, DiscordApp, BotFile, BotPatch, CheckResult, SafetyLimits, Channel, CommunityCardAction, EmailCodeSent, EventPage, Guild, HelpRequest, HelpSent, Idea, IdeaStarted, LiveMessage, LogLine, Me, NewBot, Page, PreviewFile, PreviewQueryResult, PreviewRequest, PreviewRun, PreviewRuns, PreviewSchedule, PreviewServer, VoiceTest, VoiceTestOptions, PreviewTables, ProfilePatch, ServerBots, ServerProfile, ConfigChannel, ConfigRole, ConfigTargets, BotSecret, BotSecrets, TokenRequest, TokenRequestAnswer, StartIdea, Version, WorkerToken, CamelBotProfile,
+  AppCheck, Dictation, BotChanges, BuilderFile, BotReach, NextSteps, SecretRequest, AppGuild, AppPatch, Bot, BuilderBudget, BuilderState, DiscordApp, BotFile, BotPatch, CheckResult, SafetyLimits, Channel, CommunityCardAction, EmailCodeSent, EventPage, Guild, HelpRequest, HelpSent, Idea, IdeaStarted, LiveMessage, LogLine, Me, NewBot, Page, PreviewFile, PreviewQueryResult, PreviewRequest, PreviewRun, PreviewRuns, PreviewSchedule, PreviewServer, VoiceTest, VoiceTestOptions, PreviewTables, ProfilePatch, ServerBots, ServerProfile, ConfigChannel, ConfigRole, ConfigTargets, ServerMember, BotSecret, BotSecrets, TokenRequest, TokenRequestAnswer, StartIdea, Version, WorkerToken, CamelBotProfile,
 } from "./types";
 
 /** The chat's snapshot, and whether the conversation so far has been read: until then, no messages means not yet. */
@@ -78,8 +78,8 @@ export interface Api {
   appError(report: AppErrorReport): Promise<void>;
   /** Tell the server what happened with the camelAI community card (its A/B test); Join and × close it for good. */
   communityCard(action: CommunityCardAction): Promise<void>;
-  /** Tell the server what happened with an announcement above the chat; Try it and × close it for good. */
-  announcement(announcement: Announcement, action: AnnouncementAction): Promise<void>;
+  /** Record an announcement action once. A window opens only when its shown claim returns recorded: true. */
+  announcement(announcement: Announcement, action: AnnouncementAction): Promise<{ recorded: boolean }>;
   paywallEvent(body: { action: PaywallAction; trigger: PaywallTrigger; product?: CreditProduct }): Promise<void>;
   /** Email a 6-digit code to an address the person wants to add (429 with `retryAfter` when asked too often). */
   requestEmailCode(address: string): Promise<EmailCodeSent>;
@@ -89,9 +89,10 @@ export interface Api {
   sendHelp(request: HelpRequest): Promise<HelpSent>;
   /**
    * Sign in with Discord, and come back to this page (lib/sign-in.ts). `agree`: the Terms' version the person agrees to
-   * by signing in (only the sign-in page's button, under its line saying so).
+   * by signing in (only the sign-in page's button, under its line saying so). `ref`: where this sign-in came from, in
+   * place of the address's own (a public bot's dashboard: `dash-<code>`).
    */
-  signIn(options?: { agree?: string; referral?: string }): void;
+  signIn(options?: { agree?: string; referral?: string; ref?: string }): void;
   /** Count a view of the front door (`/` signed out) or a sign-in from it, and how the visit came (POST /api/front-door): never who. Never fails. */
   frontDoor(event: FrontDoorEvent, source: FrontDoorSource): void;
   /** Agree to the Terms and Privacy Policy as the dialog showed them (`version`): 409 terms_changed when they changed since. */
@@ -134,6 +135,11 @@ export interface Api {
   removePublicServer(id: string, guildId: string): Promise<void>;
   /** The public page's bot, for anyone (no sign-in): 404 `link_off` once its link is off or replaced. */
   publicBot(code: string): Promise<import("./types").PublicBot>;
+  /**
+   * The servers where someone signed in has a page to open for a public bot, for its dashboard (`/b/<code>/dashboard`): 401 signed out,
+   * 404 `link_off` (its page is off, or no such code), 404 `pages_off`, 503 or 429 while Discord doesn't answer.
+   */
+  publicDashboard(code: string): Promise<import("./types").PublicDashboard>;
   publicBotText(code: string, kind: import("./types").PublicTextKind): Promise<import("./types").PublicBotText>;
   /** Save plain text, or restore the ready-made text with null (owner only). */
   setPublicText(id: string, kind: import("./types").PublicTextKind, text: string | null): Promise<import("./types").PublicLink>;
@@ -246,8 +252,13 @@ export interface Api {
    */
   serverBotChannels(guildId: string, botId: string): Promise<ConfigChannel[]>;
   serverBotRoles(guildId: string, botId: string): Promise<ConfigRole[]>;
-  /** The test server's channels and roles, for the Preview settings' pickers. */
+  /** The test server's channels and roles, for the Preview settings' pickers, and (kit 3) its people for a page's member field. */
   previewConfigTargets(botId: string): Promise<ConfigTargets>;
+  /**
+   * A page's member field (kit 3): the server's people whose names start with `q` (1 to 100 characters), at most 25,
+   * through Discord's member search. The same rights as `serverBotChannels`, and the same 403 not_in_server.
+   */
+  serverBotMembers(guildId: string, botId: string, q: string): Promise<ServerMember[]>;
   /** Its secrets (ctx.secrets): names only. */
   botSecrets(id: string): Promise<BotSecrets>;
   /** Add a secret, or give it a new value (400 invalid_name or invalid_value; 409 too_many). */

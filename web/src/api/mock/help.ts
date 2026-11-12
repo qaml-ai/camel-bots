@@ -7,7 +7,7 @@ import { DESCRIPTION_MAX } from "@/lib/help";
 import type { Api } from "../contract";
 import { ApiError, HELP_BLOCKING, HELP_TOPICS, meSchema, type HelpRequest, type HelpSent, type Me, type MeEmail, type MeResponse } from "../types";
 import { ME, save, type MockState } from "./db";
-import { CREATOR_ANNOUNCEMENT, announcementRunning } from "@shared/announcements";
+import { CREATOR_ANNOUNCEMENT, announcementRunning, isWindowAnnouncement } from "@shared/announcements";
 
 /**
  * Get help and adding an email, imitated. `?mockEmail=discord` (the default), `added` or `none` is the person's email
@@ -47,6 +47,7 @@ export function mockMeResponse(state: MockState, extra: Partial<MeResponse> = {}
 function mockAnnouncements(state: MockState): string[] {
   const announcement = state.announcement;
   if (announcement?.id === CREATOR_ANNOUNCEMENT && mockCreatorMe(state).status !== "offer") return [];
+  if (announcement && isWindowAnnouncement(announcement.id) && announcement.actions.includes("shown")) return [];
   return announcement && !announcement.closed && announcementRunning(announcement.id, Date.now()) ? [announcement.id] : [];
 }
 /** The community card as the server says it: on its bot, until it's closed. */

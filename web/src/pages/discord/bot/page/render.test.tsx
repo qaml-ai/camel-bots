@@ -124,15 +124,16 @@ describe("Section and Stat", () => {
     // A section that asks for two across and has more than two tiles gets two across.
     expect(html({ tree: treeOf([node("Section", { columns: lit(2) }, [stat("a"), stat("b"), stat("c")])]) })).toContain('class="dash-stats"');
   });
-  it("gives each line of a tile the app's own tip for when it is cut, never the browser's", () => {
+  it("gives a tile's label and small line the app's own tip for when they are cut, never the browser's", () => {
     const out = one(node("Stat", { label: lit("Median time to close"), value: data(0, "n"), format: lit("number"), hint: lit("over the last seven days") }), { 0: ready({ n: 1234 }) });
     expect(out).not.toContain("title=");
-    for (const [line, text] of [["label", "Median time to close"], ["value", "1,234"], ["hint", "over the last seven days"]]) {
+    for (const [line, text] of [["label", "Median time to close"], ["hint", "over the last seven days"]]) {
       expect(out).toMatch(new RegExp(`<div (?=[^>]*data-slot="tooltip-trigger")[^>]*class="dash-stat-${line}"[^>]*>${text}</div>`));
     }
-    // A tile with no hint has two lines, so two tips.
+    // The number is never cut (it gets smaller to fit, then wraps), so it has no tip. A tile with no hint has one.
+    expect(out).toMatch(/<div class="dash-stat-value"><span class="dash-stat-num">1,234<\/span><\/div>/);
     const two = one(node("Stat", { label: lit("Open"), value: lit(3) }));
-    expect(two.match(/data-slot="tooltip-trigger"/g)).toHaveLength(2);
+    expect(two.match(/data-slot="tooltip-trigger"/g)).toHaveLength(1);
   });
   it("draws a titled section as one card, with a table or list flush inside it", () => {
     const out = html({ tree: treeOf([node("Section", { title: lit("Recent"), description: lit("Newest first") }, [
@@ -157,18 +158,22 @@ describe("Section and Stat", () => {
 
 describe("Table and List", () => {
   const columns = lit([{ key: "who.name", label: "Who", align: "end" }, { key: "n", label: "N", format: "number" }]);
-  it("draws labelled cells (the stacked card on a phone), numbered, with dotted keys", () => {
+  it("draws labelled cells, numbered, with dotted keys, the row's number and first column pinned", () => {
     const out = one(node("Table", { of: data(0), columns, numbered: lit(true) }), { 0: ready([{ who: { name: "Ann" }, n: 2000 }]) });
     expect(out).toContain('data-label="Who"');
     expect(out).toContain(">Ann<");
     expect(out).toContain(">2,000<");
     expect(out).toContain(">1<");
     expect(out).toContain('scope="col"');
-    // More than two columns fold under 560px of page width. Two stay a table, with the row's number or without.
+    // The row's number is pinned with the first column, so it stays as the rest scrolls (design round 2).
+    expect(out).toContain('<td role="cell" data-label="#" class="dash-rank dash-pin">1</td>');
+    expect(out).toContain('<td role="cell" data-label="Who" class="dash-pin dash-pin-end dash-num">');
+    // A table is a table at every width (the founder's call, 2026-11-11): on a phone it scrolls sideways, never folds.
     expect(out).toContain('class="dash-table"');
-    expect(one(node("Table", { of: data(0), columns }), { 0: ready([{ n: 1 }]) })).toContain('class="dash-table"');
     const three = lit([{ key: "a", label: "A" }, { key: "b", label: "B" }, { key: "c", label: "C" }]);
-    expect(one(node("Table", { of: data(0), columns: three }), { 0: ready([{ a: 1 }]) })).toContain("dash-table dash-table-fold");
+    const wide = one(node("Table", { of: data(0), columns: three }), { 0: ready([{ a: 1 }]) });
+    expect(wide).toContain('class="dash-table"');
+    expect(wide).not.toContain("fold");
   });
   it("shows a — for a cell whose key isn't in the row", () => {
     const out = one(node("Table", { of: data(0), columns }), { 0: ready([{ n: 1 }]) });
@@ -177,6 +182,21 @@ describe("Table and List", () => {
   it("shows the empty text for [] and null, or ours by default", () => {
     expect(one(node("Table", { of: data(0), columns, empty: lit("No points yet") }), { 0: ready([]) })).toContain("No points yet");
     expect(one(node("List", { of: data(0) }, undefined, { row: node("Text", {}, [row("x")]) }), { 0: ready(null) })).toContain("Nothing here yet");
+  });
+  it("makes an empty text's first sentence its title and the rest a quieter note under it", () => {
+    const empty = (words: string) => one(node("List", { of: data(0), empty: lit(words) }, undefined, { row: node("Text", {}, [row("x")]) }), { 0: ready([]) });
+    expect(empty("Nothing needs a look. New flags show up here and in Discord."))
+      .toContain('<p class="dash-empty-title">Nothing needs a look.</p><p class="dash-empty-note">New flags show up here and in Discord.</p>');
+    // One sentence, ours too: the title alone.
+    expect(empty("No appeals waiting.")).toMatch(/<p class="dash-empty-title">No appeals waiting\.<\/p><\/div>/);
+    expect(one(node("Table", { of: data(0), columns }), { 0: ready([]) })).toMatch(/<p class="dash-empty-title">Nothing here yet\.<\/p><\/div>/);
+    // Japanese ends a sentence with 。and no space; a line break ends one; "e.g. " ends none.
+    expect(empty("まだ何もありません。新しいフラグはここに出ます。")).toContain('<p class="dash-empty-title">まだ何もありません。</p><p class="dash-empty-note">新しいフラグはここに出ます。</p>');
+    expect(empty("Nothing yet\nAdd one in Discord.")).toContain('<p class="dash-empty-title">Nothing yet</p><p class="dash-empty-note">Add one in Discord.</p>');
+    expect(empty("Try e.g. the shop.")).toMatch(/<p class="dash-empty-title">Try e\.g\. the shop\.<\/p><\/div>/);
+    // In a row it stays one quiet line.
+    const inRow = one(node("List", { of: data(0) }, undefined, { row: node("List", { of: row("items"), empty: lit("None yet. Soon.") }, undefined, { row: node("Text", {}, [row("x")]) }) }), { 0: ready([{ items: [] }]) });
+    expect(inRow).toContain('<p class="dash-sub">None yet. Soon.</p>');
   });
   it("stops at limit, and at 200 whatever the limit", () => {
     const rows = Array.from({ length: 300 }, (_, i) => ({ n: i }));
@@ -198,11 +218,11 @@ describe("Table and List", () => {
     expect(few.match(/class="dash-skel-end"/g)).toHaveLength(4);
     expect(few).not.toContain("is-fold");
     expect(loading({}).match(/class="dash-skel-row"/g)).toHaveLength(5);
-    // One that folds on a phone gets a line for each column there.
+    // A wider one loads the same way: a table is one line a row at every width.
     const three = lit([{ key: "a", label: "A" }, { key: "b", label: "B" }, { key: "c", label: "C" }]);
-    const fold = one(node("Table", { of: data(0), columns: three, limit: lit(2) }));
-    expect(fold).toContain("dash-table-loading is-fold");
-    expect(fold.match(/class="dash-skel-cell"/g)).toHaveLength(6);
+    const wide = one(node("Table", { of: data(0), columns: three, limit: lit(2) }));
+    expect(wide).toContain('class="dash-table-loading"');
+    expect(wide).not.toContain("dash-skel-cell");
   });
   it("loads a tile with a small line under its number at its full height", () => {
     const shapes = (p: PageNode["p"]) => one(node("Stat", { label: lit("L"), value: data(0, "x"), ...p })).match(/class="dash-skel"/g);

@@ -91,6 +91,11 @@ export const PREVIEW_PEOPLE = Object.freeze({ alex: { id: "200000000000000101", 
 export function previewPageViewer(rights: PageRights, owner: { id: string; name: string }): { id: string; name: string } {
   return rights === "member" ? PREVIEW_PEOPLE.sam : owner;
 }
+/** The same people for preview pickers, checks and mention names, including the person trying the bot. */
+export function previewPagePeople(owner: { id: string; name: string; username?: string | null; avatarUrl?: string | null }): ConfigMember[] {
+  return [{ id: owner.id, name: owner.name, username: owner.username ?? owner.name, avatar: owner.avatarUrl ?? null },
+    ...Object.values(PREVIEW_PEOPLE).map(person => ({ ...person, username: person.name.toLowerCase(), avatar: null }))];
+}
 /** The server tag Sam shows on their profile (event.user.serverTag), to try a bot that reads one; nobody else shows one. */
 export const PREVIEW_SERVER_TAG = Object.freeze({ text: "TEST", guild: "100000000000000099" });
 /** Another camel bot in the test server, whose messages a bot with `hearBots` hears (`as: "pip"`; src/discord/hear-bots.ts). */
@@ -566,6 +571,26 @@ function previewTargets(made: Made): { roles: Array<{ id: Snowflake; name: strin
   return { roles, channels };
 }
 
+/**
+ * The copied server's channels its @everyone can't see, as `everyoneSees` reads a live server's: unless @everyone is an
+ * Administrator, one whose own @everyone overwrite denies View Channel, or whose category's does without the channel
+ * allowing it back, or any not allowed it when @everyone lacks View Channel. The made-up server's are everyone's.
+ */
+function previewPrivate(copy: ServerCopy | undefined): Set<Snowflake> {
+  const hidden = new Set<Snowflake>();
+  if (!copy) return hidden;
+  const base = copy.roles.find(role => role.id === copy.guild)?.permissions;
+  if (base?.includes("administrator")) return hidden;
+  const everyone = (channel: ChannelInfo | undefined) => channel?.overwrites.find(entry => "role" in entry && entry.role === copy.guild);
+  for (const channel of copy.channels) {
+    const own = everyone(channel);
+    if (own?.allow.includes("view")) continue;
+    const category = channel.category ? copy.channels.find(entry => entry.id === channel.category) : undefined;
+    if (own?.deny.includes("view") || everyone(category)?.deny.includes("view") || (base && !base.includes("view"))) hidden.add(channel.id);
+  }
+  return hidden;
+}
+
 const picked = () => ({ users: {}, roles: {}, channels: {} }) as Required<Resolved>;
 
 /** The roles and channels the bot made in earlier previews of its test data (#225): picked by name too. */
@@ -730,6 +755,10 @@ export class Bots {
   private readonly listings = new Map<string, ReturnType<Bots["listGuildChannels"]>>();
   /** Channel and role names for settings' pickers, by kind, app and server, for CONFIG_LABELS_MS (`labels`): names, never who may see them. */
   private readonly configLabels = new Map<string, { at: number; value: unknown[] }>();
+  /** A page call's picker check's last read of a server's channels or roles, by kind, app and server, for PICKER_REREAD_MS (`pickerList`), failed ones too. */
+  private readonly pickerReads = new Map<string, { at: number; value: Promise<unknown[]> }>();
+  /** Member search answers by app, server and words, for MEMBER_SEARCH_MS (`configMembers`). */
+  private readonly memberSearches = new Map<string, { at: number; value: Promise<ConfigMember[]> }>();
   /** Each bot's channel change under way (`bind`): the next waits for it, so none undoes another's. */
   private readonly binding = new Map<string, Promise<unknown>>();
   constructor(deps: BotsDeps) {
@@ -932,6 +961,11 @@ export class Bots {
       this.checkConfigGuild(guild, choices.guilds);
       const revision = await this.pageRevision(bot);
       const draft = source?.draft ?? await reach(() => this.deps.drafts.read(bot));
+      // Draft files live in camelRun. Keep only when this bot first had a page of its own, even before it is saved.
+      if (!revision?.pageMadeAt && Object.keys(draft.files).some(path => path.startsWith("ui/"))) {
+        await this.deps.db.query("update app_bots set page_made_at = now() where bot = $1 and page_made_at is null", [bot])
+          .catch(error => console.error(JSON.stringify({ type: "bot_page_made_failed", bot, error: (error as Error).message })));
+      }
       if (draft.problems.length) throw badRequest("Fix the draft before opening its preview");
       const build = source?.build ?? await this.bundle(bot, draft.files);
       if (!build.ok) throw badRequest("Fix the draft before opening its preview");
@@ -962,8 +996,8 @@ export class Bots {
 
   /** Only database metadata is read while a page owns a turn; never source or a bundle. */
   async pageRevision(bot: string) {
-    const { rows: [row] } = await this.deps.db.query<{ generation: number; savedHash: string | null; version: number | null }>(
-      'select b.preview_generation as generation, b.saved_hash as "savedHash", r.version from app_bots b left join bot_releases r on r.bot = b.bot where b.bot = $1', [bot]);
+    const { rows: [row] } = await this.deps.db.query<{ generation: number; savedHash: string | null; version: number | null; pageMadeAt: Date | null }>(
+      'select b.preview_generation as generation, b.saved_hash as "savedHash", b.page_made_at as "pageMadeAt", r.version from app_bots b left join bot_releases r on r.bot = b.bot where b.bot = $1', [bot]);
     return row;
   }
 
@@ -1678,8 +1712,9 @@ export class Bots {
   async saveDraft(bot: string, files: Record<string, string>, snapshot: { id: string; seq: number }, by?: string): Promise<{ saved: boolean; files: string[] }> {
     const hash = sourceHash(files);
     const { rowCount } = await this.deps.db.query(`
-      update app_bots set saved_snapshot = $2, saved_seq = $3, saved_hash = $4, saved_at = now(), updated_at = now()
-      where bot = $1 and (saved_seq is null or saved_seq <= $3)`, [bot, snapshot.id, snapshot.seq, hash]);
+      update app_bots set saved_snapshot = $2, saved_seq = $3, saved_hash = $4, saved_at = now(), updated_at = now(),
+        page_made_at = case when $5 then coalesce(page_made_at, now()) else page_made_at end
+      where bot = $1 and (saved_seq is null or saved_seq <= $3)`, [bot, snapshot.id, snapshot.seq, hash, Object.keys(files).some(path => path.startsWith("ui/"))]);
     const saved = !!rowCount;
     // Its sources' hash, as bot_versions.source_hash has it once released: never the code.
     if (saved) await recordChange(this.deps.db, bot, by, "code_saved", { hash: hash.slice(0, 12), files: Object.keys(files).length });
@@ -1730,7 +1765,7 @@ export class Bots {
    */
   async check(bot: string, draft?: Draft) {
     const files = draft ?? { files: await this.saved(bot), problems: [], ignored: [] };
-    const checked = await this.checkDraft(files);
+    const checked = await this.checkDraft(files, bot);
     const storageProblem = checked.manifest && await publicStorageProblem(this.deps.db, bot, checked.manifest);
     if (storageProblem) return { ...checked, ok: false, problems: [...checked.problems, { message: storageProblem }] };
     const warnings = [...(checked.warnings ?? []), ...await this.botWarnings(bot, checked, files.files)];
@@ -1803,13 +1838,14 @@ export class Bots {
   }
 
   /** check, of a draft's files. */
-  async checkDraft(draft: Draft) {
+  async checkDraft(draft: Draft, bot?: string) {
     const sources = codeOf(draft.files);
     const bundled = draft.problems.length ? { ok: false as const, problems: draft.problems } : await this.bundle("", draft.files);
     const types = bundled.ok ? await this.types(sources) : [];
     const problems = [...(bundled.ok ? [] : bundled.problems), ...types];
     const voice = bundled.ok && this.deps.voiceLibrary ? await validateVoice(this.deps.voiceLibrary, bundled.manifest.voiceCharacter) : { problems: [], warnings: [] };
     problems.push(...voice.problems);
+    if (bot) void recordPageRefusals(this.deps.db, bot, problems);
     const warnings = [...("warnings" in bundled ? bundled.warnings ?? [] : []), ...(bundled.ok ? modelWarnings(bundled.manifest, sources) : []), ...voice.warnings];
     return {
       ok: !problems.length, ...(bundled.ok ? { manifest: bundled.manifest, handlers: bundled.handlers, pages: bundled.pages } : {}), problems,
@@ -2592,7 +2628,7 @@ export class Bots {
     const after = files ?? (await this.deps.drafts.saved(bot)).files;
     const reason = healDiffReason(diffFiles(codeOf(before), codeOf(after)));
     if (reason) return reason;
-    const checked = await this.checkDraft({ files: after, problems: [], ignored: [] });
+    const checked = await this.checkDraft({ files: after, problems: [], ignored: [] }, bot);
     return checked.ok ? null : "The heal check failed";
   }
 
@@ -2659,6 +2695,7 @@ export class Bots {
     const bundled = sizes.length ? { ok: false as const, problems: sizes } : await this.bundle(bot, files);
     const problems = bundled.ok ? await this.types(sources) : bundled.problems;
     if (!bundled.ok || problems.length) {
+      void recordPageRefusals(this.deps.db, bot, problems);
       throw new ApiError(422, "draft_invalid", `The draft has ${problems.length} problem${problems.length === 1 ? "" : "s"}: ${problems.slice(0, 3).map(problem => problem.message.split("\n")[0]).join("; ")}`, problems);
     }
     const storageProblem = await publicStorageProblem(this.deps.db, bot, bundled.manifest);
@@ -3084,12 +3121,27 @@ export class Bots {
     finally { if (this.listings.get(key) === listing) this.listings.delete(key); }
   }
 
-  private async listGuildChannels(guild: string, app: string | undefined) {
+  /** The REST client of the bot's app (its own app's when it has one, else the shared one), with nothing asked of Discord. */
+  private async appRest(bot: string): Promise<{ rest: DiscordRest; app: string | null }> {
+    const app = (await this.deps.admin.directory.bot(bot))?.app ?? null;
+    return { rest: await this.restOf(app), app };
+  }
+
+  /** As `appRest`, for an app already known (null: the shared one). */
+  private async restOf(app: string | null): Promise<DiscordRest> {
+    if (!app) return this.deps.rest;
+    try { return (await this.deps.admin.apps!.client(app)).rest; }
+    catch (error) { throw this.conflict(error); }
+  }
+
+  /** `patient`: what a picker check's listing asks Discord through (pickerRest); else the app's client as it is. */
+  private async listGuildChannels(guild: string, app: string | undefined, patient?: (rest: DiscordRest) => DiscordRest) {
     let rest = this.deps.rest, client: AppClient | undefined;
     if (app) {
       try { client = await this.deps.admin.apps!.client(app); rest = client.rest; }
       catch (error) { throw this.conflict(error); }
     }
+    if (patient) rest = patient(rest);
     let channels: RawGuildChannel[];
     try { channels = await rest.get(`/guilds/${guild}/channels`); }
     catch (error) {
@@ -3109,7 +3161,7 @@ export class Bots {
     const voice = channels.filter(channel => channel.type === 2 || channel.type === 13);
     // Every kind a channel setting may offer (forums, media, categories too): the same view check decides what it sees.
     const kinds = channels.filter(channel => Object.hasOwn(PICKER_KINDS, channel.type));
-    const { hidden, unsure } = await unviewable(guild, rest, client?.botUserId, kinds);
+    const { hidden, unsure, roles } = await unviewable(guild, rest, client?.botUserId, kinds);
     // Under their categories in Discord's order (uncategorized ones first).
     const order = (channel: { position?: number; parent_id?: string | null }) => [channel.parent_id ? (categories.get(channel.parent_id)?.position ?? 0) + 1 : 0, channel.position ?? 0];
     const sorted = (list: RawGuildChannel[]) => list.filter(channel => !hidden.has(channel.id))
@@ -3117,8 +3169,9 @@ export class Bots {
     const named = (channel: RawGuildChannel) => ({ id: channel.id, name: channel.name, category: (channel.parent_id && !isObfuscated(categories.get(channel.parent_id)) && categories.get(channel.parent_id)?.name) || null });
     const listed = (list: RawGuildChannel[]) => sorted(list).map(named);
     // A setting's channels fail closed: one whose view check couldn't be made isn't offered, nor accepted at save.
-    const all: ConfigChannel[] = sorted(kinds).filter(channel => !unsure.has(channel.id)).map(channel => ({ ...named(channel), kind: PICKER_KINDS[channel.type]! }));
-    return { channels: listed(text), voice: listed(voice), all, viewChecked: unsure.size === 0, hidden, rest, app: app ?? null };
+    const all = sorted(kinds).filter(channel => !unsure.has(channel.id)).map(channel => ({ ...named(channel), kind: PICKER_KINDS[channel.type]!,
+      everyone: everyoneOverwrites(guild, channel, channel.parent_id ? categories.get(channel.parent_id) ?? null : undefined) }));
+    return { channels: listed(text), voice: listed(voice), all, viewChecked: unsure.size === 0, hidden, rest, app: app ?? null, roles };
   }
 
   /**
@@ -3128,25 +3181,95 @@ export class Bots {
    * Who may see them is the caller's to decide (GuildAccess.pickerAccess). Discord failing is channelsError's answer.
    */
   async configChannels(guild: string, bot: string, fresh = false): Promise<ConfigChannel[]> {
-    return this.labels("channels", guild, bot, fresh, async () => {
-      const listing = await this.guildChannels(guild, bot);
-      // A listing whose view check failed isn't kept: the next read asks again.
-      return { value: listing.all, keep: listing.viewChecked };
+    return this.labels("channels", guild, bot, fresh, async () => offeredChannels(guild, await this.guildChannels(guild, bot)));
+  }
+
+  /**
+   * A server's roles a role setting may offer, highest first: never @everyone, nor a bot's or integration's own (managed).
+   * As `configChannels`, read through the bot's app alone (`appRest`), without listing the server's channels.
+   */
+  async configRoles(guild: string, bot: string, fresh = false): Promise<ConfigRole[]> {
+    return this.labels("roles", guild, bot, fresh, async () => {
+      const { rest, app } = await this.appRest(bot);
+      return { value: await offeredRoles(guild, rest, !!app), keep: true };
     });
   }
 
-  /** A server's roles a role setting may offer, highest first: never @everyone, nor a bot's or integration's own (managed). As `configChannels`. */
-  async configRoles(guild: string, bot: string, fresh = false): Promise<ConfigRole[]> {
-    return this.labels("roles", guild, bot, fresh, async () => {
-      const { rest, app } = await this.guildChannels(guild, bot);
-      let roles: Array<{ id: string; name: string; color?: number; position?: number; managed?: boolean }>;
-      try { roles = await rest.get(`/guilds/${guild}/roles`); }
-      catch (error) { throw channelsError(error, !!app); }
-      const listed = roles.filter(role => role.id !== guild && !role.managed)
-        .sort((a, b) => (b.position ?? 0) - (a.position ?? 0) || a.id.localeCompare(b.id))
-        .map(role => ({ id: role.id, name: role.name, color: role.color ?? 0 }));
-      return { value: listed, keep: true };
+  /**
+   * A page call's picker check (docs/design/pages.md §10, "Pickers"): the server's channels as `configChannels` offers
+   * them, to look `ids` up in. See `pickerList` for when Discord is asked; `spend` is told of each request this asker's
+   * read sends.
+   */
+  async pickerChannels(guild: string, bot: string, ids: readonly string[], spend: () => void): Promise<ConfigChannel[]> {
+    return this.pickerList("channels", guild, bot, ids, async app => offeredChannels(guild, await this.listGuildChannels(guild, app ?? undefined, rest => pickerRest(rest, spend))));
+  }
+
+  /** As `pickerChannels`, the roles a role setting may offer (`configRoles`). */
+  async pickerRoles(guild: string, bot: string, ids: readonly string[], spend: () => void): Promise<ConfigRole[]> {
+    return this.pickerList("roles", guild, bot, ids, async app => ({ value: await offeredRoles(guild, pickerRest(await this.restOf(app), spend), !!app), keep: true }));
+  }
+
+  /**
+   * What a page call's picker check reads: the pickers' copy (`labels`, CONFIG_LABELS_MS) when it has every one of `ids`
+   * or is under PICKER_REREAD_MS old. Else Discord is asked again, at most once per kind, app and server in
+   * PICKER_REREAD_MS whoever asks: a read under way, or one that ended in that time, answers the others, its failure too.
+   * So ids that aren't there (made up, or another server's) can't make each call read the server. A read that is kept
+   * fills the pickers' copy.
+   */
+  private async pickerList<T extends { id: string }>(kind: "channels" | "roles", guild: string, bot: string, ids: readonly string[], read: (app: string | null) => Promise<{ value: T[]; keep: boolean }>): Promise<T[]> {
+    const app = (await this.deps.admin.directory.bot(bot))?.app ?? null;
+    const key = `${kind}:${app ?? ""}:${guild}`, now = Date.now();
+    const kept = this.configLabels.get(key) as { at: number; value: T[] } | undefined;
+    if (kept && kept.at > now - CONFIG_LABELS_MS && (kept.at > now - PICKER_REREAD_MS || ids.every(id => kept.value.some(entry => entry.id === id)))) return kept.value;
+    const recent = this.pickerReads.get(key);
+    if (recent && recent.at > now - PICKER_REREAD_MS) return recent.value as Promise<T[]>;
+    // Bounded by the reads of the last PICKER_REREAD_MS: one per kind, app and server.
+    for (const [old, entry] of this.pickerReads) if (entry.at <= now - PICKER_REREAD_MS) this.pickerReads.delete(old);
+    const value = read(app).then(({ value, keep }) => {
+      if (!keep) this.configLabels.delete(key);
+      else {
+        this.configLabels.set(key, { at: Date.now(), value });
+        for (const [old, entry] of this.configLabels) if (entry.at <= Date.now() - CONFIG_LABELS_MS) this.configLabels.delete(old);
+      }
+      return value;
     });
+    this.pickerReads.set(key, { at: now, value });
+    // Each asker is told the failure; kept, it answers the next ones in PICKER_REREAD_MS without an unhandled rejection.
+    value.catch(() => {});
+    return value;
+  }
+
+  /**
+   * Search Guild Members needs no GUILD_MEMBERS intent. List Guild Members does. Answers are kept MEMBER_SEARCH_MS per
+   * app, server and words (at most MEMBER_SEARCHES of them), so the same search again, by anyone the caller lets in
+   * (GuildAccess.members), doesn't ask Discord again. A failure isn't kept.
+   */
+  async configMembers(guild: string, bot: string, q: string): Promise<ConfigMember[]> {
+    const app = (await this.deps.admin.directory.bot(bot))?.app ?? null;
+    const key = JSON.stringify([app, guild, q]), now = Date.now();
+    for (const [old, entry] of this.memberSearches) if (entry.at <= now - MEMBER_SEARCH_MS) this.memberSearches.delete(old);
+    const kept = this.memberSearches.get(key);
+    if (kept) return kept.value;
+    const value = this.searchMembers(guild, app, q);
+    if (this.memberSearches.size >= MEMBER_SEARCHES) this.memberSearches.delete(this.memberSearches.keys().next().value!);
+    this.memberSearches.set(key, { at: now, value });
+    value.catch(() => { if (this.memberSearches.get(key)?.value === value) this.memberSearches.delete(key); });
+    return value;
+  }
+
+  private async searchMembers(guild: string, app: string | null, q: string): Promise<ConfigMember[]> {
+    const rest = await this.restOf(app);
+    type Member = { nick?: string | null; avatar?: string | null; user: { id: string; username: string; global_name?: string | null; avatar?: string | null } };
+    let members: Member[];
+    try {
+      // An id names one member: Get Guild Member, and nobody (not an error) when they are not in the server.
+      if (/^\d{17,20}$/.test(q)) {
+        try { members = [await rest.get<Member>(`/guilds/${guild}/members/${q}`)]; }
+        catch (error) { if (error instanceof DiscordApiError && error.status === 404 && (error.code === 10007 || error.code === 10013)) members = []; else throw error; }
+      } else members = await rest.get(`/guilds/${guild}/members/search?${new URLSearchParams({ query: q, limit: "25" })}`);
+    } catch (error) { throw channelsError(error, !!app); }
+    return members.slice(0, 25).map(member => ({ id: member.user.id, name: member.nick || member.user.global_name || member.user.username,
+      username: member.user.username, avatar: member.avatar || member.user.avatar ? discordAvatar(member.user, member, guild) : null }));
   }
 
   private async labels<T>(kind: "channels" | "roles", guild: string, bot: string, fresh: boolean, read: () => Promise<{ value: T[]; keep: boolean }>): Promise<T[]> {
@@ -3195,20 +3318,24 @@ export class Bots {
   }
 
   /**
-   * The test server's channels and roles, for the Preview settings' pickers: the made-up one's, or the copied server's,
-   * with what the bot made in its test data (previewPick's list). A preview's ids are passed on as they are, so a save
-   * there isn't checked against it.
+   * The test server's channels, roles and people for Preview pickers. Channels and roles include the copied server
+   * and what the bot made in its test data. People are the owner (when their id is a Discord one: a password account's,
+   * `pw_…`, is not), Alex and Sam. Settings keep their existing checks; page calls check ids against these lists. Which
+   * channels the whole server sees is the copied server's (`previewPrivate`); every other test channel is everyone's.
    */
-  async previewConfigTargets(user: string, bot: string): Promise<{ channels: ConfigChannel[]; roles: ConfigRole[] }> {
+  async previewConfigTargets(user: string, bot: string): Promise<{ channels: ConfigChannel[]; roles: ConfigRole[]; members: ConfigMember[] }> {
     // A shared bot's collaborators set its settings too (src/api/sharing.ts), with its pickers.
     const { previewGeneration } = await this.worked(user, bot);
     const copied = await this.deps.copies?.read(user, bot).catch(() => null);
     const made = await this.made(bot, previewGeneration, copied?.copy ?? undefined);
-    const targets = previewTargets(made);
+    const targets = previewTargets(made), hidden = previewPrivate(made.copy);
+    const { rows: [person] } = await this.deps.db.query<{ name: string; username: string | null; avatar_url: string | null }>("select name, username, avatar_url from users where id = $1", [user]);
     return {
       channels: targets.channels.filter((channel): channel is typeof channel & { kind: ConfigChannelKind } => (CONFIG_CHANNEL_KINDS as readonly string[]).includes(channel.kind))
-        .map(channel => ({ id: channel.id, name: channel.name, kind: channel.kind, category: null })),
+        .map(channel => ({ id: channel.id, name: channel.name, kind: channel.kind, category: null, everyoneCanView: !hidden.has(channel.id) })),
       roles: targets.roles.filter(role => !role.managed).map(role => ({ id: role.id, name: role.name, color: role.color ?? 0 })),
+      // A picker's people are Discord ids (ConfigMember): an owner without one is still themself in page calls (previewPagePeople).
+      members: previewPagePeople({ id: user, name: person?.name ?? "You", username: person?.username, avatarUrl: person?.avatar_url }).filter(person => isSnowflake(person.id)),
     };
   }
 
@@ -3380,8 +3507,89 @@ export class Bots {
 const PICKER_KINDS: Record<number, ConfigChannelKind> = { 0: "text", 2: "voice", 4: "category", 5: "announcement", 13: "stage", 15: "forum", 16: "media" };
 /** How long settings' pickers reuse a server's channel and role names. */
 export const CONFIG_LABELS_MS = 30_000;
-export interface ConfigChannel { id: string; name: string; kind: ConfigChannelKind; category: string | null }
+/** How often a page call's picker check may read one server's channels, or its roles, again for ids its copy lacks (`pickerList`). */
+export const PICKER_REREAD_MS = 5_000;
+/**
+ * A picker check's Discord requests: none waits on a rate limit or its turn longer than PICKER_WAIT_MS, and all of one
+ * read are done within PICKER_READ_MS (past either: a failure to check, never a pass).
+ */
+export const PICKER_WAIT_MS = 1_500;
+export const PICKER_READ_MS = 3_000;
+/** How long, and how many, member searches are kept (`configMembers`). */
+export const MEMBER_SEARCH_MS = 10_000;
+export const MEMBER_SEARCHES = 1_000;
+
+/** A picker check's client: bounded waits (PICKER_WAIT_MS, PICKER_READ_MS), and `spend` told of each request sent to Discord. */
+function pickerRest(rest: DiscordRest, spend: () => void): DiscordRest {
+  const by = Date.now() + PICKER_READ_MS;
+  return rest.within({ maxWaitMs: () => PICKER_WAIT_MS, sendBy: () => by, observe: call => { if (call.sentMs > 0) spend(); } });
+}
+
+/**
+ * A listing's channels as a channel setting offers them (`configChannels`), and which of them the whole server sees (a
+ * mention's name for plain members): @everyone's own permissions, from the roles the view check read, else read now.
+ * When Discord doesn't say, no channel is (everyoneCanView left out). A listing whose view check failed isn't kept.
+ */
+async function offeredChannels(guild: string, listing: { all: Array<ConfigChannel & { everyone: ReturnType<typeof everyoneOverwrites> }>; roles: RawRole[] | null; rest: DiscordRest; viewChecked: boolean }): Promise<{ value: ConfigChannel[]; keep: boolean }> {
+  const roles = listing.roles ?? await listing.rest.get<RawRole[]>(`/guilds/${guild}/roles`).catch(() => null);
+  const base = roles?.find(role => role.id === guild);
+  const value = listing.all.map(({ everyone, ...channel }): ConfigChannel => {
+    const seen = everyoneSees(base, everyone);
+    return seen === undefined ? channel : { ...channel, everyoneCanView: seen };
+  });
+  return { value, keep: listing.viewChecked };
+}
+
+/** A server's roles a role setting may offer (`configRoles`), read with `rest`; `own`: the bot's own app's client. */
+async function offeredRoles(guild: string, rest: DiscordRest, own: boolean): Promise<ConfigRole[]> {
+  let roles: Array<{ id: string; name: string; color?: number; position?: number; managed?: boolean }>;
+  try { roles = await rest.get(`/guilds/${guild}/roles`); }
+  catch (error) { throw channelsError(error, own); }
+  return roles.filter(role => role.id !== guild && !role.managed)
+    .sort((a, b) => (b.position ?? 0) - (a.position ?? 0) || a.id.localeCompare(b.id))
+    .map(role => ({ id: role.id, name: role.name, color: role.color ?? 0 }));
+}
+export interface ConfigChannel {
+  id: string; name: string; kind: ConfigChannelKind; category: string | null;
+  /** Internal only: everyone in the server sees it (everyoneSees). Missing when that can't be told: no one does. */
+  everyoneCanView?: boolean;
+}
+
+/**
+ * What @everyone's overwrites make of a channel, as Discord applies them: "allowed" when the channel's own allows View
+ * Channel, "denied" when it denies it, or (stricter than Discord, which reads the channel's alone) its category's does and
+ * the channel doesn't allow it back, else "base": @everyone's own server permissions decide. Undefined when an
+ * overwrite list is missing, or the category wasn't listed or came hidden (`category` null).
+ */
+export function everyoneOverwrites(guild: string, channel: { permission_overwrites?: RawOverwrite[] }, category?: RawGuildChannel | null): "allowed" | "denied" | "base" | undefined {
+  if (!channel.permission_overwrites || category === null || (category && (isObfuscated(category) || !category.permission_overwrites))) return undefined;
+  const view = (entry: RawOverwrite | undefined, side: "allow" | "deny") => entry !== undefined && (BigInt(entry[side]) & Permissions.VIEW_CHANNEL) !== 0n;
+  const own = channel.permission_overwrites.find(entry => entry.id === guild);
+  if (view(own, "allow")) return "allowed";
+  if (view(own, "deny") || view(category?.permission_overwrites?.find(entry => entry.id === guild), "deny")) return "denied";
+  return "base";
+}
+
+/**
+ * Whether everyone in the server sees a channel: @everyone's role (`base`, the role whose id is the server's) has
+ * Administrator, or View Channel with no @everyone overwrite denying it, or the channel's overwrite allows it. Role and
+ * member overwrites don't count: this is the @everyone role's view. Undefined when either is unknown.
+ */
+export function everyoneSees(base: RawRole | undefined, everyone: ReturnType<typeof everyoneOverwrites>): boolean | undefined {
+  if (!base || everyone === undefined) return undefined;
+  const permissions = BigInt(base.permissions ?? "0");
+  if (permissions & Permissions.ADMINISTRATOR) return true;
+  return everyone === "allowed" || everyone === "base" && (permissions & Permissions.VIEW_CHANNEL) !== 0n;
+}
 export interface ConfigRole { id: string; name: string; color: number }
+export interface ConfigMember { id: string; name: string; username: string; avatar: string | null }
+
+/** Refusals are counted by kind and part, never by their words, source, values or paths. */
+export async function recordPageRefusals(db: Db, bot: string, problems: readonly { message: string; code?: string; part?: string; prop?: string }[]): Promise<void> {
+  await Promise.all(problems.filter(problem => problem.code && problem.part).map(problem => opsEvent(db, "page_refused", bot, {
+    code: problem.code ?? "unknown", part: problem.part!, ...(problem.prop ? { prop: problem.prop } : {}),
+  })));
+}
 
 interface RawGuildChannel {
   id: string;
@@ -3399,21 +3607,21 @@ interface RawGuildChannel {
  * on it leaves them out of the list, and none are left to find. A channel sent obfuscated counts too. When the roles
  * can't be read, nothing is left out (as Discord listed them).
  */
-async function unviewable(guild: string, rest: DiscordRest, botUserId: string | undefined, channels: RawGuildChannel[]): Promise<{ hidden: Set<string>; unsure: Set<string> }> {
+async function unviewable(guild: string, rest: DiscordRest, botUserId: string | undefined, channels: RawGuildChannel[]): Promise<{ hidden: Set<string>; unsure: Set<string>; roles: RawRole[] | null }> {
   const hidden = new Set(channels.filter(isObfuscated).map(channel => channel.id));
   const closed = channels.filter(channel => !hidden.has(channel.id) && (channel.permission_overwrites ?? []).some(entry => BigInt(entry.deny) & Permissions.VIEW_CHANNEL));
-  if (!closed.length) return { hidden, unsure: new Set() };
+  if (!closed.length) return { hidden, unsure: new Set(), roles: null };
   try {
     const self = botUserId ?? (await rest.get<{ id: string }>("/users/@me")).id;
     const [roles, member] = await Promise.all([rest.get<RawRole[]>(`/guilds/${guild}/roles`), rest.get<{ roles: string[] }>(`/guilds/${guild}/members/${self}`)]);
     for (const channel of closed) {
       if (!(channelPermissions(guild, roles, { id: self, roles: member.roles }, channel.permission_overwrites ?? []) & Permissions.VIEW_CHANNEL)) hidden.add(channel.id);
     }
-    return { hidden, unsure: new Set() };
+    return { hidden, unsure: new Set(), roles };
   } catch (error) {
     console.error(JSON.stringify({ type: "channels_view_check_failed", guild, error: error instanceof DiscordApiError ? `${error.status} ${error.code ?? ""}`.trim() : (error as Error).name }));
     // Installing keeps them (as Discord listed them); settings' pickers and save checks leave them out (`unsure`).
-    return { hidden, unsure: new Set(closed.map(channel => channel.id)) };
+    return { hidden, unsure: new Set(closed.map(channel => channel.id)), roles: null };
   }
 }
 

@@ -1,17 +1,23 @@
 import { createContext, useContext, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { ChevronDown, CircleAlert } from "lucide-react";
+import { Check, ChevronDown, CircleAlert } from "lucide-react";
 import { AlertDialog as AlertDialogPrimitive, Popover as PopoverPrimitive } from "radix-ui";
 import { toast } from "sonner";
 import { isPageNode, resolveProps, resolveValue, type PageFormat, type PageNode, type PageResolver } from "@shared/pages";
+import { parseDuration } from "@shared/bot-config";
 import { Dots } from "@/components/discord/dots";
 import { AlertDialog, AlertDialogOverlay, AlertDialogPortal } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { PersonView } from "./cells";
 import { DashSelect } from "./dash-select";
+import { clockLabel, dayFrom, durationMs, durationOf, durationValue, durationWords, localZone, parseClock, parseDay, readDuration, splitWall, utcIso, wallFrom } from "./dates";
+import { DateField, DateTimeField, DurationField } from "./field-date";
+import { ChoicesField, PickerField, type PickSpec } from "./field-pick";
 import { isSomething, plain } from "./format";
 import { dataIndexes, errorHeadline, useFetchRow, usePageHost, type CallResult, type DataState, type PageHost } from "./host";
-import { textParts } from "./message";
+import { Spoiler } from "./markdown-view";
+import { isSpoiler, textParts } from "./message";
+import { fieldFirst } from "./room";
 
 /**
  * Button and Form (docs/design/pages.md §1, and Kit 2's "Button children"): they call a method; every click carries a
@@ -50,7 +56,7 @@ function useAction(method: string) {
 export interface Problem { words: string; details?: string }
 export function problemOf(result: CallResult | null, host: Pick<PageHost, "t" | "isOwner">): Problem | null {
   if (!result || result.outcome === "ok") return null;
-  if (result.outcome === "refused") return { words: result.words };
+  if (result.outcome === "refused" || result.outcome === "invalid") return { words: result.words };
   if (result.outcome === "unknown") return { words: host.t("Couldn't tell if that worked. Try again.") };
   const { error } = result;
   return { words: errorHeadline(error, host.t, "do"), ...(host.isOwner && error.message ? { details: `${error.message}${error.runId ? ` · ${host.t("Run {runId}", { runId: error.runId })}` : ""}` } : {}) };
@@ -61,13 +67,42 @@ function toastProblem(problem: Problem | null) {
 }
 
 /**
+ * A method's done words (kit 3, docs/design/pages.md "Done words"): in the page's toast, where a failed method's words
+ * go, in the success look, at the bottom in the middle as Discord's are. Titled "{bot} says" with the words under it,
+ * as the bot's no is in a toast, so they never read as the app's own (spec 9.2). Plain text; the toaster tells a screen
+ * reader politely (its list is `aria-live="polite"`, what `role="status"` is). Nothing is drawn over the page.
+ */
+/** The toast's check in Discord's green: the app's toasts are otherwise one colour. */
+const DONE_TOAST = { icon: "text-dc-green-text" };
+export function doneToast(words: string, host: Pick<PageHost, "t" | "botName">) {
+  toast.success(host.t("{bot} says", { bot: host.botName }), { description: words, position: "bottom-center", classNames: DONE_TOAST });
+}
+
+/**
+ * A button's check for a moment after a press whose method said what it did, as Discord's "Copied" is: 2 seconds.
+ * Marked again, it starts its 2 seconds over.
+ */
+function useDoneMark() {
+  const [mark, setMark] = useState(0);
+  useEffect(() => {
+    if (mark === 0) return;
+    const timer = setTimeout(() => setMark(0), 2000);
+    return () => clearTimeout(timer);
+  }, [mark]);
+  return { on: mark !== 0, show: () => setMark(old => old + 1), clear: () => setMark(0) };
+}
+
+/**
  * How a press of a button with no window ends: nothing when it worked; the bot's no in a note by the button
  * (`note`); a failure, ours, as a toast. A no whose button has gone meanwhile (`here` false: its row left the list,
  * its window or tab closed) is the one toast the bot gets, titled "{bot} says" with the bot's words under it, so they
  * never read as the app's own (spec 9.2), not even from a bot named like us (security round two, item 3).
  */
-export function pressEnded(result: CallResult | null, here: boolean, host: Pick<PageHost, "t" | "isOwner" | "botName">, note: (words: string) => void) {
-  if (!result || result.outcome === "ok") return;
+export function pressEnded(result: CallResult | null, here: boolean, host: Pick<PageHost, "t" | "isOwner" | "botName">, note: (words: string) => void, done?: () => void) {
+  if (!result) return;
+  // Kit 3: the method's done words in the toast, to whoever pressed, and a check on the button while it is there.
+  if (result.outcome === "ok") { if (result.done) { doneToast(result.done, host); if (here) done?.(); } return; }
+  if (result.outcome === "invalid") { if (here) note(result.words); else toastProblem(problemOf(result, host)); return; }
   if (result.outcome !== "refused") toastProblem(problemOf(result, host));
   else if (here) note(result.words);
   else toast.error(host.t("{bot} says", { bot: host.botName }), { description: result.words });
@@ -115,7 +150,8 @@ export const InWindowContext = createContext(false);
  * at full width (index.css, by the screen's width, because the window opens outside the page).
  *
  * The cross does what Cancel does and is always named `close` ("Close window"), never the action's word. It is the
- * last thing in the window, so the keyboard still starts on Cancel, or on the first field when there is one.
+ * last thing in the window, so the keyboard still starts on Cancel, or with a mouse on the first field when there is
+ * one (`fieldFirst`: on a touch screen a field with the focus brings up the keyboard over the window).
  *
  * The window stays open while its action's call runs (`busy`): the button that acts shows the dots at its own width
  * and fill, and nothing in the window takes a press (Cancel, the cross and Escape included) until the caller closes
@@ -143,10 +179,10 @@ export function ConfirmWindow({ title, text, hidden, body, problem, action, canc
     <AlertDialogPortal>
       <AlertDialogOverlay className={cn("dash-dim bg-black/70", stacked && "is-stacked")} />
       <AlertDialogPrimitive.Content ref={box} className="dash-modal duration-200 data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:zoom-in-95"
-        // Read before the dialog moves focus to Cancel (ours runs first). With fields, the first one has it.
+        // Read before the dialog moves focus to Cancel (ours runs first). With fields and a mouse, the first one has it.
         onOpenAutoFocus={event => {
           opener.current = document.activeElement;
-          const field = first?.();
+          const field = fieldFirst() ? first?.() : null;
           if (field) { event.preventDefault(); field.focus(); }
         }}
         onEscapeKeyDown={event => { given.current = event; if (busy) event.preventDefault(); }}
@@ -217,14 +253,18 @@ const RED_WORDS = `${GREY} text-dc-red-soft`;
 /**
  * A button's words. While its call runs they give way to Discord's three dots: the button keeps its fill, its width
  * and its name, so nothing beside it moves. The button is marked busy, not disabled, so it does not turn grey. The
- * button itself has to be `relative`.
+ * button itself has to be `relative`. Kit 3: `done`, a check takes their place for a moment the same way (the
+ * button turns green with DONE_FILL), and the words stay its name for a screen reader.
  */
-export function Words({ busy, children }: { busy: boolean; children: string }) {
+export function Words({ busy, done = false, children }: { busy: boolean; done?: boolean; children: string }) {
   return <>
-    <span className={busy ? "opacity-0" : undefined}>{children}</span>
-    {busy ? <span className="absolute inset-0 grid place-items-center"><Dots /></span> : null}
+    <span className={busy || done ? "opacity-0" : undefined}>{children}</span>
+    {busy ? <span className="absolute inset-0 grid place-items-center"><Dots /></span>
+      : done ? <span className="dash-btn-done absolute inset-0 grid place-items-center"><Check aria-hidden="true" /></span> : null}
   </>;
 }
+/** A button's fill while it shows its check (kit 3): Discord's green, white words, a filled button's edge, at any tone. */
+export const DONE_FILL = "border border-white/8 bg-dc-green text-white hover:bg-dc-green";
 
 const kidsOf = (node: PageNode | undefined): PageNode[] => (node?.c ?? []).filter(isPageNode);
 
@@ -238,91 +278,165 @@ const kidsOf = (node: PageNode | undefined): PageNode[] => (node?.c ?? []).filte
  * The window keeps a copy of its row as it opened (what it reads, its args, its words), as a row's Window does: a
  * refetch under it can change the row this button is drawn for, and what the window says and sends must not change
  * with it (security round two, item 1).
+ *
+ * `disabled` (kit 3, a value: `disabled={row.full}`): the button in its place, faded, that can't be pressed, as Discord
+ * draws one (a card's "Sign up" when the night is full keeps the card's foot the same as its neighbours').
  */
-export function ActionButton({ node, at, method, label, args, confirm, tone, place = "page" }: {
-  node?: PageNode; at?: PageResolver; method: string; label: string; args: Record<string, unknown>; confirm?: string; tone: "default" | "danger"; place?: Place;
+export function ActionButton({ node, at, method, label, args, confirm, tone, place = "page", disabled = false }: {
+  node?: PageNode; at?: PageResolver; method: string; label: string; args: Record<string, unknown>; confirm?: string; tone: "default" | "danger"; place?: Place; disabled?: boolean;
 }) {
   const host = usePageHost();
   const action = useAction(method);
   const [asking, setAsking] = useState<{ at: PageResolver; args: Record<string, unknown>; label: string; confirm: string; tone: "default" | "danger" } | null>(null);
+  // What the last press said by the button: the bot's no. The next press takes it away.
   const [note, setNote] = useState<string | null>(null);
+  const mark = useDoneMark();
   const here = useRef(true);
   useEffect(() => { here.current = true; return () => { here.current = false; }; }, []);
   const asks = Boolean(confirm) || kidsOf(node).length > 0;
   const click = () => {
     setNote(null);
     if (action.busy) return;
+    mark.clear();
     if (asks) { setAsking({ at: at ?? {}, args, label, confirm: confirm ?? "", tone }); return; }
-    void action.run(args).then(result => pressEnded(result, here.current, host, setNote));
+    void action.run(args).then(result => pressEnded(result, here.current, host, setNote, mark.show));
+  };
+  // A window that worked closes; its done words go in the toast, and the button it gives the focus back to shows the check.
+  const closed = (result?: CallResult) => {
+    setAsking(null);
+    if (result?.outcome === "ok" && result.done) { doneToast(result.done, host); if (here.current) mark.show(); }
   };
   const red = tone === "danger", calm = place === "row" || place === "foot";
   const button = <Button type="button" size={place === "page" || place === "card" ? "default" : "sm"} variant={red && !calm ? "danger" : "grey"}
-    className={cn(BTN, red ? (calm ? RED_WORDS : FILLED) : GREY, place === "foot" && "dash-foot-btn", place === "window" && "dash-window-btn", "self-start justify-self-start", action.busy && "pointer-events-none")}
-    aria-disabled={action.busy || undefined} aria-busy={action.busy || undefined} onClick={click}>
-    <Words busy={action.busy}>{label}</Words>
+    className={cn(BTN, red ? (calm ? RED_WORDS : FILLED) : GREY, place === "foot" && "dash-foot-btn", place === "window" && "dash-window-btn", "self-start justify-self-start", action.busy && "pointer-events-none", mark.on && !action.busy && DONE_FILL)}
+    disabled={disabled} aria-disabled={action.busy || undefined} aria-busy={action.busy || undefined} onClick={disabled ? undefined : click}>
+    <Words busy={action.busy} done={mark.on}>{label}</Words>
   </Button>;
   return <>
-    {asks ? button : <RefusalNote words={note} onClose={() => setNote(null)}>{button}</RefusalNote>}
-    {asking ? <ButtonWindow node={node} at={asking.at} label={asking.label} args={asking.args} confirm={asking.confirm} tone={asking.tone} action={action} onClose={() => setAsking(null)} /> : null}
+    <PressNote note={note} onClose={() => setNote(null)}>{button}</PressNote>
+    {asking ? <ButtonWindow node={node} at={asking.at} label={asking.label} args={asking.args} confirm={asking.confirm} tone={asking.tone} action={action} onClose={closed} /> : null}
   </>;
 }
 
 /**
- * The bot's no for a button with no window: a small note that opens from the button, in the look of the app's tips
- * with red words. It closes on the next press, a press anywhere else, or after 8 seconds. It never takes the focus.
+ * A note that opens from a button after a press, in the look of the app's tips: the bot's no for a button with no
+ * window, in red words. It closes on the next press, a press anywhere else, or after 8 seconds. It never takes the
+ * focus.
  */
-function RefusalNote({ words, onClose, children }: { words: string | null; onClose: () => void; children: ReactNode }) {
+function PressNote({ note, onClose, children }: { note: string | null; onClose: () => void; children: ReactNode }) {
   useEffect(() => {
-    if (words === null) return;
+    if (note === null) return;
     const timer = setTimeout(onClose, 8000);
     return () => clearTimeout(timer);
-  }, [words, onClose]);
-  return <PopoverPrimitive.Root open={words !== null} onOpenChange={open => { if (!open) onClose(); }}>
+  }, [note, onClose]);
+  return <PopoverPrimitive.Root open={note !== null} onOpenChange={open => { if (!open) onClose(); }}>
     <PopoverPrimitive.Anchor asChild>{children}</PopoverPrimitive.Anchor>
     <PopoverPrimitive.Portal>
       <PopoverPrimitive.Content side="bottom" align="start" sideOffset={6} collisionPadding={8} className="dash-note-tip" role="alert"
         onOpenAutoFocus={event => event.preventDefault()} onCloseAutoFocus={event => event.preventDefault()}>
-        {words}
+        {note}
       </PopoverPrimitive.Content>
     </PopoverPrimitive.Portal>
   </PopoverPrimitive.Root>;
 }
 
+/**
+ * A Field's kind. Kit 3 adds the pickers (`channel`, `role`, `member`), `date`, `datetime` and `duration`; a kind
+ * this tab doesn't know is a text box, and the server still checks what is sent.
+ */
+export type FieldType = "text" | "number" | "boolean" | "select" | "channel" | "role" | "member" | "date" | "datetime" | "duration";
+const FIELD_TYPES: readonly FieldType[] = ["text", "number", "boolean", "select", "channel", "role", "member", "date", "datetime", "duration"];
+/** What a field holds while it is filled in: text as typed, a switch, or (`multiple`) a list of ids or choices. */
+export type FieldValue = string | boolean | string[];
+/** The kit 3 kinds that list a server's channels, roles or people. */
+const PICKS: ReadonlySet<FieldType> = new Set(["channel", "role", "member"]);
+/** The most a `multiple` field may hold, and what it holds with no `max` of its own. */
+export const MOST_PICKS = 25;
+
 export interface FieldSpec {
-  name: string; label: string; type: "text" | "number" | "boolean" | "select"; initial: string | boolean;
+  name: string; label: string; type: FieldType; initial: FieldValue;
   choices: Array<{ label: string; value: unknown }>; min?: number; max?: number; multiline: boolean; required: boolean;
+  /** Kit 3: several picks (a select, channel, role or member field). The value is a list, and `max` is how many. */
+  multiple: boolean;
+  /** Kit 3, a channel field: the kinds of channel it lists. */
+  channelTypes?: string[];
+}
+
+/** How many a `multiple` field may hold. */
+export const pickLimit = (field: FieldSpec) => (field.multiple ? field.max ?? MOST_PICKS : 1);
+/** A kit 3 field (field-pick.tsx, field-date.tsx): it has its own control in both of a page's field renderers. */
+export const isKit3Field = (field: FieldSpec) => field.multiple || PICKS.has(field.type) || field.type === "date" || field.type === "datetime" || field.type === "duration";
+
+/** A field's first value, from its `default` (kit 3: ids, lists, ISO times or epoch ms, ms for a duration). */
+function initialOf(type: FieldType, multiple: boolean, given: unknown, choices: FieldSpec["choices"], max: number | undefined, zone: string): FieldValue {
+  if (type === "boolean") return given === true;
+  if (multiple) {
+    const listed = (Array.isArray(given) ? given : given === undefined || given === null || given === "" ? [] : [given]).filter(one => typeof one === "string" || typeof one === "number").map(String);
+    const known = type === "select" ? listed.filter(one => choices.some(choice => String(choice.value) === one)) : listed;
+    return [...new Set(known)].slice(0, max ?? MOST_PICKS);
+  }
+  if (PICKS.has(type)) return typeof given === "string" ? given : Array.isArray(given) && typeof given[0] === "string" ? given[0] : "";
+  if (type === "date") return dayFrom(given, zone);
+  if (type === "datetime") return wallFrom(given, zone);
+  if (type === "duration") {
+    // Whole ms, or a length as Settings writes one ("10m"): shown in its largest whole unit ("3 days").
+    const ms = typeof given === "number" ? given : typeof given === "string" ? parseDuration(given) : null;
+    return ms !== null && Number.isFinite(ms) && ms >= 0 ? durationOf(ms) : durationValue("", "minute");
+  }
+  return given === undefined || given === null ? (type === "select" && choices[0] ? String(choices[0].value) : "") : String(given);
 }
 
 /**
  * A Form's or a Button's fields. A Field whose `when` is nothing is left out here (kit 2): it is not drawn, not
- * checked and not sent, not even its default.
+ * checked and not sent, not even its default. `zone`: the clock a date's default is read on (the person's own).
  */
-export function fieldsOf(node: PageNode, at: PageResolver): FieldSpec[] {
+export function fieldsOf(node: PageNode, at: PageResolver, zone = localZone()): FieldSpec[] {
   const fields: FieldSpec[] = [];
   for (const child of node.c ?? []) {
     if (!isPageNode(child) || child.t !== "Field") continue;
     const p = resolveProps(child, at);
     if (typeof p.name !== "string") continue;
-    if (child.p?.when !== undefined && !isSomething(p.when)) continue;
-    const type = p.type === "number" || p.type === "boolean" || p.type === "select" ? p.type : "text";
+    if ((child.p?.when !== undefined && !isSomething(p.when)) || (child.p?.unless !== undefined && isSomething(p.unless))) continue;
+    const type = FIELD_TYPES.find(known => known === p.type) ?? "text";
+    // Kit 3: `multiple` on a select or a picker only; elsewhere it means nothing (as an older tab reads it).
+    const multiple = p.multiple === true && (type === "select" || PICKS.has(type));
     const choices = Array.isArray(p.choices) ? p.choices.flatMap((choice: unknown) => choice && typeof choice === "object" && "value" in choice ? [{ label: plain((choice as { label?: unknown }).label ?? (choice as { value: unknown }).value), value: (choice as { value: unknown }).value }] : []) : [];
-    const given = p.default;
-    const initial = type === "boolean" ? given === true : given === undefined || given === null ? (type === "select" && choices[0] ? String(choices[0].value) : "") : String(given);
-    fields.push({ name: p.name, label: plain(p.label ?? p.name), type, initial, choices, min: typeof p.min === "number" ? p.min : undefined, max: typeof p.max === "number" ? p.max : undefined, multiline: p.multiline === true, required: p.required === true });
+    // With `multiple`, `max` is how many may be picked: 1 to 25. Its old meaning stays for text and number.
+    const max = typeof p.max === "number" && Number.isFinite(p.max) ? (multiple ? Math.min(MOST_PICKS, Math.max(1, Math.floor(p.max))) : p.max) : undefined;
+    const channelTypes = type === "channel" && Array.isArray(p.channelTypes) ? p.channelTypes.filter((kind: unknown): kind is string => typeof kind === "string") : undefined;
+    const initial = initialOf(type, multiple, p.default, choices, max, zone);
+    fields.push({ name: p.name, label: plain(p.label ?? p.name), type, initial, choices, min: typeof p.min === "number" ? p.min : undefined, max, multiline: p.multiline === true, required: p.required === true,
+      multiple, ...(channelTypes ? { channelTypes } : {}) });
   }
   return fields;
 }
 
-/** What a Form sends: its `args`, with the fields' values over them. An empty text or number is left out. */
-export function formArgs(fields: readonly FieldSpec[], values: Readonly<Record<string, string | boolean>>, base: unknown): Record<string, unknown> {
+/**
+ * What a Form sends: its `args`, with the fields' values over them. An empty text or number is left out. Kit 3: a
+ * picker sends its id; `multiple` a list with no repeats (a select's in its choices' order), empty or not; a date
+ * "YYYY-MM-DD"; a datetime the moment in UTC as ISO (picked on `zone`'s clock); a duration whole milliseconds. What
+ * isn't whole yet (a datetime with no time) is left out, and `fieldProblem` says so first.
+ */
+export function formArgs(fields: readonly FieldSpec[], values: Readonly<Record<string, FieldValue>>, base: unknown, zone = localZone()): Record<string, unknown> {
   const out: Record<string, unknown> = { ...(base && typeof base === "object" ? base as Record<string, unknown> : {}) };
   for (const field of fields) {
     const raw = values[field.name] ?? field.initial;
     if (field.type === "boolean") out[field.name] = raw === true;
-    else if (raw === "" || raw === undefined) continue;
+    else if (field.multiple) {
+      const picked = [...new Set(Array.isArray(raw) ? raw : [])];
+      out[field.name] = field.type === "select" ? field.choices.filter(choice => picked.includes(String(choice.value))).map(choice => choice.value) : picked;
+    } else if (raw === "" || raw === undefined || typeof raw !== "string") continue;
     else if (field.type === "number") out[field.name] = Number(raw);
     else if (field.type === "select") out[field.name] = field.choices.find(choice => String(choice.value) === raw)?.value ?? raw;
-    else out[field.name] = raw;
+    else if (field.type === "date") { if (parseDay(raw)) out[field.name] = raw.trim(); }
+    else if (field.type === "datetime") {
+      const { day, time } = splitWall(raw);
+      const picked = parseDay(day), clock = parseClock(time);
+      if (picked && clock) out[field.name] = utcIso(picked, clock, zone);
+    } else if (field.type === "duration") {
+      const ms = durationMs(raw);
+      if (ms !== null) out[field.name] = ms;
+    } else out[field.name] = raw;
   }
   return out;
 }
@@ -331,8 +445,8 @@ export function formArgs(fields: readonly FieldSpec[], values: Readonly<Record<s
  * What a Button's window sends: its fields' values and its `args` in one object, and `args` wins where a name is in
  * both, so nothing typed can take the place of the row's id.
  */
-export function windowArgs(fields: readonly FieldSpec[], values: Readonly<Record<string, string | boolean>>, args: Readonly<Record<string, unknown>>): Record<string, unknown> {
-  return { ...formArgs(fields, values, {}), ...args };
+export function windowArgs(fields: readonly FieldSpec[], values: Readonly<Record<string, FieldValue>>, args: Readonly<Record<string, unknown>>, zone = localZone()): Record<string, unknown> {
+  return { ...formArgs(fields, values, {}, zone), ...args };
 }
 
 /**
@@ -341,11 +455,34 @@ export function windowArgs(fields: readonly FieldSpec[], values: Readonly<Record
  * typed into a number field as a number (it hands us an empty value then). A text field's `max` is its most
  * characters (kit 2).
  */
-export function fieldProblem(field: FieldSpec, raw: string | boolean | undefined, t: (source: string, values?: Record<string, string | number>) => string, unreadable = false): string | undefined {
+export function fieldProblem(field: FieldSpec, raw: FieldValue | undefined, t: (source: string, values?: Record<string, string | number>) => string, unreadable = false, locale = "en"): string | undefined {
   if (field.type === "boolean") return undefined;
+  // Kit 3: a list must have one when it is a must, and no more than its most.
+  if (field.multiple) {
+    const picked = Array.isArray(raw) ? raw : [];
+    if (!picked.length) return field.required ? t("This field is required.") : undefined;
+    return picked.length > pickLimit(field) ? t("Pick {count} or fewer.", { count: pickLimit(field) }) : undefined;
+  }
   const text = typeof raw === "string" ? raw.trim() : "";
+  if (field.type === "datetime") {
+    const { day, time } = splitWall(text);
+    if (!day && !time) return field.required ? t("This field is required.") : undefined;
+    if (!parseDay(day)) return t("Pick a date.");
+    if (time === "?") return t("Enter a time like {time}.", { time: clockLabel({ h: 15, min: 0 }, locale) });
+    return parseClock(time) ? undefined : t("Pick a time.");
+  }
+  // A length of time: an amount that is a number, held to the Field's min and max, said in words ("1 hour").
+  if (field.type === "duration") {
+    if (!readDuration(text).amount.trim()) return field.required ? t("This field is required.") : undefined;
+    const ms = durationMs(text);
+    if (ms === null) return t("Enter a number.");
+    if (field.min !== undefined && ms < field.min) return t("Enter {min} or more.", { min: durationWords(field.min, locale) });
+    if (field.max !== undefined && ms > field.max) return t("Enter {max} or less.", { max: durationWords(field.max, locale) });
+    return undefined;
+  }
   if (field.type === "number" && (unreadable || (text !== "" && !Number.isFinite(Number(text))))) return t("Enter a number.");
   if (text === "") return field.required ? t("This field is required.") : undefined;
+  if (field.type === "date") return parseDay(text) ? undefined : t("Pick a date.");
   if (field.type !== "number") {
     if (field.type === "text" && field.max !== undefined && [...String(raw)].length > field.max) return t("Use {count} characters or fewer.", { count: field.max });
     return undefined;
@@ -359,7 +496,29 @@ export function fieldProblem(field: FieldSpec, raw: string | boolean | undefined
 /** Whether a line of pick-one cells fits its field (spec 2.4): measured, and never when it could not be measured. */
 export const cellsFit = (scrollWidth: number, clientWidth: number): boolean => clientWidth > 0 && scrollWidth <= clientWidth;
 /** A select of 2 to 5 choices in a window may be a line of cells; any other is the drop-down. */
-export const mayBeCells = (field: FieldSpec): boolean => field.type === "select" && field.choices.length >= 2 && field.choices.length <= 5;
+export const mayBeCells = (field: FieldSpec): boolean => field.type === "select" && !field.multiple && field.choices.length >= 2 && field.choices.length <= 5;
+
+/**
+ * A kit 3 field's control, the same in a page's Form and in a Button's window: a picker, several choices, a date, a
+ * date and a time, or a length of time. `labelId`: its label's, which a date's field is named by with its value.
+ */
+function Kit3Control({ field, id, labelId, value, busy, problem, describedBy, set, onEnter, inWindow }: {
+  field: FieldSpec; id: string; labelId: string; value: FieldValue; busy: boolean; problem?: string; describedBy?: string; set: (next: FieldValue) => void; onEnter?: () => void; inWindow?: boolean;
+}) {
+  const invalid = Boolean(problem);
+  const spec: PickSpec = { label: field.label, type: field.type as PickSpec["type"], multiple: field.multiple, required: field.required, limit: pickLimit(field), limited: field.multiple && field.max !== undefined, channelTypes: field.channelTypes, choices: field.choices };
+  const list = Array.isArray(value) ? value : typeof value === "string" && value ? [value] : [];
+  const text = typeof value === "string" ? value : "";
+  if (field.type === "select") return <ChoicesField spec={spec} id={id} value={list} busy={busy} invalid={invalid} describedBy={describedBy} onChange={set} />;
+  if (PICKS.has(field.type)) return <PickerField spec={spec} id={id} value={list} busy={busy} invalid={invalid} describedBy={describedBy} onChange={next => set(field.multiple ? next : next[0] ?? "")} />;
+  if (field.type === "date") return <DateField id={id} labelId={labelId} value={text} busy={busy} invalid={invalid} describedBy={describedBy} required={field.required} onChange={set} />;
+  if (field.type === "datetime") return <DateTimeField id={id} labelId={labelId} label={field.label} value={text} busy={busy} invalid={invalid} describedBy={describedBy} required={field.required} onChange={set} />;
+  return <DurationField id={id} label={field.label} value={text} busy={busy} invalid={invalid} describedBy={describedBy} onChange={set} onEnter={onEnter} inWindow={inWindow} />;
+}
+
+/** Where the server's words about a field go (kit 3, 400 `field_invalid`): that field, when the form has it. */
+const invalidField = (result: CallResult | null, fields: readonly FieldSpec[]) =>
+  result?.outcome === "invalid" && result.field && fields.some(field => field.name === result.field) ? result.field : null;
 
 /**
  * A select of 2 to 5 choices in a Button's window: the choices side by side, as wide as their words and growing to
@@ -413,8 +572,8 @@ function Count({ text, max, locale }: { text: string; max: number; locale: strin
  * the fields keep their look and stop taking changes.
  */
 function WindowFields({ fields, base, values, problems, busy, set, onEnter }: {
-  fields: readonly FieldSpec[]; base: string; values: Readonly<Record<string, string | boolean>>; problems: Readonly<Record<string, string>>; busy: boolean;
-  set: (name: string, next: string | boolean) => void; onEnter: () => void;
+  fields: readonly FieldSpec[]; base: string; values: Readonly<Record<string, FieldValue>>; problems: Readonly<Record<string, string>>; busy: boolean;
+  set: (name: string, next: FieldValue) => void; onEnter: () => void;
 }) {
   const { locale } = usePageHost();
   return <div className="dash-modal-form">
@@ -430,6 +589,11 @@ function WindowFields({ fields, base, values, problems, busy, set, onEnter }: {
       const text = String(value);
       // The line under a field is there only with something in it: a problem, or the count near the most.
       const counted = field.type === "text" && field.max !== undefined && counts(text, field.max);
+      if (isKit3Field(field)) return <div key={field.name} className={cn("dash-field", field.required && "is-required", `is-${field.type}`)}>
+        <label className="dash-label" id={labelId} htmlFor={id}>{field.label}</label>
+        <Kit3Control field={field} id={id} labelId={labelId} value={value} busy={busy} problem={problem} describedBy={problem ? problemId : undefined} set={next => set(field.name, next)} onEnter={onEnter} inWindow />
+        {problem ? <div className="dash-field-under"><p id={problemId} className="dash-error">{problem}</p></div> : null}
+      </div>;
       return <div key={field.name} className={cn("dash-field", field.required && "is-required")}>
         <label className="dash-label" id={labelId} htmlFor={id}>{field.label}</label>
         {field.type === "select"
@@ -478,7 +642,7 @@ export function windowParts(node: PageNode | undefined) {
  */
 export function useButtonWindow({ node, at, args, label, busy, run, onDone }: {
   node?: PageNode; at: PageResolver; args: Record<string, unknown>; label: string; busy: boolean;
-  run: (args: Record<string, unknown>) => Promise<CallResult | null>; onDone: () => void;
+  run: (args: Record<string, unknown>) => Promise<CallResult | null>; onDone: (result: CallResult) => void;
 }) {
   const host = usePageHost();
   const { t, locale } = host;
@@ -492,7 +656,7 @@ export function useButtonWindow({ node, at, args, label, busy, run, onDone }: {
   // setting, which a window does not change, and what is typed is never written over by a later answer.
   const fieldsIn = fieldNodes.flatMap(dataIndexes).every(index => states.get(index)?.status === "ready" || states.get(index)?.status === "error");
   const [opened, setOpened] = useState<FieldSpec[] | null>(() => (fieldsIn && node ? fieldsOf(node, here) : null));
-  const [values, setValues] = useState<Record<string, string | boolean>>(() => Object.fromEntries((opened ?? []).map(field => [field.name, field.initial])));
+  const [values, setValues] = useState<Record<string, FieldValue>>(() => Object.fromEntries((opened ?? []).map(field => [field.name, field.initial])));
   if (opened === null && fieldsIn && node) {
     const first = fieldsOf(node, here);
     setOpened(first);
@@ -502,7 +666,7 @@ export function useButtonWindow({ node, at, args, label, busy, run, onDone }: {
   const [problems, setProblems] = useState<Record<string, string>>({});
   const [problem, setProblem] = useState<Problem | null>(null);
   const base = useId();
-  const set = (name: string, next: string | boolean) => {
+  const set = (name: string, next: FieldValue) => {
     setValues(old => ({ ...old, [name]: next }));
     setProblems(old => (old[name] ? Object.fromEntries(Object.entries(old).filter(([key]) => key !== name)) : old));
   };
@@ -511,7 +675,7 @@ export function useButtonWindow({ node, at, args, label, busy, run, onDone }: {
     const found: Record<string, string> = {};
     for (const field of fields) {
       const input = document.getElementById(`${base}-${field.name}`);
-      const wrong = fieldProblem(field, values[field.name] ?? field.initial, t, input instanceof HTMLInputElement && input.validity.badInput);
+      const wrong = fieldProblem(field, values[field.name] ?? field.initial, t, input instanceof HTMLInputElement && input.validity.badInput, locale);
       if (wrong) found[field.name] = wrong;
     }
     setProblems(found);
@@ -519,13 +683,18 @@ export function useButtonWindow({ node, at, args, label, busy, run, onDone }: {
     if (first) { document.getElementById(`${base}-${first.name}`)?.focus(); return; }
     setProblem(null);
     void run(windowArgs(fields, values, args)).then(result => {
-      if (result?.outcome === "ok") onDone();
-      else if (result) setProblem(problemOf(result, host));
+      if (result?.outcome === "ok") onDone(result);
+      else if (invalidField(result, fields) !== null && result?.outcome === "invalid") {
+        // The server's words about one field go under it, as ours do.
+        setProblems({ [result.field!]: result.words });
+        document.getElementById(`${base}-${result.field}`)?.focus();
+      } else if (result) setProblem(problemOf(result, host));
     });
   };
   // The title: its words and values, each value in a box of its own direction, once its data is in. Else the label.
   const title = titled && partState(titled, states) === "ready" ? textParts(titled.c, here, undefined, locale) : label;
-  const shows = (kid: PageNode) => kid.p?.when === undefined || "args" in kid.p.when || isSomething(resolveValue(kid.p.when, here));
+  const shows = (kid: PageNode) => (kid.p?.when === undefined || "args" in kid.p.when || isSomething(resolveValue(kid.p.when, here)))
+    && (kid.p?.unless === undefined || "args" in kid.p.unless || !isSomething(resolveValue(kid.p.unless, here)));
   const body = <>
     {texts.filter(shows).map((kid, index) => {
       const state = partState(kid, states);
@@ -535,7 +704,9 @@ export function useButtonWindow({ node, at, args, label, busy, run, onDone }: {
       const format = typeof p.format === "string" ? p.format as PageFormat : undefined;
       const tone = p.tone === "success" || p.tone === "warning" || p.tone === "danger" ? p.tone : undefined;
       // Each value in a box of its own direction, so it cannot reorder the page's words around it.
-      return <p key={index} className={cn("dash-modal-text", tone && `is-${tone}`)}>{textParts(kid.c, here, format, locale)}</p>;
+      const words = textParts(kid.c, here, format, locale);
+      // Kit 3: `<Text spoiler>` keeps its words hidden until pressed here too.
+      return <p key={index} className={cn("dash-modal-text", tone && `is-${tone}`)}>{isSpoiler(kid) ? <Spoiler>{words}</Spoiler> : words}</p>;
     })}
     {people.filter(shows).map((kid, index) => {
       const state = partState(kid, states);
@@ -552,12 +723,12 @@ export function useButtonWindow({ node, at, args, label, busy, run, onDone }: {
 
 function ButtonWindow({ node, at, label, args, confirm, tone, action, onClose }: {
   node?: PageNode; at: PageResolver; label: string; args: Record<string, unknown>; confirm: string; tone: "default" | "danger";
-  action: ReturnType<typeof useAction>; onClose: () => void;
+  action: ReturnType<typeof useAction>; onClose: (result?: CallResult) => void;
 }) {
   const { t } = usePageHost();
   const window = useButtonWindow({ node, at, args, label, busy: action.busy, run: action.run, onDone: onClose });
   return <ConfirmWindow title={window.title} text={confirm || undefined} hidden={t("Confirm")} body={window.body} problem={window.problem} action={label} cancel={t("Cancel")} close={t("Close window")}
-    tone={tone} busy={action.busy} first={window.first} onConfirm={window.send} onCancel={onClose} />;
+    tone={tone} busy={action.busy} first={window.first} onConfirm={window.send} onCancel={() => onClose()} />;
 }
 
 /**
@@ -569,11 +740,13 @@ export function FormBlock({ node, at, props, place = "page" }: { node: PageNode;
   const host = usePageHost();
   const { t } = host;
   const fields = fieldsOf(node, at);
-  const initial = Object.fromEntries(fields.map(field => [field.name, field.initial]));
-  const [values, setValues] = useState<Record<string, string | boolean>>(initial);
+  // Only what was changed here: a field nobody touched shows its default as it is now, so a default read from the
+  // page's data follows the data (kit 3: "who hosts" shows who was saved).
+  const [values, setValues] = useState<Record<string, FieldValue>>({});
   /** What is wrong with each field, by its name. Filled when the form is sent, cleared for a field as it changes. */
   const [problems, setProblems] = useState<Record<string, string>>({});
   const [refused, setRefused] = useState<string | null>(null);
+  const mark = useDoneMark();
   const [asking, setAsking] = useState(false);
   const method = typeof props.action === "string" ? props.action : "";
   const action = useAction(method);
@@ -583,18 +756,27 @@ export function FormBlock({ node, at, props, place = "page" }: { node: PageNode;
   /** Sends the form; false when a call of it was already running, so this press did nothing. */
   const run = async (): Promise<boolean> => {
     setRefused(null);
+    mark.clear();
     const result = await action.run(formArgs(fields, values, props.args));
     if (result === null) return false;
     // The values stay if the call fails, so nothing typed is lost.
-    if (result.outcome === "ok") setValues(initial);
-    else if (result.outcome === "refused") setRefused(result.words);
+    const wrong = invalidField(result, fields);
+    // A form that worked goes back to its defaults as they are now, the page's data fetched again before the call
+    // answers: a default from the data (who hosts) shows what was just saved. Kit 3: done words in the toast, a check.
+    if (result.outcome === "ok") { setValues({}); if (result.done) { doneToast(result.done, host); mark.show(); } }
+    else if (wrong !== null && result.outcome === "invalid") {
+      // The server's words about one field go under it, as ours do.
+      setProblems({ [wrong]: result.words });
+      document.getElementById(`${base}-${wrong}`)?.focus();
+    } else if (result.outcome === "refused" || result.outcome === "invalid") setRefused(result.words);
     else toastProblem(problemOf(result, host));
     return true;
   };
   // In a row, one short field says what it is inside itself, as a field in a Discord list row does. Its label stays
   // for screen readers. Several fields in a row get small labels over them, and the button drops to their line.
   const lone = place === "row" && fields.length === 1 ? fields[0] : undefined;
-  const alone = lone !== undefined && (lone.type === "number" || (lone.type === "text" && !lone.multiline));
+  // Kit 3: a picker or a date alone says what it is inside itself too ("Pick a role").
+  const alone = lone !== undefined && (lone.type === "number" || (lone.type === "text" && !lone.multiline) || (isKit3Field(lone) && lone.type !== "datetime" && lone.type !== "duration"));
   const labelled = place === "row" && !alone && fields.some(field => field.type !== "boolean");
   // We check the fields ourselves, before the confirm window, and say what is wrong under each one.
   const send = () => {
@@ -602,7 +784,7 @@ export function FormBlock({ node, at, props, place = "page" }: { node: PageNode;
     const found: Record<string, string> = {};
     for (const field of fields) {
       const input = document.getElementById(`${base}-${field.name}`);
-      const problem = fieldProblem(field, values[field.name] ?? field.initial, t, input instanceof HTMLInputElement && input.validity.badInput);
+      const problem = fieldProblem(field, values[field.name] ?? field.initial, t, input instanceof HTMLInputElement && input.validity.badInput, host.locale);
       if (problem) found[field.name] = problem;
     }
     setProblems(found);
@@ -616,7 +798,7 @@ export function FormBlock({ node, at, props, place = "page" }: { node: PageNode;
       const id = `${base}-${field.name}`;
       const value = values[field.name] ?? field.initial;
       const problem = problems[field.name], problemId = `${base}-problem-${index}`;
-      const set = (next: string | boolean) => {
+      const set = (next: FieldValue) => {
         setValues(old => ({ ...old, [field.name]: next }));
         if (problem) setProblems(old => Object.fromEntries(Object.entries(old).filter(([name]) => name !== field.name)));
       };
@@ -626,6 +808,11 @@ export function FormBlock({ node, at, props, place = "page" }: { node: PageNode;
         <span className="dash-label">{field.label}</span>
         <input id={id} type="checkbox" role="switch" className="dash-switch" checked={value === true} disabled={action.busy} onChange={event => set(event.target.checked)} />
       </label>;
+      if (isKit3Field(field)) return <div key={field.name} className={cn("dash-field", field.required && "is-required", `is-${field.type}`, alone && "is-alone")}>
+        <label className="dash-label" id={`${id}-label`} htmlFor={id}>{field.label}</label>
+        <Kit3Control field={field} id={id} labelId={`${id}-label`} value={value} busy={action.busy} problem={problem} describedBy={problem ? problemId : undefined} set={set} />
+        {problem ? <p id={problemId} className="dash-error">{problem}</p> : null}
+      </div>;
       return <div key={field.name} className={cn("dash-field", field.required && "is-required", alone && "is-alone")}>
         <label className="dash-label" htmlFor={id}>{field.label}</label>
         {field.type === "select"
@@ -639,8 +826,8 @@ export function FormBlock({ node, at, props, place = "page" }: { node: PageNode;
       </div>;
     })}
     {/* Blurple is for the one main thing on a view. A form repeated down a list has the grey button, as a row's plain button has. */}
-    <Button type="submit" size="default" variant={place === "row" ? "grey" : "blurple"} className={cn(BTN, place === "row" ? GREY : FILLED, action.busy && "pointer-events-none")} aria-disabled={action.busy || undefined} aria-busy={action.busy || undefined}>
-      <Words busy={action.busy}>{submitLabel}</Words>
+    <Button type="submit" size="default" variant={place === "row" ? "grey" : "blurple"} className={cn(BTN, place === "row" ? GREY : FILLED, place !== "row" && "dash-form-send", action.busy && "pointer-events-none", mark.on && !action.busy && DONE_FILL)} aria-disabled={action.busy || undefined} aria-busy={action.busy || undefined}>
+      <Words busy={action.busy} done={mark.on}>{submitLabel}</Words>
     </Button>
     {refused !== null ? <ProblemLine problem={{ words: refused }} className="dash-form-problem" /> : null}
     {asking ? <Confirm question={confirm!} action={submitLabel} tone="default" busy={action.busy} onCancel={() => setAsking(false)} onConfirm={() => void run().then(ran => { if (ran) setAsking(false); }, () => setAsking(false))} /> : null}

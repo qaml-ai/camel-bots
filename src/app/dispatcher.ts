@@ -1,4 +1,4 @@
-import { publicServers } from "../discord/public-consent.ts";
+import { publicServers, type PublicConsent } from "../discord/public-consent.ts";
 import { StorageTurns } from "./storage-turns.ts";
 import { EventStores, MigrationError } from "./event-stores.ts";
 import { BotConfig, previewConfigScope } from "./bot-config.ts";
@@ -94,6 +94,8 @@ export const BACKLOGGED = 10;
  * handler's 30 s ran out, and shed 628 events in five minutes.
  */
 export const BACKLOGGED_RATE_WAIT_MS = 2_000;
+/** The part of a bot's action window (SendLimiter, 200 per 10 s) a page's member lookups may fill: half. */
+export const PAGE_LOOKUP_SHARE = 0.5;
 
 /**
  * Which lane of its bot's turn queue an event waits in (BotDatabase.beginEvent): a person waiting on the bot
@@ -440,6 +442,8 @@ export class Dispatcher {
   /** Existing single-store turns drain before a bot switches storage mode. */
   private readonly legacyStorageTurns = new Map<string, Set<Promise<Dispatched>>>();
   private readonly delivering = new Map<string, Promise<Dispatched>>();
+  /** What one page call's or fetch's lookups (`pageMember`) read of their bot once, for all of them: kept with the event. */
+  private readonly pageLookups = new WeakMap<PageEvent, Promise<{ metadata: VersionMetadata | null; consent?: PublicConsent }>>();
   /** When each bot's long wait for its turn was last logged (TURN_WAIT_LOG_MS). */
   private readonly waitLogged = new Map<string, number>();
   /** When each bot's backlogged turn was last logged. */
@@ -514,12 +518,30 @@ export class Dispatcher {
     }
   }
 
-  /** Resolve a displayed user through the bot's own Discord host (and its installation). */
+  /**
+   * Resolve a displayed user through the bot's own Discord host (and its installation). A page's lookups (names,
+   * mentions, member picks) count in the bot's action window on this node, but only while it is under half full
+   * (PAGE_LOOKUP_SHARE): the bot's own events always keep the other half, in every server. That half is one for all of
+   * a public bot's other servers (its `<bot>:public` key, docs/design/pages.md §10). The lookups of one call or fetch
+   * (one `event`) read the bot's release and its other servers (bot_public_servers) once, together: the consent stays
+   * that one event's, as every host's does.
+   */
   async pageMember(event: PageEvent, manifest: BotManifest, user: string): Promise<string | null> {
     if (event.call.preview) return Object.values(PREVIEW_PEOPLE).find(person => person.id === user)?.name ?? null;
     const clock = new EventClock({ wallMs: 10_000 });
-    const metadata = await this.options.versions.releasedMetadata(event.bot);
-    const { host } = await this.discordHost(event, manifest, [], clock, undefined, undefined, metadata?.hasOtherServers === true, metadata?.publicLinkOn === true);
+    let read = this.pageLookups.get(event);
+    if (!read) {
+      read = (async () => {
+        const metadata = await this.options.versions.releasedMetadata(event.bot);
+        return { metadata, ...(metadata?.hasOtherServers ? { consent: await publicServers(this.options.db, event.bot, this.options.publicUrl ?? "https://bots.camelai.com") } : {}) };
+      })();
+      this.pageLookups.set(event, read);
+      // A failed read isn't kept: the next lookup reads again.
+      read.catch(() => { if (this.pageLookups.get(event) === read) this.pageLookups.delete(event); });
+    }
+    const { metadata, consent } = await read;
+    const share = { most: Math.floor(this.options.discord.limiter.limit * PAGE_LOOKUP_SHARE), name: "page_lookups" };
+    const { host } = await this.discordHost(event, manifest, [], clock, undefined, undefined, metadata?.hasOtherServers === true, metadata?.publicLinkOn === true, share, consent);
     return (await host.fetchMember(event.guild, user))?.name ?? null;
   }
 
@@ -715,7 +737,8 @@ export class Dispatcher {
    * The event's Discord host: with the shared app's token, or its bot's own app's (throws AppUnavailable when that can't
    * be used), and what the running version's manifest lets it do.
    */
-  private async discordHost(event: BotEvent, manifest: BotManifest, logs: EventOutcome["logs"], clock: EventClock, rateWaitMs?: () => number, moderationWaitMs?: () => number, hasOtherServers = false, publicLinkOn = false): Promise<{ host: DiscordBotHost; shared: boolean }> {
+  /** `consent`: the event's other servers, already read for it (pageMember); else read here when it has any. */
+  private async discordHost(event: BotEvent, manifest: BotManifest, logs: EventOutcome["logs"], clock: EventClock, rateWaitMs?: () => number, moderationWaitMs?: () => number, hasOtherServers = false, publicLinkOn = false, share?: DiscordHostOptions["share"], consent?: PublicConsent): Promise<{ host: DiscordBotHost; shared: boolean }> {
     const { directory, apps } = this.options.discord;
     const profile = await directory.bot(event.bot);
     const app = profile?.app;
@@ -736,12 +759,12 @@ export class Dispatcher {
     if (!app) {
       // On the shared app, its DM messages start with its name line, have its button, and are counted.
       const inDms = { ...(profile ? this.inDms(profile) : {}), ...(this.options.dms ? { dms: this.options.dms } : {}) };
-      return { host: new DiscordBotHost({ ...this.options.discord, publicLinkOn, publicConsent: hasOtherServers ? await publicServers(this.options.db, event.bot, this.options.publicUrl ?? "https://bots.camelai.com") : undefined, event, capabilities, modals, log, deadline, ...(rateWaitMs ? { rateWaitMs } : {}), ...(moderationWaitMs ? { moderationWaitMs } : {}), ...inDms }), shared: true };
+      return { host: new DiscordBotHost({ ...this.options.discord, publicLinkOn, publicConsent: consent ?? (hasOtherServers ? await publicServers(this.options.db, event.bot, this.options.publicUrl ?? "https://bots.camelai.com") : undefined), event, capabilities, modals, log, deadline, ...(rateWaitMs ? { rateWaitMs } : {}), ...(moderationWaitMs ? { moderationWaitMs } : {}), ...(share ? { share } : {}), ...inDms }), shared: true };
     }
     if (!apps) throw new Error("bring-your-own Discord apps are not configured on this server");
     const client = await apps.client(app);
     const { personas: _, ...shared } = this.options.discord;
-    return { host: new DiscordBotHost({ ...shared, rest: client.rest, applicationId: app, ownApp: true, event, capabilities, modals, log, deadline, ...(rateWaitMs ? { rateWaitMs } : {}), ...(moderationWaitMs ? { moderationWaitMs } : {}) }), shared: false };
+    return { host: new DiscordBotHost({ ...shared, rest: client.rest, applicationId: app, ownApp: true, event, capabilities, modals, log, deadline, ...(rateWaitMs ? { rateWaitMs } : {}), ...(moderationWaitMs ? { moderationWaitMs } : {}), ...(share ? { share } : {}) }), shared: false };
   }
 
   /**

@@ -843,8 +843,9 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
       drafts, reports, firstUsers: hellos,
       ...(paidCredits ? { paidCredits } : {}),
     });
-    // Builder has wired Sharing's hooks: retiring old empty shares also stops their manager and restores /bot.
+    // Builder has wired Sharing's hooks: retiring empty shares removes collaborators, not their manager.
     // This runs in the background so a database or camelRun failure never holds up node startup.
+    void builder.reconcileManagerMounts().catch(error => console.error(JSON.stringify({ type: "manager_mount_reconcile_failed", error: (error as Error).message })));
     void builder.sharing.reconcile().catch(error => console.error(JSON.stringify({ type: "bot_unshare_reconcile_failed", error: (error as Error).message })));
     templateUpdates = templateUpdatesOrOff({ db, bots, drafts, versions, workers: builder.workers,
       enabled: () => config.templateUpdates?.enabled ?? autoUpdatesFromEnv(process.env) });
@@ -1316,7 +1317,7 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
   // Every node runs one; the one holding its lease checks (src/ops/watcher.ts).
   const alertTo = (config.ops?.alertTo ?? "support@camelai.com").split(",").map(address => address.trim()).filter(Boolean);
   const watcher = new OpsWatcher({
-    db, ownership, camelRun: opsCamelRun, credits, paid: config.paid !== undefined, referrals: referrals.options, rewards: rewards.options, node: config.node, team: config.ops?.mcpUsers ?? OPS_MCP_USERS, ...(config.web ? { publicUrl: config.web.publicUrl } : {}),
+    db, ownership, camelRun: opsCamelRun, ...(botFiles ? { bots: botFiles } : {}), credits, paid: config.paid !== undefined, referrals: referrals.options, rewards: rewards.options, node: config.node, team: config.ops?.mcpUsers ?? OPS_MCP_USERS, ...(config.web ? { publicUrl: config.web.publicUrl } : {}),
     ...(mailer && from && alertTo.length ? { mail: { mailer, from, to: alertTo } } : {}),
     ...(config.ops?.intervalMs ? { intervalMs: config.ops.intervalMs } : {}),
     external: {

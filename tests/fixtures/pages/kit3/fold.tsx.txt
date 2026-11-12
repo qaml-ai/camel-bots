@@ -1,0 +1,8 @@
+import { Page, Section, Tab, Tabs, Text, bot, config } from "@camel/ui";
+
+export default (
+  <Page title="Rules" access="guildAdmin">
+    <Section title="Rules" fold><Text>Be kind. Keep spoilers in their channel.</Text></Section>
+    <Tabs><Tab title="Details"><Section title={config.rulesTitle} fold columns={2} description="More about the server"><Text>Ask staff for help.</Text></Section></Tab></Tabs>
+  </Page>
+);

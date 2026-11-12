@@ -99,6 +99,7 @@ Every command takes `--json` for the raw answer.
 | `findings [--waiting]` | The watcher's findings: actionable open ones (add `--waiting` for `waiting_on_owner`), and ones resolved in the last 7 days, with their class, when each was opened, last seen and resolved, and whether it was emailed. |
 | `dms [--days 30]` | What happened in people's DMs with camelBot (the shared app), by UTC day (`dm_counts`, src/discord/dm-counts.ts; counts only, kept for good): DMs that went to camel-builder or to a bot (`to_bot_reply`: a reply to its message, just that once; `to_bot_target`: the bot they talk to), what became of those to bots (`skipped`: no message handler; `not_run`: paused or unpublished; `heard`: it ran and posted nothing; `failed`), replies not sent (`reply_refused`: the bot doesn't chat in DMs), switches (`switch_button`: Talk to or Back; `fallback`: the bot they talked to stopped chatting in DMs, so camel-builder), "Who's this for?" (src/discord/dm-asks.ts: `held` DMs, questions `asked_bot` and `asked_away`, picks `picked_once`, `picked_switch`, `picked_same` and `picked_builder`, held DMs sent to a bot `to_bot_held`, held rows 23 hours old `ask_expired`, and `cant_read`, the note after a bot that can't read DMs), a bot's message with no room for its button (`no_room`), a failed fetch or edit for a button (`button_failed`), and bots' messages there (`bot_reply`, `bot_dm`, `bot_ephemeral`). A column per kind, a total, and what each kind counts. Own apps' DMs aren't counted. |
 | `test-servers [--days 30] [--team]` | Test channels that copy a real server (docs/test-server-copy.md), by UTC day (`test_server_counts`, src/app/test-server-counts.ts; counts by owner and bot id, kept for good): test runs on a copy, picked (`run_copy_picked`) or worked out (`run_copy_auto`), or on the made-up server (`run_made_up`) and why a copy failed (`run_gone`, `run_failed`, `run_not_manager`); what runs on a copy caught (`caught_missing_channel`, `caught_plain_channel`, `caught_role_refused`); camel-builder's `read_test_server` and its "Which server is this bot for?" card (`card_*`); and the web picker (`picker_*`). A column per kind, each kind's totals (how many the person and camel-builder ran, different owners and bots), the different people who tested themselves on a copy or on the made-up server, and what each kind counts. Outside the team unless `--team`. |
+| `announcements [--team]` | Announcement results kept in `user_announcements`: one row per id, `shown`, `tried`, `dismissed`, `open` (neither), `first_shown`, `last_shown`. Dashboards also reports `made_page_7d` (people with an owned bot whose `page_made_at` is at or after `shown_at` and before seven days later), `full_window` (people shown at least seven days ago), `made_page_7d_full` (made a page among those people), and `made_page_7d_pct` (`made_page_7d_full / full_window`, null while none); null for other announcements. Recent people count so far in `made_page_7d`. A page counts once per person, on bots they own; a template with `ui/` files counts when started. Deleted bots no longer count. Outside the team unless `--team`. |
 | `reports [--since 7d]` | Bug reports and feedback camel-builder sent for its people (`report_issue`; listed in the daily digest, not emailed one by one), and Get help requests from the web app (kind `help`, ids `HR-…`, emailed to `HELP_TO`), newest first: the report id, when, kind, the user (name and id), the summary, and our replies to it (pending, seen, or delivered to camel-builder). |
 | `triage [--since 24h]` | The alert-triage agent (triage-agent.md, "Reading its record"): its mode, last tick and breaker; each problem with its class, open occurrences, issue and `next`; statuses; users' faults below the line with the draft replies; every write and refusal in the window. |
 | `budget <user> [<usd>\|default] [--as <name>]` | A user's daily AI budget for each of their bots, and what each bot spent today (UTC), including its separate `decide:<id>` allowance (`DECIDE_DAILY_USD`, default $0.25). Everyone's normal AI allowance is 45 credits (`src/shared/free-tier.ts`); the decide allowance has no owner override. With an amount (more than 0, $50 at most), they get their own (`POST /ops/budget`; `users.ai_daily_usd`): each of their bots may spend that a day, `ctx.ai` and agents alike, from its next AI call, today's spend counting against it. `default` gives them everyone's again. For someone who asked for more. Recorded as `ai_budget_set`, with who set it (`--as`, default git `user.name`). |
@@ -210,7 +211,8 @@ only a log line before is now also an `ops_events` row, kept 14 days:
 | `mcp_oauth` | each node, once an hour is over, when it counted any (its minute tick; a draining node writes its hour so far): the MCP OAuth server's steps (src/api/oauth-counts.ts, [below](#after-a-sign-up)) | hour (its start), counts (step, client, outcome, count) |
 | `terms_agreed` | someone's first agreement to the Terms and Privacy Policy as they are now (`terms_agreements`, src/shared/legal.ts); `ops_events` keeps 14 days, the table keeps them for good | (the user) version, via (`signin`, `dialog`, `mcp`, `discord`) |
 | `community_card_eligible`, `community_card_shown`, `community_card_join_clicked`, `community_card_dismissed` | the camelAI community card's A/B test (src/api/community-card.ts): the page of someone's first live bot opened within 7 days of it going live (either bucket), the card showed, Join the camelAI Discord, its ×; each once per person. `ops_events` keeps 14 days, `community_cards` keeps them for good | (the user) bucket (`shown`, `holdout`), bot |
-| `announcement_shown`, `announcement_tried`, `announcement_dismissed` | an announcement above the chat's message box (src/api/announcements.ts; the first, `voice-2026-10`, voice bots, for builders with a live bot and none that listens in voice, until 2026-11-10): it showed, its Try it, its ×; each once per person and announcement. `ops_events` keeps 14 days, `user_announcements` keeps them for good | (the user) announcement |
+| `announcement_shown`, `announcement_tried`, `announcement_dismissed` | an announcement in the builder chat: it showed, its button, or its dismissal; each once per person and announcement. Bars stay until closed; the dashboards window (`dashboards-2026-11`, until 2026-12-03 UTC) shows once, and can still record a button or dismissal afterward. `ops_events` keeps 14 days; `user_announcements` keeps them for good. The `announcements` tool reads the results and dashboards made within seven days | (the user) announcement |
+| `paywall_shown`, `paywall_buy`, `paywall_invite` | the web app's paywall (`POST /api/me/paywall`, src/shared/paywall.ts): it opened, a product's buy link was clicked, an invite was copied or shared. The `money` tool's `funnel.paywall` reads them | (the user) trigger, product (a buy's), device, inApp ([the browser's kind](#after-a-sign-up)) |
 
 Writes never fail the request, and each node writes at most 240 a minute (more are dropped). `signin_failed` has a
 limit of its own within that, 30 a minute (`SIGNIN_FAILED_PER_MINUTE`): anyone can cause one, so past it they are
@@ -335,6 +337,18 @@ going (most of a call's cost is recorded when it ends), and any day before a rec
 Our records can come to more than camelRun's meter for a day (a reply or a voice call that crosses midnight, a catalog
 estimate against the provider's price): it is then 0, never negative, and `over_usd` says by how much.
 
+**The saved-page backfill.** Once, by the watcher's lease holder, `backfillPages` (`src/ops/pages-backfill.ts`)
+reads `Bots.files` from camelRun for bots saved since 2026-11-08 with no `page_made_at`. A `ui/` path sets
+`page_made_at` to that saved code's `saved_at`, so an old draft page cannot count as announcement adoption later.
+It reads sequentially, one bot a second, before the history backfills. `ops_state.bot_pages_backfill` keeps its claim,
+cursor, counts and retry list across drains; a stale claim can be taken after an hour. Failed reads log
+`bot_pages_backfill_bot_failed` and retry next pass. A bot unreadable for three rounds with successful reads around
+it is given up on, logged as `bot_pages_backfill_gave_up`, and listed in `gaveUp`. A round with no successful reads
+does not count, so a camelRun outage cannot exhaust the retries. `bot_pages_backfill_done` logs the totals.
+Completion writes the progress and a separate `ops_state` row keyed `bot_pages_backfill_done` in one transaction.
+The dashboards announcement waits for that row (one primary-key lookup in `/api/me`, without parsing JSON). Until then
+nobody is offered the window. Released pages are backfilled by the migration, excluding both generated Settings sources.
+
 **The spend backfill.** Once, after `builder_daily`'s backfill and the same way (claimed in `ops_state`
 `builder_spend_backfill`, a person a second, resumable after a drain, a failing person tried 5 times then given up on,
 `builder_spend_backfill_user_failed` in the log), each person's camel-builder history is read again for its costs:
@@ -369,6 +383,12 @@ at). The `money` tool reads these with the purchase records and `camelrun_usage_
 a sale is an estimate, 79% of the list price (Discord's 6% fee, then its 15% of the rest, about a point of tax):
 Discord's payout reports are the real figure.
 
+`funnel.paywall.by_device` splits the paywall's people by the browser's kind on its events (`device`; recorded from
+2026-11-11, so `null` is events from before): people shown, people who clicked buy, and of those, who bought within
+7 days of their first click on that device. `by_product` counts people who clicked each product, and who bought that
+product within 7 days of their first click on it. An iPad's Safari counts as desktop, and Discord's phone apps' link
+browsers as no in-app browser ([the browser's kind](#after-a-sign-up)).
+
 ### Sign-ins with Discord
 
 Every return from Discord's sign-in page (`GET /auth/discord/callback`) is logged and recorded, so fewer sign-ups can
@@ -391,7 +411,8 @@ that same person already isn't asked.
   came from (`/new?…&ref=`, or `/?ref=` through the sign-in page's button, `/auth/discord?ref=`), or null. An
   existing account keeps the ref it signed up with, but the event has this sign-in's. How it went
   ([After a sign-up](#after-a-sign-up)): `to` (where it went: `app`, the web app; `mcp`, the MCP consent page;
-  `install`, a bot's install link), `started` (`page`, from a page of this site; `link`, from anywhere else),
+  `install`, a bot's install link; `dashboard`, a bot's dashboard from its public page),
+  `started` (`page`, from a page of this site; `link`, from anywhere else),
   `sameBrowser` (it came back to the browser it started in), `confirmed` (it didn't, and the person pressed Finish
   signing in there; false with `sameBrowser` false: that browser was signed in as them already), and the kind of
   browser that finished it (`device`, `inApp`) and that started it (`startDevice`, `startInApp`). Log line (stdout):
@@ -501,6 +522,7 @@ Where an account stopped (`stopped`, in this order): `built` (it messaged camel-
 another MCP client (its source, or a sign-in that went to the consent page; never worded as a web sign-up's)
 `mcp_left` (left the client's Connect page without choosing, which a grant-based source can't see), `mcp_denied`,
 `mcp_unfinished` (allowed, but the client never finished connecting) or `mcp_unused` (connected, nothing asked yet);
+`dashboard` (signed in from a bot's dashboard link and has not built anything),
 `create_flow` (the create flow's furthest step), `install` (signed in from an install link, never opened the web app),
 `app_no_step` (the web app started but the
 create flow never said so), `app_failed` (the web app said it couldn't start), `other_browser` (the sign-in came back
@@ -591,6 +613,7 @@ Every tool answers `{ rows: [...] }` (`health` and `bot_insights` add a `summary
 | `signups_daily` | `days` (1 to 365, default 90) | UTC day and source, outside the team only: `day, source` ([Sign-up source](#sign-up-source); `discord-page` is camelai.com/discord), `count`, and what their servers said at sign-up ([Sign-up context](#sign-up-context)): `manages_a_server, shares_a_server, unknown`; where they are from and their language ([Country and language](#country-and-language)): `countries` and `locales` (code to how many, most first), `country_unknown` and `locale_unknown` (how many have none recorded) |
 | `dms` | `days` (1 to 365, default 30) | UTC day and kind of what happened in DMs with camelBot, as `scripts/ops.ts dms` shows it: `day, kind, count` (a day or kind with none has no row); `totals`: each kind's count over the days |
 | `test_servers` | `days` (1 to 365, default 30), `team` (default false) | Test channels that copy a server: `day, kind, n, person, builder, owners, bots`; `totals` per kind; `people.rows` by day and `people.totals` over the window (`on_copy, on_made_up, ran`, distinct people who ran tests themselves). Outside the team unless included; counts only. |
+| `announcements` | `team` (default false) | One row per announcement with rows: `announcement, shown, tried, dismissed, open, first_shown, last_shown`; dashboards adds `made_page_7d, made_page_7d_full, made_page_7d_pct, full_window` as the CLI above defines (null for other announcements). Kept past event retention; outside the team unless included. |
 | `front_door_daily` | `days` (1 to 365, default 30) | UTC day of the front door (bots.camelai.com/ signed out: the sign-in page; `front_door_days`, src/api/front-door.ts; counts only, kept for good): `views` and `sign_ins` (Sign in with Discord pressed) over new visits, `sign_in_rate`, then each source's `direct_`, `ref_`, `referrer_` and `retry_` `views` and `sign_ins` (`retry`: back from a sign-in that didn't finish, in no total), and `direct_signups` (that day's accounts outside the team made by signing in with Discord with no ref; accounts made by DMing camelBot aren't counted). A visit counts once (a reload isn't another; Back is a retry), and a sign-in once a visit. A day with no count has no row; `totals`: the same over the days |
 | `events_hourly` | `by` (`hour`, the default, or `day`); `hours` (by hour: 1 to 168, default 72); `days` (by day: 1 to 90 UTC days, today's included, default 30) | UTC hour (or day) and event kind: `hour` (the hour's or the day's start), `kind, team, ok, failed, used, quiet, ai, heard, untracked` |
 | `findings` | `days` (1 to 30, default 7), `include_waiting` (default false) | finding, open first: `id, check, severity, class, summary, state, opened_at, last_seen_at, resolved_at, emailed, key` (stable per problem, like `silent_bot:<bot>`: de-duplicate by it), `detail` (the check's numbers and ids; its text redacted) |
@@ -955,7 +978,7 @@ as a failure. Tabs picked with a click are steps Back returns through; the arrow
   Discord comes back to `/ops`. It is in no navigation: its address, or **Team dashboard** in the account menu, which
   only the team sees (`/api/me` says `ops: true` for them).
 - **Endpoints**: `GET /api/ops/:tool`, one per tool above (`users`, `bots`, `signups_daily?days=`,
-  `events_hourly?by=hour&hours=` or `?by=day&days=`, `findings?days=`, `health`, `dms?days=`, `test_servers?days=&team=`, `front_door_daily?days=`, `daily?days=`, `servers`,
+  `events_hourly?by=hour&hours=` or `?by=day&days=`, `findings?days=`, `health`, `dms?days=`, `announcements?team=`, `test_servers?days=&team=`, `front_door_daily?days=`, `daily?days=`, `servers`,
   `bot_insights`, `reports?days=`, `errors?hours=`, `cohorts?weeks=`, `bot_cohorts?weeks=`, `used_by_others?days=`, `actives?days=`,
   `spend?days=&team=true`, `money?days=`, `blockers?days=`, `bio_test`, `triage`,
   `triage_problem?key=`), with the web session cookie: signed out 401,

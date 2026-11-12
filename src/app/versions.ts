@@ -1,6 +1,7 @@
 import { lockPublicBot, publicStorageProblem } from "../discord/public-consent.ts";
 import type pg from "pg";
 import { transaction } from "../db.ts";
+import { isGeneratedPage } from "../api/pages.ts";
 import type { BotManifest, BotVersion, HandlerName } from "../types.ts";
 
 /**
@@ -120,6 +121,9 @@ export class Versions {
             values ($1, $2, $3, $4, $5, $6, $7, $8, $9, (select version from bot_releases where bot = $1), $10, $11)
             returning extract(epoch from created_at) * 1000 as created_at`,
             [bot, version, script, JSON.stringify(manifest), from.sourceHash ?? null, from.snapshot ?? null, from.releasedBy ?? null, from.rolledBackFrom ?? null, from.handlers ?? null, from.label ?? null, from.pages ? JSON.stringify(from.pages) : null]);
+          if (from.pages?.some(page => !isGeneratedPage(page))) {
+            await sql.query("update app_bots set page_made_at = coalesce(page_made_at, now()) where bot = $1", [bot]);
+          }
           return { bot, version, script, manifest, ...(from.pages ? { pages: from.pages } : {}), ...(from.handlers ? { handlers: from.handlers } : {}), createdAt: Math.round(Number(rows[0].created_at)) };
         });
         if (made) return made;

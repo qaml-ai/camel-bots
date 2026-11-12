@@ -701,7 +701,7 @@
     },
     "/api/me/announcement": {
       "post": {
-        "summary": "What happened with an announcement above the chat (one of the signed-in user's announcements): each action is kept the first time only; one they don't have now changes nothing. tried and dismissed close it for good. 204",
+        "summary": "What happened with an announcement in the chat: each action is kept the first time only. Windows show once; tried and dismissed can still close a shown window while it is running. Other announcements must be in the signed-in user's audience now. Returns recorded: whether this action was recorded now. A window opens only after shown returns recorded: true",
         "operationId": "postApiMeAnnouncement",
         "requestBody": {
           "required": true,
@@ -714,8 +714,15 @@
           }
         },
         "responses": {
-          "204": {
-            "description": "Done"
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AnnouncementRecorded"
+                }
+              }
+            }
           },
           "default": {
             "description": "An error",
@@ -912,7 +919,7 @@
     },
     "/api/ops/{tool}": {
       "get": {
-        "summary": "The team's dashboard (OPS_MCP_USERS only: 403 not_team for anyone else), or a bearer OPS_READ_TOKEN (401 invalid_token for another; 429 rate_limited past 60 a minute; 403 not_for_read_token for spend, purchases, money, referrals, rewards, creators, blockers, triage and triage_problem): what /ops/mcp's tool of that name answers (users, bots, signups_daily, after_signin, events_hourly, findings, health, voice, dms, test_servers, front_door_daily, daily, actives, servers, bot_insights, prompt_categories, reports, errors, cohorts, bot_cohorts, first_users, spend, purchases, money, referrals, creators, blockers, bio_test, triage, triage_problem), with its arguments from the query; blockers takes days (1 to 14 UTC days, today's included; 7 by default) and parts (all, the default, or days: the days alone); triage_problem takes key (a problem's key, or its issue's number; 404 triage_off where the triage agent is off)",
+        "summary": "The team's dashboard (OPS_MCP_USERS only: 403 not_team for anyone else), or a bearer OPS_READ_TOKEN (401 invalid_token for another; 429 rate_limited past 60 a minute; 403 not_for_read_token for spend, purchases, money, referrals, rewards, creators, blockers, triage and triage_problem): what /ops/mcp's tool of that name answers (users, bots, signups_daily, after_signin, events_hourly, findings, health, voice, dms, test_servers, front_door_daily, daily, actives, servers, bot_insights, prompt_categories, reports, errors, cohorts, bot_cohorts, first_users, template_starts, announcements, spend, purchases, money, referrals, creators, blockers, bio_test, triage, triage_problem), with its arguments from the query; blockers takes days (1 to 14 UTC days, today's included; 7 by default) and parts (all, the default, or days: the days alone); triage_problem takes key (a problem's key, or its issue's number; 404 triage_off where the triage agent is off)",
         "operationId": "getApiOpsBy_tool",
         "parameters": [
           {
@@ -984,7 +991,7 @@
             "schema": {
               "type": "string"
             },
-            "description": "spend and test_servers: true to include the team's accounts (false by default); spend also lists them"
+            "description": "announcements, template_starts, spend and test_servers: true to include the team's accounts (false by default); spend also lists them"
           }
         ],
         "responses": {
@@ -1222,9 +1229,64 @@
         }
       }
     },
+    "/api/servers/{guildId}/bots/{botId}/members": {
+      "get": {
+        "summary": "Find people in the server through the bot's Discord app. At most 25; the same words in the same server are answered again from a copy for 10 seconds. Rights and failures as for channels; 429 page_rate_limited (with retryAfterMs) past the person's page budget for the bot (300 a minute, 60 at once, shared with its page reads and calls); 404 pages_off when pages are off",
+        "operationId": "getApiServersBy_guildIdBotsBy_botIdMembers",
+        "parameters": [
+          {
+            "name": "guildId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "botId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Name to find, or a Discord id (17 to 20 digits) for that one member if they are in the server (else an empty list). Required. 1 to 100 characters."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConfigMembers"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/servers/{guildId}/bots/{botId}/settings": {
       "get": {
-        "summary": "One bot's settings for this server: its server fields only (never bot-only fields or other servers), each with its inherited value and source. For its owner or the server's managers; 404 when the bot isn't installed there, 403 not_a_manager, 503 discord_unavailable",
+        "summary": "One bot's settings for this server: its server fields only (never bot-only fields or other servers), each with its inherited value and source. For its owner, editors or the server's managers; they get 404 when the bot isn't installed there. Everyone else gets the same 403 not_a_manager for an absent installation or insufficient rights; 503 discord_unavailable",
         "operationId": "getApiServersBy_guildIdBotsBy_botIdSettings",
         "parameters": [
           {
@@ -2691,7 +2753,7 @@
             "schema": {
               "type": "string"
             },
-            "description": "The kit the asking tab draws (2). Without it, a page that needs a newer kit starts with a Text line asking to reload the tab"
+            "description": "The kit the asking tab draws (3). A tab from before kits (kit 1 or none) gets a Text line asking to reload when the page needs a newer kit. Tabs on kit 2 or later draw their own line"
           }
         ],
         "responses": {
@@ -2771,7 +2833,7 @@
     },
     "/api/bots/{id}/pages/call": {
       "post": {
-        "summary": "Page method with fresh authorization and transactional call-id dedupe",
+        "summary": "Page method with fresh authorization and transactional call-id dedupe. Picker values are checked before the method runs. 400 field_invalid for a bad pick, with `error.field` the Field's name (also past 25 people across the method's member fields), or with no field when the bot's app is no longer in the server. Each person it asks Discord about, and each Discord request a channel or role check sends, costs one more of the page budget's 300 a minute (429 page_rate_limited). 503 page_unavailable when Discord can't answer the check quickly",
         "operationId": "postApiBotsBy_idPagesCall",
         "parameters": [
           {
@@ -2789,6 +2851,248 @@
             "application/json": {
               "schema": {
                 "$ref": "#/components/schemas/PageCallInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PageCallResult"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/public-bots/{code}/dashboard": {
+      "get": {
+        "summary": "Signed-in viewer's shared servers for a public bot's dashboard; bot id only for owners, editors and managers",
+        "operationId": "getApiPublicbotsBy_codeDashboard",
+        "parameters": [
+          {
+            "name": "code",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PublicDashboard"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/public-bots/{code}/pages": {
+      "get": {
+        "summary": "Accessible released pages through a public code; no preview or view-as",
+        "operationId": "getApiPublicbotsBy_codePages",
+        "parameters": [
+          {
+            "name": "code",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "guild",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Installed server id"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/PageSummary"
+                  }
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/public-bots/{code}/pages/{page}": {
+      "get": {
+        "summary": "A released page pruned for the signed-in viewer through a public code",
+        "operationId": "getApiPublicbotsBy_codePagesBy_page",
+        "parameters": [
+          {
+            "name": "code",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "page",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "guild",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Installed server id"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PageView"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/public-bots/{code}/pages/data": {
+      "post": {
+        "summary": "Read-only page data through a public code; no preview or view-as",
+        "operationId": "postApiPublicbotsBy_codePagesData",
+        "parameters": [
+          {
+            "name": "code",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PublicPageDataInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/PageDataResult"
+                  }
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/public-bots/{code}/pages/call": {
+      "post": {
+        "summary": "Page method through a public code with fresh authorization and call-id dedupe",
+        "operationId": "postApiPublicbotsBy_codePagesCall",
+        "parameters": [
+          {
+            "name": "code",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PublicPageCallInput"
               }
             }
           }
@@ -2961,7 +3265,7 @@
     },
     "/api/bots/{id}/config/preview-targets": {
       "get": {
-        "summary": "The test server's channels and roles (made-up, or the copied server's), for the Preview settings' pickers. Owner only",
+        "summary": "The test server's channels, roles and people, for Preview pickers. Channels and roles may come from a copied server. People are the owner (when they signed in with Discord), Alex and Sam. Owner only",
         "operationId": "getApiBotsBy_idConfigPreviewtargets",
         "parameters": [
           {
@@ -6109,6 +6413,10 @@
                   "handle",
                   "url"
                 ]
+              },
+              "field": {
+                "description": "field_invalid: the name of the page Field whose value was refused",
+                "type": "string"
               }
             },
             "required": [
@@ -6238,12 +6546,13 @@
             "items": {
               "type": "string",
               "enum": [
+                "dashboards-2026-11",
                 "creator-2026-11",
                 "invite-2026-10",
                 "voice-2026-10"
               ]
             },
-            "description": "The announcements above their chat with camel-builder now (src/shared/announcements.ts), until each ends or they try or dismiss it. creator-2026-11: creator accounts, for people with at least three active days, a published bot and no application; invite-2026-10: invite friends, for builders with a live bot; voice-2026-10: voice bots, for builders with a live bot and none that listens in voice yet"
+            "description": "The announcements in their chat with camel-builder now (src/shared/announcements.ts), until each ends, a bar is tried or dismissed, or a window first shows. dashboards-2026-11: a window shown once, for returning web visitors with a live bot and no page of their own; creator-2026-11: creator accounts, for people with at least three active days, a published bot and no application; invite-2026-10: invite friends, for builders with a live bot; voice-2026-10: voice bots, for builders with a live bot and none that listens in voice yet"
           },
           "credits": {
             "description": "Paid AI credits (docs/paid-credits.md), for the account menu; absent while they are off (CREDIT_SKUS unset)",
@@ -6509,11 +6818,12 @@
           "announcement": {
             "type": "string",
             "enum": [
+              "dashboards-2026-11",
               "creator-2026-11",
               "invite-2026-10",
               "voice-2026-10"
             ],
-            "description": "Which announcement (one of the signed-in user's announcements)"
+            "description": "Which announcement (eligible now, or a shown window still running)"
           },
           "action": {
             "type": "string",
@@ -6522,12 +6832,23 @@
               "tried",
               "dismissed"
             ],
-            "description": "shown: the bar showed; tried: its button (Try it); dismissed: its ×. Try it and × close it for good"
+            "description": "shown: the bar showed, or claims the one showing of a window; tried: its button; dismissed: it was closed. Windows show once, bars until tried or dismissed"
           }
         },
         "required": [
           "announcement",
           "action"
+        ]
+      },
+      "AnnouncementRecorded": {
+        "type": "object",
+        "properties": {
+          "recorded": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "recorded"
         ]
       },
       "FrontDoorEvent": {
@@ -12785,6 +13106,46 @@
           "roles"
         ]
       },
+      "ConfigMember": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^\\d{15,21}$"
+          },
+          "name": {
+            "type": "string"
+          },
+          "username": {
+            "type": "string"
+          },
+          "avatar": {
+            "nullable": true,
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "username",
+          "avatar"
+        ]
+      },
+      "ConfigMembers": {
+        "type": "object",
+        "properties": {
+          "members": {
+            "maxItems": 25,
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ConfigMember"
+            }
+          }
+        },
+        "required": [
+          "members"
+        ]
+      },
       "ConfigTargets": {
         "type": "object",
         "properties": {
@@ -12799,11 +13160,18 @@
             "items": {
               "$ref": "#/components/schemas/ConfigRole"
             }
+          },
+          "members": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ConfigMember"
+            }
           }
         },
         "required": [
           "channels",
-          "roles"
+          "roles",
+          "members"
         ]
       },
       "BotSecret": {
@@ -14960,6 +15328,9 @@
               "commands",
               "asks"
             ]
+          },
+          "dashboard": {
+            "type": "boolean"
           }
         },
         "required": [
@@ -14967,6 +15338,54 @@
           "ownApp",
           "addUrl",
           "bot"
+        ]
+      },
+      "PublicDashboard": {
+        "type": "object",
+        "properties": {
+          "owner": {
+            "type": "boolean"
+          },
+          "botId": {
+            "nullable": true,
+            "type": "string"
+          },
+          "servers": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "iconUrl": {
+                  "nullable": true,
+                  "type": "string"
+                },
+                "rights": {
+                  "type": "string",
+                  "enum": [
+                    "manager",
+                    "member"
+                  ]
+                }
+              },
+              "required": [
+                "id",
+                "name",
+                "iconUrl",
+                "rights"
+              ]
+            }
+          }
+        },
+        "required": [
+          "owner",
+          "botId",
+          "servers"
         ]
       },
       "PublicBotText": {
@@ -15268,6 +15687,87 @@
           "args"
         ]
       },
+      "PublicPageDataInput": {
+        "type": "object",
+        "properties": {
+          "guild": {
+            "nullable": true,
+            "type": "string"
+          },
+          "version": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "fetches": {
+            "maxItems": 30,
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": "string",
+                  "pattern": "^[a-zA-Z][a-zA-Z0-9_]{0,63}$"
+                },
+                "args": {
+                  "type": "object",
+                  "additionalProperties": {}
+                }
+              },
+              "required": [
+                "name",
+                "args"
+              ]
+            }
+          },
+          "preview": {
+            "type": "boolean"
+          },
+          "as": {}
+        },
+        "required": [
+          "guild",
+          "version",
+          "fetches"
+        ]
+      },
+      "PublicPageCallInput": {
+        "type": "object",
+        "properties": {
+          "guild": {
+            "nullable": true,
+            "type": "string"
+          },
+          "version": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "id": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{8,80}$"
+          },
+          "method": {
+            "type": "string",
+            "pattern": "^[a-zA-Z][a-zA-Z0-9_]{0,63}$"
+          },
+          "args": {
+            "type": "object",
+            "additionalProperties": {}
+          },
+          "preview": {
+            "type": "boolean"
+          },
+          "as": {}
+        },
+        "required": [
+          "guild",
+          "version",
+          "id",
+          "method",
+          "args"
+        ]
+      },
       "PageSummary": {
         "type": "object",
         "properties": {
@@ -15340,7 +15840,46 @@
                   true
                 ]
               },
-              "value": {}
+              "value": {},
+              "mentions": {
+                "description": "Names from this server for mentions drawn by Message. Missing people and roles are left out. A channel this viewer cannot see is null.",
+                "type": "object",
+                "properties": {
+                  "users": {
+                    "type": "object",
+                    "additionalProperties": {
+                      "type": "string"
+                    }
+                  },
+                  "roles": {
+                    "type": "object",
+                    "additionalProperties": {
+                      "type": "object",
+                      "properties": {
+                        "name": {
+                          "type": "string"
+                        },
+                        "color": {
+                          "type": "integer",
+                          "minimum": -9007199254740991,
+                          "maximum": 9007199254740991
+                        }
+                      },
+                      "required": [
+                        "name",
+                        "color"
+                      ]
+                    }
+                  },
+                  "channels": {
+                    "type": "object",
+                    "additionalProperties": {
+                      "nullable": true,
+                      "type": "string"
+                    }
+                  }
+                }
+              }
             },
             "required": [
               "ok",

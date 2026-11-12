@@ -29,7 +29,10 @@ Before this, one task held every connection (`DISCORD_SHARDS=all`), and `gateway
   handoff (a few seconds). Each lease goes as soon as its session is saved: the messages the task is still handling
   (routing, a bot's run) finish there afterwards. Until 2026-11-10 the leases waited for them, so one own app's bot
   running a backlog kept every connection of its task closed, the shared shard's too: 32 s on that day's second
-  deploy, and messages up to 33 s late.
+  deploy, and messages up to 33 s late. A plan that runs after the leave (a tick or reconcile already under way) keeps
+  what the task holds and takes nothing. Until 2026-11-11 it came back empty, which reads as lost: on about 1 drain in
+  40 the own apps' reconcile closed every app of the task for good (`app_gateway_lost`, 218 to 495 at once), and their
+  next holders identified afresh, missing what was sent in between.
 - **Crash**: the dead task's units are taken once its heartbeat expires (30 s). They identify afresh, so whatever Discord
   sent on them during those 30 s is lost. This is no worse than one gateway task, whose replacement took a minute or more.
 - **Overlap is safe.** Two sessions on one unit can happen: in a deploy from static shards to leased ones, or across a
@@ -55,7 +58,7 @@ overlap, events are again received twice and run once.
 |---|---|
 | `gateway_taken` / `app_gateway_resuming` + `_resumed` | A task took a unit and resumed the saved session (the normal move) |
 | `gateway_given` / `app_gateway_given` | A task handed a unit to the member it prefers |
-| `gateway_lost` / `app_gateway_lost` | A task found its unit held by another session (its heartbeat lapsed: look for `self_fence`) |
+| `gateway_lost` / `app_gateway_lost` | A task found its unit held by another session (its heartbeat lapsed: look for `self_fence`). On a draining task before 2026-11-11, the leave race above |
 | `gateway_take_failed` | Connecting a taken shard failed; it is retried next plan under the same lease |
 | `gateway_lease_failed` | A plan failed (Postgres); the task keeps what it runs and tries again in 2 s |
 

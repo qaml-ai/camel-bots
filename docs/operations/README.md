@@ -237,6 +237,7 @@ applications and weekly videos. The Creators tab shows the same checks beside ea
 | Events' CPU and wall time | 2 s CPU, 30 s wall (120 s waiting on AI and images), 100 log lines by default; manifest's `limits` up to 10 s, 120 s, 500 | src/runtime/run.ts `EVENT_LIMITS`. Failed events' `reason`: `cpu`, `wall` | 2026-10-30. Why: the node's CPU, other bots' events. Hits: digest `event_wall`, `event_cpu`; paying people's: `paying_person_limited` |
 | A bot's database | 100 MB, 1 s a statement, 10,000 rows and 4 MiB a query, 16 MiB of changes an event | src/storage/local-db.ts `DEFAULT_LIMITS`. `database_mb` in the `bots` tool; `bot_storage` finding at 80% | 2026-10-30. Why: a node's disk and the Postgres log. Hits: none known; sizes weren't shown before today. Set ahead of real use; review by 2026-11-29 |
 | Discord actions a bot | 200 per 10 s; creates 100 per 20 s; moderation and roles 30 a minute (its owner can raise it), deletes 60; DMs 10, people added 10 a minute | src/discord/host.ts `SendLimiter`, src/discord/manage.ts `MANAGE_LIMITS`. Hits: `limit_hit` `rate:<what>` | 2026-10-30. Why: Discord flags apps, and the shared app is everyone's. Hits: not logged before today. Set ahead of real use; review by 2026-11-29 |
+| Page viewers | 300 requests a minute, 60 at once, per viewer and bot (page reads, calls and the member search; each person a call asks Discord about counts one); 25 people a call; a page's member lookups use at most half of the bot's Discord actions window | src/api/page-routes.ts `PageGuard`, `PAGE_PICKED_PEOPLE`; src/app/dispatcher.ts `PAGE_LOOKUP_SHARE`. `limit_hit` `page_viewer_calls`, `page_picked_people`, `page_lookups`. 429 `page_rate_limited` with `retryAfterMs`; "Pick at most 25 people."; a lookup past half the window shows the id, or asks to try again shortly. No way past: each is a Discord call on the bot's token, and the bot's own actions come first | 2026-11-11. Why: a stranger who adds a public bot can make page lookups on its token. Hits: new. Set ahead of real use; review by 2026-12-11 |
 | @everyone pings | 3 messages a channel an hour; past it they go without the ping | src/discord/manage.ts. `limit_hit` `everyone_pings` | 2026-10-30. Why: spam on the shared app. Hits: 3 in 7 days |
 | Moderation breaker | Per kind, in 10 minutes; a trip stops that bot's destructive actions for 30 minutes; its owner can raise a kind | [moderation-breaker.md](moderation-breaker.md). `limit_hit` `moderation_breaker` (`value`: kind); `moderation_breakers.trips`; a finding's `hits` | 2026-10-30. Why: stops a nuke. Hits: 22 trips and 42 owner notices in 7 days |
 | Bots hearing bots | Depth 3; 20 messages a channel, 6 a pair a minute; 5 minutes' pause | src/discord/hear-bots.ts. `bot_chat_breaker` and `limit_hit` `bot_chat_<scope>`, by bot | 2026-10-30. Why: bots looping each other. Hits: 1,743 trips in 7 days |
@@ -503,3 +504,13 @@ aws logs start-query --region us-west-2 --log-group-name /ecs/camel-bots \
 
 The watcher's findings, `scripts/ops.ts errors` and the `ops_events` table already count most of these. Go to the
 logs for detail they don't keep, or for anything older than their windows.
+
+
+### Bot managers
+
+Every bot has a persistent manager, created on its first `work_on_bot` brief. The builder coordinates the person,
+settings and releases; its `/bot` mount is read-only and its save/use_template calls are refused. Managers write,
+check, preview and save draft code. Sharing controls who can send briefs, not whether a manager is used. Unsharing
+revokes former collaborators and their pending/running work while preserving the owner's manager and history.
+Existing builder mounts are reconciled read-only at startup and on setup/open/brief submission. Existing worker
+jobs may finish; manager dispatch waits for them. This is unconditional and does not change the configured model.

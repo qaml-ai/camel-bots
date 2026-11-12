@@ -1,3 +1,4 @@
+import { announcementRunning } from "@shared/announcements";
 import { FREE_TIER } from "@shared/free-tier";
 import { configValueProblem, configValuesTooLarge, isPickerField, isServerField, layerValueProblem, pickedIds, resolveConfigLayers, type ConfigOverrides, type ConfigPatch, type ConfigSchema, type BotConfigView } from "@shared/bot-config";
 import { mockSharing } from "./sharing";
@@ -16,7 +17,7 @@ import { wasIgnored } from "@/lib/activity";
 import { ALL_CHANNELS } from "@/lib/binding";
 import { nameFromApp, suggestIdentity, uniqueName } from "@/lib/naming";
 import { TERMS_VERSION } from "@/lib/legal";
-import { signInReturn } from "@/lib/sign-in";
+import { signInReturn, signInUrl } from "@/lib/sign-in";
 import type { Api, BuilderChat } from "../contract";
 import { ApiError, CAMEL_BOT, type Activity, type Bot, type BotChanges, type ConfigChannel, type ConfigRole, type ServerIdentity, type ServerProfile, type CheckResult, type EventOutcome, type LiveMessage, type LogLine, type PreviewAction, type PreviewRequest, type PreviewRun, type Version } from "../types";
 import { appInServer, mockApps, mockInstallApp } from "./apps";
@@ -33,6 +34,7 @@ import { aboutMeFits, aboutMeTooLong, ownAboutMe } from "@shared/made-with";
 import { BOT_VOICES, VOICE_LIST, botVoice } from "@shared/voices";
 import { safetyLimitsChanged, safetyLimitsProblem } from "@shared/safety-limits";
 import { mockPages } from "./pages";
+import { KIT3_PEOPLE, kit3Channels, kit3Roles, searchKit3People, setKit3Lists } from "./pages-kit3-forms";
 import type { PageScope } from "../pages";
 
 type ConfigState = Pick<BotConfigView, "schema" | "revision" | "schemaVersion"> & { overrides: ConfigOverrides };
@@ -64,6 +66,17 @@ const configChannelsOf = (guildId: string): ConfigChannel[] => [
   ...(CHANNELS[guildId] ?? []).map((channel) => ({ ...channel, kind: channel.name === "announcements" ? "announcement" as const : "text" as const })),
   ...(MOCK_OTHER_CHANNELS[guildId] ?? []),
 ];
+/** The test server's channels and roles for the preview's pickers, and its people (kit 3's member field). */
+const previewTargets = () => ({
+  channels: [{ id: "100000000000000001", name: "try", kind: "text" as const, category: null }, { id: "100000000000000002", name: "general", kind: "text" as const, category: null },
+    { id: "100000000000000003", name: "lounge", kind: "voice" as const, category: null }, { id: "100000000000000004", name: "games", kind: "voice" as const, category: null },
+    ...kit3Channels("1000000000000000")],
+  roles: [{ id: "100000000000000011", name: "Moderator", color: 0x3498db }, { id: "100000000000000012", name: "Member", color: 0 }, ...kit3Roles("1000000000000009")],
+  members: KIT3_PEOPLE.map((member) => ({ ...member })),
+});
+// Kit 3's page checks a call's picks against these, as the server does.
+setKit3Lists((scope) => scope.preview ? previewTargets()
+  : { channels: [...configChannelsOf(scope.guild ?? ""), ...kit3Channels((scope.guild ?? "").slice(0, 16))], roles: [...(MOCK_ROLES[scope.guild ?? ""] ?? []), ...kit3Roles((scope.guild ?? "").slice(0, 15) + "9")], members: KIT3_PEOPLE });
 /** `?mockPickers=outside|down` (this page load): the person isn't in the server (403 not_in_server), or Discord can't say (503). */
 const pickersMode = new URLSearchParams(window.location.search).get("mockPickers");
 function pickerAccess(guildId: string, botId: string) {
@@ -108,6 +121,11 @@ import { BOOK_CLUB, botView, camelIn, CHANNELS, countCall, fast, fitsRequest, GU
 /** The API, imitated in the browser with realistic latency. `?mock=new|empty|seeded|needs-token|problems` picks a starting state. */
 
 const state = load();
+// `?mockSignedOut`: this page starts signed out, whatever the scenario (a public bot's dashboard asks to sign in).
+if (new URLSearchParams(window.location.search).has("mockSignedOut")) {
+  state.signedIn = false;
+  save(state);
+}
 const pageViewerMode = new URLSearchParams(window.location.search).get("mockPageViewer");
 for (const id of state.dmTokenRequests ?? []) waitInDm(id);
 /** Ideas from links (`/new?idea=<id>`): the server's bot_ideas. `mockIdea` adds one. */
@@ -470,7 +488,15 @@ let userChat: BuilderChat | null = null;
 
 const help = mockHelp(state, latency, () => mockMe(state, { ops: onTeam }), window.location.search);
 const sharing = mockSharing(latency, () => state.bots.map((entry) => entry.bot), window.location.search);
-const publicLinks = mockPublicLinks(latency, () => state.bots.map((entry) => entry.bot), window.location.search);
+const { pagesAt: publicPagesAt, ...publicLinks } = mockPublicLinks(latency, () => state.bots.map((entry) => entry.bot), window.location.search, () => state.signedIn);
+/**
+ * A public bot's pages, asked for by its code (PageScope.code): the bot's own pages as the person looking sees them in
+ * that server (mock/public-links.ts says who that is). Live only, as the server's code routes: preview or `as` is 400.
+ */
+function publicPages(code: string, scope: PageScope) {
+  if (scope.preview || scope.as) throw new ApiError(400, "invalid_request", "Public dashboards show what is live only");
+  return publicPagesAt(code, scope.guild);
+}
 const history = mockHistory(latency, () => state.bots.map((entry) => entry.bot), window.location.search);
 /**
  * `?mockTerms=fail`: the first I agree fails, as a server that couldn't be reached; `changed`, it's refused because the
@@ -528,10 +554,13 @@ export const mockApi: Api = {
   },
   async announcement(id, action) {
     await latency();
-    if (state.announcement?.id !== id) return;
+    if (state.announcement?.id !== id || state.announcement.closed || !announcementRunning(id, Date.now())
+      || state.announcement.actions.includes(action)) return { recorded: false };
+    if (action !== "shown" && !state.announcement.actions.includes("shown")) state.announcement.actions.push("shown");
     state.announcement.actions.push(action);
     if (!state.announcement.closed && action !== "shown") state.announcement.closed = action;
     save(state);
+    return { recorded: true };
   },
   async booted() {
     await latency();
@@ -551,11 +580,18 @@ export const mockApi: Api = {
     // The sign-in page's button: they agreed by signing in, as the server records it.
     if (options?.agree === TERMS_VERSION) state.termsAgreed = true;
     save(state);
-    // Back to the same page, without the scenario that would seed it signed out again (nor the switch that would ask
-    // what signing in just agreed to).
+    // The sign-in the real app would start (where it comes back to, its source), for tests, in sessionStorage.
+    try {
+      window.sessionStorage.setItem("camel-bots:mock:sign-in", signInUrl(window.location, options));
+    } catch {
+      // Without storage nothing is kept.
+    }
+    // Back to the same page, without the scenario that would seed it signed out again (nor the switches that would ask
+    // what signing in just agreed to, or sign it out again).
     const at = new URL(window.location.href);
     at.searchParams.delete("mock");
     at.searchParams.delete("mockTerms");
+    at.searchParams.delete("mockSignedOut");
     // A friend's invite waits for their first camel-builder message (src/app/referrals.ts), so it lands pending.
     window.location.assign(options?.referral ? "/?referred=1&mockReferrals=pending" : signInReturn(at));
   },
@@ -967,19 +1003,33 @@ export const mockApi: Api = {
   },
   async botPages(id, scope) {
     await latency();
+    if (scope.code) {
+      const at = publicPages(scope.code, scope);
+      return mockPages.list(at.bot, at.viewer, false);
+    }
     return mockPages.list(id, pageViewer(id, scope), scope.preview);
   },
   async botPage(id, page, scope) {
     await latency();
-    // This build says which kit it draws (`kit=2`, as real.ts sends it).
+    // A public bot's pages, by its code. This build says which kit it draws (real.ts sends `kit=`), so no page gets
+    // the old tab's reload line.
+    if (scope.code) {
+      const at = publicPages(scope.code, scope);
+      return mockPages.page(at.bot, page, scope, at.viewer, true);
+    }
     return mockPages.page(id, page, scope, pageViewer(id, scope), true);
   },
   async botPageData(id, request) {
     await latency();
+    if (request.code) return mockPages.data(request, publicPages(request.code, request).viewer);
     return mockPages.data(request, pageViewer(id, request));
   },
   async botPageCall(id, request) {
     await latency();
+    if (request.code) {
+      const at = publicPages(request.code, request);
+      return mockPages.call(at.bot, request, at.viewer);
+    }
     return mockPages.call(id, request, pageViewer(id, request));
   },
   async botConfig(id, preview = false, guild = null) {
@@ -1034,21 +1084,22 @@ export const mockApi: Api = {
   async serverBotChannels(guildId, botId) {
     await latency();
     pickerAccess(guildId, botId);
-    return configChannelsOf(guildId);
+    return [...configChannelsOf(guildId), ...kit3Channels(guildId.slice(0, 16))];
   },
   async serverBotRoles(guildId, botId) {
     await latency();
     pickerAccess(guildId, botId);
-    return clone(MOCK_ROLES[guildId] ?? []);
+    return clone([...(MOCK_ROLES[guildId] ?? []), ...kit3Roles(guildId.slice(0, 15) + "9")]);
   },
   async previewConfigTargets(botId) {
     await latency();
     find(botId);
-    return {
-      channels: [{ id: "100000000000000001", name: "try", kind: "text", category: null }, { id: "100000000000000002", name: "general", kind: "text", category: null },
-        { id: "100000000000000003", name: "lounge", kind: "voice", category: null }, { id: "100000000000000004", name: "games", kind: "voice", category: null }],
-      roles: [{ id: "100000000000000011", name: "Moderator", color: 0x3498db }, { id: "100000000000000012", name: "Member", color: 0 }],
-    };
+    return previewTargets();
+  },
+  async serverBotMembers(guildId, botId, q) {
+    await latency();
+    pickerAccess(guildId, botId);
+    return searchKit3People(q);
   },
   async botSecrets(id) {
     await latency();

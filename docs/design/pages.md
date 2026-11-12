@@ -352,7 +352,68 @@ the normal event limits.
     "Open full size", and camel-builder changing the draft under an open page. The server settings screen keeps its
     own way: its page select and its back button ask "Discard unsaved settings?".
 
+### The member door
+
+The About page offers `/b/<code>/dashboard` when pages are on and a released page survives at `guildAdmin`, or server
+settings provide its generated page. A generated page without a server setting does not count. It shows the line only to
+signed-in people who have a page to open: the owner, or someone with a listed server. A server is listed only when a
+released page survives at the viewer's level: `member` for members, `guildAdmin` for managers. This applies to owner
+servers and link-added servers. Members also need released per-server storage in link-added servers.
+Public-link resolution does not select page trees. The About API and shared-server list share one cache by bot and
+release version. It keeps both viewer levels in at most 500 entries (oldest out first). Pages and manifest are read
+only on a miss. Pages off skips the About read. The shared-server list skips availability when no server is allowed.
+`GET /api/public-bots/:code/dashboard` checks sign-in, the public link, then the pages switch. `shared()` takes one
+viewer guard token before any ownership, Discord or installation read, for owners and non-owners alike. It reads the
+person's Discord list before installation, reads only installations among that list's ids once, then reads the
+candidate public-link server rows, link block and released storage in one query. It decides rights in memory using
+the same helper as `pageRights`. Owner servers admit members and managers. Public-link servers admit managers and,
+with released `storage: "server"`, members. A team block refuses both in link-added servers on every page route.
+After counting candidates, it takes `min(n, 60) - 1` more tokens when positive,
+for a total of `max(1, min(n, 60))`, including denied candidates. Names and icons come from that person's list.
+Owners and editors skip Discord and get their full dashboard's bot id; other people get it only if
+they manage a listed server. Plain members get `botId: null`. Non-owners without Discord tokens get Auth's 403
+`discord_required` on this endpoint; ordinary page membership still treats them as belonging to no servers.
+
+The code also scopes `GET /api/public-bots/:code/pages`, `GET .../pages/:page`, `POST .../pages/data` and
+`POST .../pages/call`. These use the same page authorization and pruning, refuse preview and view-as, and keep the bot
+id out of member responses and addresses. Replacing or turning off the link ends access through that code.
+Turning off the link alone keeps pages available through the bot id in installed servers, where the bot still works.
+Live loads compare the release version from the rights read with the page build and ask for a reload if it changed.
+Data batches cost `max(1, fetches.length)` guard tokens. An empty batch returns `[]` after refusing preview/view-as
+where applicable, without creating a user-name cache entry.
+
+PageRoutes caches guild lists per session for 30 seconds. Reads can lag a kick or a lost Manage Server permission by
+that much; method calls clear that page cache and refresh before dispatch. The page cache also stores failures.
+GuildAccess also keeps a failure-only cache by session id, shared by member and manager lookups, including token
+refresh failures: 401 for 30 seconds; 429 and 503 for Retry-After seconds (five if absent, capped at 60). It sweeps
+expired entries on each lookup and rethrows the same ApiError while an entry lives, without asking Discord or
+refreshing a token. Successes are not cached there. Pages, settings, channels, roles, server bot lists and api.ts's
+managed-server reads (guild lists, channel lists, preview server and bindings) all share it; a fresh page method does
+not bypass it. The managed-server routes retain Auth's `discord_required` error for tokenless sessions; preview
+server GET still keeps its source and empty choices when the lookup fails. A cached Discord failure does not stop
+owners or editors from loading or calling pages in owner servers; their dispatch proof uses an empty guild list if
+the page snapshot failed.
+For non-owners and non-editors, both `pageRights` and settings `authorize` read the person's Discord list before
+checking only the requested guild's installation, using the same app-presence rule as `configGuilds`. Both include
+the public-server existence check in their first owner query, even for an absent installation or bot (a left join
+keeps one row for a missing bot). Installed and absent servers therefore do the same public-server DB work, and
+Discord failures answer identically for both. After a successful read,
+pages give non-owners and non-editors the same 403 `page_forbidden` with "You no longer have access" for an absent
+bot or installation and insufficient rights. Settings, channels and roles give owners, editors and managers of
+that server 404 "No such bot in that server" for absent bots or installations. Everyone else gets the same 403
+`not_a_manager` with "You can't open this in that server." for absence or insufficient rights; the server bot list
+uses that neutral denial too. Owners and editors bypass Discord only in owner servers and retain 404 for absent
+installations on pages too.
+
+Members of servers that added the bot through its public link get member page rights when the released manifest has
+`storage: "server"`. One-database bots stay managers-only there. `pageRights` reads released storage fresh in its first
+query, even for absent bots, and checks it again at method dispatch. A member page shows its server's own data. Data
+the bot shares across servers shows in all of them. Dashboard sign-ins have their own `dashboard` after-sign-in code,
+so someone opening another person's bot is not described as a failed builder.
+
 ## 5. Discord Activities
+
+Activities are not built yet (only the `"activity"` surface exists); they will use `pageRights`.
 
 **Direction (Miguel, 2026-11-08):** Activities are a general camel-builder capability, not only a way to open pages. Any bot the builder makes can offer an Activity, such as a game, a poll or a shared board in a voice channel or chat. A page shown in an Activity is the first case v1 builds. Keep the manifest, launch and guide pieces below general enough for that: a bot declares which page or pages it offers as Activities, and the builder can suggest one when an idea is something people do together.
 
@@ -741,3 +802,173 @@ A page's tree is made when the bot is saved and kept with that version. Nothing 
 older version's own tree again, which has no `kit` and no `order`, and that is fine. Rolling the web back is safe at
 any time: it is the old tab. Rolling the API back after bots have saved pages with the new parts still serves the
 stored trees, but the older compiler refuses those page files at the next save.
+
+## 10. Kit 3
+
+Status: built (2026-11-11). The third set of page parts: pickers in forms, a progress bar, donut and stacked charts,
+folds, icons, units, grids of cards, a preview of a Discord message, and a compiler that reports every problem at
+once. Section 9's rule for the tree holds unchanged: `v` is 1, every new thing is a new node type or a new optional
+prop holding a value shape that exists, and a page that uses nothing new compiles to the same bytes as before.
+`PAGE_KIT` is 3; the compiler writes `kit: 3` only when a page uses something below, and a page that uses kit 2 parts
+and nothing newer still says `kit: 2`. Fixtures are in `tests/fixtures/pages/kit3/`.
+
+What led here: a builder probe (2026-11-11) wrote dashboards for six typical bots (leveling, tickets, economy,
+giveaways, moderation, a game server) from the Pages guide alone. It faked pickers with "Role ID" text boxes in four of
+them, faked progress bars with Stats in four, had pie, area and stacked charts refused, and needed 8 to 12 compile runs
+per page because the compiler named one problem at a time.
+
+### The new parts
+
+| Part | Props | What it is, and what an old tab does |
+| --- | --- | --- |
+| `Progress` | `value: V`, `max?: V` (100), `label?: V`, `hint?: V`, `tone?: V`, `format?`, `unit?`, `icon?` | Discord's progress bar: a round bar with the label on the left and "1,240 / 2,000 XP" on the right. Old tab: nothing. |
+| `Message` | `of: V`, `time?: V` | What the bot will post, drawn as Discord draws it (see "Message"); `time` is when it posts, else now. Old tab: nothing. |
+
+### The new props
+
+| On | Prop | What it does, and what an old tab does |
+| --- | --- | --- |
+| `Field` | `type`: `channel`, `role`, `member`, `date`, `datetime`, `duration` | Pickers (see "Pickers"). Old tab: a text box; the server checks what comes back. |
+| `Field` | `multiple` (bare), `max`, `channelTypes` | Pick several (select, channel, role, member), at most `max` (25); which kinds of channel. Old tab: one value, any kind; the server refuses what doesn't fit. |
+| `Chart` | `kind="donut"`, `stacked` (bare, on bars) | A donut of one `y` over the `x` names; bars stacked from 2 to 4 `y`. Old tab: bars side by side. |
+| `Button` | `disabled: V` | The button stays in its place, faded, and can't be pressed while the value is true (a full giveaway's Enter). For looks: the method still checks. Old tab: a button that can be pressed. |
+| `Text` | `spoiler` (bare) | Words hidden until pressed, as Discord's spoilers (a flagged message's words). Old tab: the words. |
+| `Chart` | `names` | Words for each `y` field in the legend and tips: `names={{ warns: "Warnings" }}`. Not on a donut. Old tab: the field names. |
+| `Section` | `fold` (bare, with a `title`) | Closed until clicked; data read only inside it loads when it opens, like a hidden Tab. Rows may be folds (a FAQ). Old tab: an open Section. |
+| `Stat`, `Progress`, titled `Section` | `icon` | One of `PAGE_ICONS` (lucide names in `src/shared/pages/tree.ts`), never a URL. Old tab: no icon. |
+| `Stat`, `Progress`, Table column | `unit` | Words after the value: "2,500 coins". Old tab: the value alone. |
+| Table column | `progress` | Names the field holding the max: the cell is a small bar of `key` over it. At most 4 in a Table and 8 on a page (`PAGE_LIMITS.progressColumns`, `pageProgressColumns`: each is a bar in every row). Old tab: `key` as text. |
+| `List` | `columns: 2\|3` | Rows drawn as cards in a grid (shops, giveaways). One column in a narrow window. Old tab: one column. |
+| every part `when` takes | `unless: V` | Written `when={!row.x}`: hides the part while the value is true. Old tab: the part always shows. |
+
+Progress and Message read data, as Person and Tag do: an old tab fetches it, shows a grey shape while it loads and
+then nothing, or the error line if that fetch fails (as the new tab would). The reload line above the page says why.
+An old tab ignores `unless`, so a part hidden that way shows there, and a Field hidden that way still sends its
+default: the handler still checks, as with `when`.
+
+### Done words
+
+A method that returns `{ done: "Banned. Told them by DM." }` has those words shown to whoever pressed, in the page's
+toast (where a failed method's words go), in a success style, and the Button or the Form's button shows a check for a
+moment, as Discord's "Copied" does. Plain text, cut at 200 characters; nothing is drawn over the page. Nothing else in
+a method's result is shown. An old tab shows nothing.
+
+### Pickers
+
+What reaches the method: a channel, role or member is its Discord id, and with `multiple` a list of ids; a `select
+multiple` is a list of the choices' values; `date` is `YYYY-MM-DD`; `datetime` is UTC ISO, picked in the viewer's own
+time zone; `duration` is whole milliseconds.
+
+Channel, role and member pickers list a server's channels, roles and people, so only admins get them. The compiler
+refuses one in a Form or Button whose method has `access: "member"`. The lists come from the routes Settings' pickers
+use, which check manager rights, and a new member search, `GET /api/servers/:guild/bots/:bot/members?q=` (a name, or an id to name a member already
+picked); a preview
+uses the test server's. Then the server checks what comes back, before the method runs: it finds the method's picker
+fields in the version's trees (a picker, date or duration Field, or one with `multiple`, has one type under its name across a bot's pages, and no
+`args` of that method may use its name: `compilePages` refuses both, so the server never checks an arg as a Field;
+plain text, number, boolean and select Fields may differ, as before), and a
+channel must be in the server as the bot's app sees it (and of a kind `channelTypes` allows), a role one the role
+picker offers, a member someone in the server, a list without repeats and no longer than `max`, a `select multiple`'s
+values among its choices (of their own type: a choice `1` is the number 1, not "1"), dates well formed, a duration
+within the widest range its Forms give. Which arguments are checked comes from all the version's trees; what each may
+hold comes only from the Forms and Buttons on the caller's own pages (pruned for their rights), so a choice, a channel
+kind or a range only an admin's form offers is refused to a member, and a field none of their forms offers takes
+nothing from them. A member sending a picker field gets 403. A bad value is 400
+`field_invalid` with words for the person and the field's `name` (`field` in the error), so the words show
+under that field. An old tab's text box is checked the same way. On a bot's public dashboard (`/api/public-bots/:code/pages`), where the
+page knows the bot only by its code, a picker can't load its list and takes a pasted id or mention; the server checks
+it the same way. When Discord says the bot's app has left the server,
+the check is 400 `field_invalid` with no field, "The bot isn't in this server any more.", shown over the buttons (a
+409 would have the page offer a reload).
+
+Channels and roles are checked against the pickers' 30-second copy of the server (one per bot app and server, shared
+with Settings' pickers). When an id isn't in it and it is more than 5 seconds old, the server is read again, at most
+once every 5 seconds per server however many ask, so made-up ids can't make each call ask Discord. That read waits at
+most 1.5 seconds on a rate limit and is done within 3; past that, or when Discord fails to answer, the call is 503
+`page_unavailable` ("Couldn't check that. Try again shortly."), never a pass. Each Discord request it sends costs the
+viewer who made it one of their page budget. A save in Settings still reads the server fresh each time.
+
+People cost a Discord lookup each, so a call names at most 25 people across all its member fields (more is
+`field_invalid` on the field that passed 25, "Pick at most 25 people.", and `limit_hit` `page_picked_people`), and
+each is looked up once. Someone this viewer's page found in this server in the last minute (the 100-name lookup that
+`format="user"` and mentions share) counts as found; each one asked of Discord costs one more of the viewer's page
+budget (300 a minute, 60 at once, per viewer and bot), charged before any is asked. The member search is charged one a
+search from that same budget, and asks Discord through the bot's app alone, without listing the server's channels. The
+same words in the same server are answered again from a 10-second copy (per bot app and server, so every bot on the
+shared app shares it). The budget is per bot, so a stranger who adds several public bots to their own server has that
+budget for each of them. The search is off, 404, when pages are. A member picker names the people already chosen (a
+default, or a pick from before) with that search, by id: one page load names at most 50 of them, 4 at a time through
+one queue for the page (`MemberNaming` in `web/src/pages/discord/bot/page/use-page.ts`); anyone past them shows as
+"Unknown member", as someone nobody could name does.
+
+Every page lookup of a person (names, mentions, member picks) goes through the bot's Discord host, so it counts in the
+bot's action window on the node that serves the page: 200 actions per 10 s, one window for all its public servers
+(`<bot>:public`) and one for the rest. A page lookup is taken only while that window is under half full
+(`PAGE_LOOKUP_SHARE`; past it `limit_hit` `page_lookups`, the name stays an id and a pick asks to try again shortly),
+so however many people use pages at once, the bot's own events always have at least 100 actions per 10 s. That half
+is one for all of a public bot's public servers on the node, not one per server: someone picking many people in one of
+them can make names and picks wait a few seconds in the others. The lookups of one call or fetch read the bot's public
+servers once between them.
+
+### Message
+
+`<Message of={bot.data("welcome")} />` takes what `ctx.discord.send` takes (`Message` in `src/runtime/bot-sdk.d.ts`):
+words, content with embeds and rows, or a layout. The renderer draws it as the bot posts it: its picture, name, APP
+tag and time; Discord's markdown, parsed by our own code into React text (never HTML); embeds; buttons and selects,
+which do nothing; layouts. Links are link-colored words with no address behind them. Images follow `Image`'s rules,
+and `attachment://` files are grey placeholders. Mentions are Discord's pills, with names the server adds to the data
+answer (`mentions`), never names from the bot's data: users from the same 100-name lookup as `format="user"`, roles
+from the server's roles, channels for admins, and for members only channels the whole server can see ("No Access"
+otherwise). The whole server sees a channel when the @everyone role (its id is the server's) has Administrator, or has
+View Channel in its server permissions with no @everyone overwrite on the channel or its category denying it, or when
+the channel's own @everyone overwrite allows it (as Discord computes; a category's deny counts too, which is stricter).
+A server that opens channels only to a "Verified" role so shows them as "No Access" to members. When the roles or
+overwrites can't be read, no channel is seen. Channels and roles are read as a picker check reads them (the 30-second
+copy, Discord asked again at most once every 5 seconds per server, short waits, each request charged to the viewer);
+when Discord fails, the fetch still answers, without those names. A data request's fetches look up their mentioned
+people 8 at a time between them (`PAGE_MENTION_LOOKUPS`). A page draws at most 40 Messages whole (`MESSAGE_BUDGET`),
+counted in the page's order across the whole page, a list's template once for each row its `limit` lets it draw (50
+when it has none); past that a Message shows its head and first line until pressed. In a preview, the test server's channels are everyone's, except those
+of a copied server that its @everyone can't see (worked out the same way from the copy).
+
+### Every problem at once
+
+A page reports up to 20 problems in one check, not only the first: a part with a problem is skipped and its
+neighbours are still checked. The names builders guess (Grid, Card, Alert, ProgressBar, Embed, Accordion, pie, area…)
+are answered with what to write instead. Every problem has a `code` and the `part` (and `prop`) it was on, and a
+refused check or save records them as an ops event, without the message, the source or any value. That count is how we
+learn what builders reach for next.
+For an unknown tag or prop, the name written is kept when it looks like one (letters and digits, at most 32),
+else `other`: it is a name camel-builder chose in code, never a person's words or a value, and it is what says which
+parts to build next.
+
+A check's work follows the page's size, whatever the page holds (security review B2, finding 1: a 60 KB page held the
+node for 35 s). A problem is reported once per place and code, and only a new one costs its message's part and prop.
+Every refusal counts toward a budget of 200 (`PAGE_REFUSAL_BUDGET`), repeats included; past it, or past 20 problems,
+the check stops with the "There are more problems" line. A Window's reads are checked once for each schema of the
+lists that open it, and a read is not checked again once it is refused. Its sends are kept once, with the rows of each
+list that opens it, and are never multiplied out (`openerSends`). The node limit is checked while the page is read: at
+the 601st component the check stops, and the problem says how many components the page has. `compilePages` bounds its
+checks across pages the same way, and a place that sends a field another page shows is refused once, naming the first
+such page.
+
+The events are `ops_events` rows of kind `page_refused` (subject: the bot), kept 14 days, at most 60 a minute. They
+are recorded by camel-builder's check and by a release; a save refused with no check before it is not counted, since
+the save tool's own check is not told which bot it is. Read them with:
+
+```sql
+select detail->>'code' as code, detail->>'part' as part, count(*) from ops_events
+where kind = 'page_refused' and at >= now() - interval '14 days' group by 1, 2 order by count(*) desc;
+```
+
+### Tables on phones
+
+A Table on a phone, or in a narrow window, stays a table and scrolls sideways, with its first column pinned so each
+row can still be read (the founder's call, 2026-11-11; it was a stack of labelled cards, and ten rows came to 5,400
+pixels). This is how every Table looks, kit 1 and 2 ones too: nothing changes in what a Table accepts or sends. Row
+windows, the actions column, the pager, search and filters work as before.
+
+### Tabs from before kits
+
+A tab from before kits (no `kit` in its requests) still gets the server's "Reload this tab" line on a newer page. A
+kit 2 tab draws its own line for a kit 3 tree, so the server no longer adds a second one.

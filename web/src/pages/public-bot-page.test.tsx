@@ -6,11 +6,11 @@ import { PublicBotPage } from "./public-bot-page";
 
 const bot = { name: "mochi", avatarEmoji: null as string | null, avatarColor: null as string | null, picture: null as string | null, about: null as string | null, commands: [] as { name: string; description: string }[], asks: ["recordVoice"] };
 const commands = (count: number) => Array.from({ length: count }, (_, index) => ({ name: `/mochi c${index + 1}`, description: `Command ${index + 1}` }));
-const page = vi.hoisted(() => ({ bot: null as unknown, ownApp: undefined as boolean | undefined }));
+const page = vi.hoisted(() => ({ bot: null as unknown, ownApp: undefined as boolean | undefined, dashboard: undefined as boolean | undefined, me: { id: "u1" } as { id: string } | null, shared: { owner: false, servers: [{ id: "1" }] } as unknown }));
 vi.mock("@/api", () => ({ api: {}, ApiError: class extends Error {} }));
-vi.mock("@/api/queries", () => ({ errorText: () => "error" }));
+vi.mock("@/api/queries", () => ({ errorText: () => "error", useMe: () => ({ data: page.me }) }));
 vi.mock("@tanstack/react-query", () => ({
-  useQuery: () => ({ data: { code: "demo", addUrl: "/b/demo/add?t=sealed-page", bot: page.bot, ownApp: page.ownApp } }),
+  useQuery: ({ queryKey }: { queryKey: unknown[] }) => queryKey.includes("dashboard") ? { data: page.shared } : ({ data: { code: "demo", addUrl: "/b/demo/add?t=sealed-page", bot: page.bot, ownApp: page.ownApp, dashboard: page.dashboard } }),
   useMutation: () => ({}),
 }));
 vi.mock("@tanstack/react-router", () => ({
@@ -22,6 +22,49 @@ vi.mock("@/pages/discord/bot/people", () => ({ ModalX: () => null }));
 beforeEach(() => {
   page.bot = { ...bot };
   page.ownApp = undefined;
+  page.dashboard = undefined;
+  page.me = { id: "u1" };
+  page.shared = { owner: false, servers: [{ id: "1" }] };
+});
+
+it("with a dashboard, says where people in its servers open it: a quiet line, and for a phone the question over a grey button", () => {
+  page.dashboard = true;
+  const html = renderToStaticMarkup(<PublicBotPage code="demo" />);
+  expect(html).toContain('<p class="ab-quiet ab-dash-line">In a server with mochi? <a href="/b/demo/dashboard" class="ab-link ab-focus">Open your dashboard</a>.</p>');
+  expect(html).toMatch(/<div class="ab-dash-btn"><p class="ab-dash-ask">In a server with mochi\?<\/p><a [^>]*href="\/b\/demo\/dashboard"[^>]*>Open your dashboard<\/a><\/div>/);
+  // After the note on adding it, as the boards order them.
+  expect(html.indexOf("To add mochi, you need the Manage Server permission.")).toBeLessThan(html.indexOf("ab-dash-line"));
+  // A name with the sentence's own words in it stays words.
+  page.bot = { ...bot, name: "{link} bot" };
+  expect(renderToStaticMarkup(<PublicBotPage code="demo" />)).toContain("In a server with {link} bot? <a href=\"/b/demo/dashboard\"");
+});
+
+it("offers the dashboard only to a signed-in person with a page to open", () => {
+  page.dashboard = true;
+  const offered = () => renderToStaticMarkup(<PublicBotPage code="demo" />).includes("Open your dashboard");
+  expect(offered()).toBe(true);
+  page.shared = { owner: true, servers: [] };
+  expect(offered()).toBe(true);
+  page.shared = { owner: false, servers: [] };
+  expect(offered()).toBe(false);
+  page.shared = undefined;
+  expect(offered()).toBe(false);
+  page.shared = { owner: true, servers: [] };
+  page.me = null;
+  expect(offered()).toBe(false);
+});
+
+it("says who the note on adding it is for first", () => {
+  expect(renderToStaticMarkup(<PublicBotPage code="demo" />)).toContain('<p class="ab-quiet">To add mochi, you need the Manage Server permission. Discord will show the name camelBot. That&#x27;s normal, mochi runs on it. Then you pick a channel.</p>');
+});
+
+it("without a dashboard (or from a node before it), has neither", () => {
+  for (const dashboard of [undefined, false]) {
+    page.dashboard = dashboard;
+    const html = renderToStaticMarkup(<PublicBotPage code="demo" />);
+    expect(html).not.toContain("dashboard");
+    expect(html).not.toContain("Open your dashboard");
+  }
 });
 
 it("reviews the abilities and uses the page-issued Add URL", () => {
@@ -147,7 +190,7 @@ it("on its own app, says what's true there: its own name on Discord's screen, an
   expect(camel).toContain("/camel remove");
   page.ownApp = true;
   const own = renderToStaticMarkup(<PublicBotPage code="demo" />);
-  expect(own).toContain("Discord will show mochi&#x27;s own name. You need the Manage Server permission. It works in every channel it can see.");
+  expect(own).toContain("To add mochi, you need the Manage Server permission. Discord will show mochi&#x27;s own name. It works in every channel it can see.");
   expect(own).toContain("To take it out, remove it in Server Settings, under Integrations, like any other app.");
   expect(own).not.toContain("the name camelBot");
   expect(own).not.toContain("/camel remove");

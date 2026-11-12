@@ -1,11 +1,17 @@
-import { QueryClient } from "@tanstack/react-query";
+import { createElement, Fragment } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { PageTree } from "@shared/pages";
 import type { PageDataRequest, PageDataResult } from "@/api/pages";
 import { ApiError } from "@/api/types";
+import type { PageHost } from "./host";
 
 vi.mock("@/api", () => ({ api: { botPageData: vi.fn() } }));
+// The page's words in English, without the app's language provider around it.
+vi.mock("@/i18n", async importOriginal => ({ ...await importOriginal<typeof import("@/i18n")>(), useI18n: () => ({ t: (source: string) => source, locale: "en" }) }));
 import { api } from "@/api";
-import { fetchPageData, pageDataRetry, pageDataRetryDelay } from "./use-page";
+import { fetchPageData, MemberNaming, PAGE_NAMED_PEOPLE, PAGE_NAMING_AT_ONCE, pageDataRetry, pageDataRetryDelay, usePageSource } from "./use-page";
 
 /**
  * A page's data after "Too many updates" (use-page.ts): a real QueryClient fetching one of a page's fetches with the
@@ -100,5 +106,58 @@ describe("how long a 429 waits", () => {
     expect(pageDataRetry(1, new ApiError(429, "page_rate_limited", ""))).toBe(false);
     expect(pageDataRetry(0, new ApiError(503, "page_unavailable", "", 5))).toBe(false);
     expect(pageDataRetry(0, new ApiError(409, "version_changed", ""))).toBe(false);
+  });
+});
+
+describe("who a page's member pickers chose (security review b3, finding 3)", () => {
+  const GUILD = "100000000000000001";
+  const ids = Array.from({ length: 300 }, (_, i) => String(300000000000000000n + BigInt(i)));
+  /** Lets every promise that can settle settle. */
+  const settle = () => new Promise(resolve => setTimeout(resolve, 0));
+
+  it("names at most 50 people a page load: the first asked, each once, and anyone named before again", () => {
+    const naming = new MemberNaming();
+    expect(naming.admit(ids.slice(0, 30))).toEqual(ids.slice(0, 30));
+    expect(naming.admit([...ids.slice(0, 5), ...ids.slice(30, 60)])).toEqual([...ids.slice(0, 5), ...ids.slice(30, 50)]);
+    expect(naming.admit(ids.slice(50, 60))).toEqual([]);
+    expect(naming.admit(ids.slice(0, 50))).toEqual(ids.slice(0, 50));
+    expect(PAGE_NAMED_PEOPLE).toBe(50);
+  });
+
+  it("asks 4 at a time, and the others in the order they asked as each ends", async () => {
+    const naming = new MemberNaming();
+    const started: number[] = [], ends: Array<() => void> = [];
+    const all = Array.from({ length: 10 }, (_, i) => naming.run(() => {
+      started.push(i);
+      return new Promise<number>(resolve => ends.push(() => resolve(i)));
+    }));
+    await settle();
+    expect(started).toEqual([0, 1, 2, 3]);
+    ends[2]!();
+    await settle();
+    expect(started).toEqual([0, 1, 2, 3, 4]);
+    for (let i = 0; i < 10; i++) { ends[i]?.(); await settle(); }
+    expect(await Promise.all(all)).toEqual(Array.from({ length: 10 }, (_, i) => i));
+    expect(naming.peak).toBe(PAGE_NAMING_AT_ONCE);
+  });
+
+  it("a page of many member pickers looks up 50 of the people they hold, however many there are", () => {
+    const client = new QueryClient();
+    const tree = { v: 1, id: "index", title: { lit: "Test" }, access: "owner", refresh: "off", data: [], methods: [], configKeys: [], sourceHash: "test", root: { t: "Page", p: {} } } as PageTree;
+    function Picker({ host, chosen }: { host: PageHost; chosen: readonly string[] }) {
+      host.usePickList!("member", "", chosen);
+      return null;
+    }
+    function Page() {
+      const host = usePageSource("bot_mochi", { tree, version: 1, config: {} }, { guild: GUILD, preview: false }, { isOwner: true, renderSettings: () => null, botName: "Mochi" });
+      // Twelve fields of 25 people each, as a Form of member fields with defaults from data would hold.
+      return createElement(Fragment, null, ...Array.from({ length: 12 }, (_, i) => createElement(Picker, { key: i, host, chosen: ids.slice(i * 25, i * 25 + 25) })));
+    }
+    renderToStaticMarkup(createElement(QueryClientProvider, { client }, createElement(Page)));
+    // Each person named is a query of the member search by their id (the search's own, with nothing typed, aside).
+    const looked = client.getQueryCache().findAll({ queryKey: ["bots", "bot_mochi", "config-targets", GUILD, "members"] })
+      .map(query => query.queryKey.at(-1)).filter(q => q !== "");
+    expect(looked).toEqual(ids.slice(0, PAGE_NAMED_PEOPLE));
+    client.clear();
   });
 });

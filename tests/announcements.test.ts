@@ -4,18 +4,19 @@
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import { createNode, type BotsNode } from "../src/app/index.ts";
-import { announcementsFor, INVITE_ANNOUNCEMENT, INVITE_ANNOUNCEMENT_ENDS, VOICE_ANNOUNCEMENT, VOICE_ANNOUNCEMENT_ENDS } from "../src/shared/announcements.ts";
+import { announcementsFor, DASHBOARDS_ANNOUNCEMENT, DASHBOARDS_ANNOUNCEMENT_ENDS, INVITE_ANNOUNCEMENT, INVITE_ANNOUNCEMENT_ENDS, VOICE_ANNOUNCEMENT, VOICE_ANNOUNCEMENT_ENDS } from "../src/shared/announcements.ts";
 import { V8Exec } from "../src/runtime/index.ts";
 import { MemoryObjectStore } from "../src/storage/index.ts";
 import { fakeCamelRun } from "./camelrun.ts";
 import { FakeRest, ed25519 } from "./discord/fakes.ts";
 import { callback, sessionOf, startSignIn } from "./signin.ts";
 import { tempDir, testDatabase } from "./storage-helpers.ts";
+import { PAGES_BACKFILL_KEY, PAGES_BACKFILL_DONE_KEY } from "../src/ops/pages-backfill.ts";
 
 const BEFORE_END = Date.parse("2026-10-20T12:00:00Z");
 
 test("announcements: invite first for live bots through December, voice for those not using voice through November 9", () => {
-  const facts = (over: Partial<Parameters<typeof announcementsFor>[0]> = {}) => ({ liveBot: true, voiceBot: false, closed: [], ...over });
+  const facts = (over: Partial<Parameters<typeof announcementsFor>[0]> = {}) => ({ liveBot: true, voiceBot: false, ownPage: false, webBefore: false, shown: [], closed: [], ...over });
   assert.deepEqual(announcementsFor(facts(), BEFORE_END), [INVITE_ANNOUNCEMENT, VOICE_ANNOUNCEMENT]);
   assert.deepEqual(announcementsFor(facts({ liveBot: false }), BEFORE_END), []);
   assert.deepEqual(announcementsFor(facts({ voiceBot: true }), BEFORE_END), [INVITE_ANNOUNCEMENT]);
@@ -34,6 +35,9 @@ const ended = Date.now() >= VOICE_ANNOUNCEMENT_ENDS ? "the voice announcement en
 const APP = "500000000000000001";
 const publicUrl = "https://bots.example";
 const USERS: Record<string, { id: string; username: string; global_name: string; avatar: null }> = {
+  eve: { id: "300000000000000065", username: "eve", global_name: "Eve", avatar: null },
+  fox: { id: "300000000000000066", username: "fox", global_name: "Fox", avatar: null },
+  gia: { id: "300000000000000067", username: "gia", global_name: "Gia", avatar: null },
   ana: { id: "300000000000000061", username: "ana", global_name: "Ana", avatar: null },
   bo: { id: "300000000000000062", username: "bo", global_name: "Bo", avatar: null },
   di: { id: "300000000000000064", username: "di", global_name: "Di", avatar: null },
@@ -108,7 +112,7 @@ test("for a builder with a live bot: shown, then ×, each kept once, and gone fo
   assert.deepEqual(await announced(ana), []);
   await bot("ana", "bot_ana_draft");
   assert.deepEqual(await announced(ana), []);
-  assert.equal((await send(ana, "shown")).status, 204);
+  assert.equal((await send(ana, "shown")).status, 200);
   assert.deepEqual(await row("ana"), []);
 
   // A live bot (that doesn't listen in voice): it's theirs, on GET and PATCH /api/me.
@@ -117,17 +121,17 @@ test("for a builder with a live bot: shown, then ×, each kept once, and gone fo
   assert.deepEqual((await call(ana, "PATCH", "/api/me", { notifyOffline: true })).body.announcements, [INVITE_ANNOUNCEMENT, VOICE_ANNOUNCEMENT]);
 
   // Shown twice (two tabs): one row, one event.
-  assert.equal((await send(ana, "shown")).status, 204);
-  assert.equal((await send(ana, "shown")).status, 204);
+  assert.equal((await send(ana, "shown")).status, 200);
+  assert.equal((await send(ana, "shown")).status, 200);
   assert.deepEqual(await row("ana"), [{ announcement: VOICE_ANNOUNCEMENT, shown: true, closed: null, closed_at: false }]);
   assert.deepEqual(await events("ana", 1), [{ kind: "announcement_shown", detail }]);
   // Still theirs until it's closed.
   assert.deepEqual(await announced(ana), [INVITE_ANNOUNCEMENT, VOICE_ANNOUNCEMENT]);
 
   // ×: closed for good, on every device (it's the server's); Try it after it changes nothing.
-  assert.equal((await send(ana, "dismissed")).status, 204);
-  assert.equal((await send(ana, "tried")).status, 204);
-  assert.equal((await send(ana, "shown")).status, 204);
+  assert.equal((await send(ana, "dismissed")).status, 200);
+  assert.equal((await send(ana, "tried")).status, 200);
+  assert.equal((await send(ana, "shown")).status, 200);
   assert.deepEqual(await announced(ana), [INVITE_ANNOUNCEMENT]);
   assert.deepEqual(await row("ana"), [{ announcement: VOICE_ANNOUNCEMENT, shown: true, closed: "dismissed", closed_at: true }]);
   await events("ana", 2);
@@ -140,7 +144,7 @@ test("Try it closes it for good; first, before shown arrived, it records shown t
   const bo = await signIn("bo");
   await bot("bo", "bot_bo", {});
   assert.deepEqual(await announced(bo), [INVITE_ANNOUNCEMENT, VOICE_ANNOUNCEMENT]);
-  assert.equal((await send(bo, "tried")).status, 204);
+  assert.equal((await send(bo, "tried")).status, 200);
   assert.deepEqual(await row("bo"), [{ announcement: VOICE_ANNOUNCEMENT, shown: true, closed: "tried", closed_at: true }]);
   assert.deepEqual(await events("bo", 2), [{ kind: "announcement_shown", detail }, { kind: "announcement_tried", detail }]);
   // shown arriving after it changes nothing.
@@ -162,7 +166,7 @@ test("not for a builder whose bot listens in voice already (its live version's m
   await bot("cy", "bot_cy_voice", { listen: true, speak: true, autoJoin: true });
   assert.deepEqual(await announced(cy), [INVITE_ANNOUNCEMENT]);
   // Nothing is recorded for someone it isn't for.
-  assert.equal((await send(cy, "shown")).status, 204);
+  assert.equal((await send(cy, "shown")).status, 200);
   assert.deepEqual(await row("cy"), []);
   // Its live version stopped listening (a newer one released without `listen`): it's theirs again.
   await db.query("insert into bot_versions (bot, version, script, manifest) values ('bot_cy_voice', 2, '', '{}')");
@@ -175,7 +179,7 @@ test("the invite announcement closes across devices and records its actions, inc
   const di = await signIn("di");
   await bot("di", "bot_di_voice", { listen: true });
   assert.deepEqual(await announced(di), [INVITE_ANNOUNCEMENT]);
-  assert.equal((await send(di, "tried", INVITE_ANNOUNCEMENT)).status, 204);
+  assert.equal((await send(di, "tried", INVITE_ANNOUNCEMENT)).status, 200);
   assert.deepEqual(await announced(di), []);
   await send(di, "shown", INVITE_ANNOUNCEMENT);
   assert.deepEqual(await events("di", 2), [
@@ -190,5 +194,83 @@ test("paywall ops events keep the signed-in person, trigger and optional product
   assert.equal(response.status, 200);
   assert.deepEqual(response.body, { ok: true });
   const { rows } = await db.query("select kind, subject, detail from ops_events where kind = 'paywall_buy' and subject = $1", [USERS.di.id]);
-  assert.deepEqual(rows, [{ kind: "paywall_buy", subject: USERS.di.id, detail: { trigger: "menu", product: "plan" } }]);
+  assert.deepEqual(rows, [{ kind: "paywall_buy", subject: USERS.di.id, detail: { trigger: "menu", product: "plan", device: "unknown", inApp: null } }]);
+});
+
+
+test("dashboards: returning builders with a live bot, no own page, and no prior showing", () => {
+  const now = Date.parse("2026-11-12T12:00:00Z");
+  const facts = { liveBot: true, voiceBot: false, ownPage: false, webBefore: true, pagesKnown: true, shown: [], closed: [] };
+  assert.equal(announcementsFor(facts, now)[0], DASHBOARDS_ANNOUNCEMENT);
+  for (const change of [{ pagesKnown: false }, { pagesKnown: undefined }, { liveBot: false }, { ownPage: true }, { webBefore: false }, { shown: [DASHBOARDS_ANNOUNCEMENT] }, { closed: [DASHBOARDS_ANNOUNCEMENT] }]) {
+    assert.equal(announcementsFor({ ...facts, ...change }, now).includes(DASHBOARDS_ANNOUNCEMENT), false);
+  }
+  assert.equal(announcementsFor(facts, DASHBOARDS_ANNOUNCEMENT_ENDS - 1).includes(DASHBOARDS_ANNOUNCEMENT), true);
+  assert.equal(announcementsFor(facts, DASHBOARDS_ANNOUNCEMENT_ENDS).includes(DASHBOARDS_ANNOUNCEMENT), false);
+});
+
+test("the window shows once, then keeps its button after leaving the audience", async t => {
+  t.mock.method(Date, "now", () => Date.parse("2026-11-12T12:00:00Z"));
+  const eve = await signIn("eve");
+  const hasWindow = async () => (await announced(eve)).includes(DASHBOARDS_ANNOUNCEMENT);
+  assert.equal(await hasWindow(), false);
+  await bot("eve", "bot_eve_draft");
+  await db.query("update users set app_booted_at = now() - interval '13 hours' where id = $1", [USERS.eve.id]);
+  assert.equal(await hasWindow(), false, "a draft alone is not a live bot");
+  await bot("eve", "bot_eve_live", {});
+  await db.query("update users set app_booted_at = null where id = $1", [USERS.eve.id]);
+  await db.query("update sessions set created_at = now() - interval '2 days' where user_id = $1", [USERS.eve.id]);
+  assert.equal(await hasWindow(), false, "an old session can be an MCP sign-in, not an app visit");
+  await db.query("update users set app_booted_at = now() - interval '11 hours' where id = $1", [USERS.eve.id]);
+  assert.equal(await hasWindow(), false);
+  await db.query("update users set app_booted_at = now() - interval '13 hours' where id = $1", [USERS.eve.id]);
+  assert.equal(await hasWindow(), false, "saved pages are still unknown");
+  await db.query("insert into ops_state (key, value) values ($1, '{}')", [PAGES_BACKFILL_KEY]);
+  assert.equal(await hasWindow(), false, "progress alone does not release the window");
+  await db.query("update ops_state set value = '{\"done\": \"2026-11-11\"}' where key = $1", [PAGES_BACKFILL_KEY]);
+  assert.equal(await hasWindow(), false, "the JSON done field is not the marker");
+  await db.query("update ops_state set value = 'not JSON' where key = $1", [PAGES_BACKFILL_KEY]);
+  assert.equal(await hasWindow(), false, "the progress value is never parsed");
+  await db.query("insert into ops_state (key, value) values ($1, 'done')", [PAGES_BACKFILL_DONE_KEY]);
+  assert.equal(await hasWindow(), true);
+  await db.query("update app_bots set page_made_at = now() where bot = 'bot_eve_draft'");
+  assert.equal(await hasWindow(), false, "an own page on any owned bot, even a draft");
+  await db.query("update app_bots set page_made_at = null where bot = 'bot_eve_draft'");
+  assert.equal((await call(eve, "PATCH", "/api/me", { notifyOffline: true })).body.announcements[0], DASHBOARDS_ANNOUNCEMENT);
+  const claims = await Promise.all([send(eve, "shown", DASHBOARDS_ANNOUNCEMENT), send(eve, "shown", DASHBOARDS_ANNOUNCEMENT)]);
+  assert.deepEqual(claims.map(result => result.status), [200, 200]);
+  assert.deepEqual(claims.map(result => result.body.recorded).sort(), [false, true]);
+  assert.deepEqual((await send(eve, "shown", DASHBOARDS_ANNOUNCEMENT)).body, { recorded: false });
+  assert.equal(await hasWindow(), false);
+  assert.deepEqual(await row("eve"), [{ announcement: DASHBOARDS_ANNOUNCEMENT, shown: true, closed: null, closed_at: false }]);
+  // Even a page made while it is open doesn't lose the button's result.
+  await db.query("update app_bots set page_made_at = now() where bot = 'bot_eve_live'");
+  assert.deepEqual((await send(eve, "tried", DASHBOARDS_ANNOUNCEMENT)).body, { recorded: true });
+  assert.deepEqual((await send(eve, "tried", DASHBOARDS_ANNOUNCEMENT)).body, { recorded: false });
+  await send(eve, "dismissed", DASHBOARDS_ANNOUNCEMENT);
+  assert.equal((await row("eve"))[0].closed, "tried");
+  assert.deepEqual(await events("eve", 2), [
+    { kind: "announcement_shown", detail: { announcement: DASHBOARDS_ANNOUNCEMENT } },
+    { kind: "announcement_tried", detail: { announcement: DASHBOARDS_ANNOUNCEMENT } },
+  ]);
+});
+
+test("a window outside the audience cannot invent a showing; dismissal after shown works only while running", async t => {
+  const clock = t.mock.method(Date, "now", () => Date.parse("2026-11-12T12:00:00Z"));
+  const fox = await signIn("fox");
+  for (const action of ["tried", "dismissed", "shown"]) await send(fox, action, DASHBOARDS_ANNOUNCEMENT);
+  assert.deepEqual(await row("fox"), []);
+  for (const name of ["fox", "gia"]) {
+    const cookie = name === "fox" ? fox : await signIn(name);
+    await bot(name, `bot_${name}_window`, {});
+    await db.query("update users set app_booted_at = now() - interval '13 hours' where id = $1", [USERS[name].id]);
+    await send(cookie, "shown", DASHBOARDS_ANNOUNCEMENT);
+    if (name === "gia") clock.mock.mockImplementation(() => DASHBOARDS_ANNOUNCEMENT_ENDS);
+    await send(cookie, "dismissed", DASHBOARDS_ANNOUNCEMENT);
+    assert.equal((await row(name))[0].closed, name === "fox" ? "dismissed" : null);
+  }
+  assert.deepEqual(await events("fox", 2), [
+    { kind: "announcement_shown", detail: { announcement: DASHBOARDS_ANNOUNCEMENT } },
+    { kind: "announcement_dismissed", detail: { announcement: DASHBOARDS_ANNOUNCEMENT } },
+  ]);
 });

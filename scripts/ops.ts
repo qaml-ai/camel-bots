@@ -28,6 +28,7 @@
 //   scripts/ops.ts reward block <user> [reason...]            stop earning and paying (a write)
 //   scripts/ops.ts reward unblock <user>                      resume earning and paying (a write)
 //   scripts/ops.ts referrals [--days 30] [--user <id|name>]   referral grants, budget and review flags
+//   scripts/ops.ts announcements [--team]                announcement results and dashboards made within seven days
 //   scripts/ops.ts creators                                creator applications, growth and AI cost
 //   scripts/ops.ts creator approve|decline|extend|remove|approve-video|reject-video  operator decisions (--note TEXT on application and video decisions) (writes)
 //   scripts/ops.ts reward code new <CODE> [--credits 25] [--uses 1000] [--days 14] [--note ...]
@@ -361,6 +362,11 @@ const commands: Record<string, () => Promise<void> | void> = {
       ...(codeNote !== undefined ? { note: codeNote } : {}),
       ...(action === "remove" ? { reason: extra.join(" ") } : creatorReason !== undefined ? { reason: creatorReason } : {}) } });
     return asJson ? console.log(JSON.stringify(result, null, 2)) : kv(result);
+  },
+  async announcements() {
+    const body = await get(`announcements?team=${args.includes("--team")}`);
+    if (asJson) return void console.log(JSON.stringify(body, null, 2));
+    table("announcements", body.rows);
   },
   async rewards() {
     const query = new URLSearchParams({ days: days ?? "30", ...(user ? { user } : {}) });

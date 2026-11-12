@@ -104,9 +104,9 @@ export function useDashboard(bot: Bot, builder: Builder, check: CheckResult | un
   const ask = useDashboardAsk();
   useEffect(() => {
     if (!ask) return;
-    const page = takeDashboardAsk(bot.id);
-    if (page === null) return;
-    setPicked(page);
+    const taken = takeDashboardAsk(bot.id);
+    if (!taken) return;
+    setPicked(taken.page);
     setSide("dashboard");
   }, [ask, bot.id, setSide]);
 
@@ -432,7 +432,7 @@ function Surface({ bot, scope, page, title, view, reload, onFound }: {
   const renderSettings = useCallback((fields?: readonly string[]) => <PageSettings bot={bot} scope={scope} fields={fields} onSaved={reload} />, [bot, scope, reload]);
   // Looking as someone else, errors say what that person would read, not what the bot told its owner.
   const isOwner = !scope.as || scope.as === "owner";
-  const base = usePageSource(bot.id, view, scope, { isOwner, renderSettings, reload, reportMissing, botName: bot.name });
+  const base = usePageSource(bot.id, view, scope, { isOwner, renderSettings, reload, reportMissing, botName: bot.name, botFace: faceOf(bot) });
   const [answers, setAnswers] = useState<ReadonlyMap<number, unknown>>(() => new Map());
   const note = useCallback((index: number, value: unknown) => setAnswers((old) => (old.has(index) && old.get(index) === value ? old : new Map(old).set(index, value))), []);
   const host = useWatched(base, note);

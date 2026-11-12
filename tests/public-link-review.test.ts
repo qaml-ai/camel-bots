@@ -593,7 +593,7 @@ test("round 3: grants show new bitless abilities and seal exactly what was shown
   assert.equal((await get(`/b/${code}/add`))!.status, 302, "fresh adds retain the public-page flow");
 });
 
-test("round 3: owners and editors need server-manager rights in other servers", async () => {
+test("round 3: owners and editors need server-manager rights for settings in other servers; per-server pages admit members", async () => {
   const { db } = await fixture();
   const { GuildAccess } = await import("../src/api/guild-access.ts");
   await db.query("insert into users (id, name) values ($1, 'Editor')", [PERSON]);
@@ -605,8 +605,8 @@ test("round 3: owners and editors need server-manager rights in other servers", 
   for (const id of [OWNER, PERSON]) {
     const session = { id: "s", user: { id, name: "Person", avatarUrl: null } };
     assert.equal(await access.rights(session, "mochi", GUILD), "none");
-    await assert.rejects(access.authorize(session, "mochi", GUILD), /Manage Server/);
-    await assert.rejects(access.pageRights(session, "mochi", GUILD), /access|Manage Server/);
+    await assert.rejects(access.authorize(session, "mochi", GUILD), { status: 403, code: "not_a_manager", message: "You can't open this in that server." });
+    assert.equal((await access.pageRights(session, "mochi", GUILD)).rights, "member");
     permissions = "32";
     assert.equal((await access.authorize(session, "mochi", GUILD)).actor.rights, "manager");
     assert.equal((await access.pageRights(session, "mochi", GUILD)).rights, "manager");

@@ -1,6 +1,7 @@
 import { createHmac, randomInt } from "node:crypto";
 import { transaction, type Db, type Sql } from "../db.ts";
 import type { BotManifest } from "../types.ts";
+import { releasedPageAvailability } from "./pages.ts";
 import { ApiError, badRequest, notFound } from "./http.ts";
 import type { VoiceCalls } from "../app/voice.ts";
 import type { Bots } from "./bots.ts";
@@ -123,6 +124,10 @@ export class PublicLinks {
     const { rows: [row] } = await this.db.query<LinkBot>(`${SELECT} where l.code = $1`, [code]);
     if (!row || !pageOn(row)) throw new ApiError(404, "link_off", LINK_OFF);
     return row;
+  }
+  /** The About page alone needs this boolean; code resolution never loads the released page trees. */
+  async dashboard(row: LinkBot): Promise<boolean> {
+    return (await releasedPageAvailability(this.db, row.bot, row.version)).manager;
   }
   async view(bot: string): Promise<PublicLink> {
     let row = await this.bot(bot);

@@ -1,9 +1,9 @@
-import { botConfigSchema, configChannelsSchema, configRolesSchema, configTargetsSchema, serverBotsSchema } from "./types";
+import { botConfigSchema, configChannelsSchema, configRolesSchema, configTargetsSchema, serverBotsSchema, serverMembersSchema } from "./types";
 import { botPageSummarySchema, botPageViewSchema, PAGE_KIT_QUERY, pageCallResponseSchema, pageDataResultSchema, viewedAs, type PageScope } from "./pages";
 import { waitForLanguageSave } from "@/i18n/preference-save";
 import { creatorMeSchema, creatorCodeCheckSchema, opsCreatorsSchema } from "./types";
 import { creditLedgerSchema, creditsTodaySchema, redeemedCodeSchema, rewardsSchema, referralsSchema, referralInviteSchema } from "./types";
-import { botActivitySchema, botHistorySchema, botInvitationSchema, botInviteSchema, botSharingSchema, publicBotSchema, publicBotTextSchema, publicLinkSchema, publicServersSchema } from "./types";
+import { botActivitySchema, botHistorySchema, botInvitationSchema, botInviteSchema, botSharingSchema, publicBotSchema, publicBotTextSchema, publicDashboardSchema, publicLinkSchema, publicServersSchema } from "./types";
 import { flushBotJourney } from "@/lib/bot-journey";
 import { z } from "zod";
 import { signInUrl } from "@/lib/sign-in";
@@ -19,20 +19,28 @@ import {
 
 const enc = encodeURIComponent;
 /** A pages route's query: the build, the server when there is one, and who it is looked at as when that is not the owner. */
-// Every page request says which kit this build draws (`kit=2`), so a tab from before kits can be told to reload.
+// Every page request says which kit this build draws (`kit=` and PAGE_KIT), so a tab from before kits can be told to reload.
 const pageQuery = (scope: PageScope) => `preview=${scope.preview}${scope.guild ? `&guild=${enc(scope.guild)}` : ""}${viewedAs(scope.as) ? `&as=${viewedAs(scope.as)}` : ""}&${PAGE_KIT_QUERY}`;
+/**
+ * Where a bot's pages are asked for, and what goes with them: by its id, or a public bot's by its code. The code's
+ * routes are live only: their query is the server and the kit alone, and their bodies carry no `as` and no `code`.
+ */
+const pagesAt = (id: string, scope: PageScope) => (scope.code ? `/api/public-bots/${enc(scope.code)}/pages` : `/api/bots/${enc(id)}/pages`);
+const pagesQuery = (scope: PageScope) => (scope.code ? `?${scope.guild ? `guild=${enc(scope.guild)}&` : ""}${PAGE_KIT_QUERY}` : `?${pageQuery(scope)}`);
+const pagesBody = <T extends PageScope>({ code, as, ...rest }: T) => (code ? rest : { ...rest, as: viewedAs(as) });
 
-async function request(method: string, path: string, body?: unknown, signal?: AbortSignal): Promise<Response> {
+async function request(method: string, path: string, body?: unknown, signal?: AbortSignal, keepalive = false): Promise<Response> {
   const headers: Record<string, string> = {};
   if (method !== "GET") headers["X-Requested-With"] = "fetch";
   if (body !== undefined) headers["Content-Type"] = "application/json";
-  const response = await fetch(path, { method, headers, credentials: "same-origin", body: body === undefined ? undefined : JSON.stringify(body), signal });
+  const response = await fetch(path, { method, headers, credentials: "same-origin", body: body === undefined ? undefined : JSON.stringify(body), signal, keepalive });
   if (!response.ok) {
-    const value = (await response.json().catch(() => ({}))) as { error?: string | { code?: string; message?: string; retryAfter?: number; profile?: unknown } };
+    const value = (await response.json().catch(() => ({}))) as { error?: string | { code?: string; message?: string; retryAfter?: number; profile?: unknown; field?: unknown } };
     const error = typeof value.error === "object" ? value.error : { message: value.error };
     // A 429 says when to ask again: in its body, or (from a proxy) only its Retry-After header.
     const retryAfter = typeof error?.retryAfter === "number" ? error.retryAfter : Number(response.headers.get("retry-after")) || undefined;
-    throw new ApiError(response.status, error?.code ?? `http_${response.status}`, error?.message ?? "Something went wrong. Try again.", retryAfter, error?.profile);
+    // A page call's field_invalid may name the field it is about (kit 3).
+    throw new ApiError(response.status, error?.code ?? `http_${response.status}`, error?.message ?? "Something went wrong. Try again.", retryAfter, error?.profile, error && "field" in error ? error.field : undefined);
   }
   return response;
 }
@@ -88,7 +96,9 @@ export const realApi: Api = {
     await request("POST", "/api/me/community-card", { action });
   },
   async announcement(announcement, action) {
-    await request("POST", "/api/me/announcement", { announcement, action });
+    const response = await request("POST", "/api/me/announcement", { announcement, action }, undefined, action !== "shown");
+    if (response.status === 204) return { recorded: false };
+    return z.object({ recorded: z.boolean() }).parse(await response.json());
   },
   requestEmailCode: (address) => json(emailCodeSentSchema, "POST", "/api/me/email/code", { address }),
   confirmEmailCode: (code) => json(meSchema, "POST", "/api/me/email/confirm", { code }),
@@ -137,6 +147,7 @@ export const realApi: Api = {
     await request("DELETE", `/api/bots/${enc(id)}/public-servers/${enc(guildId)}`);
   },
   publicBot: code => json(publicBotSchema, "GET", `/api/public-bots/${enc(code)}`),
+  publicDashboard: code => json(publicDashboardSchema, "GET", `/api/public-bots/${enc(code)}/dashboard`),
   publicBotText: (code, kind) => json(publicBotTextSchema, "GET", `/api/public-bots/${enc(code)}/${kind}`),
   setPublicText: (id, kind, text) => json(publicLinkSchema, text === null ? "DELETE" : "PUT", `/api/bots/${enc(id)}/public-texts/${kind}`, text === null ? undefined : { text }),
   async reportPublicBot(code, report) {
@@ -311,16 +322,17 @@ export const realApi: Api = {
   },
   serverProfile: (id) => json(serverProfileSchema, "GET", `/api/bots/${enc(id)}/profile`),
   botConfig: (id, preview = false, guild) => json(botConfigSchema, "GET", `/api/bots/${enc(id)}/config?preview=${preview}${guild ? `&guild=${enc(guild)}` : ""}`),
-  botPages: (id, scope) => json(botPageSummarySchema.array(), "GET", `/api/bots/${enc(id)}/pages?${pageQuery(scope)}`),
-  botPage: (id, page, scope) => json(botPageViewSchema, "GET", `/api/bots/${enc(id)}/pages/${enc(page)}?${pageQuery(scope)}`),
-  botPageData: (id, request) => json(pageDataResultSchema.array(), "POST", `/api/bots/${enc(id)}/pages/data?${PAGE_KIT_QUERY}`, { ...request, as: viewedAs(request.as) }),
-  botPageCall: (id, request) => json(pageCallResponseSchema, "POST", `/api/bots/${enc(id)}/pages/call?${PAGE_KIT_QUERY}`, { ...request, as: viewedAs(request.as) }),
+  botPages: (id, scope) => json(botPageSummarySchema.array(), "GET", `${pagesAt(id, scope)}${pagesQuery(scope)}`),
+  botPage: (id, page, scope) => json(botPageViewSchema, "GET", `${pagesAt(id, scope)}/${enc(page)}${pagesQuery(scope)}`),
+  botPageData: (id, request) => json(pageDataResultSchema.array(), "POST", `${pagesAt(id, request)}/data?${PAGE_KIT_QUERY}`, pagesBody(request)),
+  botPageCall: (id, request) => json(pageCallResponseSchema, "POST", `${pagesAt(id, request)}/call?${PAGE_KIT_QUERY}`, pagesBody(request)),
   serverBots: (guildId) => json(serverBotsSchema, "GET", `/api/servers/${enc(guildId)}/bots`),
   serverBotSettings: (guildId, botId) => json(botConfigSchema, "GET", `/api/servers/${enc(guildId)}/bots/${enc(botId)}/settings`),
   setServerBotSettings: (guildId, botId, patch) => json(botConfigSchema, "PATCH", `/api/servers/${enc(guildId)}/bots/${enc(botId)}/settings`, patch),
   serverBotChannels: async (guildId, botId) => (await json(configChannelsSchema, "GET", `/api/servers/${enc(guildId)}/bots/${enc(botId)}/channels`)).channels,
   serverBotRoles: async (guildId, botId) => (await json(configRolesSchema, "GET", `/api/servers/${enc(guildId)}/bots/${enc(botId)}/roles`)).roles,
   previewConfigTargets: (botId) => json(configTargetsSchema, "GET", `/api/bots/${enc(botId)}/config/preview-targets`),
+  serverBotMembers: async (guildId, botId, q) => (await json(serverMembersSchema, "GET", `/api/servers/${enc(guildId)}/bots/${enc(botId)}/members?q=${enc(q)}`)).members,
   setBotConfig: (id, patch, preview = false, guild) => json(botConfigSchema, "PATCH", `/api/bots/${enc(id)}/config?preview=${preview}${guild ? `&guild=${enc(guild)}` : ""}`, patch),
   botSecrets: (id) => json(botSecretsSchema, "GET", `/api/bots/${enc(id)}/secrets`),
   setBotSecret: (id, name, value, hosts, inBody) => json(botSecretSchema, "PUT", `/api/bots/${enc(id)}/secrets/${enc(name)}`, { value, hosts, inBody }),

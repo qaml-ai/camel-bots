@@ -5,6 +5,8 @@ import { isKit2Data, isKit2Method, KIT2_ACCESS, kit2Book, kit2Call, kit2Data, ty
 import { KIT2_TREES, MODERATION_TREE } from "./pages-kit2-trees";
 import { isTemplateData, isTemplateMethod, templateBook, templateCall, templateData, templateMode, type ModBook } from "./pages-template";
 import { TEMPLATE_MODERATION_TREE } from "./pages-template-trees";
+import { GIVEAWAYS_TREE, isKit3Data, isKit3Method, KIT3_ACCESS, kit3Book, kit3Call, kit3Data, type Kit3Book } from "./pages-kit3-forms";
+import { isKit3Data as isKit3PartsData, isKit3Method as isKit3PartsMethod, KIT3_ACCESS as KIT3_PARTS_ACCESS, kit3Data as kit3PartsData, KIT3_TREES } from "./pages-kit3";
 import { LEADERBOARD_TREE, TICKETS_TREE } from "./pages-trees";
 
 /**
@@ -21,8 +23,8 @@ import { LEADERBOARD_TREE, TICKETS_TREE } from "./pages-trees";
  */
 
 const ITEM_ACCESS = {
-  data: { top: "member", week: "member", stats: "guildAdmin", openTickets: "guildAdmin", followups: "guildAdmin", followups_waiting: "guildAdmin", followups_strikes: "guildAdmin", ...KIT2_ACCESS.data },
-  methods: { resetWeek: "guildAdmin", close: "guildAdmin", followup_note: "guildAdmin", followup_done: "guildAdmin", followup_strike: "guildAdmin", followup_ban: "guildAdmin", followup_clear: "guildAdmin", ...KIT2_ACCESS.methods },
+  data: { top: "member", week: "member", stats: "guildAdmin", openTickets: "guildAdmin", followups: "guildAdmin", followups_waiting: "guildAdmin", followups_strikes: "guildAdmin", ...KIT2_ACCESS.data, ...KIT3_ACCESS.data, ...KIT3_PARTS_ACCESS.data },
+  methods: { resetWeek: "guildAdmin", close: "guildAdmin", followup_note: "guildAdmin", followup_done: "guildAdmin", followup_strike: "guildAdmin", followup_ban: "guildAdmin", followup_clear: "guildAdmin", ...KIT2_ACCESS.methods, ...KIT3_ACCESS.methods, ...KIT3_PARTS_ACCESS.methods },
 } as const;
 
 /**
@@ -33,16 +35,16 @@ const ITEM_ACCESS = {
  * `?mockMod=empty,noban` for a new server and a viewer without Ban Members). Kept for the tab, so moving around the
  * app keeps them.
  */
-type KitPages = "kit2" | "fixtures" | "template";
-const KIT_PAGES: readonly string[] = ["kit2", "fixtures", "template"];
+type KitPages = "kit2" | "fixtures" | "kit3" | "template";
+const KIT_PAGES: readonly string[] = ["kit2", "fixtures", "kit3", "template"];
 function kitPages(): KitPages | null {
   const asked = new URLSearchParams(globalThis.window?.location?.search ?? "").get("mockPages");
+  const known = (kept: string | null) => (kept && KIT_PAGES.includes(kept) ? kept as KitPages : null);
   try {
     if (asked) globalThis.sessionStorage?.setItem("mockPages", asked);
-    const kept = asked ?? globalThis.sessionStorage?.getItem("mockPages") ?? null;
-    return kept && KIT_PAGES.includes(kept) ? kept as KitPages : null;
+    return known(asked ?? globalThis.sessionStorage?.getItem("mockPages") ?? null);
   } catch {
-    return asked && KIT_PAGES.includes(asked) ? asked as KitPages : null;
+    return known(asked);
   }
 }
 /** `?mockMod=`, as the mock loaded. */
@@ -69,6 +71,8 @@ interface Book {
   kit2: Kit2Book;
   /** The moderation template's rows, made when its page is first read. */
   template: ModBook | null;
+  /** Kit 3's Giveaways page's. */
+  kit3: Kit3Book;
 }
 
 // `user_id` holds what the server sends for Text/Table `format="user"`: it has already swapped the id for @name.
@@ -88,6 +92,7 @@ const fresh = (preview: boolean, now = Date.now()): Book => ({
   strikes: [{ id: "u-7", name: "Jo", case: 41 }, { id: "u-7", name: "Lu", case: 40 }],
   kit2: kit2Book(now),
   template: null,
+  kit3: kit3Book(now),
 });
 const books = { live: fresh(false), preview: fresh(true) };
 const bookOf = (preview: boolean) => (preview ? books.preview : books.live);
@@ -156,7 +161,7 @@ const FOLLOW_UPS: PageTree = {
 function pagesOf(bot: string, preview = false): Array<{ id: string; title: string; tree: PageTree }> {
   if (bot !== "bot_mochi" && bot !== "b00000000000000aa") return [{ id: "index", title: "Settings", tree: SETTINGS_ONLY }];
   const kit = kitPages();
-  const added = kit === "fixtures" ? [...KIT2_TREES, FOLLOW_UPS] : kit === "kit2" ? [MODERATION_TREE] : kit === "template" ? [TEMPLATE_MODERATION_TREE] : [];
+  const added = kit === "fixtures" ? [...KIT2_TREES, FOLLOW_UPS] : kit === "kit2" ? [MODERATION_TREE] : kit === "kit3" ? [GIVEAWAYS_TREE, ...KIT3_TREES] : kit === "template" ? [TEMPLATE_MODERATION_TREE] : [];
   const pages = [
     { id: "index", title: "Leaderboard", tree: LEADERBOARD_TREE },
     { id: "tickets", title: "Tickets", tree: TICKETS_TREE },
@@ -214,6 +219,7 @@ function dataOf(book: Book, name: string, args: Record<string, unknown>, viewer:
   if (failing(name)) throw new ApiError(500, "handler_error", `Error in data "${name}": Cannot read properties of undefined (reading 'guild')`);
   if (kitPages() === "template" && isTemplateData(name)) return templateData(templateOf(book), name, args, viewer);
   if (isKit2Data(name)) return kit2Data(book.kit2, name, args, viewer);
+  if (isKit3Data(name)) return kit3Data(book.kit3, name);
   switch (name) {
     case "week": {
       const players = book.scores.length;
@@ -260,7 +266,7 @@ export const mockPages = {
       .map(({ id, title, tree }) => ({ id, title, access: tree.access, sourceHash: treeIn(tree, preview).sourceHash, ...(tree === SETTINGS_ONLY ? { generated: true } : {}) }));
   },
   /**
-   * `knowsKits`: the tab says which kit it draws, as every page request of this build does (`kit=2`). One that does not
+   * `knowsKits`: the tab says which kit it draws, as every page request of this build does (`kit=` and PAGE_KIT). One that does not
    * is from before kits, and a page that needs a newer kit starts with the server's line asking it to reload
    * (src/api/page-routes.ts, `RELOAD_LINE`).
    */
@@ -283,7 +289,12 @@ export const mockPages = {
     const book = bookOf(request.preview);
     return request.fetches.map((fetch): PageDataResult => {
       try {
-        if (viewer === "member" && !["top", "week"].includes(fetch.name) && !isKit2Data(fetch.name)) throw new ApiError(403, "forbidden", "You no longer have access");
+        if (viewer === "member" && !["top", "week"].includes(fetch.name) && !isKit2Data(fetch.name) && !isKit3Data(fetch.name) && !isKit3PartsData(fetch.name)) throw new ApiError(403, "forbidden", "You no longer have access");
+        // Kit 3: an answer with messages names the ids in them (`mentions`), as the server's does.
+        if (isKit3PartsData(fetch.name) && !failing(fetch.name)) {
+          const { value, mentions } = kit3PartsData(fetch.name, viewer, Date.now(), fetch.args);
+          return { ok: true, value, ...(mentions ? { mentions } : {}) };
+        }
         return { ok: true, value: structuredClone(dataOf(book, fetch.name, fetch.args, viewer)) };
       } catch (error) {
         const e = error instanceof ApiError ? error : new ApiError(500, "handler_error", String(error));
@@ -300,7 +311,7 @@ export const mockPages = {
     countPageCall();
     checkDraft(request.preview);
     checkVersion(request, request.version);
-    if (viewer === "member" && !isKit2Method(request.method)) throw new ApiError(403, "forbidden", "You no longer have access");
+    if (viewer === "member" && !isKit2Method(request.method) && !isKit3Method(request.method) && !isKit3PartsMethod(request.method)) throw new ApiError(403, "forbidden", "You no longer have access");
     const book = bookOf(request.preview);
     const done = book.calls.get(request.id);
     if (done) return done;
@@ -309,6 +320,9 @@ export const mockPages = {
     // moderation template's.
     if (kitPages() === "template" && isTemplateMethod(request.method)) result = templateCall(templateOf(book), request.method, request.args, viewer);
     else if (isKit2Method(request.method)) result = kit2Call(book.kit2, request.method, request.args, viewer);
+    // Kit 3's: a pick that isn't the server's is 400 field_invalid, and the method never runs.
+    else if (isKit3Method(request.method)) result = kit3Call(book.kit3, request.method, request.args, viewer, request);
+    else if (isKit3PartsMethod(request.method)) result = { ok: true };
     else if ((bot === "bot_mochi" || bot === "b00000000000000aa") && request.method === "resetWeek") {
       book.scores = [];
       result = { ok: true };

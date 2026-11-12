@@ -147,12 +147,15 @@ test("camel-builder's test server", { timeout: 120_000 }, async t => {
     ({ subject: USERS[user].id, context: { builder: "user" }, agent: (await api(cookie, "POST", "/api/builder/session")).body.agentId });
   const asAna = await agentOf(ana, "ana");
   const asBo = await agentOf(bo, "bo");
-  const call = async (name: string, args: Record<string, unknown>, options: { key?: string; as?: Identity; answers?: Record<string, Answer> } = {}) => {
+  const call = async (name: string, args: Record<string, unknown>, options: { key?: string; as?: Identity; run?: string; answers?: Record<string, Answer> } = {}) => {
     const params = {
       name, arguments: args, ...(options.key ? { _meta: { "agent-runtime/idempotencyKey": options.key } } : {}),
       ...(options.answers ? { inputResponses: options.answers } : {}),
     };
-    const result = (await (await mcp(await camelRun.runtime.request(tools, { jsonrpc: "2.0", id: 1, method: "tools/call", params }, options.as ?? asAna))).json()).result;
+    const request = new Request(tools, { method: "POST", headers: { "content-type": "application/json", accept: "application/json, text/event-stream",
+      authorization: `Bearer ${await camelRun.runtime.token(options.as ?? asAna, tools, { claims: options.run ? { req: options.run } : {} })}` },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params }) });
+    const result = (await (await mcp(request)).json()).result;
     if (result.resultType === "input_required") return { error: false, asked: result.inputRequests, value: null, result };
     const text = (result.content[0] as { text: string }).text;
     return { error: result.isError === true, value: result.isError || result._meta?.["camelrun/spawn"] ? text : JSON.parse(text), result };
@@ -423,7 +426,7 @@ test("camel-builder's test server", { timeout: 120_000 }, async t => {
     }
   });
 
-  await t.test("owners read and pick only their bots; workers read only their assigned bot", async () => {
+  await t.test("owners read and pick only their bots; managers read only their assigned bot", async () => {
     const before = copies.calls.length;
     const beforeCounts = counts.length;
     for (const name of ["read_test_server", "pick_test_server"]) {
@@ -435,14 +438,14 @@ test("camel-builder's test server", { timeout: 120_000 }, async t => {
     assert.equal(counts.length, beforeCounts);
     const handed = await call("work_on_bot", { bot, task: "Read the test server's channels and roles" });
     assert.equal(handed.error, false, handed.value);
-    const agent = handed.result._meta["camelrun/spawn"].agent;
-    const worker: Identity = { subject: USERS.ana.id, context: { builder: "worker", bot }, agent, parentAgentId: asAna.agent, rootAgentId: asAna.agent };
+    const worker: Identity = { subject: USERS.ana.id, context: { builder: "manager", bot }, agent: handed.value.agentId };
+    const run = handed.value.brief;
     copies.sources.set(bot, source);
-    const own = await call("read_test_server", { bot }, { as: worker });
+    const own = await call("read_test_server", { bot }, { as: worker, run });
     assert.equal(own.error, false, own.value);
     assert.deepEqual(own.value.bot, found);
     assert.deepEqual(counts.slice(beforeCounts), [["read_test_server", { owner: USERS.ana.id, bot, actor: "" }]]);
-    const other = await call("read_test_server", { bot: "plain" }, { as: worker });
+    const other = await call("read_test_server", { bot: "plain" }, { as: worker, run });
     assert.equal(other.error, true);
     assert.match(other.value, /You work on your own bot only/);
     const listed = (await (await mcp(await camelRun.runtime.request(tools, { jsonrpc: "2.0", id: 1, method: "tools/list", params: {} }, worker))).json()).result.tools as Array<{ name: string; description: string }>;
