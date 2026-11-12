@@ -615,13 +615,15 @@ async function people(args: Args, who: PageCaller, ctx: Ctx, core: ModCore) {
     strikes: row.strikes, next: next(steps, row.strikes), last_at: row.last_at, cases: row.cases })), total: found[0]?.total ?? 0 };
 }
 
-async function absentLine(ctx: Ctx, guild: string, member: string, now: number): Promise<string> {
+/** Where someone not in the server is: banned (for a while), or not in it. */
+async function absentLine(ctx: Ctx, guild: string, member: string, now: number): Promise<{ line: string; banned: boolean }> {
   const [timer] = await ctx.sql.query<{ due: number }>(
     "select due from core_timers where guild = ? and module = 'moderation' and kind = 'unban' and key = ?", guild, member);
-  if (timer) return PAGE.bannedFor(leftWords(timer.due - now));
+  if (timer) return { line: PAGE.bannedFor(leftWords(timer.due - now)), banned: true };
   const [c] = await ctx.sql.query<Case>(
     "select * from moderation_cases where guild_id = ? and user_id = ? and kind in ('ban','discord-ban','unban','discord-unban') order by case_id desc limit 1", guild, member);
-  return c && (c.kind === "ban" || c.kind === "discord-ban") && !["undone", "accepted"].includes(c.status) && !fieldOf(c, "Length") ? PAGE.banned : PAGE.notIn;
+  const banned = Boolean(c && (c.kind === "ban" || c.kind === "discord-ban") && !["undone", "accepted"].includes(c.status) && !fieldOf(c, "Length"));
+  return { line: banned ? PAGE.banned : PAGE.notIn, banned };
 }
 
 async function person(args: Args, who: PageCaller, ctx: Ctx, core: ModCore) {
@@ -631,16 +633,17 @@ async function person(args: Args, who: PageCaller, ctx: Ctx, core: ModCore) {
   const view = viewer(who);
   const may = async (verb: string) => core.mayActOn(guild, who.user.id, member, verb).then(why => why === null).catch(() => false);
   const botMay = async (verb: string) => core.botMayActOn(guild, member, verb).then(why => why === null).catch(() => false);
-  const now_line = !found ? await absentLine(ctx, guild, member, now)
-    : (found.timedOutUntil ?? 0) > now ? PAGE.timedOutFor(leftWords(found.timedOutUntil! - now)) : "";
+  const absent = found ? null : await absentLine(ctx, guild, member, now), banned = absent?.banned === true;
+  const now_line = absent ? absent.line : (found!.timedOutUntil ?? 0) > now ? PAGE.timedOutFor(leftWords(found!.timedOutUntil! - now)) : "";
   return {
     account_at: accountMadeAt(member), ...(found ? { joined_at: found.joinedAt } : {}), strikes, next: next(steps, strikes),
     warn_line: warnLine(steps, strikes), told_line: settings.dm ? PAGE.toldOn : PAGE.toldOff(settingsCommand(ctx)),
     ...(now_line ? { now_line } : {}),
-    can_warn: await view.may("timeout") && await may("warn"),
+    // Someone banned has nothing to ban or warn, as Discord's Bans list: lifting it is the ban case's Undo.
+    can_warn: !banned && await view.may("timeout") && await may("warn"),
     can_timeout: Boolean(found) && await view.may("timeout") && await may("time out") && await botMay("time out"),
     can_kick: Boolean(found) && await view.may("kick") && await may("kick") && await botMay("kick"),
-    can_ban: await view.may("ban") && await may("ban") && await botMay("ban"),
+    can_ban: !banned && await view.may("ban") && await may("ban") && await botMay("ban"),
     can_allow: member !== who.user.id && await view.staff() && await stopped(ctx, guild, member),
   };
 }

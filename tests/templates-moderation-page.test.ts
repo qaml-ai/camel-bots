@@ -823,7 +823,8 @@ test("a member's window: their strikes, what the next one brings, Warn's line wi
   const away = [IDS.bo, FAY, ELI].map(id => `${GUILD}:${id}`);
   for (const key of away) rig.inServer.set(key, null);
   TIMED_OUT.set(IDS.cy, Date.now() + 2 * HOUR + 5 * 60_000);
-  const flagsFor = (inServer: boolean, allow = false) => ({ can_warn: true, can_timeout: inServer, can_kick: inServer, can_ban: true, can_allow: allow });
+  // Look ruling 2: someone banned has no Warn and no Ban (unbanning is the ban case's Undo); someone who left keeps both.
+  const flagsFor = (inServer: boolean, allow = false, banned = false) => ({ can_warn: !banned, can_timeout: inServer, can_kick: inServer, can_ban: !banned, can_allow: allow });
   const day = `1${NBSP}day timeout`;
   try {
     const cy = await read(rig, "person", { member: IDS.cy });
@@ -831,9 +832,9 @@ test("a member's window: their strikes, what the next one brings, Warn's line wi
     assert.deepEqual(cy, { account_at: madeAt(IDS.cy), joined_at: cy.joined_at, strikes: 1, next: day, warn_line: `That will be strike 2. It sets off a 1${NBSP}day timeout.`,
       told_line: TOLD_ON, now_line: "Timed out for 2 more hours.", ...flagsFor(true) });
     assert.deepEqual(await read(rig, "person", { member: IDS.bo }), { account_at: madeAt(IDS.bo), strikes: 2, next: "Kick", warn_line: "That will be strike 3. It sets off a kick.",
-      told_line: TOLD_ON, now_line: "Banned.", ...flagsFor(false) });
+      told_line: TOLD_ON, now_line: "Banned.", ...flagsFor(false, false, true) });
     assert.deepEqual(await read(rig, "person", { member: FAY }), { account_at: madeAt(FAY), strikes: 0, next: "No timeout yet.", warn_line: "That will be strike 1.",
-      told_line: TOLD_ON, now_line: "Banned for 6 more days.", ...flagsFor(false) });
+      told_line: TOLD_ON, now_line: "Banned for 6 more days.", ...flagsFor(false, false, true) });
     assert.deepEqual(await read(rig, "person", { member: ELI }), { account_at: madeAt(ELI), strikes: 1, next: day, warn_line: `That will be strike 2. It sets off a 1${NBSP}day timeout.`,
       told_line: TOLD_ON, now_line: "Not in the server.", ...flagsFor(false) });
     // In the server and not timed out: no now line. Their appeals were stopped: Allow appeals.
