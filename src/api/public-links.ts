@@ -1,3 +1,4 @@
+import { invalidateServerCommands, queueServerCommandSync } from "../discord/server-commands.ts";
 import { createHmac, randomInt } from "node:crypto";
 import { transaction, type Db, type Sql } from "../db.ts";
 import type { BotManifest } from "../types.ts";
@@ -255,10 +256,13 @@ export class PublicLinks {
       if (block) await sql.query(`insert into bot_public_blocks (bot, guild, blocked_by) select bot, guild, $2 from bot_public_servers where bot = $1
         on conflict (bot, guild) do update set blocked_by = excluded.blocked_by, blocked_at = now()`, [bot, user]);
       await sql.query("delete from discord_bindings where bot = $1 and guild = any($2::text[])", [bot, guilds]);
+      const app = (await sql.query("select app from discord_bots where bot = $1", [bot])).rows[0]?.app ?? null;
       await sql.query("delete from bot_public_servers where bot = $1", [bot]);
       await queueGuilds(sql, guilds);
+      for (const guild of guilds) await queueServerCommandSync(sql, app, guild);
       return guilds;
     });
+    if (remove) invalidateServerCommands(this.db, bot);
     // Start every leave even if one server's gateway is unavailable.
     await this.leaveVoice(bot, guilds);
     for (const guild of guilds) this.syncLater(bot, guild);
@@ -298,11 +302,14 @@ export class PublicLinks {
         on conflict (bot, guild) do update set blocked_by = excluded.blocked_by, blocked_at = now()`, [bot, guild, user]);
       await sql.query("delete from bot_public_adds where guild = $2 and code in (select code from bot_public_links where bot = $1)", [bot, guild]);
       await sql.query("delete from discord_bindings where bot = $1 and guild = $2", [bot, guild]);
+      const app = (await sql.query("select app from discord_bots where bot = $1", [bot])).rows[0]?.app ?? null;
       await sql.query("delete from bot_public_servers where bot = $1 and guild = $2", [bot, guild]);
       await queueGuilds(sql, [guild]);
+      await queueServerCommandSync(sql, app, guild);
       return row;
     });
     if (!removed) return;
+    invalidateServerCommands(this.db, bot, guild);
     await this.leaveVoice(bot, [guild]);
     invalidatePublicServers(this.db, bot);
     await recordChange(this.db, bot, user, "public_server_removed", { guild, ...(removed.name ? { server: removed.name } : {}), blocked: block });

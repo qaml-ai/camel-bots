@@ -60,7 +60,7 @@ test("both hosts check rights on every call and select only call.guild.id", asyn
   const directory = new MemoryBotDirectory();
   await directory.createBot({ id: BOT, name: "mochi" });
   const writes: unknown[][] = [];
-  const store = { replace: async (...args: unknown[]) => { writes.push(args); return { commands: args[4] }; } } as unknown as ServerCommands;
+  const store = { replace: async (...args: unknown[]) => { writes.push(args); return { commands: args[3] === "commands" ? args[4] : [], forms: args[3] === "forms" ? args[4] : {} }; } } as unknown as ServerCommands;
   const rest = { within() { return this; } } as unknown as DiscordRest;
   for (const ownApp of [false, true]) {
     await directory.setApp(BOT, ownApp ? "300000000000000001" : null);

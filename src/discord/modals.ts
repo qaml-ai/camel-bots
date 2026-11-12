@@ -139,8 +139,8 @@ export function modalProblems(at: string, value: unknown): string[] {
 }
 
 /** A command's form: its own, or the manifest's `modals` entry it names (undefined when there is none such). */
-export function commandModal(manifest: Pick<BotManifest, "modals">, modal: BotModal | string | undefined): BotModal | undefined {
-  return typeof modal === "string" ? manifest.modals?.[modal] : modal;
+export function commandModal(manifest: Pick<BotManifest, "modals">, modal: BotModal | string | undefined, stored: Record<string, BotModal> = {}): BotModal | undefined {
+  return typeof modal === "string" ? (Object.hasOwn(stored, modal) ? stored[modal] : manifest.modals?.[modal]) : modal;
 }
 
 /** The interaction response that opens a form, with the custom id its submit will carry. */

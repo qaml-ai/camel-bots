@@ -755,18 +755,19 @@ export class Dispatcher {
     const deadline = () => clock.callEnd();
     const modals = Object.keys(manifest.modals ?? {});
     const serverCommands = new ServerCommands(this.options.db);
+    const serverModalNames = event.guild ? Object.keys((await serverCommands.read(event.bot, event.guild)).forms) : [];
     // Its moderation and role actions go in its logs, with the handler's own, and so does what the host did other than
     // asked so the event could go on (as warnings).
     const log = (message: string, level: "info" | "warn" = "info") => { logs.push({ level, message: `camel: ${message}`, at: Date.now() }); };
     if (!app) {
       // On the shared app, its DM messages start with its name line, have its button, and are counted.
       const inDms = { ...(profile ? this.inDms(profile) : {}), ...(this.options.dms ? { dms: this.options.dms } : {}) };
-      return { host: new DiscordBotHost({ ...this.options.discord, publicLinkOn, publicConsent: consent ?? (hasOtherServers ? await publicServers(this.options.db, event.bot, this.options.publicUrl ?? "https://bots.camelai.com") : undefined), event, capabilities, modals, serverCommands, log, deadline, ...(rateWaitMs ? { rateWaitMs } : {}), ...(moderationWaitMs ? { moderationWaitMs } : {}), ...(share ? { share } : {}), ...inDms }), shared: true };
+      return { host: new DiscordBotHost({ ...this.options.discord, publicLinkOn, publicConsent: consent ?? (hasOtherServers ? await publicServers(this.options.db, event.bot, this.options.publicUrl ?? "https://bots.camelai.com") : undefined), event, capabilities, modals, serverCommands, serverModalNames, log, deadline, ...(rateWaitMs ? { rateWaitMs } : {}), ...(moderationWaitMs ? { moderationWaitMs } : {}), ...(share ? { share } : {}), ...inDms }), shared: true };
     }
     if (!apps) throw new Error("bring-your-own Discord apps are not configured on this server");
     const client = await apps.client(app);
     const { personas: _, ...shared } = this.options.discord;
-    return { host: new DiscordBotHost({ ...shared, rest: client.rest, applicationId: app, ownApp: true, event, capabilities, modals, serverCommands, log, deadline, ...(rateWaitMs ? { rateWaitMs } : {}), ...(moderationWaitMs ? { moderationWaitMs } : {}), ...(share ? { share } : {}) }), shared: false };
+    return { host: new DiscordBotHost({ ...shared, rest: client.rest, applicationId: app, ownApp: true, event, capabilities, modals, serverCommands, serverModalNames, log, deadline, ...(rateWaitMs ? { rateWaitMs } : {}), ...(moderationWaitMs ? { moderationWaitMs } : {}), ...(share ? { share } : {}) }), shared: false };
   }
 
   /**
@@ -1413,7 +1414,9 @@ export class Dispatcher {
     // says when it can't read replies: the draft's `dmChat`, else as the live bot.
     const profile = await directory.bot(bot).catch(() => null);
     const reads = profile && !profile.app ? request.manifest.dmChat ?? await directory.dmChats(bot).catch(() => true) : true;
+    const serverForms = generation !== undefined && event.guild ? (await new PreviewServerCommands(this.options.db).read(bot, generation, event.guild)).forms : {};
     const discord = new RecordingDiscordHost(event, {
+      serverModalNames: Object.keys(serverForms),
       commandPrefix: profile?.app ? "" : profile?.name ?? "",
       ...(generation !== undefined ? { serverCommands: new PreviewServerCommands(this.options.db).writer(bot, generation, request.manifest) } : {}),
       ...(count ? { caught: count } : {}),

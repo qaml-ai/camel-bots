@@ -124,6 +124,7 @@ export function invalidateServerCommands(db: Db, bot?: string, guild?: string): 
 export async function forgetServerCommands(sql: Sql, app: string | null, guild: string): Promise<void> {
   await sql.query(`select g.bot from discord_bindings g join discord_bots d using (bot)
     where g.guild = $1 and d.app is not distinct from $2::text order by g.bot for update of g`, [guild, app]);
+  await queueServerCommandSync(sql, app, guild);
   await sql.query(`delete from bot_server_commands where guild_id = $1
     and bot_id in (select bot from discord_bots where app is not distinct from $2::text)`, [guild, app]);
 }
@@ -151,7 +152,7 @@ export async function withServerCommandLock<T>(db: Db, app: string, guild: strin
   }
 }
 
-const DAY_REFUSAL = "This app can try at most 50 new command names in this server per day. Keep the current names or try again tomorrow (UTC).";
+export const SERVER_COMMAND_DAY_REFUSAL = "This app can try at most 50 new command names in this server per day. Keep the current names or try again tomorrow (UTC).";
 /**
  * Call immediately before each own-app guild write, including retries, with names absent from Discord's last GET.
  * The counter commits before the HTTP attempt, including failed attempts. The caller holds withServerCommandLock.
@@ -159,25 +160,44 @@ const DAY_REFUSAL = "This app can try at most 50 new command names in this serve
 export async function chargeServerCommandNames(sql: Sql | Db, bot: string, app: string, guild: string, names: readonly string[]): Promise<void> {
   const count = new Set(names).size;
   if (!count) return;
-  if (count > SERVER_COMMAND_LIMITS.newNames) refusedLimit(bot, 50, DAY_REFUSAL);
+  if (count > SERVER_COMMAND_LIMITS.newNames) refusedLimit(bot, 50, SERVER_COMMAND_DAY_REFUSAL);
   const { rowCount } = await sql.query(`
     insert into server_command_name_attempts (app_id, guild_id, names) values ($1, $2, $3)
     on conflict (app_id, guild_id, day) do update set names = server_command_name_attempts.names + excluded.names
     where server_command_name_attempts.names + excluded.names <= $4 returning names`, [app, guild, count, SERVER_COMMAND_LIMITS.newNames]);
-  if (!rowCount) refusedLimit(bot, 50, DAY_REFUSAL);
+  if (!rowCount) refusedLimit(bot, 50, SERVER_COMMAND_DAY_REFUSAL);
   await sql.query("delete from server_command_name_attempts where app_id = $1 and guild_id = $2 and day < (now() at time zone 'UTC')::date", [app, guild]);
 }
 
-/** RUN 2 supplies the durable debounced worker. Called in the same transaction as each new revision. */
-export async function enqueueServerCommands(_sql: Sql, _bot: string, _guild: string, _revision: number): Promise<void> {}
+/** Queue the app's current state, in the same transaction as the change. A later save gets its own revision. */
+export async function enqueueServerCommands(sql: Sql, bot: string, guild: string, revision: number): Promise<void> {
+  const { rows: [profile] } = await sql.query<{ app: string | null }>("select app from discord_bots where bot = $1", [bot]);
+  if (profile) await queueServerCommandSync(sql, profile.app, guild, revision);
+}
+
+/** The queue has its own revision: shared-app jobs can cover several bots' page revisions. Every enqueue advances it. */
+export async function queueServerCommandSync(sql: Sql | Db, app: string | null, guild: string, revision?: number): Promise<void> {
+  await sql.query(`insert into server_command_syncs (app_id, guild_id, revision, due_at)
+    values ($1, $2, coalesce($3, nextval('bot_server_commands_revision')), now() + interval '2 seconds')
+    on conflict (app_id, guild_id) do update set revision = nextval('bot_server_commands_revision'),
+      due_at = now() + interval '2 seconds', attempts = 0, error = null`, [app ?? "", guild, revision ?? null]);
+}
+
+/** Queue every current binding after a lifecycle change. Removed or moved scopes are queued from their saved keys. */
+export async function queueBotServerCommands(sql: Sql | Db, bot: string): Promise<void> {
+  const { rows } = await sql.query<{ app: string | null; guild: string }>(
+    "select d.app, g.guild from discord_bots d join discord_bindings g using (bot) where d.bot = $1 order by g.guild", [bot]);
+  for (const row of rows) await queueServerCommandSync(sql, row.app, row.guild);
+}
 
 export class ServerCommands {
   private readonly db: Db;
+  private readonly sql: Sql | Db;
   private readonly enqueue: typeof enqueueServerCommands;
-  constructor(db: Db, enqueue = enqueueServerCommands) { this.db = db; this.enqueue = enqueue; }
+  constructor(db: Db, enqueue = enqueueServerCommands, sql: Sql | Db = db) { this.db = db; this.enqueue = enqueue; this.sql = sql; }
 
   /** Uncached: a submit or a sync must compare the current revision, including after a delete. */
-  async get(bot: string, guild: string, sql: Sql | Db = this.db): Promise<ServerCommandRow | null> {
+  async get(bot: string, guild: string, sql: Sql | Db = this.sql): Promise<ServerCommandRow | null> {
     return (await sql.query<ServerCommandRow>("select commands, forms, revision, updated_at, updated_by, synced_at, sync_error from bot_server_commands where bot_id = $1 and guild_id = $2", [bot, guild])).rows[0] ?? null;
   }
 
@@ -186,6 +206,20 @@ export class ServerCommands {
       const row = await this.get(bot, guild);
       return { commands: row?.commands ?? [], forms: row?.forms ?? {} };
     });
+  }
+
+  /** A stale writer cannot report success or failure against a later page save. */
+  async synced(bot: string, guild: string, revision: number, error: string | null): Promise<void> {
+    await this.sql.query(`update bot_server_commands set synced_at = now(), sync_error = $4
+      where bot_id = $1 and guild_id = $2 and revision = $3`, [bot, guild, revision, error]);
+  }
+
+  async failed(bot: string, guild: string, revision: number, error: string): Promise<void> {
+    await this.sql.query("update bot_server_commands set sync_error = $4 where bot_id = $1 and guild_id = $2 and revision = $3", [bot, guild, revision, error]);
+  }
+
+  async charge(bot: string, app: string, guild: string, names: readonly string[]): Promise<void> {
+    await chargeServerCommandNames(this.sql, bot, app, guild, names);
   }
 
   async replace(bot: string, guild: string, user: string, kind: "commands" | "forms", value: unknown): Promise<ServerCommandRow> {
@@ -213,7 +247,7 @@ export class ServerCommands {
         const newNames = commands.filter(command => !before?.commands.some(old => old.name === command.name)).length;
         const { rows: [attempts] } = await sql.query<{ names: number }>("select names from server_command_name_attempts where app_id = $1 and guild_id = $2 and day = (now() at time zone 'UTC')::date", [profile.app, guild]);
         // Preflight only: the worker charges actual HTTP attempts, with the names Discord has, retries included.
-        if (newNames + (attempts?.names ?? 0) > SERVER_COMMAND_LIMITS.newNames) refusedLimit(bot, 50, DAY_REFUSAL);
+        if (newNames + (attempts?.names ?? 0) > SERVER_COMMAND_LIMITS.newNames) refusedLimit(bot, 50, SERVER_COMMAND_DAY_REFUSAL);
       }
       await sql.query("delete from bot_server_command_changes where bot_id = $1 and guild_id = $2 and at <= now() - interval '1 hour'", [bot, guild]);
       await sql.query("insert into bot_server_command_changes (bot_id, guild_id) values ($1, $2)", [bot, guild]);
@@ -234,6 +268,8 @@ export class ServerCommands {
   async delete(bot: string, guild: string): Promise<void> {
     await transaction(this.db, async sql => {
       await sql.query("select 1 from discord_bindings where bot = $1 and guild = $2 for update", [bot, guild]);
+      const { rows: [profile] } = await sql.query<{ app: string | null }>("select app from discord_bots where bot = $1", [bot]);
+      if (profile) await queueServerCommandSync(sql, profile.app, guild);
       await sql.query("delete from bot_server_commands where bot_id = $1 and guild_id = $2", [bot, guild]);
     });
     invalidateServerCommands(this.db, bot, guild);

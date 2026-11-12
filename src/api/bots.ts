@@ -1,3 +1,4 @@
+import { PreviewServerCommands, previewServerManifest } from "../app/preview-server-commands.ts";
 import { otherServerSql } from "./other-servers.ts";
 import { BotConfig, configGuilds, liveConfigDeclaration, previewConfigScope } from "../app/bot-config.ts";
 import { CONFIG_CHANNEL_KINDS, configValueProblem, isPickerField, pickedIds, type ConfigChannelKind, type ConfigOverrides, type ConfigPatch, type ConfigSchema } from "../shared/bot-config.ts";
@@ -2336,7 +2337,7 @@ export class Bots {
           const given = previewForm(form, { fields, selected, checked }, uploads, base.user, made);
           return {
             // A select's form carries what was chosen, as live; a command's, the command's name and group.
-            ...base, kind: "interaction", customId: spec?.name ?? customId, permissions, ...(spec?.group ? { group: spec.group } : {}), ...(modal ? { modal } : {}), ...(modal && values?.length ? { values } : {}), ...given, ...(modal ? { message: { id: messageId } } : {}),
+            ...base, kind: "interaction", customId: spec?.name ?? customId, permissions, ...(spec?.group ? { group: spec.group } : {}), ...(modal ? { modal } : typeof spec?.modal === "string" ? { modal: spec.modal } : {}), ...(modal && values?.length ? { values } : {}), ...given, ...(modal ? { message: { id: messageId } } : {}),
             interaction: { id: id(), token: "preview", ...(spec?.ephemeral ? { ephemeral: true } : {}) },
           };
         };
@@ -2359,7 +2360,7 @@ export class Bots {
           if (form) {
             refuse(spec!, customId);
             const given = previewForm(form, {}, [], base.user, made);
-            return { ...base, kind: "interaction", customId: spec!.name, permissions, ...(spec!.group ? { group: spec!.group } : {}), ...given, interaction: { id: id(), token: "preview", ...(spec!.ephemeral ? { ephemeral: true } : {}) } };
+            return { ...base, kind: "interaction", customId: spec!.name, permissions, ...(spec!.group ? { group: spec!.group } : {}), ...(typeof spec!.modal === "string" ? { modal: spec!.modal } : {}), ...given, interaction: { id: id(), token: "preview", ...(spec!.ephemeral ? { ephemeral: true } : {}) } };
           }
           return {
             ...base, kind: "interaction", customId, permissions, ...(values ? { values: picks?.values ?? values } : {}), ...(picks?.resolved ? { resolved: picks.resolved } : {}),
@@ -2388,8 +2389,9 @@ export class Bots {
       if (!bundled.ok) {
         return await runs.finish(bot, seq, { ok: false, reason: "build", error: `The ${draft ? "draft" : "saved code"} does not build: ${bundled.problems.map(problem => problem.message).join("; ")}`, wallMs: 0, logs: [] }, []);
       }
+      const pageSet = base.guild ? await new PreviewServerCommands(this.deps.db).read(bot, previewGeneration, base.guild) : { commands: [], forms: {} };
       const result = await this.deps.dispatcher.preview({
-        bot, owner: user.id, store: previewStore(bot, previewGeneration), script: bundled.script, manifest: bundled.manifest, event: event(bundled),
+        bot, owner: user.id, store: previewStore(bot, previewGeneration), script: bundled.script, manifest: bundled.manifest, event: event({ ...bundled, manifest: previewServerManifest(bundled.manifest, pageSet) }),
         ...(copied ? { copied } : {}),
         preview: { generation: previewGeneration, code: draft ? "draft" : "saved", actor },
       });
@@ -2512,7 +2514,9 @@ export class Bots {
       const { previewGeneration } = await this.worked(user, bot);
       const bundled = draft?.problems.length ? null : await this.bundle(bot, draft?.files);
       if (!bundled?.ok) return undefined;
-      const { manifest } = bundled;
+      const copied = await this.deps.copies?.read(user, bot).catch(() => null);
+      const pageSet = await new PreviewServerCommands(this.deps.db).read(bot, previewGeneration, copied?.copy?.guild ?? PREVIEW_GUILD);
+      const manifest = previewServerManifest(bundled.manifest, pageSet);
       const [set, { rows }] = await Promise.all([
         this.schedules.list(bot, previewGeneration),
         this.deps.db.query<{ actions: PreviewAction[] }>("select actions from preview_runs where bot = $1 and kind = 'run' and actions is not null order by seq desc limit 20", [bot]),

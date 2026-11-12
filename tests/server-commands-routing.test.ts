@@ -1,0 +1,106 @@
+// Pure edge and preview routing: no database or Discord requests.
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import type { BotModal } from "../src/types.ts";
+import type { RawInteraction } from "../src/discord/api.ts";
+import { MemoryBotDirectory, type BotDirectory } from "../src/discord/directory.ts";
+import { FORM_CHANGED, FORM_GONE, NOT_AVAILABLE, route, routeApp } from "../src/discord/interactions.ts";
+import { formCustomId, parseFormCustomId, revisionFormCustomId, toDiscordMessage } from "../src/discord/validate.ts";
+import type { ServerCommandRow, ServerCommands } from "../src/discord/server-commands.ts";
+import { previewServerManifest } from "../src/app/preview-server-commands.ts";
+import { commandModal } from "../src/discord/modals.ts";
+
+const bot = { id: "b0000000000000001", name: "mochi" };
+const guild = "100000000000000001", other = "100000000000000002", app = "300000000000000001";
+const form: BotModal = { title: "This server's form", fields: [{ id: "question", label: "Question" }] };
+const manifestForm = { ...form, title: "Manifest form" };
+const base: RawInteraction = { id: "110000000000000001", application_id: app, type: 2, token: "test", guild_id: guild, channel_id: "400000000000000001",
+  member: { user: { id: "200000000000000001", username: "Ana" }, permissions: "0" } };
+async function fixture() {
+  const directory: BotDirectory = new MemoryBotDirectory();
+  await directory.createBot(bot); await directory.bind(bot.id, guild, []); await directory.bind(bot.id, other, []);
+  await directory.setManifest(bot.id, { commands: [{ name: "fixed", description: "Fixed", modal: "ticket", ephemeral: true }], modals: { ticket: manifestForm } });
+  let row: ServerCommandRow | null = { commands: [{ name: "rules", description: "Rules", ephemeral: true }, { name: "apply", description: "Apply", form: "ticket", ephemeral: true }], forms: { ticket: form, custom: form }, revision: 42,
+    updated_at: new Date(), updated_by: "Ana", synced_at: null, sync_error: null };
+  directory.serverCommands = { get: async (_bot: string, server: string) => server === guild ? row : null,
+    read: async (_bot: string, server: string) => server === guild && row ? structuredClone(row) : { commands: [], forms: {} } } as unknown as ServerCommands;
+  return { directory, get: () => row!, set: (value: ServerCommandRow | null) => { row = value; } };
+}
+const shared = (name: string): RawInteraction => ({ ...base, data: { name: "mochi", options: [{ type: 1, name }] } });
+const own = (name: string, server = guild): RawInteraction => ({ ...base, guild_id: server, data: { name, guild_id: server } });
+const click = (name = "ticket", customId = "open"): RawInteraction => ({ ...base, type: 3, data: { custom_id: formCustomId(bot.id, name, customId) }, message: { id: "500000000000000001" } });
+const submit = (opened: any, from?: RawInteraction): RawInteraction => ({ ...base, type: 5, ...(from?.message ? { message: from.message } : {}), data: { custom_id: opened.modal.data.custom_id, components: [{ type: 18, component: { type: 4, custom_id: "question", value: "Answer" } }] } });
+
+test("shared and own apps route saved commands only in their server, with ephemeral and no options", async () => {
+  const { directory } = await fixture();
+  for (const result of [await route(directory, shared("rules")), await routeApp(directory, bot, { ...own("rules"), data: { ...own("rules").data, options: [{ name: "stale", type: 3, value: "ignored" }] } })]) {
+    assert.ok(result.ok && "event" in result);
+    if (!result.ok || !("event" in result) || result.event.kind !== "command") assert.fail();
+    assert.equal(result.event.name, "rules"); assert.equal(result.event.interaction.ephemeral, true); assert.deepEqual(result.event.options, {}); assert.equal(result.event.group, undefined);
+  }
+  assert.deepEqual(await routeApp(directory, bot, own("rules", other)), { ok: false, message: NOT_AVAILABLE });
+  assert.deepEqual(await routeApp(directory, bot, own("foreign")), { ok: false, message: NOT_AVAILABLE });
+  assert.deepEqual(await routeApp(directory, bot, own("fixed")), { ok: false, message: NOT_AVAILABLE });
+  assert.deepEqual(await routeApp(directory, bot, { ...own("rules"), data: { name: "rules" } }), { ok: false, message: NOT_AVAILABLE });
+});
+
+test("stored forms override manifest forms, including command forms, and bind submits to the opened revision", async () => {
+  for (const kind of ["shared", "own", "manifest", "button", "select"] as const) {
+    const { directory, get, set } = await fixture();
+    const input = kind === "shared" ? shared("apply") : kind === "own" ? own("apply") : kind === "manifest" ? shared("fixed") : click();
+    if (kind === "select") input.data!.values = ["one", "two"];
+    const opened = kind === "own" ? await routeApp(directory, bot, input) : await route(directory, input);
+    assert.ok(opened.ok && "modal" in opened);
+    if (!opened.ok || !("modal" in opened)) assert.fail();
+    assert.equal(opened.modal.data.title, form.title);
+    assert.ok(opened.modal.data.custom_id.length <= 100);
+    assert.equal(parseFormCustomId(opened.modal.data.custom_id, true)?.revision, 42);
+    const posted = submit(opened, input);
+    const result = kind === "own" ? await routeApp(directory, bot, posted) : await route(directory, posted);
+    assert.ok(result.ok && "event" in result);
+    if (!result.ok || !("event" in result) || result.event.kind !== "interaction") assert.fail();
+    assert.equal(result.event.modal, "ticket"); assert.deepEqual(result.event.fields, { question: "Answer" });
+    assert.equal(result.event.customId, kind === "manifest" ? "fixed" : kind === "shared" || kind === "own" ? "apply" : "open");
+    if (kind === "select") assert.deepEqual(result.event.values, ["one", "two"]);
+    if (!input.message) assert.equal(result.event.interaction.ephemeral, true);
+    set({ ...get(), revision: 43, forms: { ticket: { ...form, title: "Replacement" } } });
+    assert.deepEqual(kind === "own" ? await routeApp(directory, bot, posted) : await route(directory, posted), { ok: false, message: FORM_CHANGED });
+    set(null);
+    assert.deepEqual(await route(directory, posted), { ok: false, message: FORM_CHANGED });
+  }
+});
+
+test("forms do not leak across servers and an overlong revision id is refused with words", async () => {
+  const { directory } = await fixture();
+  const inOther = await route(directory, { ...click(), guild_id: other });
+  assert.ok(inOther.ok && "modal" in inOther);
+  if (inOther.ok && "modal" in inOther) assert.equal(inOther.modal.data.title, manifestForm.title);
+  assert.deepEqual(await route(directory, { ...click("custom"), guild_id: other }), { ok: false, message: FORM_GONE });
+  const tooLong = await route(directory, click("ticket", "x".repeat(100 - `f:${bot.id}:ticket:`.length)));
+  assert.deepEqual(tooLong, { ok: false, message: "This form's command or button id is too long. Shorten its name or customId." });
+  const max = revisionFormCustomId(bot.id, "x".repeat(32), 2147483647, "y".repeat(32));
+  assert.ok(max.length <= 100);
+});
+
+test("buttons accept the current server's stored names; previews merge the same commands and forms", async () => {
+  const { directory, get } = await fixture();
+  const message = { content: "Open it", components: [{ type: "row" as const, components: [{ type: "button" as const, label: "Open", customId: "open", modal: "custom" }] }] };
+  assert.doesNotThrow(() => toDiscordMessage(message, { bot: bot.id, allowEphemeral: false, modals: new Set(["ticket"]), serverModals: new Set(["custom"]) }));
+  assert.throws(() => toDiscordMessage(message, { bot: bot.id, allowEphemeral: false, modals: new Set(["ticket"]), serverModals: new Set() }), /has no modal "custom"/);
+  const preview = previewServerManifest((await directory.manifest(bot.id))!, get());
+  assert.equal(preview.commands?.find(command => command.name === "rules")?.ephemeral, true);
+  const apply = preview.commands?.find(command => command.name === "apply");
+  assert.equal(commandModal(preview, apply?.modal)?.title, form.title);
+  assert.equal(preview.modals?.custom, form);
+});
+
+test("manifest button ids beginning with digits and a colon are not mistaken for stored revisions", async () => {
+  const { directory } = await fixture();
+  for (const customId of ["42:ticket", "0:ticket"]) {
+    const input = { ...click("ticket", customId), guild_id: other };
+    const opened = await route(directory, input);
+    const routed = await route(directory, { ...submit(opened, input), guild_id: other });
+    assert.ok(routed.ok && "event" in routed && routed.event.kind === "interaction");
+    if (routed.ok && "event" in routed && routed.event.kind === "interaction") assert.equal(routed.event.customId, customId);
+  }
+});

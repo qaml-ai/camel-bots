@@ -168,6 +168,8 @@ export interface DiscordHostOptions {
   publicLinkOn?: boolean;
   /** The names of the running version's modals, which its buttons may open (unknown: not checked before Discord). */
   modals?: string[];
+  /** Stored names from this event's server only. */
+  serverModalNames?: string[];
   /** The node's cap on the threads, channels and roles a bot makes (MANAGE_LIMITS.createsPerWindow by default). */
   createLimiter?: SendLimiter;
   /**
@@ -400,6 +402,7 @@ export class DiscordBotHost implements DiscordHost {
   readonly #publicLinkOn: boolean;
   readonly #capabilities: Partial<Record<Capability, boolean>>;
   readonly #modals: ReadonlySet<string> | undefined;
+  #serverModals: ReadonlySet<string>;
   readonly #createLimiter: SendLimiter;
   #saidSplit = false;
   readonly #reportedRules = new Set<CamelRule>();
@@ -482,6 +485,7 @@ export class DiscordBotHost implements DiscordHost {
     this.#publicConsent = options.publicConsent;
     this.#publicLinkOn = options.publicLinkOn === true;
     this.#modals = options.modals && new Set(options.modals);
+    this.#serverModals = new Set(options.serverModalNames);
     this.#createLimiter = options.createLimiter ?? createLimiter();
     this.#deadline = eventEnd;
     this.#rateWaitMs = options.rateWaitMs ?? (() => Infinity);
@@ -881,7 +885,7 @@ export class DiscordBotHost implements DiscordHost {
   #message(message: OutgoingMessage | string, allowEphemeral: boolean, line: string | null = null, edit = false) {
     try {
       return toDiscordMessage(message, {
-        bot: this.#bot, allowEphemeral, edit, warn: (warning) => this.#log(warning, "warn"), ...(this.#modals ? { modals: this.#modals } : {}), ...(line ? { line } : {}),
+        bot: this.#bot, allowEphemeral, edit, warn: (warning) => this.#log(warning, "warn"), ...(this.#modals ? { modals: this.#modals } : {}), serverModals: this.#serverModals, ...(line ? { line } : {}),
         ...(this.#ownApp ? { ownApp: true } : {}),
       });
     } catch (error) {
@@ -2634,7 +2638,8 @@ export class DiscordBotHost implements DiscordHost {
   async setServerForms(forms: Record<string, BotModal>): Promise<void> {
     const { guild, user } = serverCommandCaller(this.#event, "setServerForms");
     if (!this.#serverCommands) throw new HostError("Server forms aren't available on this node. Try again later.");
-    await this.#serverCommands.replace(this.#bot, guild, user, "forms", forms);
+    const row = await this.#serverCommands.replace(this.#bot, guild, user, "forms", forms);
+    this.#serverModals = new Set(Object.keys(row.forms));
   }
 
   /**

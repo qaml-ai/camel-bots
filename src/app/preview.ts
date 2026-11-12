@@ -195,6 +195,7 @@ export class RecordingDiscordHost implements DiscordHost {
   private readonly ownApp: boolean;
   private readonly commandPrefix: string;
   private readonly writeServerCommands: PreviewCommandWriter;
+  private serverModals: ReadonlySet<string>;
   constructor(event: BotEvent, options: {
     manifest?: PreviewManifest; history?: PreviewHistory; labels?: Record<Snowflake, string>; people?: Array<{ id: Snowflake; name: string }>;
     /** The person whose preview it is: the test server's owner, in Alex's and Sam's events too. */
@@ -211,6 +212,7 @@ export class RecordingDiscordHost implements DiscordHost {
     ownApp?: boolean;
     commandPrefix?: string;
     serverCommands?: PreviewCommandWriter;
+    serverModalNames?: string[];
     /** What earlier runs of its test data made of the test server, and where this one's changes go. */
     server?: { state: PreviewServerState; writes: PreviewServerWrites };
   } = {}) {
@@ -223,6 +225,7 @@ export class RecordingDiscordHost implements DiscordHost {
     this.dmLine = options.dmLine ?? null;
     this.ownApp = options.ownApp === true;
     this.commandPrefix = this.ownApp ? "" : options.commandPrefix ?? "";
+    this.serverModals = new Set(options.serverModalNames);
     const sets = new Map<string, ServerCommandSet>();
     this.writeServerCommands = options.serverCommands ?? (async (guild, kind, value) => {
       const result = previewCommandChange(sets.get(guild) ?? { commands: [], forms: {} }, kind, value, this.manifest, this.event.bot);
@@ -278,7 +281,7 @@ export class RecordingDiscordHost implements DiscordHost {
   /** `line`: a DM's name line, as live: content past what it leaves is shortened (with a warning), a layout refused. */
   private message(message: OutgoingMessage | string, ephemeral: boolean, line: string | null = null, edit = false): PreviewMessage {
     let payload;
-    try { payload = toDiscordMessage(message, { bot: this.event.bot, allowEphemeral: ephemeral, edit, warn: this.warn, modals: new Set(Object.keys(this.manifest.modals ?? {})), ...(line ? { line } : {}), ...(this.ownApp ? { ownApp: true } : {}) }); }
+    try { payload = toDiscordMessage(message, { bot: this.event.bot, allowEphemeral: ephemeral, edit, warn: this.warn, modals: new Set(Object.keys(this.manifest.modals ?? {})), serverModals: this.serverModals, ...(line ? { line } : {}), ...(this.ownApp ? { ownApp: true } : {}) }); }
     catch (error) { throw error instanceof ValidationError ? new HostError(`invalid message: ${error.message}`) : error; }
     const written = asWritten(payload);
     if (this.copy) {
@@ -1006,6 +1009,7 @@ export class RecordingDiscordHost implements DiscordHost {
     const { guild } = serverCommandCaller(this.event, "setServerForms");
     const result = await this.writeServerCommands(guild, "forms", forms);
     const names = Object.keys(result.forms);
+    this.serverModals = new Set(names);
     if (result.changed) this.note(names.length ? `Set this server's forms: ${names.join(", ")}` : "Removed this server's page forms");
   }
 

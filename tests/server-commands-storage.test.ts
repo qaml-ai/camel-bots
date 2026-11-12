@@ -237,3 +237,149 @@ test("preview sets persist across runs only in their generation and server, then
   await new PreviewServer(db).drop(BOT, 1);
   assert.equal((await previews.read(BOT, 1, GUILD)).revision, 0);
 });
+
+test("the durable queue coalesces a server, debounces two seconds, and leaves unchanged saves free", async () => {
+  const { db } = await fixture();
+  const store = new ServerCommands(db);
+  await db.query("delete from server_command_syncs");
+  await store.replace(BOT, GUILD, USER, "commands", [command]);
+  await store.replace(OTHER, GUILD, USER, "forms", { ticket: form });
+  const { rows: [job] } = await db.query("select *, extract(epoch from (due_at - now())) as wait from server_command_syncs");
+  assert.ok(Number(job.wait) > 1 && Number(job.wait) <= 2);
+  assert.equal((await db.query("select 1 from server_command_syncs")).rowCount, 1);
+  await store.replace(BOT, GUILD, USER, "commands", [{ description: command.description, name: command.name }]);
+  const { rows: [same] } = await db.query("select * from server_command_syncs");
+  assert.equal(same.revision, job.revision); assert.deepEqual(same.due_at, job.due_at);
+});
+
+test("a page save overtaking a worker keeps its new revision due, with no old completion or failure", { timeout: 15_000 }, async () => {
+  const { ServerCommandWorker } = await import("../src/discord/server-command-sync.ts");
+  const { db, pool } = await fixture();
+  const store = new ServerCommands(db);
+  await db.query("delete from server_command_syncs");
+  await store.replace(BOT, GUILD, USER, "commands", [command]);
+  await db.query("update server_command_syncs set due_at = now()");
+  let enter!: () => void, release!: () => void;
+  const started = new Promise<void>(resolve => { enter = resolve; });
+  const held = new Promise<void>(resolve => { release = resolve; });
+  const worker = new ServerCommandWorker(pool(), async () => { enter(); await held; throw new Error("old attempt failed"); });
+  const running = worker.runDue();
+  await started;
+  await store.replace(BOT, GUILD, USER, "forms", { ticket: form });
+  const fresh = (await db.query("select * from server_command_syncs")).rows[0];
+  release(); await running;
+  const kept = (await db.query("select * from server_command_syncs")).rows[0];
+  assert.equal(kept.revision, fresh.revision); assert.deepEqual(kept.due_at, fresh.due_at);
+  assert.equal(kept.error, null); assert.equal(kept.attempts, 0);
+  assert.equal((await store.get(BOT, GUILD))?.sync_error, null);
+  let calls = 0;
+  await db.query("update server_command_syncs set due_at = now()");
+  await new ServerCommandWorker(db, async () => { calls++; }).runDue();
+  assert.equal(calls, 1); assert.equal((await db.query("select due_at from server_command_syncs")).rows[0].due_at, null);
+});
+
+test("queue workers skip locked rows, honor leases and back off a failed attempt", { timeout: 15_000 }, async () => {
+  const { ServerCommandWorker } = await import("../src/discord/server-command-sync.ts");
+  const { db, pool } = await fixture();
+  await db.query("delete from server_command_syncs");
+  await new ServerCommands(db).replace(BOT, GUILD, USER, "commands", [command]);
+  await db.query("update server_command_syncs set due_at = now()");
+  const sql = await db.connect();
+  await sql.query("begin"); await sql.query("select 1 from server_command_syncs for update");
+  try { assert.equal(await new ServerCommandWorker(pool(), async () => assert.fail("locked row")).runDue(), 0); }
+  finally { await sql.query("rollback"); sql.release(); }
+  let enter!: () => void, release!: () => void;
+  const started = new Promise<void>(resolve => { enter = resolve; });
+  const held = new Promise<void>(resolve => { release = resolve; });
+  const running = new ServerCommandWorker(db, async () => { enter(); await held; throw new Error("late failure"); }).runDue();
+  await started;
+  assert.equal(await new ServerCommandWorker(pool(), async () => assert.fail("leased row")).runDue(), 0);
+  // A process died, its lease elapsed, and another worker finished the same revision. The first cannot undo it.
+  await db.query("update server_command_syncs set due_at = now()");
+  assert.equal(await new ServerCommandWorker(pool(), async () => {}).runDue(), 1);
+  release(); await running;
+  assert.equal((await db.query("select error from server_command_syncs")).rows[0].error, null);
+  await db.query("update server_command_syncs set due_at = now(), attempts = 0");
+  await new ServerCommandWorker(db, async () => { throw new TypeError("network failed"); }).runDue();
+  const job = (await db.query("select *, extract(epoch from (due_at - now())) as wait from server_command_syncs")).rows[0];
+  assert.equal(job.attempts, 1); assert.ok(Number(job.wait) > 28 && Number(job.wait) <= 30);
+});
+
+test("a release and page writer on different nodes serialize Discord writes and read the new desired state after locking", { timeout: 15_000 }, async () => {
+  const { CommandRegistrar, botCommand } = await import("../src/discord/commands.ts");
+  const { releaseBot } = await import("../src/discord/admin.ts");
+  const { db, pool, directory } = await fixture();
+  const store = new ServerCommands(db);
+  await directory.setManifest(BOT, { commands: [{ name: "fixed", description: "Before" }] });
+  await store.replace(BOT, GUILD, USER, "commands", [command]);
+  let current: any = { ...botCommand((await directory.bot(BOT))!, (await directory.manifest(BOT))!), id: "existing" };
+  let firstEnter!: () => void, secondEnter!: () => void, firstRelease!: () => void, secondRelease!: () => void;
+  const firstStarted = new Promise<void>(resolve => { firstEnter = resolve; });
+  const secondStarted = new Promise<void>(resolve => { secondEnter = resolve; });
+  const firstHeld = new Promise<void>(resolve => { firstRelease = resolve; });
+  const secondHeld = new Promise<void>(resolve => { secondRelease = resolve; });
+  let writes = 0;
+  const rest = { get: async () => [current], patch: async (_path: string, { body }: any) => {
+    const n = ++writes;
+    if (n === 1) { firstEnter(); await firstHeld; }
+    if (n === 2) { secondEnter(); await secondHeld; }
+    current = { ...body, id: "existing" }; return current;
+  } } as unknown as import("../src/discord/rest.ts").DiscordRest;
+  const registrar = new CommandRegistrar({ directory, applicationId: APP, rest });
+  const first = registrar.syncGuild(GUILD);
+  await firstStarted;
+  const newest = await store.replace(BOT, GUILD, USER, "commands", [{ ...command, description: "New page" }]);
+  // Limit the release to the server under test; its other server is unrelated to the race.
+  await directory.unbind(BOT, G2);
+  const otherDirectory = new PgBotDirectory(pool());
+  const secondRegistrar = new CommandRegistrar({ directory: otherDirectory, applicationId: APP, rest });
+  const second = releaseBot({ directory: otherDirectory, registrar: secondRegistrar }, BOT, { commands: [{ name: "fixed", description: "After" }] });
+  firstRelease(); await first; await secondStarted;
+  assert.equal((await store.get(BOT, GUILD))?.revision, newest.revision);
+  assert.equal((await store.get(BOT, GUILD))?.synced_at, null, "old writer must not mark the new page revision synced");
+  secondRelease(); await second;
+  assert.equal(writes, 2);
+  assert.deepEqual(current.options.map((c: any) => [c.name, c.description]), [["fixed", "After"], ["rules", "New page"]]);
+  assert.ok((await store.get(BOT, GUILD))?.synced_at);
+});
+
+test("moves register and clear own guild commands, and unbind/rejoin never resurrects a saved set", async () => {
+  const { CommandRegistrar } = await import("../src/discord/commands.ts");
+  const { moveBot, unbindBot, bindBot } = await import("../src/discord/admin.ts");
+  const { db, directory, own } = await fixture();
+  await own(); await directory.setApp(BOT, null);
+  await directory.setManifest(BOT, { commands: [{ name: "fixed", description: "Fixed" }] });
+  const store = new ServerCommands(db);
+  const first = await store.replace(BOT, GUILD, USER, "commands", [command]);
+  const scopes = new Map<string, any[]>();
+  const rest = {
+    get: async (path: string) => scopes.get(path) ?? [],
+    put: async (path: string, { body }: any) => { scopes.set(path, body); return body; },
+  } as unknown as import("../src/discord/rest.ts").DiscordRest;
+  const sharedRest = { get: async () => [], post: async (_path: string, { body }: any) => body } as unknown as import("../src/discord/rest.ts").DiscordRest;
+  const apps = { client: async () => ({ rest, generation: 1 }), syncInstallLink: async () => {}, setEntryPoint: async () => {}, setRegistrationProblem: async () => {} } as unknown as import("../src/discord/apps.ts").DiscordApps;
+  const admin = { directory, apps, registrar: new CommandRegistrar({ directory, applicationId: "shared", rest: sharedRest }) };
+  const path = `/applications/${APP}/guilds/${GUILD}/commands`;
+  await moveBot(admin, BOT, APP); assert.deepEqual(scopes.get(path)?.map(c => c.name), ["rules"]);
+  await moveBot(admin, BOT, null); assert.deepEqual(scopes.get(path), []);
+  await moveBot(admin, BOT, APP); assert.deepEqual(scopes.get(path)?.map(c => c.name), ["rules"]);
+  await unbindBot(admin, BOT, GUILD); assert.equal(await store.get(BOT, GUILD), null); assert.deepEqual(scopes.get(path), []);
+  await bindBot(admin, BOT, GUILD, []); assert.deepEqual(scopes.get(path), []); assert.equal(await store.get(BOT, GUILD), null);
+  const rejoined = await store.replace(BOT, GUILD, USER, "commands", [command]);
+  assert.ok(rejoined.revision > first.revision);
+});
+
+test("the daily name refusal keeps the unchanged desired set queued for the next UTC day", async () => {
+  const { ServerCommandWorker } = await import("../src/discord/server-command-sync.ts");
+  const { SERVER_COMMAND_DAY_REFUSAL } = await import("../src/discord/server-commands.ts");
+  const { HostError } = await import("../src/discord/manage.ts");
+  const { db } = await fixture();
+  await db.query("delete from server_command_syncs");
+  await new ServerCommands(db).replace(BOT, GUILD, USER, "commands", [command]);
+  await db.query("update server_command_syncs set due_at = now()");
+  await new ServerCommandWorker(db, async () => { throw new HostError(SERVER_COMMAND_DAY_REFUSAL); }).runDue();
+  const job = (await db.query("select * from server_command_syncs")).rows[0];
+  const tomorrow = new Date(); tomorrow.setUTCHours(24, 0, 0, 0);
+  assert.equal(job.error, SERVER_COMMAND_DAY_REFUSAL);
+  assert.ok(job.due_at >= tomorrow && job.due_at.getTime() < tomorrow.getTime() + 5000);
+});

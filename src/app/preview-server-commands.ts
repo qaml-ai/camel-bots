@@ -1,3 +1,4 @@
+import { mergeServerCommands, serverCommand } from "../discord/commands.ts";
 import { isDeepStrictEqual } from "node:util";
 import { transaction, type Db } from "../db.ts";
 import type { BotManifest } from "../types.ts";
@@ -37,4 +38,10 @@ export class PreviewServerCommands {
       return result;
     });
   }
+}
+
+/** Routing a preview sees its generation's set; execution still gets the bot's original manifest. */
+export function previewServerManifest(manifest: BotManifest, set: ServerCommandSet): BotManifest {
+  return { ...manifest, commands: [...manifest.commands ?? [], ...mergeServerCommands(manifest, set.commands).commands.map(serverCommand)],
+    modals: { ...manifest.modals, ...set.forms } };
 }

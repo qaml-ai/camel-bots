@@ -1,4 +1,5 @@
 import { AppDmStops, configureDmStops } from "../discord/dm-stops.ts";
+import { ServerCommandWorker, syncOwnGuildCommands } from "../discord/server-command-sync.ts";
 import { FREE_TIER } from "../shared/free-tier.ts";
 import { FreeTierAllowances } from "./free-tier.ts";
 import { PublicLinks } from "../api/public-links.ts";
@@ -499,6 +500,16 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
     })
     : undefined;
   const admin = { directory, registrar, ...(apps ? { apps } : {}) };
+  const serverCommandWorker = directory instanceof PgBotDirectory ? new ServerCommandWorker(db, async (app, guild) => {
+    if (!app) {
+      const result = await registrar.syncGuild(guild);
+      if (result.errors.length) throw new Error(result.errors.map(error => error.error).join("; "));
+      return;
+    }
+    if (!apps) throw new Error("This app isn't available. Try again after connecting it.");
+    const { rest } = await apps.client(app);
+    await syncOwnGuildCommands(rest, app, guild, directory);
+  }) : undefined;
   // Per-server profiles of bots on the shared app (src/discord/server-profiles.ts): every node applies due servers.
   const serverProfiles = directory instanceof PgBotDirectory
     ? new ServerProfiles({ db, rest, appId: config.discord.applicationId, bioTest: config.bioTest === true, ...(config.serverProfilesTickMs ? { tickMs: config.serverProfilesTickMs } : {}), ...(paidOn ? { madeWithOff: true } : {}) })
@@ -1330,6 +1341,7 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
   feeds.start();
   started.push(() => { void feeds.stop(); });
   serverProfiles?.start();
+  serverCommandWorker?.start();
   inbox.start();
   twitch?.start();
   erlcFeed?.start();
@@ -1471,6 +1483,7 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
     scheduler.stop();
     void feeds.stop();
     serverProfiles?.stop();
+    serverCommandWorker?.stop();
     inbox.stop();
     twitch?.stop();
     erlcFeed?.stop();
