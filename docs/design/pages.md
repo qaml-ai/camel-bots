@@ -1063,8 +1063,9 @@ with no kit.
 The Pages guide keeps layout and display. A second guide, `pages-forms`, holds forms, field types, rows of fields,
 switches, reordering, asking first and saying no; the Pages guide points to it. No characters were added to the
 always-loaded prompts beyond the new guide's index line (the lean worker prompt is at 5,988 of 6,000). Refusals still
-say what to write instead; `confirm` of a button's bare words inside a window ("Save") is refused for the sentence it
-should be, with `submit` for the button's words.
+say what to write instead. A window's `confirm` that is a button's bare words ("Save", as kit 2 and 3 pages often wrote
+it) still compiles: the renderer draws those words as the window's button, as `submit` would, not as the sentence under
+the title. The guide teaches the sentence in `confirm` and the words in `submit`.
 
 ### Versions and rolling back
 

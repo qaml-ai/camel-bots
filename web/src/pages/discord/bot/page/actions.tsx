@@ -977,13 +977,24 @@ export const submitOf = (node: PageNode | undefined): string | undefined => {
   return submit && "lit" in submit && typeof submit.lit === "string" && submit.lit.trim() ? submit.lit.trim() : undefined;
 };
 
+/**
+ * A window's `confirm` that is a button's bare words ("Save", "Add it": two words at most, no sentence end), as pages
+ * from kits 2 and 3 often wrote it. In a Button's window (one with parts) those words name its action button, where
+ * `submit` would, and aren't drawn as the sentence under the title. A childless Button's dialog keeps them as written.
+ */
+export function bareConfirm(confirm: string): boolean {
+  const words = confirm.trim();
+  return Boolean(words) && words.split(/\s+/).length <= 2 && !/[.?!？。！．…]$/u.test(words);
+}
+
 function ButtonWindow({ node, at, label, args, confirm, tone, action, onClose }: {
   node?: PageNode; at: PageResolver; label: string; args: Record<string, unknown>; confirm: string; tone: "default" | "danger";
   action: ReturnType<typeof useAction>; onClose: (result?: CallResult) => void;
 }) {
   const { t } = usePageHost();
   const window = useButtonWindow({ node, at, args, label, busy: action.busy, run: action.run, onDone: onClose });
-  return <ConfirmWindow title={window.title} text={confirm || undefined} hidden={t("Confirm")} body={window.body} problem={window.problem} action={submitOf(node) ?? label} cancel={t("Cancel")} close={t("Close window")}
+  const bare = kidsOf(node).length > 0 && bareConfirm(confirm);
+  return <ConfirmWindow title={window.title} text={bare ? undefined : confirm || undefined} hidden={t("Confirm")} body={window.body} problem={window.problem} action={submitOf(node) ?? (bare ? confirm.trim() : label)} cancel={t("Cancel")} close={t("Close window")}
     tone={tone} busy={action.busy} first={window.first} onConfirm={window.send} onCancel={() => onClose()} />;
 }
 

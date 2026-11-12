@@ -1962,9 +1962,8 @@ class Compiler {
       }
       return;
     }
-    if (typeof confirm === "string" && confirm.trim().split(/\s+/).filter(Boolean).length <= 2 && !/[.?!？。！．]$/.test(confirm.trim())) {
-      this.fail(opening, "confirm_sentence", "confirm is the sentence under the window's title. Write confirm='They can join again with a new invite.' and submit='Save' for the button's words.");
-    }
+    // A confirm of a button's bare words ("Save") is not refused: pages from kits 2 and 3 wrote it that way, and the
+    // renderer draws such words as the window's button, not as a sentence (bareConfirm in actions.tsx).
     this.usesKit = Math.max(this.usesKit, 2);
     if (!asks) this.fail(opening, "button_confirm", "a Button with parts inside needs confirm. Add confirm=\"…\", one sentence that says what happens.");
     if (parts.length > WINDOW_PART_LIMIT) {

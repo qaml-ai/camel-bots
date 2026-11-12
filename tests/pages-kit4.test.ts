@@ -173,7 +173,8 @@ test("builder guesses and short confirmations say what to write", () => {
   refused(form('<List of={bot.data("rows")}>{(row)=><Text>{row.name}</Text>}</List>'),"form_list");
   refused(form(field("value","text",'description="Help"')),"unknown_prop");
   refused('<Tabs><Tab title="Queue" badge={config.count} /></Tabs>',"unknown_prop");
-  for (const confirm of ['Save','Delete now']) refused(`<Button label="Save" action={bot.method("save")} confirm="${confirm}"><Text>Details</Text></Button>`,"confirm_sentence");
+  // A button's bare words in a window's confirm still compile, as kits 2 and 3 wrote them; the renderer draws them as its button.
+  for (const confirm of ['Save','Delete now']) compiled(`<Button label="Save" action={bot.method("save")} confirm="${confirm}"><Text>Details</Text></Button>`);
   // A short question or sentence is a confirm, as kit 1 pages write it.
   for (const confirm of ['Save settings?','Sure?','Done.']) compiled(`<Button label="Save" action={bot.method("save")} confirm="${confirm}" />`);
   const result=refused('<Button label="Save" action="change" />',"method_action");

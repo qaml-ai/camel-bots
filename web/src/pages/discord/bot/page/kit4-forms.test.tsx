@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import type { PageNode } from "@shared/pages";
-import { fieldProblem, fieldShows, fieldsOf, formArgs, initialOf, invalidKey, listArgs, listsOf, MOST_WORDS, problemKey, rowValues, shownFields, submitOf, windowArgs, type ListRow } from "./actions";
+import { bareConfirm, fieldProblem, fieldShows, fieldsOf, formArgs, initialOf, invalidKey, listArgs, listsOf, MOST_WORDS, problemKey, rowValues, shownFields, submitOf, windowArgs, type ListRow } from "./actions";
 import { QUARTER_HOURS } from "./dates";
 import { addWords, wordsIn } from "./field-chips";
 import { colourText, COLOUR_PRESETS, hexToHsv, hsvToHex, tickIsDark, typedWhole } from "./field-color";
@@ -418,5 +418,12 @@ describe("initial values", () => {
   it("keeps a kit 3 field's first value as it was", () => {
     expect(initialOf("select", false, undefined, [{ label: "A", value: "a" }], undefined, "UTC")).toBe("a");
     expect(initialOf("role", true, ["1", "1", "2"], [], undefined, "UTC")).toEqual(["1", "2"]);
+  });
+});
+
+describe("a window's confirm of bare words (kits 2 and 3 pages)", () => {
+  it("names the window's button when it is a button's words, and stays a sentence otherwise", () => {
+    for (const words of ["Save", "Add it", " Delete now "]) expect(bareConfirm(words)).toBe(true);
+    for (const words of ["Save settings?", "Done.", "They can join again.", "保存しますか？", "", "Ban them from the server"]) expect(bareConfirm(words)).toBe(false);
   });
 });
