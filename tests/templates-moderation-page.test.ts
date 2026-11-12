@@ -655,6 +655,10 @@ test("an open flag's case window has its row's buttons and lines: Unsure Remove 
   const caseWindow = [...nodes(page.root)].find(node => node.t === "Window" && lit(node.p?.id) === "case")!;
   const footer = (caseWindow.row!.c ?? []).filter(isPageNode).filter(node => node.t === "Button").map(node => String(lit(node.p?.label)));
   assert.deepEqual(footer, ["Stop appeals", "Right call", "Remove it", "Delete it", "Undo", "It's fine", "I'm on it", "It was a joke", "Accept", "Keep it"]);
+  // Look ruling 8: a held message's row has them in its window's order too, Delete it then Undo.
+  const needsALook = [...nodes(page.root)].find(node => node.t === "List")!;
+  assert.deepEqual([...nodes(needsALook.row!)].filter(node => node.t === "Button").map(node => String(lit(node.p?.label))),
+    ["Right call", "Delete it", "Undo", "Remove it", "It's fine", "I'm on it", "It was a joke"]);
   const { rig } = await board();
   const open = (await read(rig, "cases", { view: "open", limit: 25 })).rows as Answer[];
   for (const id of [12, 13]) {

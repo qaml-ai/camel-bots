@@ -41,6 +41,11 @@ export default (
               <Text size="sm" tone="muted" when={row.note_line}>{row.note_line}</Text>
               <Button action={bot.method("moderation_answer")} args={{ case: row.case_id, answer: "right" }}
                 label="Right call" when={row.can_right} />
+              <Button action={bot.method("moderation_answer")} args={{ case: row.case_id, answer: "delete" }}
+                label="Delete it" tone="danger" when={row.can_delete} confirm="The message is deleted.">
+                <Text title>Delete this message?</Text>
+                <Text>{row.delete_line}</Text>
+              </Button>
               <Button action={bot.method("moderation_undo")} args={{ case: row.case_id }} label="Undo" when={row.can_undo}
                 confirm="This takes back what was done.">
                 <Text title>Undo this?</Text>
@@ -51,11 +56,6 @@ export default (
                 <Text title>Remove this message?</Text>
                 <Text>{row.remove_line}</Text>
                 <Field name="strike" label="Give a strike" type="boolean" default={true} when={row.gives_strike} />
-              </Button>
-              <Button action={bot.method("moderation_answer")} args={{ case: row.case_id, answer: "delete" }}
-                label="Delete it" tone="danger" when={row.can_delete} confirm="The message is deleted.">
-                <Text title>Delete this message?</Text>
-                <Text>{row.delete_line}</Text>
               </Button>
               <Button action={bot.method("moderation_answer")} args={{ case: row.case_id, answer: "fine" }}
                 label="It's fine" when={row.can_fine} />
