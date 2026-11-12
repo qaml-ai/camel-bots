@@ -10,7 +10,7 @@ import { COLORS, fitText, privately, userMention, type Events } from "../core/in
 import { APPEAL_DAYS, APPEALS_AS_TICKETS } from "./config.ts";
 import { APPEAL, CARD, DM, REPLY, quoted } from "./copy.ts";
 import { readServer, type Server } from "./server.ts";
-import { alertsChannel, bannedNow, getCase, handle, newCase, openOnCard, refusedWords, replacedWords, ruleNameOf, serverFacts, setCaseNotes, slash, banStates, timedOut, timeoutNow, timeoutStillOn, type Case, type CardNotes } from "./cases.ts";
+import { alertsChannel, bannedNow, getCase, handle, liftedSince, newCase, openOnCard, refusedWords, replacedWords, ruleNameOf, serverFacts, setCaseNotes, slash, banStates, timedOut, timeoutNow, timeoutStillOn, type Case, type CardNotes } from "./cases.ts";
 import { auditReason, removeMember, tell, timeoutMember } from "./act.ts";
 import { undo } from "./buttons.ts";
 import { mayDo } from "./exempt.ts";
@@ -145,13 +145,15 @@ export async function answerAppeal(ctx: Ctx, core: ModCore, guild: string, by: A
   // does, whether or not that ban still stands: asked first, so nothing is half done and the appeal isn't used up. A
   // ban a newer ban or unban replaced is that case's: Accept is refused, so they're never told "accepted" while banned
   // (in words that follow what replaced it: replacedWords). So is a strike's whose step's ban had its own appeal kept: that ban stays, and the strike's Accept doesn't lift it.
-  const ban = (await banStates(ctx, guild, [c]))(c);
+  // A ban's own appeal once they were unbanned (anyone's unban, or its time's end) is the exception: what it asked for
+  // has happened, so Accept closes it, lifting nothing, and no appeal waits for good (`closes`, liftedSince).
+  const ban = (await banStates(ctx, guild, [c]))(c), closes = liftedSince(c, ban);
   if (accept && ban && !(await mayDo(ctx, server, by.id, "ban"))) return refuse("permission", REPLY.noPermission("Ban Members", "unban"));
-  if (accept && ban?.replaced) return refuse("handled", replacedWords(core, ban));
+  if (accept && ban?.replaced && !closes) return refuse("handled", replacedWords(core, ban));
   if (accept && ban?.kept) return refuse("handled", REPLY.banKept(slash(core, "unban")));
-  // Keep it on a ban's own appeal once they were unbanned (anyone's unban, or its time's end) keeps nothing: refused
-  // too, so they're never told "kept their decision" while unbanned.
-  if (!accept && c.kind === "ban" && ban?.lifted) return refuse("handled", REPLY.nothingToKeep);
+  // Keep it on a ban's own appeal once they were unbanned keeps nothing: refused, so they're never told "kept their
+  // decision" while unbanned.
+  if (!accept && closes) return refuse("handled", REPLY.nothingToKeep);
   // Lifting a timeout takes Timeout Members, as setting one does; and only the case's own is lifted (one changed since stays).
   if (accept && c.kind === "timeout" && !(await mayDo(ctx, server, by.id, "timeout"))) return refuse("permission", REPLY.noPermission("Timeout Members", "lift a timeout"));
   // Then who it is about: never their own case, and only below them (as giving it was).
@@ -166,7 +168,7 @@ export async function answerAppeal(ctx: Ctx, core: ModCore, guild: string, by: A
   const stepBan = accept && c.kind !== "ban" && ban?.standing ? ban.id : 0;
   if (accept) {
     const who = { id: c.user_id, name: c.user_name }, reason = auditReason("Appeal accepted", by.name, c.case_id);
-    const refused = c.kind === "ban" ? await removeMember(ctx, server, "unban", who, reason) : lift ? await timeoutMember(ctx, guild, who, 0, reason)
+    const refused = c.kind === "ban" ? closes ? null : await removeMember(ctx, server, "unban", who, reason) : lift ? await timeoutMember(ctx, guild, who, 0, reason)
       : stepBan ? await removeMember(ctx, server, "unban", who, auditReason("Appeal accepted", by.name, stepBan)) : null;
     // Discord wouldn't (a member already out is as good): nothing is answered yet, and Accept works again. A timeout the
     // bot's role isn't above can't be lifted any more than set: said as the lift.
@@ -188,7 +190,9 @@ export async function answerAppeal(ctx: Ctx, core: ModCore, guild: string, by: A
     told = (await tell(ctx, c.user_id, answerText(c, accept, note, name, answered.unbanned, (c.kind === "timeout" || timedOut(c)) && !(lift || done?.lifted), banned))) ? APPEAL.toldDm : APPEAL.toldNot;
   }
   if (appeal.ticket) await core.emit("tickets:close", { guild, number: appeal.ticket, by: by.id, reason: note || (accept ? "Appeal accepted" : "Appeal kept"), outcome: accept ? "Accepted" : "Kept" });
-  const line = fitText([`${accept ? "Accepted" : "Kept"} by ${userMention(by.id)}. ${told}`, ...(done?.lost ?? [])].join("\n"), 1900);
+  // An appeal Accept only closed lifted nothing: staff read why (they were unbanned since).
+  const closed = accept && closes ? ban?.lifted === "time" ? REPLY.closesEnded : REPLY.closesUnbanned : "";
+  const line = fitText([[`${accept ? "Accepted" : "Kept"} by ${userMention(by.id)}.`, closed, told].filter(Boolean).join(" "), ...(done?.lost ?? [])].join("\n"), 1900);
   if (pressed === undefined) await markAppealCard(ctx, c, accept, line);
   // Only its own appeal card is edited (Accept on a ticket's row is on tickets' card).
   else if (pressed && (JSON.parse(c.notes || "{}") as CardNotes).appealCard === pressed) await ctx.discord.edit(pressed, answeredCard(c, accept, line)).catch(() => undefined);

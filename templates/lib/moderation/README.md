@@ -165,8 +165,9 @@ after the press; a part that didn't go is named after "Done.":
   answer that read, nothing is done). A ban stands while it is the member's newest ban or unban: Undo and Accept on
   one a newer case replaced (a timed ban that ran out too, as its end is a case) are refused before anything changes,
   so the member is never told their appeal was accepted while they stay banned. The refusal follows what replaced it:
-  after an unban (its time's end, or anyone's) there is no ban to lift, and staff aren't told to unban. Accept on a
-  strike whose step's ban had its own appeal kept is refused the same way. The module knows a ban by its case: the
+  after an unban (its time's end, or anyone's) there is no ban to lift, and staff aren't told to unban (Accept on that
+  ban's own appeal closes it instead: `moderation_appeal`). Accept on a strike whose step's ban had its own appeal kept
+  is refused the same way. The module knows a ban by its case: the
   raid's bans, and bans this bot makes outside the module, write none, so for someone banned that way "no ban to lift"
   and "join again" can be untrue. A ban or unban made in Discord itself is known from its audit log entry (the bot
   asks for View Audit Log): without one, a timed ban's end can lift a newer ban given in Discord. The card's Undo: on
@@ -184,7 +185,9 @@ after the press; a part that didn't go is named after "Done.":
   Someone in the server isn't banned: a timed ban that ended before version 20 wrote no case, so that read checks the
   member once, only to clear it (a read that fails keeps it). Accept on a timed ban ends its timer, as Undo does.
   Keep it on a ban's appeal once they were unbanned (anyone's unban, or its time's end) is refused before anything
-  changes: there's nothing to keep, so they're never told staff kept their decision.
+  changes: there's nothing to keep, so they're never told staff kept their decision. Accept closes that appeal: it
+  lifts nothing, staff read that they were unbanned since, and Check my appeal tells them they're unbanned (it still
+  takes Ban Members, as every ban's Accept does). So no appeal waits for good.
 - `moderation_allow_appeals`: `member`. Staff. New, and it has no card: it clears what Stop their appeals set, and is
   recorded as a case (`allowappeals`, "Appeals allowed again by").
 - `moderation_raid`: `raid`, `what` (end, not, ban), `accounts` (Ban's window's count: it bans at most that many, the

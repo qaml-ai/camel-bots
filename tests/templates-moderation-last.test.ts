@@ -1,5 +1,5 @@
 // The moderation dashboard's last fixes before its PR, each on the card and on the page where it has both: the final
-// security check's rulings 53 to 56, the fresh check's 57 to 59 and the re-checks' 62 to 67 and 68 to 70
+// security check's rulings 53 to 56, the fresh check's 57 to 59 and the re-checks' 62 to 67, 68 to 70 and 71 to 74
 // (S/templates/decisions-security-mod.md) and the code review's (decisions-code-review.md), one test or more each, named
 // by its ruling. The rig is the moderation
 // tests' (templates-moderation-rig.ts); a page call is camel's (rig.page, rig.pageAs), a press is Discord's (rig.click).
@@ -697,26 +697,25 @@ test("59: a kick's accepted appeal tells Bo he can join again only while no ban 
   } finally { rig.close(); }
 });
 
-test("59 and the lead's addition: a ban an unban replaced is never refused with \"unban them\": a 1-day ban that ran out says the ban already ended, one Kai lifted in Discord says they were unbanned since, on the card's Undo and Accept, the page's Undo and Accept and the case window; nothing is lifted, marked or sent", options, async () => {
+test("59 and the lead's addition: a ban an unban replaced is never refused with \"unban them\": a 1-day ban that ran out says the ban already ended, one Kai lifted in Discord says they were unbanned since, on the card's Undo, the page's Undo and the case window; nothing is lifted, marked or sent (Accept on such a ban's appeal closes it: ruling 71's test)", options, async () => {
   const rig = await rigWith();
   try {
     decideWith(rig, {});
     ok(await rig.command("mod ban", { member: IDS.bo, reason: "spam", for: "1" }));
     ok(await rig.command("mod ban", { member: IDS.cy, reason: "spam" }));
     const [bo, cy] = [lastCase(rig, IDS.bo), lastCase(rig, IDS.cy)];
-    for (const [id, person] of [[bo, BO], [cy, CY]] as const) ok(await appealFrom(rig, id, person));
     ok(all(await fireTimers(rig, "unban")));
     await audit(rig, { action: "unban", target: IDS.cy, user: newAccount(300, "Kai").id });
     assert.deepEqual([IDS.bo, IDS.cy].map(user => cases(rig, user).map(c => c.kind)), [["ban", "unban"], ["ban", "discord-unban"]]);
     for (const [id, words] of [[bo, ENDED], [cy, UNBANNED]] as const) {
-      const card = [await press(rig, `moderation:sundo:${id}`, cardOf(rig, id)), await acceptOnCard(rig, id)];
-      for (const run of card) assert.equal(replyText(run), words, `case ${id}`);
-      const page = [await method(rig, "undo", { case: id }), await method(rig, "appeal", { case: id, answer: "accept" })];
-      for (const run of page) refused(run, words);
+      const card = await press(rig, `moderation:sundo:${id}`, cardOf(rig, id));
+      assert.equal(replyText(card), words, `case ${id}`);
+      const page = await method(rig, "undo", { case: id });
+      refused(page, words);
       const window = await read(rig, "case", { case: id });
-      assert.deepEqual([window.can_undo, window.can_accept, window.missing_line], [false, false, words], `case ${id}`);
-      assert.deepEqual([...card, ...page].flatMap(run => [...calls(run, "unban"), ...calls(run, "dm")]), [], `case ${id}`);
-      assert.deepEqual([statusOf(rig, id), appealOf(rig, id)?.answer], ["right", undefined], `case ${id}`);
+      assert.deepEqual([window.can_undo, window.missing_line], [false, words], `case ${id}`);
+      assert.deepEqual([card, page].flatMap(run => [...calls(run, "unban"), ...calls(run, "dm")]), [], `case ${id}`);
+      assert.equal(statusOf(rig, id), "right", `case ${id}`);
     }
   } finally { rig.close(); }
 });
@@ -855,8 +854,11 @@ test("67: a ban's case whose appeal waits says where it stands as what happened,
     assert.equal(await standsOf(bo), "They're unbanned now.");
     assert.equal(await standsOf(cy), "The ban's time ran out.");
     assert.match(await standsOf(old), /^Appealed (just now|\d+ minutes? ago)\.$/);
-    // Why Accept is missing is said below it, as before (rulings 53 and 61).
-    for (const [id, line] of [[bo, UNBANNED], [cy, ENDED], [old, REPLACED_LINE]] as const) assert.equal((await read(rig, "case", { case: id })).missing_line, line, `case ${id}`);
+    // Bo's and Cy's appeals are closed by Accept (ruling 71's test); Mo's has none, and why is said below it (ruling 53).
+    for (const [id, accept, line] of [[bo, true, undefined], [cy, true, undefined], [old, false, REPLACED_LINE]] as const) {
+      const window = await read(rig, "case", { case: id });
+      assert.deepEqual([window.can_accept, window.missing_line], [accept, line], `case ${id}`);
+    }
   } finally { rig.close(); }
 });
 
@@ -961,5 +963,65 @@ test("70: Keep it on a ban's appeal once they were unbanned (Bo by Kai in Discor
     const kept = await method(rig, "appeal", { case: old, answer: "keep" });
     assert.equal(answerText(kept), "Kept. They'll see it when they press Check my appeal.");
     assert.equal(statusOf(rig, old), "kept");
+  } finally { rig.close(); }
+});
+
+// ── After builder O (86d130fe), ruling 71: a ban's appeal after an unban is closed by Accept ──
+
+const CLOSES_UNBANNED = "They were unbanned since, so this closes the appeal.";
+const CLOSES_ENDED = "The ban already ended, so this closes the appeal.";
+const GOOD_NEWS_BAN = "**Good news.** The staff of **Test server** accepted your appeal. You're unbanned. You can join again with an invite.";
+
+test("71: a ban's appeal once they were unbanned (Bo by Kai in Discord, Cy at his 1-day ban's end) is closed by Accept on the card (Bo) and the page (Cy): nothing is lifted or sent, it is accepted, staff read they were unbanned since, and Check my appeal says they're unbanned; it still takes Ban Members, Keep it stays refused, and a ban a newer ban replaced (Mo) keeps ruling 53's refusal", options, async () => {
+  const rig = await rigWith();
+  try {
+    decideWith(rig, {});
+    const mo = newAccount(300, "Mo");
+    ok(await rig.command("mod ban", { member: IDS.bo, reason: "spam" }));
+    ok(await rig.command("mod ban", { member: IDS.cy, reason: "spam", for: "1" }));
+    ok(await rig.command("mod ban", { member: mo.id, reason: "spam" }));
+    const [bo, cy, old] = [lastCase(rig, IDS.bo), lastCase(rig, IDS.cy), lastCase(rig, mo.id)];
+    for (const [id, person] of [[bo, BO], [cy, CY], [old, mo]] as const) ok(await appealFrom(rig, id, person));
+    await audit(rig, { action: "unban", target: IDS.bo, user: newAccount(300, "Kai").id });
+    ok(all(await fireTimers(rig, "unban")));
+    ok(await rig.command("mod ban", { member: mo.id, reason: "spam again" }));
+    assert.deepEqual([IDS.bo, IDS.cy, mo.id].map(user => cases(rig, user).map(c => c.kind)), [["ban", "discord-unban"], ["ban", "unban"], ["ban", "ban"]]);
+
+    // The page offers Accept, and its window says it closes the appeal.
+    for (const [id, closes, name] of [[bo, CLOSES_UNBANNED, "Bo"], [cy, CLOSES_ENDED, "Cy"]] as const) {
+      const window = await read(rig, "case", { case: id });
+      assert.deepEqual([window.can_accept, window.accept_line, window.missing_line], [true, `${closes} ${name} sees it when they press Check my appeal.`, undefined], `case ${id}`);
+    }
+    const appeals = async () => (await rowsOf(rig, { view: "appeals" })).rows;
+    const listed = await appeals();
+    assert.deepEqual([bo, cy, old].map(id => listed.find(row => row.case_id === id)?.can_accept), [true, true, false]);
+    // A ban's case still takes Ban Members, as every ban's Accept does.
+    const kai = moderator(rig, "Kai", ["manageServer", "timeout", "kick"]);
+    const window = await asManager(rig, kai, "data", "case", { case: bo });
+    ok(window);
+    const shown = window.outcome.result as Record<string, unknown>;
+    assert.deepEqual([shown.can_accept, shown.missing_line], [false, "You need Ban Members to answer a ban's appeal."]);
+    assert.equal(replyText(await acceptOnCard(rig, bo, { user: kai })), NEEDS_BAN);
+    refused(await asManager(rig, kai, "method", "appeal", { case: bo, answer: "accept" }), "You need Ban Members in this server to do that.");
+    // Keep it is still refused (ruling 70): there's nothing to keep.
+    assert.equal(replyText(await keepOnCard(rig, bo)), NOTHING_TO_KEEP);
+
+    const card = await acceptOnCard(rig, bo);
+    assert.equal(replyText(card), `Accepted by <@${IDS.ada}>. ${CLOSES_UNBANNED} They'll see it when they press Check my appeal.`);
+    const page = await method(rig, "appeal", { case: cy, answer: "accept" });
+    assert.equal(answerText(page), `Accepted. ${CLOSES_ENDED} They'll see it when they press Check my appeal.`);
+    assert.deepEqual([card, page].flatMap(run => [...calls(run, "unban"), ...calls(run, "dm")]), [], "nothing is lifted, and nothing sent");
+    for (const [id, person] of [[bo, BO], [cy, CY]] as const) {
+      assert.deepEqual([statusOf(rig, id), appealOf(rig, id)?.answer], ["accepted", "accepted"], `case ${id}`);
+      assert.equal(replyText(await checkAppeal(rig, id, person)), GOOD_NEWS_BAN, `case ${id}`);
+    }
+    // Answered, they leave Appeals: none waits for good.
+    assert.deepEqual((await appeals()).map(row => row.case_id).filter(id => id === bo || id === cy), []);
+
+    // Mo's ban was replaced by a newer ban: Accept is refused as before, on the card and the page, and nothing changes.
+    assert.equal(replyText(await acceptOnCard(rig, old)), REPLACED_CARD);
+    refused(await method(rig, "appeal", { case: old, answer: "accept" }), REPLACED_PAGE);
+    assert.deepEqual([statusOf(rig, old), appealOf(rig, old)?.answer], ["right", undefined]);
+    assert.equal(replyText(await checkAppeal(rig, old, mo)), "Staff haven't answered yet. Check again later.");
   } finally { rig.close(); }
 });

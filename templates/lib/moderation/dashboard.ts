@@ -4,7 +4,7 @@ import type { Ctx, JsonSchema } from "camel-bots";
 import { fitText, joinList, localDate, zonedTime, type ModuleUi, type PageCaller } from "../core/index.ts";
 import { PAGE, RAID_TEXT, REPLY, actsFrom, agoWords, leftWords, lengthWords, stepWords } from "./copy.ts";
 import { CASE_TEXT_DAYS, GENTLE, NEVER_LEARNS, RAID, SPOILERED } from "./config.ts";
-import { bannedNow, banStates, getCase, openOnCard, ruleNameOf, unbans, type Bans, type Case, type CardNotes } from "./cases.ts";
+import { bannedNow, banStates, getCase, liftedSince, openOnCard, ruleNameOf, unbans, type Bans, type Case, type CardNotes } from "./cases.ts";
 import { gentleUntil, readServer, type Rule, type Server } from "./server.ts";
 import { activeStrikes, parseSteps, stepFor, type Step } from "./strikes.ts";
 import { accountMadeAt } from "./checks.ts";
@@ -171,7 +171,9 @@ function removeLine(rule: Rule | undefined, server: Server, name: string, steps:
 /** `banned`: a kick's member has a ban that stands (bannedNow), so its line says they stay banned, as their answer does. */
 function acceptLine(c: Case, name: string, gone: boolean, now: number, bans: Bans, swept: number, banned: boolean): string {
   let line = "";
-  if (c.kind === "ban") line = PAGE.accept.ban;
+  // A ban they were unbanned from since (its time's end, or anyone's): Accept lifts nothing, it closes the appeal.
+  if (liftedSince(c, bans(c))) line = bans(c)?.lifted === "time" ? PAGE.accept.ended : PAGE.accept.unbanned;
+  else if (c.kind === "ban") line = PAGE.accept.ban;
   else if (c.kind === "kick") line = banned ? PAGE.accept.kickBanned : PAGE.accept.kick;
   else if (c.kind === "timeout") line = staffTimeout(c, now);
   else if (c.kind === "warn") line = [PAGE.strikeOff, c.timed_out_until > now ? PAGE.accept.timeoutToo : "", unbans(c, bans) ? PAGE.banLifted : ""].filter(Boolean).join(" ");
@@ -366,13 +368,13 @@ const liftable = async (core: ModCore, guild: string, c: Case, now: number) =>
 
 /**
  * Whether Accept shows: as Keep it does (`can_answer`), but not on a ban's case (a ban, or a strike whose step banned)
- * whose ban a newer case replaced, nor on a strike whose step's ban had its own appeal kept, nor on one when the viewer
- * lacks Ban Members, nor when it lifts a timeout and they lack Timeout Members or the bot can't (`lifts`, read last).
- * answerAppeal checks again.
+ * whose ban a newer case replaced (a ban's own an unban replaced is the exception: Accept closes it, liftedSince), nor
+ * on a strike whose step's ban had its own appeal kept, nor on one when the viewer lacks Ban Members, nor when it lifts
+ * a timeout and they lack Timeout Members or the bot can't (`lifts`, read last). answerAppeal checks again.
  */
 async function mayAccept(c: Case, can_answer: boolean, view: ReturnType<typeof viewer>, bans: Bans, lifts: () => Promise<boolean>): Promise<boolean> {
   const ban = bans(c);
-  return can_answer && !ban?.replaced && !ban?.kept && (!ban || await view.may("ban")) && (c.kind !== "timeout" || (await view.may("timeout") && await lifts()));
+  return can_answer && (!ban?.replaced || liftedSince(c, ban)) && !ban?.kept && (!ban || await view.may("ban")) && (c.kind !== "timeout" || (await view.may("timeout") && await lifts()));
 }
 
 /** `swept`: the case's own scam cleanup that can go back, as Accept undoes the case alone (appeals.ts answerAppeal). */
@@ -752,12 +754,13 @@ async function caseDetail(args: Args, who: PageCaller, ctx: Ctx, core: ModCore):
   // Why Undo or Accept is missing, in one line: a ban a newer case replaced, a step's ban kept on its own appeal, or the
   // viewer's permission (a ban's case, or lifting a timeout).
   const undoHidden = !mine && undoable && !waits && !can_undo && await view.staff(), acceptHidden = !mine && can_answer && !row.can_accept;
-  const accepting = acceptHidden ? reach.bans(c) : null, replaced = (undoHidden ? reach.replaced(c) : null) ?? (accepting?.replaced ? accepting : null);
+  const accepting = acceptHidden ? reach.bans(c) : null, closes = liftedSince(c, accepting);
+  const replaced = (undoHidden ? reach.replaced(c) : null) ?? (accepting?.replaced && !closes ? accepting : null);
   // A ban an unban replaced has nothing to lift: never "unban them".
   if (replaced) row.missing_line = replaced.lifted === "time" ? PAGE.banEnded : replaced.lifted === "unban" ? PAGE.unbannedSince : PAGE.banReplaced(unbanCommand(core));
   else if (accepting?.kept) row.missing_line = PAGE.banKept(unbanCommand(core));
   else if ((undoHidden || acceptHidden) && (acceptHidden ? reach.bans(c) !== null : reach.asks(c)) && !await view.may("ban")) {
-    row.missing_line = await timedOutViewer(core, who, view) ? PAGE.timedOut : PAGE.youNeed("Ban Members", "lift a ban");
+    row.missing_line = await timedOutViewer(core, who, view) ? PAGE.timedOut : PAGE.youNeed("Ban Members", closes ? "answer a ban's appeal" : "lift a ban");
   } else if ((undoHidden || acceptHidden) && c.kind === "timeout" && !await view.may("timeout")) {
     row.missing_line = await timedOutViewer(core, who, view) ? PAGE.timedOut : PAGE.youNeed("Timeout Members", "lift a timeout");
   } else if ((undoHidden || acceptHidden) && c.kind === "timeout" && !await lifts()) row.missing_line = PAGE.cantLift(name);

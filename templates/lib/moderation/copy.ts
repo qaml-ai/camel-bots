@@ -246,6 +246,9 @@ export const REPLY = {
   unbannedSince: "They were unbanned since, so there's no ban to lift.",
   /** Keep it on a ban's appeal after an unban (its time's end, or someone's): there's no ban left to keep. */
   nothingToKeep: "They're unbanned now, so there's nothing to keep.",
+  /** Accept on that appeal: nothing to lift, so it only closes the appeal. */
+  closesEnded: "The ban already ended, so this closes the appeal.",
+  closesUnbanned: "They were unbanned since, so this closes the appeal.",
   /** Accept on a strike whose step's ban had its own appeal kept: that ban stays, so the strike's appeal isn't accepted. */
   banKept: (unban: string) => `The ban's appeal was kept, so the ban stays. Unban with ${unban}.`,
   timeoutChanged: "Their timeout changed since, so it stays.", timeoutOver: "Their timeout had already ended.",
@@ -490,6 +493,8 @@ export const PAGE = {
     kick: "Being kicked can't be taken back, so this only marks it. They can join again with an invite.",
     /** A kick's, while a ban of theirs stands (cases.ts bannedNow), as the member's words say it. */
     kickBanned: "Being kicked can't be taken back, so this only marks it. A ban of theirs stands, so they stay banned.",
+    /** A ban's, once they were unbanned since (its time's end, or someone's): it lifts nothing (the card's words). */
+    ended: REPLY.closesEnded, unbanned: REPLY.closesUnbanned,
     timeoutToo: "Their timeout is lifted too, unless it was changed since.", takenBack: "What was done is taken back.",
   },
   refusal: {

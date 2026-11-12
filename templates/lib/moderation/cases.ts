@@ -140,6 +140,12 @@ export const unbans = (c: BanCase, bans: Bans) => bans(c)?.standing === true;
 export const replacedWords = (core: ModCore, ban: Pick<BanState, "lifted">) =>
   ban.lifted === "time" ? REPLY.banEnded : ban.lifted === "unban" ? REPLY.unbannedSince : REPLY.banReplaced(slash(core, "unban"));
 
+/**
+ * A ban's own case an unban replaced (its time's end, or anyone's): what its appeal asked for has happened, so Accept
+ * closes the appeal, lifting nothing (Keep it is refused: nothing to keep). A ban a newer ban replaced is that case's.
+ */
+export const liftedSince = (c: Pick<Case, "kind">, ban: Pick<BanState, "lifted"> | null) => c.kind === "ban" && Boolean(ban?.lifted);
+
 /** A member's timeout as Discord has it now (`until`: none when they have none, or aren't in the server). */
 export type TimeoutNow = { until?: number };
 
