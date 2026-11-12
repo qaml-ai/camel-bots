@@ -197,6 +197,31 @@ test("54: a warn's step timeout camel said to wait on is its case's: undone befo
   } finally { rig.close(); }
 });
 
+// ── Code review M5: a raid's hold renewal never cuts or brings back a timeout staff set ──
+
+test("M5: the raid's hold renewal renews only the holds still the raid's own: a held account Ada timed out for 28 days keeps it, one she let go stays free, the rest are held another hour", options, async () => {
+  const rig = await rigWith();
+  try {
+    decideWith(rig, {});
+    const joiners = Array.from({ length: 12 }, (_, i) => newAccount(1, `J${i}`));
+    for (const user of joiners) ok(await rig.member("join", { user }));
+    const [row] = rig.query<{ held: string }>("select held from moderation_raids where guild_id = ? and state = 'on'", GUILD);
+    const held = JSON.parse(row!.held) as string[];
+    assert.ok(held.length >= 4, `held accounts (${held.length})`);
+    ok(all(await fireTimers(rig, "queue")));
+    assert.ok(held.every(user => (TIMED_OUT.get(user) ?? 0) > Date.now()), "each held for an hour");
+    ok(await rig.command("mod timeout", { member: held[0]!, duration: "28d", reason: "a real troll" }));
+    ok(await rig.command("mod timeout", { member: held[1]!, duration: "0", reason: "a friend" }));
+    const troll = TIMED_OUT.get(held[0]!);
+    ok(all(await fireTimers(rig, "raid:renew")));
+    const renewed = all(await fireTimers(rig, "queue"));
+    const set = calls(renewed, "timeout").map(call => call.args[1] as string);
+    assert.deepEqual([...set].sort(), held.slice(2).sort(), "the raid's own holds, renewed");
+    assert.equal(TIMED_OUT.get(held[0]!), troll, "Ada's 28 days stand");
+    assert.equal(TIMED_OUT.has(held[1]!), false, "the one Ada let go stays free");
+  } finally { rig.close(); }
+});
+
 // ── Code review M6: a step's ban is its own member's, and a dropped one leaves its strike ──
 
 test("M6: a strike's step ban Discord refuses for good leaves the strike with no ban; the server's next case (Cy's warn, under the same number) is never claimed by the strike's Undo, nor is a number kept from before", options, async () => {

@@ -343,15 +343,19 @@ export async function runJob(job: Job, ctx: Ctx, core: ModCore, server: Server):
       if (!now || !timeoutStillOn({ timed_out_until: end }, now)) return;
     }
     // A strike's step timeout (or a rule's) that Discord said wait to is its case's: none once that case was undone,
-    // accepted or its strike removed, and never one shorter than a timeout set since (read first: a read Discord
-    // doesn't answer is tried once more, then the timeout is left). Once set, its case keeps when it ends, so its Undo
-    // lifts it, as any step timeout.
+    // accepted or its strike removed. Once set, its case keeps when it ends, so its Undo lifts it, as any step timeout.
+    // A raid's renewal (a member the raid already timed out: its end is kept) holds only while the timeout is still
+    // the raid's own, by timeoutStillOn's same end: one staff lifted or changed since stays as they left it. Neither is
+    // ever shorter than the timeout they have now (read first: a read Discord doesn't answer is tried once more, then
+    // the timeout is left).
     const c = ms > 0 && data.case ? await getCase(ctx, guild, Number(data.case)) : null;
-    if (ms > 0 && data.case) {
-      if (!c || c.status === "undone" || c.status === "accepted" || c.cleared) return;
+    if (ms > 0 && data.case && (!c || c.status === "undone" || c.status === "accepted" || c.cleared)) return;
+    const held = ms > 0 && raid !== null ? await raidTimeoutEnd(ctx, guild, raid, user) : 0;
+    if (c || held) {
       const now = await timeoutNow(core, guild, user);
       if (!now && job.tries < 1) throw new Error("Discord didn't answer the read of their timeout: tried again");
       if (!now || (now.until ?? 0) >= Date.now() + ms) return;
+      if (held && (now.until === undefined || !timeoutStillOn({ timed_out_until: held }, now))) return;
     }
     const refused = await timeoutMember(ctx, guild, { id: user, name: "them" }, ms, String(data.reason));
     if (refused?.why === "rate" || refused?.why === "busy") throw new Error(`slow down: ${refused.text}`);
