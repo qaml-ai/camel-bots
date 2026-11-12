@@ -5,10 +5,10 @@ import { QUARTER_HOURS } from "./dates";
 import { addWords, wordsIn } from "./field-chips";
 import { colourText, COLOUR_PRESETS, hexToHsv, hsvToHex, tickIsDark, typedWhole } from "./field-color";
 import { customText, emojiMatches, readCustom } from "./field-emoji";
-import { cellFlex, fieldRoom, fitsAcross, fullLine, landing, moveRow } from "./field-list";
+import { cellFlex, cellSpan, fieldRoom, fitsAcross, fullLine, landing, moveRow, stackedColumns } from "./field-list";
 import { zoneWords } from "./field-date";
 import { liveMessageOf } from "./form-preview";
-import { dataIndexes } from "./host";
+import { dataIndexes, errorHeadline } from "./host";
 import { widthMarks } from "./own-width";
 import { html, lit, ready, treeOf } from "./test-host";
 import { EMOJI_GROUPS } from "./emoji-data";
@@ -278,7 +278,9 @@ describe("a Form's live preview (spec 4)", () => {
     const node = form(field({ name: "m", label: "M" }), { t: "Message" as PageNode["t"], p: { of: { data: 0, path: [] }, live: lit(true) } });
     const out = html({ tree: treeOf([node], [{ name: "preview", args: {} }]), data: { 0: { status: "error", error: { status: 500, code: "handler_error", message: "boom" } } } });
     expect(out).toContain('class="dash-form-preview-error"');
-    expect(out).toContain("Couldn&#x27;t load this. Try again.");
+    // Its own words above its own "Try again" button, not a second "Try again".
+    expect(out).toContain("<p>Couldn&#x27;t show the preview.</p>");
+    expect(out).not.toContain("Couldn&#x27;t load this");
     expect(out).toContain('type="submit"');
   });
   it("is no part of a form without `live`", () => {
@@ -425,5 +427,29 @@ describe("a window's confirm of bare words (kits 2 and 3 pages)", () => {
   it("names the window's button when it is a button's words, and stays a sentence otherwise", () => {
     for (const words of ["Save", "Add it", " Delete now "]) expect(bareConfirm(words)).toBe(true);
     for (const words of ["Save settings?", "Done.", "They can join again.", "保存しますか？", "", "Ban them from the server"]) expect(bareConfirm(words)).toBe(false);
+  });
+});
+
+describe("kit 4 forms, critic round 2", () => {
+  it("lays a stacked row's cells on columns of at least 176px, words over two of three or more, long kinds a whole line", () => {
+    expect(stackedColumns(300)).toBe(1);
+    expect(stackedColumns(480)).toBe(2);
+    expect(stackedColumns(700)).toBe(3);
+    expect(stackedColumns(900)).toBe(4);
+    expect(cellSpan(spec({ type: "text" }), 3)).toBe("span 2");
+    expect(cellSpan(spec({ type: "text" }), 2)).toBeUndefined();
+    expect(cellSpan(spec({ type: "select", choices: [{ label: "A", value: "a" }] }), 4)).toBeUndefined();
+    expect(cellSpan(spec({ type: "text", multiline: true }), 3)).toBe("1 / -1");
+  });
+  it("says a preview's own failure as the preview's, and the bot's or the page's in their words", () => {
+    expect(errorHeadline({ status: 500, code: "handler_error", message: "boom" }, say, "preview")).toBe("Couldn't show the preview.");
+    expect(errorHeadline({ status: 403, code: "forbidden", message: "no" }, say, "preview")).toBe("You no longer have access");
+    expect(errorHeadline({ status: 500, code: "handler_error", message: "boom" }, say)).toBe("Couldn't load this. Try again.");
+  });
+  it("draws a server emoji's place by the picture queue, not a picture of its own", () => {
+    const out = html({ tree: treeOf([form(field({ name: "e", label: "Reaction", type: "emoji", default: "<:goblin_wave:1180000000000000001>" }))]) });
+    expect(out).toContain('class="dash-emoji-img dash-emoji-chosen" data-state="waiting" aria-hidden="true"></span>');
+    expect(out).not.toContain("<img");
+    expect(out).toContain('<bdi class="dash-pick-name">:goblin_wave:</bdi>');
   });
 });

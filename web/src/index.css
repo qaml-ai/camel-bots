@@ -3050,12 +3050,19 @@
   .dash-hex-input { flex: 1 1 0; min-width: 0; min-height: 36px; padding-block: 7px; font-variant-numeric: tabular-nums; }
   .dash-hex-input.is-bad { border-color: var(--dc-red-soft); }
   .dash-hex > .dash-pick-note { padding: 6px 14px 12px; font-size: 12px; line-height: 16px; }
+  /* A code that can't be read: the note in red, as every field's problem is. */
+  .dash-hex > .dash-pick-note[role="alert"] { color: var(--dc-red-soft); }
 
   /* An emoji: the field shows it, and its :name: once the list knows it. Its picker is Discord's: the search and the
      category marks on top, eight emojis to a line under sticky headings, the one pointed at named at the foot. */
   .dash-emoji-chosen { flex: none; }
   .dash-emoji-chosen.is-text { font-size: 20px; line-height: 20px; }
-  img.dash-emoji-chosen { width: 22px; height: 22px; object-fit: contain; }
+  /* A server emoji's picture by the picture queue (field-emoji.tsx, `QueuedEmoji`): its place is kept while it waits. */
+  .dash-emoji-img { display: inline-grid; flex: none; place-items: center; overflow: hidden; }
+  .dash-emoji-img > img { width: 100%; height: 100%; object-fit: contain; }
+  .dash-emoji-name-only { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted-foreground); font-family: var(--font-sans, inherit); font-size: 11px; line-height: 14px; }
+  .dash-emoji-img.dash-emoji-chosen { width: 22px; height: 22px; }
+  .dash-emoji-cell > .dash-emoji-img, .dash-emoji-big > .dash-emoji-img { width: 28px; height: 28px; }
   /* One size whatever it shows (a search doesn't shrink it): 440px tall where there is room, never under 360px, so
      with less room under its field it opens over it (a phone's field low on the screen). */
   .dash-emoji-menu {
@@ -3106,10 +3113,8 @@
   }
   .dash-emoji-cell[data-active] { background: var(--accent); }
   .dash-emoji-cell.is-on { background: var(--brand-soft); }
-  .dash-emoji-cell > img { width: 28px; height: 28px; object-fit: contain; }
   .dash-emoji-foot { display: flex; flex: none; align-items: center; gap: 10px; min-height: 52px; padding: 8px 12px; border-top: 1px solid var(--dash-pop-edge); }
   .dash-emoji-big { display: grid; flex: none; place-items: center; width: 32px; height: 32px; font-size: 28px; line-height: 1; }
-  .dash-emoji-big > img { width: 28px; height: 28px; object-fit: contain; }
   .dash-emoji-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--dc-strong); font-size: 14px; line-height: 20px; font-weight: 600; }
   .dash-emoji-name.is-quiet { color: var(--muted-foreground); font-weight: 400; }
   .dash-emoji-clear { flex: none; margin-left: auto; }
@@ -3150,7 +3155,6 @@
   /* Stacked: a grid of columns at least 176px wide; long words, chips, a colour, a date with its time on a line each.
      A switch sits on its label's line, level with the fields beside it. The grip and the bin face the first field. */
   .dash-flist-rows.is-stacked .dash-flist-cells { display: grid; grid-template-columns: repeat(auto-fill, minmax(176px, 1fr)); gap: 12px; }
-  .dash-flist-rows.is-stacked .dash-flist-cell.is-full { grid-column: 1 / -1; }
   .dash-flist-rows.is-stacked .dash-flist-cell.is-boolean { display: flex; align-self: end; }
   .dash-flist-rows.is-stacked .dash-flist-cell.is-boolean > .dash-field-switch { flex: 1 1 auto; }
   .dash-flist-rows.is-stacked:not(.is-compact) .dash-flist-row > :is(.dash-flist-grip, .dash-flist-bin) { margin-top: 20px; }

@@ -1,3 +1,4 @@
+import { deflateSync } from "node:zlib";
 import { expect, type Locator, type Page, test } from "@playwright/test";
 
 /**
@@ -15,16 +16,68 @@ test.skip(!process.env.SHOTS, "set SHOTS=1 to take screenshots");
 
 const dashboard = (page: string, lang: string) => `/bots/bot_mochi/dashboard?mock=seeded&fast&mockPages=kit4-forms&page=${page}&lang=${lang}`;
 
-/** A server emoji's picture: the image proxy has no server in the mock, so each emoji id gets a drawn stand-in. */
-const EMOJI_ART = (id: string) => {
-  const hue = (Number(id.slice(-2)) * 47) % 360;
-  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect x="4" y="4" width="56" height="56" rx="16" fill="hsl(${hue} 70% 55%)"/><circle cx="23" cy="27" r="5" fill="#fff"/><circle cx="41" cy="27" r="5" fill="#fff"/><path d="M20 40c6 7 18 7 24 0" stroke="#fff" stroke-width="5" fill="none" stroke-linecap="round"/></svg>`;
-};
+/**
+ * A server emoji's picture: the image proxy has no server in the mock, so each emoji id gets a drawn stand-in (a
+ * coloured tile with a smile). A PNG, as the proxy sends: the picture queue (avatar-queue.ts) takes raster pictures only.
+ */
+const EMOJI_ART = new Map<string, Buffer>();
+function emojiArt(id: string): Buffer {
+  const made = EMOJI_ART.get(id);
+  if (made) return made;
+  const hue = (Number(id.slice(-2)) * 47) % 360, size = 64;
+  const [r, g, b] = hslToRgb(hue, 0.7, 0.55);
+  const smile: [number, number][] = [];
+  for (let step = 0; step <= 40; step++) {
+    const at = step / 40, from = 1 - at; // M20 40 c6 7 18 7 24 0
+    smile.push([from ** 3 * 20 + 3 * from ** 2 * at * 26 + 3 * from * at ** 2 * 38 + at ** 3 * 44, from ** 3 * 40 + 3 * from ** 2 * at * 47 + 3 * from * at ** 2 * 47 + at ** 3 * 40]);
+  }
+  const inTile = (x: number, y: number) => {
+    const dx = Math.max(20 - x, 0, x - 44), dy = Math.max(20 - y, 0, y - 44);
+    return dx * dx + dy * dy <= 16 * 16;
+  };
+  const white = (x: number, y: number) => (x - 23) ** 2 + (y - 27) ** 2 <= 25 || (x - 41) ** 2 + (y - 27) ** 2 <= 25
+    || smile.some(([sx, sy]) => (x - sx) ** 2 + (y - sy) ** 2 <= 2.5 ** 2);
+  const rows = Buffer.alloc(size * (size * 4 + 1));
+  for (let y = 0; y < size; y++) {
+    rows[y * (size * 4 + 1)] = 0;
+    for (let x = 0; x < size; x++) {
+      let tile = 0, light = 0;
+      for (const [ox, oy] of [[0.25, 0.25], [0.75, 0.25], [0.25, 0.75], [0.75, 0.75]] as const) {
+        const px = x + ox, py = y + oy;
+        if (!inTile(px, py)) continue;
+        tile++;
+        if (white(px, py)) light++;
+      }
+      const at = y * (size * 4 + 1) + 1 + x * 4, mix = tile ? light / tile : 0;
+      rows[at] = Math.round(r + (255 - r) * mix); rows[at + 1] = Math.round(g + (255 - g) * mix); rows[at + 2] = Math.round(b + (255 - b) * mix);
+      rows[at + 3] = Math.round((tile / 4) * 255);
+    }
+  }
+  const head = Buffer.alloc(13);
+  head.writeUInt32BE(size, 0); head.writeUInt32BE(size, 4); head[8] = 8; head[9] = 6;
+  const png = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), chunk("IHDR", head), chunk("IDAT", deflateSync(rows)), chunk("IEND", Buffer.alloc(0))]);
+  EMOJI_ART.set(id, png);
+  return png;
+}
+function hslToRgb(hue: number, sat: number, light: number): [number, number, number] {
+  const k = (n: number) => (n + hue / 30) % 12, a = sat * Math.min(light, 1 - light);
+  const f = (n: number) => Math.round(255 * (light - a * Math.max(-1, Math.min(k(n) - 3, 9 - k(n), 1))));
+  return [f(0), f(8), f(4)];
+}
+const CRC = Array.from({ length: 256 }, (_, n) => { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; return c >>> 0; });
+function chunk(type: string, data: Buffer): Buffer {
+  const length = Buffer.alloc(4), crc = Buffer.alloc(4), named = Buffer.concat([Buffer.from(type, "ascii"), data]);
+  length.writeUInt32BE(data.length);
+  let c = 0xffffffff;
+  for (const byte of named) c = CRC[(c ^ byte) & 0xff]! ^ (c >>> 8);
+  crc.writeUInt32BE((c ^ 0xffffffff) >>> 0);
+  return Buffer.concat([length, named, crc]);
+}
 test.beforeEach(async ({ page }) => {
   await page.route("**/api/pages/img?*", async route => {
     const target = new URL(route.request().url()).searchParams.get("u") ?? "";
     const emoji = /^https:\/\/cdn\.discordapp\.com\/emojis\/(\d+)\./.exec(target);
-    if (emoji) return route.fulfill({ status: 200, contentType: "image/svg+xml", body: EMOJI_ART(emoji[1]!) });
+    if (emoji) return route.fulfill({ status: 200, contentType: "image/png", body: emojiArt(emoji[1]!) });
     if (!target.startsWith("https://cdn.discordapp.com/")) return route.fulfill({ status: 404 });
     try { await route.fulfill({ response: await route.fetch({ url: target }) }); } catch { await route.fulfill({ status: 502 }); }
   });

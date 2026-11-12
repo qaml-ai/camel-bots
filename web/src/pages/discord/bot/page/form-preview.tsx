@@ -87,7 +87,9 @@ export function LivePreview({ node, args, changed = false, flush = 0 }: {
           ? <div role="alert" className="dash-form-preview-error">
             <CircleAlert aria-hidden="true" />
             <div className="dash-form-preview-error-text">
-              <p>{errorHeadline(state.error, t)}</p>
+              {/* The bot's own no, a lost access, a newer page or "too many" say so; anything else is ours, without a second
+                  "Try again": the button under the words says it. */}
+              <p>{errorHeadline(state.error, t, "preview")}</p>
               {state.error.status !== 403 ? <button type="button" className="dash-pick-retry dash-focus" onClick={retry}>{t("Try again")}</button> : null}
             </div>
           </div>

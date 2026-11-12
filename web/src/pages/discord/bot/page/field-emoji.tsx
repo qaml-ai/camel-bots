@@ -4,7 +4,8 @@ import { Popover } from "radix-ui";
 import { pageCustomEmoji } from "@shared/pages/field-values";
 import { cn } from "@/lib/utils";
 import { usePageHost, type ServerEmojiList } from "./host";
-import { CustomEmoji } from "./markdown-view";
+import { useAvatar } from "./avatar-queue";
+import { imageUrl } from "./format";
 import { fieldFirst } from "./room";
 
 /**
@@ -37,6 +38,26 @@ export function loadUnicode(): Promise<UnicodeGroup[]> {
   return unicode;
 }
 
+/**
+ * A server emoji's picture in the picker and its field (security a2, finding 4): through the image proxy by the app's
+ * one picture queue (avatar-queue.ts), as people's pictures are: three at a time, only those on screen (in the
+ * picker's grid, only the lines scrolled into view), a "slow down" asked again a second later, each address once for
+ * the tab. So opening a server with many emojis never spends the viewer's whole burst of pictures. While it waits, an
+ * empty place of its size; one that can't load is its `:name:`.
+ */
+export function QueuedEmoji({ emoji, className, named = false }: { emoji: { id: string; name: string; animated: boolean }; className?: string; named?: boolean }) {
+  const { imageHost } = usePageHost();
+  const at = useRef<HTMLSpanElement>(null);
+  const src = imageUrl(`https://cdn.discordapp.com/emojis/${emoji.id}.${emoji.animated ? "gif" : "webp"}?size=96`, imageHost);
+  const state = useAvatar(src, at);
+  // Hidden from screen readers: every place it draws says its `:name:` in words (the grid's option, the field's value,
+  // the picker's foot). `named` writes the name in its place when the picture can't load (the grid, where nothing else does).
+  return <span ref={at} className={cn("dash-emoji-img", className)} data-state={state.status} aria-hidden="true">
+    {state.status === "shown" ? <img src={state.url} alt="" draggable={false} />
+      : state.status === "letter" && named ? <span className="dash-emoji-name-only">:{emoji.name}:</span> : null}
+  </span>;
+}
+
 /** A server emoji as a field sends it: `<:name:id>`, or `<a:name:id>` when it moves. */
 export const customText = (emoji: { id: string; name: string; animated: boolean }) => `<${emoji.animated ? "a" : ""}:${emoji.name}:${emoji.id}>`;
 /** A server emoji in a field's value, read back by the server's own pattern (`pageCustomEmoji`), so both agree. */
@@ -67,11 +88,26 @@ export function EmojiField({ id, labelId, value, busy, invalid, describedBy, req
   const [open, setOpen] = useState(false);
   const box = useRef<HTMLButtonElement>(null);
   const valueId = `${id}-value`;
+  // The unicode list, loaded when the browser is idle once a form with an emoji field draws: the field says the
+  // emoji's `:name:` from the start, and the picker opens at once.
+  const [, setLoaded] = useState(unicodeNow !== null);
+  useEffect(() => {
+    if (unicodeNow) return;
+    let live = true;
+    const go = () => void loadUnicode().then(() => { if (live) setLoaded(true); }, () => {});
+    const idle = typeof requestIdleCallback === "function" ? requestIdleCallback(go, { timeout: 2000 }) : null;
+    const timer = idle === null ? setTimeout(go, 300) : null;
+    return () => {
+      live = false;
+      if (idle !== null) cancelIdleCallback(idle);
+      if (timer !== null) clearTimeout(timer);
+    };
+  }, []);
   // The server's emojis: a manager's page, never a member's (the route is for managers) nor a public dashboard's.
   const server = host.useServerEmojis && host.tree.access !== "member" ? host.useServerEmojis(open) : null;
   const custom = readCustom(value);
   const shown: ReactNode = !value ? <span className="dash-pick-none">{t("Pick an emoji")}</span>
-    : custom ? <><CustomEmoji name={custom.name} id={custom.id} animated={custom.animated} className="dash-emoji-chosen" /><bdi className="dash-pick-name">:{custom.name}:</bdi></>
+    : custom ? <><QueuedEmoji emoji={custom} className="dash-emoji-chosen" /><bdi className="dash-pick-name">:{custom.name}:</bdi></>
       : <><span className="dash-emoji-chosen is-text">{value}</span><bdi className="dash-pick-name">{nameOf(value)}</bdi></>;
   return <Popover.Root open={open} onOpenChange={next => {
     if (next && busy) return;
@@ -213,7 +249,7 @@ function EmojiPicker({ value, server, required, onPick }: { value: string; serve
           {section.items.map((item, index) => <div key={item.key} id={`${listId}-${start + index}`} role="option" aria-selected={item.text === value} aria-label={item.custom ? `:${item.name}:` : item.name}
             className={cn("dash-emoji-cell", item.text === value && "is-on")} data-at={start + index}
             onPointerDown={event => event.preventDefault()} onClick={() => onPick(item.text)}>
-            {item.custom ? <CustomEmoji name={item.custom.name} id={item.custom.id} animated={item.custom.animated} /> : <span aria-hidden="true">{item.text}</span>}
+            {item.custom ? <QueuedEmoji emoji={item.custom} named /> : <span aria-hidden="true">{item.text}</span>}
           </div>)}
         </div>
       </div>;
@@ -246,7 +282,7 @@ function EmojiPicker({ value, server, required, onPick }: { value: string; serve
     </div>
     <div className="dash-emoji-foot">
       {current ? <>
-        <span className="dash-emoji-big" aria-hidden="true">{current.custom ? <CustomEmoji name={current.custom.name} id={current.custom.id} animated={current.custom.animated} /> : current.text}</span>
+        <span className="dash-emoji-big" aria-hidden="true">{current.custom ? <QueuedEmoji emoji={current.custom} /> : current.text}</span>
         <bdi className="dash-emoji-name">:{current.code}:</bdi>
       </> : <span className="dash-emoji-name is-quiet">{t("Pick an emoji")}</span>}
       {!required && value ? <button type="button" className="dash-cal-link dash-focus dash-emoji-clear" onClick={() => onPick("")}>{t("Clear emoji")}</button> : null}
