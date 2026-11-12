@@ -1,0 +1,277 @@
+// Leveling's dashboard methods against their Discord twins (templates/lib/leveling/dashboard.ts): each runs on one rig
+// and the command or button it stands for on another seeded the same way, and both leave the same rows, the same walk
+// and the same role changes. The page says it in names where the card says it in mentions. Every refusal has its own
+// words, and none of them holds Discord markup.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { IDS, TemplateRig, textOf, type Run } from "./template-harness.ts";
+import { ABSENT, act, BOTS, plainWords, refused, rigWith, roleCalls, ROLES, skip, stateOf } from "./templates-leveling-page-rig.ts";
+import { PAGE, TEXT, WALK_ROLES_A_RUN, MAX_REWARDS } from "../templates/lib/leveling/config.ts";
+import { resetWords } from "../templates/lib/leveling/admin.ts";
+import { progress } from "../templates/lib/leveling/xp.ts";
+
+const options = { skip, timeout: 300_000 };
+const A = IDS.guildA;
+const ADA = { id: IDS.ada, name: "Ada" }, BO = { id: IDS.bo, name: "Bo" }, CY = { id: IDS.cy, name: "Cy" };
+/** core.checkSetting comes with lib/core 6 (thread A's core PR): the settings tests wait for it. */
+const checks = readFileSync(new URL("../templates/lib/core/core.ts", import.meta.url), "utf8").includes("checkSetting");
+const settingsOptions = { ...options, skip: skip || (!checks && "core.checkSetting isn't in lib/core yet (lib/core 6)") };
+const opened: TemplateRig[] = [];
+test.after(() => { for (const rig of opened) rig.close(); });
+
+const ok = (run: Run | undefined) => assert.equal(run?.outcome.ok, true, `${run?.outcome.error}\n${run?.logs.join("\n")}`);
+const replyOf = (run: Run) => run.actions.filter(action => action.type === "reply").map(action => textOf((action as { message: unknown }).message)).join("\n");
+const editOf = (run: Run) => run.calls.filter(call => call.method === "edit").map(call => textOf(call.args[1])).join("\n");
+const rows = (rig: TemplateRig) => rig.query<{ user_id: string; xp: number; level: number; was_level: number }>("select user_id, xp, level, was_level from leveling_members where guild_id = ? order by user_id", A);
+const rewardRows = (rig: TemplateRig) => rig.query("select level, role_id, role_name from leveling_rewards where guild_id = ? order by level", A);
+const walkOf = (rig: TemplateRig) => rig.query<{ value: string }>("select value from kv where key = ?", `leveling:walk:${A}`)[0]?.value ?? null;
+const held = (rig: TemplateRig, user: string) => [...rig.roles.get(user) ?? []].sort();
+const count = (rig: TemplateRig, table: string, where = "") => Number(rig.query<{ n: number }>(`select count(*) as n from ${table} ${where}`)[0]!.n);
+/** The card's words, with each mention said as the page says it. */
+const named = (text: string, names: Record<string, string>) => text.replace(/<@&?(\d+)>/g, (_, id: string) => names[id] ?? id);
+
+async function finishWalk(rig: TemplateRig) {
+  for (let n = 0; n < 200 && count(rig, "core_timers", "where module = 'leveling' and kind = 'walk'"); n++) ok(await rig.alarm());
+  assert.equal(count(rig, "core_timers", "where module = 'leveling' and kind = 'walk'"), 0, "the walk finished");
+}
+
+/**
+ * Guild A with real reward roles: Bronze at 1, Silver at 3, Gold at 5. Ada is level 6 with all three, Bo level 1 with
+ * Bronze; Cy has no XP. Both rigs get it.
+ */
+async function twin(): Promise<TemplateRig> {
+  const rig = await rigWith();
+  opened.push(rig);
+  ok(await rig.message("hi"));
+  rig.exec("delete from leveling_members where guild_id = ?", A);
+  for (const [user, name, xp] of [[IDS.ada, "Ada", 2000], [IDS.bo, "Bo", 150]] as const) {
+    rig.exec("insert into leveling_members (guild_id, user_id, name, xp, level) values (?, ?, ?, ?, ?)", A, user, name, xp, progress(xp).level);
+  }
+  for (const [level, role] of [[1, ROLES.bronze], [3, ROLES.silver], [5, ROLES.gold]] as const) {
+    rig.exec("insert into leveling_rewards (guild_id, level, role_id, role_name) values (?, ?, ?, ?)", A, level, role.id, role.name);
+  }
+  rig.roles.set(IDS.ada, new Set([ROLES.bronze.id, ROLES.silver.id, ROLES.gold.id]));
+  rig.roles.set(IDS.bo, new Set([ROLES.bronze.id]));
+  return rig;
+}
+const twins = async () => [await twin(), await twin()] as const;
+
+/** The same of everything the module keeps, and of who holds which role, on both rigs. */
+function same(card: TemplateRig, page: TemplateRig, what: string) {
+  assert.deepEqual(rows(page), rows(card), `${what}: the members' rows`);
+  assert.deepEqual(rewardRows(page), rewardRows(card), `${what}: the rewards`);
+  assert.deepEqual(walkOf(page), walkOf(card), `${what}: the walk`);
+  for (const user of [IDS.ada, IDS.bo, IDS.cy]) assert.deepEqual(held(page, user), held(card, user), `${what}: ${user}'s roles`);
+}
+
+// ── XP ──
+
+test("Give, Take, Set and Reset from the page do what /xp does: the same row, the same role changes, and the card's words with their name for the mention", options, async () => {
+  const [card, page] = await twins();
+  const steps: Array<[string, { id: string; name: string }, number | undefined]> = [["give", BO, 500], ["take", BO, 200], ["set", CY, 1300], ["give", ADA, 99_999_999], ["take", ADA, 3_000], ["reset", BO, undefined]];
+  for (const [action, who, amount] of steps) {
+    const what = `${action} ${who.name} ${amount ?? ""}`;
+    const said = await card.command("xp", { action, member: who.id, ...(amount !== undefined ? { amount } : {}) });
+    ok(said);
+    // A member window's buttons send `action` and the row's `target`; the XP form sends its `change` and picked `leveling_member`.
+    const args = { ...(who === CY ? { change: action, leveling_member: who.id } : { action, target: who.id }), ...(amount !== undefined && amount <= 10_000_000 ? { amount } : {}) };
+    if (amount !== undefined && amount > 10_000_000) {
+      // The page's field stops at 10,000,000: the most XP anyone can have, which giving more reaches too.
+      const run = await page.pageAs("owner", "method", "leveling_xp", { ...args, amount: 10_000_000 });
+      ok(run);
+      assert.equal((run.outcome.result as { done: string }).done, named(replyOf(said), { [who.id]: who.name }), what);
+    } else {
+      const { run, done } = await act(page, "xp", args);
+      assert.equal(done, named(replyOf(said), { [who.id]: who.name }), what);
+      assert.deepEqual(roleCalls(run), roleCalls(said), `${what}: role changes`);
+    }
+    same(card, page, what);
+  }
+  assert.deepEqual(held(page, IDS.cy), [ROLES.bronze.id, ROLES.silver.id, ROLES.gold.id].sort(), "Cy, set to level 6, has every reward");
+  assert.deepEqual(held(page, IDS.bo), [], "Bo, reset, has none");
+});
+
+test("Reset everyone's XP from the page does what the card's Reset everyone does: the same zeroing, the same walk taking rewards back, and the card's own words", options, async () => {
+  const [card, page] = await twins();
+  const asked = await card.command("xp", { action: "reset" });
+  const pressed = await card.click("leveling:reset-all", { messageId: card.lastMessageId(asked) });
+  ok(pressed);
+  const { done } = await act(page, "xp", { action: "everyone" });
+  assert.equal(done, resetWords({ count: 2, remaining: 0, taking: true }));
+  assert.ok(editOf(pressed).includes(done), `the card says it too: ${editOf(pressed)}`);
+  same(card, page, "after the press");
+  await finishWalk(card);
+  await finishWalk(page);
+  same(card, page, "after the walk");
+  assert.deepEqual([held(page, IDS.ada), held(page, IDS.bo), rows(page)], [[], [], []]);
+  // Nobody left to reset: the card's words.
+  const again = await card.click("leveling:reset-all", { messageId: card.lastMessageId(asked) });
+  assert.equal(replyOf(again), TEXT.nobodyToReset);
+  refused(await page.pageAs("owner", "method", "leveling_xp", { action: "everyone" }), TEXT.nobodyToReset);
+});
+
+test("the XP method's refusals: nobody picked, two people at once, someone not in the server, a bot, Discord busy; an amount past 10,000,000 never reaches the bot; nothing changes", options, async () => {
+  const page = await twin();
+  const before = stateOf(page);
+  refused(await page.pageAs("owner", "method", "leveling_xp", { action: "give", amount: 5 }), PAGE.pickMember);
+  refused(await page.pageAs("owner", "method", "leveling_xp", { action: "give", amount: 5, target: IDS.bo, leveling_member: IDS.cy }), PAGE.reload);
+  refused(await page.pageAs("owner", "method", "leveling_xp", { action: "give", change: "give", amount: 5, target: IDS.bo }), PAGE.reload);
+  refused(await page.pageAs("owner", "method", "leveling_xp", { amount: 5, target: IDS.bo }), PAGE.reload);
+  refused(await page.pageAs("owner", "method", "leveling_xp", { action: "everyone", target: IDS.bo }), PAGE.reload);
+  refused(await page.pageAs("owner", "method", "leveling_xp", { action: "give", amount: 5, target: "12345" }), PAGE.reload);
+  ABSENT.add("300000000000000077");
+  BOTS.add("300000000000000078");
+  try {
+    refused(await page.pageAs("owner", "method", "leveling_xp", { action: "give", amount: 5, target: "300000000000000077" }), PAGE.notIn);
+    refused(await page.pageAs("owner", "method", "leveling_xp", { action: "set", amount: 5, leveling_member: "300000000000000078" }), TEXT.botsNoXp);
+  } finally { ABSENT.clear(); BOTS.clear(); }
+  page.refusals.set("fetchMember", "rate limited (try it again later)");
+  try { refused(await page.pageAs("owner", "method", "leveling_xp", { action: "give", amount: 5, target: IDS.bo }), TEXT.busy); }
+  finally { page.refusals.delete("fetchMember"); }
+  const over = await page.pageAs("owner", "method", "leveling_xp", { action: "give", amount: 10_000_001, target: IDS.bo });
+  assert.equal(over.outcome.reason, "request", "camel's own no: the input's bound");
+  assert.equal(stateOf(page), before, "nothing changed");
+});
+
+// ── Rewards ──
+
+test("Add a reward, Change role and Remove reward do what /level-reward does: the same rewards, the same walk and the same roles once it's done; the page names the role", options, async () => {
+  const [card, page] = await twins();
+  const walking = PAGE.rewardWalk.replace("{rate}", String(WALK_ROLES_A_RUN));
+  const steps: Array<[string, number, string | null, string]> = [
+    ["add", 2, ROLES.helper.id, `Level 2 gives Helper now. ${walking} ${PAGE.keepAbove}`],
+    ["change", 3, ROLES.high.id, `Level 3 gives Above Helper now. ${walking} ${PAGE.keepAbove}`],
+    ["remove", 1, null, `Level 1 gives no role now. ${walking}`],
+  ];
+  // Gold is level 5's: changing level 3 to it is refused on both, in each one's words.
+  const goldTaken = await card.command("level-reward", { level: 3, role: ROLES.gold.id });
+  assert.equal(replyOf(goldTaken), `<@&${ROLES.gold.id}> is already the reward for level 5. Remove it there first.`);
+  refused(await page.pageAs("owner", "method", "leveling_reward", { action: "change", level: 3, leveling_role: ROLES.gold.id }), "Gold is already the reward for level 5. Remove it there first.");
+  for (const [action, level, role, words] of steps) {
+    ok(await card.command("level-reward", { level, ...(role ? { role } : {}) }));
+    const { done } = await act(page, "reward", { action, level, ...(role ? { leveling_role: role } : {}) });
+    assert.equal(done, words, `${action} ${level}`);
+    same(card, page, `${action} ${level}`);
+  }
+  await finishWalk(card);
+  await finishWalk(page);
+  same(card, page, "after the walks");
+  assert.deepEqual(rewardRows(page), [
+    { level: 2, role_id: ROLES.helper.id, role_name: "Helper" }, { level: 3, role_id: ROLES.high.id, role_name: "Above Helper" }, { level: 5, role_id: ROLES.gold.id, role_name: "Gold" },
+  ]);
+  assert.deepEqual(held(page, IDS.ada), [ROLES.gold.id, ROLES.helper.id, ROLES.high.id].sort(), "Ada, level 6: Helper and Above Helper added, Silver taken back, Bronze's reward gone");
+});
+
+test("a reward's refusals, each in the card's words with the role's name: the everyone role, one that is another level's, a bot's role, staff powers, a role that's gone, Discord busy, too many; and a row's reward removed since", options, async () => {
+  const [card, page] = await twins();
+  const tries: Array<[string, Record<string, unknown>, string, Record<string, string | number> | null]> = [
+    ["the everyone role", { action: "add", level: 7, leveling_role: A }, TEXT.everyoneRole, { level: 7, role: A }],
+    ["another level's", { action: "add", level: 7, leveling_role: ROLES.bronze.id }, "Bronze is already the reward for level 1. Remove it there first.", { level: 7, role: ROLES.bronze.id }],
+    ["a bot's role", { action: "add", level: 7, leveling_role: ROLES.managed.id }, "Some Bot belongs to Discord or a bot. Nobody can give it, so pick another role.", { level: 7, role: ROLES.managed.id }],
+    ["staff powers", { action: "add", level: 7, leveling_role: ROLES.powers.id }, "Mods has staff powers, so chatting shouldn't earn it. Pick another role.", { level: 7, role: ROLES.powers.id }],
+    ["a role that's gone", { action: "add", level: 7, leveling_role: "400000000000000099" }, TEXT.roleMissing, { level: 7, role: "400000000000000099" }],
+    ["removed since", { action: "remove", level: 7 }, PAGE.rewardGone, null],
+    ["changed since", { action: "change", level: 7, leveling_role: ROLES.helper.id }, PAGE.changeGone, null],
+  ];
+  const before = stateOf(page);
+  const names: Record<string, string> = Object.fromEntries(Object.values(ROLES).map(role => [role.id, role.name]));
+  for (const [what, args, words, command] of tries) {
+    refused(await page.pageAs("owner", "method", "leveling_reward", args), words);
+    if (command) assert.equal(named(replyOf(await card.command("level-reward", command)), names), words, `${what}: the card's words`);
+    plainWords(words, what);
+  }
+  // Discord busy, and too many rewards.
+  page.refusals.set("listRoles", "rate limited (try it again later)");
+  try { refused(await page.pageAs("owner", "method", "leveling_reward", { action: "add", level: 7, leveling_role: ROLES.green.id }), TEXT.busy); }
+  finally { page.refusals.delete("listRoles"); }
+  for (let level = 10; level < 10 + MAX_REWARDS - 3; level++) page.exec("insert into leveling_rewards (guild_id, level, role_id, role_name) values (?, ?, ?, 'R')", A, level, `4100000000000000${String(level).padStart(2, "0")}`);
+  refused(await page.pageAs("owner", "method", "leveling_reward", { action: "add", level: 8, leveling_role: ROLES.green.id }), `A server can have ${MAX_REWARDS} role rewards. Remove one first.`);
+  page.exec("delete from leveling_rewards where guild_id = ? and level >= 10", A);
+  assert.equal(stateOf(page), before, "nothing changed");
+});
+
+test("someone with Manage Server and Manage Roles who doesn't own the server (Bo, whose highest role is Helper) picks only roles below his own and can't change a reward above it, as on /level-reward; one below it goes through on both", options, async () => {
+  const [card, page] = await twins();
+  for (const rig of [card, page]) {
+    rig.roles.set(IDS.bo, new Set([ROLES.helper.id]));
+    rig.inServer.set(`${A}:${IDS.bo}`, ["manageServer", "manageRoles"]);
+    rig.exec("insert into leveling_rewards (guild_id, level, role_id, role_name) values (?, 9, ?, 'Above Helper')", A, ROLES.high.id);
+  }
+  const asBo = { user: BO, permissions: ["manageRoles" as const] };
+  const before = stateOf(page);
+  refused(await page.pageAs("manager", "method", "leveling_reward", { action: "add", level: 8, leveling_role: ROLES.high.id }), TEXT.belowYours);
+  assert.equal(replyOf(await card.command("level-reward", { level: 8, role: ROLES.high.id }, asBo)), TEXT.belowYours);
+  refused(await page.pageAs("manager", "method", "leveling_reward", { action: "change", level: 9, leveling_role: ROLES.green.id }), TEXT.belowYoursOld);
+  refused(await page.pageAs("manager", "method", "leveling_reward", { action: "remove", level: 9 }), TEXT.belowYoursOld);
+  assert.equal(replyOf(await card.command("level-reward", { level: 9 }, asBo)), TEXT.belowYoursOld);
+  assert.equal(stateOf(page), before, "nothing changed");
+  ok(await card.command("level-reward", { level: 8, role: ROLES.green.id }, asBo));
+  const { done } = await act(page, "reward", { action: "add", level: 8, leveling_role: ROLES.green.id }, "manager");
+  assert.equal(done, `Level 8 gives Green now. ${PAGE.rewardWalk.replace("{rate}", String(WALK_ROLES_A_RUN))} ${PAGE.keepAbove}`);
+  same(card, page, "Bo's reward");
+});
+
+// ── Settings ──
+
+test("Check reward roles does what /settings' Recheck does: the problem cleared, the walk started over with the same state, and its words; with no rewards it says there's nothing to check", options, async () => {
+  const [card, page] = await twins();
+  for (const rig of [card, page]) {
+    rig.exec("insert into core_problems (guild, module, purpose, channel_id, failures, kind, detail, at) values (?, 'leveling', 'Reward roles', '', 1, 'other', 'x', ?)", A, Date.now());
+    rig.exec("insert into kv (key, value) values (?, ?)", `leveling:role-problem:${A}`, JSON.stringify(ROLES.gold.id));
+  }
+  ok(await card.click("core:s:recheck:leveling:Reward roles"));
+  const { done } = await act(page, "settings", { what: "recheck" });
+  assert.equal(done, TEXT.recheckWalk.replace("{rate}", String(WALK_ROLES_A_RUN)));
+  same(card, page, "after Recheck");
+  for (const rig of [card, page]) {
+    assert.equal(count(rig, "core_problems", "where module = 'leveling'"), 0);
+    assert.equal(count(rig, "kv", `where key = 'leveling:role-problem:${A}'`), 0);
+  }
+  // Pressed while that walk runs: it starts over, as /settings' does.
+  ok(await card.click("core:s:recheck:leveling:Reward roles"));
+  await act(page, "settings", { what: "recheck" });
+  same(card, page, "pressed again");
+  await finishWalk(page);
+  page.exec("delete from leveling_rewards where guild_id = ?", A);
+  assert.equal((await act(page, "settings", { what: "recheck" })).done, PAGE.nothingToCheck);
+  refused(await page.pageAs("owner", "method", "leveling_settings", { what: "recheck", xpMin: 5 }), PAGE.reload);
+});
+
+const setOf = (rig: TemplateRig) => JSON.parse(rig.query<{ value: string }>("select value from core_settings where guild = ? and module = 'leveling'", A)[0]?.value ?? "{}");
+
+test("each settings form saves as /settings does: the same values, the module's settingsChanged (a new reward mode walks), Nothing changed when nothing did", settingsOptions, async () => {
+  const [card, page] = await twins();
+  // /settings: one setting a click or a form.
+  ok(await card.click("core:s:ask:leveling:xpMin", { modal: "core:s:ask:leveling:xpMin", fields: { value: "40" } }));
+  ok(await card.click("core:s:ask:leveling:xpMax", { modal: "core:s:ask:leveling:xpMax", fields: { value: "30" } }));
+  ok(await card.click("core:s:ask:leveling:cooldown", { modal: "core:s:ask:leveling:cooldown", fields: { value: "2m" } }));
+  ok(await card.click("core:s:set:leveling:bonusRoles", { values: [ROLES.silver.id] }));
+  ok(await card.click("core:s:set:leveling:ignoredChannels", { values: [IDS.spam] }));
+  const earning = await act(page, "settings", {
+    what: "earning", xpMin: 40, xpMax: 30, leveling_cooldown: 120_000, leveling_bonusRoles: [ROLES.silver.id], bonusMultiplier: 2, leveling_ignoredChannels: [IDS.spam], leveling_ignoredRoles: [],
+  });
+  assert.equal(earning.done, PAGE.saved);
+  assert.deepEqual(setOf(page), setOf(card), "least above most is kept, as /settings keeps it");
+  assert.equal((await act(page, "settings", { what: "earning", xpMin: 40, xpMax: 30, leveling_cooldown: 120_000, leveling_bonusRoles: [ROLES.silver.id], bonusMultiplier: 2, leveling_ignoredChannels: [IDS.spam], leveling_ignoredRoles: [] })).done, PAGE.unchanged);
+  // The messages form: an emptied message is the default, an emptied channel is where they leveled up.
+  ok(await card.click("core:s:set:leveling:channel", { values: [IDS.levels] }));
+  await act(page, "settings", { what: "messages", announceLevels: "every", message: "Hi {user}", leveling_channel: IDS.levels });
+  await act(page, "settings", { what: "messages", announceLevels: "five" });
+  assert.deepEqual([setOf(page).channel, setOf(page).message, setOf(page).announceLevels], [null, TEXT.settings.messageDefault, "five"]);
+  // The switch, and the reward mode: its walk is settingsChanged's.
+  assert.equal((await act(page, "settings", { what: "announce", announce: false })).done, PAGE.announceOffDone);
+  ok(await card.click("core:s:set:leveling:rewardMode", { values: ["replace"] }));
+  assert.equal((await act(page, "settings", { what: "rewards", rewardMode: "replace" })).done, PAGE.modeWalk.replace("{rate}", String(WALK_ROLES_A_RUN)));
+  assert.deepEqual(walkOf(page), walkOf(card), "the same walk");
+  // Another form's field is never taken.
+  refused(await page.pageAs("owner", "method", "leveling_settings", { what: "rewards", rewardMode: "stack", xpMin: 5 }), PAGE.reload);
+});
+
+// ── Words ──
+
+test("no refusal or done words hold Discord markup, an id, or nothing", () => {
+  for (const [name, words] of Object.entries(PAGE)) if (typeof words === "string" && !/\{(name|level|xp|rate|max|members|left|levels|times|every|next|role)\}/.test(words)) plainWords(words, `PAGE.${name}`);
+  for (const words of [TEXT.busy, TEXT.botsNoXp, TEXT.nobodyToReset, TEXT.badLevel, TEXT.everyoneRole, TEXT.belowYours, TEXT.belowYoursOld, TEXT.roleMissing, TEXT.recheckPost]) plainWords(words, words);
+  plainWords(resetWords({ count: 1, remaining: 1, taking: true }), "resetWords");
+});

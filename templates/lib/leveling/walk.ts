@@ -1,9 +1,9 @@
 // One resumable walk per server. It never puts roles in the shared moderation queue.
 import type { Ctx } from "camel-bots";
-import { MIN_CALLS_LEFT, MIN_TIME_LEFT_MS, RAID_WAIT_MS, RESET_BATCH, RESET_BATCHES_A_RUN, WALK_MS, WALK_READS_A_RUN, WALK_ROLES_A_RUN, WALK_START_MS } from "./config.ts";
+import { MIN_CALLS_LEFT, MIN_TIME_LEFT_MS, RAID_WAIT_MS, RESET_BATCH, RESET_BATCHES_A_RUN, TEXT, WALK_MS, WALK_READS_A_RUN, WALK_ROLES_A_RUN, WALK_START_MS, say } from "./config.ts";
 import type { LevelingCore } from "./settings.ts";
 import { cleanBatch, countXp, listRewards, setLeft, walkPage, zeroBatch } from "./store.ts";
-import { applyRoles, leftGuild, saysWait } from "./rewards.ts";
+import { applyRoles, leftGuild, ROLE_PROBLEM, saysWait } from "./rewards.ts";
 
 export type Walk = { phase: "zero" | "walk" | "clean"; reset: boolean; from: number; take: string[]; after: string };
 const key = (guild: string) => `leveling:walk:${guild}`;
@@ -20,6 +20,24 @@ export async function startWalk(ctx: Ctx, core: LevelingCore, guild: string, opt
     from: Math.min(options.from, before?.from ?? options.from), take, after: "",
   } satisfies Walk);
   await arm(core, guild, WALK_START_MS);
+}
+
+/** /settings changed some of leveling's settings (or the page's settings method did): a new reward mode walks. */
+export async function settingsChanged(guild: string, changed: readonly string[], ctx: Ctx, core: LevelingCore): Promise<void> {
+  if (!changed.includes("rewardMode")) return;
+  const rewards = await listRewards(ctx, guild);
+  if (rewards.length) await startWalk(ctx, core, guild, { from: rewards[0]!.level, take: [] });
+}
+
+/** Recheck on the Reward roles problem (/settings', or the page's Check reward roles): walk everyone again. */
+export async function recheck(guild: string, purpose: string, ctx: Ctx, core: LevelingCore): Promise<string> {
+  if (purpose !== ROLE_PROBLEM && purpose !== "timer:walk") return TEXT.recheckPost;
+  const rewards = await listRewards(ctx, guild);
+  const stopped = await ctx.kv.get<Walk>(key(guild));
+  await ctx.kv.delete(`leveling:role-problem:${guild}`);
+  if (!rewards.length && !stopped) return TEXT.recheckPost;
+  await startWalk(ctx, core, guild, { from: rewards[0]?.level ?? stopped!.from, take: [] });
+  return say(TEXT.recheckWalk, { rate: WALK_ROLES_A_RUN });
 }
 
 async function save(ctx: Ctx, core: LevelingCore, guild: string, state: Walk, when = WALK_MS): Promise<void> {

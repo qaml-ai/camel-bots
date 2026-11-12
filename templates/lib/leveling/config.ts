@@ -89,3 +89,61 @@ export const TEXT = {
 } as const;
 
 export const say = (text: string, values: Record<string, string | number>) => text.replace(/\{(\w+)\}/g, (match, key: string) => String(values[key] ?? match));
+
+/**
+ * The dashboard's words (page.tsx shows them through dashboard.ts), in the cards' voice. Names, never mentions: a page
+ * shows no Discord markup. Where a card's sentence holds no mention, the page says the card's own (TEXT).
+ */
+export const PAGE = {
+  noXp: `${TEXT.noRank}. ${TEXT.noXpYet}`,
+  rankOf: "of {members}",
+  progress: "Level {level} to {next}",
+  nextReward: "Next reward: {name} at level {level}.",
+  nextRewardUnnamed: "Next reward at level {level}.",
+  reached: "Reached",
+  toGo: "{levels} to go",
+  stack: "Members keep every reward role they reach.",
+  replace: "Members keep only their highest reward role.",
+  // How XP is earned, from the server's settings.
+  earns: "Each message earns {xp} XP, at most once {every}.",
+  earnsAlways: "Each message earns {xp} XP.",
+  bonus: "Members with a bonus role earn {times} times as much.",
+  ignoredChannels: "Messages in some channels earn none.",
+  ignoredRoles: "Members with some roles earn none.",
+  channels: "XP counts only in channels the bot is in. To count every message, the bot's owner picks All channels on the bot's page.",
+  announceOff: "Level-up messages are off. Nobody is told when they reach a new level.",
+  // The Rewards tab, for staff.
+  needRoles: "Changing rewards takes Manage Roles as well as Manage Server.",
+  full: "A server can have {max} role rewards. Remove one to add another.",
+  walking: "Updating members' reward roles now, about {rate} role changes a minute.",
+  zeroing: "Everyone's XP is going back to 0 now.",
+  cleaning: "Finishing the XP reset.",
+  held: "Reward roles are on hold: the bot couldn't give or take one. Move the bot's role above every reward role in Server Settings > Roles, then press Check reward roles.",
+  recheckLine: "Moved the bot's role or changed a reward role? Check everyone's reward roles again.",
+  // The XP tab, for staff.
+  resetCount: "{members} XP now.",
+  resetLeft: "That counts {left} who left the server.",
+  noReset: "Nobody has XP to reset.",
+  noXpRole: "They had a no-XP role at their last message, so it earned nothing.",
+  bonusRole: "They had a bonus XP role at their last message.",
+  // Done words and refusals.
+  xpDone: "{name} now has {xp} XP. That's level {level}.",
+  them: "They",
+  rewardSet: "Level {level} gives {name} now.",
+  rewardCleared: TEXT.rewardCleared,
+  rewardWalk: "Members past it are updated at about {rate} roles a minute.",
+  keepAbove: "The bot's role must stay above it in Server Settings > Roles.",
+  rewardTaken: "{name} is already the reward for level {level}. Remove it there first.",
+  thatRole: "That role",
+  rewardGone: "That level has no reward now.",
+  changeGone: "That level has no reward now. Add it again with Add a reward.",
+  saved: "Saved.",
+  unchanged: "Nothing changed.",
+  modeWalk: "Saved. Members' reward roles are updated at about {rate} role changes a minute.",
+  announceOn: "Level-up messages are on.",
+  announceOffDone: "Level-up messages are off.",
+  nothingToCheck: "There are no reward roles to check.",
+  notIn: "They aren't in this server.",
+  pickMember: "Pick a member.",
+  reload: "That didn't work. Reload the page and try again.",
+} as const;

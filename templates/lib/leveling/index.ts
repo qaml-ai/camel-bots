@@ -1,14 +1,15 @@
 // Leveling: chat XP, role rewards, a rank card and a leaderboard. README.md says what to change where.
 import type { Command } from "camel-bots";
 import { defineModule, pageOf } from "../core/index.ts";
-import { TEXT, WALK_ROLES_A_RUN, say } from "./config.ts";
+import { TEXT } from "./config.ts";
 import { SETTINGS } from "./settings.ts";
 import { MIGRATIONS, getMember, listRewards, setLeft } from "./store.ts";
 import { earnXp } from "./earn.ts";
 import { RESET_ALL, resetAll, rewardCommand, xpCommand } from "./admin.ts";
-import { healLater, healMember, ROLE_PROBLEM } from "./rewards.ts";
-import { startWalk, walk, type Walk } from "./walk.ts";
+import { healLater, healMember } from "./rewards.ts";
+import { recheck, settingsChanged, walk } from "./walk.ts";
 import { TOP, leaderboardCard, panelText, rankCard } from "./views.ts";
+import { dashboardUi } from "./dashboard.ts";
 
 const COMMANDS: Command[] = [
   { name: "rank", group: "level", description: TEXT.commands.rank, options: [{ name: "member", description: TEXT.commands.member, type: "user" }] },
@@ -80,21 +81,8 @@ export default defineModule({
     if (!result.ok && result.problem === "busy") throw new Error(TEXT.busy);
   },
 
-  async settingsChanged(guild, changed, ctx, core) {
-    if (!changed.includes("rewardMode")) return;
-    const rewards = await listRewards(ctx, guild);
-    if (rewards.length) await startWalk(ctx, core, guild, { from: rewards[0]!.level, take: [] });
-  },
-
-  async recheck(guild, purpose, ctx, core) {
-    if (purpose !== ROLE_PROBLEM && purpose !== "timer:walk") return TEXT.recheckPost;
-    const rewards = await listRewards(ctx, guild);
-    const stopped = await ctx.kv.get<Walk>(`leveling:walk:${guild}`);
-    await ctx.kv.delete(`leveling:role-problem:${guild}`);
-    if (!rewards.length && !stopped) return TEXT.recheckPost;
-    await startWalk(ctx, core, guild, { from: rewards[0]?.level ?? stopped!.from, take: [] });
-    return say(TEXT.recheckWalk, { rate: WALK_ROLES_A_RUN });
-  },
+  settingsChanged,
+  recheck,
 
   api: (ctx) => ({
     levelOf: async (guild, user) => {
@@ -104,4 +92,5 @@ export default defineModule({
     rewardRoles: async guild => (await listRewards(ctx, guild)).map(reward => reward.role_id),
   }),
   panelText,
+  ui: dashboardUi,
 });
