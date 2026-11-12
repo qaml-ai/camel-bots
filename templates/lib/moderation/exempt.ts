@@ -24,14 +24,25 @@ export async function exempt(ctx: Ctx, core: ModCore, server: Server, settings: 
   return (await core.isStaff(guild, user, roles)) || (await permissionsOf(ctx, guild, user)).some(permission => STAFF_PERMISSIONS.includes(permission));
 }
 
-/** May this person press the cards' buttons: staff by role, the owner, or a moderator by Discord permission. */
-export async function mayPress(ctx: Ctx, core: ModCore, guild: string, user: string): Promise<boolean> {
-  return (await core.isStaff(guild, user)) || (await permissionsOf(ctx, guild, user)).some(permission => STAFF_PERMISSIONS.includes(permission));
+/**
+ * May this person press the cards' buttons: staff by role, the owner, or a moderator by Discord permission. Not staff
+ * while they're timed out ("timedOut"): Discord then leaves a member only reading, whatever their roles. A staff role
+ * is read from the member (core.member, once an event), which says that too; Discord's own permissions already leave
+ * it out (a timed-out moderator by permission is no staff here, and told so).
+ */
+export async function mayPress(ctx: Ctx, core: ModCore, guild: string, user: string): Promise<boolean | "timedOut"> {
+  const member = (await core.staffRoles(guild)).length ? await core.member(guild, user) : null;
+  const staff = (await core.isStaff(guild, user, member?.roles)) || (await permissionsOf(ctx, guild, user)).some(permission => STAFF_PERMISSIONS.includes(permission));
+  return staff && (member?.timedOutUntil ?? 0) > Date.now() ? "timedOut" : staff;
 }
 
-/** Whether someone has a Discord permission (Administrator is every one), or owns the server: for the buttons that act on members. */
+/**
+ * Whether someone has a Discord permission (Administrator is every one): for the buttons that act on members. Discord's
+ * answer alone: it gives the server's owner every permission, read fresh, so the owner kept in serverFacts (a day old,
+ * maybe someone else's now) is no pass. When Discord won't say, no.
+ */
 export async function mayDo(ctx: Ctx, server: Server, user: string, permission: string): Promise<boolean> {
-  return (await permissionsOf(ctx, server.guild, user)).some(found => found === permission || found === "administrator") || (await serverFacts(ctx, server)).owner === user;
+  return (await permissionsOf(ctx, server.guild, user)).some(found => found === permission || found === "administrator");
 }
 
 /** Is the author of a hit let be: `exempt`, or the rule skips age-restricted channels and this is one. */

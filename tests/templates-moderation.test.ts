@@ -219,7 +219,7 @@ test("12, 13, 14: the second look reads the conversation; it decides (removes fr
     assert.deepEqual(deletedIds(unsure), []);
     const card = cards(unsure)[0]!;
     assert.equal(card.embeds?.[0]?.title, "Unsure · Be respectful");
-    assert.equal(field(card, "Why"), "The AI was 82% sure. It acts from 90%.");
+    assert.equal(field(card, "Why"), "The AI was 82% sure. It removes a message on its own when it's 90% sure.");
     assert.ok(components(card).some(found => found.label === "Remove it") && components(card).some(found => found.label === "It's fine"));
     setRow(rig, IDS.guildA, "unsure", { hour: Math.floor(Date.now() / HOUR), n: 20 });
     const held = await message(rig, "honestly you're a total clown", { user: newAccount(300, "Fay"), channel: C });
@@ -757,6 +757,48 @@ test("42: a ban in Discord is a case (History is complete) and no card; this bot
     const gone = await send(rig, { kind: "messageDeleted", guild: IDS.guildA, channel: IDS.general, user: null, messages: [id] });
     ok(gone);
     assert.equal(rig.query<{ removed: number }>("select removed from moderation_messages where message_id = ?", id)[0]!.removed, 1, "gone from the cache's work");
+  } finally { rig.close(); }
+});
+
+// Security round three, ruling 51, and the final check's ruling 55 (b): only the module's own mark hides an entry: a
+// camel bot's reason (camel's "camel bot <name> (<id>): " first) ending in auditReason's " [case N]", of that member's
+// case of what it did. A person's reason that cites a case keeps their ban on the record.
+test("51 and 55: a ban in Discord whose reason cites a case, among its words or at its end, is a case; so is another camel bot's whose mark is of a case this server doesn't have, of another member, or of another action; one with its own member's and action's case is skipped", { skip, timeout: 60_000 }, async () => {
+  const rig = await rigWith();
+  try {
+    const other = "camel bot Helper (300000000000000088): ";
+    await audit(rig, { action: "ban", target: IDS.cy, reason: "see [case 1] in the old bot's log" });
+    await audit(rig, { action: "kick", target: IDS.bo, reason: `${other}spam [case 999]` });
+    assert.deepEqual(cases(rig).map(c => [c.case_id, c.kind]), [[1, "discord-ban"], [2, "discord-kick"]]);
+    await audit(rig, { action: "ban", target: IDS.cy, reason: "Ban evasion, see [case 1]" });
+    await audit(rig, { action: "ban", target: "300000000000000077", reason: `${other}spam bot (by Ann) [case 1]` });
+    await audit(rig, { action: "kick", target: IDS.cy, reason: `${other}spam bot (by Ann) [case 1]` });
+    assert.deepEqual(cases(rig).map(c => [c.case_id, c.kind]), [[1, "discord-ban"], [2, "discord-kick"], [3, "discord-ban"], [4, "discord-ban"], [5, "discord-kick"]],
+      "a person's citing reason; another member's case; another action's");
+    ok(await rig.command("mod ban", { member: IDS.bo, reason: "spam" }));
+    const ban = cases(rig, IDS.bo).at(-1)!.case_id;
+    await audit(rig, { action: "ban", target: IDS.bo, reason: `${other}spam (by Ada) [case ${ban}]` });
+    assert.equal(cases(rig).length, ban, "another camel bot's mark of Bo's own ban: skipped");
+  } finally { rig.close(); }
+});
+
+// The final check's ruling 55 (a): a timed ban's end is a case, so the ended ban stands no more.
+test("55: a 1-day ban that runs out is unbanned by the bot with a case of its own (History says so), so a moderator's later ban in Discord citing the old case is recorded and Undo on the old case never lifts it", { skip, timeout: 60_000 }, async () => {
+  const rig = await rigWith();
+  try {
+    decideWith(rig, {});
+    ok(await rig.command("mod ban", { member: IDS.bo, reason: "spam", for: "1" }));
+    const old = cases(rig, IDS.bo).at(-1)!.case_id;
+    const ended = all(await fireTimers(rig, "unban"));
+    ok(ended);
+    assert.deepEqual(ended.calls.filter(call => call.method === "unban").map(call => call.args[1]), [IDS.bo]);
+    assert.deepEqual(cases(rig, IDS.bo).map(c => [c.kind, c.by_id, c.status]), [["ban", IDS.ada, "right"], ["unban", "", "right"]], "the bot's unban, a case");
+    const history = await rig.command("mod history", { member: IDS.bo });
+    assert.match(JSON.stringify(history.actions), /Unbanned by the bot/);
+    await audit(rig, { action: "ban", target: IDS.bo, reason: `Ban evasion, see [case ${old}]` });
+    assert.deepEqual(cases(rig, IDS.bo).map(c => c.kind), ["ban", "unban", "discord-ban"], "the moderator's ban is on the record");
+    const undo = await rig.click(`moderation:sundo:${old}`, { user: ADA, messageId: cases(rig, IDS.bo)[0]!.card_id });
+    assert.deepEqual(undo.calls.filter(call => call.method === "unban"), [], "the moderator's ban stands");
   } finally { rig.close(); }
 });
 

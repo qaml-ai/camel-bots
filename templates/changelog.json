@@ -370,6 +370,32 @@
       ],
       "data": false,
       "summary": "The streams module is offered: Twitch channels and YouTube feeds announce themselves in a channel, with a ping role the bot made itself, and no key for the owner to keep."
+    },
+    {
+      "version": 20,
+      "kind": "normal",
+      "files": [
+        "lib/core/README.md",
+        "lib/core/compose.ts",
+        "lib/core/index.ts",
+        "lib/core/module.ts",
+        "lib/core/version.ts",
+        "lib/moderation/README.md",
+        "lib/moderation/appeals.ts",
+        "lib/moderation/buttons.ts",
+        "lib/moderation/cases.ts",
+        "lib/moderation/commands.ts",
+        "lib/moderation/copy.ts",
+        "lib/moderation/dashboard.ts",
+        "lib/moderation/exempt.ts",
+        "lib/moderation/index.ts",
+        "lib/moderation/raid.ts",
+        "lib/moderation/respond.ts",
+        "lib/moderation/staff.ts",
+        "ui/moderation.tsx"
+      ],
+      "data": false,
+      "summary": "New moderation bots come with a dashboard on the bot's page, and every moderation bot gets the card fixes, such as lifting a ban or a timeout now asking for the right permission first."
     }
   ]
 }

@@ -1,0 +1,66 @@
+// The `core` argument each handler gets: the helpers of settings.ts, post.ts, timers.ts, queue.ts, people.ts, bus.ts
+// and raid.ts, bound to its module and this event. Made once per module per event.
+import type { Scope } from "./scope.ts";
+import { callsLeft, timeLeft } from "./scope.ts";
+import type { AnyModule, Core } from "./module.ts";
+import { readSettings, writeSetting } from "./settings.ts";
+import { clearProblem, post, saveProblem } from "./post.ts";
+import { cancelTimer, setTimer } from "./timers.ts";
+import { addJobs, pendingJobs } from "./queue.ts";
+import { botMayActOn, cooldown, isStaff, mayActOn, member, serverZone, staffRoles } from "./people.ts";
+import { setGeneral } from "./panel.ts";
+import { emit } from "./bus.ts";
+import { endRaid, getRaid, startRaid } from "./raid.ts";
+import { commandText } from "./names.ts";
+
+export function coreFor(s: Scope, module: AnyModule): Core<any> {
+  const made = s.cores.get(module.id);
+  if (made) return made as Core<any>;
+  const id = module.id;
+  const core: Core<any> = {
+    id,
+    settings: g => readSettings(s, module, g),
+    setSetting: (g, key, value) => writeSetting(s, module, g, key, value),
+    timezone: g => serverZone(s, g),
+    staffRoles: g => staffRoles(s, g),
+    setGeneral: (g, key, value) => setGeneral(s, module, g, key, value),
+    post: (to, message) => post(s, id, to, message),
+    problem: (g, purpose, text) => (text === null ? clearProblem(s, g, id, purpose) : saveProblem(s, g, id, purpose, { failures: 1, kind: "other", detail: text })),
+    timers: {
+      set: timer => setTimer(s, id, timer),
+      cancel: timer => cancelTimer(s, id, timer),
+    },
+    queue: {
+      add: (g, kind, items, lane) => addJobs(s, id, g, kind, items, lane),
+      pending: (g, kind) => pendingJobs(s, id, g, kind),
+    },
+    emit: (name, data) => emit(s, id, name, data) as Promise<never[]>,
+    module: (other: string) => api(s, other) as never,
+    has: other => s.modules.some(found => found.id === other) && !s.broken.has(other),
+    raid: {
+      get: g => getRaid(s, g),
+      start: (g, options) => startRaid(s, id, g, options),
+      end: (g, by) => endRaid(s, id, g, by),
+    },
+    timeLeft: () => timeLeft(s),
+    callsLeft: () => callsLeft(s),
+    isStaff: (g, user, roles) => isStaff(s, g, user, roles),
+    cooldown: (g, user, name, ms) => cooldown(s, id, g, user, name, ms),
+    member: (g, user, options) => member(s, g, user, options?.fresh === true),
+    mayActOn: (g, actor, target, verb) => mayActOn(s, g, actor, target, verb),
+    botMayActOn: (g, target, verb) => botMayActOn(s, g, target, verb),
+    command: (name, group) => commandText(s.modules, module, name, group, s.ctx.commandPrefix),
+    log: (...values) => console.log(`[${id}]`, ...values),
+  };
+  s.cores.set(id, core);
+  return core;
+}
+
+/** Another module's api for this event, made once with its own core: null when it isn't in the bot, or is off. */
+function api(s: Scope, id: string): unknown {
+  if (s.apis.has(id)) return s.apis.get(id);
+  const target = s.modules.find(module => module.id === id);
+  const made = target?.api && !s.broken.has(id) ? target.api(s.ctx, coreFor(s, target)) ?? null : null;
+  s.apis.set(id, made);
+  return made;
+}

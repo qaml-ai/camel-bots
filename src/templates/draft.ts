@@ -3,11 +3,12 @@
  * tool answers. A bot still at the starter bot.ts (or with none) is made from the modules (assembleTemplate); any other
  * gets them added (addModules): new files only, never over one that differs (a conflict, left as it is), and bot.ts
  * rewritten only while it is as generated, else the lines to add. NOTES.md's `## Modules` section is made again for every
- * module the bot then has; the rest of NOTES.md stays. A plan that would bundle past BUNDLE_LIMITS is refused before
- * anything is written. Otherwise pure: the caller reads and writes the draft.
+ * module the bot then has; the rest of NOTES.md stays. Two plans are refused before anything is written: one that would
+ * bundle past BUNDLE_LIMITS, and a module with a dashboard page for a bot whose lib/core is from before pages
+ * (pagesProblem: the bot updates its template parts first). Otherwise pure: the caller reads and writes the draft.
  */
 import { BundleError, BUNDLE_LIMITS, builds } from "../runtime/build.ts";
-import { addModules, assembleTemplate, coreVersion, importLine, importName, isOffered, mergeNotes, moduleFacts, modulesSection, readCatalog, resolveModules, takesCoreFile, TEMPLATES, type CatalogEntry } from "./assemble.ts";
+import { addModules, assembleTemplate, coreVersion, importLine, importName, isOffered, mergeNotes, moduleFacts, modulesSection, pagePath, pagesProblem, readCatalog, resolveModules, takesCoreFile, TEMPLATES, UI_EXPORT, type CatalogEntry } from "./assemble.ts";
 
 export interface TemplatePlan {
   /** `new`: the bot was the starter, and is made from the modules; `add`: they are added to the bot it is. */
@@ -22,8 +23,11 @@ export interface TemplatePlan {
   already: string[];
   /** Every module the bot composes once this is done (and bot.ts's lines are added), in compose order. */
   modules: string[];
-  /** bot.ts: rewritten, or the lines to add by hand; `composes`, whether it composes modules at all. */
-  botTs: { rewritten: boolean; imports: string[]; compose: string[]; composes: boolean };
+  /**
+   * bot.ts: rewritten, or the lines to add by hand; `composes`, whether it composes modules at all; `ui`, an added
+   * module has a dashboard page, so a bot.ts changed by hand needs the `ui` export too.
+   */
+  botTs: { rewritten: boolean; imports: string[]; compose: string[]; composes: boolean; ui?: true };
 }
 
 const withCommas = (bytes: number) => bytes.toLocaleString("en-US");
@@ -32,7 +36,8 @@ const PROBE = "__template_size.ts";
 
 /** What `check` bundles of a bot's files, in bytes; null when they don't build (check says why, not this). */
 async function bundledBytes(files: Readonly<Record<string, string>>, entry: string): Promise<number | null> {
-  const code = Object.fromEntries(Object.entries(files).filter(([path]) => !path.endsWith(".md")));
+  // As check bundles them (src/api/bots.ts, codeOf): notes and pages are not code.
+  const code = Object.fromEntries(Object.entries(files).filter(([path]) => !path.endsWith(".md") && !path.startsWith("ui/")));
   try { return Buffer.byteLength(await builds.bundle(code, entry)); }
   catch (error) { if (error instanceof BundleError) return null; throw error; }
 }
@@ -94,16 +99,20 @@ export async function planTemplate(files: Readonly<Record<string, string>>, ids:
   if (isStarter(files, options.starter)) {
     const made = await assembleTemplate(wanted, { dir, catalog });
     if (made.problems.length) throw new Error(made.problems.join("; "));
+    // A starter that had a lib/core already keeps it, and its version (1 before versions).
+    const version = Object.hasOwn(files, "lib/core/index.ts") ? coreVersion(files["lib/core/version.ts"]) ?? 1 : undefined;
+    const paged = made.modules.filter(id => Object.hasOwn(made.files, pagePath(id)));
+    const behind = pagesProblem(version ?? null, paged);
+    if (behind) throw new Error(behind);
     for (const [path, content] of Object.entries(made.files)) {
       if (path === "NOTES.md" || !takesCoreFile(files, path)) continue;
       if (path === "bot.ts" || !Object.hasOwn(files, path)) put(path, content);
       else if (files[path] !== content) conflicts.push(path);
     }
-    // A starter that had a lib/core already keeps its version (1 before versions).
-    const version = Object.hasOwn(files, "lib/core/index.ts") ? coreVersion(files["lib/core/version.ts"]) ?? 1 : undefined;
     put("NOTES.md", mergeNotes(files["NOTES.md"], await modulesSection(entries(made.modules), dir, version)));
     await checkBundle({ ...files, ...writes }, made.modules, undefined, { dir, catalog, ...(limit !== undefined ? { limit } : {}) });
-    return { mode: "new", writes, conflicts, added: made.modules, already: [], modules: made.modules, botTs: { rewritten: true, imports: made.modules.map(importLine), compose: made.modules.map(importName), composes: true } };
+    const ui = paged.length > 0;
+    return { mode: "new", writes, conflicts, added: made.modules, already: [], modules: made.modules, botTs: { rewritten: true, imports: made.modules.map(importLine), compose: made.modules.map(importName), composes: true, ...(ui ? { ui: true as const } : {}) } };
   }
 
   const present = catalog.filter(entry => entry.kind === "module" && Object.hasOwn(files, `lib/${entry.id}/index.ts`)).map(entry => entry.id);
@@ -120,6 +129,9 @@ export async function planTemplate(files: Readonly<Record<string, string>>, ids:
   };
 }
 
+/** `next`'s last sentence when use_template wrote a module's dashboard page. */
+export const DASHBOARD_NEXT = "The bot has a dashboard too: look at it with preview_ui and ask the person what to change on it.";
+
 /** use_template's answer: what was added (each module's commands and settings), what to do by hand, and next steps. */
 export async function templateAnswer(plan: TemplatePlan, outcome: { written: string[]; changed: string[] }, dir = TEMPLATES) {
   const added = [];
@@ -130,7 +142,11 @@ export async function templateAnswer(plan: TemplatePlan, outcome: { written: str
   const changed = outcome.changed;
   const conflicts = [...plan.conflicts, ...changed.filter(path => !plan.conflicts.includes(path))];
   const missed = (path: string) => changed.includes(path);
-  const lines = `${plan.botTs.imports.join("\n")}${plan.botTs.imports.length ? "\n" : ""}// and in compose([...]), before the bot's own module: ${plan.botTs.compose.join(", ")}`;
+  // The added modules' dashboard pages that were written (docs/design/pages.md): ui/<id>.tsx each.
+  const pages = plan.added.map(pagePath).filter(path => plan.writes[path] !== undefined && !missed(path));
+  // A module's dashboard page calls its handlers through bot.ts's `ui` export: a bot.ts changed by hand needs that line.
+  const ui = plan.botTs.ui ? `\n// and for the modules' dashboard pages, Ui in the camel-bots type import and this export (a bot.ts with a \`ui\` of its own spreads bot.ui.data and bot.ui.methods into it):\n${UI_EXPORT}` : "";
+  const lines = `${plan.botTs.imports.join("\n")}${plan.botTs.imports.length ? "\n" : ""}// and in compose([...]), before the bot's own module: ${plan.botTs.compose.join(", ")}${ui}`;
   const botTs = plan.botTs.rewritten && !missed("bot.ts")
     ? `bot.ts composes ${plan.modules.join(", ")}`
     : !plan.added.length ? "bot.ts is as it was"
@@ -148,7 +164,8 @@ export async function templateAnswer(plan: TemplatePlan, outcome: { written: str
     botTs,
     ...(conflicts.length ? { conflicts: { files: conflicts, why: "The bot's copy differs from the template's (or changed while this wrote): left as it is. If check fails in them, bring the bot's copy in line by hand." } } : {}),
     ...(plan.writes["NOTES.md"] !== undefined && !missed("NOTES.md") ? { notes: "NOTES.md's ## Modules section lists every module" } : {}),
-    next: `Read lib/<module>/README.md before changing a module, and make what the person asked there (settings.ts defaults, its code), not in lib/core. Then check, preview the main paths${example ? ` (a grouped command by its name alone: command "${example.split(" ").at(-1)}")` : ""}, and save.`,
+    ...(pages.length ? { pages: { files: pages, what: "Each is its module's dashboard page, opened on the web. Look at one with preview_ui. Change what a page shows in the page; the data and actions it calls are the module's (its `ui`, in lib/<module>/)." } } : {}),
+    next: `Read lib/<module>/README.md before changing a module, and make what the person asked there (settings.ts defaults, its code), not in lib/core. Then check, preview the main paths${example ? ` (a grouped command by its name alone: command "${example.split(" ").at(-1)}")` : ""}, and save.${pages.length ? ` ${DASHBOARD_NEXT}` : ""}`,
   };
 }
 

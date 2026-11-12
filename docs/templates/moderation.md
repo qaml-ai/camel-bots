@@ -572,8 +572,8 @@ server the caps never matter; in a 50,000-member server they keep Mod alerts rea
 **An Unsure card** (the message stays):
 
 - Yellow. Title "Unsure · Be respectful". Description as above, with a link **Go to it**.
-- **Why**: "The AI was 82% sure. It acts from 90%." **Done**: "Nothing yet. The message is still up. Remove it
-  deletes it and gives a strike, as the rule says."
+- **Why**: "The AI was 82% sure. It removes a message on its own when it's 90% sure." **Done**: "Nothing yet. The
+  message is still up. Remove it deletes it and gives a strike, as the rule says."
 - Row 1: **Remove it** (danger; the rule's response) · **Delete only** · **It's fine** (success) · **Go to it** (link)
   · **History**.
 - Row 2: **Time out** · **Kick** · **Ban**.
@@ -653,8 +653,9 @@ with links, mentions or replies."
 6. Edits the card (§5.4).
 
 **Right call** marks the case confirmed and, for an AI rule, moves its nudge down by 0.01 (to −0.05 at most).
-Pressing **Remove it**, **Time out**, **Kick** or **Ban** on an Unsure card counts as a right call. **It's fine** on
-an Unsure card moves the nudge up by 0.01 (half an undo: the bot didn't act) and adds no example.
+Pressing **Remove it**, **Time out**, **Kick** or **Ban** on an Unsure card counts as a right call once it is done:
+one that was refused leaves the card open. **It's fine** on an Unsure card moves the nudge up by 0.01 (half an undo:
+the bot didn't act) and adds no example.
 
 **Why this is safe to learn from.** Only staff answer cards, and what they can change is small and visible:
 - the bar moves at most 6 points up or 5 down, never past 75% or 98%, and three undos are already most of it;
@@ -741,8 +742,8 @@ No files or images are kept: file names only.
   const [result] = await core.emit("tickets:open", data);
   ```
 
-  The answer `emit` gives back says what happened: `{ opened: { number, channel } }` (moderation keeps `number` in the
-  case's `appeal` JSON, and answers the member in the DM: "Your appeal is with the staff of
+  The answer `emit` gives back says what happened: `{ opened: { number, channel } }` (moderation keeps both in the
+  case's `appeal` JSON, as `ticket` and `ticketChannel`, and answers the member in the DM: "Your appeal is with the staff of
   {server}. They opened a ticket for it: #appeal-12."), `{ refused }`, or nothing at all when the bot has no Tickets
   module. On `refused` or nothing, it posts its appeal card as usual. Accept and Keep it act exactly as on the card
   (their customIds are moderation's, so compose routes the clicks here, and they check `core.isStaff`), then emit
@@ -800,7 +801,8 @@ card's **What else to do** says how to lock by hand.
 - **What else to do**: "Pause invites in Discord too. It's in Server Settings > Safety Setup." Also: "To stop
   everyone posting for a while, lock channels by hand."
 - Row 1: **End raid mode** · **It's not a raid** (ends raid mode, lifts the holds and the raid timeouts, and doesn't
-  call a raid again in this server for 1 hour unless the signs are twice the line).
+  call a raid again in this server for 1 hour unless the signs are twice the line). Asked for a raid that is already
+  over, either one answers with how it ended, in the line the card shows.
 - Row 2: **Ban the 9 spam accounts** (danger; confirm "Ban 9 accounts and delete their messages from the last day?"
   **Ban them** / **Cancel**); queued at the paced rate (15 per 10 minutes, under camel's 20); the card counts "Banned
   9 of 9."
@@ -1022,7 +1024,7 @@ purpose).
 - `moderation-kick` "Kick this member": text "They can join again with an invite."; "Reason (they'll see it)".
 - `moderation-ban` "Ban this member": "Reason (they'll see it)"; radio "Delete their messages from" (Don't delete, The
   last hour, The last day (default), The last 7 days); radio "How long" (Forever (default), 1 day, 7 days, 30 days).
-- `moderation-note` "Add a note": "Note" (paragraph, required, 500), description "Only staff see notes."
+- `moderation-note` "Add a note": "Note" (paragraph, required, 500), description "They aren't told about notes." (the page's Add a note says the same)
 - `moderation-rule` "A rule": "Name" (short, optional, 40, placeholder "No politics"), "What it means" (paragraph,
   optional, 300, placeholder "No arguing about politics or elections. News links are fine in #news."), select "What
   happens" (the responses, Delete it and give a strike by default). For a new rule, Name and What it means are checked
@@ -1046,6 +1048,38 @@ purpose).
   28 days. 0 lifts a timeout."
 
 **Channel notes**: §5.3.
+
+### 5.14 Dashboard
+
+The bot's web page has a Moderation dashboard (a bot's `ui/moderation.tsx`, from `lib/moderation/page.tsx`; its reads
+and actions are in `dashboard.ts` and listed in the module README's Dashboard section). Four tiles (Needs a look,
+Bot removals today, Undone of those: today's bot removals undone since, People with strikes) and four tabs:
+
+- **Needs a look**: the raid block while a raid runs, then the open flags of the last 30 days, urgent first, with the
+  card's own answers (Right call, Undo, Remove it, It's fine, I'm on it, It was a joke, Delete it).
+- **People**: members with strikes, or anyone with a record. A member's window has their record, Add a note, Allow
+  appeals, Warn, Time out, Kick and Ban.
+- **Appeals**: waiting appeals, with Accept and Keep it (Stop appeals is in the case window). An appeal in a ticket
+  is answered there; one whose ticket closed unanswered is answered here.
+- **History**: every case, with search and filters. A case's window has the message, the rule, why, the appeal and
+  the answers.
+
+Rules stay in `/mod rules` and settings in `/settings`, and the foot line says so. Each button does what the same
+button or form on a card does, through the same plain functions (answerFlag, removeFlagged, undoCase, actOnMember,
+removeStrike, addNote, answerAppeal, stopAppeals, allowAppeals, endRaid, banRaiders); Allow appeals is the page's own
+(it takes Stop their appeals back).
+
+**Who sees what.** Everyone with Manage Server in the server can open it and read the flagged messages, appeals and
+notes. So can the bot's owner and its editors, in servers the bot reached without a public link. Each action also
+needs that action's own Discord permission in the server, checked on every press: Ban Members to ban or for any
+ban's case, Kick Members to kick, Timeout Members to warn, time out or lift a timeout someone set. A timeout the bot
+set (a rule's response or a strike's step) is lifted by whoever may undo the bot's case, as on the cards; letting
+someone back in always needs Ban Members. The member is never told about notes.
+
+**Refusals are the module's words.** When the bot says no (someone already handled it, a permission is missing, the
+member's role is too high), the page shows the module's own sentence in plain words (`PAGE` in `copy.ts`). It never
+shows Discord's or the host's error text, and never a mention, an id or a time tag.
+
 ---
 
 ## 6. Settings
@@ -1196,8 +1230,15 @@ costs a query of its own, it is read only for messages that could be a raid (ste
 it found out; mostly today's `rules.ts`), `automod.ts` (the message and edit path), `ai.ts` (`judge()`: questions from
 rules, first pass, second look, the budget pause), `act.ts` (doing a response), `strikes.ts` (steps), `cases.ts`
 (cases and cards), `buttons.ts` (card buttons and forms), `rules.ts` (the rules panel and test), `raid.ts`,
-`appeals.ts` (with `deliverAppeal`), `logs.ts`, `commands.ts`, `setup.ts`, `README.md`. `act.ts` is the only file
-that deletes others' messages, kicks or bans, so the breaker counts live in one place.
+`appeals.ts` (with `deliverAppeal`), `logs.ts`, `commands.ts`, `setup.ts`, `staff.ts` (what a staff action answers,
+and the list of the plain functions), `README.md`. `act.ts` is the only file that deletes others' messages, kicks or
+bans, so the breaker counts live in one place.
+
+Every staff action is a plain function that takes the server, the person acting and ids, with no Discord event:
+`answerFlag`, `removeFlagged`, `undoCase` and `actOnMember` (`buttons.ts`), `removeStrike` and `addNote`
+(`commands.ts`), `answerAppeal` and `stopAppeals` (`appeals.ts`), `endRaid` and `banRaiders` (`raid.ts`). Each makes
+every check itself (who may, the action's own Discord permission read fresh, the roles, camel's cap, "someone already
+did") and returns done, or a refusal in the words a card gives. A card's button only calls one and shows its answer.
 
 ### Batching, deletes and camel's limits
 
@@ -1406,7 +1447,8 @@ server's AI check pauses until midnight UTC with its own pause card).
   module.
 - **Modmail and tickets**: the Tickets template; appeals have a seam to it.
 - **Automatic kicks and bans by the AI**: a server can add a ban step, but the bot never picks one by default.
-- **Web dashboards**: camel-bots has none; everything is in Discord.
+- **Changing rules and settings on the web**: the dashboard (§5.14) reads cases and acts on them; rules stay in
+  `/mod rules` and settings in `/settings`.
 - **Translating messages, nickname policing, impersonator detection**: small, later (impersonators: compare new names
   with staff names on join).
 

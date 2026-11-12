@@ -4,25 +4,25 @@
 import type { Manifest, Modal } from "camel-bots";
 import { defineModule, idParts, privately } from "../core/index.ts";
 import { ROLE_PINGS } from "./config.ts";
-import { CARD, RESPONSES } from "./copy.ts";
+import { RESPONSES } from "./copy.ts";
 import { SETTINGS } from "./settings.ts";
 import { MIGRATIONS } from "./store.ts";
 import { onDeleted, onEdit, onMessage, runBatch } from "./automod.ts";
 import { readServer } from "./server.ts";
-import { mayPress } from "./exempt.ts";
 import { queueStepAgain, runJob } from "./respond.ts";
 import { cardButton, deleteHeld } from "./buttons.ts";
-import { answerAppeal, checkAppeal, stopAppeals, submitAppeal } from "./appeals.ts";
-import { COMMANDS, command, recordStaffAction } from "./commands.ts";
+import { answerAppeal, appealTicketClosed, checkAppeal, stopAppeals, submitAppeal } from "./appeals.ts";
+import { COMMANDS, banTimeUp, command, recordStaffAction } from "./commands.ts";
 import { rulesClick } from "./rules.ts";
 import { setupClick } from "./setup.ts";
 import { editCard, onJoin, onRaidEnded, onRaidStarted, raidBanJob, raidButton, renewHolds } from "./raid.ts";
-import { postIntro, postSummary, slash } from "./cases.ts";
+import { postIntro, postSummary } from "./cases.ts";
 import { panelText } from "./status.ts";
 import { sweep } from "./sweep.ts";
-import { removeMember, auditReason } from "./act.ts";
 import { activeStrikes } from "./strikes.ts";
+import { dashboardUi } from "./dashboard.ts";
 
+const UNUSED = "This button isn't used any more.";
 const reason = { id: "reason", label: "Reason (they'll see it)", style: "short", required: false, max: 300 } as const;
 const MODALS: Record<string, Modal> = {
   "moderation-timeout": { title: "Time out this member", fields: [
@@ -35,7 +35,7 @@ const MODALS: Record<string, Modal> = {
     { id: "delete", type: "radio", label: "Delete their messages from", options: [["Don't delete", 0], ["The last hour", 3600], ["The last day", 86_400], ["The last 7 days", 604_800]].map(([label, s]) => ({ label: String(label), value: String(s), ...(s === 86_400 ? { default: true } : {}) })) },
     { id: "length", type: "radio", label: "How long", options: [["Forever", 0], ["1 day", 1], ["7 days", 7], ["30 days", 30]].map(([label, days]) => ({ label: String(label), value: String(Number(days) * 86_400_000), ...(days === 0 ? { default: true } : {}) })) },
   ] },
-  "moderation-note": { title: "Add a note", fields: [{ id: "note", label: "Note", description: "Only staff see notes.", style: "paragraph", max: 500 }] },
+  "moderation-note": { title: "Add a note", fields: [{ id: "note", label: "Note", description: "They aren't told about notes.", style: "paragraph", max: 500 }] },
   "moderation-rule": { title: "A rule", fields: [
     { id: "name", label: "Name", style: "short", required: false, max: 40, placeholder: "No politics" },
     { id: "meaning", label: "What it means", style: "paragraph", required: false, max: 300, placeholder: "No arguing about politics or elections. News links are fine in #news." },
@@ -65,10 +65,12 @@ export default defineModule({
   description: "The server's rules, cards for staff with Undo and Ban, strikes, appeals and raid protection.",
   migrations: MIGRATIONS,
   settings: SETTINGS,
-  // Staff buttons check mayPress (exempt.ts); "today" and the summary's times follow the server's time zone.
+  // Staff buttons check mayPress (exempt.ts; staff.ts for the actions that are plain functions); "today" and the
+  // summary's times follow the server's time zone.
   staff: true,
   timezone: true,
   manifest: MANIFEST,
+  ui: dashboardUi,
 
   // A filter reads every person's message on purpose, those addressed to other camel bots (forOtherBot) too, and
   // returns STOP for one it deleted so later modules (leveling) don't count it.
@@ -90,13 +92,15 @@ export default defineModule({
     if (!event.guild) return;
     if (area === "setup") return setupClick(event, ctx, core, parts);
     if (area === "rules") return rulesClick(event, ctx, core, parts);
-    if (area === "raid" || area === "acc" || area === "keep" || area === "noappeal") {
-      if (!(await mayPress(ctx, core, event.guild, event.user.id))) return void (await ctx.reply(privately(CARD.notStaff(slash(core, "setup")))));
-      if (area === "raid") return raidButton(event, ctx, core, first, Number(second));
-      if (area === "noappeal") return stopAppeals(event, ctx, first);
-      return answerAppeal(event, ctx, core, area === "acc", Number(first));
+    if (area === "raid") return raidButton(event, ctx, core, first, Number(second));
+    // An appeal's Accept, Keep it and Stop their appeals: plain functions, which check the presser themselves.
+    if (area === "acc" || area === "keep" || area === "noappeal") {
+      const by = { id: event.user.id, name: event.user.name };
+      const result = area === "noappeal" ? await stopAppeals(ctx, core, event.guild, by, first)
+        : await answerAppeal(ctx, core, event.guild, by, Number(first), area === "acc", event.fields?.note ?? "", event.message?.id ?? "");
+      return void (await ctx.reply(privately(result.text || UNUSED)));
     }
-    if (!(await cardButton(event, ctx, core, parts))) await ctx.reply(privately("This button isn't used any more."));
+    if (!(await cardButton(event, ctx, core, parts))) await ctx.reply(privately(UNUSED));
   },
 
   async timer(timer, ctx, core) {
@@ -108,7 +112,7 @@ export default defineModule({
     else if (timer.kind === "minors") await deleteHeld(ctx, core, await readServer(ctx, timer.guild), Number(timer.key));
     else if (timer.kind === "step") await queueStepAgain(core, timer.guild, timer.data);
     else if (timer.kind === "raid:renew") await renewHolds(ctx, core, timer.guild);
-    else if (timer.kind === "unban") await removeMember(ctx, await readServer(ctx, timer.guild), "unban", { id: timer.key, name: data.name ?? "them" }, auditReason("The ban's time is up", null));
+    else if (timer.kind === "unban") await banTimeUp(ctx, await readServer(ctx, timer.guild), timer.key, data.name ?? "", Number(data.case) || 0);
   },
 
   async job(job, ctx, core) {
@@ -122,6 +126,8 @@ export default defineModule({
   on: {
     "raid:started": (data, ctx, core) => onRaidStarted(data, ctx, core),
     "raid:ended": (data, ctx, core) => onRaidEnded(data, ctx, core),
+    // An appeal's ticket closed unanswered: the page answers the appeal (Tickets' own event; only ours are read).
+    "tickets:closed": (data, ctx) => appealTicketClosed(ctx, data),
   },
 
   // What other modules may read: a member's active strikes (and, by its being there, that moderation is in the bot).

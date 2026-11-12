@@ -2122,9 +2122,13 @@ export class DiscordBotHost implements DiscordHost {
     const member = snowflake(user, "user");
     const target = channel === null || channel === undefined ? null : snowflake(channel, "channel");
     await this.#actionRoom(); this.#take();
-    let roles: Snowflake[];
+    let roles: Snowflake[], timedOutUntil = 0;
     try {
-      roles = (await this.#call("View Channel", where, () => this.#rest.get<{ roles?: Snowflake[] }>(`/guilds/${where}/members/${member}`))).roles ?? [];
+      // The same read gives their timeout: a timed-out member keeps only View Channel and Read Message History.
+      const found = await this.#call("View Channel", where, () => this.#rest.get<{ roles?: Snowflake[]; communication_disabled_until?: string | null }>(`/guilds/${where}/members/${member}`));
+      roles = found.roles ?? [];
+      const until = found.communication_disabled_until ? Date.parse(found.communication_disabled_until) : NaN;
+      if (Number.isFinite(until)) timedOutUntil = until;
     } catch (error) {
       if (error instanceof HostError && /isn't a member/.test(error.message)) return null;
       throw error;
@@ -2144,7 +2148,7 @@ export class DiscordBotHost implements DiscordHost {
       }
       overwrites = found.permission_overwrites ?? [];
     }
-    return memberPermissions({ id: where, owner: server.owner_id }, all, { id: member, roles },
+    return memberPermissions({ id: where, owner: server.owner_id }, all, { id: member, roles, timedOutUntil },
       overwrites && overwrites.map((o) => ({ id: o.id, type: Number(o.type), allow: o.allow, deny: o.deny })));
   }
 

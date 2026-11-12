@@ -172,13 +172,16 @@ export function interactionPermissions(raw: unknown): CommandPermission[] | unde
 /**
  * A member's permissions by name, as memberPermissions gives them: the server's owner and an Administrator have every
  * one; otherwise their roles' (@everyone's too), then in a channel its overwrites (reach.ts channelPermissions). In a
- * channel they can't view they have none (Discord's rule: View Channel comes first).
+ * channel they can't view they have none (Discord's rule: View Channel comes first). A timed-out member
+ * (`timedOutUntil`, epoch ms, still ahead) keeps only View Channel and Read Message History, as Discord leaves them
+ * (the owner and Administrators can't be timed out).
  */
 export function memberPermissions(guild: { id: Snowflake; owner: Snowflake }, roles: Array<{ id: Snowflake; permissions?: string }>,
-  member: { id: Snowflake; roles: Snowflake[] }, overwrites: RawOverwrite[] | null): CommandPermission[] {
+  member: { id: Snowflake; roles: Snowflake[]; timedOutUntil?: number }, overwrites: RawOverwrite[] | null): CommandPermission[] {
   if (member.id === guild.owner) return [...COMMAND_PERMISSION_NAMES];
-  const bits = channelPermissions(guild.id, roles.map(role => ({ id: role.id, permissions: role.permissions ?? "0" })), member, overwrites ?? []);
+  let bits = channelPermissions(guild.id, roles.map(role => ({ id: role.id, permissions: role.permissions ?? "0" })), member, overwrites ?? []);
   if (bits & Permissions.ADMINISTRATOR) return [...COMMAND_PERMISSION_NAMES];
+  if ((member.timedOutUntil ?? 0) > Date.now()) bits &= Permissions.VIEW_CHANNEL | Permissions.READ_MESSAGE_HISTORY;
   if (overwrites && !(bits & Permissions.VIEW_CHANNEL)) return [];
   return namedPermissions(bits);
 }

@@ -1,4 +1,4 @@
-// lib/core v3 (templates/lib/core/README.md): the bus, the module registry, raid mode, settingsChanged and Recheck, the
+// lib/core v4 (templates/lib/core/README.md): the bus, the module registry, raid mode, settingsChanged and Recheck, the
 // General page (time zone, staff roles), each module's part of an event in its own transaction, failures shown in
 // /settings, timers (sooner, the year check, busy retries), the sweep, and compose's merges (messageEvents, dmChat, the
 // first agent, commands by group and the naming policy). Run through the real runtime with tests/template-harness.ts.
@@ -614,7 +614,7 @@ test("times in a zone: skipped and doubled local times, repeats by day, week, ot
 
 test("core's version is in NOTES.md, and adding modules says which core the bot has", async () => {
   const version = templatesCoreVersion();
-  assert.equal(version, 3);
+  assert.equal(version, 4);
   const { files } = await assembleTemplate(["leveling"]);
   assert.match(files["NOTES.md"]!, new RegExp(`lib/core is version ${version} \\(\`lib/core/version\\.ts\`\\)`));
   assert.deepEqual((await addModules(files, ["tickets"])).core, { bot: version, templates: version });

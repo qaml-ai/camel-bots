@@ -13,9 +13,9 @@ import { accountMadeAt } from "./checks.ts";
 import type { Verdict } from "./ai.ts";
 import { auditReason, byChannel, deleteMessages, deletesNow, removeMember, removalsNow, tell, timeoutMember, type Refusal } from "./act.ts";
 import { activeStrikes, nextStep, parseSteps, stepFor, type Step } from "./strikes.ts";
-import { armSummary, describe, dropCase, flaggedCount, getCase, messageLink, newCase, noteOnCard, postCard, serverFacts, setCaseNotes, type Case, type CardKind, type CardNotes } from "./cases.ts";
+import { armSummary, describe, dropCase, flaggedCount, getCase, messageLink, newCase, noteOnCard, postCard, serverFacts, setCaseNotes, timeoutNow, timeoutStillOn, type Case, type CardKind, type CardNotes } from "./cases.ts";
 import { messagesOf } from "./store.ts";
-import { noteRaider } from "./raid.ts";
+import { noteRaider, noteRaidTimeout, raidTimeoutEnd } from "./raid.ts";
 import type { ModCore, ModSettings } from "./settings.ts";
 
 /** A message a rule caught, as the response needs it. */
@@ -121,9 +121,13 @@ export async function respond(ctx: Ctx, core: ModCore, server: Server, settings:
     const longer = (await core.member(guild, message.user.id).catch(() => null))?.timedOutUntil ?? 0;
     if (longer < Date.now() + plan.timeoutMs) {
       const refused = await timeoutMember(ctx, guild, message.user, plan.timeoutMs, auditReason(reasonFor(rule), null, caseId));
-      if (!refused) { timedOutUntil = Date.now() + plan.timeoutMs; done.push(step?.kind === "timeout" ? DONE.step(active, `timed out for ${lengthWords(step.ms)}`) : DONE.timedOut(lengthWords(plan.timeoutMs))); }
-      else if (refused.why === "rate" || refused.why === "busy") {
-        await core.queue.add(guild, "timeout", [{ user: message.user.id, ms: plan.timeoutMs, reason: reasonFor(rule) }], "moderation");
+      if (!refused) {
+        timedOutUntil = Date.now() + plan.timeoutMs;
+        done.push(step?.kind === "timeout" ? DONE.step(active, `timed out for ${lengthWords(step.ms)}`) : DONE.timedOut(lengthWords(plan.timeoutMs)));
+        // A raider's is the raid's own: its end is kept, so the raid's end lifts this one and no other.
+        if (raider) await noteRaidTimeout(ctx, guild, 0, message.user.id, timedOutUntil);
+      } else if (refused.why === "rate" || refused.why === "busy") {
+        await core.queue.add(guild, "timeout", [{ user: message.user.id, ms: plan.timeoutMs, reason: reasonFor(rule), ...(raider ? { raid: 0 } : { case: caseId }) }], "moderation");
         if (refused.why === "rate") done.push(refused.text);
       }
       else {
@@ -154,7 +158,9 @@ export async function respond(ctx: Ctx, core: ModCore, server: Server, settings:
     const notes = await cardFor(ctx, core, server, hit, c, plan.card, done, { strikes: active, steps, timedOutUntil, lasts: settings.strikesLast, swept });
     await postCard(ctx, core, server, settings, c, notes, { exempt: plan.timeoutMs >= 86_400_000 });
   } else if (!plan.card && plan.delete) {
-    await ctx.sql.exec("update moderation_cases set summed = 1, notes = ? where guild_id = ? and case_id = ?", JSON.stringify({ kind: "removal", embed: { title: CARD.removed(rule.name) } }), guild, caseId);
+    // A raider's removal is the raid's (its card counts it, and the page's raid block): kept as such (`raid`).
+    const notes: CardNotes = { kind: "removal", embed: { title: CARD.removed(rule.name) }, ...(raided ? { raid: true } : {}) };
+    await ctx.sql.exec("update moderation_cases set summed = 1, notes = ? where guild_id = ? and case_id = ?", JSON.stringify(notes), guild, caseId);
     await armSummary(core, guild);
   }
   await core.emit("moderation:case", { guild, user: message.user.id, case: caseId, rule: rule.id, kind: plan.unsure ? "unsure" : "remove" });
@@ -272,13 +278,20 @@ interface StepJob { user: string; name: string; action: "kick" | "ban"; case: nu
 async function stepRemoval(ctx: Ctx, core: ModCore, server: Server, data: StepJob): Promise<void> {
   const guild = server.guild, ban = data.action === "ban";
   const strike = await getCase(ctx, guild, data.case);
+  // Its case goes, and a ban's number leaves the strike with it: the server's next case takes that number.
+  const drop = async (own: number) => {
+    await takeBackRemoval(ctx, server, own, data.user, ban, true);
+    const now = strike && (await getCase(ctx, guild, strike.case_id));
+    const notes = now?.notes ? (JSON.parse(now.notes) as CardNotes) : null;
+    if (notes?.ban === own) { delete notes.ban; await setCaseNotes(ctx, guild, now!.case_id, notes); }
+  };
   if (strike && (strike.status === "undone" || strike.status === "accepted")) {
-    if (data.own) await takeBackRemoval(ctx, server, data.own, data.user, ban, true);
+    if (data.own) await drop(data.own);
     return;
   }
   const blocked = await core.botMayActOn(guild, data.user, data.action);
   if (blocked) {
-    if (data.own) await takeBackRemoval(ctx, server, data.own, data.user, ban, true);
+    if (data.own) await drop(data.own);
     if (strike) await noteOnCard(ctx, guild, strike.case_id, blocked);
     return;
   }
@@ -297,7 +310,7 @@ async function stepRemoval(ctx: Ctx, core: ModCore, server: Server, data: StepJo
     return;
   }
   if (!refused) return;
-  await takeBackRemoval(ctx, server, own, data.user, ban, true);
+  await drop(own);
   if (strike) await noteOnCard(ctx, guild, strike.case_id, refused.text);
 }
 
@@ -320,7 +333,35 @@ export async function runJob(job: Job, ctx: Ctx, core: ModCore, server: Server):
     const { refusal } = await deleteMessages(ctx, server, new Map([[String(data.channel), data.ids as string[]]]), String(data.reason));
     if (refusal?.why === "rate" || refusal?.why === "busy") throw new Error(`slow down: ${refusal.text}`);
   } else if (job.kind === "timeout") {
-    const refused = await timeoutMember(ctx, guild, { id: String(data.user), name: "them" }, Number(data.ms), String(data.reason));
+    const raid = data.raid === undefined ? null : Number(data.raid), user = String(data.user), ms = Number(data.ms);
+    // A raid's lift (Not a raid, raid mode over) only while the timeout is still the raid's own, by timeoutStillOn's
+    // rule (the end the raid set, to the minute): one staff set or changed since stays, longer or shorter. A read
+    // Discord doesn't answer is tried once more from the queue, then the timeout is left (never lifted blind).
+    if (ms === 0 && raid !== null) {
+      const end = await raidTimeoutEnd(ctx, guild, raid, user);
+      if (!end) return;
+      const now = await timeoutNow(core, guild, user);
+      if (!now && job.tries < 1) throw new Error("Discord didn't answer the read of their timeout: tried again");
+      if (!now || !timeoutStillOn({ timed_out_until: end }, now)) return;
+    }
+    // A strike's step timeout (or a rule's) that Discord said wait to is its case's: none once that case was undone,
+    // accepted or its strike removed. Once set, its case keeps when it ends, so its Undo lifts it, as any step timeout.
+    // A raid's renewal (a member the raid already timed out: its end is kept) holds only while the timeout is still
+    // the raid's own, by timeoutStillOn's same end: one staff lifted or changed since stays as they left it. Neither is
+    // ever shorter than the timeout they have now (read first: a read Discord doesn't answer is tried once more, then
+    // the timeout is left).
+    const c = ms > 0 && data.case ? await getCase(ctx, guild, Number(data.case)) : null;
+    if (ms > 0 && data.case && (!c || c.status === "undone" || c.status === "accepted" || c.cleared)) return;
+    const held = ms > 0 && raid !== null ? await raidTimeoutEnd(ctx, guild, raid, user) : 0;
+    if (c || held) {
+      const now = await timeoutNow(core, guild, user);
+      if (!now && job.tries < 1) throw new Error("Discord didn't answer the read of their timeout: tried again");
+      if (!now || (now.until ?? 0) >= Date.now() + ms) return;
+      if (held && (now.until === undefined || !timeoutStillOn({ timed_out_until: held }, now))) return;
+    }
+    const refused = await timeoutMember(ctx, guild, { id: user, name: "them" }, ms, String(data.reason));
     if (refused?.why === "rate" || refused?.why === "busy") throw new Error(`slow down: ${refused.text}`);
+    if (!refused && ms > 0 && raid !== null) await noteRaidTimeout(ctx, guild, raid, user, Date.now() + ms);
+    if (!refused && c) await ctx.sql.exec("update moderation_cases set timed_out_until = ? where guild_id = ? and case_id = ?", Date.now() + ms, guild, c.case_id);
   }
 }

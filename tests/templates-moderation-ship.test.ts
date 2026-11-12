@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import type { DecisionItem } from "../src/types.ts";
 import { IDS, TemplateRig, type Run } from "./template-harness.ts";
 import {
-  A, ADA, all, BO, calls, cards, cases, CY, DAY, decideWith, deletedIds, edits, field, fireTimers, jobs, message, newAccount, notes, pastStrike, pool, replyText, rigWith, setStaff, skip,
+  A, ADA, all, BO, calls, cards, cases, CY, DAY, decideWith, deletedIds, edits, field, fireTimers, jobs, message, newAccount, notes, ok, pastStrike, pool, replyText, rigWith, setStaff, skip,
   snowflake, TIMED_OUT,
 } from "./templates-moderation-rig.ts";
 
@@ -135,38 +135,86 @@ async function bannedByStep(rig: TemplateRig) {
 }
 const status = (rig: TemplateRig, id: number) => cases(rig, IDS.cy).find(c => c.case_id === id)!.status;
 
-test("S1 (P1): Undo on a strike card whose step banned them, by a helper without Ban Members: the strike goes, the ban stays, and they're told so", { skip, timeout: 60_000 }, async () => {
+// Security round one, ruling 1: Undo and Accept of a strike whose step banned them lift that ban too, so they take
+// Ban Members, asked before anything changes (they used to undo the strike, keep the ban and use up the appeal).
+const NO_UNBAN = "You need Discord's Ban Members permission to unban from a card.";
+const appealOf = (rig: TemplateRig, id: number) => rig.query<{ appeal: string }>("select appeal from moderation_cases where guild_id = ? and case_id = ?", IDS.guildA, id)[0]!.appeal;
+const caseRows = (rig: TemplateRig) => JSON.stringify(rig.query("select * from moderation_cases order by guild_id, case_id"));
+
+test("S1 (P1): Undo on a strike card whose step banned them, by a helper without Ban Members: refused before anything changes; by the owner, the strike and the ban go", { skip, timeout: 60_000 }, async () => {
   for (const [who, mayUnban] of [["helper", false], ["owner", true]] as const) {
     const rig = await rigWith(["moderation"], { steps: "2 = ban" });
     try {
       const helper = helperIn(rig);
       const { strike, ban } = await bannedByStep(rig);
+      const before = caseRows(rig);
       const run = await rig.click(`moderation:undo:${strike.case_id}`, { messageId: strike.card_id, user: who === "helper" ? helper : ADA });
       assert.equal(calls(run, "unban").length, mayUnban ? 1 : 0, who);
-      assert.equal(status(rig, strike.case_id), "undone", `${who}: the strike goes either way`);
-      assert.equal(status(rig, ban.case_id), mayUnban ? "undone" : "right", `${who}: the ban's case`);
-      if (mayUnban) assert.match(replyText(run), /they're unbanned/i);
-      else {
-        assert.match(replyText(run), /They're still banned\. Unbanning needs Ban Members\./);
-        assert.doesNotMatch(replyText(run), /they're unbanned/i);
-        assert.doesNotMatch(jobTexts(rig, "dm").join("\n"), /unbanned/i, "they aren't told they're unbanned");
+      if (mayUnban) {
+        assert.deepEqual([status(rig, strike.case_id), status(rig, ban.case_id)], ["undone", "undone"], "the strike and its ban");
+        assert.match(replyText(run), /they're unbanned/i);
+      } else {
+        assert.equal(replyText(run), NO_UNBAN);
+        assert.equal(caseRows(rig), before, "the strike, the ban's case and the card's notes are as they were");
+        assert.deepEqual([calls(run, "edit"), calls(run, "send"), jobs(rig, "dm")], [[], [], []], "no card drawn, nothing put back, nobody told");
       }
     } finally { rig.close(); }
   }
 });
 
-test("S1 (P1): Accept on that strike's appeal, by a helper without Ban Members: the ban stays, and the member's answer doesn't say unbanned", { skip, timeout: 60_000 }, async () => {
+test("S1 (P1): Accept on that strike's appeal, by a helper without Ban Members: refused before anything changes, and the appeal still waits", { skip, timeout: 60_000 }, async () => {
   const rig = await rigWith(["moderation"], { steps: "2 = ban", appeals: "on" });
   try {
     const helper = helperIn(rig);
     const { strike, ban } = await bannedByStep(rig);
     assert.match(replyText(await rig.click(`moderation:appeal:${IDS.guildA}:${strike.case_id}`, { user: CY, modal: "moderation-appeal", fields: { what: "it was a joke", why: "sorry" } })), /Your appeal is with the staff/);
+    const before = caseRows(rig);
     const run = await rig.click(`moderation:acc:${strike.case_id}`, { user: helper, modal: "moderation-answer", fields: { note: "" } });
     assert.equal(calls(run, "unban").length, 0);
-    assert.match(replyText(run), /They're still banned\. Unbanning needs Ban Members\./);
+    assert.equal(replyText(run), NO_UNBAN);
+    assert.equal(caseRows(rig), before, "the strike, its ban and its appeal are as they were");
+    assert.equal(JSON.parse(appealOf(rig, strike.case_id)).answer, undefined, "the appeal isn't used up");
+    assert.deepEqual([calls(run, "dm"), calls(run, "edit")], [[], []]);
     assert.equal(status(rig, ban.case_id), "right");
-    assert.equal(status(rig, strike.case_id), "accepted", "the strike goes");
-    assert.doesNotMatch(dmTexts(run).join("\n"), /unbanned/i);
+  } finally { rig.close(); }
+});
+
+test("S1, the page: Bo (Manage Server, no Ban Members) has no Undo or Accept on a strike whose step banned them, and both are refused before anything changes; the lines say the ban is lifted only while it stands", { skip, timeout: 120_000 }, async () => {
+  const rig = await rigWith(["moderation"], { steps: "2 = ban", appeals: "on" });
+  try {
+    const { strike, ban } = await bannedByStep(rig);
+    ok(await rig.click(`moderation:appeal:${IDS.guildA}:${strike.case_id}`, { user: CY, modal: "moderation-appeal", fields: { what: "it was a joke", why: "sorry" } }));
+    const read = async (who: "owner" | "manager", name: string, args: Record<string, unknown>) => {
+      const run = await rig.pageAs(who, "data", `moderation_${name}`, args);
+      ok(run);
+      return run.outcome.result as Record<string, any>;
+    };
+    const row = async (who: "owner" | "manager", view: string) => (await read(who, "cases", { view, limit: 25 })).rows.find((found: { case_id: number }) => found.case_id === strike.case_id);
+    const owner = await read("owner", "case", { case: strike.case_id });
+    // While the appeal waits, the case window has Accept and no Undo beside it (look ruling 11); the row keeps Undo.
+    assert.deepEqual([owner.can_undo, owner.can_accept], [false, true]);
+    assert.match(owner.accept_line, /their ban is lifted/);
+    assert.match((await row("owner", "open")).undo_line, /their ban is lifted/);
+
+    const bo = await read("manager", "case", { case: strike.case_id });
+    assert.deepEqual([bo.can_undo, bo.can_answer, bo.can_accept], [false, true, false], "Keep it, and no Undo or Accept");
+    assert.deepEqual([(await row("manager", "open")).can_undo, (await row("manager", "appeals")).can_accept], [false, false]);
+    const before = caseRows(rig);
+    for (const [name, args] of [["undo", { case: strike.case_id }], ["appeal", { case: strike.case_id, answer: "accept" }]] as const) {
+      const run = await rig.pageAs("manager", "method", `moderation_${name}`, args);
+      assert.deepEqual([run.outcome.ok, run.outcome.reason, run.outcome.error], [false, "refused", "You need Ban Members in this server to do that."], name);
+      assert.deepEqual(["unban", "edit", "send", "dm"].flatMap(method => calls(run, method)), [], name);
+    }
+    assert.equal(caseRows(rig), before, "nothing changed, and the appeal still waits");
+
+    // Unbanned another way (the ban's own appeal, say): Undo and Accept lift nothing more, and they still ask for Ban
+    // Members (the final check's ruling 53: every ban's case does), so Bo still has neither.
+    rig.exec("update moderation_cases set status = 'undone' where guild_id = ? and case_id = ?", IDS.guildA, ban.case_id);
+    const after = await read("owner", "case", { case: strike.case_id });
+    assert.doesNotMatch(`${after.undo_line} ${after.accept_line}`, /ban/);
+    const free = await read("manager", "case", { case: strike.case_id });
+    assert.deepEqual([free.can_undo, free.can_accept, free.missing_line], [false, false, "You need Ban Members to lift a ban."]);
+    assert.equal((await row("manager", "open")).can_undo, false);
   } finally { rig.close(); }
 });
 

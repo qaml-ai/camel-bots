@@ -1230,7 +1230,8 @@ export type ConfigOverrides = Record<string, { type: ConfigOption["type"]; value
     /**
      * A member's permissions by name, in the server or in one of its `channel`s (its overwrites applied; a thread's
      * are its channel's): every one for the server's owner or an Administrator (check `includes("administrator")`
-     * before acting on someone), none in a channel they can't view. null when they aren't in the server.
+     * before acting on someone), none in a channel they can't view, only `view` and `history` while they are timed out
+     * (as Discord leaves a timed-out member). null when they aren't in the server.
      */
     memberPermissions(guild: Snowflake, user: Snowflake, channel?: Snowflake): Promise<CommandPermission[] | null>;
   }

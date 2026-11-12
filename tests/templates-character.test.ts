@@ -45,7 +45,9 @@ async function bot(changes: Array<[string, string]> = [], ids: string[] = [], pr
     files["lib/character/config.ts"] = files["lib/character/config.ts"]!.replace(from, to);
   }
   for (const [id, code] of Object.entries(probes)) files[`lib/${id}/index.ts`] = code;
-  return { ...files, "bot.ts": botTs([...modules.filter(id => id !== "character"), ...Object.keys(probes), "character"]) };
+  // A module with a dashboard page (moderation's) needs bot.ts's ui export, as assembleTemplate writes it.
+  const ui = Object.keys(files).some(path => path.startsWith("ui/"));
+  return { ...files, "bot.ts": botTs([...modules.filter(id => id !== "character"), ...Object.keys(probes), "character"], ui) };
 }
 
 /** Decisions asked, and the answers given: each question's probability from `answers` (else 0.01). */

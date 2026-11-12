@@ -177,3 +177,124 @@ test("an owner's edit to a file no fix has changed neither blocks nor counts as 
   given.sources = { ...latest, "lib/core/text.ts": "owner's text" };
   assert.equal(planUpdate(given).state, "current");
 });
+
+// A module's dashboard page (ui/<id>.tsx). It moves only while it is the copy the bot was given, and it never blocks.
+
+/**
+ * A bot with the `extra` module, one release behind: release 2 changes lib/core's panel, the module's code and its page.
+ * `page`: the bot's ui/extra.tsx (undefined: it has none).
+ */
+function paged(page: string | undefined, records: PlanInput["records"] = []): PlanInput {
+  const given = input({ catalog: [module("extra")], records });
+  const was = { ...old, "lib/extra/index.ts": "old module", "ui/extra.tsx": "old page" };
+  given.latest = { ...latest, "lib/extra/index.ts": "new module", "ui/extra.tsx": "new page" };
+  given.released.versions = { 1: hashes(was), 2: hashes(given.latest) };
+  given.changelog.entries[0].files = ["lib/core/panel.ts", "lib/extra/index.ts", "ui/extra.tsx"];
+  given.sources = { ...old, "bot.ts": "owner bot", "lib/extra/index.ts": "old module", ...(page === undefined ? {} : { "ui/extra.tsx": page }) };
+  return given;
+}
+const moves = (given: PlanInput) => planUpdate(given).files.map(file => [file.path, file.action, file.baseVersion]);
+/** What the module's code moves, with or without its page. */
+const CODE = [["lib/core/panel.ts", "update", 1], ["lib/extra/index.ts", "update", 1]];
+const PAGE_RECORD = { path: "ui/extra.tsx", hash: fileHash("old page"), version: 1 };
+const PAGE_RECORDS: PlanInput["records"][] = [[], [PAGE_RECORD]];
+
+test("a module's page the bot left alone moves with the module's code", () => {
+  const given = paged("old page");
+  const before = structuredClone(given);
+  const plan = planUpdate(given);
+  assert.equal(plan.state, "ready");
+  assert.deepEqual(plan.pending.map(fix => fix.version), [2]);
+  assert.deepEqual(moves(given), [...CODE, ["ui/extra.tsx", "update", 1]]);
+  assert.deepEqual(plan.files.at(-1), { path: "ui/extra.tsx", action: "update", baseVersion: 1, before: "old page", after: "new page" });
+  assert.deepEqual(given, before);
+});
+
+test("a page the owner changed never blocks: the module's code updates and the page stays as it is", () => {
+  for (const records of PAGE_RECORDS) {
+    const given = paged("the owner's page", records);
+    assert.equal(planUpdate(given).state, "ready");
+    assert.deepEqual(planUpdate(given).pending.map(fix => fix.version), [2]);
+    assert.deepEqual(moves(given), CODE);
+  }
+  // The same kind of edit to the module's code blocks, as it did before pages.
+  const given = paged("the owner's page");
+  given.sources = { ...given.sources!, "lib/extra/index.ts": "the owner's module" };
+  const blocked = planUpdate(given);
+  assert.equal(blocked.state, "blocked");
+  assert.deepEqual(blocked.files.filter(file => file.action === "edited").map(file => file.path), ["lib/extra/index.ts"]);
+  assert.equal(blocked.files.some(file => file.path === "ui/extra.tsx"), false);
+});
+
+test("a page the bot deleted or never had is not added", () => {
+  for (const records of PAGE_RECORDS) {
+    const given = paged(undefined, records);
+    assert.equal(planUpdate(given).state, "ready");
+    assert.deepEqual(moves(given), CODE);
+  }
+});
+
+test("a page that matches no release moves while it is still the copy recorded for the bot", () => {
+  const plan = planUpdate(paged("an unlisted page", [{ ...PAGE_RECORD, hash: fileHash("an unlisted page") }]));
+  assert.equal(plan.state, "ready");
+  assert.deepEqual(plan.files.at(-1), { path: "ui/extra.tsx", action: "update", baseVersion: 1, before: "an unlisted page", after: "new page" });
+});
+
+test("a fix to a page alone is pending only for the bot whose copy of the page moves", () => {
+  const was: Record<string, string> = { ...old, "lib/extra/index.ts": "module", "ui/extra.tsx": "old page" };
+  const given = input({ catalog: [module("extra")], sources: was, latest: { ...was, "ui/extra.tsx": "new page" } });
+  given.released.versions = { 1: hashes(was), 2: hashes(given.latest) };
+  given.changelog.entries[0].files = ["ui/extra.tsx"];
+  const plan = planUpdate(given);
+  assert.equal(plan.state, "ready");
+  assert.deepEqual(plan.pending.map(fix => fix.version), [2]);
+  assert.deepEqual(plan.files, [{ path: "ui/extra.tsx", action: "update", baseVersion: 1, before: "old page", after: "new page" }]);
+  // Nothing to do for the bot whose page is its owner's, the bot without the page, and the bot that has the new one.
+  const without = { ...was };
+  delete without["ui/extra.tsx"];
+  for (const sources of [{ ...was, "ui/extra.tsx": "the owner's page" }, without, given.latest]) {
+    const none = planUpdate({ ...given, sources });
+    assert.deepEqual([none.state, none.files, none.pending], ["current", [], []]);
+  }
+});
+
+test("a page the templates removed goes from the bot that left it alone, and stays in the bot that changed it", () => {
+  const was = { ...old, "lib/extra/index.ts": "old module", "ui/extra.tsx": "old page" };
+  const now = { ...old, "lib/extra/index.ts": "new module" };
+  const given = input({ catalog: [module("extra")], sources: was, latest: now });
+  given.released.versions = { 1: hashes(was), 2: hashes(now) };
+  given.changelog.entries[0].files = ["lib/extra/index.ts"];
+  const plan = planUpdate(given);
+  assert.equal(plan.state, "ready");
+  assert.deepEqual(plan.files.map(file => [file.path, file.action, file.baseVersion]), [["lib/extra/index.ts", "update", 1], ["ui/extra.tsx", "removed", 1]]);
+  assert.deepEqual(plan.files[1], { path: "ui/extra.tsx", action: "removed", baseVersion: 1, before: "old page" });
+  const kept = planUpdate({ ...given, sources: { ...was, "ui/extra.tsx": "the owner's page" } });
+  assert.equal(kept.state, "ready");
+  assert.deepEqual(kept.files.map(file => file.path), ["lib/extra/index.ts"]);
+});
+
+// Code review L8: a release whose only change is a page it removes is pending, so its kind decides.
+test("a release that only removes a page is pending for the bot whose copy goes: a normal one holds the update for the owner, a safety one is ready", () => {
+  const was = { ...old, "lib/extra/index.ts": "module", "ui/extra.tsx": "old page" };
+  const now = { ...old, "lib/extra/index.ts": "module" };
+  const given = input({ catalog: [module("extra")], sources: was, latest: now });
+  given.released.versions = { 1: hashes(was), 2: hashes(now) };
+  given.changelog.entries[0] = { ...given.changelog.entries[0], kind: "normal", files: ["ui/extra.tsx"] };
+  const held = planUpdate(given);
+  assert.deepEqual([held.state, held.pending.map(fix => fix.version)], ["held", [2]]);
+  assert.deepEqual(held.files, [{ path: "ui/extra.tsx", action: "removed", baseVersion: 1, before: "old page" }]);
+  given.changelog.entries[0].kind = "safety";
+  assert.equal(planUpdate(given).state, "ready");
+  // A bot whose page is its owner's keeps it, and nothing is pending for it.
+  const kept = planUpdate({ ...given, sources: { ...was, "ui/extra.tsx": "the owner's page" } });
+  assert.deepEqual([kept.state, kept.files, kept.pending], ["current", [], []]);
+});
+
+test("a page named as a module the bot does not have is the bot's own page", () => {
+  const given = paged("old page");
+  const sources: Record<string, string> = { ...given.sources! };
+  delete sources["lib/extra/index.ts"];
+  const plan = planUpdate({ ...given, sources });
+  assert.equal(plan.state, "ready");
+  assert.deepEqual(plan.files.map(file => file.path), ["lib/core/panel.ts"]);
+});

@@ -48,6 +48,8 @@ const ROLES = [
   { id: APP_ROLE, name: "camel", position: 3, managed: true, permissions: String(Permissions.MANAGE_ROLES) },
 ];
 const MEMBERS: Record<string, string[]> = { [ANA]: [MODS], [CY]: [ADMINS], [BO]: [], [APP_USER]: [APP_ROLE] };
+/** Members' timeouts, as Discord's member object carries them (communication_disabled_until). */
+const TIMEOUTS: Record<string, string> = {};
 
 const directory = new MemoryBotDirectory();
 await directory.upsertBot({ id: "guard1", name: "guard" });
@@ -79,7 +81,8 @@ beforeEach(() => {
     const member = path.match(/^\/guilds\/\d+\/members\/(\d+)$/);
     if (member) {
       const roles = MEMBERS[member[1]!];
-      return roles ? { body: { user: { id: member[1], username: "x" }, roles } } : { status: 404, body: { code: 10007, message: "Unknown Member" } };
+      const until = TIMEOUTS[member[1]!];
+      return roles ? { body: { user: { id: member[1], username: "x" }, roles, ...(until ? { communication_disabled_until: until } : {}) } } : { status: 404, body: { code: 10007, message: "Unknown Member" } };
     }
     const channel = path.match(/^\/channels\/(\d+)$/);
     if (channel) {
@@ -187,6 +190,30 @@ test("memberPermissions: from the member's roles, in a channel with its overwrit
   assert.deepEqual(await h.memberPermissions(GUILD, APP_USER, THREAD), []);
   await assert.rejects(h.memberPermissions(GUILD, ANA, "200000000000000099"), refused(/takes a channel of that server/));
   await assert.rejects(h.memberPermissions(OTHER_GUILD, ANA, null), refused(/only in servers it is added to/));
+});
+
+test("memberPermissions: a timed-out member keeps only View Channel and Read Message History, in the server and in a channel, from the same reads; an ended timeout takes nothing; the owner and Administrators keep every one", async () => {
+  const DEE = "300000000000000004", EVE = "300000000000000005";
+  const ahead = new Date(Date.now() + 3_600_000).toISOString();
+  Object.assign(MEMBERS, { [DEE]: [MODS], [EVE]: [MODS] });
+  Object.assign(TIMEOUTS, { [DEE]: ahead, [EVE]: new Date(Date.now() - 60_000).toISOString(), [BO]: ahead, [CY]: ahead });
+  try {
+    const h = host({ moderation: true });
+    fake.requests.length = 0;
+    assert.deepEqual(await h.memberPermissions(GUILD, ANA, null), ["view", "send", "history", "kick", "ban", "timeout"]);
+    const reads = fake.requests.length;
+    fake.requests.length = 0;
+    assert.deepEqual(await h.memberPermissions(GUILD, DEE, null), ["view", "history"], "Mods' kick, ban and timeout are gone while it lasts");
+    assert.equal(fake.requests.length, reads, "no Discord call more: the member read carries the timeout");
+    assert.deepEqual(await h.memberPermissions(GUILD, DEE, SECRET), ["view", "history"], "a channel Mods may view");
+    assert.deepEqual(await h.memberPermissions(GUILD, DEE, STAFF), [], "a channel they can't view: still none");
+    assert.deepEqual(await h.memberPermissions(GUILD, EVE, null), ["view", "send", "history", "kick", "ban", "timeout"], "an ended timeout");
+    assert.deepEqual(await h.memberPermissions(GUILD, BO, null), [...COMMAND_PERMISSIONS], "the server's owner");
+    assert.deepEqual(await h.memberPermissions(GUILD, CY, null), [...COMMAND_PERMISSIONS], "an Administrator");
+  } finally {
+    for (const id of [DEE, EVE]) delete MEMBERS[id];
+    for (const id of [DEE, EVE, BO, CY]) delete TIMEOUTS[id];
+  }
 });
 
 test("leaveServer: one of the bot's servers, through the node's leave (its app leaves, or the bot alone is removed); left false where it isn't", async () => {

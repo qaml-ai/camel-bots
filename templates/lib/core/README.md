@@ -2,7 +2,7 @@
 
 This bot is modules (`lib/<module>/`) put together by `compose([...])` in `bot.ts`. Core gives them one manifest, one
 handler per kind of event, `/settings` and `/help`, and the helpers below. It is the bot's own code: change it when
-needed, but every module relies on it, so keep its functions' shapes. Its version is `CORE_VERSION` (`version.ts`, 3).
+needed, but every module relies on it, so keep its functions' shapes. Its version is `CORE_VERSION` (`version.ts`, 4).
 
 ## A module
 
@@ -24,7 +24,7 @@ Handlers (all optional) get `(event, ctx, core)`: `message` (every module in ord
 `command` (its commands, by group and name), `interaction` (customIds starting `<id>:`, and its commands' forms),
 `timer`, `job`, `schedule` (its manifest schedules), `agent`, `reaction`, `member`, `messageEdited`, `messageDeleted`,
 `voice`, `boost`, `audit`, `speech`, `authorized`, `recording`, `presence`, `twitch`, `feed`, `erlc` (each heard by
-every module that has one), `webhook` (its own hooks, named `<id>` or `<id>-…`), `tools`; and the hooks `panelText(guild)` (lines on its
+every module that has one), `webhook` (its own hooks, named `<id>` or `<id>-…`), `tools`, `ui` (its dashboard page, below); and the hooks `panelText(guild)` (lines on its
 /settings page), `settingsChanged(guild, changed)`, `recheck(guild, purpose)` and `sweep(sweep)`, below. Manifest flags
 (`mentionRoles`, `manageRoles`, `presence`, `robloxRanks`…) are OR'd across modules; `twitch` channels and events are
 joined, so a twitch handler checks `event.action` and whether the channel is one it wants; `feeds` are joined (a feed
@@ -74,6 +74,65 @@ each module lets others read; a module that emits or exposes something new adds 
 what ran in `core_migrations`: one query per event). Never edit or reorder one that ran: add a new one
 (`alter table greeter_seen add column at integer not null default 0`). A module whose migration fails is off (its
 handlers don't run, the logs say why) until it is fixed; the rest of the bot works.
+
+## A module's dashboard page
+
+A module may have a page, `ui/<module id>.tsx` (a bot's pages are flat files in `ui/`). What the page reads and does
+is the module's `ui`. compose makes every module's into `bot.ui`, and a bot with a module page exports it in bot.ts:
+`export const ui = bot.ui satisfies Ui;` (`Ui` from "camel-bots").
+
+```ts
+ui: {
+  data: {        // what the page reads: bot.data("greeter_seen")
+    seen: {
+      needs: ["manageServer"],     // the Discord permissions to run it, all of them; [] is anyone in the server
+      empty: { rows: [] },         // what the page gets before the module's tables exist
+      output: { type: "object", required: ["rows"], additionalProperties: false, properties: { rows: { type: "array", items: {
+        type: "object", required: ["member"], additionalProperties: false, properties: { member: { type: "string" } },
+      } } } },
+      async run(args, who, ctx, core) {
+        return { rows: await ctx.sql.query("select user_id as member from greeter_seen where guild_id = ?", who.guild.id) };
+      },
+    },
+  },
+  methods: {     // what the page does: bot.method("greeter_forget")
+    forget: {
+      needs: ["manageServer"],
+      input: { type: "object", required: ["member"], additionalProperties: false, properties: { member: { type: "string" } } },
+      async run(args, who, ctx, core) {
+        await ctx.sql.exec("delete from greeter_seen where guild_id = ? and user_id = ?", who.guild.id, String(args.member));
+      },
+    },
+  },
+},
+```
+
+- **Names carry the module's id**: `seen` is the bot's `greeter_seen` (a `-` in the id becomes `_`). Two modules whose
+  names come out the same is an error that names both.
+- **`who` is camel's own record of the call, never what the page sent**: `who.guild` (the server the page is open
+  for), `who.user` (the person using it), `who.channel` and `who.preview`. Keep every read and write to
+  `who.guild.id`. An input can't take an argument named like the server or that person (`guild_id`, `user`, `actor`…):
+  name someone acted on `member` or `target`.
+- `who.refuse(words)` stops the handler and undoes its database writes. Use plain words for the person (200 characters
+  at most), never an error's message.
+- **`needs` is checked before `run`.** A method (an action) is checked on every call against what the person holds
+  in that server as Discord has it at that moment, the bot's owner too: owning or editing the bot is not a permission
+  to act, and someone who isn't in the server can do nothing. A read (data) goes by what camel already knows of the
+  person where that is enough, with no call to Discord: the bot's owner and editors read everything (they can read
+  the bot's rows anyway), a server manager reads what needs only Manage Server, and anyone reads what needs nothing.
+  Any other read is asked from Discord. So a page whose reads need `["manageServer"]` opens without asking Discord,
+  and each press asks once.
+  `await who.can("ban")` asks about more inside `run` (Discord is asked once per call, and nothing is kept for the
+  next). In a read, `who.can("manageServer")` for someone camel calls a manager asks nothing, as the gate doesn't. A handler with any `needs` takes `roles: true` or `moderation: true` in the module's own manifest. In the
+  builder's preview there is no Discord to ask: the owner and a manager pass, a member passes only `needs: []`.
+- **Data only reads.** It runs no migration and can't write, send or change settings. While the module's tables aren't
+  there (a bot that has had no event since the module was added), the page gets `empty` and `run` isn't called: give
+  `empty` the shape `output` declares, with nothing in it. A page never says nothing when there is something: once
+  the tables exist and are behind the module's code (no event since an update), the read is refused with "Getting
+  this ready. Try again in a moment." until the bot's next event brings them up. A method runs as a tool does, with
+  every module's tables brought up to date first.
+- **Keep it small**: a bot has 32 page data and 32 page methods for all its modules and its own pages. A module has 4
+  data and 5 methods at most (moderation, the flagship, 5 and 7).
 
 ## Settings
 

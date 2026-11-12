@@ -1,0 +1,3697 @@
+{
+  "v": 1,
+  "kit": 3,
+  "id": "moderation",
+  "title": {
+    "lit": "Moderation"
+  },
+  "order": 10,
+  "access": "guildAdmin",
+  "refresh": "live",
+  "data": [
+    {
+      "name": "moderation_overview",
+      "args": {}
+    },
+    {
+      "name": "moderation_cases",
+      "args": {
+        "view": {
+          "lit": "open"
+        },
+        "page": {
+          "lit": 1
+        },
+        "limit": {
+          "lit": 10
+        }
+      }
+    },
+    {
+      "name": "moderation_people",
+      "args": {
+        "who": {
+          "lit": "strikes"
+        },
+        "page": {
+          "lit": 1
+        },
+        "limit": {
+          "lit": 10
+        }
+      }
+    },
+    {
+      "name": "moderation_cases",
+      "args": {
+        "view": {
+          "lit": "appeals"
+        },
+        "page": {
+          "lit": 1
+        },
+        "limit": {
+          "lit": 10
+        }
+      }
+    },
+    {
+      "name": "moderation_cases",
+      "args": {
+        "view": {
+          "lit": "all"
+        },
+        "what": {
+          "lit": "all"
+        },
+        "by": {
+          "lit": "all"
+        },
+        "when": {
+          "lit": "all"
+        },
+        "page": {
+          "lit": 1
+        },
+        "limit": {
+          "lit": 10
+        }
+      }
+    },
+    {
+      "name": "moderation_person",
+      "args": {
+        "member": {
+          "row": [
+            "user_id"
+          ]
+        }
+      }
+    },
+    {
+      "name": "moderation_cases",
+      "args": {
+        "view": {
+          "lit": "member"
+        },
+        "member": {
+          "row": [
+            "user_id"
+          ]
+        },
+        "page": {
+          "lit": 1
+        },
+        "limit": {
+          "lit": 10
+        }
+      }
+    },
+    {
+      "name": "moderation_case",
+      "args": {
+        "case": {
+          "row": [
+            "case_id"
+          ]
+        }
+      }
+    }
+  ],
+  "methods": [
+    "moderation_raid",
+    "moderation_answer",
+    "moderation_undo",
+    "moderation_appeal",
+    "moderation_act",
+    "moderation_unstrike",
+    "moderation_allow_appeals"
+  ],
+  "configKeys": [],
+  "sourceHash": "3741e80f6392d4dd",
+  "root": {
+    "t": "Page",
+    "p": {
+      "title": {
+        "lit": "Moderation"
+      },
+      "access": {
+        "lit": "guildAdmin"
+      },
+      "refresh": {
+        "lit": "live"
+      },
+      "order": {
+        "lit": 10
+      }
+    },
+    "c": [
+      {
+        "t": "Section",
+        "p": {},
+        "c": [
+          {
+            "t": "Stat",
+            "p": {
+              "label": {
+                "lit": "Needs a look"
+              },
+              "value": {
+                "data": 0,
+                "path": [
+                  "open"
+                ]
+              },
+              "format": {
+                "lit": "number"
+              }
+            }
+          },
+          {
+            "t": "Stat",
+            "p": {
+              "label": {
+                "lit": "Bot removals today"
+              },
+              "value": {
+                "data": 0,
+                "path": [
+                  "removed"
+                ]
+              },
+              "format": {
+                "lit": "number"
+              }
+            }
+          },
+          {
+            "t": "Stat",
+            "p": {
+              "label": {
+                "lit": "Undone of those"
+              },
+              "value": {
+                "data": 0,
+                "path": [
+                  "undone"
+                ]
+              },
+              "format": {
+                "lit": "number"
+              }
+            }
+          },
+          {
+            "t": "Stat",
+            "p": {
+              "label": {
+                "lit": "People with strikes"
+              },
+              "value": {
+                "data": 0,
+                "path": [
+                  "people"
+                ]
+              },
+              "format": {
+                "lit": "number"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "t": "Tabs",
+        "p": {},
+        "c": [
+          {
+            "t": "Tab",
+            "p": {
+              "title": {
+                "lit": "Needs a look"
+              }
+            },
+            "c": [
+              {
+                "t": "Section",
+                "p": {
+                  "title": {
+                    "lit": "Possible raid"
+                  },
+                  "tone": {
+                    "lit": "danger"
+                  },
+                  "when": {
+                    "data": 0,
+                    "path": [
+                      "raid"
+                    ]
+                  }
+                },
+                "c": [
+                  {
+                    "t": "Text",
+                    "p": {},
+                    "c": [
+                      {
+                        "data": 0,
+                        "path": [
+                          "raid",
+                          "started_line"
+                        ]
+                      }
+                    ]
+                  },
+                  {
+                    "t": "Text",
+                    "p": {},
+                    "c": [
+                      {
+                        "data": 0,
+                        "path": [
+                          "raid",
+                          "done_line"
+                        ]
+                      }
+                    ]
+                  },
+                  {
+                    "t": "Button",
+                    "p": {
+                      "action": {
+                        "lit": "moderation_raid"
+                      },
+                      "label": {
+                        "lit": "End raid mode"
+                      },
+                      "args": {
+                        "args": {
+                          "raid": {
+                            "data": 0,
+                            "path": [
+                              "raid",
+                              "raid_id"
+                            ]
+                          },
+                          "what": {
+                            "lit": "end"
+                          }
+                        }
+                      }
+                    }
+                  },
+                  {
+                    "t": "Button",
+                    "p": {
+                      "action": {
+                        "lit": "moderation_raid"
+                      },
+                      "label": {
+                        "lit": "It's not a raid"
+                      },
+                      "args": {
+                        "args": {
+                          "raid": {
+                            "data": 0,
+                            "path": [
+                              "raid",
+                              "raid_id"
+                            ]
+                          },
+                          "what": {
+                            "lit": "not"
+                          }
+                        }
+                      },
+                      "when": {
+                        "data": 0,
+                        "path": [
+                          "raid",
+                          "can_not"
+                        ]
+                      }
+                    }
+                  },
+                  {
+                    "t": "Button",
+                    "p": {
+                      "action": {
+                        "lit": "moderation_raid"
+                      },
+                      "label": {
+                        "lit": "Ban the spam accounts"
+                      },
+                      "tone": {
+                        "lit": "danger"
+                      },
+                      "args": {
+                        "args": {
+                          "raid": {
+                            "data": 0,
+                            "path": [
+                              "raid",
+                              "raid_id"
+                            ]
+                          },
+                          "what": {
+                            "lit": "ban"
+                          },
+                          "accounts": {
+                            "data": 0,
+                            "path": [
+                              "raid",
+                              "accounts"
+                            ]
+                          }
+                        }
+                      },
+                      "when": {
+                        "data": 0,
+                        "path": [
+                          "raid",
+                          "can_ban"
+                        ]
+                      },
+                      "confirm": {
+                        "lit": "Their messages from the last day are deleted too."
+                      }
+                    },
+                    "c": [
+                      {
+                        "t": "Text",
+                        "p": {
+                          "title": {
+                            "lit": true
+                          }
+                        },
+                        "c": [
+                          {
+                            "data": 0,
+                            "path": [
+                              "raid",
+                              "ban_title"
+                            ]
+                          }
+                        ]
+                      },
+                      {
+                        "t": "Text",
+                        "p": {},
+                        "c": [
+                          {
+                            "data": 0,
+                            "path": [
+                              "raid",
+                              "ban_line"
+                            ]
+                          }
+                        ]
+                      }
+                    ]
+                  }
+                ]
+              },
+              {
+                "t": "Text",
+                "p": {
+                  "tone": {
+                    "lit": "muted"
+                  }
+                },
+                "c": [
+                  {
+                    "lit": "What the bot removed or wasn't sure about in the last 30 days. Say if it got each one right."
+                  }
+                ]
+              },
+              {
+                "t": "List",
+                "p": {
+                  "of": {
+                    "data": 1,
+                    "path": [
+                      "rows"
+                    ]
+                  },
+                  "paged": {
+                    "lit": true
+                  },
+                  "limit": {
+                    "lit": 10
+                  },
+                  "opens": {
+                    "lit": "member"
+                  },
+                  "empty": {
+                    "lit": "Nothing needs a look. New flags show up here and in your alerts channel."
+                  }
+                },
+                "row": {
+                  "t": "Section",
+                  "p": {},
+                  "c": [
+                    {
+                      "t": "Person",
+                      "p": {
+                        "name": {
+                          "row": [
+                            "name"
+                          ]
+                        },
+                        "avatar": {
+                          "row": [
+                            "avatar"
+                          ]
+                        },
+                        "time": {
+                          "row": [
+                            "at"
+                          ]
+                        }
+                      }
+                    },
+                    {
+                      "t": "Tag",
+                      "p": {
+                        "text": {
+                          "row": [
+                            "tag"
+                          ]
+                        },
+                        "tone": {
+                          "row": [
+                            "tone"
+                          ]
+                        }
+                      }
+                    },
+                    {
+                      "t": "Text",
+                      "p": {
+                        "quote": {
+                          "lit": true
+                        },
+                        "when": {
+                          "row": [
+                            "text"
+                          ]
+                        }
+                      },
+                      "c": [
+                        {
+                          "row": [
+                            "text"
+                          ]
+                        }
+                      ]
+                    },
+                    {
+                      "t": "Text",
+                      "p": {
+                        "quote": {
+                          "lit": true
+                        },
+                        "spoiler": {
+                          "lit": true
+                        },
+                        "when": {
+                          "row": [
+                            "spoiler_text"
+                          ]
+                        }
+                      },
+                      "c": [
+                        {
+                          "row": [
+                            "spoiler_text"
+                          ]
+                        }
+                      ]
+                    },
+                    {
+                      "t": "Text",
+                      "p": {
+                        "tone": {
+                          "lit": "muted"
+                        },
+                        "when": {
+                          "row": [
+                            "gone_line"
+                          ]
+                        }
+                      },
+                      "c": [
+                        {
+                          "row": [
+                            "gone_line"
+                          ]
+                        }
+                      ]
+                    },
+                    {
+                      "t": "Text",
+                      "p": {
+                        "size": {
+                          "lit": "sm"
+                        },
+                        "tone": {
+                          "lit": "muted"
+                        }
+                      },
+                      "c": [
+                        {
+                          "row": [
+                            "rule"
+                          ]
+                        }
+                      ]
+                    },
+                    {
+                      "t": "DiscordLink",
+                      "p": {
+                        "channel": {
+                          "row": [
+                            "channel_id"
+                          ]
+                        },
+                        "message": {
+                          "row": [
+                            "message_id"
+                          ]
+                        },
+                        "name": {
+                          "row": [
+                            "channel_name"
+                          ]
+                        }
+                      }
+                    },
+                    {
+                      "t": "Text",
+                      "p": {
+                        "size": {
+                          "lit": "sm"
+                        },
+                        "tone": {
+                          "lit": "muted"
+                        },
+                        "when": {
+                          "row": [
+                            "ai_line"
+                          ]
+                        }
+                      },
+                      "c": [
+                        {
+                          "row": [
+                            "ai_line"
+                          ]
+                        }
+                      ]
+                    },
+                    {
+                      "t": "Text",
+                      "p": {
+                        "size": {
+                          "lit": "sm"
+                        },
+                        "tone": {
+                          "lit": "muted"
+                        },
+                        "when": {
+                          "row": [
+                            "times_line"
+                          ]
+                        }
+                      },
+                      "c": [
+                        {
+                          "row": [
+                            "times_line"
+                          ]
+                        }
+                      ]
+                    },
+                    {
+                      "t": "Text",
+                      "p": {
+                        "size": {
+                          "lit": "sm"
+                        },
+                        "tone": {
+                          "lit": "muted"
+                        },
+                        "when": {
+                          "row": [
+                            "note_line"
+                          ]
+                        }
+                      },
+                      "c": [
+                        {
+                          "row": [
+                            "note_line"
+                          ]
+                        }
+                      ]
+                    },
+                    {
+                      "t": "Button",
+                      "p": {
+                        "action": {
+                          "lit": "moderation_answer"
+                        },
+                        "args": {
+                          "args": {
+                            "case": {
+                              "row": [
+                                "case_id"
+                              ]
+                            },
+                            "answer": {
+                              "lit": "right"
+                            }
+                          }
+                        },
+                        "label": {
+                          "lit": "Right call"
+                        },
+                        "when": {
+                          "row": [
+                            "can_right"
+                          ]
+                        }
+                      }
+                    },
+                    {
+                      "t": "Button",
+                      "p": {
+                        "action": {
+                          "lit": "moderation_answer"
+                        },
+                        "args": {
+                          "args": {
+                            "case": {
+                              "row": [
+                                "case_id"
+                              ]
+                            },
+                            "answer": {
+                              "lit": "delete"
+                            }
+                          }
+                        },
+                        "label": {
+                          "lit": "Delete it"
+                        },
+                        "tone": {
+                          "lit": "danger"
+                        },
+                        "when": {
+                          "row": [
+                            "can_delete"
+                          ]
+                        },
+                        "confirm": {
+                          "lit": "The message is deleted."
+                        }
+                      },
+                      "c": [
+                        {
+                          "t": "Text",
+                          "p": {
+                            "title": {
+                              "lit": true
+                            }
+                          },
+                          "c": [
+                            {
+                              "lit": "Delete this message?"
+                            }
+                          ]
+                        },
+                        {
+                          "t": "Text",
+                          "p": {},
+                          "c": [
+                            {
+                              "row": [
+                                "delete_line"
+                              ]
+                            }
+                          ]
+                        }
+                      ]
+                    },
+                    {
+                      "t": "Button",
+                      "p": {
+                        "action": {
+                          "lit": "moderation_undo"
+                        },
+                        "args": {
+                          "args": {
+                            "case": {
+                              "row": [
+                                "case_id"
+                              ]
+                            },
+                            "cases": {
+                              "row": [
+                                "undo_cases"
+                              ]
+                            }
+                          }
+                        },
+                        "label": {
+                          "lit": "Undo"
+                        },
+                        "when": {
+                          "row": [
+                            "can_undo"
+                          ]
+                        },
+                        "confirm": {
+                          "lit": "This takes back what was done."
+                        }
+                      },
+                      "c": [
+                        {
+                          "t": "Text",
+                          "p": {
+                            "title": {
+                              "lit": true
+                            }
+                          },
+                          "c": [
+                            {
+                              "lit": "Undo this?"
+                            }
+                          ]
+                        },
+                        {
+                          "t": "Text",
+                          "p": {},
+                          "c": [
+                            {
+                              "row": [
+                                "undo_line"
+                              ]
+                            }
+                          ]
+                        }
+                      ]
+                    },
+                    {
+                      "t": "Button",
+                      "p": {
+                        "action": {
+                          "lit": "moderation_answer"
+                        },
+                        "args": {
+                          "args": {
+                            "case": {
+                              "row": [
+                                "case_id"
+                              ]
+                            },
+                            "answer": {
+                              "lit": "remove"
+                            }
+                          }
+                        },
+                        "label": {
+                          "lit": "Remove it"
+                        },
+                        "tone": {
+                          "lit": "danger"
+                        },
+                        "when": {
+                          "row": [
+                            "can_remove"
+                          ]
+                        },
+                        "confirm": {
+                          "lit": "The message is deleted."
+                        }
+                      },
+                      "c": [
+                        {
+                          "t": "Text",
+                          "p": {
+                            "title": {
+                              "lit": true
+                            }
+                          },
+                          "c": [
+                            {
+                              "lit": "Remove this message?"
+                            }
+                          ]
+                        },
+                        {
+                          "t": "Text",
+                          "p": {},
+                          "c": [
+                            {
+                              "row": [
+                                "remove_line"
+                              ]
+                            }
+                          ]
+                        },
+                        {
+                          "t": "Field",
+                          "p": {
+                            "name": {
+                              "lit": "strike"
+                            },
+                            "label": {
+                              "lit": "Give a strike"
+                            },
+                            "type": {
+                              "lit": "boolean"
+                            },
+                            "default": {
+                              "lit": true
+                            },
+                            "when": {
+                              "row": [
+                                "gives_strike"
+                              ]
+                            }
+                          }
+                        }
+                      ]
+                    },
+                    {
+                      "t": "Button",
+                      "p": {
+                        "action": {
+                          "lit": "moderation_answer"
+                        },
+                        "args": {
+                          "args": {
+                            "case": {
+                              "row": [
+                                "case_id"
+                              ]
+                            },
+                            "answer": {
+                              "lit": "fine"
+                            }
+                          }
+                        },
+                        "label": {
+                          "lit": "It's fine"
+                        },
+                        "when": {
+                          "row": [
+                            "can_fine"
+                          ]
+                        }
+                      }
+                    },
+                    {
+                      "t": "Button",
+                      "p": {
+                        "action": {
+                          "lit": "moderation_answer"
+                        },
+                        "args": {
+                          "args": {
+                            "case": {
+                              "row": [
+                                "case_id"
+                              ]
+                            },
+                            "answer": {
+                              "lit": "onit"
+                            }
+                          }
+                        },
+                        "label": {
+                          "lit": "I'm on it"
+                        },
+                        "when": {
+                          "row": [
+                            "can_onit"
+                          ]
+                        }
+                      }
+                    },
+                    {
+                      "t": "Button",
+                      "p": {
+                        "action": {
+                          "lit": "moderation_answer"
+                        },
+                        "args": {
+                          "args": {
+                            "case": {
+                              "row": [
+                                "case_id"
+                              ]
+                            },
+                            "answer": {
+                              "lit": "joke"
+                            }
+                          }
+                        },
+                        "label": {
+                          "lit": "It was a joke"
+                        },
+                        "when": {
+                          "row": [
+                            "can_joke"
+                          ]
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            ]
+          },
+          {
+            "t": "Tab",
+            "p": {
+              "title": {
+                "lit": "People"
+              }
+            },
+            "c": [
+              {
+                "t": "Table",
+                "p": {
+                  "of": {
+                    "data": 2,
+                    "path": [
+                      "rows"
+                    ]
+                  },
+                  "paged": {
+                    "lit": true
+                  },
+                  "limit": {
+                    "lit": 10
+                  },
+                  "opens": {
+                    "lit": "member"
+                  },
+                  "search": {
+                    "lit": "Search by name or ID"
+                  },
+                  "filters": {
+                    "lit": [
+                      {
+                        "name": "who",
+                        "label": "Show",
+                        "choices": [
+                          {
+                            "label": "With strikes now",
+                            "value": "strikes"
+                          },
+                          {
+                            "label": "Anyone with a record",
+                            "value": "all"
+                          }
+                        ]
+                      }
+                    ]
+                  },
+                  "columns": {
+                    "lit": [
+                      {
+                        "key": "name",
+                        "label": "Member",
+                        "avatar": "avatar"
+                      },
+                      {
+                        "key": "strikes",
+                        "label": "Strikes",
+                        "format": "number"
+                      },
+                      {
+                        "key": "next",
+                        "label": "Next strike"
+                      },
+                      {
+                        "key": "last_at",
+                        "label": "Last case",
+                        "format": "relative"
+                      },
+                      {
+                        "key": "cases",
+                        "label": "Times on record",
+                        "format": "number"
+                      }
+                    ]
+                  },
+                  "empty": {
+                    "lit": "No one has strikes right now."
+                  }
+                }
+              }
+            ]
+          },
+          {
+            "t": "Tab",
+            "p": {
+              "title": {
+                "lit": "Appeals"
+              }
+            },
+            "c": [
+              {
+                "t": "List",
+                "p": {
+                  "of": {
+                    "data": 3,
+                    "path": [
+                      "rows"
+                    ]
+                  },
+                  "paged": {
+                    "lit": true
+                  },
+                  "limit": {
+                    "lit": 10
+                  },
+                  "opens": {
+                    "lit": "case"
+                  },
+                  "empty": {
+                    "lit": "No appeals waiting."
+                  }
+                },
+                "row": {
+                  "t": "Section",
+                  "p": {},
+                  "c": [
+                    {
+                      "t": "Person",
+                      "p": {
+                        "name": {
+                          "row": [
+                            "name"
+                          ]
+                        },
+                        "avatar": {
+                          "row": [
+                            "avatar"
+                          ]
+                        },
+                        "time": {
+                          "row": [
+                            "at"
+                          ]
+                        }
+                      }
+                    },
+                    {
+                      "t": "Text",
+                      "p": {
+                        "quote": {
+                          "lit": true
+                        }
+                      },
+                      "c": [
+                        {
+                          "row": [
+                            "appeal"
+                          ]
+                        }
+                      ]
+                    },
+                    {
+                      "t": "Text",
+                      "p": {
+                        "size": {
+                          "lit": "sm"
+                        },
+                        "tone": {
+                          "lit": "muted"
+                        }
+                      },
+                      "c": [
+                        {
+                          "row": [
+                            "what"
+                          ]
+                        }
+                      ]
+                    },
+                    {
+                      "t": "Text",
+                      "p": {
+                        "size": {
+                          "lit": "sm"
+                        },
+                        "tone": {
+                          "lit": "muted"
+                        }
+                      },
+                      "c": [
+                        {
+                          "row": [
+                            "case_line"
+                          ]
+                        }
+                      ]
+                    },
+                    {
+                      "t": "Text",
+                      "p": {
+                        "size": {
+                          "lit": "sm"
+                        },
+                        "tone": {
+                          "lit": "muted"
+                        },
+                        "when": {
+                          "row": [
+                            "rule"
+                          ]
+                        }
+                      },
+                      "c": [
+                        {
+                          "row": [
+                            "rule"
+                          ]
+                        }
+                      ]
+                    },
+                    {
+                      "t": "Text",
+                      "p": {
+                        "size": {
+                          "lit": "sm"
+                        },
+                        "tone": {
+                          "lit": "muted"
+                        },
+                        "when": {
+                          "row": [
+                            "ticket_id"
+                          ]
+                        }
+                      },
+                      "c": [
+                        {
+                          "lit": "Answer it in the ticket"
+                        }
+                      ]
+                    },
+                    {
+                      "t": "DiscordLink",
+                      "p": {
+                        "channel": {
+                          "row": [
+                            "ticket_id"
+                          ]
+                        },
+                        "name": {
+                          "row": [
+                            "ticket_name"
+                          ]
+                        },
+                        "when": {
+                          "row": [
+                            "ticket_id"
+                          ]
+                        }
+                      }
+                    },
+                    {
+                      "t": "Button",
+                      "p": {
+                        "action": {
+                          "lit": "moderation_appeal"
+                        },
+                        "args": {
+                          "args": {
+                            "case": {
+                              "row": [
+                                "case_id"
+                              ]
+                            },
+                            "answer": {
+                              "lit": "accept"
+                            }
+                          }
+                        },
+                        "label": {
+                          "lit": "Accept"
+                        },
+                        "when": {
+                          "row": [
+                            "can_accept"
+                          ]
+                        },
+                        "confirm": {
+                          "lit": "Their appeal is marked accepted."
+                        }
+                      },
+                      "c": [
+                        {
+                          "t": "Text",
+                          "p": {
+                            "title": {
+                              "lit": true
+                            }
+                          },
+                          "c": [
+                            {
+                              "lit": "Accept this appeal?"
+                            }
+                          ]
+                        },
+                        {
+                          "t": "Text",
+                          "p": {},
+                          "c": [
+                            {
+                              "row": [
+                                "accept_line"
+                              ]
+                            }
+                          ]
+                        },
+                        {
+                          "t": "Field",
+                          "p": {
+                            "name": {
+                              "lit": "note"
+                            },
+                            "label": {
+                              "lit": "A note for them"
+                            },
+                            "type": {
+                              "lit": "text"
+                            },
+                            "multiline": {
+                              "lit": true
+                            },
+                            "max": {
+                              "lit": 500
+                            }
+                          }
+                        }
+                      ]
+                    },
+                    {
+                      "t": "Button",
+                      "p": {
+                        "action": {
+                          "lit": "moderation_appeal"
+                        },
+                        "args": {
+                          "args": {
+                            "case": {
+                              "row": [
+                                "case_id"
+                              ]
+                            },
+                            "answer": {
+                              "lit": "keep"
+                            }
+                          }
+                        },
+                        "label": {
+                          "lit": "Keep it"
+                        },
+                        "when": {
+                          "row": [
+                            "can_answer"
+                          ]
+                        },
+                        "confirm": {
+                          "lit": "What was done stays."
+                        }
+                      },
+                      "c": [
+                        {
+                          "t": "Text",
+                          "p": {
+                            "title": {
+                              "lit": true
+                            }
+                          },
+                          "c": [
+                            {
+                              "lit": "Keep the decision?"
+                            }
+                          ]
+                        },
+                        {
+                          "t": "Text",
+                          "p": {},
+                          "c": [
+                            {
+                              "row": [
+                                "keep_line"
+                              ]
+                            }
+                          ]
+                        },
+                        {
+                          "t": "Field",
+                          "p": {
+                            "name": {
+                              "lit": "note"
+                            },
+                            "label": {
+                              "lit": "A note for them"
+                            },
+                            "type": {
+                              "lit": "text"
+                            },
+                            "multiline": {
+                              "lit": true
+                            },
+                            "max": {
+                              "lit": 500
+                            }
+                          }
+                        }
+                      ]
+                    }
+                  ]
+                }
+              }
+            ]
+          },
+          {
+            "t": "Tab",
+            "p": {
+              "title": {
+                "lit": "History"
+              }
+            },
+            "c": [
+              {
+                "t": "List",
+                "p": {
+                  "of": {
+                    "data": 4,
+                    "path": [
+                      "rows"
+                    ]
+                  },
+                  "paged": {
+                    "lit": true
+                  },
+                  "limit": {
+                    "lit": 10
+                  },
+                  "opens": {
+                    "lit": "case"
+                  },
+                  "search": {
+                    "lit": "Search by name, ID or case number"
+                  },
+                  "filters": {
+                    "lit": [
+                      {
+                        "name": "what",
+                        "label": "What happened",
+                        "choices": [
+                          {
+                            "label": "Everything",
+                            "value": "all"
+                          },
+                          {
+                            "label": "Warned",
+                            "value": "warn"
+                          },
+                          {
+                            "label": "Timed out",
+                            "value": "timeout"
+                          },
+                          {
+                            "label": "Kicked",
+                            "value": "kick"
+                          },
+                          {
+                            "label": "Banned",
+                            "value": "ban"
+                          },
+                          {
+                            "label": "Message removed",
+                            "value": "remove"
+                          },
+                          {
+                            "label": "Notes",
+                            "value": "note"
+                          }
+                        ]
+                      },
+                      {
+                        "name": "by",
+                        "label": "By",
+                        "choices": [
+                          {
+                            "label": "Anyone",
+                            "value": "all"
+                          },
+                          {
+                            "label": "The bot",
+                            "value": "bot"
+                          },
+                          {
+                            "label": "Staff",
+                            "value": "staff"
+                          }
+                        ]
+                      },
+                      {
+                        "name": "when",
+                        "label": "When",
+                        "choices": [
+                          {
+                            "label": "Any time",
+                            "value": "all"
+                          },
+                          {
+                            "label": "Today",
+                            "value": "today"
+                          },
+                          {
+                            "label": "The last 7 days",
+                            "value": "7d"
+                          },
+                          {
+                            "label": "The last 30 days",
+                            "value": "30d"
+                          }
+                        ]
+                      }
+                    ]
+                  },
+                  "empty": {
+                    "lit": "No cases yet. When the bot or a moderator acts, it is listed here."
+                  }
+                },
+                "row": {
+                  "t": "Section",
+                  "p": {},
+                  "c": [
+                    {
+                      "t": "Person",
+                      "p": {
+                        "name": {
+                          "row": [
+                            "name"
+                          ]
+                        },
+                        "avatar": {
+                          "row": [
+                            "avatar"
+                          ]
+                        },
+                        "time": {
+                          "row": [
+                            "at"
+                          ]
+                        }
+                      }
+                    },
+                    {
+                      "t": "Tag",
+                      "p": {
+                        "text": {
+                          "row": [
+                            "tag"
+                          ]
+                        },
+                        "tone": {
+                          "row": [
+                            "tone"
+                          ]
+                        },
+                        "when": {
+                          "row": [
+                            "tag"
+                          ]
+                        }
+                      }
+                    },
+                    {
+                      "t": "Text",
+                      "p": {
+                        "size": {
+                          "lit": "sm"
+                        },
+                        "tone": {
+                          "lit": "muted"
+                        }
+                      },
+                      "c": [
+                        {
+                          "row": [
+                            "what"
+                          ]
+                        }
+                      ]
+                    },
+                    {
+                      "t": "Text",
+                      "p": {
+                        "size": {
+                          "lit": "sm"
+                        },
+                        "tone": {
+                          "lit": "muted"
+                        }
+                      },
+                      "c": [
+                        {
+                          "row": [
+                            "by"
+                          ]
+                        }
+                      ]
+                    },
+                    {
+                      "t": "Text",
+                      "p": {
+                        "size": {
+                          "lit": "sm"
+                        },
+                        "tone": {
+                          "lit": "muted"
+                        }
+                      },
+                      "c": [
+                        {
+                          "row": [
+                            "case_line"
+                          ]
+                        }
+                      ]
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "t": "Text",
+        "p": {
+          "tone": {
+            "lit": "muted"
+          },
+          "when": {
+            "data": 0,
+            "path": [
+              "help_line"
+            ]
+          }
+        },
+        "c": [
+          {
+            "data": 0,
+            "path": [
+              "help_line"
+            ]
+          }
+        ]
+      },
+      {
+        "t": "Window",
+        "p": {
+          "id": {
+            "lit": "member"
+          },
+          "title": {
+            "lit": "Member"
+          }
+        },
+        "row": {
+          "t": "Section",
+          "p": {},
+          "c": [
+            {
+              "t": "Person",
+              "p": {
+                "name": {
+                  "row": [
+                    "name"
+                  ]
+                },
+                "avatar": {
+                  "row": [
+                    "avatar"
+                  ]
+                }
+              }
+            },
+            {
+              "t": "Text",
+              "p": {
+                "when": {
+                  "data": 5,
+                  "path": [
+                    "now_line"
+                  ]
+                }
+              },
+              "c": [
+                {
+                  "data": 5,
+                  "path": [
+                    "now_line"
+                  ]
+                }
+              ]
+            },
+            {
+              "t": "Section",
+              "p": {
+                "title": {
+                  "lit": "Account made"
+                },
+                "fact": {
+                  "lit": true
+                }
+              },
+              "c": [
+                {
+                  "t": "Text",
+                  "p": {
+                    "format": {
+                      "lit": "date"
+                    }
+                  },
+                  "c": [
+                    {
+                      "data": 5,
+                      "path": [
+                        "account_at"
+                      ]
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "t": "Section",
+              "p": {
+                "title": {
+                  "lit": "Joined"
+                },
+                "fact": {
+                  "lit": true
+                }
+              },
+              "c": [
+                {
+                  "t": "Text",
+                  "p": {
+                    "format": {
+                      "lit": "date"
+                    }
+                  },
+                  "c": [
+                    {
+                      "data": 5,
+                      "path": [
+                        "joined_at"
+                      ]
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "t": "Section",
+              "p": {
+                "title": {
+                  "lit": "User ID"
+                },
+                "fact": {
+                  "lit": true
+                }
+              },
+              "c": [
+                {
+                  "t": "Text",
+                  "p": {},
+                  "c": [
+                    {
+                      "row": [
+                        "user_id"
+                      ]
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "t": "Section",
+              "p": {},
+              "c": [
+                {
+                  "t": "Stat",
+                  "p": {
+                    "label": {
+                      "lit": "Strikes now"
+                    },
+                    "value": {
+                      "data": 5,
+                      "path": [
+                        "strikes"
+                      ]
+                    },
+                    "format": {
+                      "lit": "number"
+                    }
+                  }
+                },
+                {
+                  "t": "Stat",
+                  "p": {
+                    "label": {
+                      "lit": "Next strike"
+                    },
+                    "value": {
+                      "data": 5,
+                      "path": [
+                        "next"
+                      ]
+                    }
+                  }
+                }
+              ]
+            },
+            {
+              "t": "Section",
+              "p": {
+                "title": {
+                  "lit": "Record"
+                }
+              },
+              "c": [
+                {
+                  "t": "Button",
+                  "p": {
+                    "action": {
+                      "lit": "moderation_act"
+                    },
+                    "args": {
+                      "args": {
+                        "member": {
+                          "row": [
+                            "user_id"
+                          ]
+                        },
+                        "what": {
+                          "lit": "note"
+                        }
+                      }
+                    },
+                    "label": {
+                      "lit": "Add a note"
+                    },
+                    "confirm": {
+                      "lit": "They aren't told about notes."
+                    }
+                  },
+                  "c": [
+                    {
+                      "t": "Field",
+                      "p": {
+                        "name": {
+                          "lit": "note"
+                        },
+                        "label": {
+                          "lit": "Note"
+                        },
+                        "type": {
+                          "lit": "text"
+                        },
+                        "multiline": {
+                          "lit": true
+                        },
+                        "max": {
+                          "lit": 500
+                        },
+                        "required": {
+                          "lit": true
+                        }
+                      }
+                    }
+                  ]
+                },
+                {
+                  "t": "List",
+                  "p": {
+                    "of": {
+                      "data": 6,
+                      "path": [
+                        "rows"
+                      ]
+                    },
+                    "paged": {
+                      "lit": true
+                    },
+                    "limit": {
+                      "lit": 10
+                    },
+                    "empty": {
+                      "lit": "Nothing on their record."
+                    }
+                  },
+                  "row": {
+                    "t": "Section",
+                    "p": {},
+                    "c": [
+                      {
+                        "t": "Text",
+                        "p": {},
+                        "c": [
+                          {
+                            "row": [
+                              "what"
+                            ]
+                          }
+                        ]
+                      },
+                      {
+                        "t": "Tag",
+                        "p": {
+                          "text": {
+                            "row": [
+                              "tag"
+                            ]
+                          },
+                          "tone": {
+                            "row": [
+                              "tone"
+                            ]
+                          },
+                          "when": {
+                            "row": [
+                              "tag"
+                            ]
+                          }
+                        }
+                      },
+                      {
+                        "t": "Text",
+                        "p": {
+                          "size": {
+                            "lit": "sm"
+                          },
+                          "tone": {
+                            "lit": "muted"
+                          },
+                          "when": {
+                            "row": [
+                              "rule"
+                            ]
+                          }
+                        },
+                        "c": [
+                          {
+                            "row": [
+                              "rule"
+                            ]
+                          }
+                        ]
+                      },
+                      {
+                        "t": "Text",
+                        "p": {
+                          "when": {
+                            "row": [
+                              "reason"
+                            ]
+                          }
+                        },
+                        "c": [
+                          {
+                            "row": [
+                              "reason"
+                            ]
+                          }
+                        ]
+                      },
+                      {
+                        "t": "Text",
+                        "p": {
+                          "size": {
+                            "lit": "sm"
+                          },
+                          "tone": {
+                            "lit": "muted"
+                          }
+                        },
+                        "c": [
+                          {
+                            "row": [
+                              "by"
+                            ]
+                          }
+                        ]
+                      },
+                      {
+                        "t": "Text",
+                        "p": {
+                          "size": {
+                            "lit": "sm"
+                          },
+                          "tone": {
+                            "lit": "muted"
+                          }
+                        },
+                        "c": [
+                          {
+                            "row": [
+                              "case_line"
+                            ]
+                          }
+                        ]
+                      },
+                      {
+                        "t": "Text",
+                        "p": {
+                          "size": {
+                            "lit": "sm"
+                          },
+                          "tone": {
+                            "lit": "muted"
+                          },
+                          "format": {
+                            "lit": "relative"
+                          }
+                        },
+                        "c": [
+                          {
+                            "row": [
+                              "at"
+                            ]
+                          }
+                        ]
+                      },
+                      {
+                        "t": "Button",
+                        "p": {
+                          "action": {
+                            "lit": "moderation_unstrike"
+                          },
+                          "args": {
+                            "args": {
+                              "case": {
+                                "row": [
+                                  "case_id"
+                                ]
+                              }
+                            }
+                          },
+                          "label": {
+                            "lit": "Remove strike"
+                          },
+                          "when": {
+                            "row": [
+                              "counts"
+                            ]
+                          },
+                          "confirm": {
+                            "lit": "This strike stops counting."
+                          }
+                        },
+                        "c": [
+                          {
+                            "t": "Text",
+                            "p": {
+                              "title": {
+                                "lit": true
+                              }
+                            },
+                            "c": [
+                              {
+                                "lit": "Remove this strike?"
+                              }
+                            ]
+                          },
+                          {
+                            "t": "Text",
+                            "p": {},
+                            "c": [
+                              {
+                                "row": [
+                                  "unstrike_line"
+                                ]
+                              }
+                            ]
+                          }
+                        ]
+                      }
+                    ]
+                  }
+                }
+              ]
+            },
+            {
+              "t": "Text",
+              "p": {
+                "tone": {
+                  "lit": "muted"
+                },
+                "when": {
+                  "data": 5,
+                  "path": [
+                    "missing_line"
+                  ]
+                }
+              },
+              "c": [
+                {
+                  "data": 5,
+                  "path": [
+                    "missing_line"
+                  ]
+                }
+              ]
+            },
+            {
+              "t": "Button",
+              "p": {
+                "action": {
+                  "lit": "moderation_allow_appeals"
+                },
+                "args": {
+                  "args": {
+                    "member": {
+                      "row": [
+                        "user_id"
+                      ]
+                    }
+                  }
+                },
+                "label": {
+                  "lit": "Allow appeals"
+                },
+                "when": {
+                  "data": 5,
+                  "path": [
+                    "can_allow"
+                  ]
+                },
+                "confirm": {
+                  "lit": "They can appeal again."
+                }
+              },
+              "c": [
+                {
+                  "t": "Text",
+                  "p": {
+                    "title": {
+                      "lit": true
+                    }
+                  },
+                  "c": [
+                    {
+                      "lit": "Allow appeals from "
+                    },
+                    {
+                      "row": [
+                        "name"
+                      ]
+                    },
+                    {
+                      "lit": "?"
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "t": "Button",
+              "p": {
+                "action": {
+                  "lit": "moderation_act"
+                },
+                "args": {
+                  "args": {
+                    "member": {
+                      "row": [
+                        "user_id"
+                      ]
+                    },
+                    "what": {
+                      "lit": "warn"
+                    }
+                  }
+                },
+                "label": {
+                  "lit": "Warn"
+                },
+                "when": {
+                  "data": 5,
+                  "path": [
+                    "can_warn"
+                  ]
+                },
+                "confirm": {
+                  "lit": "They get a strike."
+                }
+              },
+              "c": [
+                {
+                  "t": "Text",
+                  "p": {
+                    "title": {
+                      "lit": true
+                    }
+                  },
+                  "c": [
+                    {
+                      "lit": "Warn "
+                    },
+                    {
+                      "row": [
+                        "name"
+                      ]
+                    },
+                    {
+                      "lit": "?"
+                    }
+                  ]
+                },
+                {
+                  "t": "Text",
+                  "p": {},
+                  "c": [
+                    {
+                      "data": 5,
+                      "path": [
+                        "warn_line"
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "t": "Text",
+                  "p": {},
+                  "c": [
+                    {
+                      "data": 5,
+                      "path": [
+                        "told_line"
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "t": "Field",
+                  "p": {
+                    "name": {
+                      "lit": "reason"
+                    },
+                    "label": {
+                      "lit": "Reason"
+                    },
+                    "type": {
+                      "lit": "text"
+                    },
+                    "multiline": {
+                      "lit": true
+                    },
+                    "max": {
+                      "lit": 300
+                    },
+                    "required": {
+                      "lit": true
+                    }
+                  }
+                }
+              ]
+            },
+            {
+              "t": "Button",
+              "p": {
+                "action": {
+                  "lit": "moderation_act"
+                },
+                "args": {
+                  "args": {
+                    "member": {
+                      "row": [
+                        "user_id"
+                      ]
+                    },
+                    "what": {
+                      "lit": "timeout"
+                    }
+                  }
+                },
+                "label": {
+                  "lit": "Time out"
+                },
+                "when": {
+                  "data": 5,
+                  "path": [
+                    "can_timeout"
+                  ]
+                },
+                "confirm": {
+                  "lit": "They can't send messages or join voice until it ends. No strike is added."
+                }
+              },
+              "c": [
+                {
+                  "t": "Text",
+                  "p": {
+                    "title": {
+                      "lit": true
+                    }
+                  },
+                  "c": [
+                    {
+                      "lit": "Time out "
+                    },
+                    {
+                      "row": [
+                        "name"
+                      ]
+                    },
+                    {
+                      "lit": "?"
+                    }
+                  ]
+                },
+                {
+                  "t": "Text",
+                  "p": {},
+                  "c": [
+                    {
+                      "data": 5,
+                      "path": [
+                        "told_line"
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "t": "Field",
+                  "p": {
+                    "name": {
+                      "lit": "length"
+                    },
+                    "label": {
+                      "lit": "How long"
+                    },
+                    "type": {
+                      "lit": "select"
+                    },
+                    "default": {
+                      "lit": "1h"
+                    },
+                    "choices": {
+                      "lit": [
+                        {
+                          "label": "10 mins",
+                          "value": "10m"
+                        },
+                        {
+                          "label": "1 hour",
+                          "value": "1h"
+                        },
+                        {
+                          "label": "1 day",
+                          "value": "1d"
+                        },
+                        {
+                          "label": "1 week",
+                          "value": "1w"
+                        },
+                        {
+                          "label": "28 days",
+                          "value": "28d"
+                        }
+                      ]
+                    }
+                  }
+                },
+                {
+                  "t": "Field",
+                  "p": {
+                    "name": {
+                      "lit": "reason"
+                    },
+                    "label": {
+                      "lit": "Reason"
+                    },
+                    "type": {
+                      "lit": "text"
+                    },
+                    "multiline": {
+                      "lit": true
+                    },
+                    "max": {
+                      "lit": 300
+                    }
+                  }
+                }
+              ]
+            },
+            {
+              "t": "Button",
+              "p": {
+                "action": {
+                  "lit": "moderation_act"
+                },
+                "args": {
+                  "args": {
+                    "member": {
+                      "row": [
+                        "user_id"
+                      ]
+                    },
+                    "what": {
+                      "lit": "kick"
+                    }
+                  }
+                },
+                "label": {
+                  "lit": "Kick"
+                },
+                "tone": {
+                  "lit": "danger"
+                },
+                "when": {
+                  "data": 5,
+                  "path": [
+                    "can_kick"
+                  ]
+                },
+                "confirm": {
+                  "lit": "They are removed from the server. They can join again with an invite."
+                }
+              },
+              "c": [
+                {
+                  "t": "Text",
+                  "p": {
+                    "title": {
+                      "lit": true
+                    }
+                  },
+                  "c": [
+                    {
+                      "lit": "Kick "
+                    },
+                    {
+                      "row": [
+                        "name"
+                      ]
+                    },
+                    {
+                      "lit": "?"
+                    }
+                  ]
+                },
+                {
+                  "t": "Text",
+                  "p": {},
+                  "c": [
+                    {
+                      "data": 5,
+                      "path": [
+                        "told_line"
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "t": "Field",
+                  "p": {
+                    "name": {
+                      "lit": "reason"
+                    },
+                    "label": {
+                      "lit": "Reason"
+                    },
+                    "type": {
+                      "lit": "text"
+                    },
+                    "multiline": {
+                      "lit": true
+                    },
+                    "max": {
+                      "lit": 300
+                    }
+                  }
+                }
+              ]
+            },
+            {
+              "t": "Button",
+              "p": {
+                "action": {
+                  "lit": "moderation_act"
+                },
+                "args": {
+                  "args": {
+                    "member": {
+                      "row": [
+                        "user_id"
+                      ]
+                    },
+                    "what": {
+                      "lit": "ban"
+                    }
+                  }
+                },
+                "label": {
+                  "lit": "Ban"
+                },
+                "tone": {
+                  "lit": "danger"
+                },
+                "when": {
+                  "data": 5,
+                  "path": [
+                    "can_ban"
+                  ]
+                },
+                "confirm": {
+                  "lit": "They can't join again until the ban ends or you undo it."
+                }
+              },
+              "c": [
+                {
+                  "t": "Text",
+                  "p": {
+                    "title": {
+                      "lit": true
+                    }
+                  },
+                  "c": [
+                    {
+                      "lit": "Ban "
+                    },
+                    {
+                      "row": [
+                        "name"
+                      ]
+                    },
+                    {
+                      "lit": "?"
+                    }
+                  ]
+                },
+                {
+                  "t": "Text",
+                  "p": {},
+                  "c": [
+                    {
+                      "data": 5,
+                      "path": [
+                        "told_line"
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "t": "Field",
+                  "p": {
+                    "name": {
+                      "lit": "reason"
+                    },
+                    "label": {
+                      "lit": "Reason"
+                    },
+                    "type": {
+                      "lit": "text"
+                    },
+                    "multiline": {
+                      "lit": true
+                    },
+                    "max": {
+                      "lit": 300
+                    }
+                  }
+                },
+                {
+                  "t": "Field",
+                  "p": {
+                    "name": {
+                      "lit": "delete"
+                    },
+                    "label": {
+                      "lit": "Delete their messages"
+                    },
+                    "type": {
+                      "lit": "select"
+                    },
+                    "default": {
+                      "lit": "day"
+                    },
+                    "choices": {
+                      "lit": [
+                        {
+                          "label": "Don't delete",
+                          "value": "none"
+                        },
+                        {
+                          "label": "The last hour",
+                          "value": "hour"
+                        },
+                        {
+                          "label": "The last day",
+                          "value": "day"
+                        },
+                        {
+                          "label": "The last 7 days",
+                          "value": "week"
+                        }
+                      ]
+                    }
+                  }
+                },
+                {
+                  "t": "Field",
+                  "p": {
+                    "name": {
+                      "lit": "length"
+                    },
+                    "label": {
+                      "lit": "How long"
+                    },
+                    "type": {
+                      "lit": "select"
+                    },
+                    "default": {
+                      "lit": "forever"
+                    },
+                    "choices": {
+                      "lit": [
+                        {
+                          "label": "Forever",
+                          "value": "forever"
+                        },
+                        {
+                          "label": "1 day",
+                          "value": "1d"
+                        },
+                        {
+                          "label": "7 days",
+                          "value": "7d"
+                        },
+                        {
+                          "label": "30 days",
+                          "value": "30d"
+                        }
+                      ]
+                    }
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      },
+      {
+        "t": "Window",
+        "p": {
+          "id": {
+            "lit": "case"
+          },
+          "title": {
+            "lit": "Case"
+          }
+        },
+        "row": {
+          "t": "Section",
+          "p": {},
+          "c": [
+            {
+              "t": "Text",
+              "p": {
+                "title": {
+                  "lit": true
+                }
+              },
+              "c": [
+                {
+                  "row": [
+                    "headline"
+                  ]
+                }
+              ]
+            },
+            {
+              "t": "Text",
+              "p": {
+                "size": {
+                  "lit": "sm"
+                }
+              },
+              "c": [
+                {
+                  "row": [
+                    "case_line"
+                  ]
+                }
+              ]
+            },
+            {
+              "t": "Text",
+              "p": {
+                "size": {
+                  "lit": "sm"
+                },
+                "format": {
+                  "lit": "relative"
+                }
+              },
+              "c": [
+                {
+                  "row": [
+                    "at"
+                  ]
+                }
+              ]
+            },
+            {
+              "t": "Section",
+              "p": {},
+              "c": [
+                {
+                  "t": "Person",
+                  "p": {
+                    "name": {
+                      "row": [
+                        "name"
+                      ]
+                    },
+                    "avatar": {
+                      "row": [
+                        "avatar"
+                      ]
+                    },
+                    "time": {
+                      "row": [
+                        "at"
+                      ]
+                    }
+                  }
+                },
+                {
+                  "t": "Text",
+                  "p": {
+                    "quote": {
+                      "lit": true
+                    },
+                    "when": {
+                      "data": 7,
+                      "path": [
+                        "text"
+                      ]
+                    }
+                  },
+                  "c": [
+                    {
+                      "data": 7,
+                      "path": [
+                        "text"
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "t": "Text",
+                  "p": {
+                    "quote": {
+                      "lit": true
+                    },
+                    "spoiler": {
+                      "lit": true
+                    },
+                    "when": {
+                      "data": 7,
+                      "path": [
+                        "spoiler_text"
+                      ]
+                    }
+                  },
+                  "c": [
+                    {
+                      "data": 7,
+                      "path": [
+                        "spoiler_text"
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "t": "Text",
+                  "p": {
+                    "tone": {
+                      "lit": "muted"
+                    },
+                    "when": {
+                      "data": 7,
+                      "path": [
+                        "gone_line"
+                      ]
+                    }
+                  },
+                  "c": [
+                    {
+                      "data": 7,
+                      "path": [
+                        "gone_line"
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "t": "Text",
+                  "p": {
+                    "size": {
+                      "lit": "sm"
+                    },
+                    "tone": {
+                      "lit": "muted"
+                    },
+                    "when": {
+                      "data": 7,
+                      "path": [
+                        "files_line"
+                      ]
+                    }
+                  },
+                  "c": [
+                    {
+                      "data": 7,
+                      "path": [
+                        "files_line"
+                      ]
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "t": "Section",
+              "p": {
+                "title": {
+                  "lit": "Rule"
+                },
+                "fact": {
+                  "lit": true
+                },
+                "when": {
+                  "data": 7,
+                  "path": [
+                    "rule"
+                  ]
+                }
+              },
+              "c": [
+                {
+                  "t": "Text",
+                  "p": {},
+                  "c": [
+                    {
+                      "data": 7,
+                      "path": [
+                        "rule"
+                      ]
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "t": "Section",
+              "p": {
+                "title": {
+                  "lit": "Where"
+                },
+                "fact": {
+                  "lit": true
+                },
+                "when": {
+                  "data": 7,
+                  "path": [
+                    "channel_id"
+                  ]
+                }
+              },
+              "c": [
+                {
+                  "t": "DiscordLink",
+                  "p": {
+                    "channel": {
+                      "data": 7,
+                      "path": [
+                        "channel_id"
+                      ]
+                    },
+                    "message": {
+                      "data": 7,
+                      "path": [
+                        "message_id"
+                      ]
+                    },
+                    "name": {
+                      "data": 7,
+                      "path": [
+                        "channel_name"
+                      ]
+                    }
+                  }
+                }
+              ]
+            },
+            {
+              "t": "Section",
+              "p": {
+                "title": {
+                  "lit": "Where it stands"
+                },
+                "fact": {
+                  "lit": true
+                }
+              },
+              "c": [
+                {
+                  "t": "Text",
+                  "p": {},
+                  "c": [
+                    {
+                      "data": 7,
+                      "path": [
+                        "stands_line"
+                      ]
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "t": "Section",
+              "p": {
+                "columns": {
+                  "lit": 1
+                }
+              },
+              "c": [
+                {
+                  "t": "Section",
+                  "p": {
+                    "title": {
+                      "lit": "Why the bot acted"
+                    },
+                    "fact": {
+                      "lit": true
+                    },
+                    "when": {
+                      "data": 7,
+                      "path": [
+                        "why_line"
+                      ]
+                    }
+                  },
+                  "c": [
+                    {
+                      "t": "Text",
+                      "p": {},
+                      "c": [
+                        {
+                          "data": 7,
+                          "path": [
+                            "why_line"
+                          ]
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "t": "Section",
+                  "p": {
+                    "title": {
+                      "lit": "Reason"
+                    },
+                    "fact": {
+                      "lit": true
+                    },
+                    "when": {
+                      "data": 7,
+                      "path": [
+                        "reason"
+                      ]
+                    }
+                  },
+                  "c": [
+                    {
+                      "t": "Text",
+                      "p": {},
+                      "c": [
+                        {
+                          "data": 7,
+                          "path": [
+                            "reason"
+                          ]
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "t": "Text",
+              "p": {
+                "tone": {
+                  "lit": "muted"
+                },
+                "when": {
+                  "data": 7,
+                  "path": [
+                    "report_line"
+                  ]
+                }
+              },
+              "c": [
+                {
+                  "data": 7,
+                  "path": [
+                    "report_line"
+                  ]
+                }
+              ]
+            },
+            {
+              "t": "Section",
+              "p": {
+                "title": {
+                  "lit": "Appeal"
+                },
+                "when": {
+                  "data": 7,
+                  "path": [
+                    "appeal_what"
+                  ]
+                }
+              },
+              "c": [
+                {
+                  "t": "Section",
+                  "p": {
+                    "title": {
+                      "lit": "What happened?"
+                    }
+                  },
+                  "c": [
+                    {
+                      "t": "Text",
+                      "p": {
+                        "quote": {
+                          "lit": true
+                        }
+                      },
+                      "c": [
+                        {
+                          "data": 7,
+                          "path": [
+                            "appeal_what"
+                          ]
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "t": "Section",
+                  "p": {
+                    "title": {
+                      "lit": "Why should staff change it?"
+                    }
+                  },
+                  "c": [
+                    {
+                      "t": "Text",
+                      "p": {
+                        "quote": {
+                          "lit": true
+                        }
+                      },
+                      "c": [
+                        {
+                          "data": 7,
+                          "path": [
+                            "appeal_why"
+                          ]
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "t": "Text",
+                  "p": {
+                    "size": {
+                      "lit": "sm"
+                    },
+                    "tone": {
+                      "lit": "muted"
+                    },
+                    "when": {
+                      "data": 7,
+                      "path": [
+                        "ticket_id"
+                      ]
+                    }
+                  },
+                  "c": [
+                    {
+                      "lit": "Answer it in the ticket"
+                    }
+                  ]
+                },
+                {
+                  "t": "DiscordLink",
+                  "p": {
+                    "channel": {
+                      "data": 7,
+                      "path": [
+                        "ticket_id"
+                      ]
+                    },
+                    "name": {
+                      "data": 7,
+                      "path": [
+                        "ticket_name"
+                      ]
+                    },
+                    "when": {
+                      "data": 7,
+                      "path": [
+                        "ticket_id"
+                      ]
+                    }
+                  }
+                },
+                {
+                  "t": "Text",
+                  "p": {
+                    "size": {
+                      "lit": "sm"
+                    },
+                    "tone": {
+                      "lit": "muted"
+                    },
+                    "when": {
+                      "data": 7,
+                      "path": [
+                        "answer_line"
+                      ]
+                    }
+                  },
+                  "c": [
+                    {
+                      "data": 7,
+                      "path": [
+                        "answer_line"
+                      ]
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "t": "Text",
+              "p": {
+                "tone": {
+                  "lit": "muted"
+                },
+                "when": {
+                  "data": 7,
+                  "path": [
+                    "missing_line"
+                  ]
+                }
+              },
+              "c": [
+                {
+                  "data": 7,
+                  "path": [
+                    "missing_line"
+                  ]
+                }
+              ]
+            },
+            {
+              "t": "Button",
+              "p": {
+                "action": {
+                  "lit": "moderation_appeal"
+                },
+                "args": {
+                  "args": {
+                    "case": {
+                      "row": [
+                        "case_id"
+                      ]
+                    },
+                    "answer": {
+                      "lit": "stop"
+                    }
+                  }
+                },
+                "label": {
+                  "lit": "Stop appeals"
+                },
+                "when": {
+                  "data": 7,
+                  "path": [
+                    "can_stop"
+                  ]
+                },
+                "confirm": {
+                  "lit": "Appeals from them are refused from now on. They are not told until they try."
+                }
+              },
+              "c": [
+                {
+                  "t": "Text",
+                  "p": {
+                    "title": {
+                      "lit": true
+                    }
+                  },
+                  "c": [
+                    {
+                      "lit": "Stop appeals from "
+                    },
+                    {
+                      "row": [
+                        "name"
+                      ]
+                    },
+                    {
+                      "lit": "?"
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "t": "Button",
+              "p": {
+                "action": {
+                  "lit": "moderation_answer"
+                },
+                "args": {
+                  "args": {
+                    "case": {
+                      "row": [
+                        "case_id"
+                      ]
+                    },
+                    "answer": {
+                      "lit": "right"
+                    }
+                  }
+                },
+                "label": {
+                  "lit": "Right call"
+                },
+                "when": {
+                  "data": 7,
+                  "path": [
+                    "can_right"
+                  ]
+                }
+              }
+            },
+            {
+              "t": "Button",
+              "p": {
+                "action": {
+                  "lit": "moderation_answer"
+                },
+                "args": {
+                  "args": {
+                    "case": {
+                      "row": [
+                        "case_id"
+                      ]
+                    },
+                    "answer": {
+                      "lit": "remove"
+                    }
+                  }
+                },
+                "label": {
+                  "lit": "Remove it"
+                },
+                "tone": {
+                  "lit": "danger"
+                },
+                "when": {
+                  "data": 7,
+                  "path": [
+                    "can_remove"
+                  ]
+                },
+                "confirm": {
+                  "lit": "The message is deleted."
+                }
+              },
+              "c": [
+                {
+                  "t": "Text",
+                  "p": {
+                    "title": {
+                      "lit": true
+                    }
+                  },
+                  "c": [
+                    {
+                      "lit": "Remove this message?"
+                    }
+                  ]
+                },
+                {
+                  "t": "Text",
+                  "p": {},
+                  "c": [
+                    {
+                      "data": 7,
+                      "path": [
+                        "remove_line"
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "t": "Field",
+                  "p": {
+                    "name": {
+                      "lit": "strike"
+                    },
+                    "label": {
+                      "lit": "Give a strike"
+                    },
+                    "type": {
+                      "lit": "boolean"
+                    },
+                    "default": {
+                      "lit": true
+                    },
+                    "when": {
+                      "row": [
+                        "gives_strike"
+                      ]
+                    }
+                  }
+                }
+              ]
+            },
+            {
+              "t": "Button",
+              "p": {
+                "action": {
+                  "lit": "moderation_answer"
+                },
+                "args": {
+                  "args": {
+                    "case": {
+                      "row": [
+                        "case_id"
+                      ]
+                    },
+                    "answer": {
+                      "lit": "delete"
+                    }
+                  }
+                },
+                "label": {
+                  "lit": "Delete it"
+                },
+                "tone": {
+                  "lit": "danger"
+                },
+                "when": {
+                  "data": 7,
+                  "path": [
+                    "can_delete"
+                  ]
+                },
+                "confirm": {
+                  "lit": "The message is deleted."
+                }
+              },
+              "c": [
+                {
+                  "t": "Text",
+                  "p": {
+                    "title": {
+                      "lit": true
+                    }
+                  },
+                  "c": [
+                    {
+                      "lit": "Delete this message?"
+                    }
+                  ]
+                },
+                {
+                  "t": "Text",
+                  "p": {},
+                  "c": [
+                    {
+                      "data": 7,
+                      "path": [
+                        "delete_line"
+                      ]
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "t": "Button",
+              "p": {
+                "action": {
+                  "lit": "moderation_undo"
+                },
+                "args": {
+                  "args": {
+                    "case": {
+                      "row": [
+                        "case_id"
+                      ]
+                    },
+                    "cases": {
+                      "data": 7,
+                      "path": [
+                        "undo_cases"
+                      ]
+                    }
+                  }
+                },
+                "label": {
+                  "lit": "Undo"
+                },
+                "when": {
+                  "data": 7,
+                  "path": [
+                    "can_undo"
+                  ]
+                },
+                "confirm": {
+                  "lit": "This takes back what was done."
+                }
+              },
+              "c": [
+                {
+                  "t": "Text",
+                  "p": {
+                    "title": {
+                      "lit": true
+                    }
+                  },
+                  "c": [
+                    {
+                      "lit": "Undo this?"
+                    }
+                  ]
+                },
+                {
+                  "t": "Text",
+                  "p": {},
+                  "c": [
+                    {
+                      "data": 7,
+                      "path": [
+                        "undo_line"
+                      ]
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "t": "Button",
+              "p": {
+                "action": {
+                  "lit": "moderation_answer"
+                },
+                "args": {
+                  "args": {
+                    "case": {
+                      "row": [
+                        "case_id"
+                      ]
+                    },
+                    "answer": {
+                      "lit": "fine"
+                    }
+                  }
+                },
+                "label": {
+                  "lit": "It's fine"
+                },
+                "when": {
+                  "data": 7,
+                  "path": [
+                    "can_fine"
+                  ]
+                }
+              }
+            },
+            {
+              "t": "Button",
+              "p": {
+                "action": {
+                  "lit": "moderation_answer"
+                },
+                "args": {
+                  "args": {
+                    "case": {
+                      "row": [
+                        "case_id"
+                      ]
+                    },
+                    "answer": {
+                      "lit": "onit"
+                    }
+                  }
+                },
+                "label": {
+                  "lit": "I'm on it"
+                },
+                "when": {
+                  "data": 7,
+                  "path": [
+                    "can_onit"
+                  ]
+                }
+              }
+            },
+            {
+              "t": "Button",
+              "p": {
+                "action": {
+                  "lit": "moderation_answer"
+                },
+                "args": {
+                  "args": {
+                    "case": {
+                      "row": [
+                        "case_id"
+                      ]
+                    },
+                    "answer": {
+                      "lit": "joke"
+                    }
+                  }
+                },
+                "label": {
+                  "lit": "It was a joke"
+                },
+                "when": {
+                  "data": 7,
+                  "path": [
+                    "can_joke"
+                  ]
+                }
+              }
+            },
+            {
+              "t": "Button",
+              "p": {
+                "action": {
+                  "lit": "moderation_appeal"
+                },
+                "args": {
+                  "args": {
+                    "case": {
+                      "row": [
+                        "case_id"
+                      ]
+                    },
+                    "answer": {
+                      "lit": "accept"
+                    }
+                  }
+                },
+                "label": {
+                  "lit": "Accept"
+                },
+                "when": {
+                  "data": 7,
+                  "path": [
+                    "can_accept"
+                  ]
+                },
+                "confirm": {
+                  "lit": "Their appeal is marked accepted."
+                }
+              },
+              "c": [
+                {
+                  "t": "Text",
+                  "p": {
+                    "title": {
+                      "lit": true
+                    }
+                  },
+                  "c": [
+                    {
+                      "lit": "Accept this appeal?"
+                    }
+                  ]
+                },
+                {
+                  "t": "Text",
+                  "p": {},
+                  "c": [
+                    {
+                      "data": 7,
+                      "path": [
+                        "accept_line"
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "t": "Field",
+                  "p": {
+                    "name": {
+                      "lit": "note"
+                    },
+                    "label": {
+                      "lit": "A note for them"
+                    },
+                    "type": {
+                      "lit": "text"
+                    },
+                    "multiline": {
+                      "lit": true
+                    },
+                    "max": {
+                      "lit": 500
+                    }
+                  }
+                }
+              ]
+            },
+            {
+              "t": "Button",
+              "p": {
+                "action": {
+                  "lit": "moderation_appeal"
+                },
+                "args": {
+                  "args": {
+                    "case": {
+                      "row": [
+                        "case_id"
+                      ]
+                    },
+                    "answer": {
+                      "lit": "keep"
+                    }
+                  }
+                },
+                "label": {
+                  "lit": "Keep it"
+                },
+                "when": {
+                  "data": 7,
+                  "path": [
+                    "can_answer"
+                  ]
+                },
+                "confirm": {
+                  "lit": "What was done stays."
+                }
+              },
+              "c": [
+                {
+                  "t": "Text",
+                  "p": {
+                    "title": {
+                      "lit": true
+                    }
+                  },
+                  "c": [
+                    {
+                      "lit": "Keep the decision?"
+                    }
+                  ]
+                },
+                {
+                  "t": "Text",
+                  "p": {},
+                  "c": [
+                    {
+                      "data": 7,
+                      "path": [
+                        "keep_line"
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "t": "Field",
+                  "p": {
+                    "name": {
+                      "lit": "note"
+                    },
+                    "label": {
+                      "lit": "A note for them"
+                    },
+                    "type": {
+                      "lit": "text"
+                    },
+                    "multiline": {
+                      "lit": true
+                    },
+                    "max": {
+                      "lit": 500
+                    }
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      }
+    ]
+  }
+}
