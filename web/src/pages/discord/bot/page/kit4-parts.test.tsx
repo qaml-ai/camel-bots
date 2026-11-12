@@ -287,10 +287,11 @@ describe("markdown on a page (spec 7)", () => {
 });
 
 describe("a cell's line cut by whole pieces (critic 1, item 4)", () => {
-  it("splits words from the spaces between them, keeps a pill or code whole, and keeps its marks", () => {
-    const { pieces, more } = piecesOf(flatInline(parsePageMarkdown(`Read **the rules**  in <#${ROLE.mika}> \`now\``)));
-    expect(pieces.map(piece => (piece.node.k === "text" ? piece.node.v : `<${piece.node.k}>`))).toEqual(["Read", " ", "the", " ", "rules", "  ", "in", " ", "<channel>", " ", "<code>"]);
-    expect(pieces.filter(piece => piece.space)).toHaveLength(5);
+  it("splits words from the spaces and marks between them, keeps a pill or code whole, and keeps its marks", () => {
+    const { pieces, more } = piecesOf(flatInline(parsePageMarkdown(`Read **the rules**  in <#${ROLE.mika}>: \`now\``)));
+    expect(pieces.map(piece => (piece.node.k === "text" ? piece.node.v : `<${piece.node.k}>`))).toEqual(["Read", " ", "the", " ", "rules", "  ", "in", " ", "<channel>", ":", " ", "<code>"]);
+    // "…" may follow a word or a pill, never a space or a lone ":".
+    expect(pieces.filter(piece => !piece.stop)).toHaveLength(6);
     expect(pieces[2]!.wraps.map(mark => mark.k)).toEqual(["b"]);
     expect(more).toBe(false);
     expect(piecesOf(flatInline(parsePageMarkdown("a ".repeat(200)))).more).toBe(true);
@@ -302,13 +303,15 @@ describe("a cell's line cut by whole pieces (critic 1, item 4)", () => {
     querySelectorAll: () => rights.map(right => ({ getBoundingClientRect: () => ({ right }) })),
     querySelector: () => ({ getBoundingClientRect: () => ({ width: dots }) }),
   }) as unknown as HTMLElement;
-  const words = (list: string[]) => list.map(word => ({ space: !word.trim() }));
+  const words = (list: string[]) => list.map(word => ({ stop: /\w|@/.test(word) }));
   it("shows every piece when they fit, and else the most whole pieces that leave room for …, never a space before it", () => {
     const pieces = words(["Read", " ", "the", " ", "rules", " ", "before", " ", "x"]);
     const rights = [30, 34, 55, 59, 90, 94, 140, 144, 160];
     expect(cutAt(line(rights, 160), pieces)).toBeNull();
     expect(cutAt(line(rights, 150), pieces)).toBe(7);
     expect(cutAt(line(rights, 149), pieces)).toBe(5);
+    // Never right after a lone mark: "address…", not "address:…".
+    expect(cutAt(line([60, 64, 68, 120], 80), words(["address", ":", " ", "play.example.net"]))).toBe(1);
     // A pill too wide for what is left is left out whole.
     expect(cutAt(line([30, 34, 200], 120), words(["asked", " ", "@Moderators"]))).toBe(1);
     // A line with more pieces than were read always ends on "…".

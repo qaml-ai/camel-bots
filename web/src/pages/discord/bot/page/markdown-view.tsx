@@ -195,11 +195,12 @@ export function roleWords(value: unknown, roles: Record<string, { name: string }
 export const wordsOfMarkdown = (source: string) => plainText(flatInline(parsePageMarkdown(source))).trim();
 
 /**
- * Kit 4: a line's pieces, each cut whole: a word, the spaces after it, or a pill, code, an emoji, a time or a spoiler.
- * `wraps`: the marks around the piece (bold, a link…), outermost first. At most `MOST_PIECES`: a line that long never
- * fits a cell, so the rest would only be measured and never shown.
+ * Kit 4: a line's pieces, each cut whole: a word, the spaces or the marks between words, or a pill, code, an emoji, a
+ * time or a spoiler. `wraps`: the marks around the piece (bold, a link…), outermost first. `stop`: "…" may follow it
+ * (a word or a pill; never a space or a lone ":" or "."). At most `MOST_PIECES`: a line that long never fits a cell,
+ * so the rest would only be measured and never shown.
  */
-interface LinePiece { wraps: MdInline[]; node: MdInline; space: boolean }
+interface LinePiece { wraps: MdInline[]; node: MdInline; stop: boolean }
 const MOST_PIECES = 160;
 let wordSegments: Intl.Segmenter | null | undefined;
 /** Words and the spaces between them, by the browser's own word rules (a Japanese line has words too). */
@@ -221,9 +222,9 @@ export function piecesOf(nodes: readonly MdInline[]): { pieces: LinePiece[]; mor
   const walk = (list: readonly MdInline[], wraps: MdInline[]) => {
     for (const node of list) {
       if (out.length > MOST_PIECES) return;
-      if (node.k === "text") for (const word of wordsOf(node.v)) out.push({ wraps, node: { k: "text", v: word }, space: !word.trim() });
+      if (node.k === "text") for (const word of wordsOf(node.v)) out.push({ wraps, node: { k: "text", v: word }, stop: /[\p{L}\p{N}]/u.test(word) });
       else if (node.k === "b" || node.k === "i" || node.k === "u" || node.k === "s" || node.k === "link") walk(node.c, [...wraps, node]);
-      else out.push({ wraps, node, space: false });
+      else out.push({ wraps, node, stop: true });
     }
   };
   walk(nodes, []);
@@ -244,17 +245,17 @@ function pieceOf(piece: LinePiece): ReactNode {
 
 /**
  * How many pieces show before "…" in `box` (a MarkdownLine), measured on its full copy; null when they all fit. A
- * piece is shown whole or not at all: a pill is never cut, and "…" follows the last word that fits, with no space
- * before it. When not even the first piece fits, it shows alone and the line's own "…" cuts it.
+ * piece is shown whole or not at all: a pill is never cut, and "…" follows the last word that fits, with no space or
+ * lone mark before it. When not even the first piece fits, it shows alone and the line's own "…" cuts it.
  */
-export function cutAt(box: HTMLElement, pieces: readonly { space: boolean }[], more = false): number | null {
+export function cutAt(box: HTMLElement, pieces: readonly { stop: boolean }[], more = false): number | null {
   const room = box.clientWidth, left = box.getBoundingClientRect().left;
   const spans = [...box.querySelectorAll<HTMLElement>(":scope > .dash-md-size > [data-piece]")];
   const right = (at: number) => spans[at]!.getBoundingClientRect().right - left;
   if (!spans.length || (!more && right(spans.length - 1) <= room + 0.5)) return null;
   const dots = box.querySelector<HTMLElement>(":scope > .dash-md-size > [data-dots]")?.getBoundingClientRect().width ?? 12;
   for (let count = spans.length; count > 1; count--) {
-    if (pieces[count - 1]!.space) continue;
+    if (!pieces[count - 1]!.stop) continue;
     if (right(count - 1) + dots <= room + 0.5) return count;
   }
   return 1;
@@ -282,7 +283,7 @@ export function cutAt(box: HTMLElement, pieces: readonly { space: boolean }[], m
   }, [pieces, more]);
   if (!pieces.length) return null;
   let last = shown ?? pieces.length;
-  while (shown !== null && last > 1 && pieces[last - 1]!.space) last--;
+  while (shown !== null && last > 1 && !pieces[last - 1]!.stop) last--;
   return <Tip text={line => (shown !== null ? { main: line.querySelector(".dash-md-size")?.textContent?.replace(/…$/, "") ?? "" } : null)}>
     <span ref={box} className="dash-cell-md">
       <span className="dash-md-size" aria-hidden="true">
