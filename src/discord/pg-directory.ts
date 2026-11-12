@@ -492,10 +492,13 @@ export class PgBotDirectory implements BotDirectory {
   async guildRemoved(guild: Snowflake, left = false): Promise<void> {
     await this.#db.query("update discord_guilds set installed = false, updated_at = now() where guild = $1", [guild]);
     // Public bots leave with camelBot; rejoining later must not silently grant them the owner's budget.
+    // A bot that has since moved to its own app keeps its rows: that app is still there. Pending adds are all
+    // camelBot's (own apps never take the link's add flow), so they all go.
     if (left) await transaction(this.#db, async sql => {
       await sql.query("delete from bot_public_adds where guild = $1", [guild]);
-      await sql.query("delete from discord_bindings where guild = $1 and bot in (select bot from bot_public_servers where guild = $1)", [guild]);
-      await sql.query("delete from bot_public_servers where guild = $1", [guild]);
+      await sql.query(`delete from discord_bindings where guild = $1 and bot in (select bot from bot_public_servers where guild = $1)
+        and bot not in (select bot from discord_bots where app is not null)`, [guild]);
+      await sql.query("delete from bot_public_servers where guild = $1 and bot not in (select bot from discord_bots where app is not null)", [guild]);
     });
     if (left) {
       const { rows } = await this.#db.query("select v.bot from voice_calls v join discord_bots d on d.bot = v.bot where v.guild = $1 and d.app is null", [guild]);
