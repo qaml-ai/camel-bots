@@ -11,6 +11,7 @@ import { offeredFields, pageBoundedArgs, pageFieldValues, pageMentionIds, pageMe
 import { PAGE_ARGS_BYTES, PAGE_VIEW_BYTES, PAGE_VIEW_IDLE_MS, PageRoutes } from "../src/api/page-routes.ts";
 import { formatPageUsers, formatPageTreeUsers, pageUserPaths, preparePageUsers } from "../src/api/page-users.ts";
 import { Bots, PAGE_PREVIEW_BUILDS, PAGE_PREVIEW_BUILD_MS, PAGE_PREVIEW_BUILDS_PER_MINUTE } from "../src/api/bots.ts";
+import { ApiError } from "../src/api/http.ts";
 import { Versions } from "../src/app/versions.ts";
 import { builds, problem } from "../src/runtime/build.ts";
 import { takeLimitHits } from "../src/ops/limit-hits.ts";
@@ -957,7 +958,7 @@ function fieldInvocationHarness(type: "text" | "member" | "channel" | "role", la
   const scope = { guild: G, preview: false, version: 1 };
   const call = (value: string, id = "security-11-call") => routes.call(session, "bot", { ...scope, method: "save", args: { value }, id });
   const data = (value: string) => routes.data(session, "bot", { ...scope, fetches: [{ name: "draft", args: { value } }] });
-  return { bots, routes, session, scope, state, refs, queries, release, call, data };
+  return { bots, routes, access, session, scope, state, refs, queries, release, call, data };
 }
 
 test("security 11: 30 data fetches waiting on member checks release their builds and hold under 20 MB", async t => {
@@ -989,7 +990,8 @@ test("security 11: text-only methods and live data fetches load their builds onc
   for (const route of ["call", "data"] as const) {
     const h = fieldInvocationHarness("text");
     await h[route]("Hello");
-    assert.deepEqual(h.state, { version: 1, builds: 1, versions: 1, pointers: 3, rights: 2, lookups: 0, runs: 1 }, route);
+    const rights = route === "call" ? 1 : 2;
+    assert.deepEqual(h.state, { version: 1, builds: 1, versions: 1, pointers: 1 + rights, rights, lookups: 0, runs: 1 }, route);
   }
 });
 
@@ -999,17 +1001,17 @@ test("security 11: a waiting live call rechecks the release pointer without load
   try {
     await tick();
     assert.equal(h.state.lookups, 1);
-    assert.equal(h.state.pointers, 3);
+    assert.equal(h.state.pointers, 2);
     assert.equal(h.state.runs, 0);
   } finally { h.release(); }
   assert.deepEqual(await pending, { ok: true, result: { value: U } });
-  assert.equal(h.state.pointers, 4, "the post-wait permissions read includes the fresh release pointer");
+  assert.equal(h.state.pointers, 3, "the post-wait permissions read includes the fresh release pointer");
   assert.equal(h.state.versions, 1);
   assert.equal(h.state.builds, 1);
   // A previously checked member has no pending lookup: neither an extra rights read nor a reload is needed.
   await h.call(U, "security-11-known-member");
   assert.equal(h.state.lookups, 1);
-  assert.equal(h.state.rights, 5);
+  assert.equal(h.state.rights, 3);
   assert.equal(h.state.versions, 2);
 });
 
@@ -1034,7 +1036,7 @@ test("security 11: known picker targets do not recheck; shared pending picker re
     const value = [{ id: G, name: "General", kind: "text", color: 0 }];
     (h.bots as any).configLabels.set(key, { at: Date.now(), value });
     await h.call(G);
-    assert.equal(h.state.rights, 2, `${type}: a cached target needs no post-check read`);
+    assert.equal(h.state.rights, 1, `${type}: a cached target needs no post-check read`);
     assert.equal(h.state.builds, 1);
     (h.bots as any).configLabels.clear();
     h.refs.length = 0;
@@ -1058,7 +1060,7 @@ test("security 11: known picker targets do not recheck; shared pending picker re
     await Promise.all(pending);
     assert.equal(reads, 1);
     assert.equal(h.state.runs, 3);
-    assert.equal(h.state.rights, 8, `${type}: both waiting routes recheck rights`);
+    assert.equal(h.state.rights, 6, `${type}: both waiting routes recheck rights`);
     assert.equal(h.state.builds, 3);
   }
 });
@@ -1125,4 +1127,116 @@ test("security 12: 60 live calls and 60 data requests with runs held open togeth
   assert.ok((await Promise.all(calls)).every(answer => answer.ok));
   assert.ok((await Promise.all(data)).every(batch => batch[0]!.ok));
   assert.equal(h.state.builds, 121, "only the warmup and the requests' first loads read builds");
+});
+
+test("security 13: 60 preview calls and fetches hold under 20 MB when owner/admin views evict each other", async t => {
+  if (!globalThis.gc) { t.skip("Run with node --expose-gc to measure retained heap"); return; }
+  const manifest = { ui: { data: { rows: { access: "guildAdmin" } }, methods: { save: { access: "guildAdmin" } } }, config: {} } as unknown as BotManifest;
+  const files = { "ui/index.tsx": page('<Form action={bot.method("save")}><Field name="text" label="Text" type="text" /></Form><Text>{bot.data("rows")}</Text>'),
+    ...Object.fromEntries(range(9).map(i => [`ui/f${i}.tsx`, page(range(540).map(k => `<Text>{"p${i}n${k} ${"y".repeat(60)}"}</Text>`).join(""))])) };
+  for (const route of ["call", "data"] as const) {
+    let bundles = 0, runs = 0, release!: () => void;
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    const bots = new Bots({ db: { query: async () => ({ rows: [], rowCount: 0 }) }, rest: {},
+      drafts: { read: async () => ({ files, problems: [], ignored: [] }) },
+      dispatcher: { preview: async () => { runs++; await gate; return { outcome: { ok: true, result: "done" } }; } },
+    } as any);
+    bots.worked = async (_user, bot) => ({ bot, previewGeneration: 1, owner: U });
+    (bots as any).configGuildChoices = async () => ({ guilds: [{ id: G, name: "Test server" }] });
+    bots.pageRevision = async () => ({ generation: 1, savedHash: "saved", version: null, pageMadeAt: new Date() });
+    bots.bundle = async () => {
+      bundles++;
+      const compiled = compilePages(files, manifest);
+      assert.deepEqual(compiled.problems, []);
+      assert.equal(compiled.pages.length, 10);
+      assert.ok(JSON.stringify(compiled.pages).length > 500_000);
+      return { ok: true, script: "s".repeat(4 << 20), manifest, handlers: [], pages: compiled.pages, warnings: [] };
+    };
+    const builds: WeakRef<object>[] = [], views: WeakRef<object>[] = [], seenViews = new WeakSet<object>();
+    const pageBuild = bots.pageBuild.bind(bots);
+    bots.pageBuild = async (...args) => { const build = await pageBuild(...args); builds.push(new WeakRef(build)); return build; };
+    const runPage = bots.runPage.bind(bots);
+    bots.runPage = async (bot, user, build, event) => {
+      assert.deepEqual(Object.keys(build!).sort(), ["generation", "manifest", "script"]);
+      return runPage(bot, user, build, event);
+    };
+    const routes = new PageRoutes(bots, {} as any), session = routeHarness([]).session();
+    const view = (routes as any).view.bind(routes);
+    (routes as any).view = (...args: unknown[]) => {
+      const result = view(...args);
+      if (!seenViews.has(result.pages)) { seenViews.add(result.pages); views.push(new WeakRef(result.pages)); }
+      return result;
+    };
+    const version = (await bots.pageBuild(U, "bot", true, G)).version;
+    for (const as of ["owner", "admin"]) await (routes as any).load(session, "bot", { guild: G, preview: true, as });
+    builds.length = 0; views.length = 0;
+    await tick(); globalThis.gc();
+    const heap = () => { const usage = process.memoryUsage(); return usage.heapUsed + usage.external; };
+    const before = heap();
+    const pending = range(60).map(i => {
+      const scope = { guild: G, preview: true, version, as: i % 2 ? "admin" as const : "owner" as const };
+      return route === "call"
+        ? routes.call(session, "bot", { ...scope, id: `security-13-preview-${i}`, method: "save", args: { text: "Hello" } }).then(answer => answer.ok)
+        : routes.data(session, "bot", { ...scope, fetches: [{ name: "rows", args: {} }] }).then(batch => batch[0]!.ok);
+    });
+    try {
+      await tick(); await tick(); globalThis.gc();
+      assert.equal(runs, 60, "all requests reach the held run under the real guard");
+      assert.equal(bundles, 1, "preview calls share the cached bundle");
+      assert.equal(views.length, 60, "alternating rights force a new pruned view for every request");
+      assert.equal(builds.length, 60);
+      assert.ok(builds.every(ref => ref.deref() === undefined), "preview runs and request memos release the build wrappers");
+      assert.equal(views.filter(ref => ref.deref()).length, 1, "only the last cached view survives");
+      const held = heap() - before;
+      t.diagnostic(`60 open preview ${route} runs hold ${(held / 1_000_000).toFixed(2)} MB`);
+      assert.ok(held < 20_000_000, `${route}: held ${held} bytes across 60 runs`);
+    } finally { release(); }
+    assert.ok((await Promise.all(pending)).every(Boolean));
+  }
+});
+
+test("security 13: a live method waiting for fresh Discord rights holds no build", async t => {
+  if (!globalThis.gc) { t.skip("Run with node --expose-gc to check build collection"); return; }
+  const h = fieldInvocationHarness("text", true);
+  let reads = 0, release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  const pageRights = h.access.pageRights;
+  Object.assign(h.access, {
+    memberGuilds: async () => { if (++reads > 1) await gate; return [{ id: G }]; },
+    pageRights: async (_session: unknown, _bot: string, _guild: string, snapshot: () => Promise<unknown>) => {
+      await snapshot(); return pageRights();
+    },
+  });
+  await (h.routes as any).load(h.session, "bot", h.scope);
+  const pending = h.call("Hello");
+  try {
+    await tick(); await tick(); globalThis.gc();
+    assert.equal(reads, 2, "the method refreshes the cached Discord servers");
+    assert.equal(h.state.runs, 0);
+    assert.equal(h.state.builds, 1, "only the warmup loads a build before Discord answers");
+    assert.equal(h.refs.length, 1);
+    assert.equal(h.refs[0]!.deref(), undefined, "the warmup build is collectable while fresh rights wait");
+  } finally { release(); }
+  assert.deepEqual(await pending, { ok: true, result: { value: "Hello" } });
+  assert.equal(h.state.builds, 2);
+  assert.equal(h.state.rights, 2, "the warmup and method each read rights once");
+});
+
+test("security 13: live methods refuse failed rights before loading or comparing versions", async () => {
+  for (const change of ["rights", "requested-version", "build-version"] as const) {
+    const h = fieldInvocationHarness("text");
+    const pageRights = h.access.pageRights;
+    h.access.pageRights = async () => {
+      if (change === "rights") throw new ApiError(403, "page_forbidden", "You no longer have access");
+      if (change === "requested-version") h.state.version++;
+      const actor = await pageRights();
+      if (change === "build-version") h.state.version++;
+      return actor;
+    };
+    if (change === "rights") h.state.version++;
+    await assert.rejects(h.call("Hello"), { status: change === "rights" ? 403 : 409,
+      code: change === "rights" ? "page_forbidden" : "version_changed" });
+    assert.equal(h.state.builds, change === "rights" ? 0 : 1);
+    assert.equal(h.state.runs, 0);
+  }
 });

@@ -174,10 +174,10 @@ test("HTTP pages: access matrix, pruning, read-only runs, dedupe, preview and fr
   assert.equal((await request(`?guild=${G}`)).status, 403);
   member = true; manager = true; asks = 0; removeAt = Infinity;
   assert.equal((await call("shared-answer-add")).status, 200);
-  assert.equal(asks, 2, "methods refresh once before dispatch, but short turns reuse that answer");
-  asks = 0; removeAt = 2;
+  assert.equal(asks, 1, "methods refresh once before loading, and short turns reuse that answer");
+  asks = 0; removeAt = 1;
   assert.equal((await call("removed-before-dispatch")).status, 403);
-  assert.equal(asks, 2);
+  assert.equal(asks, 1);
   removeAt = Infinity;
   const database = await (node.dispatcher as any).options.store.open("pages");
   for (const [id, turn, demote] of [["removed-queued-add", 1, false], ["removed-second-wait", 2, true]] as const) {
@@ -198,7 +198,7 @@ test("HTTP pages: access matrix, pruning, read-only runs, dedupe, preview and fr
       };
       try {
         assert.equal((await call(id)).status, 403);
-        assert.equal(asks, 3, "a long queue wait refreshes Discord again");
+        assert.equal(asks, 2, "a long queue wait refreshes Discord again");
       } finally {
         database.beginEvent = begin;
         member = true; manager = true;

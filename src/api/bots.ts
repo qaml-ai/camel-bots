@@ -1067,7 +1067,7 @@ export class Bots {
     return row;
   }
 
-  async runPage(bot: string, user: string, build: Awaited<ReturnType<Bots["pageBuild"]>> | undefined, event: import("../types.ts").PageEvent) {
+  async runPage(bot: string, user: string, build: { script: string; manifest: BotManifest; generation: number } | { generation: undefined } | undefined, event: import("../types.ts").PageEvent) {
     if (event.call.preview) {
       if (build?.generation === undefined) throw new ApiError(409, "version_changed", "This page was updated. Reload");
       // Preview versions identify source + generation, not a released version number.

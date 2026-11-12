@@ -255,11 +255,11 @@ export class PageRoutes {
     return { owner, botId: owner || servers.some(server => server.rights === "manager") ? bot : null, servers };
   }
 
-  private async load(session: Session, bot: string, scope: Scope) {
+  private async load(session: Session, bot: string, scope: Scope, fresh = false) {
     refuseLiveAs(scope);
     // Authorize before reading source/config. A preview is always the owner's isolated test server.
     const actor = scope.preview ? (await this.bots.worked(session.user.id, bot), null)
-      : await this.rights(session, bot, scope.guild ?? "");
+      : await this.rights(session, bot, scope.guild ?? "", fresh);
     const build = await this.bots.pageBuild(session.user.id, bot, scope.preview, scope.guild);
     if (!scope.preview && build.version !== actor!.version) throw new ApiError(409, "version_changed", "This page was updated. Reload");
     // Only after the owner check above, and only ever narrower than the owner: a server admin's rights or a member's.
@@ -364,21 +364,21 @@ export class PageRoutes {
       limitHit("page_args_bytes", bot, session.user.id, PAGE_ARGS_BYTES);
       throw new ApiError(400, "field_invalid", "That's too much to save at once.");
     }
-    const loaded = { ...await (request ? request.load() : this.load(session, bot, scope)) };
+    // Methods refresh Discord rights before loading, including dedupe retries: no build survives that wait.
+    const loaded = { ...await (request ? request.load() : this.load(session, bot, scope, op === "method")) };
     if (loaded.closed) throw new ApiError(403, "page_forbidden", "You no longer have access");
     if (version !== loaded.build.version) throw new ApiError(409, "version_changed", "This page was updated. Reload");
     const spec = (op === "data" ? loaded.build.manifest.ui?.data : loaded.build.manifest.ui?.methods)?.[name];
     if (!spec || !mayAccess(loaded.level, spec.access ?? "owner")) throw new ApiError(403, "page_forbidden", "You no longer have access");
-    // Methods fetch fresh Discord rights before field checks, including dedupe retries.
-    if (!scope.preview) {
-      const current = await this.rights(session, bot, loaded.guild.id, op === "method");
+    if (!scope.preview && op === "data") {
+      const current = await this.rights(session, bot, loaded.guild.id);
       if (current.closed || !mayAccess(current.rights === "manager" ? "guildAdmin" : current.rights, spec.access ?? "owner")) throw new ApiError(403, "page_forbidden", "You no longer have access");
       const level = current.rights === "manager" ? "guildAdmin" : current.rights;
       // What the viewer may see (and so send) follows the rights the call is made with.
       if (level !== loaded.level) Object.assign(loaded, this.view(bot, scope.preview, loaded.build, level));
       loaded.rights = current.rights;
       loaded.level = level;
-    } else await this.bots.worked(session.user.id, bot);
+    } else if (scope.preview) await this.bots.worked(session.user.id, bot);
     const methods = op === "method" ? [name] : pageLiveMethods(loaded.all, name);
     const checks = methods.map(method => ({ method, fields: offeredFields(loaded.all, loaded.pages, method) }));
     const refuse = (problem: string | null, field?: string) => { if (problem) throw Object.assign(new ApiError(400, "field_invalid", problem), field ? { field } : {}); };
@@ -428,12 +428,14 @@ export class PageRoutes {
         if (current.closed || current.rights !== prepared.event.call.rights) throw new ApiError(403, "page_forbidden", "You no longer have access");
       }
     }
-    // Live dispatch uses only the event. Keep no per-request build while it waits for a turn or runs.
-    if (!scope.preview) {
-      prepared.loaded = undefined;
-      request?.drop?.();
-    }
-    return prepared;
+    // Preview dispatch needs only the bundle's execution inputs; live dispatch uses only the event.
+    // Neither keeps the pruned view or request memo while it waits for a turn or runs.
+    const build = scope.preview && prepared.loaded?.build.generation !== undefined ? {
+      script: prepared.loaded.build.script, manifest: prepared.loaded.build.manifest, generation: prepared.loaded.build.generation,
+    } : undefined;
+    prepared.loaded = undefined;
+    request?.drop?.();
+    return { build, event: prepared.event, naming: prepared.naming };
   }
 
   /** This frame keeps only field declarations and dispatch inputs while a lookup waits. */
@@ -485,10 +487,10 @@ export class PageRoutes {
 
   /** `turn`: the request's mention lookups, PAGE_MENTION_LOOKUPS at once across all its fetches. */
   private async prepareRun(session: Session, bot: string, scope: Scope, version: number, op: "data" | "method", name: string, args: Record<string, unknown>, id: string, names: PageUserNames = new Map(), turn = turns(PAGE_MENTION_LOOKUPS), request?: { load: () => Promise<Awaited<ReturnType<PageRoutes["load"]>>>; drop?: () => void; budget: PageNameBudget }): Promise<PageAnswer> {
-    const { loaded, event, naming } = await this.checkedInvocation(session, bot, scope, version, op, name, args, id, names, request);
+    const { build, event, naming } = await this.checkedInvocation(session, bot, scope, version, op, name, args, id, names, request);
     const start = Date.now();
     let outcome;
-    try { outcome = await this.bots.runPage(bot, session.user.id, loaded?.build, event); }
+    try { outcome = await this.bots.runPage(bot, session.user.id, build, event); }
     catch (error) {
       if (error instanceof ApiError) throw error;
       throw new ApiError(503, op === "method" ? "outcome_unknown" : "page_unavailable", op === "method" ? "The answer was lost. Retry with the same call id." : "Couldn't load this. Try again.");
