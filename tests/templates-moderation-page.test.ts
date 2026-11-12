@@ -220,14 +220,14 @@ test("the moderation bot, page and all, checks with no problems and no warnings"
   assert.deepEqual([checked.problems, checked.warnings], [[], []]);
 });
 
-test("the compiled page: 175 parts, 8 fetches in the plan's order, its 7 methods; its bytes", options, async () => {
+test("the compiled page: 177 parts, 8 fetches in the plan's order, its 7 methods; its bytes", options, async () => {
   const { files, checked, page } = await compiled();
   assert.deepEqual(checked.problems, []);
   assert.deepEqual([page.access, lit(page.title)], ["guildAdmin", "Moderation"]);
   const parts: Record<string, number> = {};
   for (const node of nodes(page.root)) parts[node.t] = (parts[node.t] ?? 0) + 1;
-  assert.deepEqual(parts, { Text: 78, Button: 29, Section: 23, Field: 14, Stat: 6, Person: 5, Tab: 4, List: 4, Tag: 3, DiscordLink: 4, Window: 2, Page: 1, Tabs: 1, Table: 1 });
-  assert.equal(Object.values(parts).reduce((sum, n) => sum + n, 0), 175);
+  assert.deepEqual(parts, { Text: 80, Button: 29, Section: 23, Field: 14, Stat: 6, Person: 5, Tab: 4, List: 4, Tag: 3, DiscordLink: 4, Window: 2, Page: 1, Tabs: 1, Table: 1 });
+  assert.equal(Object.values(parts).reduce((sum, n) => sum + n, 0), 177);
   // A.3's table: the overview once, the four tabs' lists with their first page, then each Window's own.
   assert.deepEqual(page.data.map(fetch => [fetch.name, Object.fromEntries(Object.entries(fetch.args).map(([key, value]) => [key, shown(value)]))]), [
     ["moderation_overview", {}],
@@ -242,7 +242,7 @@ test("the compiled page: 175 parts, 8 fetches in the plan's order, its 7 methods
   assert.deepEqual([...page.methods].sort(), ["moderation_act", "moderation_allow_appeals", "moderation_answer", "moderation_appeal", "moderation_raid", "moderation_undo", "moderation_unstrike"]);
   const treeBytes = Buffer.byteLength(JSON.stringify(page)), sourceBytes = Buffer.byteLength(files["ui/moderation.tsx"]!);
   assert.ok(treeBytes <= PAGE_LIMITS.treeBytes && sourceBytes <= PAGE_LIMITS.sourceBytes, `${treeBytes} / ${sourceBytes}`);
-  console.log(JSON.stringify({ moderationPage: { parts: 175, fetches: page.data.length, treeBytes, sourceBytes } }));
+  console.log(JSON.stringify({ moderationPage: { parts: 177, fetches: page.data.length, treeBytes, sourceBytes } }));
 });
 
 test("the page's fixed labels are the cards' own: each it shares with a card is on that card as the module draws it (or in RAID_TEXT), and the rest are the page's only", options, async () => {
@@ -769,6 +769,12 @@ test("Accept on a ban's appeal is its own flag: a manager without Ban Members or
   const undo = await rig.pageAs("manager", "method", "moderation_undo", { case: 15 });
   assert.deepEqual([undo.outcome.ok, undo.outcome.reason, undo.outcome.error], [false, "refused", "You need Timeout Members in this server to do that."]);
   assert.deepEqual(undo.calls.filter(call => call.method === "timeout"), []);
+  // Look ruling 16: each window says why a button is missing, in one line; never on his own case (16).
+  const why = async (data: string, args: Record<string, unknown>) => (await read(rig, data, args, "manager")).missing_line;
+  assert.deepEqual([await why("case", { case: 15 }), await why("case", { case: 17 }), await why("case", { case: 16 })],
+    ["You need Timeout Members to lift a timeout.", "You need Ban Members to lift a ban.", undefined]);
+  assert.equal(await why("person", { member: SAM.id }), "You need Timeout Members, Kick Members and Ban Members to warn, time out, kick or ban.");
+  assert.equal((await read(rig, "person", { member: SAM.id })).missing_line, undefined, "the owner holds every one");
 });
 
 test("History: every case of the server, newest first, each with its headline, what happened (the action alone, in the board's words), by whom, and a tag for undone, appealed and kept; a name missing from a case is the member's newest, else Member", options, async () => {
@@ -874,6 +880,7 @@ test("a member's window: their strikes, what the next one brings, Warn's line wi
     try {
       const above = await read(rig, "person", { member: SAM.id });
       assert.deepEqual([above.can_warn, above.can_timeout, above.can_kick, above.can_ban], [true, false, false, false]);
+      assert.match(above.missing_line, /^The bot's role isn't above \S+, so it can only warn them\.$/, "look ruling 16");
       // Look ruling 4: and Warn never promises a step the bot can't take (Cy's next strike sets off a day's timeout).
       assert.match((await read(rig, "person", { member: IDS.cy })).warn_line, /^That will be strike 2\. The strike is kept, but the bot's role isn't above \S+, so it can't time them out\.$/);
     } finally { rig.botRole = undefined; }

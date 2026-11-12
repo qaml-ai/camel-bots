@@ -185,6 +185,7 @@ export default (
               )}
             </List>
           </Section>
+          <Text tone="muted" when={bot.data("moderation_person", { member: row.user_id }).missing_line}>{bot.data("moderation_person", { member: row.user_id }).missing_line}</Text>
           <Button action={bot.method("moderation_allow_appeals")} args={{ member: row.user_id }} label="Allow appeals"
             when={bot.data("moderation_person", { member: row.user_id }).can_allow} confirm="They can appeal again.">
             <Text title>Allow appeals from {row.name}?</Text>
@@ -269,6 +270,7 @@ export default (
               when={bot.data("moderation_case", { case: row.case_id }).ticket_id} />
             <Text size="sm" tone="muted" when={bot.data("moderation_case", { case: row.case_id }).answer_line}>{bot.data("moderation_case", { case: row.case_id }).answer_line}</Text>
           </Section>
+          <Text tone="muted" when={bot.data("moderation_case", { case: row.case_id }).missing_line}>{bot.data("moderation_case", { case: row.case_id }).missing_line}</Text>
           <Button action={bot.method("moderation_appeal")} args={{ case: row.case_id, answer: "stop" }} label="Stop appeals"
             when={bot.data("moderation_case", { case: row.case_id }).can_stop} confirm="Appeals from them are refused from now on. They are not told until they try.">
             <Text title>Stop appeals from {row.name}?</Text>

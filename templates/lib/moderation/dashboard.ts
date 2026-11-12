@@ -633,27 +633,40 @@ async function person(args: Args, who: PageCaller, ctx: Ctx, core: ModCore) {
   const member = memberArg(args.member, who), guild = who.guild.id, now = Date.now();
   const settings = await core.settings(guild), steps = parseSteps(settings.steps).steps;
   const found = await core.member(guild, member), strikes = await activeStrikes(ctx, guild, member, settings.strikesLast, now);
-  const view = viewer(who);
-  const may = async (verb: string) => core.mayActOn(guild, who.user.id, member, verb).then(why => why === null).catch(() => false);
-  // Whether the bot's role is above theirs (Discord decides when it can't tell), read once and only when asked.
-  let botHeld: Promise<boolean> | undefined;
-  const botMay = () => botHeld ??= core.botMayActOn(guild, member, "act on").then(why => why === null).catch(() => false);
+  const view = viewer(who), staff = await view.staff();
+  const holds = { timeout: await view.may("timeout"), kick: await view.may("kick"), ban: await view.may("ban") };
+  // Who they are to the viewer (role order: null, they may) and whether the bot's role is above theirs (Discord decides
+  // when it can't tell): each read once, and only when a button would use it.
+  const order = holds.timeout || holds.kick || holds.ban ? await core.mayActOn(guild, who.user.id, member, "act on").catch(() => PAGE.refusal.target) : null;
+  const bot = found && order === null && (holds.timeout || holds.kick || holds.ban) ? await core.botMayActOn(guild, member, "act on").then(why => why === null).catch(() => false) : true;
   const absent = found ? null : await absentLine(ctx, guild, member, now), banned = absent?.banned === true;
   const now_line = absent ? absent.line : (found!.timedOutUntil ?? 0) > now ? PAGE.timedOutFor(leftWords(found!.timedOutUntil! - now)) : "";
   // Someone banned has nothing to ban or warn, as Discord's Bans list: lifting it is the ban case's Undo.
-  const can_warn = !banned && await view.may("timeout") && await may("warn");
+  const flags = {
+    can_warn: !banned && holds.timeout && order === null, can_timeout: Boolean(found) && holds.timeout && order === null && bot,
+    can_kick: Boolean(found) && holds.kick && order === null && bot, can_ban: !banned && holds.ban && order === null && bot,
+  };
   // Warn never promises a step the bot can't take: the strike is kept, and the window says the step won't happen.
-  const step = stepFor(strikes + 1, steps);
-  const warn_line = can_warn && found && step && !await botMay() ? PAGE.warnCant(strikes + 1, step.kind, bare(found.name) || "them") : warnLine(steps, strikes);
+  const step = stepFor(strikes + 1, steps), name = bare(found?.name ?? "") || "them";
+  const warn_line = flags.can_warn && step && !bot ? PAGE.warnCant(strikes + 1, step.kind, name) : warnLine(steps, strikes);
+  // Why a button is missing, in one line, where the viewer's role or permission or the bot's role hides it (not being in
+  // the server, or banned, the now line says).
+  const missing: string[] = [];
+  if (order) missing.push(order);
+  else if (staff) {
+    if (!bot) missing.push(PAGE.botBelow(name));
+    const lacking = ([
+      ["Timeout Members", holds.timeout ? [] : [...(banned ? [] : ["warn"]), ...(found && bot ? ["time out"] : [])]],
+      ["Kick Members", holds.kick || !found || !bot ? [] : ["kick"]], ["Ban Members", holds.ban || banned || !bot ? [] : ["ban"]],
+    ] as Array<[string, string[]]>).filter(([, verbs]) => verbs.length);
+    if (lacking.length) missing.push(PAGE.youNeed(joinList(lacking.map(([permission]) => permission)), joinList(lacking.flatMap(([, verbs]) => verbs), "or")));
+  }
   return {
     account_at: accountMadeAt(member), ...(found ? { joined_at: found.joinedAt } : {}), strikes, next: next(steps, strikes),
     warn_line, told_line: settings.dm ? PAGE.toldOn : PAGE.toldOff(settingsCommand(ctx)),
-    ...(now_line ? { now_line } : {}),
-    can_warn,
-    can_timeout: Boolean(found) && await view.may("timeout") && await may("time out") && await botMay(),
-    can_kick: Boolean(found) && await view.may("kick") && await may("kick") && await botMay(),
-    can_ban: !banned && await view.may("ban") && await may("ban") && await botMay(),
-    can_allow: member !== who.user.id && await view.staff() && await stopped(ctx, guild, member),
+    ...(now_line ? { now_line } : {}), ...(missing.length ? { missing_line: missing.join(" ") } : {}),
+    ...flags,
+    can_allow: member !== who.user.id && staff && await stopped(ctx, guild, member),
   };
 }
 
@@ -679,6 +692,10 @@ async function caseDetail(args: Args, who: PageCaller, ctx: Ctx, core: ModCore):
     // since doesn't stand, whatever its own status (standingBans).
     stands_line: appeal && !appeal.answer ? PAGE.appealed(agoWords(now - appeal.at))
       : c.kind === "ban" && c.status === "right" && !reach.standing.has(c.case_id) ? PAGE.stands.banChanged : stands(c, handled, kind === "safety") };
+  // Why Undo or Accept is missing, in one line, when the viewer's permission hides it: lifting a ban or a timeout.
+  const undoHidden = !mine && undoable && !waits && !can_undo && await view.staff(), acceptHidden = !mine && can_answer && !row.can_accept;
+  if ((undoHidden || acceptHidden) && (acceptHidden ? unbans(c, reach.standing) : reach.lifts(c)) && !await view.may("ban")) row.missing_line = PAGE.youNeed("Ban Members", "lift a ban");
+  else if ((undoHidden || acceptHidden) && c.kind === "timeout" && !await view.may("timeout")) row.missing_line = PAGE.youNeed("Timeout Members", "lift a timeout");
   // A flag still open has the buttons its Needs a look row has, with their lines (openRows), while Needs a look holds it
   // (its 30 days: older ones are History's alone).
   const flag = c.status === "open" && c.at > now - LOOK_MS && ["unsure", "safety", "minorsHeld"].includes(kind ?? "") && await view.staff();
@@ -847,10 +864,10 @@ export const dashboardUi: ModuleUi<typeof SETTINGS> = {
       output: listOutput(object({ ...fields(string, "id user_id name avatar username next"), ...fields(integer, "strikes cases"), last_at: number })) },
     person: { needs, run: person, input: memberInput,
       empty: { strikes: 0, can_warn: false, can_timeout: false, can_kick: false, can_ban: false, can_allow: false },
-      output: object({ ...personFlags, strikes: integer, ...fields(number, "account_at joined_at"), ...fields(string, "next warn_line told_line now_line") }, ["strikes", ...Object.keys(personFlags)]) },
+      output: object({ ...personFlags, strikes: integer, ...fields(number, "account_at joined_at"), ...fields(string, "next warn_line told_line now_line missing_line") }, ["strikes", ...Object.keys(personFlags)]) },
     case: { needs, run: caseDetail, input: caseInput,
       empty: { has_message: false, can_right: false, can_undo: false, can_answer: false, can_accept: false, can_stop: false, can_remove: false, can_fine: false, can_onit: false, can_joke: false, can_delete: false },
-      output: object({ ...caseFlags, gives_strike: boolean, ...fields(string, "text gone_line files_line rule channel_id channel_name message_id stands_line why_line reason report_line appeal_what appeal_why answer_line ticket_id ticket_name undo_line accept_line keep_line remove_line delete_line") }, Object.keys(caseFlags)) },
+      output: object({ ...caseFlags, gives_strike: boolean, ...fields(string, "text gone_line files_line rule channel_id channel_name message_id stands_line why_line reason report_line appeal_what appeal_why answer_line ticket_id ticket_name undo_line accept_line keep_line remove_line delete_line missing_line") }, Object.keys(caseFlags)) },
   },
   methods: {
     answer: method(object({ case: caseId, answer: oneOf("right", "fine", "remove", "onit", "joke", "delete"), strike: boolean }, ["case", "answer"]), answer),

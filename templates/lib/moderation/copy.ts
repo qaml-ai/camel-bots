@@ -366,6 +366,9 @@ export const PAGE = {
   warnCant: (n: number, step: "timeout" | "kick" | "ban", name: string) =>
     `That will be strike ${n}. The strike is kept, but the bot's role isn't above ${name}, so it can't ${{ timeout: "time them out", kick: "kick them", ban: "ban them" }[step]}.`,
   unstrike: (step: string) => step ? `Their next strike becomes a ${step}.` : "Their next strike sets off nothing.",
+  /** Why a member's or a case's button is missing (look 16): what the viewer needs, or what the bot can't do. */
+  youNeed: (permissions: string, verbs: string) => `You need ${permissions} to ${verbs}.`,
+  botBelow: (name: string) => `The bot's role isn't above ${name}, so it can only warn them.`,
   toldOn: "The bot tells them by DM, with your reason. Your name isn't in it.",
   toldOff: (settings: string) => `The bot doesn't tell them. Tell them by DM is off in ${settings}.`,
   timedOutFor: (left: string) => `Timed out for ${left}.`,
