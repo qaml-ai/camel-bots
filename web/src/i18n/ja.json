@@ -2973,6 +2973,7 @@
   "Add an editor": "編集者を追加",
   "Add to a server": "サーバーに追加",
   "Anyone with this link can add {app} to a server they manage. It's safe to post anywhere.": "このリンクを知っていれば、誰でも自分が管理するサーバーに{app}を追加できます。どこに投稿しても安全です。",
+  "In servers you don't own, its pages stay hidden. It keeps one set of data for all its servers.": "あなたのものではないサーバーでは、ページは表示されません。すべてのサーバーで1つのデータをまとめて保存します。",
   "Cancel the link for @{username}": "@{username}のリンクを取り消す",
   "Create link": "リンクを作成",
   "Each invite works once. Ask whoever sent it for a new one.": "招待は1回しか使えません。送ってくれた人に新しいものをお願いしてください。",

@@ -336,10 +336,12 @@ the normal event limits.
     never read it: the tab's live list, the full-size view and its server menu use the owner's own servers only, and a
     `server=` that names such a server opens the first own one, like any unknown id. A bot that is only in other
     people's servers lists its draft, says nothing about what is live, and has no server to open at full size.
+    On an own app, the owner and editors keep their full pages in servers other people own, unless link-added.
   - Manager: Settings → Server settings → server → bot (web/src/pages/settings/servers-section.tsx:76). This shows
     the bot's pages instead of only `BotServerSettings`. A bot without `ui/` keeps today's view, which is the
     generated Settings page. `ServerBot.hasServerSettings` (guild-access.ts:18) becomes `hasPage`, so a bot with a page
-    is listed even when it has no server fields.
+    is listed even when it has no server fields. A closed manager gets only the generated Settings page, even when
+    the bot has custom pages. Without server fields, that bot has no page for them.
   - **Unsaved settings are never dropped by a press** (web/src/pages/discord/bot/page/unsaved-guard.tsx). While a
     Settings block has unsaved changes, a press that would take them away does not happen, the way Discord's own
     settings do it: the unsaved changes bar turns red and shakes once (no shake with reduced motion), and a hidden
@@ -365,13 +367,16 @@ only on a miss. Pages off skips the About read. The shared-server list skips ava
 `GET /api/public-bots/:code/dashboard` checks sign-in, the public link, then the pages switch. `shared()` takes one
 viewer guard token before any ownership, Discord or installation read, for owners and non-owners alike. It reads the
 person's Discord list before installation, reads only installations among that list's ids once, then reads the
-candidate public-link server rows, link block and released storage in one query. It decides rights in memory using
-the same helper as `pageRights`. Owner servers admit members and managers. Public-link servers admit managers and,
-with released `storage: "server"`, members. A team block refuses both in link-added servers on every page route.
+candidate public-link server rows, link block and released storage in one query, then each candidate's app server
+ownership and released config in a second. It decides rights in memory using the same helper as `pageRights`. Owner servers admit members and managers. Public-link servers admit managers and,
+with released `storage: "server"`, members. A team block refuses both in link-added servers on every page route. In a stranger's server on an own app,
+`storage: "server"` admits members and managers as usual; with one database, members get no page and managers are
+closed: only generated Settings, and only with server fields.
 After counting candidates, it takes `min(n, 60) - 1` more tokens when positive,
 for a total of `max(1, min(n, 60))`, including denied candidates. Names and icons come from that person's list.
 Owners and editors skip Discord and get their full dashboard's bot id; other people get it only if
-they manage a listed server. Plain members get `botId: null`. Non-owners without Discord tokens get Auth's 403
+they manage a listed server. A closed manager without server fields is omitted. The log line's `closed` counts every
+candidate closed for the viewer, members included. Plain members get `botId: null`. Non-owners without Discord tokens get Auth's 403
 `discord_required` on this endpoint; ordinary page membership still treats them as belonging to no servers.
 
 The code also scopes `GET /api/public-bots/:code/pages`, `GET .../pages/:page`, `POST .../pages/data` and
@@ -405,6 +410,24 @@ that server 404 "No such bot in that server" for absent bots or installations. E
 uses that neutral denial too. Owners and editors bypass Discord only in owner servers and retain 404 for absent
 installations on pages too.
 
+An own-app server is a stranger's when its `app_guilds.owner_id` names neither the bot's owner nor an editor. A missing
+row or null owner is a stranger's too; Camel's-app bots never use this classification. The owner and editors keep
+their rights outside link-added servers. `pageRights` and `memberPageRights` read this classification, released storage
+and config fresh, including absent bots (`memberPageRights` in a second query beside P7b's). Only Discord membership is cached, so a server transfer
+or release changes page rights on the next request.
+
+The app's gateway keeps `owner_id` fresh on `GUILD_CREATE` and `GUILD_UPDATE`. After a missed `GUILD_UPDATE`, a
+handed-over server stays open to its new managers until the next `GUILD_CREATE`; those managers had full pages
+before the handover.
+
+Moving a bot back to Camel's app keeps its bindings, as before P8: that is the maker's choice to keep the bot there, and on
+Camel's app a bound server is the maker's, so P8's rule (own apps only) no longer applies to it.
+
+Closed managers get `compilePages({}, manifest)` pruned with empty data and method access maps. No custom trees,
+config references, data handlers or methods survive. Both the route and its fresh check refuse data and methods with
+403 `page_forbidden`, and the dispatch authorizer checks again before bot code runs. Closed managers without server
+fields, closed members, absent bots or installations and non-members get the same 403 "You no longer have access"
+after the same ownership/release query and Discord read. Settings and their pickers keep their existing rights.
 Members of servers that added the bot through its public link get member page rights when the released manifest has
 `storage: "server"`. One-database bots stay managers-only there. `pageRights` reads released storage fresh in its first
 query, even for absent bots, and checks it again at method dispatch. A member page shows its server's own data. Data

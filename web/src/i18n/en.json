@@ -324,6 +324,7 @@
   "Add an editor": "Add an editor",
   "Add to a server": "Add to a server",
   "Anyone with this link can add {app} to a server they manage. It's safe to post anywhere.": "Anyone with this link can add {app} to a server they manage. It's safe to post anywhere.",
+  "In servers you don't own, its pages stay hidden. It keeps one set of data for all its servers.": "In servers you don't own, its pages stay hidden. It keeps one set of data for all its servers.",
   "Cancel the link for @{username}": "Cancel the link for @{username}",
   "Create link": "Create link",
   "Each invite works once. Ask whoever sent it for a new one.": "Each invite works once. Ask whoever sent it for a new one.",

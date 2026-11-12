@@ -7798,6 +7798,10 @@
             "minimum": -9007199254740991,
             "maximum": 9007199254740991
           },
+          "strangerPagesHidden": {
+            "description": "Its own app's released bot has one database and custom pages a server admin or member could see: those pages stay hidden in servers its owner and editors don't own",
+            "type": "boolean"
+          },
           "draftChanged": {
             "type": "boolean",
             "description": "The draft differs from the released version (true when nothing is released)"

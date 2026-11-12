@@ -46,6 +46,7 @@ export function SharePanel({ bot, onSwitchApp, onInvite, onAdd, adding }: { bot:
           onAdd={onAdd}
           addReady={commands > 0 || bot.releasedVersion !== null}
           adding={adding}
+          oneDatabase={bot.strangerPagesHidden === true}
           onSwitchApp={bot.app || !appsUnavailable(apps.error) ? onSwitchApp : undefined}
           publicLink={(fallback) => <PublicLinkSection bot={bot} owner fallback={fallback} />}
         />
