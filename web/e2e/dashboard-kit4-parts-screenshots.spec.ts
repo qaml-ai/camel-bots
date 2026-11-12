@@ -166,15 +166,17 @@ for (const width of [1920, 1440, 1100, 390]) {
     await staff.evaluate(card => card.scrollIntoView({ block: "center" }));
     await staff.locator(".dash-item").first().hover();
     await part(staff, `k4p-32-staff-hover-${width}`);
+    // Mika taken down past ada: the line between ada and rowan.
     const mika = (await staff.getByRole("button", { name: "Move Mika" }).boundingBox())!;
     const last = (await staff.locator(".dash-item").last().boundingBox())!;
     await page.mouse.move(mika.x + mika.width / 2, mika.y + mika.height / 2);
     await page.mouse.down();
-    await page.mouse.move(mika.x + mika.width / 2, last.y + last.height - 4, { steps: 10 });
+    await page.mouse.move(mika.x + mika.width / 2, last.y + 8, { steps: 10 });
+    await expect(page.locator(".dash-drop-line")).toBeVisible();
     await page.waitForTimeout(100);
     await part(staff, `k4p-33-staff-dragging-${width}`);
     await page.mouse.up();
-    await expect(staff.locator(".dash-item").last()).toContainText("Mika");
+    await expect(staff.locator(".dash-item").nth(1)).toContainText("Mika");
     // An order the bot refuses: the rows go back, with its words.
     const steps = page.locator(".dash-card").filter({ hasText: "Steps of a post" });
     await steps.getByRole("button", { name: "Move Ping @Events" }).focus();
