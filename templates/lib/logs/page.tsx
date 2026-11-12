@@ -36,7 +36,7 @@ export default (
             <Field name="logs_logSkip" label="Channels the log skips" type="channel" multiple max={25}
               default={bot.data("logs_overview").logSkip} hint="Messages deleted or edited there aren't logged." />
             <Field name="logs_keepText" label="Keep message text for" type="duration" min={3600000} max={259200000}
-              default={bot.data("logs_overview").keepText} hint="So an entry can show what a deleted message said. Then the bot deletes it." />
+              default={bot.data("logs_overview").keepText} hint="How long the bot keeps what messages said, so an entry can show a deleted one's words." />
           </Form>
           <Form action={bot.method("logs_settings")} args={{ action: "save", group: "messages" }} submit="Save" when={!bot.data("logs_overview").keep_shown}>
             <Field name="post" label="Post in" type="select" default={bot.data("logs_overview").messages_to}
@@ -53,7 +53,7 @@ export default (
           </Section>
         </Section>
 
-        <Section title="Joins and leaves" description="Who joins and leaves, with how old their account is.">
+        <Section title="Joins and leaves" description="Who joins and leaves, and how old their accounts are.">
           <Form action={bot.method("logs_settings")} args={{ action: "save", group: "joins" }} submit="Save">
             <Field name="logJoins" label="Log joins and leaves" type="select" default={bot.data("logs_overview").logJoins}
               choices={[{ label: "Only new accounts", value: "new" }, { label: "Everyone", value: "all" }, { label: "Off", value: "off" }]}
@@ -69,7 +69,7 @@ export default (
           </Section>
         </Section>
 
-        <Section title="Roles and staff actions" description="Roles given or taken, and bans, kicks and timeouts staff give in Discord.">
+        <Section title="Roles and staff actions" description="Roles given or taken, and what staff do in Discord.">
           <Switch label="Log role changes" hint="Also bans, kicks and timeouts staff give in Discord."
             value={bot.data("logs_overview").logRoles} action={bot.method("logs_settings")} args={{ action: "switch", key: "logRoles" }} />
           <Form action={bot.method("logs_settings")} args={{ action: "save", group: "roles" }} submit="Save">
@@ -84,7 +84,7 @@ export default (
           </Section>
         </Section>
 
-        <Section title="Server changes" description="Channels, roles and permissions changed, webhooks made and bots added.">
+        <Section title="Server changes" description="Changes to channels, roles, permissions and the server itself, and webhooks and bots added.">
           <Switch label="Log server changes"
             value={bot.data("logs_overview").logServer} action={bot.method("logs_settings")} args={{ action: "switch", key: "logServer" }} />
           <Form action={bot.method("logs_settings")} args={{ action: "save", group: "server" }} submit="Save">
@@ -107,16 +107,16 @@ export default (
               default={bot.data("logs_overview").logChannel} required />
           </Form>
         </Section>
-        <Section title="Test it" when={bot.data("logs_overview").logChannel}>
+        <Section title="Test the log" when={bot.data("logs_overview").logChannel}>
           <Text>A test entry goes to each channel the log posts in, so you can see the bot can post there.</Text>
           <Button action={bot.method("logs_post")} args={{ action: "test" }} label="Send a test entry" />
         </Section>
         <Section title="Stop logging" when={bot.data("logs_overview").logChannel}>
-          <Text>The bot stops posting entries. What's logged and where each kind goes stay as they are.</Text>
+          <Text>Nothing is logged while it's off. Your choices on this page stay for when you start it again.</Text>
           <Button action={bot.method("logs_settings")} args={{ action: "off" }} label="Stop logging" tone="danger"
             confirm="Nothing is logged until you pick a log channel again." submit="Stop logging">
             <Text title>Stop the server log?</Text>
-            <Text>What's logged and where each kind goes stay as they are, for when you start it again.</Text>
+            <Text>The bot stops posting entries. Your choices on this page stay as they are.</Text>
           </Button>
         </Section>
       </Tab>
