@@ -17,7 +17,7 @@ function compiled(source: string, context: PageContext = {}) {
   assert.ok(result.ok, JSON.stringify(result));
   return result;
 }
-const manifest: BotManifest = { ui: { methods: { save: { access: "guildAdmin" }, post: { access: "guildAdmin" } } } };
+const manifest: BotManifest = { ui: { methods: { save: { access: "guildAdmin", input: { type: "object" } }, post: { access: "guildAdmin", input: { type: "object" } } } } };
 
 test("Submit writes literal props in source order and keeps the highest kit", () => {
   assert.equal(PAGE_KIT, 5);
