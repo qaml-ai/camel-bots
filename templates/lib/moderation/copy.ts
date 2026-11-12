@@ -361,6 +361,9 @@ export const PAGE = {
   /** Next strike, when it sets off no step: what it does, in a reader's words. */
   justStrike: "No timeout yet.",
   warn: (n: number, step: string) => `That will be strike ${n}.${step ? ` It sets off a ${step}.` : ""}`,
+  /** Warn's line when the bot's role isn't above them: its step can't happen, and the strike is kept anyway. */
+  warnCant: (n: number, step: "timeout" | "kick" | "ban", name: string) =>
+    `That will be strike ${n}. The strike is kept, but the bot's role isn't above ${name}, so it can't ${{ timeout: "time them out", kick: "kick them", ban: "ban them" }[step]}.`,
   unstrike: (step: string) => step ? `Their next strike becomes a ${step}.` : "Their next strike sets off nothing.",
   toldOn: "The bot tells them by DM, with your reason. Your name isn't in it.",
   toldOff: (settings: string) => `The bot doesn't tell them. Tell them by DM is off in ${settings}.`,

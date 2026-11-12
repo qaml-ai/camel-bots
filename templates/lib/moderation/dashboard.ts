@@ -632,18 +632,24 @@ async function person(args: Args, who: PageCaller, ctx: Ctx, core: ModCore) {
   const found = await core.member(guild, member), strikes = await activeStrikes(ctx, guild, member, settings.strikesLast, now);
   const view = viewer(who);
   const may = async (verb: string) => core.mayActOn(guild, who.user.id, member, verb).then(why => why === null).catch(() => false);
-  const botMay = async (verb: string) => core.botMayActOn(guild, member, verb).then(why => why === null).catch(() => false);
+  // Whether the bot's role is above theirs (Discord decides when it can't tell), read once and only when asked.
+  let botHeld: Promise<boolean> | undefined;
+  const botMay = () => botHeld ??= core.botMayActOn(guild, member, "act on").then(why => why === null).catch(() => false);
   const absent = found ? null : await absentLine(ctx, guild, member, now), banned = absent?.banned === true;
   const now_line = absent ? absent.line : (found!.timedOutUntil ?? 0) > now ? PAGE.timedOutFor(leftWords(found!.timedOutUntil! - now)) : "";
+  // Someone banned has nothing to ban or warn, as Discord's Bans list: lifting it is the ban case's Undo.
+  const can_warn = !banned && await view.may("timeout") && await may("warn");
+  // Warn never promises a step the bot can't take: the strike is kept, and the window says the step won't happen.
+  const step = stepFor(strikes + 1, steps);
+  const warn_line = can_warn && found && step && !await botMay() ? PAGE.warnCant(strikes + 1, step.kind, bare(found.name) || "them") : warnLine(steps, strikes);
   return {
     account_at: accountMadeAt(member), ...(found ? { joined_at: found.joinedAt } : {}), strikes, next: next(steps, strikes),
-    warn_line: warnLine(steps, strikes), told_line: settings.dm ? PAGE.toldOn : PAGE.toldOff(settingsCommand(ctx)),
+    warn_line, told_line: settings.dm ? PAGE.toldOn : PAGE.toldOff(settingsCommand(ctx)),
     ...(now_line ? { now_line } : {}),
-    // Someone banned has nothing to ban or warn, as Discord's Bans list: lifting it is the ban case's Undo.
-    can_warn: !banned && await view.may("timeout") && await may("warn"),
-    can_timeout: Boolean(found) && await view.may("timeout") && await may("time out") && await botMay("time out"),
-    can_kick: Boolean(found) && await view.may("kick") && await may("kick") && await botMay("kick"),
-    can_ban: !banned && await view.may("ban") && await may("ban") && await botMay("ban"),
+    can_warn,
+    can_timeout: Boolean(found) && await view.may("timeout") && await may("time out") && await botMay(),
+    can_kick: Boolean(found) && await view.may("kick") && await may("kick") && await botMay(),
+    can_ban: !banned && await view.may("ban") && await may("ban") && await botMay(),
     can_allow: member !== who.user.id && await view.staff() && await stopped(ctx, guild, member),
   };
 }

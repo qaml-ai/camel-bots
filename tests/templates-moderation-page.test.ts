@@ -847,6 +847,8 @@ test("a member's window: their strikes, what the next one brings, Warn's line wi
     try {
       const above = await read(rig, "person", { member: SAM.id });
       assert.deepEqual([above.can_warn, above.can_timeout, above.can_kick, above.can_ban], [true, false, false, false]);
+      // Look ruling 4: and Warn never promises a step the bot can't take (Cy's next strike sets off a day's timeout).
+      assert.match((await read(rig, "person", { member: IDS.cy })).warn_line, /^That will be strike 2\. The strike is kept, but the bot's role isn't above \S+, so it can't time them out\.$/);
     } finally { rig.botRole = undefined; }
   } finally {
     setMod(rig, STEPS);
