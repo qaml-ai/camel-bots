@@ -442,7 +442,7 @@ test("security 9: run, tree and data-bound list titles release their builds whil
     const scope = { guild: G, preview: false };
     const pending = route === "tree" ? harness.routes.tree(harness.session(), "bot", "old", scope, 4)
       : route === "list" ? harness.routes.list(harness.session(), "bot", scope)
-      : (harness.routes as any).run(harness.session(), "bot", scope, 1, "data", "rows", {}, "call-id");
+      : (harness.routes as any).run(harness.session(), "bot", scope, 1, "data", "rows", {}, "call-id-1");
     try {
       await tick(); await tick(); globalThis.gc();
       assert.ok(started, route);
@@ -494,7 +494,8 @@ test("view cache is LRU, counts tree and name-field heap, and drops idle entries
   t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: 1_000_000 });
   const routes: any = new PageRoutes({ setPageAuthorizer() {} } as any, {} as any);
   const build = (version: number) => ({ version, config: {}, manifest: {}, pages: range(10).map(i => ({ ...stored([
-    { t: "Text", c: [{ lit: "x".repeat(58_000) }] }, text(["u"], "user"),
+    // About 4 MB a view as counted (both the build's pages and the viewer's, 8 times their JSON): three fit in 16 MB.
+    { t: "Text", c: [{ lit: "x".repeat(25_000) }] }, text(["u"], "user"),
   ]), id: `p${i}` })) });
   const firstBuild = build(0), first = routes.view("bot", false, firstBuild, "owner");
   const trees = Buffer.byteLength(JSON.stringify({ all: first.all, pages: first.pages }));

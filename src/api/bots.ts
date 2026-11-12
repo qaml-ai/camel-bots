@@ -765,7 +765,9 @@ export class Bots {
   /** Each bot's channel change under way (`bind`): the next waits for it, so none undoes another's. */
   private readonly binding = new Map<string, Promise<unknown>>();
   /** Draft-only builds, including in-flight compilation. Config, rights and names are read for every request. */
-  private readonly pagePreviewBuilds = new Map<string, { expiresAt: number; build: ReturnType<Bots["bundle"]> }>();
+  private pagePreviewBuildMap?: Map<string, { expiresAt: number; build: ReturnType<Bots["bundle"]> }>;
+  /** Made on first use, so an object made from Bots.prototype (tests) has one too. */
+  private get pagePreviewBuilds() { return this.pagePreviewBuildMap ??= new Map(); }
   private pagePreviewTimer?: ReturnType<typeof setTimeout>;
   constructor(deps: BotsDeps) {
     this.deps = deps;
