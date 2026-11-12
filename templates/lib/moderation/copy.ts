@@ -331,8 +331,8 @@ export const PAGE = {
   /** A flag's small line, in the card's own words: "The AI was 94% sure · 3 times in 30 days" (the page joins the parts). */
   ai: (sure: number) => CARD.whyAi(sure, 0).replace(/\.$/, ""),
   times: (n: number) => CARD.flagged(n, 0),
-  /** A Check on them row's line: where it stands, then what each of its two buttons does. */
-  safety: "The message is still up. They weren't told or punished. I'm on it tells other staff you're handling it. It was a joke closes it.",
+  /** A Check on them row's line, and its window's: where it stands, then what its two buttons do, as the module names a button ("Press …"). */
+  safety: "The message is still up. They weren't told or punished. Press I'm on it to tell other staff you have it, or It was a joke to close it.",
   held: DONE.minorsHeld,
   heldGone: "The bot deleted it after 10 minutes.",
   sameText: (n: number) => `${n} people sent this same message.`,

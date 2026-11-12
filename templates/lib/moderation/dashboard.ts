@@ -688,6 +688,8 @@ async function caseDetail(args: Args, who: PageCaller, ctx: Ctx, core: ModCore):
     Object.assign(row, removeLine(ruleOf(server, c), server, name, steps, strikes.get(c.user_id) ?? 0));
   }
   if (row.can_delete) row.delete_line = PAGE.deleteLine(name, !notesOf(c).undeleted);
+  // A Check on them case says what its buttons do, as its row does.
+  if (row.can_onit) row.report_line = PAGE.safety;
   // A message that had only files says so in its files line alone.
   if (has_message) Object.assign(row, c.text ? { text: cleanText(c.text) } : onlyFiles(c, now) ? {} : { gone_line: PAGE.textGone });
   if (filesOf(c)) row.files_line = PAGE.files(filesOf(c));

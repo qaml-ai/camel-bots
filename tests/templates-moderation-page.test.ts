@@ -31,6 +31,8 @@ const TOLD_ON = "The bot tells them by DM, with your reason. Your name isn't in 
 const BO_UNDO = "The message goes back up, the strike comes off and their timeout is lifted, unless it was changed since. Bo gets a DM that says sorry. The bot will be a little less strict about this rule.";
 const KIM_UNDO = "Their timeout is lifted, unless it was changed since. Kim gets a DM that says sorry.";
 const UNBAN = "They're unbanned. They need an invite to join again.";
+/** A Check on them flag's line (look ruling 13): where it stands, then what its buttons do in the module's "Press …". */
+const SAFETY = "The message is still up. They weren't told or punished. Press I'm on it to tell other staff you have it, or It was a joke to close it.";
 /** A staff timeout's Undo and Accept lift it only while it is the case's own (security round one, ruling 3). */
 const TIMEOUT_UNDO = "Their timeout is lifted, unless it was changed since.";
 const FLAGS = ["can_right", "can_undo", "can_remove", "can_fine", "can_onit", "can_joke", "can_delete"] as const;
@@ -444,7 +446,7 @@ test("Needs a look: Urgent, then Check on them, then the rest oldest first; each
   assert.deepEqual(answer, { total: 4, rows: [
     { ...base(14, "Kim", A), tag: "Urgent", tone: "danger", text: KIM_TEXT, rule: "Protect minors", ...flags(["can_right", "can_undo"]), undo_line: KIM_UNDO },
     { ...base(13, "Sam", C), tag: "Check on them", tone: "warning", text: SAM_TEXT, rule: "Check on people at risk", message_id: messages.sam,
-      note_line: "The message is still up. They weren't told or punished. I'm on it tells other staff you're handling it. It was a joke closes it.", ...flags(["can_onit", "can_joke"]) },
+      note_line: SAFETY, ...flags(["can_onit", "can_joke"]) },
     { ...base(11, "Bo", IDS.general), tag: "Removed", tone: "default", text: BO_TEXT, rule: "Be respectful", times_line: "3 times in 30 days",
       note_line: "The bot timed them out too.", ...flags(["can_right", "can_undo"]), undo_line: BO_UNDO },
     { ...base(12, "Cy", B), tag: "Unsure", tone: "warning", text: CY_TEXT, rule: "Be respectful", message_id: messages.cy, ...flags(["can_remove", "can_fine"]),
@@ -894,6 +896,8 @@ test("the case window, field by field: the message and its rule, where it was, w
     ...none, can_right: true, can_undo: true, undo_line: KIM_UNDO });
   // Still up: an Unsure flag's and a safety flag's message are linked.
   assert.deepEqual([(await detail(12)).message_id, (await detail(13)).message_id], [messages.cy, messages.sam]);
+  // Look rulings 9 and 13: a Check on them window says what its two buttons do, as its row does.
+  assert.equal((await detail(13)).report_line, SAFETY);
 
   // Look ruling 7: while an appeal waits, that is where the case stands, in relative words.
   const appealed = ({ stands_line, ...rest }: Answer) => {
