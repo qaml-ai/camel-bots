@@ -995,3 +995,80 @@ windows, the actions column, the pager, search and filters work as before.
 
 A tab from before kits (no `kit` in its requests) still gets the server's "Reload this tab" line on a newer page. A
 kit 2 tab draws its own line for a kit 3 tree, so the server no longer adds a second one.
+
+## 11. Kit 4
+
+Status: built (2026-11-12). The editing kit: rows of fields saved at once, words as chips, fields that show with
+another field, a switch that saves when pressed, dragging a list into order, a message preview that follows the form,
+colour, emoji and time fields, time zones, help words, Discord's markdown and role mentions, a count on a tab, and four
+tiles in a row. Section 9's rule for the tree holds unchanged: `v` is 1, every new thing is a new node type or a new
+optional prop holding a value shape that exists, and a page that uses nothing new compiles to the same bytes as before.
+`PAGE_KIT` is 4; the compiler writes `kit: 4` only when a page uses something below, and a kit 3 page still says
+`kit: 3`. Fixtures are in `tests/fixtures/pages/kit4/`.
+
+What led here: a builder probe (2026-11-11) wrote eight editing dashboards (welcome messages, reaction roles,
+auto-replies, level rewards, auto-mod, scheduled posts, a shop, a ticket panel) with kit 3's parts, and a design critic
+scored them 4 to 6 out of 10: creating a thing took two steps, a change took two saves, colours and emoji names were
+typed by hand, and previews changed only after saving. The founder approved all eleven parts it ranked (2026-11-11).
+Picture upload and a staff level were left out.
+
+### The new parts
+
+| Part | Props | What it is, and what an old tab does |
+| --- | --- | --- |
+| `FieldList` | `name`, `label`, `add?`, `min?`, `max?` (25), `hint?`, `default?`; 1 to 5 child Fields in `c` | Rows of fields inside a Form: people add, remove and drag rows, and the method gets a list of objects, `[]` when empty. Only directly in a Form. Old tab: not drawn or sent, and the server refuses the call ("This page changed. Reload it to save."). |
+| `Switch` | `label: V`, `value: V`, `action`, `args?`, `name?` ("on"), `hint?`, `disabled?` | An on/off that saves when pressed: a Settings row on the page or in a Window, the switch alone in a Table's actions column or at a List row's end. One call at a time, the last wanted state wins, a failure or `call.refuse` flips it back. Old tab: nothing. |
+
+### The new props
+
+| On | Prop | What it does, and what an old tab does |
+| --- | --- | --- |
+| `Field` | `type`: `color`, `emoji`, `time` | A colour (an integer, as an embed's `color`; Discord's role colour picker), one emoji (unicode, or `<:name:id>` from the server's own, listed by `GET /api/servers/:guild/bots/:bot/emojis` for managers), a time of day (`"HH:MM"`). Old tab: a text box; the server checks what comes back, and turns a typed `#rrggbb` into the integer. |
+| `Field` | `multiple` on `text` | Words as chips: a list of 1 to 100-character words, at most `max` (25, up to 1,000). Old tab: a string, which the server refuses. |
+| `Field` | `showIf: { key, equals }` | Shows the field only while an earlier sibling has that value (or one of a list): the same shape as Settings' `showIf`. A hidden field isn't drawn, checked or sent, and the server drops it from any call that would hide it. Old tab: every field shows; the server still drops hidden ones. |
+| `Field`, `FieldList` | `hint` | Help words under the label (fixed words, `config`, or a Window's row). Old tab: none. |
+| `Field` | `zone` | A canonical IANA name or a timezone setting: a datetime is picked in that zone, and the zone is named under the field. Old tab: the viewer's own zone. |
+| `Field` | `choices` as a value | From data, `config` or a Window's row. A `select multiple` with such choices is checked for its shape only; the method checks membership. Old tab: the same. |
+| `Message` | `live` | Inside a Form: re-reads its own data with the form's current values as args, about 500 ms after the last change, keeping the last answer up meanwhile. Beside the form from 720px of room, under it below. Old tab: nothing. |
+| `Button` | `label` as a value; `submit` | Words from the row or data; `submit` names the button in the window `confirm` opens (needs `confirm`). Old tab: the label resolves as before; `submit` is ignored. |
+| `List`, `Table` | `reorder`, `reorderArgs` | A drag handle on each row (pointer, long press on touch, keyboard). The method gets `{ ...reorderArgs, ids }` in the new order. Only on a whole list of rows: not with `paged`, `search`, `filters` or cards. Old tab: no handles. |
+| `Text`, Table column | `format`: `markdown`, `role` | Discord's markdown with mentions and `</command>` pills, and a role id as its coloured mention. Names and colours come from the server, never from the data. Old tab: the raw text. |
+| `Tab` | `count` | Discord's red count badge, from data or config; loads while the tab is hidden. Old tab: ignored, never fetched. |
+| `Section` | `columns={4}` | Four tiles from 880px of room, two below. Old tab: no columns. |
+| Table/List filter | `choices: "field"` | The filter's choices are that field of the list's answer (`of` ends in `.rows`). Old tab: no pick list. |
+| `empty`, `unit` | values | `config`, or a field of the data the part already reads. Old tab: the same. |
+
+A row template or a Window's content may be a fragment `<>…</>`: it compiles byte for byte to an untitled `<Section>`,
+with no kit.
+
+### The rules the server keeps
+
+- **Rows of fields** are checked cell by cell, each by its Field's type as a top-level field is: pickers against one
+  channel list and one role list per call, people inside the call's 25. A bad cell is `field_invalid` with its path
+  (`questions.2.channel`). `checkAcross` compares a field by path across a bot's pages.
+- **One kind of caller per list method.** A method with a FieldList is called only by Forms holding that list, and a
+  reorder method only by its list: the compiler refuses anything else, and the method's `ids` is a field of its own
+  that nothing else may name. When two stored declarations of one field disagree, the call is refused, never checked as
+  either.
+- **Hidden fields** are dropped by a pure function of the args and the caller's own pruned pages, before any check.
+  A field may still be named like a Form arg (the field wins, as before), but not when it has `showIf`.
+- **Size.** A call's args over 32 KiB are refused before any check.
+- **Costs.** A live preview's name lookups cost the viewer one page token per name not already in their cache. The
+  emoji route reads through the same shared path as the picker check, costs one token a request, and is off with
+  `PAGES_ENABLED`.
+- **Pruning drops a prop, not its part,** for Tab `count` and List/Table `reorder` (with its method name).
+
+### Teaching camel-builder
+
+The Pages guide keeps layout and display. A second guide, `pages-forms`, holds forms, field types, rows of fields,
+switches, reordering, asking first and saying no; the Pages guide points to it. No characters were added to the
+always-loaded prompts beyond the new guide's index line (the lean worker prompt is at 5,988 of 6,000). Refusals still
+say what to write instead; `confirm` of a button's bare words inside a window ("Save") is refused for the sentence it
+should be, with `submit` for the button's words.
+
+### Versions and rolling back
+
+As in section 9: nothing is migrated, and rolling the web back is the old tab. An API rolled back to kit 3 after bots
+saved kit 4 pages serves their stored trees as they are: Tab `count` and `reorder` aren't pruned there (a method name,
+not access), a FieldList's method refuses nothing, and live previews' args aren't charged. The older compiler refuses
+those page files at the next save.
