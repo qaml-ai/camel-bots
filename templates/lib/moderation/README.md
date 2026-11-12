@@ -178,7 +178,10 @@ after the press; a part that didn't go is named after "Done.":
   no strike. `/mod warn`,
   `timeout`, `kick`, `ban`, the card's forms, the `/mod history` card's Add a note.
 - `moderation_appeal`: `case`, `answer` (accept, keep, stop), `note`. Staff; accepting a ban's case needs Ban
-  Members, a timeout's appeal Timeout Members. The card's Accept, Keep it, Stop their appeals. While a ban of theirs
+  Members, a timeout's appeal Timeout Members. The card's Accept, Keep it, Stop their appeals. Every appeal's DM has
+  Check my appeal, and its reply says the answer is read there. Someone still in the server is told by DM too when the
+  bot can reach them, and the done words say which ("Couldn't DM them" otherwise): a page opened by staff DMs only
+  members of its server, so a kicked or banned member, or one who left, reads it with Check my appeal. While a ban of theirs
   stands (another one, or one since), an accepted appeal's answer (its DM, or Check my appeal, read at the press) says
   what staff took back and that they stay banned: never "accepted", "Good news", "You're unbanned" or "join again".
   Only what was taken back: a kick can't be, and a timeout that wasn't lifted wasn't (it ended, changed since, or

@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type pg from "pg";
 import type { PageEvent, BotEvent, BotHost, BotManifest, BotVersion, EventOutcome, RobloxHost, FetchOptions, FetchedMessage, SqlRow, SqlValue, VoiceRecording, VoiceAudioState } from "../types.ts";
-import { DiscordBotHost, HostError, addressedOnly, commandPath, hearsMessages, isSnowflake, nameLine, snowflakeTime, type BotDirectory, type BreakerLimits, type DiscordApps, type DiscordRest, type DmChat, type DmCounter, type DmKind, type DiscordHostOptions, type Personas, type SendLimiter, type ThreadMap } from "../discord/index.ts";
+import { DiscordBotHost, HostError, PAGE_LOOKUP_SHARE, addressedOnly, commandPath, hearsMessages, isSnowflake, nameLine, snowflakeTime, type BotDirectory, type BreakerLimits, type DiscordApps, type DiscordRest, type DmChat, type DmCounter, type DmKind, type DiscordHostOptions, type Personas, type SendLimiter, type ThreadMap } from "../discord/index.ts";
 import { PAGE_LIMITS } from "../shared/bot-ui.ts";
 import { TurnExpired, type BotDatabase, type PageCallRecord } from "../storage/bot-database.ts";
 import { limitHit } from "../ops/limit-hits.ts";
@@ -94,8 +94,8 @@ export const BACKLOGGED = 10;
  * handler's 30 s ran out, and shed 628 events in five minutes.
  */
 export const BACKLOGGED_RATE_WAIT_MS = 2_000;
-/** The part of a bot's action window (SendLimiter, 200 per 10 s) a page's member lookups may fill: half. */
-export const PAGE_LOOKUP_SHARE = 0.5;
+/** The part of a bot's action window a page's lookups may fill (host.ts, where the host's own page lookups use it too). */
+export { PAGE_LOOKUP_SHARE };
 
 /**
  * Which lane of its bot's turn queue an event waits in (BotDatabase.beginEvent): a person waiting on the bot

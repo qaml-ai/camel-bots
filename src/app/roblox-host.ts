@@ -78,7 +78,7 @@ export function robloxHost(options: RobloxHostOptions): RobloxHost {
     async linked(user) {
       if (typeof user !== "string" || !/^\d{15,21}$/.test(user)) throw new HostError("ctx.roblox.linked takes a Discord user (an id, or event.user)");
       if (options.preview) return PREVIEW_LINK;
-      if (!(await options.sharesServer(user))) throw new HostError("ctx.roblox.linked reads only the event's person or members of the bot's servers");
+      if (!(await options.sharesServer(user))) throw new HostError("ctx.roblox.linked reads only the event's person or members of the bot's servers (of its own server, for a page call made with a server admin's or member's rights)");
       return options.links.get(user);
     },
     async setRank(group, user, role, given) {

@@ -5,7 +5,7 @@
  * the directory's ledger tells them apart), and every action counts against a per-event cap and a per-bot rate.
  */
 
-import { lookupChannel } from "./channel-lookups.ts";
+import { lookupChannel, serverChannelIds } from "./channel-lookups.ts";
 import { hasPublicServers, publicPermissions, requirePublicCapability, type PublicConsent } from "./public-consent.ts";
 import { createHash, randomUUID } from "node:crypto";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -236,6 +236,18 @@ export const pingLimiter = () => new SendLimiter({ limit: MANAGE_LIMITS.everyone
 /** What pings everyone in a message's text. */
 const EVERYONE = /@(everyone|here)\b/;
 
+/**
+ * What a page call made with a server admin's or member's rights is told outside its server (`#pageScoped`): anyone
+ * but the bot's owner and editors, and them too in a server that added the bot through its link.
+ */
+export const PAGE_ELSEWHERE = "A page call made with a server admin's or member's rights (call.rights) reaches only its own server (call.guild.id), and that is outside it.";
+export const PAGE_CHANNEL_ELSEWHERE = "A page call made with a server admin's or member's rights (call.rights) reaches only its own server's channels and threads (call.guild.id), and that channel isn't one of them.";
+export const PAGE_DM_ELSEWHERE = "A page call made with a server admin's or member's rights (call.rights) DMs only members of its own server (call.guild.id).";
+export const PAGE_DM_LINKED = "In a server that added the bot through its link, a page call DMs only the person who opened the page.";
+export const PAGE_UNCHECKED = "Couldn't check which server that channel is in. Try again shortly.";
+/** The part of a bot's action window (SendLimiter, 200 per 10 s) a page's lookups may fill: half (docs/design/pages.md §10). */
+export const PAGE_LOOKUP_SHARE = 0.5;
+
 /** A role in Discord's REST API, as far as this reads it. */
 export interface RawRole { id: Snowflake; name: string; color?: number; position?: number; hoist?: boolean; mentionable?: boolean; managed?: boolean; permissions?: string }
 
@@ -463,6 +475,7 @@ export class DiscordBotHost implements DiscordHost {
   }
 
   async requirePublicChannelCapability(capability: string | string[], channel: Snowflake): Promise<void> {
+    await this.#pageChannel(channel);
     if (this.#ownApp) return;
     if (channel === this.#event.channel ? !await hasPublicServers(this.#publicConsent) : !await this.#publicTargets()) return;
     await this.requirePublicCapability(capability, await this.#guildOf(channel));
@@ -487,14 +500,99 @@ export class DiscordBotHost implements DiscordHost {
     return other;
   }
 
-  /** Other servers can only be reached from their own event (including a scoped schedule). */
+  /**
+   * Other servers can only be reached from their own event (including a scoped schedule). Null names no server (a
+   * request not yet known to be in one): a channel's server is checked by `#pageChannel`, which refuses a DM's.
+   */
   async requirePublicGuild(guild: string | null): Promise<void> {
+    if (guild) this.#pageGuild(guild);
     if (guild && guild !== this.#event.guild && await this.#otherGuild(guild)) {
       throw new HostError("An other server can only be used from an event in that same server.");
     }
   }
   async #publicChannel(channel: Snowflake): Promise<void> {
+    await this.#pageChannel(channel);
     if (channel !== this.#event.channel && await this.#publicTargets()) await this.requirePublicGuild(await this.#guildOf(channel));
+  }
+
+  /**
+   * A page call made by anyone but the bot's owner and its editors (`call.rights` "manager" or "member") reaches only
+   * its own server, `call.guild.id`: no other server, and no channel, thread, message or DM outside it, whatever ids its
+   * args hold (docs/design/pages.md, "Pages opened by others stay in their server"). Read when asked: the call's
+   * authorization sets its rights after this host is made. Owners and editors keep the bot's whole reach; a preview
+   * never reaches Discord (RecordingDiscordHost).
+   */
+  get #pageScoped(): boolean {
+    const event = this.#event;
+    return event.kind === "page" && event.call.rights !== "owner";
+  }
+
+  /** Refuses another server than a page call's, for `#pageScoped`; also first, where a refusal would say which servers the bot is in. */
+  #pageGuild(guild: Snowflake): void {
+    if (this.#pageScoped && guild !== this.#event.guild) throw new HostError(PAGE_ELSEWHERE);
+  }
+
+  /**
+   * Refuses a channel (or thread) outside a page call's server, for `#pageScoped`, before anything asks Discord about
+   * it. Its server is known from the event (an Activity's channel), our database (`channelGuild`: bound and made
+   * channels), or the server's own listing of its channels and open threads (`serverChannelIds`: read at most once
+   * per 5 seconds per app and server, whoever asks, and one of the event's actions when this event's read goes out),
+   * else the gateway's record of a thread whose channel is in it. An id in none of them is refused without asking
+   * Discord about it, so another server's ids, or made-up ones, cost no request (a 403 for each would count against
+   * the node's address: invalid-requests.ts).
+   */
+  async #pageChannel(channel: unknown): Promise<void> {
+    // An Activity's channel is its server's (the web's is null).
+    if (!this.#pageScoped || (this.#event.channel !== null && channel === this.#event.channel)) return;
+    // A page event always has its server.
+    const id = snowflake(channel, "channel"), guild = this.#event.guild!;
+    if (this.#inPage.has(id)) return;
+    const known = await this.#directory.channelGuild(this.#bot, id);
+    if (known) {
+      // The same words as for a channel nobody here knows: a refusal doesn't say which channels camel bots use.
+      if (known !== guild) throw new HostError(PAGE_CHANNEL_ELSEWHERE);
+      this.#inPage.add(id);
+      return;
+    }
+    let listed: ReadonlySet<Snowflake>;
+    try { listed = await serverChannelIds(this.#rest, this.#app, guild, id, () => this.#take()); }
+    catch (error) {
+      if (error instanceof HostError) throw error;
+      throw new HostError(PAGE_UNCHECKED);
+    }
+    const parent = listed.has(id) ? null : await this.#threads?.parentOf(id, null);
+    if (!listed.has(id) && !(parent && listed.has(parent))) {
+      // Not listed: an archived thread, a channel made since the listing, or another server's. Read once, as a page
+      // lookup (`#pageLookupRoom`); the call's own checks share the read (`#rawChannel`), and a 403 or 404 is
+      // remembered for a minute (channel-lookups.ts).
+      if (!this.#channels.has(id)) await this.#pageLookupRoom();
+      let raw: RawChannel;
+      try { raw = await this.#rawChannel(id); }
+      catch (error) {
+        if (error instanceof HostError) throw error;
+        if (error instanceof DiscordApiError && (error.status === 403 || error.status === 404)) throw new HostError(PAGE_CHANNEL_ELSEWHERE);
+        throw new HostError(PAGE_UNCHECKED);
+      }
+      if (raw.guild_id !== guild) throw new HostError(PAGE_CHANNEL_ELSEWHERE);
+      // The call's own thread check (`#parentOf`) reads the map, not Discord again.
+      this.#threads?.observe("THREAD_UPDATE", raw);
+    }
+    this.#inPage.add(id);
+  }
+
+  /** Channels this page call's checks found in its server (`#pageChannel`), so a call's several checks ask once. */
+  readonly #inPage = new Set<Snowflake>();
+
+  /**
+   * Room for one page lookup (docs/design/pages.md §10): one of the event's actions, taken from the bot's action window
+   * only while it is under half full (PAGE_LOOKUP_SHARE), so pages never crowd out the bot's own events.
+   */
+  async #pageLookupRoom(): Promise<void> {
+    this.#take();
+    const most = Math.floor(this.#limiter.limit * PAGE_LOOKUP_SHARE);
+    if (this.#limiter.tryTake(await this.#rateKey(), most)) return;
+    limitHit("page_lookups", this.#bot, null, most);
+    throw new HostError("slow down: the bot's own Discord actions come first. Try again in a few seconds");
   }
   async #permissionBits(guild: Snowflake, bits: bigint, refuse = false): Promise<bigint> {
     const granted = await publicPermissions(this.#publicConsent, guild);
@@ -649,6 +747,8 @@ export class DiscordBotHost implements DiscordHost {
 
   /** A channel or thread (or of another `kind`: a role, an emoji…) the bot made, while it is still in that server. */
   async #made(id: Snowflake, kind: CreatedChannel["kind"] = "channel"): Promise<CreatedChannel | null> {
+    // A page call's channel outside its server gets a channel's refusal, whether or not the bot made it.
+    if (kind === "channel") await this.#pageChannel(id);
     const made = await this.#directory.createdChannel(this.#bot, id);
     if (!made || !(kind === "channel" ? made.kind === "channel" || made.kind === "thread" : made.kind === kind)) return null;
     await this.requirePublicGuild(made.guild);
@@ -1113,11 +1213,20 @@ export class DiscordBotHost implements DiscordHost {
       /isn't in that channel/, { limiter: this.#deleteLimiter });
   }
 
+  /**
+   * Where an id that doesn't say its server (a person to DM, a role, an emoji, a sticker, a scheduled event) is looked
+   * for: the event's server first, then the bot's others, at most MANAGE_LIMITS.dmGuilds; only the event's for a page
+   * call that `#pageScoped` keeps in its server.
+   */
+  #searchOrder(guilds: readonly Snowflake[]): Snowflake[] {
+    const event = this.#event.guild && guilds.includes(this.#event.guild) ? [this.#event.guild] : [];
+    return this.#pageScoped ? event : [...event, ...guilds.filter(guild => guild !== this.#event.guild)].slice(0, MANAGE_LIMITS.dmGuilds);
+  }
+
   /** The first of the bot's servers (the event's first) that `user` is a member of, or null. */
   async #sharedGuild(user: Snowflake): Promise<Snowflake | null> {
     const guilds = await this.#directory.botGuilds(this.#bot);
-    const event = this.#event.guild && guilds.includes(this.#event.guild) ? [this.#event.guild] : [];
-    for (const guild of [...event, ...guilds.filter((g) => g !== this.#event.guild)].slice(0, MANAGE_LIMITS.dmGuilds)) {
+    for (const guild of this.#searchOrder(guilds)) {
       if (await this.#otherGuild(guild) && (guild !== this.#event.guild || !("user" in this.#event) || this.#event.user?.id !== user)) continue;
       try {
         await this.#call("View Channel", guild, () => this.#rest.get(`/guilds/${guild}/members/${user}`));
@@ -1144,6 +1253,7 @@ export class DiscordBotHost implements DiscordHost {
     const line = await this.#line();
     const { files, ...payload } = this.#message(message, false, line);
     const guild = await this.#sharedGuild(member);
+    if (!guild && this.#pageScoped) throw new HostError(await this.#otherGuild(this.#event.guild!) ? PAGE_DM_LINKED : PAGE_DM_ELSEWHERE);
     if (!guild) throw new HostError("that user isn't a member of any server this bot is added to: a bot DMs only its servers' members");
     if (ownerGuild && await publicPermissions(this.#publicConsent, guild) !== undefined) requireCapability(this.#capabilities, "messages", "dm");
     if (this.#capabilities.messages) await this.requirePublicCapability("messages", guild);
@@ -1427,6 +1537,7 @@ export class DiscordBotHost implements DiscordHost {
     if (!guilds.includes(guild)) throw new HostError("a bot makes channels only in servers it is added to");
     const category = opts.category ?? null;
     if (category) {
+      await this.#pageChannel(category);
       const raw = await this.#call("View Channel", guild, () => this.#rest.get<RawChannel>(`/channels/${category}`));
       if (raw.type !== 4 || raw.guild_id !== guild) throw new HostError("category must be a category of that server");
     }
@@ -1561,6 +1672,8 @@ export class DiscordBotHost implements DiscordHost {
   /** A channel (not a thread) in one of the bot's servers, as Discord has it now. */
   async #serverChannel(channel: unknown, call: string, threads = false): Promise<RawChannel & { guild_id: Snowflake }> {
     const id = snowflake(channel, "channel");
+    // Before the uncounted read below: another server's id is refused at the cost of one of the event's actions.
+    await this.#pageChannel(id);
     const raw = await this.#call("View Channel", null, () => this.#rest.get<RawChannel>(`/channels/${id}`), (await this.#made(id)) ? id : undefined);
     if (!raw.guild_id || !(await this.#directory.botGuilds(this.#bot)).includes(raw.guild_id)) throw new HostError(`ctx.discord.${call} takes a channel in a server the bot is added to`);
     await this.requirePublicGuild(raw.guild_id);
@@ -1594,6 +1707,7 @@ export class DiscordBotHost implements DiscordHost {
     const raw = await this.#serverChannel(channel, "editChannel");
     const guild = raw.guild_id;
     if (body.parent_id) {
+      await this.#pageChannel(body.parent_id);
       const category = await this.#call("View Channel", guild, () => this.#rest.get<RawChannel>(`/channels/${body.parent_id}`));
       if (category.type !== 4 || category.guild_id !== guild) throw new HostError("category must be a category of that server");
     }
@@ -1707,6 +1821,8 @@ export class DiscordBotHost implements DiscordHost {
   /** A server the bot is in (bound to some channel of). */
   async #guild(guild: unknown): Promise<Snowflake> {
     const id = snowflake(guild, "guild");
+    // Before the bot's servers are read, so the refusal doesn't say which servers it is in.
+    this.#pageGuild(id);
     if (!(await this.#directory.botGuilds(this.#bot)).includes(id)) throw new HostError("a bot moderates and manages roles only in servers it is added to");
     await this.requirePublicGuild(id);
     return id;
@@ -1892,6 +2008,7 @@ export class DiscordBotHost implements DiscordHost {
     const to = channel === null || channel === undefined ? null : snowflake(channel, "channel");
     const member = await this.#user(user, to ? "move" : "disconnect");
     if (to) {
+      await this.#pageChannel(to);
       const raw = await this.#call("View Channel", where, () => this.#rest.get<RawChannel>(`/channels/${to}`));
       if (raw.guild_id !== where || !VOICE_TYPES.has(channelInfo(raw).type)) throw new HostError("ctx.discord.moveMember takes a voice or stage channel of that server (null disconnects them)");
     }
@@ -1914,6 +2031,7 @@ export class DiscordBotHost implements DiscordHost {
     const guilds = await this.#directory.botGuilds(this.#bot);
     const where = guild === undefined || guild === null ? (this.#event.guild ?? (guilds.length === 1 ? guilds[0]! : null)) : snowflake(guild, "guild");
     if (!where) throw new HostError(`${call}: pass \`guild\`, the server it is for (this event has none, and the bot is in several)`);
+    this.#pageGuild(where);
     if (!guilds.includes(where)) throw new HostError(`${call} acts only for servers the bot is added to`);
     await this.requirePublicCapability(action.startsWith("roblox") ? "robloxRanks" : "erlcCommands", where);
     await this.#act({ guild: where, action, target, reason: reason ?? null }, `${said} (for server ${where})`, act);
@@ -2021,8 +2139,7 @@ export class DiscordBotHost implements DiscordHost {
     const guilds = await this.#directory.botGuilds(this.#bot);
     if (guilds.includes(id)) throw new HostError("@everyone can't be edited or deleted by a bot: its permissions are the server's to set");
     // A role's id doesn't say its server: the event's first, then the bot's others.
-    const event = this.#event.guild && guilds.includes(this.#event.guild) ? [this.#event.guild] : [];
-    for (const guild of [...event, ...guilds.filter((g) => g !== this.#event.guild)].slice(0, MANAGE_LIMITS.dmGuilds)) {
+    for (const guild of this.#searchOrder(guilds)) {
       if (guild !== this.#event.guild && await this.#otherGuild(guild)) continue;
       let found: RawRole;
       try {
@@ -2139,6 +2256,7 @@ export class DiscordBotHost implements DiscordHost {
     ]);
     let overwrites: RawChannel["permission_overwrites"] | null = null;
     if (target) {
+      await this.#pageChannel(target);
       let found = await this.#call("View Channel", where, () => this.#rest.get<RawChannel>(`/channels/${target}`));
       if (found.guild_id !== where) throw new HostError("ctx.discord.memberPermissions takes a channel of that server");
       // A thread's permissions are its channel's.
@@ -2181,6 +2299,7 @@ export class DiscordBotHost implements DiscordHost {
     const guilds = await this.#directory.botGuilds(this.#bot);
     const id = guild === undefined || guild === null ? (this.#event.guild ?? (guilds.length === 1 ? guilds[0]! : null)) : snowflake(guild, "guild");
     if (!id) throw new HostError(`ctx.discord.${call}: pass the server (this event has none, and the bot is in several)`);
+    this.#pageGuild(id);
     if (!guilds.includes(id)) throw new HostError(`ctx.discord.${call} reads only servers the bot is added to`);
     await this.requirePublicGuild(id);
     return id;
@@ -2350,6 +2469,7 @@ export class DiscordBotHost implements DiscordHost {
    */
   async leaveServer(guild: Snowflake): Promise<{ left: boolean }> {
     const where = snowflake(guild, "guild");
+    this.#pageGuild(where);
     if (!(await this.#directory.botGuilds(this.#bot)).includes(where)) return { left: false };
     await this.requirePublicGuild(where);
     if (!this.#leave) throw new HostError("ctx.discord.leaveServer isn't available on this node");
@@ -2452,6 +2572,7 @@ export class DiscordBotHost implements DiscordHost {
     const guilds = await this.#directory.botGuilds(this.#bot);
     const id = guild === undefined || guild === null ? (this.#event.guild ?? (guilds.length === 1 ? guilds[0]! : null)) : snowflake(guild, "guild");
     if (!id) throw new HostError(`ctx.discord.${call}: pass the server (this event has none, and the bot is in several)`);
+    this.#pageGuild(id);
     if (!guilds.includes(id)) throw new HostError(`ctx.discord.${call} works only in servers the bot is added to`);
     await this.requirePublicGuild(id);
     return id;
@@ -2460,8 +2581,7 @@ export class DiscordBotHost implements DiscordHost {
   /** What isn't the bot's: found in the event's server first, then its others (an id doesn't say its server). */
   async #findIn<T>(call: string, what: string, get: (guild: Snowflake) => Promise<T>): Promise<{ guild: Snowflake; found: T }> {
     const guilds = await this.#directory.botGuilds(this.#bot);
-    const event = this.#event.guild && guilds.includes(this.#event.guild) ? [this.#event.guild] : [];
-    for (const guild of [...event, ...guilds.filter((g) => g !== this.#event.guild)].slice(0, MANAGE_LIMITS.dmGuilds)) {
+    for (const guild of this.#searchOrder(guilds)) {
       if (guild !== this.#event.guild && await this.#otherGuild(guild)) continue;
       try {
         return { guild, found: await this.#call("View Channel", guild, () => get(guild)) };
@@ -2589,6 +2709,7 @@ export class DiscordBotHost implements DiscordHost {
   async #eventPlace(guild: Snowflake, checked: CheckedEvent): Promise<Record<string, unknown>> {
     if (checked.location !== undefined) return { entity_type: EntityType.EXTERNAL, channel_id: null, entity_metadata: { location: checked.location } };
     if (checked.channel === undefined) return {};
+    await this.#pageChannel(checked.channel);
     const raw = await this.#call("View Channel", guild, () => this.#rest.get<RawChannel>(`/channels/${checked.channel}`));
     if (raw.guild_id !== guild) throw new HostError("an event's channel must be in the event's server");
     if (raw.type !== 2 && raw.type !== 13) throw new HostError("an event's channel is a voice or stage channel; for anywhere else, give a location (a place or a link)");

@@ -2,10 +2,11 @@
 // which opens the appeal form. It works after a ban: answering a press, and editing the message it is on, need no
 // shared server. A member still in the server (a strike or a timeout) gets a ticket when the Tickets module is in the
 // bot (`tickets:open`, with Accept and Keep it on its row); otherwise, and always for kicks and bans, staff get an
-// appeal card. A kicked or banned member sees the answer with Check my appeal on their DM. Moderators are never named
+// appeal card. Every member sees the answer with Check my appeal on their DM, which their appeal's reply says; one
+// still in the server is told by DM too when the bot can reach them, and staff read which. Moderators are never named
 // to the member. Answering an appeal and stopping a member's appeals are plain functions (answerAppeal, stopAppeals:
 // see staff.ts), which take no Discord event.
-import { appealStatus, markAppealSubmitted, queueAppeal, receipt, takeAppeals } from "./appeal-inbox.ts";
+import { APPEAL_QUEUED, appealStatus, markAppealSubmitted, queueAppeal, receipt, takeAppeals } from "./appeal-inbox.ts";
 import type { Ctx, InteractionEvent, Row } from "camel-bots";
 import { COLORS, fitText, privately, userMention, type Events } from "../core/index.ts";
 import { APPEAL_DAYS, APPEALS_AS_TICKETS } from "./config.ts";
@@ -35,6 +36,8 @@ export async function submitAppeal(event: InteractionEvent, ctx: Ctx, core: ModC
   if (core.storage === "server" && !event.guild) {
     const text = await queueAppeal(ctx, guild, caseId, event);
     await ctx.reply({ ...privately(text), ...(text === APPEAL.already ? {} : { components: [checkRow(guild, caseId)] }) });
+    // The DM they pressed Appeal on keeps Check my appeal, as the reply (gone when the DM reloads) has it.
+    if (text === APPEAL_QUEUED) await keepCheck(event, ctx, guild, caseId, event.at ?? Date.now());
     return;
   }
   const settings = await core.settings(guild);
@@ -59,14 +62,22 @@ export async function submitAppeal(event: InteractionEvent, ctx: Ctx, core: ModC
   if (!appeal.gone && APPEALS_AS_TICKETS) {
     const ticket = await deliverAppeal(ctx, core, c, appeal, event.user.name, name);
     // The form is answered too (the DM says the same): where their ticket is.
-    if (ticket) return void (await ctx.reply(privately(APPEAL.ticket(name, `<#${ticket}>`))));
+    if (ticket) {
+      await ctx.reply(privately(APPEAL.ticket(name, `<#${ticket}>`)));
+      return void (await keepCheck(event, ctx, guild, caseId, appeal.at));
+    }
   }
   await postAppealCard(ctx, core, server, settings, { ...c, appeal: JSON.stringify(appeal) }, appeal);
-  if (appeal.gone && event.message) {
-    await ctx.discord.edit(event.message.id, { content: APPEAL.sentLine(appeal.at), components: [checkRow(guild, caseId)] }).catch(() => undefined);
-    return void (await ctx.reply(privately(APPEAL.sentGone(name))));
-  }
   await ctx.reply(privately(APPEAL.sent(name)));
+  await keepCheck(event, ctx, guild, caseId, appeal.at);
+}
+
+/**
+ * Every appeal's DM keeps Check my appeal, where its answer is read whatever else tells them (a DM, a ticket): its
+ * Appeal button becomes Check my appeal, only once the appeal is delivered and answered (Discord's edit can't be undone).
+ */
+async function keepCheck(event: InteractionEvent, ctx: Ctx, guild: string, caseId: number, at: number): Promise<void> {
+  if (event.message) await ctx.discord.edit(event.message.id, { content: APPEAL.sentLine(at), components: [checkRow(guild, caseId)] }).catch(() => undefined);
 }
 
 const checkRow = (guild: string, caseId: number): Row => ({ type: "row", components: [{ type: "button", customId: `moderation:check:${guild}:${caseId}`, label: APPEAL.check, style: "secondary" }] });
@@ -95,7 +106,7 @@ export async function deliverAppeal(ctx: Ctx, core: ModCore, c: Case, appeal: Ap
   });
   if (!result || !("opened" in result)) return null;
   await saveAppeal(ctx, c, { ...appeal, ticket: result.opened.number, ticketChannel: result.opened.channel });
-  await tell(ctx, c.user_id, APPEAL.ticket(server, `<#${result.opened.channel}>`));
+  await tell(ctx, c.user_id, { content: APPEAL.ticket(server, `<#${result.opened.channel}>`), components: [checkRow(c.guild_id, c.case_id)] });
   return result.opened.channel;
 }
 

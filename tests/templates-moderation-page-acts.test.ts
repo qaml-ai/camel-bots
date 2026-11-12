@@ -1,7 +1,8 @@
 // The moderation dashboard's methods (templates/lib/moderation/dashboard.ts) against the cards' own buttons. Two rigs
 // are seeded the same way; the card's button is pressed in one and the page's method called in the other (by the
 // bot's owner, as camel calls it), and what each did is compared: the cases after, the rules' tuning, the DMs sent or
-// queued, what Discord was asked to do, and the card in Mod alerts drawn again. Then Allow appeals, the methods'
+// queued, what Discord was asked to do, and the card in Mod alerts drawn again. Then every appeal's answer read with
+// Check my appeal (and what staff read when the member's DM didn't go), Allow appeals, the methods'
 // refusals in the page's words (copy.ts PAGE, the spec's 4.3), an appeal that became a ticket, and an old tab's call
 // with no fields. The rig is the moderation tests' (templates-moderation-rig.ts).
 import { test } from "node:test";
@@ -10,8 +11,9 @@ import { assembleTemplate } from "../src/templates/assemble.ts";
 import { components, IDS, TemplateRig, type PageAs, type PagePerson, type Run } from "./template-harness.ts";
 import {
   A, all, ALERTS, B, BO, C, calls, cases, CY, DAY, decideWith, deletedIds, fireTimers, host, HOUR, message, MODERATOR, newAccount, NSFW, ok, pastStrike,
-  replyText, rigWith, send, setRow, skip, snowflake, TIMED_OUT, type Person,
+  replyText, rigWith, send, setRow, skip, snowflake, TIMED_OUT, type Person, type Sent,
 } from "./templates-moderation-rig.ts";
+import { PAGE_DM_ELSEWHERE } from "../src/discord/host.ts";
 
 const options = { skip, timeout: 180_000 };
 const GUILD = IDS.guildA;
@@ -845,6 +847,119 @@ test("Accept, Keep it and Stop appeals on the page do what the appeal card's but
   assert.equal(page.cards.length, 2, "both appeal cards drawn answered");
 });
 
+// ── Every appeal's answer is read with Check my appeal ──
+
+const DM_CHANNEL = "200000000000000077";
+/** A press or the Appeal form on the member's DM `dm` (the bot's message to them), as Discord sends it: no server. */
+const onDm = (rig: TemplateRig, user: Person, customId: string, dm: string, form?: Record<string, string>) => send(rig, {
+  kind: "interaction", guild: null, channel: DM_CHANNEL, user, customId, interaction: { id: snowflake(), token: "rig" }, message: { id: dm },
+  ...(form ? { modal: "moderation-appeal", fields: form } : {}),
+});
+/** Whether a message has the case's Check my appeal button. */
+const hasCheck = (message: unknown, caseId: number) => components(message).some(found => found.customId === `moderation:check:${GUILD}:${caseId}` && found.label === "Check my appeal");
+/** The member's DM `dm` as the run edited it, once, and Discord took the edit (the module's catch would hide a refused one). */
+function editedDm(run: Run, dm: string): Sent {
+  const edits = calls(run, "edit").filter(call => call.args[1] === dm);
+  assert.equal(edits.length, 1, "the DM they pressed is edited once");
+  assert.ok(run.actions.some(action => action.type === "edit" && (action as { messageId?: string }).messageId === dm), "Discord took the edit");
+  return edits[0]!.args[2] as Sent;
+}
+
+test("Every appeal says its answer comes with Check my appeal, and the page never says the member was DMed when they weren't: a timeout's, a strike's and a ban's appeal from the DM, and one the server's alarm imports, each answered and its DM pressed showing Check my appeal; staff whose page can't DM them read \"Couldn't DM them\", a DM that goes \"Told them by DM.\", and Check my appeal shows the answer", options, async () => {
+  const SENT = "Your appeal is with the staff of **Test server**. You'll see the answer when you press **Check my appeal** on this message.";
+  const SENT_LINE = /^Appeal sent <t:\d+(:[a-zA-Z])?>\. You'll see the answer when you press Check my appeal on this message\.$/;
+  const QUEUED = "Your appeal is sent. You'll see the answer when you press Check my appeal on this message.";
+  const KEPT = "The staff of **Test server** looked at your appeal and kept their decision.";
+  const NOT_DMED = "Kept. Couldn't DM them. They'll see it when they press Check my appeal.";
+  const form = { what: "I didn't mean it", why: "It won't happen again" };
+  const gus = newAccount(300, "Gus");
+
+  // The bot's storage: the form is answered in the DM it was sent from.
+  const { files } = await assembleTemplate(["moderation"]);
+  const bot = files["bot.ts"]!.replace(', { storage: "server" }', "");
+  assert.notEqual(bot, files["bot.ts"], "the bot's own storage");
+  const rig = await rigWith({ ...files, "bot.ts": bot });
+  try {
+    decideWith(rig, {});
+    ok(await rig.command("mod timeout", { member: IDS.cy, duration: "1h", reason: "loud" }));
+    const timeout = lastCase(rig, IDS.cy);
+    ok(await rig.command("mod warn", { member: IDS.cy, reason: "be kind" }));
+    const strike = lastCase(rig, IDS.cy);
+    ok(await rig.command("mod ban", { member: gus.id, reason: "spam" }));
+    const ban = lastCase(rig, gus.id);
+    const dms = new Map<number, string>();
+    for (const [c, who] of [[timeout, CY], [strike, CY], [ban, gus]] as const) {
+      const dm = snowflake();
+      dms.set(c, dm);
+      const sent = await onDm(rig, who, `moderation:appeal:${GUILD}:${c}`, dm, form);
+      ok(sent);
+      assert.equal(replyText(sent), SENT, `case ${c}: the reply says where the answer is`);
+      const edited = editedDm(sent, dm);
+      assert.match(edited.content ?? "", SENT_LINE);
+      assert.ok(hasCheck(edited, c), `case ${c}: the DM they pressed keeps Check my appeal`);
+    }
+
+    // Staff (Bo, Manage Server) answer from the page, which DMs only members of its server: Cy's DM is refused.
+    rig.refusals.set(`dm:${IDS.cy}`, PAGE_DM_ELSEWHERE);
+    const kept = await method(rig, "appeal", { case: timeout, answer: "keep" }, "manager");
+    ok(kept);
+    assert.deepEqual(calls(kept, "dm").map(call => call.args[0]), [IDS.cy], "the DM was tried");
+    assert.equal(answerText(kept), NOT_DMED, "never \"Told them by DM.\"");
+    rig.refusals.delete(`dm:${IDS.cy}`);
+    // A DM that goes says so.
+    const accepted = await method(rig, "appeal", { case: strike, answer: "accept" });
+    ok(accepted);
+    assert.equal(answerText(accepted), "Accepted. Told them by DM.");
+    // A ban's: no DM is tried, and the words say where they read it.
+    const keptBan = await method(rig, "appeal", { case: ban, answer: "keep" }, "manager");
+    ok(keptBan);
+    assert.deepEqual(calls(keptBan, "dm"), []);
+    assert.equal(answerText(keptBan), "Kept. They'll see it when they press Check my appeal.");
+    for (const run of [kept, accepted, keptBan]) assert.deepEqual(wordProblems(answerText(run)), [], answerText(run));
+
+    // Check my appeal, on the DM each pressed: the answer, whether or not a DM told them.
+    const check = async (c: number, who: Person) => {
+      const run = await onDm(rig, who, `moderation:check:${GUILD}:${c}`, dms.get(c)!);
+      ok(run);
+      return replyText(run);
+    };
+    assert.equal(await check(timeout, CY), KEPT);
+    assert.match(await check(strike, CY), /^\*\*Good news\.\*\* The staff of \*\*Test server\*\* accepted your appeal\. The strike is gone\./);
+    assert.equal(await check(ban, gus), KEPT);
+  } finally { rig.close(); }
+
+  // The server's storage: the DM's form is queued, and the server's alarm imports it.
+  const server = await rigWith();
+  try {
+    decideWith(server, {});
+    ok(await server.command("mod timeout", { member: IDS.cy, duration: "1h", reason: "loud" }));
+    const c = lastCase(server, IDS.cy), dm = snowflake();
+    const queued = await onDm(server, CY, `moderation:appeal:${GUILD}:${c}`, dm, form);
+    ok(queued);
+    assert.equal(replyText(queued), `${QUEUED}\nCheck my appeal`, "the reply, and its button");
+    assert.ok(hasCheck((queued.actions.find(action => action.type === "reply") as { message?: unknown } | undefined)?.message, c), "the reply has Check my appeal");
+    const edited = editedDm(queued, dm);
+    assert.match(edited.content ?? "", SENT_LINE);
+    assert.ok(hasCheck(edited, c), "the DM they pressed keeps Check my appeal");
+
+    const imported = (await server.alarm("moderation:appeals"))!;
+    ok(imported);
+    const told = calls(imported, "dm").filter(call => call.args[0] === IDS.cy).map(call => call.args[1] as Sent);
+    assert.deepEqual(told.map(message => message.content), [SENT], "the import tells them where the answer is");
+    assert.ok(hasCheck(told[0], c), "the import's DM has Check my appeal");
+
+    server.refusals.set(`dm:${IDS.cy}`, PAGE_DM_ELSEWHERE);
+    const kept = await method(server, "appeal", { case: c, answer: "keep" }, "manager");
+    ok(kept);
+    assert.deepEqual(calls(kept, "dm").map(call => call.args[0]), [IDS.cy]);
+    assert.equal(answerText(kept), NOT_DMED);
+    server.refusals.delete(`dm:${IDS.cy}`);
+    const checked = await onDm(server, CY, `moderation:check:${GUILD}:${c}`, dm);
+    ok(checked);
+    assert.equal(replyText(checked), `Recorded staff answer. Later bans or timeouts may have changed your access.\n\n${KEPT}`);
+  } finally { server.close(); }
+});
+
 test("End raid mode on the page does what the raid card's End raid mode does: raid mode off, the raid ended, its card drawn ended", options, async () => {
   const people = raiders();
   const { page } = await sameAsCard({
@@ -1118,7 +1233,7 @@ test("Allow appeals on the page undoes Stop their appeals: a later appeal is tak
 
     const again = await appealFrom(rig, second, CY);
     ok(again);
-    assert.equal((calls(again, "dm").at(-1)?.args[1] as { content: string }).content, "Your appeal is with the staff of **Test server**. You'll hear back here.");
+    assert.equal((calls(again, "dm").at(-1)?.args[1] as { content: string }).content, "Your appeal is with the staff of **Test server**. You'll see the answer when you press **Check my appeal** on this message.");
     assert.ok(appealOf(rig, second), "their appeal is kept");
   } finally { rig.close(); }
 });

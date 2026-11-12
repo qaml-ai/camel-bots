@@ -1119,3 +1119,76 @@ saved kit 4 pages serves their stored trees as they are, and its checks don't kn
 - Reorder's `ids` and one-kind-of-caller rules aren't enforced.
 The older compiler refuses those page files at the next save. Rolling the API back is safe only before bots save kit 4
 pages; after that, roll forward.
+
+## Pages opened by others stay in their server
+
+Status: built (2026-11-12). A page call carries `call.guild.id`, and its args are whatever the viewer's browser sent.
+Before this, a handler written innocently (`getChannel(args.channel)`, `fetchMessages(row.channel)`, a live preview's
+picked channel) read or acted in any server the bot's app is in when it was given that server's ids: a member of one
+server could see another server's channels and messages, or have the bot post, ban or DM there. Kit 4's review found
+it (Finding 1 of its round A2); P7b and P8 limit which pages strangers see, and per-server storage keeps rows apart,
+but neither covers Discord.
+
+**The rule.** A page call made with rights other than `owner` reaches Discord only in `call.guild.id`. `owner` is the
+bot's owner or an editor in any server but one that added the bot through its public link (`pageRightsFor` in
+`src/api/guild-access.ts`); everyone else is a manager or a member, the owner and editors included in a link-added
+server. Anything outside throws a `HostError` the handler can catch: "A page call made with a server admin's or
+member's rights (call.rights) reaches only its own server (call.guild.id), and that is outside it.", or for a channel
+"…reaches only its own server's channels and threads (call.guild.id), and that channel isn't one of them." The words
+are the same whether the id is another server's, one the bot can't see, or made up. The live host keeps the
+rule (`#pageScoped` in `src/discord/host.ts`), so it holds for every handler, data and methods alike, whatever its code
+does. The rights are read at each check: the call's authorization sets them after the host is made.
+
+**How a call names its server.**
+- A `guild` argument (or none: the call's own) must be the call's server. It is checked before the bot's servers are
+  read, so the words are the same for a server the bot is in and one it isn't.
+- A channel or thread id, before anything else is asked about it: the call's own (an Activity's channel), our
+  database (bound and made channels, `channelGuild`), the call's server's listing of its channels and open threads, or
+  a thread the gateway saw under one of them. An id in none of them (an archived thread, a channel made since the
+  listing, another server's) is read once, as a page lookup, and refused unless Discord says it is in the call's
+  server; a DM channel or an id Discord doesn't show the app is refused too. Messages, pins and reactions are named
+  through their channel, so they
+  follow it, and so do a category, a parent, a voice channel to move someone to, a channel to read permissions in, and
+  an event's channel.
+- An id that doesn't say its server (a role to edit or delete, an emoji, a sticker, a scheduled event) is looked for in
+  the call's server only, not in the bot's others.
+- Members and roles in a server are read and changed through that server, so the server argument decides.
+- Voice (`ctx.voice`) goes through the same checks: `ctx.voice.list()` lists only the call's own server's call.
+  Roblox ranks and ER:LC commands are refused for another server, but what they act on (the bot's Roblox group, its
+  ER:LC server) is the bot's own, not a Discord server's, so a page that offers them offers them to everyone it lets
+  in.
+
+**DMs.** `dm` goes only to members of the call's server, the viewer included: the member read `dm` already made first
+(the event's server) is the only one, and someone who isn't in it is told "A page call made with a server admin's or
+member's rights (call.rights) DMs only members of its own server (call.guild.id)." In a server that added the bot
+through its link, a page DMs only the person who opened it, as other events there do. `sharesServer` and
+`ctx.roblox.linked` answer for that server alone. The moderation template's dashboard tells someone the answer to their appeal by DM:
+once they are banned they aren't a member, so that DM fails, the done words say "Couldn't DM them. They'll see it when
+they press Check my appeal.", and every appeal's reply says from the start that its answer is read there (template
+version 22). Letting a page in one server DM the members of the bot's other servers would let a stranger's page
+message the owner's community in the bot's name.
+
+**Calls with no server**, such as `authorizeLink`, stay allowed: they neither read nor act in another server.
+
+**Previews** never reach Discord (`RecordingDiscordHost`), whoever the owner looks at a preview as, so nothing changes
+there.
+
+**Cost.** The common case asks Discord nothing about an id: the event, our database or the listing answers. The
+listing (`serverChannelIds` in `src/discord/channel-lookups.ts`: `GET /guilds/{g}/channels` and `/threads/active`) is
+shared by every event on the node for that app and server, read at most once every 5 seconds whoever asks (a read under
+way, or its failure, answers the others), and kept 30 seconds for ids it holds; the event whose read goes out pays one
+of its 200 Discord actions. An id the listing lacks costs one read of it, shared with the call's own (`#rawChannel`), as
+a page lookup does in §10: one of the event's actions, and room in the bot's action window only while it is under half
+full (`PAGE_LOOKUP_SHARE`; past it, "slow down" and `limit_hit` `page_lookups`). A 403 or 404 is remembered for a minute
+per bot and channel (`channel-lookups.ts`), so the same id asks once. That bounds what a page can make Discord answer
+with a 403, which counts against the node's address (10,000 in 10 minutes, `src/discord/invalid-requests.ts`), below
+what a bot's own commands can. Looking for a role, emoji or person in one server instead of several asks Discord less
+than before. A listing or read that fails for another reason is "Couldn't check which server that channel is in. Try
+again shortly.", never a pass.
+
+**What it doesn't cover.** What a page method stores or starts runs later with the bot's normal reach: an id saved in
+a row or a setting, an alarm, an agent turn (its tools' events aren't page events, and `stop` and `reset` act on the
+bot's own agent keys). The guide still says to check `args`. Each server's own Settings are checked by the server as
+before.
+
+**Rolling back** needs no migration. A rolled-back API lets page handlers reach other servers again.

@@ -601,8 +601,8 @@ test("32, 33: a banned member appeals from their DM: the card shows who decided 
     const dmId = snowflake();
     const submitted = await inDm(rig, String(appeal.customId), { modal: "moderation-appeal", messageId: dmId, fields: { what: "I posted <@300000000000000003> https://x.example once", why: "It was a mistake" } });
     ok(submitted);
-    assert.match(replyText(submitted), /submitted/);
-    assert.ok(components(submitted.actions[0] && (submitted.actions[0] as { message?: unknown }).message).some(c => c.label === "Check my appeal"));
+    assert.equal(replyText(submitted), "Your appeal is sent. You'll see the answer when you press Check my appeal on this message.\nCheck my appeal");
+    assert.ok(components((submitted.actions.find(action => action.type === "reply") as { message?: unknown } | undefined)?.message).some(c => c.label === "Check my appeal"));
     const sent = (await rig.alarm("moderation:appeals"))!;
     ok(sent);
     assert.ok(components(calls(sent, "dm").at(-1)?.args[1]).some(c => c.label === "Check my appeal"));
@@ -667,8 +667,10 @@ test("33a: with Tickets, a timed-out member's appeal opens an appeal ticket (no 
     const opened = JSON.parse(appeal.logs.find(line => line.includes("opened "))!.replace(/^.*opened /, ""));
     assert.deepEqual([opened.type, opened.from, opened.ref, opened.answer], ["appeal", "moderation", `case:${caseId}`, false]);
     assert.deepEqual(cards(appeal), [], "no appeal card");
-    assert.match((calls(appeal, "dm").at(-1)?.args[1] as Sent).content ?? "", /^Your appeal is with the staff of Test server\. They opened a ticket for it: <#200000000000000099>\.$/, "the member's form is answered");
-    assert.match(String(calls(appeal, "dm")[0]?.args[1]), /They opened a ticket for it: <#200000000000000099>/);
+    assert.match((calls(appeal, "dm").at(-1)?.args[1] as Sent).content ?? "", /^Your appeal is with the staff of Test server\. They opened a ticket for it: <#200000000000000099>\. You'll see the answer there and when you press Check my appeal\.$/, "the member's form is answered");
+    const ticketDm = calls(appeal, "dm")[0]?.args[1] as Sent;
+    assert.match(ticketDm.content ?? "", /They opened a ticket for it: <#200000000000000099>/);
+    assert.ok(components(ticketDm).some(c => c.customId === `moderation:check:${IDS.guildA}:${caseId}`), "the ticket's DM has Check my appeal");
     const accept = await rig.click(`moderation:acc:${caseId}`, { modal: "moderation-answer", fields: { note: "" }, user: ADA });
     ok(accept);
     const closed = JSON.parse(accept.logs.find(line => line.includes("closed "))!.replace(/^.*closed /, ""));

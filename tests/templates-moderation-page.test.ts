@@ -600,7 +600,7 @@ test("a staff warn whose step timed them out: its Undo line and its appeal's Acc
     notes: JSON.stringify({ kind: "staff", embed: { title: "Strike · by Ada" } }), at: now - 60_000,
     appeal: JSON.stringify({ what: "sorry", why: "", at: now, dm: "", gone: false }) });
   const detail = await read(rig, "case", { case: 1 });
-  assert.equal(detail.accept_line, "The strike comes off. Their timeout is lifted too, unless it was changed since. Bo is told by DM.");
+  assert.equal(detail.accept_line, "The strike comes off. Their timeout is lifted too, unless it was changed since. Bo is told by DM when the bot can reach them, and sees it when they press Check my appeal.");
   rig.exec("update moderation_cases set appeal = '' where guild_id = ? and case_id = 1", GUILD);
   assert.equal((await read(rig, "case", { case: 1 })).undo_line, "The strike comes off. Their timeout is lifted, unless it was changed since.");
 });
@@ -777,9 +777,9 @@ test("Appeals: those waiting, oldest appeal first, each with its case's words (H
       accept_line: "The ban is lifted. They need an invite to join again. You can paste one in the note. Bo sees it when they press Check my appeal.",
       keep_line: "Bo sees it when they press Check my appeal." },
     { ...head(15, "Cy"), headline: "Timed out by Ada", appeal: "I was quiet", what: "Timed out for 1 hour", can_answer: true, can_accept: true,
-      accept_line: `${TIMEOUT_UNDO} Cy is told by DM.`, keep_line: "Cy is told by DM." },
+      accept_line: `${TIMEOUT_UNDO} Cy is told by DM when the bot can reach them, and sees it when they press Check my appeal.`, keep_line: "Cy is told by DM when the bot can reach them, and sees it when they press Check my appeal." },
     { ...head(2, "Bo"), headline: "Removed by the bot", appeal: "That word was a name", what: "Removed", rule: "No blocked words", can_answer: true, can_accept: true,
-      accept_line: "The strike comes off. Bo is told by DM.", keep_line: "Bo is told by DM." },
+      accept_line: "The strike comes off. Bo is told by DM when the bot can reach them, and sees it when they press Check my appeal.", keep_line: "Bo is told by DM when the bot can reach them, and sees it when they press Check my appeal." },
   ] });
   assert.ok(answer.rows.every((row: Answer, i: number) => row.id === row.case_id && (i === 0 || row.appeal_at >= answer.rows[i - 1].appeal_at)));
 });
@@ -955,11 +955,11 @@ test("the case window, field by field: the message and its rule, where it was, w
     accept_line: "The ban is lifted. They need an invite to join again. You can paste one in the note. Bo sees it when they press Check my appeal.", keep_line: "Bo sees it when they press Check my appeal." });
   assert.deepEqual(await detail(17), { has_message: false, reason: "Spam", stands_line: "It still stands.", ...none, can_undo: true, undo_line: UNBAN, undo_cases: 1 });
   assert.deepEqual(appealed(await detail(15)), { has_message: false, reason: "Too loud", appeal_what: "I was quiet", appeal_why: "Please",
-    ...none, can_answer: true, can_accept: true, can_stop: true, accept_line: `${TIMEOUT_UNDO} Cy is told by DM.`, keep_line: "Cy is told by DM." });
+    ...none, can_answer: true, can_accept: true, can_stop: true, accept_line: `${TIMEOUT_UNDO} Cy is told by DM when the bot can reach them, and sees it when they press Check my appeal.`, keep_line: "Cy is told by DM when the bot can reach them, and sees it when they press Check my appeal." });
   // An older removal Ada marked a right call, now appealed: its text is gone, and its card kept no Why, so none.
   assert.deepEqual(appealed(await detail(2)), { has_message: true, gone_line: gone, rule: "No blocked words", ...at(A),
     appeal_what: "That word was a name", ...none, can_answer: true, can_accept: true, can_stop: true,
-    accept_line: "The strike comes off. Bo is told by DM.", keep_line: "Bo is told by DM." });
+    accept_line: "The strike comes off. Bo is told by DM when the bot can reach them, and sees it when they press Check my appeal.", keep_line: "Bo is told by DM when the bot can reach them, and sees it when they press Check my appeal." });
   assert.deepEqual(await detail(8), { has_message: true, gone_line: gone, rule: "No invites to other servers", stands_line: "You kept the decision after their appeal.",
     appeal_what: "It was my own server", answer_line: "Kept by you. Their note: Ask first.", ...none, can_stop: true });
   assert.deepEqual(await detail(10), { has_message: true, gone_line: gone, rule: "No blocked words", ...at(A), stands_line: "Undone by you.", ...none });

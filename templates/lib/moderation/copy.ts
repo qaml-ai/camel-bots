@@ -109,10 +109,10 @@ export const DM = {
 
 export const APPEAL = {
   button: "Appeal", check: "Check my appeal",
-  sent: (server: string) => `Your appeal is with the staff of **${server}**. You'll hear back here.`,
-  sentGone: (server: string) => `Your appeal is with the staff of **${server}**. You'll see the answer when you press **Check my appeal** on this message.`,
+  /** Every appeal's answer is kept for Check my appeal: a DM can't reach someone who is banned, kicked or gone. */
+  sent: (server: string) => `Your appeal is with the staff of **${server}**. You'll see the answer when you press **Check my appeal** on this message.`,
   sentLine: (at: number) => `Appeal sent ${timestamp(at)}. You'll see the answer when you press Check my appeal on this message.`,
-  ticket: (server: string, channel: string) => `Your appeal is with the staff of ${server}. They opened a ticket for it: ${channel}.`,
+  ticket: (server: string, channel: string) => `Your appeal is with the staff of ${server}. They opened a ticket for it: ${channel}. You'll see the answer there and when you press Check my appeal.`,
   waiting: "Staff haven't answered yet. Check again later.",
   already: "You already appealed this.",
   off: (server: string) => `Appeals are off in ${server}.`,
@@ -138,7 +138,7 @@ export const APPEAL = {
     kick: "looked at your appeal and took back the kick on your record", timeoutStays: "looked at your appeal and took back the timeout on your record",
   },
   kept: (server: string) => `The staff of **${server}** looked at your appeal and kept their decision.`,
-  toldDm: "Told them by DM.", toldCheck: "They'll see it when they press Check my appeal.", toldNot: "Couldn't tell them. Their DMs are closed.",
+  toldDm: "Told them by DM.", toldCheck: "They'll see it when they press Check my appeal.", toldNot: "Couldn't DM them. They'll see it when they press Check my appeal.",
 };
 
 // ── Staff: cards ──
@@ -487,7 +487,7 @@ export const PAGE = {
   withStrikes: (k: number, name: string, n: number, then: string) => `With ${k === 1 ? "a strike" : "2 strikes"}, ${name} is at ${plural(n, "strike")}${then}.`,
   thenTimeout: (step: string) => ` and gets a ${step}`,
   thenKick: " and is kicked", thenBan: " and is banned",
-  keepLine: (name: string, gone: boolean) => gone ? `${name} sees it when they press Check my appeal.` : `${name} is told by DM.`,
+  keepLine: (name: string, gone: boolean) => gone ? `${name} sees it when they press Check my appeal.` : `${name} is told by DM when the bot can reach them, and sees it when they press Check my appeal.`,
   accept: {
     ban: "The ban is lifted. They need an invite to join again. You can paste one in the note.",
     kick: "Being kicked can't be taken back, so this only marks it. They can join again with an invite.",

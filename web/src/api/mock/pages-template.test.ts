@@ -256,13 +256,13 @@ describe("the moderation template's page in the mock", () => {
     expect(appealed.map(c => [c.case_id, c.appeal!.gone])).toEqual(appealed.map(c => [c.case_id, c.kind === "kick" || c.kind === "ban"]));
     expect([appealed.some(c => c.appeal!.gone), appealed.some(c => !c.appeal!.gone)]).toEqual([true, true]);
     expect(appealed.filter(c => c.appeal!.gone && c.appeal!.ticket)).toEqual([]);
-    // dax's ban, in its window and on its Appeals row: both lines say Check my appeal; tov's removal: by DM.
+    // dax's ban, in its window and on its Appeals row: both lines say Check my appeal; tov's removal: by DM when it can, and Check my appeal.
     const CHECK = "dax sees it when they press Check my appeal.";
     const rows = read(book, "moderation_cases", { view: "appeals", page: 1, limit: 10 }).rows as Answer[];
     for (const lines of [read(book, "moderation_case", { case: 1226 }), rows.find(row => row.case_id === 1226)!]) {
       expect(lines).toMatchObject({ accept_line: `The ban is lifted. They need an invite to join again. You can paste one in the note. ${CHECK}`, keep_line: CHECK });
     }
-    expect(read(book, "moderation_case", { case: 1225 }).keep_line).toBe("tov is told by DM.");
+    expect(read(book, "moderation_case", { case: 1225 }).keep_line).toBe("tov is told by DM when the bot can reach them, and sees it when they press Check my appeal.");
     // The answers' done words say the same.
     expect(call(book, "moderation_appeal", { case: 1226, answer: "accept", note: "Welcome back." })).toEqual({ done: "Accepted. They'll see it when they press Check my appeal." });
     expect(call(book, "moderation_appeal", { case: 1225, answer: "keep" })).toEqual({ done: "Kept. Told them by DM." });

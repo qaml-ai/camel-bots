@@ -12,11 +12,54 @@ export async function lookupChannel<T>(rest: DiscordRest, bot: string, channel: 
   try { return await rest.get<T>(`/channels/${channel}`); }
   catch (error) {
     if (error instanceof DiscordApiError && (error.status === 403 || error.status === 404)) {
-      await take();
+      // Remembered before it is charged: a charge refused (the window full) must not let the same probe go out again.
       if (refused.size >= 10_000) for (const [key, row] of refused) if (row.until <= now) refused.delete(key);
       if (refused.size >= 10_000) refused.delete(refused.keys().next().value!);
       refused.set(key, { until: now + 60_000, error });
+      await take();
     }
     throw error;
   }
+}
+
+/** How often a server's listing may be read again (`serverChannelIds`), and how long one is kept for ids it has. */
+export const LISTING_REREAD_MS = 5_000;
+export const LISTING_KEEP_MS = 30_000;
+const LISTINGS = 256;
+const listings = new Map<string, { at: number; ids: Promise<ReadonlySet<string>> }>();
+
+/**
+ * The ids of a server's channels and open threads, as the app sees them: what a page call made by anyone but the
+ * bot's owner checks a channel against (host.ts `#pageChannel`). Read at most once per LISTING_REREAD_MS per app and
+ * server, whoever asks (a read under way, or one that ended in that time, answers the others, its failure too), and
+ * kept LISTING_KEEP_MS while it holds the id asked for. So ids that aren't there (another server's, made up) never
+ * make a call ask Discord about them; `take` is told when this asker's read goes to Discord.
+ */
+export function serverChannelIds(rest: DiscordRest, app: string, guild: string, id: string, take: () => void): Promise<ReadonlySet<string>> {
+  const key = `${rest.baseUrl}:${app}:${guild}`, kept = listings.get(key), now = Date.now();
+  if (kept && kept.at > now - LISTING_REREAD_MS) return kept.ids;
+  const again = () => readListing(rest, key, guild, take);
+  if (kept && kept.at > now - LISTING_KEEP_MS) return kept.ids.then(ids => ids.has(id) ? ids : again(), again);
+  return again();
+}
+
+/** Forgets every server's listing (tests). */
+export function forgetServerListings(): void { listings.clear(); }
+
+function readListing(rest: DiscordRest, key: string, guild: string, take: () => void): Promise<ReadonlySet<string>> {
+  // Checked and set with no await between: a read under way answers whoever asks after it started.
+  const kept = listings.get(key), now = Date.now();
+  if (kept && kept.at > now - LISTING_REREAD_MS) return kept.ids;
+  take();
+  for (const [old, entry] of listings) if (entry.at <= now - LISTING_KEEP_MS) listings.delete(old);
+  if (listings.size >= LISTINGS) listings.delete(listings.keys().next().value!);
+  const ids = Promise.all([
+    rest.get<Array<{ id: string }>>(`/guilds/${guild}/channels`),
+    rest.get<{ threads?: Array<{ id: string }> }>(`/guilds/${guild}/threads/active`),
+  ]).then(([channels, active]) => new Set([...channels, ...active.threads ?? []].map(channel => channel.id)) as ReadonlySet<string>);
+  listings.delete(key);
+  listings.set(key, { at: now, ids });
+  // Its failure answers the others for LISTING_REREAD_MS without an unhandled rejection.
+  ids.catch(() => {});
+  return ids;
 }
