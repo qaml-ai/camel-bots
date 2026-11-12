@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { PageNode } from "@shared/pages";
 import type { PageMentions } from "@/api/pages";
 import { KIT4_PARTS_TREES, kit4PartsBook, kit4PartsCall, kit4PartsData } from "@/api/mock/pages-kit4-parts";
@@ -8,7 +8,16 @@ import { gripKey, landing, moved, MOST_REORDERED, reorderable, reorderSpec, type
 import { countWords } from "./render";
 import { Saves } from "./saves";
 import { html, lit, ready, treeOf } from "./test-host";
-import { roleIdOf } from "./markdown-view";
+import { cutAt, piecesOf, roleIdOf } from "./markdown-view";
+import { toastEnded } from "./saves";
+
+const toasts = vi.hoisted(() => [] as Array<{ kind: string; title: string; options: Record<string, unknown> }>);
+vi.mock("sonner", () => ({
+  toast: Object.assign((title: string, options: Record<string, unknown> = {}) => toasts.push({ kind: "plain", title, options }), {
+    error: (title: string, options: Record<string, unknown> = {}) => toasts.push({ kind: "error", title, options }),
+    success: (title: string, options: Record<string, unknown> = {}) => toasts.push({ kind: "success", title, options }),
+  }),
+}));
 
 /** Kit 4's display parts as the page draws them (docs/design/pages.md, Kit 4): Switch, reorder, role pills, markdown, tab counts, four columns. */
 
@@ -269,9 +278,58 @@ describe("markdown on a page (spec 7)", () => {
   it("draws a Table cell's marks on one line, cut with …, and leaves cells without the format as they are", () => {
     const out = html({ tree: tree([node("Table", { of: data(0), columns: lit([{ key: "t", label: "T" }, { key: "m", label: "M", format: "markdown" }, { key: "raw", label: "R" }]) })], 1),
       data: { 0: named([{ t: "a", m: `# Big\n**Rules** for <@${ROLE.mika}>\n- one`, raw: "**Rules**" }], MENTIONS) } });
-    expect(out).toMatch(/<span class="dash-cell-md"[^>]*>Big <strong class="dash-dcm-b">Rules<\/strong> for <span class="dash-dcm-mention">@<bdi>Mika<\/bdi><\/span> one<\/span>/);
+    expect(out).toContain('<span class="dash-md-shown">Big <strong class="dash-dcm-b">Rules</strong> for <span class="dash-dcm-mention">@<bdi>Mika</bdi></span> one</span>');
+    // The full copy, hidden, a piece at a time: what is measured.
+    expect(out).toMatch(/<span class="dash-md-size" aria-hidden="true"><span data-piece="">Big<\/span><span data-piece=""> <\/span><span data-piece=""><strong class="dash-dcm-b">Rules<\/strong><\/span>/);
     expect(out).toContain('<span class="dash-cell-text">**Rules**</span>');
     expect(plainText(flatInline(parsePageMarkdown("> **a**\n```\nb\nc\n```")))).toBe("a b c");
+  });
+});
+
+describe("a cell's line cut by whole pieces (critic 1, item 4)", () => {
+  it("splits words from the spaces between them, keeps a pill or code whole, and keeps its marks", () => {
+    const { pieces, more } = piecesOf(flatInline(parsePageMarkdown(`Read **the rules**  in <#${ROLE.mika}> \`now\``)));
+    expect(pieces.map(piece => (piece.node.k === "text" ? piece.node.v : `<${piece.node.k}>`))).toEqual(["Read", " ", "the", " ", "rules", "  ", "in", " ", "<channel>", " ", "<code>"]);
+    expect(pieces.filter(piece => piece.space)).toHaveLength(5);
+    expect(pieces[2]!.wraps.map(mark => mark.k)).toEqual(["b"]);
+    expect(more).toBe(false);
+    expect(piecesOf(flatInline(parsePageMarkdown("a ".repeat(200)))).more).toBe(true);
+  });
+  /** A cell's line as measured: each piece's right edge, the room, and the width of "…". */
+  const line = (rights: number[], room: number, dots = 10) => ({
+    clientWidth: room,
+    getBoundingClientRect: () => ({ left: 0 }),
+    querySelectorAll: () => rights.map(right => ({ getBoundingClientRect: () => ({ right }) })),
+    querySelector: () => ({ getBoundingClientRect: () => ({ width: dots }) }),
+  }) as unknown as HTMLElement;
+  const words = (list: string[]) => list.map(word => ({ space: !word.trim() }));
+  it("shows every piece when they fit, and else the most whole pieces that leave room for …, never a space before it", () => {
+    const pieces = words(["Read", " ", "the", " ", "rules", " ", "before", " ", "x"]);
+    const rights = [30, 34, 55, 59, 90, 94, 140, 144, 160];
+    expect(cutAt(line(rights, 160), pieces)).toBeNull();
+    expect(cutAt(line(rights, 150), pieces)).toBe(7);
+    expect(cutAt(line(rights, 149), pieces)).toBe(5);
+    // A pill too wide for what is left is left out whole.
+    expect(cutAt(line([30, 34, 200], 120), words(["asked", " ", "@Moderators"]))).toBe(1);
+    // A line with more pieces than were read always ends on "…".
+    expect(cutAt(line(rights, 400), pieces, true)).toBe(9);
+  });
+});
+
+describe("one toast place (critic 1, item 5)", () => {
+  const host = { t: (source: string, values?: Record<string, string | number>) => source.replace("{bot}", String(values?.bot ?? "")), isOwner: true, botName: "mochi" };
+  it("shows the bot's no, a failure and the done words at the bottom in the middle, and nothing for a call with another after it", () => {
+    toasts.length = 0;
+    toastEnded({ outcome: "refused", words: "Give it Create Public Threads first." }, false, host);
+    toastEnded({ outcome: "failed", error: { status: 500, code: "handler_error", message: "role is not defined" } }, false, host);
+    toastEnded({ outcome: "ok", done: "Previews are on." }, false, host);
+    toastEnded({ outcome: "ok", done: "Saved." }, true, host);
+    toastEnded({ outcome: "ok" }, false, host);
+    expect(toasts.map(one => [one.kind, one.title, one.options.description, one.options.position])).toEqual([
+      ["error", "mochi says", "Give it Create Public Threads first.", "bottom-center"],
+      ["error", "Couldn't do that. Try again.", "role is not defined", "bottom-center"],
+      ["success", "mochi says", "Previews are on.", "bottom-center"],
+    ]);
   });
 });
 
