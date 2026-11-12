@@ -365,6 +365,37 @@ test("L6: Warn on the page for a member whose only case is a note (no name kept)
   } finally { rig.close(); }
 });
 
+// ── Code review L10: I'm on it and It was a joke aren't one's own flag's either ──
+
+test("L10: a Check on them flag about a moderator (from before they were staff): I'm on it and It was a joke are refused to them on the card and the page, and the page offers neither; another moderator's go through", options, async () => {
+  const rig = await rigWith();
+  try {
+    const mo = newAccount(300, "Mo");
+    decideWith(rig, { selfharm: 0.95 });
+    ok(await message(rig, "i don't want to be here anymore honestly", { user: mo, id: snowflake() }));
+    const flag = cases(rig, mo.id).at(-1)!;
+    assert.equal(flag.kind, "safety");
+    decideWith(rig, {});
+    rig.roles.set(mo.id, new Set([MODERATOR]));
+    rig.inServer.set(`${GUILD}:${mo.id}`, ["manageServer", "timeout", "kick", "ban", "manageMessages"]);
+    const own = "You can't answer your own case.";
+    for (const answer of ["onit", "joke"]) {
+      assert.equal(replyText(await press(rig, `moderation:${answer}:${flag.case_id}`, flag.card_id, { user: mo })), own);
+      refused(await asManager(rig, mo, "method", "answer", { case: flag.case_id, answer }), own);
+    }
+    const list = await asManager(rig, mo, "data", "cases", { view: "open" });
+    ok(list);
+    const [row] = (list.outcome.result as { rows: Array<Record<string, unknown>> }).rows;
+    assert.deepEqual([row?.case_id, row?.can_onit, row?.can_joke], [flag.case_id, false, false]);
+    const window = await asManager(rig, mo, "data", "case", { case: flag.case_id });
+    ok(window);
+    assert.deepEqual([(window.outcome.result as Record<string, unknown>).can_onit, (window.outcome.result as Record<string, unknown>).can_joke], [false, false]);
+    assert.equal(statusOf(rig, flag.case_id), "open");
+    ok(await method(rig, "answer", { case: flag.case_id, answer: "onit" }));
+    assert.equal(statusOf(rig, flag.case_id), "onit", "the owner's I'm on it");
+  } finally { rig.close(); }
+});
+
 // ── Code review M5: a raid's hold renewal never cuts or brings back a timeout staff set ──
 
 test("M5: the raid's hold renewal renews only the holds still the raid's own: a held account Ada timed out for 28 days keeps it, one she let go stays free, the rest are held another hour", options, async () => {

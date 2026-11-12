@@ -505,11 +505,11 @@ async function openRows(cases: Case[], view: View): Promise<Row[]> {
       tone: urgent ? "danger" : shown === "unsure" || shown === "safety" ? "warning" : "default",
       ...(c.text ? messageWords(c, cut(cleanText(c.text), 500)) : { gone_line: onlyFiles(c, now) ? PAGE.files(filesOf(c)) : PAGE.textGone }), rule: ruleName(server, c),
       channel_id: c.channel_id, channel_name: await view.channel(c.channel_id),
-      // Never the viewer's own flag: no Right call, It's fine, Remove it, Delete it or Undo on it (buttons.ts).
+      // Never the viewer's own flag: no Right call, It's fine, Remove it, Delete it, I'm on it, It was a joke or Undo on it (buttons.ts).
       can_right: staff && !mine && (kind === "removal" || kind === "urgent"),
       can_undo: staff && !mine && MERGED_UNDO.includes(kind ?? "") && !reach.replaced(c) && (!reach.asks(c) || await view.viewer.may("ban")),
       can_remove: staff && !mine && kind === "unsure", can_fine: staff && !mine && kind === "unsure",
-      can_onit: staff && kind === "safety", can_joke: staff && kind === "safety", can_delete: staff && !mine && kind === "minorsHeld" && !deleted,
+      can_onit: staff && !mine && kind === "safety", can_joke: staff && !mine && kind === "safety", can_delete: staff && !mine && kind === "minorsHeld" && !deleted,
     };
     if (c.message_id && messageUp(c)) row.message_id = c.message_id;
     if (c.score > 0) row.ai_line = PAGE.ai(Math.round(c.score * 100));
@@ -730,7 +730,7 @@ async function caseDetail(args: Args, who: PageCaller, ctx: Ctx, core: ModCore):
   // (its 30 days: older ones are History's alone).
   const flag = c.status === "open" && c.at > now - LOOK_MS && ["unsure", "safety", "minorsHeld"].includes(kind ?? "") && await view.staff();
   const deleted = (notesOf(c).embed?.title ?? "").startsWith("Deleted ·");
-  Object.assign(row, { can_remove: flag && !mine && kind === "unsure", can_fine: flag && !mine && kind === "unsure", can_onit: flag && kind === "safety", can_joke: flag && kind === "safety",
+  Object.assign(row, { can_remove: flag && !mine && kind === "unsure", can_fine: flag && !mine && kind === "unsure", can_onit: flag && !mine && kind === "safety", can_joke: flag && !mine && kind === "safety",
     can_delete: flag && !mine && kind === "minorsHeld" && !deleted });
   if (row.can_remove) {
     const steps = parseSteps(settings.steps).steps, strikes = await strikesOf(ctx, guild, [c.user_id], settings, now);

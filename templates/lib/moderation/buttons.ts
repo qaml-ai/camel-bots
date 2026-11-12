@@ -122,8 +122,9 @@ export async function answerFlag(ctx: Ctx, core: ModCore, guild: string, actor: 
   if (!c) return refuse("gone", GONE);
   const simple = ANSWERS[answer];
   if (!simple?.on?.includes(kindOf(c)!)) return refuse("nothing", "");
-  // Saying the bot was right or wrong about one's own message is no one's own call (as every take-back: staff.ts).
-  if ((answer === "right" || answer === "fine") && c.user_id === actor.id) return refuse("target", REPLY.ownCase);
+  // Saying the bot was right or wrong about one's own message, or closing a Check on them flag about oneself, is no
+  // one's own call (as every take-back: staff.ts).
+  if (c.user_id === actor.id) return refuse("target", REPLY.ownCase);
   const onCard = (await cardCases(ctx, guild, c.card_case || c.case_id)).map(one => one.case_id);
   if (!(await handle(ctx, guild, onCard, simple.from, simple.to, actor.id))) return refuse("handled", already(c));
   if (simple.learn) await learn(ctx, server, server.rules.find(found => found.id === c.rule_id), simple.learn);

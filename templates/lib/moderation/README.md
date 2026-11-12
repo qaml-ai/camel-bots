@@ -122,7 +122,8 @@ Data (read-only, `guild_id = ?` first; a field that doesn't apply is left out, n
   strike whose step banned) when the viewer lacks Ban Members or a newer ban or unban replaced that ban, or when it
   would lift a timeout and they lack Timeout Members. `can_undo` is false on the same
   terms, and while an appeal the page can answer waits (Accept is the undo there). Undo, Accept, Remove strike,
-  Allow appeals, Stop appeals, Right call, It's fine, Remove it and Delete it never show on the viewer's own case.
+  Allow appeals, Stop appeals, Right call, It's fine, Remove it, Delete it, I'm on it and It was a joke never show on
+  the viewer's own case.
 
 Methods (all `needs` Manage Server; each plain function checks staff and the action's own permission again, fresh).
 Taking something back (Undo, Accept, Remove strike, Allow appeals) and Stop appeals are also refused on the person's
@@ -130,7 +131,7 @@ own case and on a member at or above their highest role, as giving it is. Done a
 after the press; a part that didn't go is named after "Done.":
 
 - `moderation_answer`: `case`, `answer` (right, fine, remove, onit, joke, delete), `strike`. Staff; Remove it only on a
-  member below the presser; Right call, It's fine, Remove it and Delete it never on the person's own message. The card's
+  member below the presser; none of them on the person's own message (a Check on them flag about them included). The card's
   Right call, It's fine, Remove it (with or without the strike), I'm on it, It was a joke, Delete it.
 - `moderation_undo`: `case`. Staff; a ban's case (a ban, or a strike whose step banned them) needs Ban Members, a
   staff timeout Timeout Members (it is lifted only while it is still the case's, read first: when Discord doesn't
