@@ -96,8 +96,6 @@ function moderator(rig: TemplateRig, name: string, holds: CommandPermission[]): 
 const asManager = (rig: TemplateRig, person: Person, op: "data" | "method", name: string, args: Record<string, unknown>) =>
   rig.page(op, `moderation_${name}`, args, { user: person, rights: "manager" });
 
-void [BO, CY, DAY, HOUR, TIMED_OUT, all, fireTimers, BOT_BELOW, RUDER, unsureFlag, aiRemoval, appealFrom, checkAppeal, acceptOnCard, rowsOf, answerText, refused, moderator, asManager, dms, statusOf, lastCase, cardOf, method, read];
-
 // ── Security ruling 53: a replaced ban takes Ban Members like any ban, and is never "accepted" while banned ──
 
 const REPLACED_CARD = "The ban was changed since. Unban with /unban, or answer the newer case.";
