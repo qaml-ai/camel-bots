@@ -1,4 +1,4 @@
-import { PAGE_EACH, PagePathBuilder, pageNamePathKey, pagePaths, walkPagePaths, type PageNamePath, type PagePaths } from "./page-paths.ts";
+import { PAGE_EACH, PAGE_NAME_DEPTH, PagePathBuilder, pageColumnPath, pageNamePathKey, pagePaths, walkPagePaths, type PageNamePath, type PagePaths } from "./page-paths.ts";
 import { pageColor, pageCustomEmoji, pageEmoji, pageTime, showIfMatches } from "../shared/pages/field-values.ts";
 import { isPageNode, type PageNode, type PageProp, type PageTree } from "../shared/pages/tree.ts";
 
@@ -372,8 +372,8 @@ export function pageMessagePaths(trees: readonly PageTree[], name: string): Page
       if (result.full) return;
       const binding = (value?: PageProp): Binding | undefined => {
         if (!value) return;
-        if ("data" in value && tree.data[value.data]?.name === name) return { path: value.path, target: result };
-        if ("row" in value && row && !row.target.full) return { path: [...row.path, ...value.row], target: row.target };
+        if ("data" in value && tree.data[value.data]?.name === name && value.path.length <= PAGE_NAME_DEPTH) return { path: value.path, target: result };
+        if ("row" in value && row && !row.target.full && row.path.length + value.row.length <= PAGE_NAME_DEPTH) return { path: [...row.path, ...value.row], target: row.target };
       };
       const add = (read: Binding | undefined, format: MentionFormat) => { if (read) read.target.add(read.path, format); };
       const of = binding(node.p?.of), format = literal(node.p?.format);
@@ -389,11 +389,11 @@ export function pageMessagePaths(trees: readonly PageTree[], name: string): Page
         if (of.target.full) break;
         const col = record(column);
         if (typeof col.key === "string" && (col.format === "markdown" || col.format === "role" || col.format === "channel")) {
-          of.target.add([...of.path, PAGE_EACH, ...col.key.split(".")], col.format);
+          const path = pageColumnPath(of.path, col.key); if (path) of.target.add(path, col.format);
         }
       }
       const opens = literal(node.p?.opens);
-      if ((node.t === "List" || node.t === "Table") && of && typeof opens === "string") {
+      if ((node.t === "List" || node.t === "Table") && of && of.path.length < PAGE_NAME_DEPTH && typeof opens === "string") {
         const byPrefix = openings.get(of.target) ?? new Map<string, { id: string; prefix: PageNamePath }>();
         const prefix: PageNamePath = [...of.path, PAGE_EACH];
         byPrefix.set(JSON.stringify([opens, pageNamePathKey(prefix)]), { id: opens, prefix });
@@ -406,7 +406,7 @@ export function pageMessagePaths(trees: readonly PageTree[], name: string): Page
         if (typeof id === "string") windows.set(id, own);
         // Direct data reads still go to result, even when an opener belongs to another fetch.
         visit(node.row, { path: [], target: own });
-      } else visit(node.row, of ? { path: [...of.path, PAGE_EACH], target: of.target } : undefined);
+      } else visit(node.row, of && of.path.length < PAGE_NAME_DEPTH ? { path: [...of.path, PAGE_EACH], target: of.target } : undefined);
     };
     visit(tree.root);
     const finished = new Set<PagePathBuilder<MentionFormat>>();

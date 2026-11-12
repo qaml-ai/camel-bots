@@ -1,48 +1,46 @@
-import { PAGE_EACH, PAGE_NAME_PATHS, pageNamePathKey, pagePaths, walkPagePaths, type PageNamePath, type PagePaths } from "./page-paths.ts";
+import { PAGE_EACH, PAGE_NAME_DEPTH, PagePathBuilder, pageColumnPath, walkPagePaths, type PageNamePath, type PagePaths } from "./page-paths.ts";
 import { isPageNode, type PageNode, type PageTree, type PageValue } from "../shared/pages/tree.ts";
 
-const userPaths = new WeakMap<readonly PageTree[], Map<string, PageNamePath[]>>();
-const userTries = new WeakMap<readonly PageNamePath[], PagePaths<boolean>>();
+const userPaths = new WeakMap<readonly PageTree[], Map<string, PagePaths<boolean>>>();
 
 /** Paths rewritten for one data name, in the same order across all of the viewer's pages. */
-export function pageUserPaths(trees: readonly PageTree[], name: string): PageNamePath[] {
+export function pageUserPaths(trees: readonly PageTree[], name: string): PagePaths<boolean> {
   const cached = userPaths.get(trees)?.get(name);
   if (cached) return cached;
-  const unique = new Map<string, PageNamePath>();
-  const full = () => unique.size >= PAGE_NAME_PATHS;
-  const add = (path: PageNamePath) => { if (!full()) unique.set(pageNamePathKey(path), path); };
+  const result = new PagePathBuilder<boolean>();
   for (const tree of trees) {
-    if (full()) break;
+    if (result.full) break;
     const visit = (node: PageNode, row?: PageNamePath) => {
-      if (full()) return;
+      if (result.full) return;
       const path = (v: unknown): PageNamePath | undefined => {
         if (!v || typeof v !== "object") return;
         const ref = v as PageValue;
-        if ("data" in ref && tree.data[ref.data]?.name === name) return ref.path;
-        if ("row" in ref && row) return [...row, PAGE_EACH, ...ref.row];
+        if ("data" in ref && tree.data[ref.data]?.name === name && ref.path.length <= PAGE_NAME_DEPTH) return ref.path;
+        if ("row" in ref && row && row.length + 1 + ref.row.length <= PAGE_NAME_DEPTH) return [...row, PAGE_EACH, ...ref.row];
       };
       const format = node.p?.format;
       if (format && "lit" in format && format.lit === "user") {
         for (const prop of [node.p?.value, ...(node.c ?? []).filter(child => !isPageNode(child))]) {
-          if (full()) break;
-          const found = path(prop); if (found) add(found);
+          if (result.full) break;
+          const found = path(prop); if (found) result.add(found, true);
         }
       }
       const of = path(node.p?.of);
       const columns = node.p?.columns;
       if (of && columns && "lit" in columns && Array.isArray(columns.lit)) for (const col of columns.lit) {
-        if (full()) break;
-        if (col && typeof col === "object" && !Array.isArray(col) && col.format === "user" && typeof col.key === "string") add([...of, PAGE_EACH, ...col.key.split(".")]);
+        if (result.full) break;
+        if (col && typeof col === "object" && !Array.isArray(col) && col.format === "user" && typeof col.key === "string") {
+          const found = pageColumnPath(of, col.key); if (found) result.add(found, true);
+        }
       }
-      for (const child of node.c ?? []) { if (full()) break; if (isPageNode(child)) visit(child, row); }
+      for (const child of node.c ?? []) { if (result.full) break; if (isPageNode(child)) visit(child, row); }
       if (node.row) visit(node.row, of);
     };
     visit(tree.root);
   }
-  const paths = [...unique.values()];
-  const cache = userPaths.get(trees) ?? new Map<string, PageNamePath[]>();
-  cache.set(name, paths); userPaths.set(trees, cache);
-  return paths;
+  const cache = userPaths.get(trees) ?? new Map<string, PagePaths<boolean>>();
+  cache.set(name, result.root); userPaths.set(trees, cache);
+  return result.root;
 }
 
 /** One page load's bounded name lookup, shared across a batch. Missing members keep their original id. */
@@ -57,9 +55,7 @@ export function pageUserName(names: PageUserNames, id: string, lookup: (id: stri
   return pending;
 }
 export async function formatPageUsers(trees: readonly PageTree[], name: string, value: unknown, names: PageUserNames, lookup: (id: string) => Promise<string | null>) {
-  const paths = pageUserPaths(trees, name);
-  let trie = userTries.get(paths);
-  if (!trie) { trie = pagePaths(paths.map(path => ({ path, value: true }))); userTries.set(paths, trie); }
+  const trie = pageUserPaths(trees, name);
   const found = new Map<string, Promise<string>>();
   walkPagePaths(value, trie, entry => {
     if (typeof entry !== "string" || !/^\d{15,21}$/.test(entry) || found.has(entry)) return entry;

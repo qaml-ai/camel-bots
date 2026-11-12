@@ -1065,12 +1065,13 @@ with no kit.
   their own fields. Checks then walk submitted keys, not every declared cell for every row. Declarations, offerings
   and visibility rules are cached per version and viewer level. The existing 600 parts per page, 10 pages, 5 cells per
   FieldList and 25 rows still bound declarations; no further authoring cap was added.
-- **Mention work.** Message and user-name paths are deduplicated and cached per version, viewer level and data name.
-  Each keeps at most 2,000 distinct paths (`PAGE_NAME_PATHS`) per data name, stopping generation at the cap. A
-  Window's own reads are built once and shared under its openers, counting only the distinct pairs kept. The trie
-  keeps numeric and wildcard children separate. Each walk stops after 100,000 steps (`PAGE_NAME_STEPS`), including
-  child probes, or at the id caps. Formats join only at the answer value. Stored `"*"` and `"00"` field names stay
-  literal; the array wildcard is a server-only marker. Names beyond either cap remain ids; the fetch still succeeds.
+- **Mention work.** Message and user-name tries are cached per version, viewer level and data name. Each keeps at most
+  2,000 distinct paths (`PAGE_NAME_PATHS`) per data name, stopping generation at the cap. Paths longer than 32 parts
+  (`PAGE_NAME_DEPTH`) are skipped before copying their prefixes. A Window's own reads are built once and shared under
+  its openers, counting only the distinct pairs kept; the 32 parts include the opener's prefix. The trie keeps numeric
+  and wildcard children separate. Each walk stops at depth 32, after 100,000 steps (`PAGE_NAME_STEPS`), including child
+  probes, or at the id caps. Formats join only at the answer value. Stored `"*"` and `"00"` field names stay literal;
+  the array wildcard is a server-only marker. Names beyond these caps remain ids; the fetch still succeeds.
 - **Live previews.** A handler used by a live Message gets the same field checks as its Form's method before it runs,
   including server membership, row checks and the 25-person budget. A bad fetch answers `field_invalid`.
 - **Old colour inputs.** All-digit strings mean decimal integers; `#rrggbb` and bare six-digit hex containing a letter

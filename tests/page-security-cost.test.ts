@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
-import { PAGE_EACH, PAGE_NAME_PATHS, PAGE_NAME_STEPS, PagePathBuilder, pagePaths, walkPagePaths, type PageNamePath } from "../src/api/page-paths.ts";
+import { PAGE_EACH, PAGE_NAME_DEPTH, PAGE_NAME_PATHS, PAGE_NAME_STEPS, PagePathBuilder, pagePaths, walkPagePaths, type PageNamePath, type PagePaths } from "../src/api/page-paths.ts";
 import type { PageNode, PageTree } from "../src/shared/pages/tree.ts";
 import { compilePages } from "../src/api/pages.ts";
 import { offeredFields, pageBoundedArgs, pageFieldValues, pageMentionIds, pageMessagePaths, pageNormalizedArgs, pageVisibleArgs } from "../src/api/page-fields.ts";
@@ -65,7 +65,7 @@ test("user names dedupe dense columns and walk a large answer without promises p
   t.diagnostic(`User paths (1,500 distinct columns + 21,000 rows): ${ms.toFixed(2)} ms`);
   assert.ok(ms < 250, `user paths took ${ms.toFixed(2)} ms`);
   const repeated = compile(['<Table of={bot.data("rows").rows} columns={[{key:"id",label:"N",format:"user"}]} />'.repeat(290)]);
-  assert.deepEqual(pageUserPaths(repeated, "rows"), [["rows", PAGE_EACH, "id"]]);
+  assert.equal(pageUserPaths(repeated, "rows").count, 1);
   const ids = { rows: [{ id: "300000000000000001" }, { id: "300000000000000001" }] };
   let calls = 0;
   assert.deepEqual(await formatPageUsers(repeated, "rows", ids, new Map(), async () => { calls++; return "Name"; }), { rows: [{ id: "@Name" }, { id: "@Name" }] });
@@ -232,7 +232,7 @@ test("security 4: old trees with * keys keep literal fields and bounded user-nam
     await measured(t, `two old ${format} pages, depth 10 and 900 keys`, async () => {
       if (format === "markdown") assert.deepEqual([...pageMentionIds({ rows: [row] }, pageMessagePaths(pages, "rows")).users], [U]);
       else {
-        assert.equal(pageUserPaths(pages, "rows").length, keys.length);
+        assert.equal(pageUserPaths(pages, "rows").count, keys.length);
         let calls = 0;
         const value = { rows: [row] };
         const result = await formatPageUsers(pages, "rows", value, new Map(), async id => { assert.equal(id, U); calls++; return "Name"; });
@@ -326,8 +326,123 @@ test("stored * and 00 keys are literal for mention paths, columns and user names
 test("user paths cap distinct fields across pages and leave later ids unchanged", async () => {
   const pages = range(3).map(p => oldTable(range(1000).map(i => `p${p * 1000 + i}`), "user"));
   const paths = pageUserPaths(pages, "rows");
-  assert.equal(paths.length, PAGE_NAME_PATHS);
+  assert.equal(paths.count, PAGE_NAME_PATHS);
   const value = { rows: [{ p1999: U, p2000: V }] };
   assert.deepEqual(await formatPageUsers(pages, "rows", value, new Map(), async id => { assert.equal(id, U); return "Here"; }),
     { rows: [{ p1999: "@Here", p2000: V }] });
+});
+
+test("security 5: 8,000-part list prefixes with 700 columns are refused once per list", async t => {
+  for (const count of [1, 3]) for (const format of ["user", "markdown"]) {
+    let lengths = 0;
+    const pages = range(count).map(p => {
+      const of = new Proxy(Array<string>(8_000).fill("a"), { get(target, key, receiver) {
+        if (key === "length") lengths++;
+        if (key === Symbol.iterator) assert.fail("an overlong prefix must never be copied");
+        return Reflect.get(target, key, receiver);
+      } });
+      return stored([{ t: "Table", p: { of: { data: 0, path: of }, columns: { lit:
+        range(700).map(i => ({ key: `k${p * 700 + i}`, label: "", format })),
+      } } }]);
+    });
+    await measured(t, `${count} pages, 8,000-part of, 700 ${format} columns`, async () => {
+      if (format === "user") {
+        const paths = pageUserPaths(pages, "rows");
+        assert.equal(paths.count, 0);
+        assert.equal(pageUserPaths(pages, "rows"), paths, "the trie itself is cached");
+        const answer = { a: U };
+        assert.equal(await formatPageUsers(pages, "rows", answer, new Map(), async () => { assert.fail("no names below a refused path"); }), answer);
+      } else {
+        const paths = pageMessagePaths(pages, "rows");
+        assert.equal(paths.count, 0);
+        assert.equal(pageMessagePaths(pages, "rows"), paths);
+        assert.equal(pageMentionIds({ a: `<@${U}>` }, paths).users.size, 0);
+      }
+      assert.equal(lengths, count, "each list's of is refused from its length alone");
+    });
+  }
+});
+
+const nested = (path: PageNamePath, value: unknown): unknown => {
+  for (let i = path.length - 1; i >= 0; i--) value = path[i] === PAGE_EACH ? [value] : { [String(path[i])]: value };
+  return value;
+};
+
+test("security 5: 32-part direct, column and row paths find names; 33-part paths keep ids", async () => {
+  for (const depth of [32, 33]) for (const shape of ["direct", "column-prefix", "column-key", "row", "row-key"]) {
+    const path = Array<string>(shape === "direct" ? depth : depth - 2).fill("a");
+    const longKey = shape === "column-key" || shape === "row-key";
+    const of = longKey ? ["rows"] : path;
+    const read: PageNamePath = shape === "direct" ? path : longKey ? ["rows", PAGE_EACH, ...path] : [...path, PAGE_EACH, "id"];
+    const pagesFor = (format: string) => [stored([shape === "direct"
+      ? { t: "Text", p: { format: { lit: format } }, c: [{ data: 0, path }] }
+      : shape === "row" || shape === "row-key"
+        ? { t: "List", p: { of: { data: 0, path: of } }, row: { t: "Text", p: { format: { lit: format } }, c: [{ row: longKey ? path : ["id"] }] } }
+        : { t: "Table", p: { of: { data: 0, path: of },
+          columns: { lit: [{ key: longKey ? path.join(".") : "id", label: "", format }] } } }])];
+    const pages = pagesFor("user"), answer = nested(read, U);
+    assert.equal(pageUserPaths(pages, "rows").count, depth === 32 ? 1 : 0, shape);
+    assert.deepEqual(await formatPageUsers(pages, "rows", answer, new Map(), async () => "Name"), nested(read, depth === 32 ? "@Name" : U), shape);
+    const mentions = pageMessagePaths(pagesFor("markdown"), "rows");
+    assert.equal(mentions.count, depth === 32 ? 1 : 0, shape);
+    assert.deepEqual([...pageMentionIds(nested(read, `<@${U}>`), mentions).users], depth === 32 ? [U] : [], shape);
+  }
+  // The generic trie builder also refuses callers' long paths, without inspecting their parts.
+  const long = Array<string>(8_000).fill("a");
+  Object.defineProperty(long, Symbol.iterator, { value: () => { assert.fail("must check length before insertion"); } });
+  assert.equal(pagePaths([{ path: long, value: true }]).count, 0);
+});
+
+test("security 5: a Window's 32-part limit includes each opener prefix", () => {
+  const of = Array<string>(30).fill("a");
+  const pages = [stored([
+    { t: "List", p: { of: { data: 0, path: of }, opens: { lit: "w" } } },
+    { t: "List", p: { of: { data: 0, path: ["short"] }, opens: { lit: "w" } } },
+    { t: "Window", p: { id: { lit: "w" } }, row: { t: "Text", p: { format: { lit: "markdown" } }, c: [{ row: ["id"] }, { row: ["nested", "id"] }] } },
+  ])];
+  const paths = pageMessagePaths(pages, "rows");
+  assert.equal(paths.count, 3, "one long opener read fits, and both short opener reads fit");
+  assert.equal(paths.depth, PAGE_NAME_DEPTH);
+  const answer = { ...nested(of, [{ id: `<@${U}>`, nested: { id: `<@${V}>` } }]) as object, short: [{ nested: { id: `<@${W}>` } }] };
+  assert.deepEqual([...pageMentionIds(answer, paths).users], [U, W], "trimming one opener never changes the shared Window");
+  const window = new PagePathBuilder<boolean>();
+  window.add(["id"], true); window.add(["nested", "id"], true);
+  const result = new PagePathBuilder<boolean>();
+  result.attach(Array<string>(33).fill("a"), window.root);
+  result.attach(Array<string>(32).fill("a"), window.root);
+  assert.equal(result.root.children.size, 0, "refused prefixes and suffixes never leave empty branches");
+  result.attach([...of, PAGE_EACH], window.root);
+  result.add([...of, PAGE_EACH, "other"], true);
+  result.attach(["short", PAGE_EACH], window.root);
+  assert.equal(window.root.count, 2);
+  assert.equal(result.root.count, 4);
+  assert.equal(result.root.depth, PAGE_NAME_DEPTH);
+});
+
+test("security 5: a 2,500-deep answer and even an unchecked deep trie never overflow the walk", async () => {
+  const path = Array<string>(2_500).fill("a"), answer = nested(path, `<@${V}>`);
+  assert.ok(JSON.stringify(answer).length < 64_000);
+  // Bypass the builder to test the walk's own depth guard, independently of the construction bound.
+  let deep: PagePaths<"markdown"> = { values: new Set(["markdown"]), children: new Map(), count: 1, depth: 0 };
+  for (let i = 0; i < path.length; i++) deep = { values: new Set(), children: new Map([["a", deep]]), count: 1, depth: deep.depth + 1 };
+  assert.deepEqual([...pageMentionIds(answer, deep).users], []);
+  let visited = 0;
+  assert.equal(walkPagePaths(answer, deep, value => { visited++; return value; }), answer);
+  assert.equal(visited, 0);
+  const pages = [stored([{ t: "Text", p: { format: { lit: "user" } }, c: [{ data: 0, path }] }])];
+  const people = nested(path, V);
+  assert.equal(await formatPageUsers(pages, "rows", people, new Map(), async () => { assert.fail("no deep lookup"); }), people);
+
+  // The same response goes through data() without a non-ApiError escaping its per-fetch handling.
+  const G = "100000000000000001";
+  const bots = { setPageAuthorizer() {}, worked: async () => {},
+    pageBuild: async () => ({ version: 1, manifest: { ui: { data: { rows: { access: "owner" } }, methods: {} } }, pages, config: {}, guild: { id: G, name: "Server" } }),
+    runPage: async () => ({ ok: true, result: people }) };
+  const access = { memberGuilds: async () => [{ id: G }], pageRights: async () => ({ rights: "owner", guild: { id: G, name: "Server" }, version: 1 }) };
+  const routes = new PageRoutes(bots as any, access as any);
+  const result = await routes.data({ id: "depth-session", user: { id: U, name: "Owner", avatarUrl: null } }, "bot", {
+    guild: G, preview: false, version: 1, fetches: [{ name: "rows", args: {} }],
+  });
+  assert.equal(result[0]?.ok, true);
+  if (result[0]?.ok) assert.equal(result[0].value, people);
 });

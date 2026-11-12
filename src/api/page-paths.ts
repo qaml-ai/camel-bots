@@ -2,6 +2,7 @@
 export const PAGE_EACH = Symbol("page array item");
 export type PageNamePath = readonly (string | number | typeof PAGE_EACH)[];
 export const PAGE_NAME_PATHS = 2_000;
+export const PAGE_NAME_DEPTH = 32;
 export const PAGE_NAME_STEPS = 100_000;
 
 /** The plain trie of kept paths. Window subtrees may be shared; wildcard and numeric children stay separate. */
@@ -10,29 +11,60 @@ export interface PagePaths<T> {
   children: Map<string | typeof PAGE_EACH, PagePaths<T>>;
   /** Distinct terminal paths below this node, including this node. Formats at the same path count once. */
   count: number;
+  /** Longest kept suffix, in path parts. */
+  depth: number;
 }
-const empty = <T>(): PagePaths<T> => ({ values: new Set(), children: new Map(), count: 0 });
+const empty = <T>(): PagePaths<T> => ({ values: new Set(), children: new Map(), count: 0, depth: 0 });
 const keyOf = (part: PageNamePath[number]): string | typeof PAGE_EACH => part === PAGE_EACH ? part : String(part);
 export const pageNamePathKey = (path: PageNamePath) => JSON.stringify(path.map(part => part === PAGE_EACH ? null : String(part)));
+
+/** Check before copying a list prefix or splitting an unbounded column key. */
+export function pageColumnPath(of: PageNamePath, key: string): PageNamePath | undefined {
+  const room = PAGE_NAME_DEPTH - of.length - 1;
+  if (room < 1) return;
+  const parts = key.split(".", room + 1);
+  if (parts.length <= room) return [...of, PAGE_EACH, ...parts];
+}
 
 /** Caps during insertion, before any opener × Window product exists. Attached subtrees are copied only on change. */
 export class PagePathBuilder<T> {
   root = empty<T>();
   private owned = new WeakSet<PagePaths<T>>([this.root]);
+  private trimmed = new WeakMap<PagePaths<T>, Map<number, PagePaths<T>>>();
   get full() { return this.root.count >= PAGE_NAME_PATHS; }
 
   private writable(node: PagePaths<T>): PagePaths<T> {
     if (this.owned.has(node)) return node;
-    const copy = { values: new Set(node.values), children: new Map(node.children), count: node.count };
+    const copy = { values: new Set(node.values), children: new Map(node.children), count: node.count, depth: node.depth };
     this.owned.add(copy);
     return copy;
   }
 
   add(path: PageNamePath, value: T): void {
-    if (this.full) return;
+    if (this.full || path.length > PAGE_NAME_DEPTH) return;
     const leaf = empty<T>();
     leaf.values.add(value); leaf.count = 1;
     this.attach(path, leaf);
+  }
+
+  /** A Window can have many openers at the same depth. Trim its suffix once for each available depth. */
+  private withinDepth(source: PagePaths<T>, depth: number): PagePaths<T> {
+    if (source.depth <= depth) return source;
+    const cached = this.trimmed.get(source)?.get(depth);
+    if (cached) return cached;
+    const node = empty<T>();
+    node.values = source.values;
+    node.count = node.values.size ? 1 : 0;
+    if (depth > 0) for (const [key, child] of source.children) {
+      const kept = this.withinDepth(child, depth - 1);
+      if (!kept.count) continue;
+      node.children.set(key, kept);
+      node.count += kept.count;
+      node.depth = Math.max(node.depth, kept.depth + 1);
+    }
+    const cache = this.trimmed.get(source) ?? new Map<number, PagePaths<T>>();
+    cache.set(depth, node); this.trimmed.set(source, cache);
+    return node;
   }
 
   /**
@@ -40,7 +72,9 @@ export class PagePathBuilder<T> {
    * at identical path keys, never the old wildcard/number specialization. Finish a source builder before attaching it.
    */
   attach(prefix: PageNamePath, paths: PagePaths<T>): void {
-    if (this.full || !paths.count) return;
+    if (this.full || prefix.length > PAGE_NAME_DEPTH || !paths.count) return;
+    paths = this.withinDepth(paths, PAGE_NAME_DEPTH - prefix.length);
+    if (!paths.count) return;
     const keep = (at: PagePaths<T> | undefined, source: PagePaths<T>, room: number): PagePaths<T> => {
       if (at === source) return at;
       if (!at && source.count <= room) return source;
@@ -57,6 +91,7 @@ export class PagePathBuilder<T> {
         const after = keep(before, child, room - added);
         node.children.set(key, after);
         added += after.count - count;
+        node.depth = Math.max(node.depth, after.depth + 1);
       }
       node.count += added;
       return node;
@@ -78,7 +113,11 @@ export class PagePathBuilder<T> {
     const added = kept.count - count;
     if (!parents.length) this.root = kept;
     else parents[parents.length - 1]!.children.set(keyOf(prefix[prefix.length - 1]!), kept);
-    for (const parent of parents) parent.count += added;
+    for (let i = 0; i < parents.length; i++) {
+      const parent = parents[i]!;
+      parent.count += added;
+      parent.depth = Math.max(parent.depth, prefix.length - i + kept.depth);
+    }
   }
 }
 
@@ -98,7 +137,8 @@ export function pagePaths<T>(paths: Iterable<{ path: PageNamePath; value: T }>):
 export function walkPagePaths<T>(value: unknown, paths: PagePaths<T>, visit: (value: unknown, kinds: ReadonlySet<T>) => unknown, stop: () => boolean = () => false): unknown {
   let steps = 0;
   const done = () => steps >= PAGE_NAME_STEPS || stop();
-  const walk = (value: unknown, nodes: readonly PagePaths<T>[]): unknown => {
+  const walk = (value: unknown, nodes: readonly PagePaths<T>[], depth: number): unknown => {
+    if (depth > PAGE_NAME_DEPTH) return value;
     const active: PagePaths<T>[] = [], kinds = new Set<T>();
     for (const node of nodes) {
       if (done()) break;
@@ -107,7 +147,7 @@ export function walkPagePaths<T>(value: unknown, paths: PagePaths<T>, visit: (va
       for (const kind of node.values) kinds.add(kind);
     }
     const result = kinds.size ? visit(value, kinds) : value;
-    if (!result || typeof result !== "object" || done() || !active.some(node => node.children.size)) return result;
+    if (!result || typeof result !== "object" || depth >= PAGE_NAME_DEPTH || done() || !active.some(node => node.children.size)) return result;
     const array = Array.isArray(result);
     let copy = result;
     for (const key of Object.keys(result)) {
@@ -123,12 +163,12 @@ export function walkPagePaths<T>(value: unknown, paths: PagePaths<T>, visit: (va
       }
       if (!next.length || done()) continue;
       const before = (result as Record<string, unknown>)[key];
-      const after = walk(before, next);
+      const after = walk(before, next, depth + 1);
       if (after === before) continue;
       if (copy === result) copy = array ? [...result as unknown[]] : { ...result };
       Object.defineProperty(copy, key, { value: after, enumerable: true, configurable: true, writable: true });
     }
     return copy;
   };
-  return walk(value, [paths]);
+  return walk(value, [paths], 0);
 }
