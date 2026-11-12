@@ -362,24 +362,27 @@ export interface BotRollup { kept: number; anonymized: number; removed: number; 
  * nodes at once in a lease handover, writes the same rows. A bot deleted between rollups keeps its days: Bots.remove
  * keeps them first (keepDeletedBot), and the next rollup anonymizes them. `signal` stops it between days, its progress
  * kept. The same background round maintains the dashboard event aggregates (rollUpEventDays); its separate
- * coverage rows make that backfill resumable without resetting bot_days history.
+ * coverage rows make that backfill resumable without resetting bot_days history. Every window in the round (the days
+ * read, the deleted bots' last days, and rollUpEventDays's) is worked out from one moment, `now`: the database's clock
+ * as the round starts, unless given (tests give a fixed one).
  */
-export async function rollUpBots(db: Db, options: { team?: string[]; maxDays?: number; signal?: AbortSignal } = {}): Promise<BotRollup> {
+export async function rollUpBots(db: Db, options: { team?: string[]; maxDays?: number; signal?: AbortSignal; now?: Date } = {}): Promise<BotRollup> {
+  const { rows: [clock] } = await db.query<{ now: Date; state: string | null; first: Date | null }>(
+    "select now() as now, (select value from ops_state where key = $1) as state, (select min(at) from bot_events) as first", [BOT_ROLLUP_KEY]);
+  const now = options.now ?? clock.now;
   const kept = await transaction(db, async sql => {
     await lockBotDays(sql);
     const { rowCount } = await sql.query(KEEP_LIFETIMES);
     await sql.query("update bot_lifetimes l set deleted_at = now() where l.deleted_at is null and not exists (select 1 from app_bots b where b.bot = l.bot)");
     return rowCount ?? 0;
   });
-  const { anonymized, removed } = await anonymizeDeletedBots(db, options.team ?? []);
-  const { rows: [clock] } = await db.query<{ now: Date; state: string | null; first: Date | null }>(
-    "select now() as now, (select value from ops_state where key = $1) as state, (select min(at) from bot_events) as first", [BOT_ROLLUP_KEY]);
+  const { anonymized, removed } = await anonymizeDeletedBots(db, options.team ?? [], now);
   const saved = clock.state ? Date.parse((JSON.parse(clock.state) as { at?: string }).at ?? "") : NaN;
-  let from = Number.isFinite(saved) ? new Date(saved - ROLLUP_MARGIN_MS) : clock.first ?? clock.now;
+  let from = Number.isFinite(saved) ? new Date(saved - ROLLUP_MARGIN_MS) : clock.first ?? now;
   let added = 0, days = 0, through: string | null = Number.isFinite(saved) ? new Date(saved).toISOString() : null;
-  while (from < clock.now && days < (options.maxDays ?? ROLLUP_MAX_DAYS) && !options.signal?.aborted) {
+  while (from < now && days < (options.maxDays ?? ROLLUP_MAX_DAYS) && !options.signal?.aborted) {
     const midnight = Date.UTC(from.getUTCFullYear(), from.getUTCMonth(), from.getUTCDate() + 1);
-    const to = new Date(Math.min(midnight, clock.now.getTime()));
+    const to = new Date(Math.min(midnight, now.getTime()));
     added += await transaction(db, async sql => {
       await lockBotDays(sql);
       const { rowCount } = await sql.query(`insert into bot_days (bot, owner, day) ${BOT_DAYS_SQL("e.at >= $1 and e.at < $2")} on conflict do nothing`, [from, to]);
@@ -391,8 +394,8 @@ export async function rollUpBots(db: Db, options: { team?: string[]; maxDays?: n
       [BOT_ROLLUP_KEY, JSON.stringify({ at: through })]);
     from = to;
   }
-  const events = await rollUpEventDays(db, { maxDays: options.maxDays, signal: options.signal });
-  return { kept, anonymized, removed, added, days, through, caughtUp: from >= clock.now, eventDays: events.refreshed, eventMaxDayMs: events.maxDayMs };
+  const events = await rollUpEventDays(db, { maxDays: options.maxDays, signal: options.signal, now });
+  return { kept, anonymized, removed, added, days, through, caughtUp: from >= now, eventDays: events.refreshed, eventMaxDayMs: events.maxDayMs };
 }
 
 /**
@@ -406,13 +409,13 @@ export async function rollUpBots(db: Db, options: { team?: string[]; maxDays?: n
  * a bot gone with no bot_lifetimes row at all go (one made after a round kept lives and deleted before the next by a
  * node from before this release, which has no keepDeletedBot): only its last days can be such, so two days are read.
  */
-async function anonymizeDeletedBots(db: Db, team: string[]): Promise<{ anonymized: number; removed: number }> {
+async function anonymizeDeletedBots(db: Db, team: string[], now: Date): Promise<{ anonymized: number; removed: number }> {
   const orphans = await transaction(db, async sql => {
     await lockBotDays(sql);
     const { rows } = await sql.query<{ bot: string }>(`
-      delete from bot_days d where d.day >= (now() at time zone 'utc')::date - 2 and d.owner is not null
+      delete from bot_days d where d.day >= ($1::timestamptz at time zone 'utc')::date - 2 and d.owner is not null
         and not exists (select 1 from app_bots b where b.bot = d.bot) and not exists (select 1 from bot_lifetimes l where l.bot = d.bot)
-      returning d.bot`);
+      returning d.bot`, [now]);
     return new Set(rows.map(row => row.bot)).size;
   });
   const deleted = "l.deleted_at is not null and l.owner is not null and not exists (select 1 from app_bots b where b.bot = l.bot)";
