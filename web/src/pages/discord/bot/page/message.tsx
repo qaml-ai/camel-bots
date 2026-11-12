@@ -5,7 +5,7 @@ import { cn } from "@/lib/utils";
 import { Avatar, DiscordLinkView, PersonTime } from "./cells";
 import { formatPageValue, plain } from "./format";
 import { dataIndexes, useFetchRow, usePageHost } from "./host";
-import { MarkdownLine, RoleMentions, Spoiler } from "./markdown-view";
+import { ChannelMentions, MarkdownLine, RoleMentions, Spoiler } from "./markdown-view";
 import { isCut, Tip } from "./tip";
 
 /**
@@ -168,8 +168,9 @@ export function textParts(children: PageNode["c"], at: PageResolver, format: Pag
     if (isPageNode(child)) return null;
     const value = resolveValue(child, at);
     const words = formatPageValue(value, format, locale);
-    // Kit 4: a role id drawn as Discord's role mention, named by the server.
+    // Kit 4: a role id, or a channel id, drawn as Discord's mention of it, named by the server.
     if (format === "role" && !("lit" in child)) return <bdi key={index}><RoleMentions value={value} fallback={words} /></bdi>;
+    if (format === "channel" && !("lit" in child)) return <bdi key={index}><ChannelMentions value={value} fallback={words} /></bdi>;
     return "lit" in child ? <span key={index}>{words}</span> : <bdi key={index}>{words}</bdi>;
   });
 }

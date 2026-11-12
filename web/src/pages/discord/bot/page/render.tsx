@@ -8,7 +8,7 @@ import { cn } from "@/lib/utils";
 import { ActionButton, BTN, ErrorDetails, FormBlock, GREY } from "./actions";
 import { DiscordLinkView, PersonView, TagView } from "./cells";
 import { ChartView } from "./chart";
-import { ControlsBar, controlsOf, listArgs, narrowed, Pager, SearchTimer, settle, useListState, type Answer, type ListControls } from "./controls";
+import { ControlsBar, controlsOf, firstState, listArgs, narrowed, Pager, SearchTimer, settle, useListState, withChoices, type Answer, type ListControls } from "./controls";
 import { formatPageValue, imageUrl, isSomething, keyPath, numberFormat, pageDate, plain } from "./format";
 import { dataIndexes, dataIndexOf, describeValue, errorHeadline, fetchArgs, isVersionChanged, PageHostProvider, refusalOf, useFetchRow, usePageHost, WindowRowContext, type DataState, type ListState, type PageHost } from "./host";
 import { Chevron, endButtons, FactsContext, Flow, isFact, isQuote, isSpoiler, MessageBlock, messageLength, MessageRow, MetaLine, OpenHidden, PlainRow, rowLines, rowParts, rowShape, shapeClasses, textParts, type RowShape } from "./message";
@@ -27,7 +27,7 @@ import { isCut, Tip } from "./tip";
 import { UnsavedGuarded, useUnsavedGuard } from "./unsaved-guard";
 import { RowWindow, useWindows, windowLayout, windowsOf, WindowsContext, type Windows } from "./window";
 /* ---- Kit 4: switch, reorder, role pills, markdown, tab counts */
-import { Markdown, MarkdownLine, RoleMentions, roleWords, wordsOfMarkdown } from "./markdown-view";
+import { ChannelMentions, channelWords, Markdown, MarkdownLine, RoleMentions, roleWords, wordsOfMarkdown } from "./markdown-view";
 import { isControl } from "./message";
 import { LiveLine, reorderSpec, useReorder, type Reorder } from "./reorder";
 import { SwitchRow, SwitchView } from "./switch";
@@ -360,8 +360,8 @@ const SIZE = { sm: "text-xs", md: "text-sm", lg: "text-base font-semibold text-d
 const TONE = { default: "", muted: "text-muted-foreground", success: "text-dc-green-text", warning: "text-warning", danger: "text-dc-red-soft" } as const;
 
 const asText = (value: unknown) => (value === undefined || value === null ? undefined : plain(value));
-/** The formats this renderer draws. Kit 4 adds Discord's markdown and a role's mention, on Texts and Table columns. */
-const FORMATS: readonly PageFormat[] = ["number", "percent", "date", "datetime", "relative", "duration", "user", "markdown", "role"];
+/** The formats this renderer draws. Kit 4 adds markdown, and role and channel mentions, on Texts and columns. */
+const FORMATS: readonly PageFormat[] = ["number", "percent", "date", "datetime", "relative", "duration", "user", "markdown", "role", "channel"];
 const pick = <T extends string>(value: unknown, allowed: readonly T[]): T | undefined => allowed.find(option => option === value);
 const rowsOf = (value: unknown): unknown[] => (Array.isArray(value) ? value : []);
 const limitOf = (value: unknown) => Math.min(PAGE_LIMITS.rows, Math.max(1, typeof value === "number" && Number.isFinite(value) ? Math.floor(value) : PAGE_LIMITS.rowsDefault));
@@ -556,6 +556,9 @@ function fitTiles(grid: HTMLElement) {
   const words = (tile: HTMLElement) => [...(valueOf(tile)?.querySelectorAll(":scope > .dash-stat-num:not(.is-short), :scope > .dash-stat-unit") ?? [])].map(part => part.textContent ?? "").join(" ").trim();
   const short = tiles.length > 0 && !tiles.some(tile => tile.classList.contains("is-loading")) && tiles.every(tile => { const text = words(tile); return text.length > 0 && [...text].length <= 6; });
   if (short !== ("short" in grid.dataset)) { if (short) grid.dataset.short = ""; else delete grid.dataset.short; }
+  // Probe re-run: three across only while every label still fits its two lines; a label that would be cut there
+  // ("Actions this…" on a phone) keeps the tiles two across, where it fits.
+  if (short && tiles.some(tile => { const label = tile.querySelector<HTMLElement>(".dash-stat-label"); return !!label && label.scrollHeight > label.clientHeight + 1; })) delete grid.dataset.short;
   const measure = () => tiles.flatMap(tile => {
     const value = valueOf(tile);
     if (!value) return [];
@@ -991,6 +994,9 @@ function columnsOf(value: unknown): Column[] {
 }
 
 
+/** Kit 4: a column of plain words, which may wrap narrower than its 240px when the table is tight (index.css). */
+const isTextColumn = (column: Column) => !column.avatar && !column.tag && !column.channel && !column.progress && column.align !== "end" && (!column.format || column.format === "user");
+
 /**
  * A table of people (decisions critic 1, item 3): its rows open a window and its first column is a person. Its heading
  * row is the boards' People one (36px).
@@ -1015,15 +1021,18 @@ function Cell({ column, row, locale }: { column: Column; row: unknown; locale: s
   // Kit 4: Discord's markdown on one line, cut with "…"; a role as Discord's mention of it.
   if (column.format === "markdown") return <MarkdownLine source={formatPageValue(field(column.key), column.format, locale)} />;
   if (column.format === "role") return <span className="dash-cell-text"><RoleMentions value={field(column.key)} fallback={formatPageValue(field(column.key), column.format, locale)} /></span>;
+  // Kit 4: a channel id as Discord's #channel mention, named by the server ("No Access" where this viewer can't see it).
+  if (column.format === "channel") return <span className="dash-cell-text"><ChannelMentions value={field(column.key)} fallback={formatPageValue(field(column.key), column.format, locale)} /></span>;
   return <span className="dash-cell-text">{withUnit(formatPageValue(field(column.key), column.format, locale), column.unit)}</span>;
 }
 
 /** Kit 4: a cell's words as a screen reader hears them, for the name of its row's handle ("Move @Moderators"). */
-function cellWords(column: Column | undefined, row: unknown, locale: string, mentions: PageMentions, deleted: string): string {
+function cellWords(column: Column | undefined, row: unknown, locale: string, mentions: PageMentions, deleted: string, locked: string): string {
   if (!column) return "";
   const value = resolvePath(row, keyPath(column.key));
   const words = formatPageValue(value, column.format, locale);
   if (column.format === "role") return roleWords(value, mentions.roles, deleted) ?? words;
+  if (column.format === "channel") return channelWords(value, mentions.channels, locked) ?? words;
   if (column.format === "markdown") return wordsOfMarkdown(words);
   return words === PAGE_MISSING_TEXT ? "" : words;
 }
@@ -1097,7 +1106,7 @@ function TableRows({ node, props, rows, total = rows.length, dim, controlled = f
   const opens = useOpens(props);
   // Kit 4: put in order by hand (reorder.tsx), each row named for its handle by its first column.
   const reorder = useReorder({ rows, keys: rowKeys(rows), spec: reorderSpec(props, rows, controlled, total),
-    nameOf: (row, at) => cellWords(columns[0], row, locale, mentions, t("deleted-role")) || t("Row {at}", { at: at + 1 }) });
+    nameOf: (row, at) => cellWords(columns[0], row, locale, mentions, t("deleted-role"), t("No Access")) || t("Row {at}", { at: at + 1 }) });
   const keys = reorder.keys;
   const room = useRef<HTMLDivElement>(null);
   useRoom(room);
@@ -1111,7 +1120,7 @@ function TableRows({ node, props, rows, total = rows.length, dim, controlled = f
         <tr role="row">
           {reorder.on ? <th role="columnheader" scope="col" className="dash-grip-cell dash-pin"><span className="sr-only">{t("Move")}</span></th> : null}
           {numbered ? <th role="columnheader" scope="col" className="dash-rank dash-pin">#</th> : null}
-          {columns.map((column, at) => <th key={column.key} role="columnheader" scope="col" className={cn(pin(at), column.align === "end" && "dash-num", column.tag && "dash-tag-col", column.progress && "dash-progress-col", column.format === "markdown" && at > 0 && "dash-md-col") || undefined}>{column.label}</th>)}
+          {columns.map((column, at) => <th key={column.key} role="columnheader" scope="col" className={cn(pin(at), column.align === "end" && "dash-num", column.tag && "dash-tag-col", column.progress && "dash-progress-col", column.format === "markdown" && at > 0 && "dash-md-col", isTextColumn(column) && "dash-text-col") || undefined}>{column.label}</th>)}
           {node.row ? <th role="columnheader" scope="col" className={cn("dash-table-act", pinRight && "dash-pin-right")}><span className="sr-only">{t("Actions")}</span></th>
             : opens ? <th role="columnheader" scope="col" className="dash-table-go"><span className="sr-only">{t("Open")}</span></th> : null}
         </tr>
@@ -1157,31 +1166,45 @@ export function markScrolled(wrap: HTMLElement, scrolled = false) {
   scrollTimers.set(wrap, setTimeout(() => mark("scrolling", false), 900));
 }
 /**
- * Kit 4: a table's markdown columns (`format="markdown"`, not the pinned first) take the room their column has, and a
- * line is cut only at its edge (`--dash-md-max`, index.css). Only when the table would be wider than its box are they
- * held to 240px, and then down to 160px, before the table has to scroll: a row's last column (its switch, its
- * buttons) stays in sight in the chat's narrow window. When the 240px fits, the cap is raised to the narrowest such
- * column's own width, so no cell is cut short of its column's edge. Worked out from the start each time the table
- * changes size.
+ * Kit 4: a table uses its width before it scrolls (probe re-run R1). Each time it is drawn or changes size, from the
+ * start:
+ * 1. Every column as wide as its words want: markdown columns uncapped, plain words wrapping at 240px.
+ * 2. Too wide for its box: markdown columns at 240px, their cap then raised to the narrowest one's own column when
+ *    that fits, so no line is cut short of its column's edge (`--dash-md-max`).
+ * 3. Still too wide: tight (`data-tight`, index.css, from 480px of room). Plain words wrap down to their longest word,
+ *    a label column is only as wide as its widest label, and cells keep 8px after their words.
+ * 4. Still too wide: markdown columns down to 160px.
+ * 5. Still too wide: not tight after all (words squeezed a word a line and the table scrolling anyway is the worst of
+ *    both), and the table scrolls, its first column pinned. A phone (under 480px of room) always scrolls.
  */
 export function fitMarkdownColumns(wrap: HTMLElement) {
   const heads = [...wrap.querySelectorAll<HTMLElement>(":scope > table > thead th.dash-md-col")];
-  if (!heads.length) return;
+  const texts = wrap.querySelector(":scope > table > thead :is(th.dash-text-col, th.dash-tag-col)") !== null;
+  if (!heads.length && !texts) return;
   const set = (most: number | null) => { if (most === null) wrap.style.setProperty("--dash-md-max", "none"); else wrap.style.setProperty("--dash-md-max", `${most}px`); };
   const over = () => wrap.scrollWidth - wrap.clientWidth;
-  set(null);
-  if (over() <= 0) return;
-  set(240);
-  const left = over();
-  if (left <= 0) {
-    // It fits with room to spare: each column is at least 240px; the cap goes up to the narrowest one's words' room.
+  /** With 240 fitting and room left, the cap goes up to the narrowest markdown column's words' room. */
+  const raise = () => {
     const room = Math.min(...heads.map(head => { const style = getComputedStyle(head); return head.getBoundingClientRect().width - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight); }));
     if (room > 240) set(Math.floor(room));
-    return;
+  };
+  delete wrap.dataset.tight;
+  set(null);
+  if (over() <= 0) return;
+  if (heads.length) {
+    set(240);
+    if (over() <= 0) { raise(); return; }
   }
-  const most = Math.max(160, 240 - Math.ceil(left / heads.length));
-  set(most);
-  if (over() > 0 && most > 160) set(160);
+  if (texts) {
+    wrap.dataset.tight = "";
+    if (over() <= 0) { if (heads.length) raise(); return; }
+  }
+  if (heads.length) {
+    const most = Math.max(160, 240 - Math.ceil(over() / heads.length));
+    set(most);
+    if (over() > 0 && most > 160) set(160);
+  }
+  if (texts && over() > 0) delete wrap.dataset.tight;
 }
 
 /** The thumb dragged with a pointer scrolls the table, as a scrollbar's does. */
@@ -1226,7 +1249,7 @@ function TableRow({ node, row, index, columns, numbered, opens, locale, reorder,
     {reorder.on ? <td role="cell" className="dash-grip-cell dash-pin">{reorder.grip(index)}</td> : null}
     {numbered ? <td role="cell" data-label="#" className="dash-rank dash-pin">{index + 1}</td> : null}
     {columns.map((column, at) => {
-      return <td key={column.key} role="cell" data-label={column.label} className={cn(at === 0 && "dash-pin dash-pin-end", column.align === "end" && "dash-num", column.format === "number" && "tabular-nums dash-count-cell", column.tag && "dash-tag-col", column.progress && "dash-progress-col",
+      return <td key={column.key} role="cell" data-label={column.label} className={cn(at === 0 && "dash-pin dash-pin-end", column.align === "end" && "dash-num", column.format === "number" && "tabular-nums dash-count-cell", column.tag && "dash-tag-col", column.progress && "dash-progress-col", isTextColumn(column) && "dash-text-col",
         column.avatar && "dash-person-cell") || undefined}>
         {/* The first cell's words are the row's button for the keyboard; a link there gets a hidden one beside it. */}
         {opens && at === 0 && !column.channel ? <button type="button" className="dash-open"><Cell column={column} row={row} locale={locale} /></button>
@@ -1257,7 +1280,7 @@ function ListRows({ node, props, rows, total = rows.length, dim, controlled = fa
   useRoom(cards ? unmeasured : room);
   // Kit 4: put in order by hand (reorder.tsx), each row named for its handle by its first words. Not a grid of cards.
   const reorder = useReorder({ rows, keys: rowKeys(rows), spec: cards ? null : reorderSpec(props, rows, controlled, total),
-    nameOf: (row, at) => rowWords(node.row, row, { config, locale, mentions, deleted: t("deleted-role") }) || t("Row {at}", { at: at + 1 }) });
+    nameOf: (row, at) => rowWords(node.row, row, { config, locale, mentions, deleted: t("deleted-role"), locked: t("No Access") }) || t("Row {at}", { at: at + 1 }) });
   const keys = reorder.keys;
   return <ul ref={element => { room.current = element; reorder.setBody(element); reorder.setFrame(element); }}
     className={cn("dash-list", cards && `dash-cards dash-cards-${cards}`, shapeClasses(shape), dim && "is-stale", reorder.on && "has-grip")} aria-busy={dim || undefined}>
@@ -1268,7 +1291,7 @@ function ListRows({ node, props, rows, total = rows.length, dim, controlled = fa
 }
 
 /** Kit 4: a List row's first words (its first Text or Person), for the name of its handle ("Move Moderators"). */
-function rowWords(template: PageNode | undefined, row: unknown, { config, locale, mentions, deleted }: { config: Readonly<Record<string, unknown>>; locale: string; mentions: PageMentions; deleted: string }): string {
+function rowWords(template: PageNode | undefined, row: unknown, { config, locale, mentions, deleted, locked }: { config: Readonly<Record<string, unknown>>; locale: string; mentions: PageMentions; deleted: string; locked: string }): string {
   const first = rowParts(template).find(part => part.t === "Text" || part.t === "Person");
   if (!first) return "";
   const at: PageResolver = { config, row };
@@ -1276,6 +1299,7 @@ function rowWords(template: PageNode | undefined, row: unknown, { config, locale
   const format = resolveProps(first, at).format;
   const values = (first.c ?? []).flatMap(child => (isPageNode(child) ? [] : [resolveValue(child, at)]));
   if (format === "role") return values.map(value => roleWords(value, mentions.roles, deleted) ?? formatPageValue(value, undefined, locale)).join("");
+  if (format === "channel") return values.map(value => channelWords(value, mentions.channels, locked) ?? formatPageValue(value, undefined, locale)).join("");
   const words = values.map(value => formatPageValue(value, undefined, locale)).join("");
   return format === "markdown" ? wordsOfMarkdown(words) : words === PAGE_MISSING_TEXT ? "" : words;
 }
@@ -1336,9 +1360,12 @@ function ControlledList({ node, scope }: { node: PageNode; scope: Scope }) {
   const { t } = host;
   const place = useContext(PlaceContext);
   const props = resolveProps(node, { data: NO_DATA, config: host.config, row: scope?.row });
-  const controls = controlsOf(props) as ListControls;
+  const written = controlsOf(props) as ListControls;
   const of = node.p?.of;
   const index = dataIndexOf(of) ?? -1;
+  // Kit 4: a filter whose choices the answer names takes them from the last answer the list had (`withChoices`).
+  const answered = useRef<unknown>(undefined);
+  const controls = withChoices(written, answered.current);
   const at = useFetchRow();
   // One state for each list, and in a Window for each row it was opened for.
   const key = `${index}:${JSON.stringify(fetchArgs(host.tree.data[index], { config: host.config, row: at.row }))}`;
@@ -1364,6 +1391,9 @@ function ControlledList({ node, scope }: { node: PageNode; scope: Scope }) {
   const ready = list?.status === "ready" && others.every(one => one?.status === "ready");
   const stale = list?.status === "ready" && list.stale === true;
   const answer: Answer | null = ready ? answerOf(of, data, controls) : null;
+  // The object the rows are in, for the filters whose choices it names (drawn with this answer, sent from the next).
+  if (list?.status === "ready" && of && !("args" in of) && "data" in of && of.path.at(-1) === "rows") answered.current = resolvePath(list.value, of.path.slice(0, -1));
+  const shown = withChoices(written, answered.current);
   // After an answer: a page past the end, or an empty page that is not the first, fetches the right one instead.
   useEffect(() => {
     if (!answer || stale) return;
@@ -1378,17 +1408,17 @@ function ControlledList({ node, scope }: { node: PageNode; scope: Scope }) {
     const list = box.current;
     if (list && list.getBoundingClientRect().top < seenTop(list)) list.scrollIntoView({ block: "start" });
   };
-  const clear = () => { steps.current = 0; timer.cancel(); set({ typed: "", q: "", filters: Object.fromEntries(controls.filters.map(filter => [filter.name, String(filter.choices[0]!.value)])), page: 1 }); };
+  const clear = () => { steps.current = 0; timer.cancel(); set(firstState(controls)); };
   const failed = [list, ...others].find((one): one is Extract<DataState, { status: "error" }> => one?.status === "error");
   const first = !ready && !failed;
   const rows = answer ? answer.rows.slice(0, controls.limit) : [];
   const words = <p className="sr-only">{t("Loading…")}</p>;
   const body = failed ? <PlaceContext.Provider value="card"><DataError node={node} error={failed.error} retry={retry} /></PlaceContext.Provider>
     : first ? (node.t === "List" ? <ListLoading node={node} words={words} /> : <PlaceContext.Provider value="card"><TableLoading node={node} words={words} /></PlaceContext.Provider>)
-      : !rows.length ? (narrowed(controls, state) ? <NoMatches onClear={clear} /> : <PlaceContext.Provider value="card"><Empty text={asText(props.empty)} /></PlaceContext.Provider>)
+      : !rows.length ? (narrowed(shown, state) ? <NoMatches onClear={clear} /> : <PlaceContext.Provider value="card"><Empty text={asText(props.empty)} /></PlaceContext.Provider>)
         : node.t === "List" ? <ListRows node={node} props={props} rows={rows} dim={stale} controlled /> : <TableRows node={node} props={props} rows={rows} dim={stale} controlled />;
   return carded(place, <div ref={box} className="dash-listbox">
-    {controls.search !== undefined || controls.filters.length ? <ControlsBar controls={controls} state={state} timer={timer} off={first}
+    {controls.search !== undefined || controls.filters.length ? <ControlsBar controls={shown} state={state} timer={timer} off={first}
       set={next => { steps.current = 0; set(next); }} /> : null}
     <MentionsScope states={states} indexes={indexes}>{body}</MentionsScope>
     {controls.paged && answer && rows.length ? <Pager controls={controls} state={state} answer={answer} onPage={onPage} /> : null}

@@ -9,7 +9,8 @@ import { countWords, fitMarkdownColumns, MARKDOWN_BUDGET } from "./render";
 import { pressedView, Saves } from "./saves";
 import { dragPlace, linePlace } from "./row-drag";
 import { html, lit, ready, treeOf } from "./test-host";
-import { cutAt, piecesOf, roleIdOf } from "./markdown-view";
+import { channelIdOf, cutAt, piecesOf, roleIdOf } from "./markdown-view";
+import { controlsOf, firstState, listArgs, narrowed, pickFilter, withChoices } from "./controls";
 import { toastEnded } from "./saves";
 
 const toasts = vi.hoisted(() => [] as Array<{ kind: string; title: string; options: Record<string, unknown> }>);
@@ -314,6 +315,48 @@ describe("role pills (spec 12)", () => {
   });
 });
 
+describe("channels shown as Discord shows them (format=\"channel\", probe re-run)", () => {
+  const CH = { general: "333333333333333341", staff: "333333333333333342", gone: "333333333333333349" };
+  const names: PageMentions = { channels: { [CH.general]: "general", [CH.staff]: null } };
+  it("draws a channel id as Discord's #channel mention with its name, and one this viewer can't see as No Access", () => {
+    const out = html({ tree: tree([node("Text", { format: lit("channel") }, [lit("Posts go to "), data(0, "a")]), node("Text", { format: lit("channel") }, [data(0, "b")]), node("Text", { format: lit("channel") }, [data(0, "c")])], 1),
+      data: { 0: named({ a: CH.general, b: CH.staff, c: CH.gone }, names) } });
+    expect(out).toMatch(/<span>Posts go to <\/span><bdi><span class="dash-dcm-mention"><svg[^>]*class="[^"]*dash-dcm-mention-icon[^"]*"[^>]*>.*?<\/svg><bdi>general<\/bdi><\/span><\/bdi>/);
+    expect(out.match(/class="dash-dcm-mention is-locked"/g)).toHaveLength(2);
+    expect(out).toContain("No Access");
+  });
+  it("takes a mention or a list in a Table column, shows anything else as it came, and names a row's handle by it", () => {
+    expect(channelIdOf(`<#${CH.general}>`)).toBe(CH.general);
+    expect(channelIdOf("#general")).toBeNull();
+    const out = html({ tree: tree([node("Table", { of: data(0), reorder: lit("move"), columns: lit([{ key: "ch", label: "Channel", format: "channel" }, { key: "n", label: "N" }]) })], 1),
+      data: { 0: named([{ id: 1, ch: CH.general, n: 1 }, { id: 2, ch: "#raw", n: 2 }], names) } });
+    expect(out).toContain('aria-label="Move #general"');
+    expect(out).toContain('<span class="dash-cell-text">#raw</span>');
+  });
+});
+
+describe("filter choices from the answer (spec 5, probe re-run)", () => {
+  const props = { paged: true, limit: 25, filters: [{ name: "item", label: "Item", choices: "items" }, { name: "kind", label: "Kind", choices: [{ label: "All", value: "all" }, { label: "Mine", value: "mine" }] }] };
+  it("keeps a filter whose choices name a field of the answer, with none until the answer is in", () => {
+    const controls = controlsOf(props)!;
+    expect(controls.filters.map(filter => [filter.name, filter.from, filter.choices.length])).toEqual([["item", "items", 0], ["kind", undefined, 2]]);
+    const state = firstState(controls);
+    expect(state.filters).toEqual({ item: "", kind: "all" });
+    // Nothing is sent for it first: what the compiler wrote.
+    expect(listArgs(controls, state)).toEqual({ kind: "all", page: 1, limit: 25 });
+    expect(narrowed(controls, state)).toBe(false);
+  });
+  it("draws the answer's choices and sends a pick a person made among them", () => {
+    const answered = withChoices(controlsOf(props)!, { rows: [], items: [{ label: "Every item", value: "" }, { label: "VIP", value: 1 }, { label: "Colour", value: 2 }, "junk"] });
+    expect(answered.filters[0]!.choices).toEqual([{ label: "Every item", value: "" }, { label: "VIP", value: 1 }, { label: "Colour", value: 2 }]);
+    const picked = pickFilter(firstState(answered), "item", "1");
+    expect(listArgs(answered, picked)).toEqual({ item: 1, kind: "all", page: 1, limit: 25 });
+    expect(narrowed(answered, picked)).toBe(true);
+    // The answer's field missing: no choices, and it isn't drawn.
+    expect(withChoices(controlsOf(props)!, { rows: [] }).filters[0]!.choices).toEqual([]);
+  });
+});
+
 describe("markdown on a page (spec 7)", () => {
   it("draws a Text's marks, mentions named by the server, and commands as pills", () => {
     const out = html({ tree: tree([node("Text", { format: lit("markdown") }, [data(0, "w")])], 1),
@@ -358,6 +401,8 @@ describe("markdown columns take their column's room (critic 2, item 2)", () => {
       get scrollWidth() { return Math.max(width(), box); },
       clientWidth: box,
       querySelectorAll: () => [head],
+      querySelector: () => null,
+      dataset: {},
       style: { setProperty: (name: string, value: string) => vars.set(name, value), removeProperty: (name: string) => vars.delete(name) },
     } as unknown as HTMLElement;
     return { wrap, cap: () => vars.get("--dash-md-max") };
@@ -378,6 +423,12 @@ describe("markdown columns take their column's room (critic 2, item 2)", () => {
       const narrow = table(600);
       fitMarkdownColumns(narrow.wrap);
       expect(narrow.cap()).toBe("160px");
+      // A table with plain words is made tight (they wrap) before its markdown columns give up width.
+      const words = table(700);
+      (words.wrap as unknown as { querySelector: () => unknown }).querySelector = () => ({});
+      fitMarkdownColumns(words.wrap);
+      expect(words.wrap.dataset.tight).toBe("");
+      expect(words.cap()).toBe("200px");
     } finally {
       globalThis.getComputedStyle = computed;
     }

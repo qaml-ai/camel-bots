@@ -14,10 +14,10 @@ import type { PageMentions } from "../pages";
  */
 
 export const KIT4_PARTS_ACCESS: { data: Record<string, PageAccess>; methods: Record<string, PageAccess> } = {
-  data: { k4_overview: "guildAdmin", k4_features: "guildAdmin", k4_counts: "guildAdmin", k4_broken: "guildAdmin", k4_replies: "guildAdmin", k4_roles: "guildAdmin", k4_reports: "guildAdmin", k4_words: "guildAdmin",
+  data: { k4_overview: "guildAdmin", k4_features: "guildAdmin", k4_counts: "guildAdmin", k4_broken: "guildAdmin", k4_replies: "guildAdmin", k4_roles: "guildAdmin", k4_reports: "guildAdmin", k4_words: "guildAdmin", k4_log: "guildAdmin", k4_card: "guildAdmin", k4_history: "guildAdmin",
     k4_posts: "guildAdmin", k4_posting: "guildAdmin", k4_staff: "guildAdmin", k4_steps: "guildAdmin" },
   methods: { k4_set_feature: "guildAdmin", k4_set_reply: "guildAdmin", k4_move_replies: "guildAdmin", k4_set_role: "guildAdmin", k4_move_roles: "guildAdmin", k4_pause: "guildAdmin",
-    k4_threads: "guildAdmin", k4_ping: "guildAdmin", k4_preview: "guildAdmin", k4_move_staff: "guildAdmin", k4_move_steps: "guildAdmin", k4_delete_reply: "guildAdmin", k4_move_words: "guildAdmin" },
+    k4_threads: "guildAdmin", k4_ping: "guildAdmin", k4_preview: "guildAdmin", k4_move_staff: "guildAdmin", k4_move_steps: "guildAdmin", k4_delete_reply: "guildAdmin", k4_move_words: "guildAdmin", k4_lift: "guildAdmin", k4_unwarn: "guildAdmin" },
 };
 const DATA = new Set(Object.keys(KIT4_PARTS_ACCESS.data));
 const METHODS = new Set(Object.keys(KIT4_PARTS_ACCESS.methods));
@@ -36,8 +36,9 @@ const fact = (title: string, part: PageNode) => n("Section", { title: lit(title)
 const REPLIES_TREE: PageTree = {
   v: 1, kit: 4, id: "kit4-replies", title: lit("Auto-replies") as PageTree["title"], access: "guildAdmin", refresh: "live",
   data: [{ name: "k4_overview", args: {} }, { name: "k4_features", args: {} }, { name: "k4_counts", args: {} }, { name: "k4_broken", args: {} },
-    { name: "k4_replies", args: {} }, { name: "k4_roles", args: {} }, { name: "k4_reports", args: {} }, { name: "k4_words", args: { id: row("id") } }],
-  methods: ["k4_set_feature", "k4_set_reply", "k4_move_replies", "k4_set_role", "k4_move_roles", "k4_delete_reply", "k4_move_words"], configKeys: [], sourceHash: "mock-kit4-replies",
+    { name: "k4_replies", args: {} }, { name: "k4_roles", args: {} }, { name: "k4_reports", args: {} }, { name: "k4_words", args: { id: row("id") } },
+    { name: "k4_log", args: { page: lit(1), limit: lit(6) } }],
+  methods: ["k4_set_feature", "k4_set_reply", "k4_move_replies", "k4_set_role", "k4_move_roles", "k4_delete_reply", "k4_move_words", "k4_lift", "k4_unwarn"], configKeys: [], sourceHash: "mock-kit4-replies",
   root: n("Page", { title: lit("Auto-replies") }, [
     // Four bars across, two where the room is narrow.
     n("Section", { columns: lit(4) }, [
@@ -45,6 +46,12 @@ const REPLIES_TREE: PageTree = {
       n("Progress", { label: lit("Saved replies"), value: data(0, "saved"), max: lit(25) }),
       n("Progress", { label: lit("Pickable roles"), value: data(0, "pickable"), max: lit(10), tone: lit("success") }),
       n("Progress", { label: lit("Reports read"), value: data(0, "read"), max: lit(128), tone: lit("warning") }),
+    ]),
+    // Three short tiles with long labels, as the probe's automod: three across on a phone only while their labels fit.
+    n("Section", { columns: lit(3) }, [
+      n("Stat", { label: lit("Actions this week"), value: data(0, "actions"), format: lit("number"), icon: lit("shield-alert") }),
+      n("Stat", { label: lit("People caught this week"), value: data(0, "people"), format: lit("number"), icon: lit("users") }),
+      n("Stat", { label: lit("Busiest rule"), value: data(0, "busiest"), icon: lit("flame") }),
     ]),
     // A card of switches under its title: each saves when pressed.
     n("Section", { title: lit("How replies work"), description: lit("Each one saves as you switch it.") }, [
@@ -75,6 +82,18 @@ const REPLIES_TREE: PageTree = {
       n("Tab", { title: lit("Reports"), count: data(2, "reports") }, [
         n("Table", { of: data(6, "rows"), columns: lit([{ key: "who", label: "Member" }, { key: "message", label: "Message", format: "markdown" }, { key: "rule", label: "Rule" },
           { key: "where", label: "Channel" }, { key: "what", label: "Done", tag: "tone" }, { key: "at", label: "When", format: "relative" }]) }),
+        // An automod log as the probe's (seven columns and row buttons in a 960px card): its words wrap before it
+        // scrolls. Its Rule filter's choices come from the answer (`choices: "rules"`).
+        n("Section", { title: lit("What it did"), icon: lit("scroll-text") }, [
+          n("Table", { of: data(8, "rows"), paged: lit(true), limit: lit(6), search: lit("Search names and messages"),
+            filters: lit([{ name: "rule", label: "Rule", choices: "rules" }]), empty: lit("Nothing caught yet."),
+            columns: lit([{ key: "name", label: "Who", avatar: "avatar" }, { key: "rule", label: "Rule", tag: "ruleTone" }, { key: "did", label: "Did" }, { key: "content", label: "Message" },
+              { key: "channel", label: "Where", format: "channel" }, { key: "at", label: "When", format: "relative", align: "end" }]) },
+          undefined, { row: n("Section", {}, [
+            n("Button", { action: lit("k4_lift"), args: args({ id: row("id") }), label: lit("Lift timeout"), when: row("canLift") }),
+            n("Button", { action: lit("k4_unwarn"), args: args({ id: row("id") }), label: lit("Remove warning"), when: row("canUnwarn") }),
+          ]) }),
+        ]),
       ]),
       // Its count's data fails: no badge.
       n("Tab", { title: lit("Log"), count: data(3, "count") }, [
@@ -107,15 +126,23 @@ const REPLIES_TREE: PageTree = {
 
 const POSTS_TREE: PageTree = {
   v: 1, kit: 4, id: "kit4-posts", title: lit("Announcements") as PageTree["title"], access: "guildAdmin", refresh: "live",
-  data: [{ name: "k4_posts", args: {} }, { name: "k4_posting", args: {} }, { name: "k4_staff", args: {} }, { name: "k4_steps", args: {} }],
+  data: [{ name: "k4_posts", args: {} }, { name: "k4_posting", args: {} }, { name: "k4_staff", args: {} }, { name: "k4_steps", args: {} }, { name: "k4_card", args: {} }, { name: "k4_history", args: {} }],
   methods: ["k4_pause", "k4_threads", "k4_ping", "k4_preview", "k4_move_staff", "k4_move_steps"], configKeys: [], sourceHash: "mock-kit4-posts",
   root: n("Page", { title: lit("Announcements") }, [
     // The row's button says Pause or Resume, from the row.
     n("Section", { title: lit("Scheduled posts") }, [
-      n("Table", { of: data(0, "rows"), columns: lit([{ key: "name", label: "Post" }, { key: "channel", label: "Channel" }, { key: "repeats", label: "Repeats" },
-        { key: "next", label: "Next", format: "relative" }, { key: "state", label: "Status", tag: "tone" }]) },
+      n("Table", { of: data(0, "rows"), columns: lit([{ key: "name", label: "Post" }, { key: "channel", label: "Channel", format: "channel" }, { key: "repeats", label: "Repeats" },
+        { key: "next", label: "Next", format: "relative" }, { key: "last", label: "Last post" }, { key: "state", label: "Status", tag: "tone" }]) },
       undefined, { row: n("Button", { action: lit("k4_pause"), label: row("pause_label"), args: args({ id: row("id") }) }) }),
     ]),
+    // A channel id in words, as Discord's #channel mention.
+    n("Text", { format: lit("channel"), tone: lit("muted") }, [lit("Posts go to "), data(1, "channel"), lit(" unless a post says another channel.")]),
+    n("Section", { title: lit("History") }, [
+      n("Table", { of: data(5, "rows"), columns: lit([{ key: "name", label: "Announcement" }, { key: "channel", label: "Channel", format: "channel" }, { key: "when", label: "When" },
+        { key: "status", label: "", tag: "tone" }, { key: "why", label: "Why it failed" }]) }),
+    ]),
+    // A card with a thumbnail and a big picture: its words keep their column.
+    n("Section", { title: lit("Welcome card"), description: lit("What a new member sees.") }, [n("Message", { of: data(4, "card") })]),
     n("Section", { title: lit("Posting") }, [
       n("Switch", { label: lit("Post in a thread"), hint: lit("Each post starts its own thread."), value: data(1, "threads"), action: lit("k4_threads") }),
       n("Switch", { label: lit("Ping the role"), value: data(1, "ping"), action: lit("k4_ping") }),
@@ -138,6 +165,8 @@ export const KIT4_PARTS_TREES: readonly PageTree[] = [REPLIES_TREE, POSTS_TREE];
 
 const MINUTE = 60_000, HOUR = 60 * MINUTE, DAY = 24 * HOUR;
 const MIKA = "111111111111111111", ADA = "111111111111111112", RULES = "333333333333333333", ROLES_CHANNEL = "222222222222222222";
+/** Channels by id. `hidden` isn't in the server's names (gone, or one the bot can't see): Discord's "No Access". */
+const CHANNEL = { announcements: "333333333333333340", general: "333333333333333341", updates: "333333333333333342", lfg: "333333333333333343", hidden: "333333333333333349" };
 const ROLE = { mods: "444444444444444444", helpers: "444444444444444445", newHere: "555555555555555555", members: "555555555555555556", artists: "555555555555555557",
   musicians: "555555555555555558", gamers: "555555555555555559", gone: "888888888888888888" };
 /** The server's names for the ids in these answers, as it sends them: a role with colour 0 has none (blurple). */
@@ -146,12 +175,12 @@ const MENTIONS: PageMentions = {
   roles: { [ROLE.mods]: { name: "Moderators", color: 0x57f287 }, [ROLE.helpers]: { name: "Helpers", color: 0x3498db }, [ROLE.newHere]: { name: "New here", color: 0xf0b232 },
     [ROLE.members]: { name: "Members", color: 0 }, [ROLE.artists]: { name: "Artists", color: 0xeb459e }, [ROLE.musicians]: { name: "Musicians", color: 0x9b59b6 },
     [ROLE.gamers]: { name: "Gamers", color: 0xe67e22 } },
-  channels: { [RULES]: "rules", [ROLES_CHANNEL]: "pick-roles" },
+  channels: { [RULES]: "rules", [ROLES_CHANNEL]: "pick-roles", [CHANNEL.announcements]: "announcements", [CHANNEL.general]: "general", [CHANNEL.updates]: "updates", [CHANNEL.lfg]: "looking-for-group" },
 };
 
 interface Reply { id: string; trigger: string; reply: string; role: string | null; uses: number; today: number; week: number; enabled: boolean; delete_trigger: boolean; last_used: number; words: Array<{ id: string; word: string }> }
 interface Role { id: string; name: string; members: number; pickable: boolean }
-interface Post { id: string; name: string; channel: string; repeats: string; next: number; paused: boolean }
+interface Post { id: string; name: string; channel: string; repeats: string; next: number; paused: boolean; last: string }
 export interface Kit4PartsBook {
   features: Record<string, boolean>;
   replies: Reply[];
@@ -180,9 +209,9 @@ export function kit4PartsBook(now = Date.now()): Kit4PartsBook {
       { id: ROLE.gone, name: "Old role", members: 0, pickable: false },
     ],
     posts: [
-      { id: "p1", name: "Weekly game night", channel: "#announcements", repeats: "Every Friday at 6:00 PM", next: now + 2 * DAY, paused: false },
-      { id: "p2", name: "Server rules reminder", channel: "#general", repeats: "Every month on the 1st", next: now + 9 * DAY, paused: true },
-      { id: "p3", name: "Patch notes", channel: "#updates", repeats: "Once", next: now + 5 * HOUR, paused: false },
+      { id: "p1", name: "Weekly game night", channel: CHANNEL.announcements, repeats: "Every Friday at 6:00 PM", next: now + 2 * DAY, paused: false, last: "Posted last Friday" },
+      { id: "p2", name: "Server rules reminder", channel: CHANNEL.hidden, repeats: "Every month on the 1st", next: now + 9 * DAY, paused: true, last: "Failed: the bot can't post in that channel" },
+      { id: "p3", name: "Patch notes", channel: CHANNEL.updates, repeats: "Once", next: now + 5 * HOUR, paused: false, last: "Not posted yet" },
     ],
     posting: { threads: false, ping: true, preview: false },
     staff: [
@@ -211,7 +240,7 @@ function reports(now: number) {
 /** A kit 4 parts fetch's answer, with the server's names for the ids in it. */
 export function kit4PartsData(book: Kit4PartsBook, name: string, now = Date.now(), args: Record<string, unknown> = {}): { value: unknown; mentions?: PageMentions } {
   switch (name) {
-    case "k4_overview": return { value: { today: 312, saved: book.replies.length, pickable: book.roles.filter(one => one.pickable).length, read: 96 } };
+    case "k4_overview": return { value: { today: 312, saved: book.replies.length, pickable: book.roles.filter(one => one.pickable).length, read: 96, actions: 186, people: 54, busiest: "Links" } };
     case "k4_features": return { value: { ...book.features } };
     case "k4_counts": return { value: { replies: 0, waiting: 3, reports: 128,
       log_line: `Nothing logged **yet**. Try </replies list> or </help:123456789012345678> in Discord, or ask <@&${ROLE.mods}>.` }, mentions: MENTIONS };
@@ -220,13 +249,41 @@ export function kit4PartsData(book: Kit4PartsBook, name: string, now = Date.now(
     case "k4_words": return { value: { rows: (book.replies.find(one => one.id === args.id)?.words ?? []).map(one => ({ ...one })) } };
     case "k4_roles": return { value: { rows: book.roles.map(one => ({ id: one.id, name: one.name, members_line: `${one.members.toLocaleString("en")} members`, pickable: one.pickable })) }, mentions: MENTIONS };
     case "k4_reports": return { value: reports(now), mentions: MENTIONS };
-    case "k4_posts": return { value: { rows: book.posts.map(one => ({ id: one.id, name: one.name, channel: one.channel, repeats: one.repeats, next: one.next,
-      state: one.paused ? "Paused" : "On", tone: one.paused ? "muted" : "success", pause_label: one.paused ? "Resume" : "Pause" })) } };
-    case "k4_posting": return { value: { ...book.posting } };
+    case "k4_posts": return { value: { rows: book.posts.map(one => ({ id: one.id, name: one.name, channel: one.channel, repeats: one.repeats, next: one.next, last: one.last,
+      state: one.paused ? "Paused" : "On", tone: one.paused ? "muted" : "success", pause_label: one.paused ? "Resume" : "Pause" })) }, mentions: MENTIONS };
+    case "k4_posting": return { value: { ...book.posting, channel: CHANNEL.announcements }, mentions: MENTIONS };
+    case "k4_history": return { value: { rows: [
+      { id: "h1", name: "Weekly game night", channel: CHANNEL.announcements, when: "Fri, Nov 7, 6:00 PM", status: "Posted", tone: "success", why: "" },
+      { id: "h2", name: "Server rules reminder", channel: CHANNEL.hidden, when: "Sat, Nov 1, 12:00 PM", status: "Failed", tone: "danger", why: "The bot can't post in that channel. Give it Send Messages there." },
+      { id: "h3", name: "Patch notes", channel: CHANNEL.updates, when: "Wed, Oct 29, 9:00 AM", status: "Posted", tone: "success", why: "" },
+    ] }, mentions: MENTIONS };
+    case "k4_card": return { value: { card: { embeds: [{
+      author: { name: "Dice Goblins" }, title: "Welcome, Mika!", color: 0x5865f2,
+      description: `You're member **#1,240**. Grab your roles in <#${ROLES_CHANNEL}>, read <#${RULES}>, and say hi. Game night is every Friday.`,
+      thumbnail: { url: "https://cdn.discordapp.com/embed/avatars/2.png" }, image: { url: "attachment://banner.png" }, footer: { text: "Dice Goblins" },
+    }] } }, mentions: MENTIONS };
+    case "k4_log": return { value: automodLog(now, args), mentions: MENTIONS };
     case "k4_staff": return { value: { rows: book.staff.map(one => ({ ...one, avatar: null })) } };
     case "k4_steps": return { value: { rows: book.steps.map(one => ({ ...one })) } };
     default: throw new ApiError(404, "not_found", `No data named "${name}"`);
   }
+}
+
+/** An automod log as the probe's: 30 things, six a page, searchable, filtered by a rule the answer lists. */
+function automodLog(now: number, args: Record<string, unknown>) {
+  const rules = [["Spam", "danger", "spam"], ["Links", "warning", "links"], ["Bad words", "danger", "words"], ["ALL CAPS", "warning", "caps"], ["Discord invites", "warning", "invites"]] as const;
+  const people = ["xXsniperXx", "Rowan", "Kai", "Theo", "Lena", "Kai"];
+  const did = ["deleted, timed out for 10m", "deleted", "deleted, warned", "deleted", "deleted, warned (warning removed by Orange)", "deleted, warned"];
+  const said = ["join my server", "check this out https://free-robux.ru/claim", "ur such a noob lol", "WHY IS NOBODY ON THE SERVER TONIGHT", "discord.gg/abc123 come play", "stfu"];
+  const where = [CHANNEL.general, CHANNEL.lfg, CHANNEL.general, CHANNEL.announcements, CHANNEL.lfg, CHANNEL.hidden];
+  const all = Array.from({ length: 30 }, (_, i) => ({ id: `log${i}`, name: people[i % 6]!, avatar: null, rule: rules[i % 5]![0], ruleTone: rules[i % 5]![1], ruleKey: rules[i % 5]![2],
+    did: did[i % 6]!, content: said[i % 6]!, channel: where[i % 6]!, at: now - (i * 23 + 3) * MINUTE, canLift: i % 6 === 0, canUnwarn: i % 6 === 2 || i % 6 === 5 }));
+  const q = typeof args.q === "string" ? args.q.toLowerCase() : "";
+  const rule = typeof args.rule === "string" ? args.rule : "";
+  const kept = all.filter(one => (!rule || one.ruleKey === rule) && (!q || `${one.name} ${one.content}`.toLowerCase().includes(q)));
+  const limit = typeof args.limit === "number" ? args.limit : 6, page = typeof args.page === "number" ? args.page : 1;
+  return { rows: kept.slice((page - 1) * limit, page * limit).map(({ ruleKey: _, ...one }) => one), total: kept.length,
+    rules: [{ label: "Every rule", value: "" }, ...rules.map(([label, , value]) => ({ label, value }))] };
 }
 
 function refuse(words: string): never { throw new ApiError(400, "refused", words); }
@@ -288,6 +345,8 @@ export function kit4PartsCall(book: Kit4PartsBook, method: string, args: Record<
       return { ok: true, done: book.posting.preview ? "Previews are on. You'll see each post first." : "Previews are off." };
     case "k4_move_staff": book.staff = ordered(book.staff, args.ids); return { ok: true };
     case "k4_move_steps": refuse("The ping has to stay first. Move the other steps.");
+    case "k4_lift": return { ok: true, done: "They can talk again." };
+    case "k4_unwarn": return { ok: true, done: "Warning removed." };
     default: throw new ApiError(404, "not_found", `No method named "${method}"`);
   }
 }
