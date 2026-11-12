@@ -28,6 +28,7 @@ const WORDS = {
   kick: "You need Kick Members in this server to do that.",
   timeout: "You need Timeout Members in this server to do that.",
   manage: "You need Manage Server in this server to do that.",
+  timedOut: "You're timed out in this server, so you can't do that until it ends.",
   cantCheck: "The bot can't check your permissions in this server.",
   notIn: "Only people in Guild A can use this.",
   reload: "That didn't work. Reload the page and try again.",
@@ -58,11 +59,14 @@ function said(run: Run, words: string) {
   assert.deepEqual(run.actions, []);
 }
 
-/** Refused at the module's door, before any of its code: one look at the person's permissions, no SQL at all. */
-function gated(run: Run, words: string) {
+/**
+ * Refused at the module's door, before any of its code: one look at the person's permissions, no SQL at all (and their
+ * member, when the permissions read as a timed-out member's: `reads`).
+ */
+function gated(run: Run, words: string, reads = ["memberPermissions"]) {
   said(run, words);
   assert.deepEqual(run.sql, []);
-  assert.deepEqual(run.calls.map(call => call.method), ["memberPermissions"]);
+  assert.deepEqual(run.calls.map(call => call.method), reads);
 }
 
 /** camel-bots turned the call away itself: none of the bot's code ran. */
@@ -377,7 +381,8 @@ for (const [who, label] of [["staff", "staff without Manage Server (Dee: kick, b
 
 // Security round two, ruling 33: Discord leaves a timed-out member View Channel and Read Message History alone, and
 // the host's memberPermissions (src/discord/manage.ts) now says so, so the page's gate and the cards' checks see it.
-test("a moderator the owner timed out (Manage Server, Ban, Kick and Timeout Members by role) is refused every method at the page's door and every staff button on a card, lifting his own timeout too; his permissions come back when it ends; the owner is unaffected", options, async () => {
+// Round three, ruling 41: the door says he is timed out (his member read only then), not a permission he holds.
+test("a moderator the owner timed out (Manage Server, Ban, Kick and Timeout Members by role) is refused every method at the page's door, told he is timed out, and every staff button on a card, lifting his own timeout too; his permissions come back when it ends; the owner is unaffected", options, async () => {
   const rig = await rigWith();
   try {
     const mo = newAccount(300, "Mo"), troll = newAccount(300, "Troll"), MODS = "100000000000000011";
@@ -402,7 +407,7 @@ test("a moderator the owner timed out (Manage Server, Ban, Kick and Timeout Memb
     assert.deepEqual(rig.inServer.get(key), ["view", "history"]);
     const before = stateOf(rig);
     for (const [short, args] of [["act", { member: troll.id, what: "ban" }], ["act", { member: troll.id, what: "warn", reason: "x" }], ["undo", { case: removal.case_id }],
-      ["undo", { case: timeout }], ["raid", { raid: "1", what: "end" }]] as Array<[string, Args]>) gated(await asMo("method", short, args), WORDS.manage);
+      ["undo", { case: timeout }], ["raid", { raid: "1", what: "end" }]] as Array<[string, Args]>) gated(await asMo("method", short, args), WORDS.timedOut, ["memberPermissions", "fetchMember"]);
     const person = answered(await asMo("data", "person", { member: troll.id }));
     assert.deepEqual([person.can_warn, person.can_timeout, person.can_kick, person.can_ban], [false, false, false, false], "the member window offers nothing");
     const card = await rig.click(`moderation:ban:${troll.id}:${removal.case_id}`, { messageId: removal.card_id, channel: ALERTS, user: mo, modal: "moderation-ban", fields: { reason: "spam" } });
