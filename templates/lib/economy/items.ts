@@ -5,7 +5,7 @@ import type { InteractionEvent, LayoutMessage } from "camel-bots";
 import { channelMention, privately, timestamp, type TicketInfo } from "../core/index.ts";
 import { logUse } from "./ledger.ts";
 import { beside, box, button, buttons, cmd, lines, noPing, roleName, safe, staffOnly, type Here } from "./format.ts";
-import { addPending, getItem, inventory, nextIds, shopRoles, type ShopRole } from "./store.ts";
+import { addPending, getItem, inventory, nextIds, shopRoles, type Item, type ShopRole } from "./store.ts";
 
 /**
  * A tickets type for request items (camel-builder adds it to tickets' TICKET_TYPES: `request`, no questions, no AI
@@ -39,46 +39,77 @@ export async function useClick(h: Here, user: string, itemId: number): Promise<L
   return box([`Use ${safe(row.name)}? Staff will be told, and it's used up.`, buttons(button(`ok:${id}`, "Use it", "primary"), button(`no:${id}`, "Back"))]);
 }
 
-/** Use it: staff are told first (a post, or a ticket); only then is the item used up. */
-export async function useConfirmed(h: Here, event: InteractionEvent, itemId: number): Promise<LayoutMessage> {
-  const user = event.user;
+/**
+ * What using an item did: used, with the ticket's channel when it opened one; or why not (they don't hold it, tickets
+ * said no in its own words, or staff couldn't be told).
+ */
+export type Used = { ok: true; item: Item; ticket: string | null } | { ok: false; why: "none" | "untold" } | { ok: false; why: "refused"; text: string };
+
+/**
+ * Use one of `user`'s request items: staff are told first (a post with Done, or a ticket); only then is it used up.
+ * The card's Use it and the page's Use both go through this.
+ */
+export async function useItem(h: Here, user: { id: string; name: string }, itemId: number): Promise<Used> {
   const item = await getItem(h.ctx, h.guild, itemId);
   const row = (await inventory(h.ctx, h.guild, user.id)).find(found => found.item_id === itemId && found.qty > 0);
-  if (!item || !row) return itemsCard(h, user.id, "You don't have that item any more.");
+  if (!item || !row) return { ok: false, why: "none" };
   const id = await nextIds(h.ctx, h.guild, "request");
-  const reply = item.reply && noPing(item.reply);
   const [answer] = REQUEST_TICKET_TYPE
     ? await h.core.emit("tickets:open", {
       guild: h.guild, user: { id: user.id, name: user.name }, type: REQUEST_TICKET_TYPE, from: "economy", ref: `request:${id}`, heading: "From the shop",
       answers: [{ label: "Item", value: item.name }], lines: item.description ? [item.description] : [], answer: false,
     })
     : [];
-  if (answer && "refused" in answer) return box([answer.refused]);
+  if (answer && "refused" in answer) return { ok: false, why: "refused", text: answer.refused };
   let where: { channel: string | null; message: string | null; ticket: number | null };
   if (answer) where = { channel: answer.opened.channel, message: null, ticket: answer.opened.number };
   else {
     const channel = h.s.requestChannel ?? h.s.logChannel;
     const posted = channel && await h.core.post({ guild: h.guild, channel, purpose: "requests" },
       { content: `🛎️ **${safe(user.name)}** used **${safe(item.name)}** (request ${id}).`, components: [buttons(button(`req:${id}`, "Done", "success"))] });
-    if (!posted || !posted.ok) return box(["I couldn't tell staff, so your item wasn't used. Try again later."]);
+    if (!posted || !posted.ok) return { ok: false, why: "untold" };
     where = { channel, message: posted.id, ticket: null };
   }
   await h.ctx.sql.exec("update economy_inventory set qty = qty - 1 where guild_id = ? and user_id = ? and item_id = ? and qty > 0", h.guild, user.id, itemId);
   await h.ctx.sql.exec("insert into economy_requests (guild_id, id, user_id, item_id, channel, message_id, ticket, at) values (?, ?, ?, ?, ?, ?, ?, ?)", h.guild, id, user.id, itemId, where.channel, where.message, where.ticket, h.now);
   await logUse(h, user.id, itemId);
-  return box([lines(answer ? `I opened a ticket for it in ${channelMention(answer.opened.channel)}. Staff will get to it there.` : "Staff have been told. They'll get to it soon.", reply)]);
+  return { ok: true, item, ticket: answer ? answer.opened.channel : null };
 }
 
-/** Done on a request's post: staff. The button is public, so it checks again: staff roles or owner, or the click's Discord permissions. */
-export async function requestDone(h: Here, event: InteractionEvent, id: number): Promise<void> {
-  if (!(await staffOnly(h, event))) return void (await h.ctx.reply(privately("Only staff can mark requests done.")));
+/** Use it: useItem, in the card's words. */
+export async function useConfirmed(h: Here, event: InteractionEvent, itemId: number): Promise<LayoutMessage> {
+  const used = await useItem(h, event.user, itemId);
+  if (!used.ok) {
+    if (used.why === "none") return itemsCard(h, event.user.id, "You don't have that item any more.");
+    return box([used.why === "refused" ? used.text : "I couldn't tell staff, so your item wasn't used. Try again later."]);
+  }
+  const reply = used.item.reply && noPing(used.item.reply);
+  return box([lines(used.ticket ? `I opened a ticket for it in ${channelMention(used.ticket)}. Staff will get to it there.` : "Staff have been told. They'll get to it soon.", reply)]);
+}
+
+/**
+ * Mark request `id` done by `staff`: the item's and the member's names for its post, or null when it is gone. Its
+ * post's Done and the page's Mark done both go through this (each checks who may first).
+ */
+export async function markDone(h: Here, staff: string, id: number): Promise<{ item: string | null; who: string | null } | null> {
   const [row] = await h.ctx.sql.query<{ item: string | null; who: string | null }>(
     `update economy_requests set status = 'done', done_by = ?, done_at = ? where guild_id = ? and id = ?
      returning (select name from economy_items i where i.guild_id = economy_requests.guild_id and i.id = item_id) as item,
        (select name from economy_members m where m.guild_id = economy_requests.guild_id and m.user_id = economy_requests.user_id) as who`,
-    event.user.id, h.now, h.guild, id);
+    staff, h.now, h.guild, id);
+  return row ?? null;
+}
+
+/** A done request's post, as its Done button leaves it. */
+export const donePost = (row: { item: string | null; who: string | null }, by: string) =>
+  ({ content: `✅ ${safe(row.item ?? "Request")} for ${safe(row.who ?? "a member")}, done by ${safe(by)}.`, components: [] });
+
+/** Done on a request's post: staff. The button is public, so it checks again: staff roles or owner, or the click's Discord permissions. */
+export async function requestDone(h: Here, event: InteractionEvent, id: number): Promise<void> {
+  if (!(await staffOnly(h, event))) return void (await h.ctx.reply(privately("Only staff can mark requests done.")));
+  const row = await markDone(h, event.user.id, id);
   if (!row) return void (await h.ctx.reply(privately("That request is gone.")));
-  if (event.message) await h.ctx.discord.edit(event.message.id, { content: `✅ ${safe(row.item ?? "Request")} for ${safe(row.who ?? "a member")}, done by ${safe(event.user.name)}.`, components: [] });
+  if (event.message) await h.ctx.discord.edit(event.message.id, donePost(row, event.user.name));
 }
 
 /** tickets:closed: a request that opened a ticket is done when its ticket closes. Other tickets aren't economy's. */

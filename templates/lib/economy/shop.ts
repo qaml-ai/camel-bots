@@ -2,7 +2,7 @@
 // every new item, the private shop card, and buying: the confirm, the charge, and the role. A role item gives its role
 // at once (timed ones end by a timer, and buying again adds time); a request item is kept until used (items.ts); any
 // other item is a collectible, shown on the balance card. Categories, sales and selling back go here too.
-import type { Ctx, InteractionEvent, LayoutMessage } from "camel-bots";
+import type { Ctx, GuildRole, InteractionEvent, LayoutMessage } from "camel-bots";
 import { errorText, isBusy, isDayBudget, timestamp, type Job, type Timer } from "../core/index.ts";
 import { IN_GAME_ITEMS_OK } from "./config.ts";
 import { refund, spend } from "./ledger.ts";
@@ -73,67 +73,104 @@ export async function ensureSeeded(h: Here): Promise<void> {
 
 /**
  * What one member can and can't buy: their wallet, what they hold, their roles (when an item needs them), gone roles,
- * and roles the shop can't sell them (staff powers, one of the bot's staff roles, or above their own if they are staff
- * by their roles), with why.
+ * the roles the shop can't sell them (staff powers, one of the bot's staff roles, or above their own if they are staff
+ * by their roles), as reason codes, and the server's roles as this read found them (`known`, read when an item gives a
+ * role), so a later look at a role's permissions reuses the one read.
  */
-interface Shopper { w: Wallet; held: Map<number, Held>; roles: string[]; gone: Set<string>; barred: Map<string, string>; shop: ShopRole[] }
+export interface Shopper { w: Wallet; held: Map<number, Held>; roles: string[]; gone: Set<string>; barred: Map<string, Barred>; shop: ShopRole[]; known: GuildRole[] }
 
-async function shopper(h: Here, user: string, items: readonly Item[]): Promise<Shopper> {
+/** Why a role item's role isn't sold (#785): it has staff powers, it is one of the bot's staff roles, or it is above a buyer who has staff powers. */
+export type Barred = "powers" | "staffRole" | "above";
+
+/**
+ * What whyNotBuy needs about `user` for `items`: their member (core reads it once per event, and a page's press has
+ * read it already) when an item needs a role or gives one, and the server's roles when one gives a role. `report`: a
+ * deleted role, or one the shop can't sell, shows as a problem on the Economy page of /settings (a page's read can't
+ * write, so it passes false).
+ */
+export async function shopper(h: Here, user: string, items: readonly Item[], report = true): Promise<Shopper> {
   const held = new Map((await inventory(h.ctx, h.guild, user)).map(row => [row.item_id, row]));
   // Their Discord roles: for an item that needs one, and for a role item, since a timed role they got elsewhere is not
   // sold to them (its end would take it away).
   const roles = items.some(item => item.needs_role || item.role_id) ? (await h.core.member(h.guild, user))?.roles ?? [] : [];
-  const gone = new Set<string>(), barred = new Map<string, string>();
+  const gone = new Set<string>(), barred = new Map<string, Barred>();
+  let known: GuildRole[] = [];
   if (items.some(item => item.role_id)) {
-    const known = new Map((await h.ctx.discord.listRoles(h.guild)).map(role => [role.id, role])), staff = await h.core.staffRoles(h.guild);
+    known = await h.ctx.discord.listRoles(h.guild);
+    const byId = new Map(known.map(role => [role.id, role])), staff = await h.core.staffRoles(h.guild);
     // A buyer whose roles give a staff power can't buy a role above their own highest one: the shop would lift them past
     // what other staff gave them. From the same reads, so no other call to Discord.
-    const theirs = roles.map(id => known.get(id)).filter(role => role !== undefined);
+    const theirs = roles.map(id => byId.get(id)).filter(role => role !== undefined);
     const top = Math.max(0, ...theirs.map(role => role.position)), strong = theirs.some(role => staffPowers(role.permissions));
     for (const item of items) {
       if (!item.role_id) continue;
-      const role = known.get(item.role_id);
+      const role = byId.get(item.role_id);
       if (!role) {
         gone.add(item.role_id);
-        await h.core.problem(h.guild, "shop-roles", `The role of ${safe(item.name)} was deleted, so it can't be bought. Change or delete it with ${cmd(h, "manage")}.`);
+        if (report) await h.core.problem(h.guild, "shop-roles", `The role of ${safe(item.name)} was deleted, so it can't be bought. Change or delete it with ${cmd(h, "manage")}.`);
         continue;
       }
       // Read now, not when staff picked it (manage.ts refuses both there): an item set up before that check, a role
       // given staff powers since, or one made a staff role since, must not sell them for coins.
       const powers = staffPowers(role.permissions), named = `${roleName(item.role_id, role.name)}, the role of ${safe(item.name)},`;
       if (powers) {
-        barred.set(item.role_id, "Its role has staff powers, so it can't be bought until staff change the item. They have been told.");
-        await h.core.problem(h.guild, "shop-roles", `${named} has staff powers (${powers}), so it can't be bought. Give the item a role without staff powers with ${cmd(h, "manage")}.`);
+        barred.set(item.role_id, "powers");
+        if (report) await h.core.problem(h.guild, "shop-roles", `${named} has staff powers (${powers}), so it can't be bought. Give the item a role without staff powers with ${cmd(h, "manage")}.`);
       } else if (staff.includes(item.role_id)) {
-        barred.set(item.role_id, "Its role is one of the bot's staff roles, so it can't be bought until staff change the item. They have been told.");
-        await h.core.problem(h.guild, "shop-roles", `${named} is one of the bot's staff roles, so it can't be bought. Give the item another role with ${cmd(h, "manage")}.`);
+        barred.set(item.role_id, "staffRole");
+        if (report) await h.core.problem(h.guild, "shop-roles", `${named} is one of the bot's staff roles, so it can't be bought. Give the item another role with ${cmd(h, "manage")}.`);
       } else if (strong && role.position >= top && !roles.includes(item.role_id)) {
         // This buyer's alone, so no problem for staff. A role they hold already (their highest) is left to "You have this".
-        barred.set(item.role_id, "Its role is above your own highest role, and you have staff powers, so you can't buy it.");
+        barred.set(item.role_id, "above");
       }
     }
   }
-  return { w: await wallet(h.ctx, h.guild, user), held, roles, gone, barred, shop: await shopRoles(h.ctx, h.guild, user) };
+  return { w: await wallet(h.ctx, h.guild, user), held, roles, gone, barred, shop: await shopRoles(h.ctx, h.guild, user), known };
+}
+
+/** Why an item can't be bought now: the card words it (whyWords), and the page in its own words. */
+export type WhyNot =
+  | { why: "frozen" } | { why: "gone" } | { why: Barred } | { why: "soldOut" } | { why: "onlyFor"; role: string } | { why: "have" }
+  | { why: "timed"; role: string; name: string } | { why: "short"; need: number };
+
+/** Why `item` can't be bought now (null when it can), in the order the card says it. */
+export function whyNotBuy(item: Item, p: Shopper): WhyNot | null {
+  if (p.w.frozen) return { why: "frozen" };
+  if (item.role_id && p.gone.has(item.role_id)) return { why: "gone" };
+  const barred = item.role_id && p.barred.get(item.role_id);
+  if (barred) return { why: barred };
+  if (item.stock !== null && item.stock <= 0) return { why: "soldOut" };
+  if (item.needs_role && !p.roles.includes(item.needs_role)) return { why: "onlyFor", role: item.needs_role };
+  if (item.per_member !== null && (p.held.get(item.id)?.bought ?? 0) >= item.per_member) return { why: "have" };
+  // A role for good: Discord's, or the shop's row while a queued grant hasn't reached Discord yet.
+  if (item.role_id && !item.duration_ms && (p.roles.includes(item.role_id) || p.shop.some(row => row.role_id === item.role_id))) return { why: "have" };
+  // A timed one, on a role they have without a shop row (a boost, staff): its end would take their role away.
+  if (item.role_id && item.duration_ms && p.roles.includes(item.role_id) && !p.shop.some(row => row.role_id === item.role_id)) {
+    return { why: "timed", role: item.role_id, name: item.role_name };
+  }
+  if (p.w.balance < item.price) return { why: "short", need: item.price - p.w.balance };
+  return null;
+}
+
+/** A reason in the card's words. */
+function whyWords(h: Here, no: WhyNot | null): string {
+  switch (no?.why) {
+    case undefined: return "";
+    case "frozen": return "Staff froze your coins, so you can't buy.";
+    case "gone": return "Its role is gone. Staff have been told.";
+    case "powers": return "Its role has staff powers, so it can't be bought until staff change the item. They have been told.";
+    case "staffRole": return "Its role is one of the bot's staff roles, so it can't be bought until staff change the item. They have been told.";
+    case "above": return "Its role is above your own highest role, and you have staff powers, so you can't buy it.";
+    case "soldOut": return "Sold out.";
+    case "onlyFor": return `Only for <@&${no.role}>.`;
+    case "have": return "You have this.";
+    case "timed": return `You already have ${roleName(no.role, no.name)}, so a timed one would take it away at the end.`;
+    case "short": return `You need ${money(h, no.need)} more.`;
+  }
 }
 
 /** Why `item` can't be bought now ("" when it can). */
-function whyNot(h: Here, item: Item, p: Shopper): string {
-  if (p.w.frozen) return "Staff froze your coins, so you can't buy.";
-  if (item.role_id && p.gone.has(item.role_id)) return "Its role is gone. Staff have been told.";
-  const barred = item.role_id && p.barred.get(item.role_id);
-  if (barred) return barred;
-  if (item.stock !== null && item.stock <= 0) return "Sold out.";
-  if (item.needs_role && !p.roles.includes(item.needs_role)) return `Only for <@&${item.needs_role}>.`;
-  if (item.per_member !== null && (p.held.get(item.id)?.bought ?? 0) >= item.per_member) return "You have this.";
-  // A role for good: Discord's, or the shop's row while a queued grant hasn't reached Discord yet.
-  if (item.role_id && !item.duration_ms && (p.roles.includes(item.role_id) || p.shop.some(row => row.role_id === item.role_id))) return "You have this.";
-  // A timed one, on a role they have without a shop row (a boost, staff): its end would take their role away.
-  if (item.role_id && item.duration_ms && p.roles.includes(item.role_id) && !p.shop.some(row => row.role_id === item.role_id)) {
-    return `You already have ${roleName(item.role_id, item.role_name)}, so a timed one would take it away at the end.`;
-  }
-  if (p.w.balance < item.price) return `You need ${money(h, item.price - p.w.balance)} more.`;
-  return "";
-}
+const whyNot = (h: Here, item: Item, p: Shopper) => whyWords(h, whyNotBuy(item, p));
 
 /** What an item is, in one line: its role, its description, its stock. */
 export function about(item: Item): string {
@@ -178,36 +215,59 @@ export async function buyClick(h: Here, user: string, itemId: number): Promise<L
 /** A role Discord refused to give (permissions, role order): the purchase is undone. */
 class RoleRefused extends Error {}
 
-/** The confirm's Buy: checked again as it is now, charged only the price they saw, then the role. */
-export async function buyConfirmed(h: Here, event: InteractionEvent, seen: { item: number; price: number }): Promise<LayoutMessage> {
-  const user = event.user.id;
+/** What a purchase did: bought (the role's end, whether a queued grant still has to give it), or why not. */
+export type Bought =
+  | { ok: true; item: Item; left: number; until: number | null; onItsWay: boolean }
+  | { ok: false; why: "missing" } | { ok: false; why: "price"; price: number } | { ok: false; why: "role"; item: Item }
+  | { ok: false; why: "cannot"; no: WhyNot; balance: number };
+
+/**
+ * Buy `seen.item` for `user` at the price they saw: checked again as it is now, charged only that price, then the role.
+ * The card's confirm and the page's Buy both buy through this. `p`: what the page already read of them for this item
+ * (shopper), so nothing is read twice. A role Discord refuses undoes the charge, the stock and the item together.
+ */
+export async function buyItem(h: Here, user: { id: string; name: string }, seen: { item: number; price: number }, p?: Shopper): Promise<Bought> {
   const item = await getItem(h.ctx, h.guild, seen.item);
-  if (!item || item.deleted || item.hidden) return shopCard(h, user, 0, "That item isn't in the shop any more.");
-  if (item.price !== seen.price) return shopCard(h, user, 0, `The price changed to ${money(h, item.price)}. Press Buy again to pay that.`);
-  const p = await shopper(h, user, [item]);
-  const why = whyNot(h, item, p);
-  const said = why === "Sold out." ? "Someone bought the last one." : why.startsWith("You need") ? `You have ${money(h, p.w.balance)} now, which isn't enough.` : why;
-  if (said) return shopCard(h, user, 0, said);
+  if (!item || item.deleted || item.hidden) return { ok: false, why: "missing" };
+  if (item.price !== seen.price) return { ok: false, why: "price", price: item.price };
+  const them = p ?? await shopper(h, user.id, [item]);
+  const no = whyNotBuy(item, them);
+  if (no) return { ok: false, why: "cannot", no, balance: them.w.balance };
   let given: { until: number | null; onItsWay: boolean };
   try {
     // In a savepoint: a role Discord refuses undoes the charge, the stock and the item together.
     given = await h.ctx.sql.transaction(async () => {
-      if (!(await spend(h, user, item.price, item.id))) throw new Error("the balance changed after it was checked");
+      if (!(await spend(h, user.id, item.price, item.id))) throw new Error("the balance changed after it was checked");
       await h.ctx.sql.exec("update economy_items set sold = sold + 1, stock = stock - 1 where guild_id = ? and id = ?", h.guild, item.id);
       await h.ctx.sql.exec(
         "insert into economy_inventory (guild_id, user_id, item_id, qty, bought) values (?, ?, ?, ?, 1) on conflict (guild_id, user_id, item_id) do update set qty = qty + excluded.qty, bought = bought + 1",
-        h.guild, user, item.id, item.role_id ? 0 : 1);
-      return item.role_id ? giveShopRole(h, user, item, p.shop.find(row => row.role_id === item.role_id)) : { until: null, onItsWay: false };
+        h.guild, user.id, item.id, item.role_id ? 0 : 1);
+      return item.role_id ? giveShopRole(h, user.id, item, them.shop.find(row => row.role_id === item.role_id)) : { until: null, onItsWay: false };
     });
   } catch (error) {
     if (!(error instanceof RoleRefused)) throw error;
     await h.core.problem(h.guild, "shop-roles", `I can't give ${roleName(item.role_id!, item.role_name)}. My role must be above it, and I need Manage Roles.`);
-    return box([`I couldn't give you ${roleName(item.role_id!, item.role_name)}, so you weren't charged. Staff have been told.`]);
+    return { ok: false, why: "role", item };
   }
-  await log(h, `🛒 ${safe(event.user.name)} bought ${safe(item.name)} for ${money(h, item.price)}.`);
-  const role = item.role_id ? ` You have ${roleName(item.role_id, item.role_name)}${given.until ? ` until ${timestamp(given.until, "f")}` : ""}.` : "";
+  await log(h, `🛒 ${safe(user.name)} bought ${safe(item.name)} for ${money(h, item.price)}.`);
+  return { ok: true, item, left: them.w.balance - item.price, ...given };
+}
+
+/** The confirm's Buy: buyItem, in the card's words. */
+export async function buyConfirmed(h: Here, event: InteractionEvent, seen: { item: number; price: number }): Promise<LayoutMessage> {
+  const user = event.user.id;
+  const done = await buyItem(h, event.user, seen);
+  if (!done.ok) {
+    if (done.why === "missing") return shopCard(h, user, 0, "That item isn't in the shop any more.");
+    if (done.why === "price") return shopCard(h, user, 0, `The price changed to ${money(h, done.price)}. Press Buy again to pay that.`);
+    if (done.why === "role") return box([`I couldn't give you ${roleName(done.item.role_id!, done.item.role_name)}, so you weren't charged. Staff have been told.`]);
+    const said = done.no.why === "soldOut" ? "Someone bought the last one." : done.no.why === "short" ? `You have ${money(h, done.balance)} now, which isn't enough.` : whyWords(h, done.no);
+    return shopCard(h, user, 0, said);
+  }
+  const { item } = done;
+  const role = item.role_id ? ` You have ${roleName(item.role_id, item.role_name)}${done.until ? ` until ${timestamp(done.until, "f")}` : ""}.` : "";
   return box([
-    `✅ You bought **${safe(item.name)}**.${role} You have ${money(h, p.w.balance - item.price)} left.${given.onItsWay ? " Your role is on its way. It can take a minute." : ""}`,
+    `✅ You bought **${safe(item.name)}**.${role} You have ${money(h, done.left)} left.${done.onItsWay ? " Your role is on its way. It can take a minute." : ""}`,
     item.reply && noPing(item.reply),
   ]);
 }
