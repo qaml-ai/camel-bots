@@ -396,6 +396,26 @@ test("L10: a Check on them flag about a moderator (from before they were staff):
   } finally { rig.close(); }
 });
 
+// ── Code review L11: Remove a strike only while it counts ──
+
+test("L11: History's Remove a strike from a stale card, on a strike undone since: nothing is removed or kept, Bo isn't told, and History is drawn again", options, async () => {
+  const rig = await rigWith();
+  try {
+    const removal = await aiRemoval(rig, BO);
+    decideWith(rig, {});
+    const history = await rig.command("mod history", { member: IDS.bo });
+    ok(history);
+    ok(await method(rig, "undo", { case: removal }));
+    rig.exec("delete from core_queue");
+    const picked = await rig.click(`moderation:unstrike:${IDS.bo}`, { messageId: rig.lastMessageId(history), values: [String(removal)] });
+    ok(picked);
+    assert.deepEqual(cases(rig, IDS.bo).map(c => c.kind), ["remove"], "no unstrike case");
+    assert.deepEqual(rig.query("select kind from core_queue where module = 'moderation'"), [], "no DM");
+    assert.equal(rig.query<{ cleared: number }>("select cleared from moderation_cases where guild_id = ? and case_id = ?", GUILD, removal)[0]!.cleared, 0);
+    assert.equal(calls(picked, "edit").length, 1, "History drawn again");
+  } finally { rig.close(); }
+});
+
 // ── Code review M5: a raid's hold renewal never cuts or brings back a timeout staff set ──
 
 test("M5: the raid's hold renewal renews only the holds still the raid's own: a held account Ada timed out for 28 days keeps it, one she let go stays free, the rest are held another hour", options, async () => {

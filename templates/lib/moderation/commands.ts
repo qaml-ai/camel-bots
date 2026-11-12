@@ -304,7 +304,9 @@ export async function removeStrike(ctx: Ctx, core: ModCore, guild: string, actor
   const settings = await core.settings(guild);
   const server = await readServer(ctx, guild);
   const c = await getCase(ctx, guild, caseId);
-  if (!c || c.user_id !== member || c.cleared || c.strikes <= 0) return refuse(c ? "nothing" : "gone", "");
+  // Only one that still counts (a stale History's select may offer one undone, accepted or past Strikes last).
+  const counts = c && c.strikes > 0 && !c.cleared && c.status !== "undone" && c.status !== "accepted" && c.at > Date.now() - settings.strikesLast;
+  if (!c || c.user_id !== member || !counts) return refuse(c ? "nothing" : "gone", "");
   const theirs = await mayTakeBack(core, guild, actor.id, member, "remove strikes of");
   if (theirs) return theirs;
   await ctx.sql.exec("update moderation_cases set cleared = 1 where guild_id = ? and case_id = ?", guild, caseId);
