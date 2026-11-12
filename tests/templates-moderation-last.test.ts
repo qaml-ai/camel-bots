@@ -332,6 +332,24 @@ test("L4: an appeal ticket closed with no answer keeps its number and drops its 
   } finally { rig.close(); }
 });
 
+// ── Code review L5: "Undone of those" ──
+
+test("L5: the tile beside \"Bot removals today\" is \"Undone of those\" and counts only today's bot removals undone since: a strike step's ban undone with its strike is no removal", options, async () => {
+  const rig = await rigWith(["moderation"], { steps: "1 = ban" });
+  try {
+    const removal = await aiRemoval(rig, BO);
+    decideWith(rig, {});
+    ok(await rig.command("mod warn", { member: IDS.cy, reason: "spam" }));
+    const strike = lastCase(rig, IDS.cy);
+    ok(all(await fireTimers(rig, "queue")));
+    ok(await press(rig, `moderation:sundo:${strike}`, cardOf(rig, strike)));
+    assert.deepEqual(cases(rig, IDS.cy).map(c => [c.kind, c.by_id, c.status]), [["warn", IDS.ada, "undone"], ["ban", "", "undone"]], "the bot's step ban, undone with it");
+    ok(await method(rig, "undo", { case: removal }));
+    const overview = await read(rig, "overview");
+    assert.deepEqual([overview.removed, overview.undone], [1, 1]);
+  } finally { rig.close(); }
+});
+
 // ── Code review M5: a raid's hold renewal never cuts or brings back a timeout staff set ──
 
 test("M5: the raid's hold renewal renews only the holds still the raid's own: a held account Ada timed out for 28 days keeps it, one she let go stays free, the rest are held another hour", options, async () => {
