@@ -140,11 +140,7 @@ function Mention({ node }: { node: Extract<MdInline, { k: "user" | "role" | "cha
       return <span className="dash-dcm-mention">@<bdi>{name ?? t("unknown-user")}</bdi></span>;
     }
     case "role": return <RoleMention id={node.id} />;
-    case "channel": {
-      const name = mentions.channels?.[node.id];
-      if (typeof name !== "string") return <span className="dash-dcm-mention is-locked"><Lock aria-hidden="true" className="dash-dcm-mention-icon" />{t("No Access")}</span>;
-      return <span className="dash-dcm-mention"><Hash aria-hidden="true" className="dash-dcm-mention-icon" /><bdi>{name}</bdi></span>;
-    }
+    case "channel": return <ChannelMention id={node.id} />;
     case "command": return <span className="dash-dcm-mention">/<bdi>{node.name}</bdi></span>;
     case "everyone": return <span className="dash-dcm-mention">@everyone</span>;
     case "here": return <span className="dash-dcm-mention">@here</span>;
@@ -163,6 +159,44 @@ export function RoleMention({ id }: { id: string }) {
   if (!role || !name) return <span className="dash-dcm-mention">@<bdi>{t("deleted-role")}</bdi></span>;
   const color = colorOf(role.color);
   return <span className={cn("dash-dcm-mention", color && "is-role")} style={color ? { "--role": color } as CSSProperties : undefined}>@<bdi>{name}</bdi></span>;
+}
+
+/**
+ * A channel, as Discord's mention draws it: "#name" by the server's name for it; one this viewer can't see (a member
+ * and a channel the whole server can't see), or one the server couldn't name, as Discord's "No Access". Names are the
+ * server's (`mentions.channels`), never the bot's data.
+ */
+export function ChannelMention({ id }: { id: string }) {
+  const { t } = usePageHost();
+  const name = useMentions().channels?.[id];
+  if (typeof name !== "string") return <span className="dash-dcm-mention is-locked"><Lock aria-hidden="true" className="dash-dcm-mention-icon" />{t("No Access")}</span>;
+  return <span className="dash-dcm-mention"><Hash aria-hidden="true" className="dash-dcm-mention-icon" /><bdi>{name}</bdi></span>;
+}
+
+/** A channel's id in a value: a bare id, or a mention of it (`<#id>`). null for anything else. */
+export function channelIdOf(value: unknown): string | null {
+  const text = typeof value === "number" && Number.isSafeInteger(value) ? String(value) : typeof value === "string" ? value.trim() : "";
+  const m = /^(?:<#(\d{15,21})>|(\d{15,21}))$/.exec(text);
+  return m ? m[1] ?? m[2]! : null;
+}
+
+/**
+ * Kit 4, `format="channel"`: a channel id, or a list of them, as Discord's channel mentions, as `format="role"` draws
+ * roles. A value that isn't one is shown as it came.
+ */
+export function ChannelMentions({ value, fallback }: { value: unknown; fallback: string }) {
+  const values = Array.isArray(value) ? value : [value];
+  const ids = values.map(channelIdOf);
+  if (!values.length || ids.some(id => id === null)) return <>{fallback}</>;
+  return <>{ids.map((id, at) => <Fragment key={at}>{at ? " " : null}<ChannelMention id={id!} /></Fragment>)}</>;
+}
+
+/** The words a channel value reads as ("#general", or "No Access"), for a name a screen reader hears. */
+export function channelWords(value: unknown, channels: Record<string, string | null> | undefined, locked: string): string | null {
+  const values = Array.isArray(value) ? value : [value];
+  const ids = values.map(channelIdOf);
+  if (!values.length || ids.some(id => id === null)) return null;
+  return ids.map(id => { const name = channels?.[id!]; return typeof name === "string" ? `#${name}` : locked; }).join(" ");
 }
 
 /** A role's id in a value: a bare id, or a mention of it (`<@&id>`). null for anything else. */

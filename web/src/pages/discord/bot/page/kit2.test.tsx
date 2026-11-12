@@ -293,7 +293,7 @@ describe("a table of people (decisions critic 1, item 3)", () => {
     expect(out).toContain('<td role="cell" data-label="Member" class="dash-pin dash-pin-end dash-person-cell"><button type="button" class="dash-open">');
     expect(out).not.toContain("dash-fold");
     expect(out).toContain('data-label="Strikes" class="tabular-nums dash-count-cell"><span class="dash-cell-text">3</span></td>');
-    expect(out).toContain('data-label="Next strike"><span class="dash-cell-text">1 day timeout</span></td>');
+    expect(out).toContain('data-label="Next strike" class="dash-text-col"><span class="dash-cell-text">1 day timeout</span></td>');
     expect(out).toContain('data-label="Cases" class="tabular-nums dash-count-cell"><span class="dash-cell-text">7</span></td>');
     expect(out).toContain('<th role="columnheader" scope="col" class="dash-pin dash-pin-end">Member</th>');
     expect(out).toContain('<td role="cell" class="dash-table-go" aria-hidden="true">');

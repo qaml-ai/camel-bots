@@ -45,6 +45,9 @@ for (const width of [1920, 1440, 1100, 390]) {
     await expect(page.getByRole("switch", { name: "Reply in threads" })).toBeChecked({ timeout: 30_000 });
     await expect(page.getByRole("button", { name: "Move !rules" })).toBeAttached();
     await shot(page, `k4p-01-replies-top-${width}`);
+    // Tile labels are never cut: three short tiles go three across only while their labels fit (probe re-run).
+    const cut = await page.locator(".dash-stat-label").evaluateAll(labels => labels.filter(label => label.scrollHeight > label.clientHeight + 1).map(label => label.textContent));
+    expect(cut).toEqual([]);
     await page.setViewportSize({ width, height: tall(width) });
     await page.waitForTimeout(200);
     await shot(page, `k4p-02-replies-whole-${width}`);
@@ -208,6 +211,19 @@ for (const width of [1920, 1440, 1100, 390]) {
     await expect(reports.locator(".dash-cell-md").first()).toBeVisible();
     await noCutPills(page);
     await part(reports, `k4p-30-reports-${width}`);
+    // An automod log as the probe's: its words wrap before it scrolls (probe re-run R1), and its Rule filter's
+    // choices come from the answer (spec 5).
+    const log = page.locator(".dash-stack, .dash-card").filter({ has: page.getByRole("heading", { name: "What it did" }) }).last();
+    await expect(log.locator("tbody tr").first()).toBeVisible();
+    const logFits = await log.locator(".dash-table-wrap").evaluate(wrap => ({ fits: wrap.scrollWidth <= wrap.clientWidth + 1, tight: "tight" in (wrap as HTMLElement).dataset }));
+    if (width >= 1440) expect(logFits.fits).toBe(true);
+    await log.evaluate(card => card.scrollIntoView({ block: "start" }));
+    await part(log, `k4p-34-log-${width}`);
+    await log.getByRole("combobox", { name: "Rule" }).click();
+    await page.getByRole("option", { name: "Links", exact: true }).click();
+    await expect(log.locator("tbody tr").first()).toContainText("Links");
+    await expect(log.getByRole("combobox", { name: /Rule: Links/ })).toBeVisible();
+    await part(log, `k4p-35-log-filtered-${width}`);
     // The Log tab: a Text of markdown with commands, `</name>` too.
     await page.getByRole("tab", { name: "Log", exact: true }).click();
     await part(page.getByRole("tabpanel", { name: "Log" }), `k4p-31-log-markdown-${width}`);
@@ -216,6 +232,18 @@ for (const width of [1920, 1440, 1100, 390]) {
     await page.goto(dashboard("kit4-posts"));
     await page.setViewportSize({ width, height: tall(width) });
     await expect(page.getByRole("button", { name: "Resume", exact: true })).toBeVisible();
+    // Channels as Discord's mentions, by name; one the bot can't see as No Access (format="channel").
+    await expect(page.locator("p", { hasText: "Posts go to" }).locator(".dash-dcm-mention")).toHaveText("announcements");
+    await expect(page.locator(".dash-card").filter({ hasText: "History" }).locator(".dash-dcm-mention.is-locked")).toHaveCount(1);
+    // Tables that fit their box at 1440 don't scroll.
+    if (width >= 1440) for (const wrap of await page.locator(".dash-table-wrap").all()) expect(await wrap.evaluate(box => box.scrollWidth <= box.clientWidth + 1)).toBe(true);
+    // A card with a thumbnail and a big picture keeps its words' column (probe re-run, welcome), and the page doesn't
+    // scroll sideways.
+    const card = page.locator(".dash-dcm-embed").first();
+    await expect(card.locator(".dash-dcm-embed-desc")).toBeVisible();
+    expect((await card.locator(".dash-dcm-embed-desc").boundingBox())!.width).toBeGreaterThan(width < 600 ? 150 : 250);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= globalThis.innerWidth)).toBe(true);
+    await part(page.locator(".dash-dcm").first(), `k4p-36-card-${width}`);
     await page.waitForTimeout(200);
     await shot(page, `k4p-06-posts-whole-${width}`);
     await page.setViewportSize({ width, height });
