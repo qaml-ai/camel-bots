@@ -1,0 +1,6 @@
+import { Page, Text, Table, bot } from "@camel/ui";
+
+export default (<Page title="Kit 4" access="guildAdmin">
+  <Text format="channel">{bot.data("info").channel}</Text>
+  <Table of={bot.data("rows")} columns={[{key:"channel",label:"Channel",format:"channel"}]} />
+</Page>);

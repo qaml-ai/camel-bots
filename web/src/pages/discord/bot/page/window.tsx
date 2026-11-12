@@ -8,6 +8,8 @@ import { PhoneHeader } from "@/pages/settings/phone-header";
 import { InWindowContext } from "./actions";
 import { WindowRowContext, usePageHost } from "./host";
 import { isSmall } from "./message";
+import { UnsavedBarRoom } from "./unsaved-bar";
+import { UnsavedGuarded, UnsavedHeld, useUnsavedGuard } from "./unsaved-guard";
 
 /**
  * A window for one row (docs/design/pages.md, Kit 2; spec 6.4): written once at the top of the page with an id, opened
@@ -187,6 +189,11 @@ export function liftToFit(box: Pick<HTMLElement, "dataset" | "style" | "offsetHe
  * the top window, and closes first. Focus goes into the window as it opens and back to the row's button as it closes
  * (`backTo`: the list's first row, or its title, when the row has left the list).
  * There is one dim behind it and any confirm over it: on a computer this window is hidden while a confirm is open.
+ *
+ * Kit 4 (probe critic, "the save trap"): while a Form in it has unsaved changes, the unsaved changes bar floats at the
+ * bottom of its body, over its footer, and its other Buttons and Switches and its close (Escape, the cross, a press
+ * outside, a phone's back arrow) are held back (unsaved-guard.tsx, `UnsavedHeld`): the bar turns red and shakes.
+ * After Save or Reset everything works again.
  */
 export function RowWindow({ title, row, from, head, body, foot, buttons, loading = false, onClose }: {
   title: string; row: unknown; from: HTMLElement | null; head: ReactNode; body: ReactNode; foot: ReactNode; buttons: number;
@@ -196,6 +203,9 @@ export function RowWindow({ title, row, from, head, body, foot, buttons, loading
   const { t } = usePageHost();
   const [scrolled, setScrolled] = useState(false);
   const box = useRef<HTMLDivElement | null>(null);
+  // What is unsaved in it holds its presses and its close back (under the surface's guard, so its presses are too).
+  const guard = useUnsavedGuard();
+  const close = () => guard.leave(onClose);
   // Where it opened, it stays while its data lands (`holdHead`). The dialog draws it in its portal a moment after this
   // component, so it is held from its own ref.
   const unhold = useRef<(() => void) | null>(null);
@@ -219,7 +229,7 @@ export function RowWindow({ title, row, from, head, body, foot, buttons, loading
   // Where the focus can go back to, found as the window opens, while its row is still in its list.
   const home = useRef<Home>({ row: null, list: null, name: null });
   useLayoutEffect(() => { home.current = homeOf(from); }, [from]);
-  return <Dialog open onOpenChange={open => { if (!open) onClose(); }}>
+  return <Dialog open onOpenChange={open => { if (!open) close(); }}>
     <DialogPortal>
       <DialogOverlay className="dash-dim bg-black/70" />
       <DialogPrimitive.Content ref={held} aria-describedby={undefined} tabIndex={-1}
@@ -234,6 +244,8 @@ export function RowWindow({ title, row, from, head, body, foot, buttons, loading
           const at = event.target;
           const outside = at instanceof Element && at !== document.body && !box.current?.contains(at);
           if (outside || (at instanceof HTMLInputElement && at.type === "search" && at.value)) event.preventDefault();
+          // Kit 4: Escape on a row that is held to be moved (reorder.tsx) puts the row back; the window stays.
+          if (at instanceof Element && at.closest('.dash-grip[aria-pressed="true"]')) event.preventDefault();
         }}
         onCloseAutoFocus={event => {
           const to = backTo(from, home.current);
@@ -242,18 +254,23 @@ export function RowWindow({ title, row, from, head, body, foot, buttons, loading
           focusOn(to);
         }}>
         <DialogPrimitive.Title className="sr-only">{title}</DialogPrimitive.Title>
-        <PhoneHeader title={title} back={t("Close window")} onBack={onClose} className="dash-window-bar bg-card min-[560px]:hidden" />
+        <PhoneHeader title={title} back={t("Close window")} onBack={close} className="dash-window-bar bg-card min-[560px]:hidden" />
         <header className="dash-window-head">{head}</header>
-        <div className="dash-window-body" onScroll={event => setScrolled(event.currentTarget.scrollTop > 0)}>
-          <WindowRowContext.Provider value={{ row }}>
-            <InWindowContext.Provider value={true}>{body}</InWindowContext.Provider>
-          </WindowRowContext.Provider>
-        </div>
-        {buttons ? <footer className={cn("dash-window-foot", buttons >= 5 && "is-many")}>
-          <WindowRowContext.Provider value={{ row }}>
-            <InWindowContext.Provider value={true}>{foot}</InWindowContext.Provider>
-          </WindowRowContext.Provider>
-        </footer> : null}
+        <UnsavedGuarded guard={guard}><UnsavedHeld>
+          <div className="dash-window-body" onScroll={event => setScrolled(event.currentTarget.scrollTop > 0)}>
+            {/* The unsaved changes bar of a Form in it: last in the body, kept at its bottom while the body scrolls. */}
+            <UnsavedBarRoom>
+              <WindowRowContext.Provider value={{ row }}>
+                <InWindowContext.Provider value={true}>{body}</InWindowContext.Provider>
+              </WindowRowContext.Provider>
+            </UnsavedBarRoom>
+          </div>
+          {buttons ? <footer className={cn("dash-window-foot", buttons >= 5 && "is-many")}>
+            <WindowRowContext.Provider value={{ row }}>
+              <InWindowContext.Provider value={true}>{foot}</InWindowContext.Provider>
+            </WindowRowContext.Provider>
+          </footer> : null}
+        </UnsavedHeld></UnsavedGuarded>
         <DialogPrimitive.Close className="dash-modal-close dash-focus dash-window-x" aria-label={t("Close window")}>
           {/* Discord's cross: thin, 15px across with its round ends, in a 32px place to press (40px on a phone). */}
           <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M1.25 1.25l13.5 13.5m0-13.5l-13.5 13.5" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" /></svg>

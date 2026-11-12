@@ -1,0 +1,128 @@
+{
+  "v": 1,
+  "kit": 4,
+  "id": "empty-unit",
+  "title": {
+    "lit": "Kit 4"
+  },
+  "access": "guildAdmin",
+  "refresh": "live",
+  "data": [
+    {
+      "name": "shop",
+      "args": {}
+    },
+    {
+      "name": "stats",
+      "args": {}
+    }
+  ],
+  "methods": [],
+  "configKeys": [
+    "empty",
+    "unit"
+  ],
+  "root": {
+    "t": "Page",
+    "p": {
+      "title": {
+        "lit": "Kit 4"
+      },
+      "access": {
+        "lit": "guildAdmin"
+      }
+    },
+    "c": [
+      {
+        "t": "List",
+        "p": {
+          "of": {
+            "data": 0,
+            "path": [
+              "rows"
+            ]
+          },
+          "empty": {
+            "data": 0,
+            "path": [
+              "empty"
+            ]
+          }
+        },
+        "row": {
+          "t": "Text",
+          "p": {},
+          "c": [
+            {
+              "row": [
+                "name"
+              ]
+            }
+          ]
+        }
+      },
+      {
+        "t": "Table",
+        "p": {
+          "of": {
+            "data": 0,
+            "path": [
+              "rows"
+            ]
+          },
+          "empty": {
+            "config": "empty"
+          },
+          "columns": {
+            "lit": [
+              {
+                "key": "name",
+                "label": "Name"
+              }
+            ]
+          }
+        }
+      },
+      {
+        "t": "Stat",
+        "p": {
+          "label": {
+            "lit": "Total"
+          },
+          "value": {
+            "data": 1,
+            "path": [
+              "total"
+            ]
+          },
+          "unit": {
+            "data": 1,
+            "path": [
+              "unit"
+            ]
+          }
+        }
+      },
+      {
+        "t": "Progress",
+        "p": {
+          "value": {
+            "data": 1,
+            "path": [
+              "current"
+            ]
+          },
+          "max": {
+            "data": 1,
+            "path": [
+              "total"
+            ]
+          },
+          "unit": {
+            "config": "unit"
+          }
+        }
+      }
+    ]
+  }
+}

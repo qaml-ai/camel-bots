@@ -9,7 +9,8 @@ import { useLayoutEffect, type RefObject } from "react";
  * Measured here, not with a CSS container query: a query container is size-contained, and around a settings row it
  * made Chrome lay the row out at no width once its Reset button came (its growing text field inside it).
  */
-const STEPS = [560, 720, 840] as const;
+// 480 (kit 4): a table's actions column pins to the right from there (index.css).
+const STEPS = [480, 560, 720, 840] as const;
 const steps = (width: number) => STEPS.filter(step => width >= step).join(" ");
 
 export function useRoom(at: RefObject<HTMLElement | null>) {

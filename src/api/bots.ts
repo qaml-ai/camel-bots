@@ -53,6 +53,7 @@ import { channelPermissions, missingIn, voiceMissing, type RawOverwrite, type Ra
 import { Permissions, avatarUrl as discordAvatar, isObfuscated } from "../discord/api.ts";
 import type { AppClient } from "../discord/apps.ts";
 import { opsEvent } from "../ops/events.ts";
+import { limitHit } from "../ops/limit-hits.ts";
 import { resumeSchedules } from "../ops/schedule-pauses.ts";
 import { deleteBotEventHistory } from "../ops/event-rollup.ts";
 import { keepDeletedBot } from "../ops/activity.ts";
@@ -735,7 +736,14 @@ export function previewForm(
   };
 }
 
+export const PAGE_PREVIEW_BUILD_MS = 30_000;
+export const PAGE_PREVIEW_BUILDS = 8;
+export const PAGE_PREVIEW_BUILDS_PER_MINUTE = 30;
+
 /** Every bot operation of the web API and the builder's tools, always for the bot's owner. */
+/** A draft preview's build, kept briefly for the same draft (docs/design/pages.md §11). */
+type PagePreviewBuild = { expiresAt: number; build: ReturnType<Bots["bundle"]> };
+
 export class Bots {
   private readonly deps: BotsDeps;
   /** The bots' test channels' transcripts. */
@@ -756,11 +764,17 @@ export class Bots {
   /** Channel and role names for settings' pickers, by kind, app and server, for CONFIG_LABELS_MS (`labels`): names, never who may see them. */
   private readonly configLabels = new Map<string, { at: number; value: unknown[] }>();
   /** A page call's picker check's last read of a server's channels or roles, by kind, app and server, for PICKER_REREAD_MS (`pickerList`), failed ones too. */
-  private readonly pickerReads = new Map<string, { at: number; value: Promise<unknown[]> }>();
+  private readonly pickerReads = new Map<string, { at: number; value: Promise<unknown[]>; pending: boolean }>();
   /** Member search answers by app, server and words, for MEMBER_SEARCH_MS (`configMembers`). */
   private readonly memberSearches = new Map<string, { at: number; value: Promise<ConfigMember[]> }>();
   /** Each bot's channel change under way (`bind`): the next waits for it, so none undoes another's. */
   private readonly binding = new Map<string, Promise<unknown>>();
+  /** Draft-only builds, including in-flight compilation. Config, rights and names are read for every request. */
+  private pagePreviewBuildMap?: Map<string, PagePreviewBuild>;
+  /** Made on first use, so an object made from Bots.prototype (tests) has one too. */
+  private get pagePreviewBuilds(): Map<string, PagePreviewBuild> { return this.pagePreviewBuildMap ??= new Map<string, PagePreviewBuild>(); }
+  private pagePreviewTimer?: ReturnType<typeof setTimeout>;
+  private pagePreviewBuildTimes?: Map<string, number[]>;
   constructor(deps: BotsDeps) {
     this.deps = deps;
     this.webhooks = deps.webhooks ?? new Webhooks(deps.db as import("pg").default.Pool, "https://bots.camelai.com");
@@ -954,10 +968,57 @@ export class Bots {
     this.deps.dispatcher.authorizePage = authorize;
   }
 
+  private expirePagePreviewBuilds() {
+    for (const [key, entry] of this.pagePreviewBuilds) if (entry.expiresAt <= Date.now()) this.pagePreviewBuilds.delete(key);
+  }
+  private schedulePagePreviewBuilds() {
+    if (this.pagePreviewTimer || !this.pagePreviewBuilds.size) return;
+    const expiresAt = Math.min(...[...this.pagePreviewBuilds.values()].map(entry => entry.expiresAt));
+    this.pagePreviewTimer = setTimeout(() => {
+      this.pagePreviewTimer = undefined;
+      this.expirePagePreviewBuilds();
+      this.schedulePagePreviewBuilds();
+    }, Math.max(1, expiresAt - Date.now()));
+    this.pagePreviewTimer.unref?.();
+  }
+  private takePagePreviewBuild(owner: string, bot: string) {
+    const now = Date.now(), since = now - 60_000;
+    const accounts = this.pagePreviewBuildTimes ??= new Map<string, number[]>();
+    for (const [owner, times] of accounts) if (times[times.length - 1]! <= since) accounts.delete(owner);
+    const times = (accounts.get(owner) ?? []).filter(at => at > since);
+    if (times.length >= PAGE_PREVIEW_BUILDS_PER_MINUTE) {
+      const retryAfterMs = times[0]! + 60_000 - now;
+      limitHit("page_preview_builds", bot, owner, PAGE_PREVIEW_BUILDS_PER_MINUTE);
+      throw Object.assign(new ApiError(429, "page_rate_limited", "Too many previews at once. Try again in a few seconds.", undefined,
+        Math.ceil(retryAfterMs / 1000)), { retryAfterMs });
+    }
+    times.push(now); accounts.set(owner, times);
+  }
+  private pagePreviewBuild(owner: string, bot: string, hash: string, generation: number, savedHash: string | null | undefined,
+    files: Record<string, string>, supplied?: Extract<Awaited<ReturnType<Bots["bundle"]>>, { ok: true }>) {
+    this.expirePagePreviewBuilds();
+    const key = JSON.stringify([bot, hash, generation, savedHash]);
+    const cached = this.pagePreviewBuilds.get(key);
+    if (cached) {
+      this.pagePreviewBuilds.delete(key); this.pagePreviewBuilds.set(key, cached);
+      return cached.build;
+    }
+    if (!supplied) this.takePagePreviewBuild(owner, bot);
+    const build = supplied ? Promise.resolve(supplied) : this.bundle(bot, files);
+    const entry = { expiresAt: Date.now() + PAGE_PREVIEW_BUILD_MS, build };
+    this.pagePreviewBuilds.set(key, entry);
+    while (this.pagePreviewBuilds.size > PAGE_PREVIEW_BUILDS) this.pagePreviewBuilds.delete(this.pagePreviewBuilds.keys().next().value!);
+    const discard = () => { if (this.pagePreviewBuilds.get(key) === entry) this.pagePreviewBuilds.delete(key); };
+    // The same draft fails compilation the same way. Only transient bundle failures and thrown errors retry.
+    void build.then(result => { if (!result.ok && result.transient) discard(); }, discard);
+    this.schedulePagePreviewBuilds();
+    return build;
+  }
+
   /** Load a page build without allowing a preview to fall through to the release. */
   async pageBuild(user: string, bot: string, preview: boolean, guild: string | null, source?: { draft: Draft; build: Extract<Awaited<ReturnType<Bots["bundle"]>>, { ok: true }> }) {
     if (preview) {
-      const { previewGeneration: generation } = await this.worked(user, bot);
+      const { previewGeneration: generation, owner } = await this.worked(user, bot);
       const choices = await this.configGuildChoices(user, bot, true);
       guild ??= choices.guilds[0].id;
       this.checkConfigGuild(guild, choices.guilds);
@@ -969,15 +1030,16 @@ export class Bots {
           .catch(error => console.error(JSON.stringify({ type: "bot_page_made_failed", bot, error: (error as Error).message })));
       }
       if (draft.problems.length) throw badRequest("Fix the draft before opening its preview");
-      const build = source?.build ?? await this.bundle(bot, draft.files);
+      const hash = sourceHash(draft.files);
+      const build = await this.pagePreviewBuild(owner, bot, hash, generation, revision?.savedHash, draft.files, source?.build);
       if (!build.ok) throw badRequest("Fix the draft before opening its preview");
       // Numeric on the wire for P5; include both draft content and reset generation.
-      const version = parseInt(createHash("sha256").update(`${generation}:${sourceHash(draft.files)}`).digest("hex").slice(0, 12), 16);
+      const version = parseInt(createHash("sha256").update(`${generation}:${hash}`).digest("hex").slice(0, 12), 16);
       const config = await new BotConfig(this.deps.db).snapshot(bot, previewConfigScope(generation), build.manifest.config, guild);
       return { ...build, version, config, guild: choices.guilds.find(choice => choice.id === guild)!, generation, savedHash: revision?.savedHash };
     }
     if (!guild) throw badRequest("Choose a server");
-    const build = await this.deps.versions.released(bot);
+    const build = await this.deps.versions.releasedPage(bot);
     if (!build) throw notFound("This bot has no released page");
     const config = await new BotConfig(this.deps.db).snapshot(bot, "live", build.manifest.config, guild, true);
     return { ...build, config, guild: { id: guild, name: guild }, generation: undefined };
@@ -985,8 +1047,10 @@ export class Bots {
 
   /** The open draft against its isolated preview database, with the same authorization and read-only runtime as pages. */
   async previewUi(user: { id: string; name: string }, bot: string, input: PreviewUiInput, draft: Draft) {
-    await this.owned(user.id, bot);
-    const build = draft.problems.length ? { ok: false as const, problems: draft.problems } : await this.bundle(bot, draft.files);
+    const { previewGeneration: generation } = await this.owned(user.id, bot);
+    const revision = await this.pageRevision(bot);
+    const build = draft.problems.length ? { ok: false as const, problems: draft.problems }
+      : await this.pagePreviewBuild(user.id, bot, sourceHash(draft.files), generation, revision?.savedHash, draft.files);
     if (!build.ok) return { mode: "browserless" as const, as: input.as ?? "owner", compileErrors: build.problems, warnings: "warnings" in build ? build.warnings ?? [] : [],
       tree: null, data: [], dataErrors: [], callErrors: [], stepErrors: [], assertions: [], pages: [], outline: "Fix the compile errors before previewing this page." };
     const loaded = await this.pageBuild(user.id, bot, true, null, { draft, build });
@@ -1003,8 +1067,9 @@ export class Bots {
     return row;
   }
 
-  async runPage(bot: string, user: string, build: Awaited<ReturnType<Bots["pageBuild"]>>, event: import("../types.ts").PageEvent) {
-    if (build.generation !== undefined) {
+  async runPage(bot: string, user: string, build: { script: string; manifest: BotManifest; generation: number } | { generation: undefined } | undefined, event: import("../types.ts").PageEvent) {
+    if (event.call.preview) {
+      if (build?.generation === undefined) throw new ApiError(409, "version_changed", "This page was updated. Reload");
       // Preview versions identify source + generation, not a released version number.
       const { version: _version, ...previewEvent } = event;
       return (await this.deps.dispatcher.preview({ bot, owner: user, store: previewStore(bot, build.generation),
@@ -1736,16 +1801,17 @@ export class Bots {
   }
 
   /** Bundle the draft: its script, manifest and handlers, or what is wrong. */
-  async bundle(bot: string, sources?: Record<string, string>): Promise<{ ok: true; script: string; manifest: BotManifest; handlers: HandlerName[]; pages: PageTree[]; warnings: string[] } | { ok: false; problems: BundleError["problems"]; warnings?: string[] }> {
+  async bundle(bot: string, sources?: Record<string, string>): Promise<{ ok: true; script: string; manifest: BotManifest; handlers: HandlerName[]; pages: PageTree[]; warnings: string[] } | { ok: false; problems: BundleError["problems"]; transient?: true; warnings?: string[]; built?: { script: string; manifest: BotManifest; handlers: HandlerName[] } }> {
     try {
       const files = sources ?? await this.saved(bot);
       const bundled = await bundleBot(codeOf(files), ENTRY, this.deps.pool ? { pool: this.deps.pool } : {});
       const compiled = compilePages(files, bundled.manifest);
       const warnings = [...compiled.warnings, ...uiWarnings(bundled.manifest.ui)];
-      if (compiled.problems.length) return { ok: false, problems: compiled.problems, warnings };
+      if (compiled.problems.length) return { ok: false, problems: compiled.problems, warnings, built: bundled };
       return { ok: true, ...bundled, pages: compiled.pages, warnings };
     } catch (error) {
-      if (error instanceof BundleError) return { ok: false, problems: error.problems };
+      if (error instanceof BundleError) return { ok: false, problems: error.problems,
+        ...(/^(The bot does not load|The check took too long)(:|$)/.test(error.message) ? { transient: true as const } : {}) };
       throw error;
     }
   }
@@ -1843,7 +1909,8 @@ export class Bots {
   async checkDraft(draft: Draft, bot?: string) {
     const sources = codeOf(draft.files);
     const bundled = draft.problems.length ? { ok: false as const, problems: draft.problems } : await this.bundle("", draft.files);
-    const types = bundled.ok ? await this.types(sources) : [];
+    // Page refusals still block preview and release, but a JS bundle that built can report its type errors now too.
+    const types = bundled.ok || ("built" in bundled && bundled.built) ? await this.types(sources) : [];
     const problems = [...(bundled.ok ? [] : bundled.problems), ...types];
     const voice = bundled.ok && this.deps.voiceLibrary ? await validateVoice(this.deps.voiceLibrary, bundled.manifest.voiceCharacter) : { problems: [], warnings: [] };
     problems.push(...voice.problems);
@@ -3197,18 +3264,27 @@ export class Bots {
     });
   }
 
+  async pickerEmojis(guild: string, bot: string, ids: readonly string[], spend: () => void, waiting?: () => void): Promise<ConfigEmoji[]> {
+    return this.pickerList("emojis", guild, bot, ids, async app => ({ value: await offeredEmojis(guild, pickerRest(await this.restOf(app), spend), !!app), keep: true }), waiting);
+  }
+
+  /** Display names include managed roles. A separate copy can never admit them to a role picker. */
+  async pageRoles(guild: string, bot: string, spend: () => void): Promise<ConfigRole[]> {
+    return this.pickerList("displayRoles", guild, bot, [], async app => ({ value: await offeredRoles(guild, pickerRest(await this.restOf(app), spend), !!app, true), keep: true }));
+  }
+
   /**
    * A page call's picker check (docs/design/pages.md §10, "Pickers"): the server's channels as `configChannels` offers
    * them, to look `ids` up in. See `pickerList` for when Discord is asked; `spend` is told of each request this asker's
-   * read sends.
+   * read sends. `waiting` runs before an uncached lookup or a shared lookup still in flight.
    */
-  async pickerChannels(guild: string, bot: string, ids: readonly string[], spend: () => void): Promise<ConfigChannel[]> {
-    return this.pickerList("channels", guild, bot, ids, async app => offeredChannels(guild, await this.listGuildChannels(guild, app ?? undefined, rest => pickerRest(rest, spend))));
+  async pickerChannels(guild: string, bot: string, ids: readonly string[], spend: () => void, waiting?: () => void): Promise<ConfigChannel[]> {
+    return this.pickerList("channels", guild, bot, ids, async app => offeredChannels(guild, await this.listGuildChannels(guild, app ?? undefined, rest => pickerRest(rest, spend))), waiting);
   }
 
   /** As `pickerChannels`, the roles a role setting may offer (`configRoles`). */
-  async pickerRoles(guild: string, bot: string, ids: readonly string[], spend: () => void): Promise<ConfigRole[]> {
-    return this.pickerList("roles", guild, bot, ids, async app => ({ value: await offeredRoles(guild, pickerRest(await this.restOf(app), spend), !!app), keep: true }));
+  async pickerRoles(guild: string, bot: string, ids: readonly string[], spend: () => void, waiting?: () => void): Promise<ConfigRole[]> {
+    return this.pickerList("roles", guild, bot, ids, async app => ({ value: await offeredRoles(guild, pickerRest(await this.restOf(app), spend), !!app), keep: true }), waiting);
   }
 
   /**
@@ -3218,15 +3294,19 @@ export class Bots {
    * So ids that aren't there (made up, or another server's) can't make each call read the server. A read that is kept
    * fills the pickers' copy.
    */
-  private async pickerList<T extends { id: string }>(kind: "channels" | "roles", guild: string, bot: string, ids: readonly string[], read: (app: string | null) => Promise<{ value: T[]; keep: boolean }>): Promise<T[]> {
+  private async pickerList<T extends { id: string }>(kind: "channels" | "roles" | "emojis" | "displayRoles", guild: string, bot: string, ids: readonly string[], read: (app: string | null) => Promise<{ value: T[]; keep: boolean }>, waiting?: () => void): Promise<T[]> {
     const app = (await this.deps.admin.directory.bot(bot))?.app ?? null;
     const key = `${kind}:${app ?? ""}:${guild}`, now = Date.now();
     const kept = this.configLabels.get(key) as { at: number; value: T[] } | undefined;
     if (kept && kept.at > now - CONFIG_LABELS_MS && (kept.at > now - PICKER_REREAD_MS || ids.every(id => kept.value.some(entry => entry.id === id)))) return kept.value;
     const recent = this.pickerReads.get(key);
-    if (recent && recent.at > now - PICKER_REREAD_MS) return recent.value as Promise<T[]>;
+    if (recent && recent.at > now - PICKER_REREAD_MS) {
+      if (recent.pending) waiting?.();
+      return recent.value as Promise<T[]>;
+    }
     // Bounded by the reads of the last PICKER_REREAD_MS: one per kind, app and server.
     for (const [old, entry] of this.pickerReads) if (entry.at <= now - PICKER_REREAD_MS) this.pickerReads.delete(old);
+    waiting?.();
     const value = read(app).then(({ value, keep }) => {
       if (!keep) this.configLabels.delete(key);
       else {
@@ -3235,9 +3315,10 @@ export class Bots {
       }
       return value;
     });
-    this.pickerReads.set(key, { at: now, value });
+    const entry = { at: now, value, pending: true };
+    this.pickerReads.set(key, entry);
     // Each asker is told the failure; kept, it answers the next ones in PICKER_REREAD_MS without an unhandled rejection.
-    value.catch(() => {});
+    void value.then(() => { entry.pending = false; }, () => { entry.pending = false; });
     return value;
   }
 
@@ -3325,7 +3406,7 @@ export class Bots {
    * `pw_…`, is not), Alex and Sam. Settings keep their existing checks; page calls check ids against these lists. Which
    * channels the whole server sees is the copied server's (`previewPrivate`); every other test channel is everyone's.
    */
-  async previewConfigTargets(user: string, bot: string): Promise<{ channels: ConfigChannel[]; roles: ConfigRole[]; members: ConfigMember[] }> {
+  async previewConfigTargets(user: string, bot: string): Promise<{ channels: ConfigChannel[]; roles: ConfigRole[]; displayRoles: ConfigRole[]; emojis: ConfigEmoji[]; members: ConfigMember[] }> {
     // A shared bot's collaborators set its settings too (src/api/sharing.ts), with its pickers.
     const { previewGeneration } = await this.worked(user, bot);
     const copied = await this.deps.copies?.read(user, bot).catch(() => null);
@@ -3336,6 +3417,9 @@ export class Bots {
       channels: targets.channels.filter((channel): channel is typeof channel & { kind: ConfigChannelKind } => (CONFIG_CHANNEL_KINDS as readonly string[]).includes(channel.kind))
         .map(channel => ({ id: channel.id, name: channel.name, kind: channel.kind, category: null, everyoneCanView: !hidden.has(channel.id) })),
       roles: targets.roles.filter(role => !role.managed).map(role => ({ id: role.id, name: role.name, color: role.color ?? 0 })),
+      displayRoles: targets.roles.map(role => ({ id: role.id, name: role.name, color: role.color ?? 0 })),
+      // The test server has no persisted emojis. RecordingDiscordHost.listEmojis starts empty each run too.
+      emojis: [],
       // A picker's people are Discord ids (ConfigMember): an owner without one is still themself in page calls (previewPagePeople).
       members: previewPagePeople({ id: user, name: person?.name ?? "You", username: person?.username, avatarUrl: person?.avatar_url }).filter(person => isSnowflake(person.id)),
     };
@@ -3543,14 +3627,22 @@ async function offeredChannels(guild: string, listing: { all: Array<ConfigChanne
 }
 
 /** A server's roles a role setting may offer (`configRoles`), read with `rest`; `own`: the bot's own app's client. */
-async function offeredRoles(guild: string, rest: DiscordRest, own: boolean): Promise<ConfigRole[]> {
+async function offeredRoles(guild: string, rest: DiscordRest, own: boolean, display = false): Promise<ConfigRole[]> {
   let roles: Array<{ id: string; name: string; color?: number; position?: number; managed?: boolean }>;
   try { roles = await rest.get(`/guilds/${guild}/roles`); }
   catch (error) { throw channelsError(error, own); }
-  return roles.filter(role => role.id !== guild && !role.managed)
+  return roles.filter(role => display || role.id !== guild && !role.managed)
     .sort((a, b) => (b.position ?? 0) - (a.position ?? 0) || a.id.localeCompare(b.id))
     .map(role => ({ id: role.id, name: role.name, color: role.color ?? 0 }));
 }
+
+async function offeredEmojis(guild: string, rest: DiscordRest, own: boolean): Promise<ConfigEmoji[]> {
+  let emojis: Array<{ id: string; name: string | null; animated?: boolean }>;
+  try { emojis = await rest.get(`/guilds/${guild}/emojis`); }
+  catch (error) { throw channelsError(error, own); }
+  return emojis.flatMap(emoji => emoji.name === null ? [] : [{ id: emoji.id, name: emoji.name, animated: emoji.animated === true }]);
+}
+export interface ConfigEmoji { id: string; name: string; animated: boolean }
 export interface ConfigChannel {
   id: string; name: string; kind: ConfigChannelKind; category: string | null;
   /** Internal only: everyone in the server sees it (everyoneSees). Missing when that can't be told: no one does. */

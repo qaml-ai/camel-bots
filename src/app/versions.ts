@@ -187,6 +187,14 @@ export class Versions {
     const { rows } = await this.db.query("select version from bot_releases where bot = $1", [bot]);
     return rows[0] ? this.get(bot, rows[0].version) : null;
   }
+
+  /** Page checks need the released trees and manifest; live dispatch loads its own shared script. */
+  async releasedPage(bot: string): Promise<Pick<BotVersion, "version" | "manifest" | "pages"> | null> {
+    const { rows } = await this.db.query(`select v.version, v.manifest, v.pages from bot_releases r
+      join bot_versions v on v.bot = r.bot and v.version = r.version where r.bot = $1`, [bot]);
+    const row = rows[0];
+    return row ? { version: row.version, manifest: row.manifest, ...(row.pages ? { pages: row.pages } : {}) } : null;
+  }
 }
 
 function freeze(value: object): void {

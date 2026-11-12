@@ -250,6 +250,8 @@ export function durationWords(ms: number, locale: string): string {
 
 /** The times the time list offers: every half hour of the day. */
 export const HALF_HOURS: readonly Clock[] = Array.from({ length: 48 }, (_, at) => ({ h: Math.floor(at / 2), min: (at % 2) * 30 }));
+/** Kit 4's time field: every quarter hour of the day. */
+export const QUARTER_HOURS: readonly Clock[] = Array.from({ length: 96 }, (_, at) => ({ h: Math.floor(at / 4), min: (at % 4) * 15 }));
 
 /**
  * A time as typed, in any of the ways people write one: "3", "3pm", "3:30 PM", "15:30", "15h30", "15.30", "午後3時30分".

@@ -1,0 +1,8 @@
+import { Page, Section, Text, Stat, Table, List, Form, Field, FieldList, Switch, Button, Tabs, Tab, Window, Progress, Message, bot, config } from "@camel/ui";
+
+export default (<Page title="Kit 4" access="guildAdmin">
+  <List of={bot.data("items")} opens="item">{(row) => <Text>{row.name}</Text>}</List><Window id="item" title="Item">{(row) => <>
+    <Text title>{row.name}</Text><Form action={bot.method("save")} args={{id:row.id}}><FieldList name="questions" label="Questions" hint={row.hint} default={row.questions}><Field name="kind" label="Kind" type="select" choices={row.choices} hint={row.hint} /></FieldList></Form>
+    <Switch label={row.name} value={row.on} action={bot.method("enable")} args={{id:row.id}} />
+    <List of={bot.data("children", {id:row.id})} reorder={bot.method("move")} reorderArgs={{panel:row.id}}>{(child) => <Text>{child.name}</Text>}</List></>}</Window>
+</Page>);

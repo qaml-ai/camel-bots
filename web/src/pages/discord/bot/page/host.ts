@@ -1,7 +1,7 @@
 import { createContext, useContext, type ReactNode } from "react";
 import { isPageNode, resolveValue, type PageDataFetch, type PageNode, type PagePath, type PageProp, type PageTree, type PageValue } from "@shared/pages";
 import type { PageError, PageMentions } from "@/api/pages";
-import type { ConfigChannel, ConfigRole, ServerMember } from "@/api/types";
+import type { ConfigChannel, ConfigRole, ServerEmoji, ServerMember } from "@/api/types";
 
 export const isVersionChanged = (error: PageError) => error.code === "version_changed" || (error.status === 409 && error.code !== "config_conflict");
 
@@ -13,12 +13,14 @@ export const isVersionChanged = (error: PageError) => error.code === "version_ch
 export const refusalOf = (error: PageError): string | null => (error.code === "refused" && error.message.trim() ? error.message : null);
 
 /** What a failed fetch or method says first (docs/design/pages.md §1, "What the viewer sees"): ours, translated, or the bot's own no. */
-export function errorHeadline(error: PageError, t: PageHost["t"], failed: "load" | "do" = "load"): string {
+export function errorHeadline(error: PageError, t: PageHost["t"], failed: "load" | "do" | "preview" = "load"): string {
   const refused = refusalOf(error);
   if (refused !== null) return refused;
   if (error.status === 403) return t("You no longer have access");
   if (isVersionChanged(error)) return t("This page was updated. Reload");
   if (error.status === 429) return t("Too many updates; trying again in {seconds} s", { seconds: Math.max(1, Math.ceil((error.retryAfterMs ?? 1000) / 1000)) });
+  // A form's live preview says its own words above its own "Try again" button (form-preview.tsx).
+  if (failed === "preview") return t("Couldn't show the preview.");
   return failed === "load" ? t("Couldn't load this. Try again.") : t("Couldn't do that. Try again.");
 }
 
@@ -132,6 +134,11 @@ export interface PageHost {
    * emoji on its colour. Our own data, never the bot's. Without it the Message shows the name's first letter.
    */
   botFace?: { picture?: string | null; emoji?: string | null; color?: string | null };
+  /**
+   * Kit 4: the server the page is open in (the preview's: the server its test channel copies), as the frame names it:
+   * an emoji field's picker heads the server's own emojis with it, as Discord's does. Not there: "Server emojis".
+   */
+  server?: { name: string; iconUrl?: string | null };
   /** The bot's owner: errors say what the bot said,. */
   isOwner: boolean;
   preview: boolean;
@@ -145,7 +152,16 @@ export interface PageHost {
    * (an older host, a test): no list, and the field takes a pasted id or mention.
    */
   usePickList?: (kind: PickKind, q: string, ids?: readonly string[]) => PickList;
+  /**
+   * Kit 4: a hook, the server's own emojis for an emoji field's picker, asked for once `wanted` (the picker opened),
+   * the same on every render of a component. Live: `GET /api/servers/:guild/bots/:bot/emojis` (managers); preview: the
+   * test server's. Not there (a public dashboard, a test): unicode emojis only.
+   */
+  useServerEmojis?: (wanted: boolean) => ServerEmojiList;
 }
+
+/** Kit 4: a server's emojis as an emoji field lists them, or why there are none yet. */
+export interface ServerEmojiList { emojis?: ServerEmoji[]; loading: boolean; error: unknown }
 
 /** What a picker field lists (kit 3). */
 export type PickKind = "channel" | "role" | "member";
@@ -212,6 +228,11 @@ export function dataIndexes(node: PageNode): number[] {
   for (const child of node.c ?? []) {
     if (!isPageNode(child)) valueIndexes(child, into);
     else if (node.t === "Form" && child.t === "Field") for (const prop of Object.values(child.p ?? {})) valueIndexes(prop, into);
+    // Kit 4: a FieldList's props and its Fields' (a field's choices from data); never a live Message's, which fetches by itself.
+    else if (node.t === "Form" && (child.t as string) === "FieldList") {
+      for (const [name, prop] of Object.entries(child.p ?? {})) if (name !== "when" && name !== "unless") valueIndexes(prop, into);
+      for (const field of child.c ?? []) if (isPageNode(field) && field.t === "Field") for (const prop of Object.values(field.p ?? {})) valueIndexes(prop, into);
+    }
   }
   return [...into].sort((a, b) => a - b);
 }

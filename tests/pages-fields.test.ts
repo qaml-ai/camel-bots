@@ -1,13 +1,68 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { offeredFields, pageMessagePaths, pageMentionIds, pagePickerFields, pagePickerProblem, serverPicker, type PagePickerField } from "../src/api/page-fields.ts";
+import { PAGE_EACH, pageNameBudget } from "../src/api/page-paths.ts";
+import { pageVisibleArgs, pageFieldValues, offeredFields, pageMessagePaths, pageMentionIds, pagePickerFields, pagePickerProblem, serverPicker, type PagePickerField } from "../src/api/page-fields.ts";
 import type { PageNode, PageTree } from "../src/shared/pages/tree.ts";
+import { PAGE_CUSTOM_EMOJI, pageCustomEmoji, showIfMatches } from "../src/shared/pages/field-values.ts";
 
 const C = "200000000000000001", R = "800000000000000001", U = "300000000000000001";
 const field = (name: string, type: string, extra: object = {}): PageNode => ({ t: "Field", p: { name: { lit: name }, type: { lit: type }, ...extra } });
 const form = (action: string, c: PageNode[], t: "Form" | "Button" = "Form"): PageNode => ({ t, p: { action: { lit: action } }, c });
 const tree = (c: PageNode[]): PageTree => ({ v: 1, id: "index", title: { lit: "Test" }, access: "member", refresh: "off", data: [{ name: "messages", args: {} }, { name: "elsewhere", args: {} }], methods: ["save"], configKeys: [], sourceHash: "test", root: { t: "Page", c } });
 const picker = (type: PagePickerField["type"], extra: Partial<PagePickerField> = {}): PagePickerField => ({ name: "picked", type, multiple: false, max: 25, ...extra });
+
+test("showIf shares trimmed text and typed choice matching with hidden-field dropping", () => {
+  for (const [value, equals, expected] of [
+    [" ban \t", "ban", true], ["ban", "timeout", false], [2, 2, true], [2, "2", false], ["2", 2, false],
+    [true, true, true], [false, false, true], [true, 1, false], [undefined, "", false], [null, null, false],
+    [[1, 2], ["2", 3], false], [[1, 2], [2, 3], true], [["1", "2"], 2, false],
+  ] as const) {
+    assert.equal(showIfMatches(value, equals), expected);
+    const dependent = field("note", "text", { showIf: { lit: { key: "mode", equals } } });
+    const list: PageNode = { t: "FieldList", p: { name: { lit: "rows" } }, c: [dependent] };
+    const args = { mode: value, note: "typed", rows: [{ mode: value, note: "typed" }] };
+    const kept = pageVisibleArgs([tree([form("save", [dependent, list])])], "save", args);
+    assert.deepEqual(kept, { mode: value, ...(expected ? {note:"typed"} : {}), rows: [{mode:value, ...(expected ? {note:"typed"} : {})}] });
+    assert.equal(args.note, "typed");
+    assert.equal(args.rows[0].note, "typed");
+  }
+});
+
+test("chips count code points through 100 and cap submitted lists at 500", () => {
+  const chips = pagePickerFields([tree([form("save", [field("words", "text", { multiple: {lit:true}, max: {lit:500} })])])], "save")[0];
+  for (const count of [60, 100]) assert.equal(pagePickerProblem(chips, ["𝐀".repeat(count)]), null);
+  assert.equal(pagePickerProblem(chips, ["𝐀".repeat(101)]), "Enter words of 1 to 100 characters each.");
+  const words = Array.from({ length: 500 }, (_, i) => `word${i}`);
+  assert.equal(pagePickerProblem(chips, words), null);
+  assert.equal(pagePickerProblem(chips, [...words, "last"]), "Pick up to 500.");
+});
+
+test("role paths name bare ids, mentions and flat lists within the shared cap", () => {
+  const other = String(BigInt(R) + 1n);
+  for (const value of [R, `<@&${R}>`, [R], [`<@&${R}>`], [R, `<@&${other}>`]]) {
+    const expected = Array.isArray(value) && value.length === 2 ? [R, other] : [R];
+    assert.deepEqual([...pageMentionIds(value, [{path:[], format:"role"}]).roles], expected);
+  }
+  assert.deepEqual([...pageMentionIds([` ${R} `, ` <@&${other}> `, 123456789012345], [{path:[], format:"role"}]).roles], [R, other, "123456789012345"]);
+  const invalid = [null, {}, [R], `<@${U}>`, `<#${C}>`, `role <@&${R}>`, "123", Number.MAX_SAFE_INTEGER + 1];
+  assert.equal(pageMentionIds(invalid, [{path:[], format:"role"}]).roles.size, 0);
+  const roles = Array.from({length:60}, (_,i) => String(BigInt(R) + BigInt(i)));
+  const ids = pageMentionIds({ content:`<@&${R}>`, roles:roles.map(id => `<@&${id}>`) }, [[], {path:["roles"],format:"role"}]);
+  assert.deepEqual([...ids.roles], roles.slice(0, 50));
+});
+
+test("the shared custom emoji pattern and parser agree at name and id bounds", () => {
+  for (const animated of ["", "a"]) for (const name of ["ab", "x".repeat(32)]) for (const id of ["1".repeat(15), "1".repeat(21)]) {
+    const value = `<${animated}:${name}:${id}>`;
+    const match = PAGE_CUSTOM_EMOJI.exec(value);
+    assert.deepEqual(match?.slice(1), [name, id]);
+    assert.deepEqual(pageCustomEmoji(value), {name, id, animated: animated === "a"});
+  }
+  for (const value of ["<:a:123456789012345>", `<:${"x".repeat(33)}:123456789012345>`, "<:ab:12345678901234>", `<:ab:${"1".repeat(22)}>`]) {
+    assert.equal(PAGE_CUSTOM_EMOJI.test(value), false);
+    assert.equal(pageCustomEmoji(value), undefined);
+  }
+});
 
 test("picker fields follow method actions through windows and row templates and merge forms", () => {
   const pages = [tree([
@@ -57,7 +112,7 @@ test("dates are real calendar dates and datetimes are ISO strings in UTC", () =>
 
 const message = (of: object): PageNode => ({ t: "Message", p: { of } } as unknown as PageNode);
 
-test("Message paths follow the named fetch and list rows, without reading a Window's own row", () => {
+test("Message paths follow the named fetch and list rows; unopened Windows contribute no reads", () => {
   const pages = [tree([
     message({ data: 0, path: ["welcome"] }), message({ data: 1, path: [] }), message({ lit: "fixed" }),
     { t: "List", p: { of: { data: 0, path: ["rows"] } }, row: { t: "Section", c: [message({ row: ["message"] }),
@@ -66,11 +121,11 @@ test("Message paths follow the named fetch and list rows, without reading a Wind
     { t: "Text", c: [{ data: 0, path: ["ignored"] }] },
   ])];
   const paths = pageMessagePaths(pages, "messages");
-  assert.deepEqual(paths, [["welcome"], ["rows", "*", "message"], ["rows", "*", "nested", "*"], ["details"]]);
+  assert.equal(paths.length, 3);
   const value = { welcome: `<@${U}>`, rows: [{ message: `<@&${R}>`, nested: [`<#${C}>`] }], details: `<@!${U}>`, ignored: "<@300000000000000099>" };
   const ids = pageMentionIds(value, paths);
   assert.deepEqual([...ids.users], [U]); assert.deepEqual([...ids.roles], [R]); assert.deepEqual([...ids.channels], [C]);
-  assert.deepEqual(pageMessagePaths(pages, "absent"), []);
+  assert.equal(pageMessagePaths(pages, "absent").length, 0);
   assert.equal(pageMentionIds(value, []).users.size, 0);
 });
 
@@ -81,9 +136,16 @@ test("mentions come from rendered message text, with 50 distinct ids of each kin
     layout: [{ type: "text", content: at(7) }, { type: "section", text: at(8) }, { type: "container", components: [{ type: "section", text: [at(9), at(10)] }, { type: "container", components: [{ type: "text", content: at(11) }] }] }],
     arbitrary: "<@300000000000000099>", components: [{ label: "<@300000000000000098>" }], url: "<@300000000000000097>" };
   assert.deepEqual(pageMentionIds(value, [[]]).users, new Set(marks));
-  const many = Array.from({ length: 70 }, (_, i) => String(BigInt(U) + BigInt(i))).map(id => `<@${id}><@!${id}><@&${id}><#${id}>`).join(" ");
-  const ids = pageMentionIds([many, "<@123><#1234567890123456789012>"], [["*"]]);
+  // 200 ids about 190 characters apart (38,000 in all): the 50th of each kind sits past one token's 6,000 steps, and
+  // all of them within 30 tokens' 50,000.
+  const many = Array.from({ length: 200 }, (_, i) => String(BigInt(U) + BigInt(i))).map(id => `<@${id}><@!${id}><@&${id}><#${id}> ${"x".repeat(96)}`).join(" ");
+  const ids = pageMentionIds([many, "<@123><#1234567890123456789012>"], [[PAGE_EACH]], pageNameBudget(30));
   for (const set of Object.values(ids)) assert.equal(set.size, 50);
+  const oneFetch = pageMentionIds([many], [[PAGE_EACH]], pageNameBudget(1));
+  for (const kind of ["users", "roles", "channels"] as const) {
+    assert.ok(oneFetch[kind].size > 0 && oneFetch[kind].size < 50, "one token stops before all 50 names");
+    for (const id of oneFetch[kind]) assert.ok(ids[kind].has(id));
+  }
   assert.equal(pageMentionIds("<@123><#1234567890123456789012>@everyone @here", [[]]).users.size, 0);
 });
 
@@ -129,4 +191,162 @@ test("what a caller may send comes from the forms they can see; a field only oth
   for (const value of ["2026-11-12", null]) assert.equal(pagePickerProblem(fields[2], value), "Pick a date.");
   assert.equal(pagePickerProblem({ ...picker("select", { multiple: true }), offered: false }, []), "Pick from the list.", "not even an empty list");
   assert.deepEqual(offeredFields(all, all, "save").map(entry => entry.offered ?? true), [true, true, true]);
+});
+
+test("FieldLists declare their own shape and path-qualified cells, and merge the caller's row offerings", () => {
+  const group = (children: PageNode[], extra: object = {}): PageNode => ({ t: "FieldList", p: { name: { lit: "questions" }, ...extra }, c: children });
+  const all = [tree([form("save", [group([field("channel", "channel", { channelTypes: { lit: ["text"] } }), field("label", "text")], { min: { lit: 1 }, max: { lit: 2 } })])]),
+    tree([form("save", [group([field("channel", "channel", { channelTypes: { lit: ["voice"] } }), field("secret", "date")])])])];
+  const fields = offeredFields(all, [all[0]], "save");
+  assert.deepEqual(fields.map(f => f.name), ["questions", "questions[].channel", "questions[].label", "questions[].secret"]);
+  assert.deepEqual(fields[1].channelTypes, ["text"]);
+  assert.equal(fields[3].offered, false);
+  assert.equal(pagePickerProblem(fields[0], [{ label: "One", channel: C }]), null);
+  for (const bad of [null, {}, "rows", [], [null], [[]], [{ secret: "2026-11-11" }], [{ label: "a" }, {}, {}]]) {
+    assert.equal(pagePickerProblem(fields[0], bad), "Enter a list of rows using this form's fields.", JSON.stringify(bad));
+  }
+  assert.equal(pagePickerProblem(fields[0], undefined), "This page changed. Reload it to save.");
+});
+
+test("chips are unique strings of 1 to 100 characters, with a default 25 and at most 500", () => {
+  const chips = (max?: number) => pagePickerFields([tree([form("save", [field("words", "text", { multiple: { lit: true }, ...(max === undefined ? {} : { max: { lit: max } }) })])])], "save")[0];
+  assert.equal(chips().max, 25); assert.equal(chips(2000).max, 500);
+  for (const value of [[], ["a", "b"], ["x".repeat(100)]]) assert.equal(pagePickerProblem(chips(), value), null);
+  assert.equal(pagePickerProblem(chips(), "old tab"), "This page changed. Reload it to save.");
+  for (const value of [[""], ["x".repeat(101)], [1], [null], [{}]]) assert.equal(pagePickerProblem(chips(), value), "Enter words of 1 to 100 characters each.");
+  assert.equal(pagePickerProblem(chips(), ["a", "a"]), "Pick each only once.");
+  assert.equal(pagePickerProblem(chips(1), ["a", "b"]), "Pick up to 1.");
+});
+
+test("Switches register their default or named boolean, and reorder registers unique row ids", () => {
+  const fields = pagePickerFields([tree([{ t: "Switch", p: { action: { lit: "save" } } },
+    { t: "Switch", p: { action: { lit: "save" }, name: { lit: "enabled" } } },
+    { t: "List", p: { reorder: { lit: "save" } } }])], "save");
+  assert.deepEqual(fields.map(f => [f.name, f.type]), [["on", "boolean"], ["enabled", "boolean"], ["ids", "reorder"]]);
+  for (const value of [true, false]) assert.equal(pagePickerProblem(fields[0], value), null);
+  for (const value of [0, 1, "true", null, []]) assert.equal(pagePickerProblem(fields[0], value), "Choose on or off.");
+  for (const value of [[], ["a", 1, "1"], Array.from({ length: 200 }, (_, i) => i)]) assert.equal(pagePickerProblem(fields[2], value), null);
+  for (const value of [undefined, "a", ["a", "a"], [null], [true], [{}], [NaN], Array.from({ length: 201 }, (_, i) => i)]) assert.equal(pagePickerProblem(fields[2], value), "Send up to 200 different row ids.");
+});
+
+test("color, time and emoji check exact shapes, and custom emojis belong to the supplied server", () => {
+  for (const value of [0, 0xffffff, 0x123456, "#123456", "123456", "0"]) assert.equal(pagePickerProblem(picker("color"), value), null);
+  for (const value of ["#123", "16777216", -1, 0x1000000, 0.5, NaN, null]) assert.equal(pagePickerProblem(picker("color"), value), "Pick a colour.");
+  for (const value of ["00:00", "23:59", "12:30"]) assert.equal(pagePickerProblem(picker("time"), value), null);
+  for (const value of ["24:00", "12:60", "1:30", "12:30\n", "12:30:00", 1230, null]) assert.equal(pagePickerProblem(picker("time"), value), "Pick a time.");
+  for (const value of ["🇺🇸", "1️⃣", "👍🏿", "🙂", "❤️", "👨‍👩‍👧‍👦", "👩🏽‍💻", `<:party:${R}>`, `<a:party:${R}>`]) assert.equal(pagePickerProblem(picker("emoji"), value, { emojis: [{ id: R, name: "party", animated: value.startsWith("<a:") }] }), null, value);
+  for (const value of ["", "hello", "a🙂", "🙂🙂", "🙂\n", "🙂".repeat(33), `<:party:${U}>`, `<:party:${R}>\n`, "<:party:123>", 1, null]) assert.equal(pagePickerProblem(picker("emoji"), value, { emojis: [{ id: R, name: "party" }] }), "Pick an emoji from the list.", String(value));
+});
+
+test("nonliteral multiple choices relax membership only, never shape or caller pruning", () => {
+  const choices = (prop: object) => tree([form("save", [field("pick", "select", { multiple: { lit: true }, max: { lit: 2 }, choices: prop })])]);
+  const fixed = choices({ lit: [{ label: "One", value: 1 }] });
+  for (const prop of [{ data: 0, path: ["choices"] }, { config: "choices" }, { row: ["choices"] }]) {
+    const dynamic = choices(prop);
+    const mixed = pagePickerFields([fixed, dynamic], "save")[0];
+    assert.equal(mixed.choices, undefined);
+    assert.equal(pagePickerProblem(mixed, ["anything", 2]), null);
+    for (const value of [[true], [null], [{}], [NaN]]) assert.equal(pagePickerProblem(mixed, value), "Pick from the list.");
+    assert.equal(pagePickerProblem(mixed, [1, 1]), "Pick each only once.");
+    assert.equal(pagePickerProblem(mixed, [1, 2, 3]), "Pick up to 2.");
+    assert.equal(pagePickerProblem(offeredFields([fixed, dynamic], [fixed], "save")[0], [2]), "Pick from the list.");
+  }
+});
+
+test("hidden fields are dropped only when every pruned offering hides them, without changing the original args", () => {
+  const hidden = field("channel", "channel", { showIf: { lit: { key: "action", equals: ["post", "announce"] } } });
+  const rows: PageNode = { t: "FieldList", p: { name: { lit: "questions" } }, c: [field("action", "select"), hidden] };
+  const pages = [tree([form("save", [field("action", "text"), hidden, rows])])];
+  const args = { action: "none", channel: "invalid", questions: [{ action: "none", channel: "another server" }, { action: ["post"], channel: C }] };
+  const before = structuredClone(args);
+  const visible = pageVisibleArgs(pages, "save", args);
+  assert.deepEqual(visible, { action: "none", questions: [{ action: "none" }, { action: ["post"], channel: C }] });
+  assert.deepEqual(args, before);
+  assert.deepEqual(pageFieldValues(pagePickerFields(pages, "save"), visible).map(({ field }) => field.name), ["questions", "action", "questions.0.action", "questions.1.action", "questions.1.channel"]);
+  assert.equal(pageVisibleArgs(pages, "save", { channel: C }).channel, undefined, "a missing controller is not a default");
+  assert.equal(pageVisibleArgs([tree([form("save", [field("channel", "channel")])])], "save", args).channel, "invalid");
+  assert.equal(pageVisibleArgs([...pages, tree([form("save", [field("channel", "channel")])])], "save", args).channel, "invalid", "one unconditional offering keeps the check");
+  assert.equal(pageVisibleArgs(pages, "other", args).channel, "invalid", "no offering is not proof of being hidden");
+  const boolean = [tree([form("save", [field("enabled", "boolean"), field("secret", "text", { showIf: { lit: { key: "enabled", equals: false } } })])])];
+  assert.deepEqual(pageVisibleArgs(boolean, "save", { enabled: true, secret: "drop" }), { enabled: true });
+  assert.deepEqual(pageVisibleArgs(boolean, "save", { enabled: false, secret: "keep" }), { enabled: false, secret: "keep" });
+});
+
+test("markdown and role mentions follow Text, columns, nested lists and a Window's opening rows", () => {
+  const text = (format: "markdown" | "role", value: object): PageNode => ({ t: "Text", p: { format: { lit: format } }, c: [value] } as PageNode);
+  const pages = [tree([
+    text("markdown", { data: 0, path: ["words"] }), text("role", { data: 0, path: ["role"] }),
+    text("markdown", { lit: `<@${U}>` }), text("role", { data: 1, path: ["role"] }),
+    { t: "Table", p: { of: { data: 0, path: ["rows"] }, opens: { lit: "detail" }, columns: { lit: [{ key: "description", label: "Words", format: "markdown" }, { key: "access.role", label: "Role", format: "role" }] } } },
+    { t: "Window", p: { id: { lit: "detail" } }, row: { t: "Section", c: [text("markdown", { row: ["body"] }), text("role", { row: ["moreRole"] })] } },
+  ])];
+  const extraRole = "800000000000000002", extraUser = "300000000000000002";
+  const value = { words: `<@${U}>`, role: R, rows: [{ description: `<#${C}>`, access: { role: R }, body: `<@${extraUser}>`, moreRole: extraRole }] };
+  const ids = pageMentionIds(value, pageMessagePaths(pages, "messages"));
+  assert.deepEqual(ids, { users: new Set([U, extraUser]), roles: new Set([R, extraRole]), channels: new Set([C]) });
+  assert.equal(pageMentionIds({ words: { content: `<@${U}>` } }, pageMessagePaths(pages, "messages")).users.size, 0, "markdown does not read arbitrary message objects");
+  const many = Array.from({ length: 60 }, (_, i) => ({ role: String(BigInt(R) + BigInt(i)) }));
+  assert.equal(pageMentionIds(many, [{ path: [PAGE_EACH, "role"], format: "role" }]).roles.size, 50);
+});
+
+test("a boolean Field offers the argument that a Switch on another page makes checked", () => {
+  const admin = { ...tree([{ t: "Switch", p: { action: { lit: "save" }, name: { lit: "on" } } }]), access: "guildAdmin" as const };
+  const member = tree([form("save", [field("on", "boolean")])]);
+  const fields = offeredFields([admin, member], [member], "save");
+  assert.equal(fields.length, 1);
+  for (const value of [true, false]) assert.equal(pagePickerProblem(fields[0], value), null);
+  assert.equal(pagePickerProblem(fields[0], "true"), "Choose on or off.");
+});
+
+test("markdown and role columns name values at numbered path segments as the renderer does", () => {
+  const pages = [tree([{ t: "Table", p: { of: { data: 0, path: ["rows"] }, columns: { lit: [
+    { key: "roles.0", label: "Role", format: "role" }, { key: "words.0", label: "Words", format: "markdown" },
+  ] } } }])];
+  assert.deepEqual(pageMentionIds({ rows: [{ roles: [R], words: [`<@${U}> <#${C}>`] }] }, pageMessagePaths(pages, "messages")),
+    { users: new Set([U]), roles: new Set([R]), channels: new Set([C]) });
+});
+
+test("channel paths include Text, columns, nested lists and every Window opener", () => {
+  const text = (value: object): PageNode => ({ t: "Text", p: { format: { lit: "channel" } }, c: [value] } as PageNode);
+  const page = tree([
+    text({ data: 0, path: ["channel"] }), text({ data: 0, path: ["channel"] }),
+    text({ lit: C }), text({ data: 1, path: ["other"] }),
+    { t: "Table", p: { of: { data: 0, path: ["rows"] }, opens: { lit: "detail" }, columns: { lit: [{ key: "channels.0", label: "Channel", format: "channel" }] } } },
+    { t: "List", p: { of: { data: 0, path: ["rows"] } }, row: { t: "List", p: { of: { row: ["nested"] } }, row: text({ row: ["channel"] }) } },
+    { t: "Window", p: { id: { lit: "detail" } }, row: text({ row: ["moreChannels"] }) },
+  ]);
+  const pages = [page, structuredClone(page)];
+  const paths = pageMessagePaths(pages, "messages");
+  assert.equal(paths.length, 4, "identical data name, format and path fields walk once across pages");
+  const channels = Array.from({ length: 4 }, (_, i) => String(BigInt(C) + BigInt(i)));
+  const value = { channel: channels[0], rows: [{ channels: [`<#${channels[1]}>`], nested: [{ channel: channels[2] }], moreChannels: [channels[0], `<#${channels[3]}>`] }] };
+  assert.deepEqual(pageMentionIds(value, paths), { users: new Set(), roles: new Set(), channels: new Set([channels[0], channels[1], channels[3], channels[2]]) });
+});
+
+test("channel format reads only ids and channel mentions, sharing the existing 50-channel cap", () => {
+  const paths = [{ path: ["channel"], format: "channel" as const }, { path: ["words"], format: "markdown" as const }];
+  for (const channel of [C, `<#${C}>`, ` <#${C}> `, [C, `<#${C}>`]]) {
+    assert.deepEqual(pageMentionIds({ channel }, paths), { users: new Set(), roles: new Set(), channels: new Set([C]) });
+  }
+  for (const channel of [null, true, {}, { content: `<#${C}>` }, [[C]], `<@${C}>`, `<@&${C}>`, `hello <#${C}>`, "123", "1".repeat(22), Number(C)]) {
+    assert.deepEqual(pageMentionIds({ channel }, paths).channels, new Set(), JSON.stringify(channel));
+  }
+  const channels = Array.from({ length: 60 }, (_, i) => String(BigInt(C) + BigInt(i)));
+  const words = channels.slice(0, 20).map(id => `<#${id}>`).join(" ");
+  assert.deepEqual(pageMentionIds({ words, channel: channels.slice(10).map(id => `<#${id}>`) }, paths).channels, new Set(channels.slice(10)));
+  let reads = 0;
+  const shared = [{ path: ["channel"], format: "channel" as const }, { path: ["channel"], format: "markdown" as const }];
+  assert.deepEqual(pageMentionIds({ get channel() { reads++; return `<#${C}>`; } }, shared).channels, new Set([C]));
+  assert.equal(reads, 2, "each flat path follows its own fields");
+});
+
+test("lookalike literal and row field names keep independent checks, offerings and hidden conditions", () => {
+  const list: PageNode = { t: "FieldList", p: { name: { lit: "questions" } }, c: [field("channel", "channel", { showIf: { lit: { key: "action", equals: "post" } } })] };
+  const rows = tree([form("save", [list])]);
+  const literal = tree([form("save", [field("questions[].channel", "channel")])]);
+  const fields = offeredFields([rows, literal], [literal], "save");
+  assert.deepEqual(fields.map(f => [f.name, f.list, f.offered]), [["questions", undefined, false], ["questions[].channel", "questions", false], ["questions[].channel", undefined, undefined]]);
+  const args = { "questions[].channel": C, questions: [{ action: "none", channel: R }] };
+  assert.deepEqual(pageVisibleArgs([rows, literal], "save", args), { "questions[].channel": C, questions: [{ action: "none" }] });
+  assert.equal(pageFieldValues(pagePickerFields([rows, literal], "save"), args).length, 3);
 });

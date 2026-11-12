@@ -516,6 +516,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/servers/{guildId}/bots/{botId}/emojis": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The server's custom emojis as the bot's app sees them. Rights and failures as for roles */
+        get: operations["getApiServersBy_guildIdBotsBy_botIdEmojis"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/servers/{guildId}/bots/{botId}/members": {
         parameters: {
             query?: never;
@@ -1097,7 +1114,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** The test server's channels, roles and people, for Preview pickers. Channels and roles may come from a copied server. People are the owner (when they signed in with Discord), Alex and Sam. Owner only */
+        /** The test server's channels, roles, emojis and people, for Preview pickers. Channels and roles may come from a copied server. People are the owner (when they signed in with Discord), Alex and Sam. Owner only */
         get: operations["getApiBotsBy_idConfigPreviewtargets"];
         put?: never;
         post?: never;
@@ -4653,7 +4670,7 @@ export interface components {
             /** @enum {boolean} */
             ok: true;
             value: unknown;
-            /** @description Names from this server for mentions drawn by Message. Missing people and roles are left out. A channel this viewer cannot see is null. */
+            /** @description Names from this server for Message, markdown text and role displays. Missing people and roles are left out. A channel this viewer cannot see is null. */
             mentions?: {
                 users?: {
                     [key: string]: string;
@@ -4682,6 +4699,20 @@ export interface components {
             /** @enum {boolean} */
             ok: true;
             result?: unknown;
+        };
+        ConfigEmoji: {
+            id: string;
+            name: string;
+            animated: boolean;
+        };
+        ConfigEmojis: {
+            emojis: components["schemas"]["ConfigEmoji"][];
+        };
+        PreviewConfigTargets: {
+            channels: components["schemas"]["ConfigChannel"][];
+            roles: components["schemas"]["ConfigRole"][];
+            members: components["schemas"]["ConfigMember"][];
+            emojis: components["schemas"]["ConfigEmoji"][];
         };
     };
     responses: never;
@@ -5706,6 +5737,38 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ConfigRoles"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    getApiServersBy_guildIdBotsBy_botIdEmojis: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                guildId: string;
+                botId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConfigEmojis"];
                 };
             };
             /** @description An error */
@@ -7261,7 +7324,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ConfigTargets"];
+                    "application/json": components["schemas"]["PreviewConfigTargets"];
                 };
             };
             /** @description An error */

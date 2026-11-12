@@ -78,7 +78,7 @@ test("HTTP pages: access matrix, pruning, read-only runs, dedupe, preview and fr
   const api = createApi({ publicUrl: "https://example.test", bots, auth, guildAccess: access } as any);
   const authorize = node.dispatcher.authorizePage!;
   node.dispatcher.authorizePage = async (event, waitMs) => {
-    assert.ok(event.pageAuth!.guilds.every(guild => guild.id === G), "internal events include only the selected server");
+    assert.ok((event.pageAuth!.guilds ?? []).every(guild => guild.id === G), "internal events include only the selected server");
     return authorize(event, waitMs);
   };
   const request = async (path: string, input?: unknown) => {
@@ -174,10 +174,10 @@ test("HTTP pages: access matrix, pruning, read-only runs, dedupe, preview and fr
   assert.equal((await request(`?guild=${G}`)).status, 403);
   member = true; manager = true; asks = 0; removeAt = Infinity;
   assert.equal((await call("shared-answer-add")).status, 200);
-  assert.equal(asks, 2, "methods refresh once before dispatch, but short turns reuse that answer");
-  asks = 0; removeAt = 2;
+  assert.equal(asks, 1, "methods refresh once before loading, and short turns reuse that answer");
+  asks = 0; removeAt = 1;
   assert.equal((await call("removed-before-dispatch")).status, 403);
-  assert.equal(asks, 2);
+  assert.equal(asks, 1);
   removeAt = Infinity;
   const database = await (node.dispatcher as any).options.store.open("pages");
   for (const [id, turn, demote] of [["removed-queued-add", 1, false], ["removed-second-wait", 2, true]] as const) {
@@ -198,7 +198,7 @@ test("HTTP pages: access matrix, pruning, read-only runs, dedupe, preview and fr
       };
       try {
         assert.equal((await call(id)).status, 403);
-        assert.equal(asks, 3, "a long queue wait refreshes Discord again");
+        assert.equal(asks, 2, "a long queue wait refreshes Discord again");
       } finally {
         database.beginEvent = begin;
         member = true; manager = true;
@@ -342,10 +342,12 @@ test("HTTP pages: access on every summary, and the owner's preview as its admin 
   assert.deepEqual((await request("/index?preview=true&kit=2")).value, whole.value);
   // The same pages marked as needing kit 2: a tab that asks without `kit` (one from before kits) is told to reload,
   // first on the page, in the draft and in a server; a tab that says its kit gets the page as it is.
+  // Pages that need another kit come from other source, so they carry another sourceHash: the server keeps what one
+  // version's pages show, by each page's source.
   const pageBuild = bots.pageBuild.bind(bots);
   (bots as any).pageBuild = async (...given: Parameters<typeof pageBuild>) => {
     const built: any = await pageBuild(...given);
-    return { ...built, pages: built.pages?.map((tree: object) => ({ ...tree, kit: 2 })) };
+    return { ...built, pages: built.pages?.map((tree: { sourceHash: string }) => ({ ...tree, kit: 2, sourceHash: `${tree.sourceHash}-kit2` })) };
   };
   const reloadLine = { t: "Text", p: {}, c: [{ lit: "Reload this tab to see the whole page." }] };
   for (const where of ["preview=true", `guild=${G}`]) {
@@ -617,7 +619,7 @@ test("image proxy exact hosts, sniffing, bounds and no credential forwarding", a
   }
 });
 
-test("image proxy: a Discord avatar's address may be kept for a day, any other image for five minutes", async () => {
+test("image proxy: Discord avatars and emoji images stay private for a day, other images for five minutes", async () => {
   const png = Buffer.from([137,80,78,71,13,10,26,10]);
   const fetcher = (async () => new Response(png, { headers: { "content-type": "image/png" } })) as typeof fetch;
   const kept = async (url: string) => (await pageImage(new Request(`https://example.test/api/pages/img?u=${encodeURIComponent(url)}`), "images.example.test", fetcher)).headers.get("cache-control");
@@ -630,6 +632,7 @@ test("image proxy: a Discord avatar's address may be kept for a day, any other i
     `https://cdn.discordapp.com/avatars/${M}/${hash}.jpg`,
     `https://cdn.discordapp.com/guilds/${G}/users/${M}/avatars/${hash}.png?size=64`,
     "https://cdn.discordapp.com/embed/avatars/3.png",
+    ...["png", "webp", "gif", "jpg", "avif"].map(ext => `https://cdn.discordapp.com/emojis/${M}.${ext}?size=64`),
   ]) assert.equal(await kept(url), "private, max-age=86400", url);
   // Another allowed host, another kind of picture, or a path that only looks like one: as before.
   for (const url of [
@@ -643,6 +646,10 @@ test("image proxy: a Discord avatar's address may be kept for a day, any other i
     `https://cdn.discordapp.com/avatars/${M}/..%2f${hash}.png`,
     `https://cdn.discordapp.com/avatars/${hash}.png`,
     "https://cdn.discordapp.com/embed/avatars/3.gif",
+    `https://media.discordapp.net/emojis/${M}.png`,
+    `https://images.example.test/emojis/${M}.png`,
+    `https://cdn.discordapp.com/emojis/${M}.png/more.png`,
+    `https://cdn.discordapp.com/x/emojis/${M}.png`,
   ]) assert.equal(await kept(url), "private, max-age=300", url);
 });
 

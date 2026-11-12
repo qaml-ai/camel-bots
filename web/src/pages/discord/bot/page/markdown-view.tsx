@@ -1,12 +1,12 @@
-import { Fragment, useEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactElement, type ReactNode } from "react";
+import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactElement, type ReactNode } from "react";
 import { Hash, Lock } from "lucide-react";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
 import { chatTime, clockOf, dateFormat, imageUrl, relativeFormat } from "./format";
 import { usePageHost } from "./host";
-import { parseInline, parseMarkdown, type MdBlock, type MdInline, type MdTimeStyle } from "./markdown";
+import { flatInline, parseInline, parseMarkdown, parsePageMarkdown, plainText, type MdBlock, type MdInline, type MdTimeStyle } from "./markdown";
 import { useMentions } from "./mentions";
-import { TIP } from "./tip";
+import { Tip, TIP } from "./tip";
 
 /**
  * Discord's markdown drawn (docs/design/pages.md, Kit 3; spec 6), from markdown.ts's tree into React elements: every
@@ -139,22 +139,197 @@ function Mention({ node }: { node: Extract<MdInline, { k: "user" | "role" | "cha
       const name = bare(mentions.users?.[node.id]);
       return <span className="dash-dcm-mention">@<bdi>{name ?? t("unknown-user")}</bdi></span>;
     }
-    case "role": {
-      const role = mentions.roles?.[node.id];
-      const name = bare(role?.name);
-      if (!role || !name) return <span className="dash-dcm-mention">@<bdi>{t("deleted-role")}</bdi></span>;
-      const color = colorOf(role.color);
-      return <span className={cn("dash-dcm-mention", color && "is-role")} style={color ? { "--role": color } as CSSProperties : undefined}>@<bdi>{name}</bdi></span>;
-    }
-    case "channel": {
-      const name = mentions.channels?.[node.id];
-      if (typeof name !== "string") return <span className="dash-dcm-mention is-locked"><Lock aria-hidden="true" className="dash-dcm-mention-icon" />{t("No Access")}</span>;
-      return <span className="dash-dcm-mention"><Hash aria-hidden="true" className="dash-dcm-mention-icon" /><bdi>{name}</bdi></span>;
-    }
+    case "role": return <RoleMention id={node.id} />;
+    case "channel": return <ChannelMention id={node.id} />;
     case "command": return <span className="dash-dcm-mention">/<bdi>{node.name}</bdi></span>;
     case "everyone": return <span className="dash-dcm-mention">@everyone</span>;
     case "here": return <span className="dash-dcm-mention">@here</span>;
   }
+}
+
+/**
+ * A role, as Discord's mention draws it: "@Name" in the role's colour on a 10% wash of it, or blurple when the role has
+ * no colour; one the server couldn't name (deleted, or not this server's) as Discord's "@deleted-role". Names and
+ * colours are the server's (`mentions.roles`), never the bot's data.
+ */
+export function RoleMention({ id }: { id: string }) {
+  const { t } = usePageHost();
+  const role = useMentions().roles?.[id];
+  const name = bare(role?.name);
+  if (!role || !name) return <span className="dash-dcm-mention">@<bdi>{t("deleted-role")}</bdi></span>;
+  const color = colorOf(role.color);
+  return <span className={cn("dash-dcm-mention", color && "is-role")} style={color ? { "--role": color } as CSSProperties : undefined}>@<bdi>{name}</bdi></span>;
+}
+
+/**
+ * A channel, as Discord's mention draws it: "#name" by the server's name for it; one this viewer can't see (a member
+ * and a channel the whole server can't see), or one the server couldn't name, as Discord's "No Access". Names are the
+ * server's (`mentions.channels`), never the bot's data.
+ */
+export function ChannelMention({ id }: { id: string }) {
+  const { t } = usePageHost();
+  const name = useMentions().channels?.[id];
+  if (typeof name !== "string") return <span className="dash-dcm-mention is-locked"><Lock aria-hidden="true" className="dash-dcm-mention-icon" />{t("No Access")}</span>;
+  return <span className="dash-dcm-mention"><Hash aria-hidden="true" className="dash-dcm-mention-icon" /><bdi>{name}</bdi></span>;
+}
+
+/** A channel's id in a value: a bare id, or a mention of it (`<#id>`). null for anything else. */
+export function channelIdOf(value: unknown): string | null {
+  const text = typeof value === "number" && Number.isSafeInteger(value) ? String(value) : typeof value === "string" ? value.trim() : "";
+  const m = /^(?:<#(\d{15,21})>|(\d{15,21}))$/.exec(text);
+  return m ? m[1] ?? m[2]! : null;
+}
+
+/**
+ * Kit 4, `format="channel"`: a channel id, or a list of them, as Discord's channel mentions, as `format="role"` draws
+ * roles. A value that isn't one is shown as it came.
+ */
+export function ChannelMentions({ value, fallback }: { value: unknown; fallback: string }) {
+  const values = Array.isArray(value) ? value : [value];
+  const ids = values.map(channelIdOf);
+  if (!values.length || ids.some(id => id === null)) return <>{fallback}</>;
+  return <>{ids.map((id, at) => <Fragment key={at}>{at ? " " : null}<ChannelMention id={id!} /></Fragment>)}</>;
+}
+
+/** The words a channel value reads as ("#general", or "No Access"), for a name a screen reader hears. */
+export function channelWords(value: unknown, channels: Record<string, string | null> | undefined, locked: string): string | null {
+  const values = Array.isArray(value) ? value : [value];
+  const ids = values.map(channelIdOf);
+  if (!values.length || ids.some(id => id === null)) return null;
+  return ids.map(id => { const name = channels?.[id!]; return typeof name === "string" ? `#${name}` : locked; }).join(" ");
+}
+
+/** A role's id in a value: a bare id, or a mention of it (`<@&id>`). null for anything else. */
+export function roleIdOf(value: unknown): string | null {
+  const text = typeof value === "number" && Number.isSafeInteger(value) ? String(value) : typeof value === "string" ? value.trim() : "";
+  const m = /^(?:<@&(\d{15,21})>|(\d{15,21}))$/.exec(text);
+  return m ? m[1] ?? m[2]! : null;
+}
+
+/**
+ * Kit 4, `format="role"` (spec 12): a role id, or a list of them, as Discord's role mentions, one after another. A value
+ * that isn't one is shown as it came, as a tab from before kit 4 shows it.
+ */
+export function RoleMentions({ value, fallback }: { value: unknown; fallback: string }) {
+  const values = Array.isArray(value) ? value : [value];
+  const ids = values.map(roleIdOf);
+  if (!values.length || ids.some(id => id === null)) return <>{fallback}</>;
+  return <>{ids.map((id, at) => <Fragment key={at}>{at ? " " : null}<RoleMention id={id!} /></Fragment>)}</>;
+}
+
+/** The words a role value reads as ("@Moderators"), for a name a screen reader hears. */
+export function roleWords(value: unknown, roles: Record<string, { name: string }> | undefined, deleted: string): string | null {
+  const values = Array.isArray(value) ? value : [value];
+  const ids = values.map(roleIdOf);
+  if (!values.length || ids.some(id => id === null)) return null;
+  return ids.map(id => `@${bare(roles?.[id!]?.name) ?? deleted}`).join(" ");
+}
+
+/** A page's markdown as plain words (mentions left out): a row's name for a screen reader. */
+export const wordsOfMarkdown = (source: string) => plainText(flatInline(parsePageMarkdown(source))).trim();
+
+/**
+ * Kit 4: a line's pieces, each cut whole: a word, the spaces or the marks between words, or a pill, code, an emoji, a
+ * time or a spoiler. `wraps`: the marks around the piece (bold, a link…), outermost first. `stop`: "…" may follow it
+ * (a word or a pill; never a space or a lone ":" or "."). At most `MOST_PIECES`: a line that long never fits a cell,
+ * so the rest would only be measured and never shown.
+ */
+interface LinePiece { wraps: MdInline[]; node: MdInline; stop: boolean }
+const MOST_PIECES = 160;
+let wordSegments: Intl.Segmenter | null | undefined;
+/** Words and the spaces between them, by the browser's own word rules (a Japanese line has words too). */
+function wordsOf(text: string): string[] {
+  if (wordSegments === undefined) { try { wordSegments = new Intl.Segmenter(undefined, { granularity: "word" }); } catch { wordSegments = null; } }
+  const parts = wordSegments ? [...wordSegments.segment(text)].map(one => one.segment) : text.split(/(\s+)/);
+  const out: string[] = [];
+  for (const part of parts) {
+    if (!part) continue;
+    const blank = !part.trim();
+    if (blank && out.length && !out.at(-1)!.trim()) out[out.length - 1] += part;
+    else out.push(part);
+  }
+  return out;
+}
+/** A line's pieces, and whether there were more than `MOST_PIECES` (then it always ends on "…"). */
+export function piecesOf(nodes: readonly MdInline[]): { pieces: LinePiece[]; more: boolean } {
+  const out: LinePiece[] = [];
+  const walk = (list: readonly MdInline[], wraps: MdInline[]) => {
+    for (const node of list) {
+      if (out.length > MOST_PIECES) return;
+      if (node.k === "text") for (const word of wordsOf(node.v)) out.push({ wraps, node: { k: "text", v: word }, stop: /[\p{L}\p{N}]/u.test(word) });
+      else if (node.k === "b" || node.k === "i" || node.k === "u" || node.k === "s" || node.k === "link") walk(node.c, [...wraps, node]);
+      else out.push({ wraps, node, stop: true });
+    }
+  };
+  walk(nodes, []);
+  return { pieces: out.slice(0, MOST_PIECES), more: out.length > MOST_PIECES };
+}
+/** A piece drawn inside its marks. */
+function pieceOf(piece: LinePiece): ReactNode {
+  let out: ReactNode = piece.node.k === "text" ? <Words text={piece.node.v} /> : inline(piece.node);
+  for (const mark of [...piece.wraps].reverse()) {
+    if (mark.k === "b") out = <strong className="dash-dcm-b">{out}</strong>;
+    else if (mark.k === "i") out = <em className="dash-dcm-i">{out}</em>;
+    else if (mark.k === "u") out = <u className="dash-dcm-u">{out}</u>;
+    else if (mark.k === "s") out = <s className="dash-dcm-s">{out}</s>;
+    else if (mark.k === "link") out = <span className="dash-dcm-link" title={mark.url}>{out}</span>;
+  }
+  return out;
+}
+
+/**
+ * How many pieces show before "…" in `box` (a MarkdownLine), measured on its full copy; null when they all fit. A
+ * piece is shown whole or not at all: a pill is never cut, and "…" follows the last word that fits, with no space or
+ * lone mark before it. When not even the first piece fits, it shows alone and the line's own "…" cuts it.
+ */
+export function cutAt(box: HTMLElement, pieces: readonly { stop: boolean }[], more = false): number | null {
+  const room = box.clientWidth, left = box.getBoundingClientRect().left;
+  const spans = [...box.querySelectorAll<HTMLElement>(":scope > .dash-md-size > [data-piece]")];
+  const right = (at: number) => spans[at]!.getBoundingClientRect().right - left;
+  if (!spans.length || (!more && right(spans.length - 1) <= room + 0.5)) return null;
+  const dots = box.querySelector<HTMLElement>(":scope > .dash-md-size > [data-dots]")?.getBoundingClientRect().width ?? 12;
+  for (let count = spans.length; count > 1; count--) {
+    if (!pieces[count - 1]!.stop) continue;
+    if (right(count - 1) + dots <= room + 0.5) return count;
+  }
+  return 1;
+}
+
+/**
+ * Kit 4, a Table cell with `format="markdown"` (spec 7): its marks on one line, cut by whole pieces with "…" where it
+ * doesn't fit (`cutAt`), the whole line in the app's tip while it is cut. A full copy, hidden, keeps the cell as wide as
+ * the whole line would want and is what is measured, so cutting never changes the width it is cut to.
+ */export function MarkdownLine({ source }: { source: string }) {
+  const { pieces, more } = useMemo(() => piecesOf(flatInline(parsePageMarkdown(source))), [source]);
+  const box = useRef<HTMLSpanElement>(null);
+  const [shown, setShown] = useState<number | null>(null);
+  useLayoutEffect(() => {
+    const element = box.current;
+    if (!element) return;
+    let width = -1;
+    const fit = () => { width = element.clientWidth; setShown(cutAt(element, pieces, more)); };
+    fit();
+    void document.fonts?.ready.then(fit);
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(() => { if (element.clientWidth !== width) fit(); });
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [pieces, more]);
+  if (!pieces.length) return null;
+  let last = shown ?? pieces.length;
+  while (shown !== null && last > 1 && !pieces[last - 1]!.stop) last--;
+  return <Tip text={line => (shown !== null ? { main: line.querySelector(".dash-md-size")?.textContent?.replace(/…$/, "") ?? "" } : null)}>
+    <span ref={box} className="dash-cell-md">
+      <span className="dash-md-size" aria-hidden="true">
+        {pieces.map((piece, at) => <span key={at} data-piece="">{pieceOf(piece)}</span>)}
+        <span className="dash-md-dots" data-dots="">…</span>
+      </span>
+      <span className="dash-md-shown">
+        {pieces.slice(0, last).map((piece, at) => <Fragment key={at}>{pieceOf(piece)}</Fragment>)}
+        {shown !== null ? <span className="dash-md-dots">…</span> : null}
+      </span>
+    </span>
+  </Tip>;
 }
 
 /** `<t:unix:style>`: the time in the viewer's words, on a faint chip, the whole date and time in its tip. */
@@ -228,8 +403,9 @@ export function InlineMarkdown({ source }: { source: string }) {
  * Some Discord markdown, drawn. `size`: a message's own words and a layout's text are 16px; an embed's description and
  * fields 14px. `jumbo`: a message whose words are only emoji draws them large, as Discord does (its content only).
  */
-export function Markdown({ source, size = "message", jumbo, className }: { source: string; size?: "message" | "embed"; jumbo?: boolean; className?: string }) {
-  const blocks = parseMarkdown(source);
+export function Markdown({ source, size = "message", jumbo, page, className }: { source: string; size?: "message" | "embed"; jumbo?: boolean; page?: boolean; className?: string }) {
+  // Kit 4: a page's own Text (`page`) also takes `</name>` as a command.
+  const blocks = page ? parsePageMarkdown(source) : parseMarkdown(source);
   if (!blocks.length) return null;
   return <div className={cn("dash-dcm-md", size === "embed" && "is-small", jumbo && isOnlyEmoji(blocks) && "is-jumbo", className)}><Blocks blocks={blocks} /></div>;
 }

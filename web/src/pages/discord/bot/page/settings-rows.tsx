@@ -1,4 +1,4 @@
-import { useEffect, useId, useReducer, useState, type ReactNode } from "react";
+import { useEffect, useId, useReducer, useRef, useState, type ReactNode } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Inbox } from "lucide-react";
 import { api } from "@/api";
@@ -10,6 +10,7 @@ import { editOf, type ConfigEdit } from "../config-pickers";
 import { usePickerTargets, type PickerTargets } from "../config-picker-fields";
 import { ConfirmWindow } from "./actions";
 import { DashSelect } from "./dash-select";
+import { useWidthMarks } from "./own-width";
 import { draftReducer, editCounts, editProblem, groupsOf, isDirty, NO_DRAFT, resetAllPatch, rowDiffers, serverChanged, settingsPatch, shownValues, type SettingsData, type SettingsDraft } from "./settings-edits";
 import { SettingsPick, type PickOption } from "./settings-pick";
 import { UnsavedBar } from "./unsaved-bar";
@@ -27,8 +28,6 @@ export interface SettingsRowsProps {
   bot: string; preview: boolean; data: SettingsData; onStateChange: (dirty: boolean, saving: boolean) => void;
   onSaved?: (saved: BotConfigView) => void;
   saveWith?: (patch: ConfigPatch) => Promise<BotConfigView>; cacheKey?: readonly unknown[];
-  /** For the line above the rows ("How mochi works in Dice Goblins."). Without the bot's name there is no line. */
-  botName?: string;
 }
 
 /** Why the last save didn't go through: the settings moved on meanwhile, or anything else in the server's own words. */
@@ -39,7 +38,7 @@ const isPick = (option: ConfigOption): option is PickOption => isPickerField(opt
 /** A row's own place in the page: its control's id, which its label, its notes and a save that needs it all point at. */
 const idBaseOf = (preview: boolean, guild: string | null) => `config-${preview ? "preview" : "live"}-${guild ?? "defaults"}`;
 
-export function SettingsRows({ bot, preview, data: latest, onStateChange, onSaved, saveWith, cacheKey, botName }: SettingsRowsProps) {
+export function SettingsRows({ bot, preview, data: latest, onStateChange, onSaved, saveWith, cacheKey }: SettingsRowsProps) {
   const client = useQueryClient();
   const [draft, dispatch] = useReducer(draftReducer, NO_DRAFT);
   const [asking, setAsking] = useState(false);
@@ -81,7 +80,7 @@ export function SettingsRows({ bot, preview, data: latest, onStateChange, onSave
     : save.error instanceof ApiError && save.error.code === "config_conflict" ? { kind: "conflict" } : { kind: "other", text: errorText(save.error) };
 
   return <SettingsView formId={formId} idBase={idBase} data={data} draft={draft} saving={save.isPending} failure={failure} asking={asking}
-    targetsFor={targets.forOption} botName={botName} preview={preview}
+    targetsFor={targets.forOption} preview={preview}
     onEdit={(key, raw, settle) => { dispatch({ type: "edit", latest, key, raw, settle }); save.reset(); }}
     onLeave={key => dispatch({ type: "leave", latest, key })}
     onResetRow={(key, byKeyboard) => {
@@ -100,6 +99,17 @@ export function SettingsRows({ bot, preview, data: latest, onStateChange, onSave
     onAskResetAll={setAsking}
     // The confirm window stays open, its button busy, until the save has ended either way.
     onResetAll={() => save.mutate(resetAllPatch(data), { onSettled: () => setAsking(false) })} />;
+}
+
+/**
+ * A card of setting rows. Its rows lay out by its own width (kit 4, spec 8), never the page's: from 560px a row's
+ * words and its control sit side by side, from 720px the control is 320px wide; narrower, the control goes under the
+ * words at the row's width. A half column or the chat's preview window gets the narrow rows (index.css, `data-width`).
+ */
+function SettingsCard({ children }: { children: ReactNode }) {
+  const card = useRef<HTMLDivElement>(null);
+  useWidthMarks(card);
+  return <div ref={card} className="dash-card dash-setting-card">{children}</div>;
 }
 
 /** The words for a value that can't be saved. The shared rule decides whether it can; this says why, plainly. */
@@ -129,12 +139,11 @@ function timeIn(timeZone: string): string {
  * Settings as it looks for a draft: everything SettingsRows shows, with nothing of its own to remember, so a test can
  * draw any state of it.
  */
-export function SettingsView({ formId, idBase, data, draft, saving, failure, asking, targetsFor, botName, preview, onEdit, onLeave, onResetRow, onResetEdits, onSave, onLoadAgain, onAskResetAll, onResetAll }: {
+export function SettingsView({ formId, idBase, data, draft, saving, failure, asking, targetsFor, preview, onEdit, onLeave, onResetRow, onResetEdits, onSave, onLoadAgain, onAskResetAll, onResetAll }: {
   formId: string; idBase: string; data: BotConfigView; draft: SettingsDraft; saving: boolean; failure: SettingsFailure | null;
   /** The "Use bot defaults for all settings" window is open. */
   asking: boolean;
   targetsFor: (option: ConfigOption) => PickerTargets;
-  botName?: string;
   /** The bot's draft, where its owner looks: a bot with no settings also says how to get one. */
   preview?: boolean;
   /** `settle`: a choice, whole at once; typed text settles when its field is left (`onLeave`). */
@@ -150,12 +159,9 @@ export function SettingsView({ formId, idBase, data, draft, saving, failure, ask
   const { t } = useI18n();
   const guild = data.guild;
   const values = shownValues(data, draft.edits);
-  const groups = groupsOf(data, values);
+  // Kit 4: rows with no group first, right under the part's own title, then each headed group (critic 1, 10).
+  const groups = groupsOf(data, values).sort((a, b) => Number(Boolean(a.group)) - Number(Boolean(b.group)));
   const dirty = isDirty(data, draft.edits);
-  const server = guild === null ? undefined : data.guilds.find(entry => entry.id === guild)?.name;
-  const lead = !botName ? null
-    : guild === null ? t("How {bot} works in every server, unless a server changes it.", { bot: botName })
-    : server ? t("How {bot} works in {server}.", { bot: botName, server }) : null;
 
   /** What holds a row's edit back, if anything does. */
   const problemOf = (key: string): string | null => {
@@ -234,12 +240,13 @@ export function SettingsView({ formId, idBase, data, draft, saving, failure, ask
     </div>;
   };
 
+  // Kit 4 (probe-critic R2): no line saying which server these are for (the page is about one), and no heading over
+  // a group that is the only one (the Section over it names it).
   return <form id={formId} className="dash-settings" noValidate onSubmit={event => { event.preventDefault(); onSave(); }}>
-    {lead ? <p className="dash-sub dash-settings-lead">{lead}</p> : null}
     {Object.keys(data.schema).length ? <fieldset className="dash-settings-set" disabled={saving}>
       {groups.map(({ group, keys: rows }) => <div className="dash-settings-part" key={group}>
-        {group ? <h3 className="dash-settings-group">{group}</h3> : null}
-        <div className="dash-card dash-setting-card">{rows.map(row)}</div>
+        {group && groups.length > 1 ? <h3 className="dash-settings-group">{group}</h3> : null}
+        <SettingsCard>{rows.map(row)}</SettingsCard>
       </div>)}
       {serverChanged(data) ? <div className="dash-settings-all">
         <button type="button" className="dash-setting-reset dash-focus" onClick={() => onAskResetAll(true)}>{t("Use bot defaults for all settings")}</button>

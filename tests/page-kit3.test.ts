@@ -17,7 +17,8 @@ const G = "100000000000000001", C = "200000000000000001", PRIVATE = "20000000000
 const U = "300000000000000001", M = "300000000000000002", R = "800000000000000001";
 const field = (name: string, type: string, extra: object = {}): PageNode => ({ t: "Field", p: { name: { lit: name }, type: { lit: type }, ...extra } });
 const message = (of: object): PageNode => ({ t: "Message", p: { of } } as unknown as PageNode);
-const tree = (root: PageNode): PageTree => ({ v: 1, kit: 3, id: "index", title: { lit: "Test" }, access: "member", refresh: "off", data: [{ name: "messages", args: {} }], methods: ["save"], configKeys: [], sourceHash: "test", root });
+let sourceHash = 0;
+const tree = (root: PageNode): PageTree => ({ v: 1, kit: 3, id: "index", title: { lit: "Test" }, access: "member", refresh: "off", data: [{ name: "messages", args: {} }], methods: ["save"], configKeys: [], sourceHash: `test-${++sourceHash}`, root });
 const form = (...fields: PageNode[]): PageNode => ({ t: "Form", p: { action: { lit: "save" } }, c: fields });
 
 function serving() {
@@ -46,6 +47,7 @@ function serving() {
     configRoles: async () => { state.listCalls.push("roles"); return roles; },
     // A picker check's lists: the ids it looks up, and `requestsPerList` Discord requests charged to the viewer.
     pickerChannels: async (_guild: string, _bot: string, ids: readonly string[], spend: () => void) => listed("channels", ids, spend, channels),
+    pageRoles: async (_guild: string, _bot: string, spend: () => void) => listed("roles", [], spend, roles),
     pickerRoles: async (_guild: string, _bot: string, ids: readonly string[], spend: () => void) => listed("roles", ids, spend, roles),
     previewConfigTargets: async () => ({ channels: [{ id: "100000000000000002", name: "general", kind: "text" as const, category: null, everyoneCanView: true },
       { id: "100000000000000003", name: "staff", kind: "text" as const, category: null, everyoneCanView: false }], roles: [{ id: "100000000000000010", name: "Moderator", color: 0 }], members: previewPagePeople(session.user) }),
@@ -134,14 +136,17 @@ test("data answers add only Message mentions, resolve roles and hide private or 
   assert.deepEqual((await read()).body[0].mentions.channels, { [C]: "general", [PRIVATE]: "staff", [UNKNOWN]: "unknown" });
   state.rights = "owner";
   assert.deepEqual((await read()).body[0].mentions.channels, { [C]: "general", [PRIVATE]: "staff", [UNKNOWN]: "unknown" });
-  state.pages[0].root.c = [{ t: "Text", c: [{ data: 0, path: ["rows"] }] }];
+  // Each change below is a new page source (a new sourceHash), as a new draft or release is: the server keeps what one
+  // version's pages show, so a tree changed in place under the same version and source would not be seen.
+  const text = tree({ t: "Page", c: [{ t: "Text", c: [{ data: 0, path: ["rows"] }] }] });
+  state.pages = [text];
   const before = [...state.listCalls], lookups = [...state.lookups];
   assert.ok(!("mentions" in (await read()).body[0]));
   assert.deepEqual(state.listCalls, before); assert.deepEqual(state.lookups, lookups);
   // Dynamic titles still receive the value, not the new envelope around it.
-  state.pages[0].title = { data: 0, path: ["title"] };
+  state.pages = [{ ...text, title: { data: 0, path: ["title"] }, sourceHash: `${text.sourceHash}-title` }];
   assert.equal((await request(`?guild=${G}`)).body[0].title, "Welcome");
-  state.pages[0].root.c = [message({ data: 0, path: [] })];
+  state.pages = [{ ...tree({ t: "Page", c: [message({ data: 0, path: [] })] }), title: { data: 0, path: ["title"] } }];
   state.result = { content: `<@${U}> <@${PREVIEW_PEOPLE.sam.id}> <#100000000000000002> <@&100000000000000010>` };
   assert.deepEqual((await read({ guild: null, preview: true })).body[0].mentions, {
     users: { [U]: "Owner", [PREVIEW_PEOPLE.sam.id]: "Sam" }, roles: { "100000000000000010": { name: "Moderator", color: 0 } }, channels: { "100000000000000002": "general" },
@@ -157,9 +162,11 @@ test("Message names share the 100-id budget with user formatting across answers,
     message({ data: 0, path: ["message"] }),
   ] })];
   const routes = new PageRoutes(bots as any, access as any);
-  const read = () => routes.data(session, "bot", { guild: G, preview: false, version: 1, fetches: [{ name: "messages", args: {} }] });
+  const read = (count = 1) => routes.data(session, "bot", { guild: G, preview: false, version: 1,
+    fetches: Array.from({ length: count }, () => ({ name: "messages", args: {} })) });
   state.result = { people: ids.slice(0, 80).map(id => ({ id })), message: ids.slice(70).map(id => `<@${id}><@&${id}><#${id}>`).join(" ") };
-  const first = (await read())[0];
+  // Three charged fetches give the batch enough steps to reach each kind's cap in this long Message.
+  const first = (await read(3))[0];
   assert.ok(first.ok);
   assert.equal(Object.keys(first.mentions!.users!).length, 30);
   assert.equal(Object.keys(first.mentions!.channels!).length, 50);
