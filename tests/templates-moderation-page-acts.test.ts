@@ -656,6 +656,25 @@ test("A warn whose step timeout Discord refuses (the bot's role) answers \"Done.
   } finally { rig.close(); }
 });
 
+// Security round three, ruling 49: the retry a warn's words promise is queued, as a removal's is (respond.ts).
+test("A warn whose step timeout camel says to slow down on says the bot will try again, and it does: the timeout waits in the queue and is set when it runs", options, async () => {
+  const rig = await rigWith(["moderation"], { steps: "1 = 10m" });
+  try {
+    decideWith(rig, {});
+    const lee = newAccount(300, "Lee");
+    rig.refusals.set("timeout", "slow down: too many moderation actions this minute");
+    const warned = await rig.command("mod warn", { member: lee.id, reason: "be kind" });
+    ok(warned);
+    assert.match(replyText(warned), /so the bot will try again in a moment\./);
+    const queued = rig.query<{ data: string }>("select data from core_queue where module = 'moderation' and kind = 'timeout'").map(row => JSON.parse(row.data) as { user: string; ms: number; reason: string });
+    assert.deepEqual(queued.map(job => [job.user, job.ms]), [[lee.id, 600_000]]);
+    assert.match(queued[0]!.reason, /\[case \d+\]$/, "with the case in its audit reason, as the warn's own timeout");
+    rig.refusals.delete("timeout");
+    const ran = all(await fireTimers(rig, "queue"));
+    assert.deepEqual(ran.calls.filter(call => call.method === "timeout").map(call => call.args.slice(1, 3)), [[lee.id, 600]]);
+  } finally { rig.close(); }
+});
+
 test("Delete it on the page does what a held Protect minors card's Delete it does: the message goes now, the case a right call, the rule never tuned", options, async () => {
   const id = snowflake(), cy = newAccount(200, "Kid");
   const { page, seeded } = await sameAsCard({
