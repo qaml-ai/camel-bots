@@ -293,7 +293,8 @@ test("the look rulings' sizes and tones: the foot line at the lead line's 14px, 
   assert.equal(lit(now?.p?.size), undefined);
   // Look ruling 19: the slips' words.
   const stats = [...nodes(page.root)].filter(node => node.t === "Stat").map(node => lit(node.p?.label));
-  assert.deepEqual(stats.slice(0, 4), ["Needs a look", "Removed by the bot today", "Undone today", "People with strikes"]);
+  // Round two's look ruling 12: the second tile fits a phone's tile (no wider than "People with strikes").
+  assert.deepEqual(stats.slice(0, 4), ["Needs a look", "Bot removals today", "Undone today", "People with strikes"]);
   const table = [...nodes(page.root)].find(node => node.t === "Table")!;
   assert.deepEqual((lit(table.p?.columns) as Array<{ label: string }>).map(column => column.label), ["Member", "Strikes", "Next strike", "Last case", "Times on record"]);
   const [report] = showing(page, "Text", "report_line");

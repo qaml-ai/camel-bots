@@ -4,7 +4,7 @@ export default (
   <Page title="Moderation" access="guildAdmin" refresh="live" order={10}>
     <Section>
       <Stat label="Needs a look" value={bot.data("moderation_overview").open} format="number" />
-      <Stat label="Removed by the bot today" value={bot.data("moderation_overview").removed} format="number" />
+      <Stat label="Bot removals today" value={bot.data("moderation_overview").removed} format="number" />
       <Stat label="Undone today" value={bot.data("moderation_overview").undone} format="number" />
       <Stat label="People with strikes" value={bot.data("moderation_overview").people} format="number" />
     </Section>
