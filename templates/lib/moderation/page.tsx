@@ -87,7 +87,7 @@ export default (
           empty="No appeals waiting.">
           {(row) => (
             <Section>
-              <Person name={row.name} avatar={row.avatar} time={row.appeal_at} />
+              <Person name={row.name} avatar={row.avatar} time={row.at} />
               <Text quote>{row.appeal}</Text>
               <Text size="sm" tone="muted">{row.what}</Text>
               <Text size="sm" tone="muted">{row.case_line}</Text>
