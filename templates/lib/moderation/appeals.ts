@@ -10,7 +10,7 @@ import { COLORS, fitText, privately, userMention, type Events } from "../core/in
 import { APPEAL_DAYS, APPEALS_AS_TICKETS } from "./config.ts";
 import { APPEAL, CARD, DM, REPLY, quoted } from "./copy.ts";
 import { readServer, type Server } from "./server.ts";
-import { alertsChannel, getCase, handle, newCase, openOnCard, refusedWords, ruleNameOf, serverFacts, setCaseNotes, slash, banStates, timedOut, timeoutNow, timeoutStillOn, type Case, type CardNotes } from "./cases.ts";
+import { alertsChannel, getCase, handle, newCase, openOnCard, refusedWords, replacedWords, ruleNameOf, serverFacts, setCaseNotes, slash, banStates, timedOut, timeoutNow, timeoutStillOn, type Case, type CardNotes } from "./cases.ts";
 import { auditReason, removeMember, tell, timeoutMember } from "./act.ts";
 import { undo } from "./buttons.ts";
 import { mayDo } from "./exempt.ts";
@@ -143,10 +143,12 @@ export async function answerAppeal(ctx: Ctx, core: ModCore, guild: string, by: A
   const note = formText(words, 500);
   // A ban's case (a ban, or a strike whose step banned them) takes the answerer's own Ban Members, as the card's Ban
   // does, whether or not that ban still stands: asked first, so nothing is half done and the appeal isn't used up. A
-  // ban a newer ban or unban replaced is that case's: Accept is refused, so they're never told "accepted" while banned.
+  // ban a newer ban or unban replaced is that case's: Accept is refused, so they're never told "accepted" while banned
+  // (in words that follow what replaced it: replacedWords). So is a strike's whose step's ban had its own appeal kept: that ban stays, and the strike's Accept doesn't lift it.
   const ban = (await banStates(ctx, guild, [c]))(c);
   if (accept && ban && !(await mayDo(ctx, server, by.id, "ban"))) return refuse("permission", REPLY.noPermission("Ban Members", "unban"));
-  if (accept && ban?.replaced) return refuse("handled", REPLY.banReplaced(slash(core, "unban")));
+  if (accept && ban?.replaced) return refuse("handled", replacedWords(core, ban));
+  if (accept && ban?.kept) return refuse("handled", REPLY.banKept(slash(core, "unban")));
   // Lifting a timeout takes Timeout Members, as setting one does; and only the case's own is lifted (one changed since stays).
   if (accept && c.kind === "timeout" && !(await mayDo(ctx, server, by.id, "timeout"))) return refuse("permission", REPLY.noPermission("Timeout Members", "lift a timeout"));
   // Then who it is about: never their own case, and only below them (as giving it was).
@@ -186,12 +188,23 @@ export async function answerAppeal(ctx: Ctx, core: ModCore, guild: string, by: A
 
 /**
  * What the member is told of the answer (moderators unnamed). `timeoutStays`: a timeout that wasn't lifted (it ended,
- * changed since, or Discord refused), so the answer says nothing of one.
+ * changed since, or Discord refused), so the answer says nothing of one. `banned`: a ban stands now, so an accepted
+ * kick never says they can join again.
  */
-function answerText(c: Case, accept: boolean, note: string, server: string, unbanned = false, timeoutStays = false): string {
-  const what = c.kind === "ban" ? APPEAL.acceptedWhat.ban : c.kind === "kick" ? APPEAL.acceptedWhat.kick : timeoutStays ? "" : c.timed_out_until > Date.now() || c.kind === "timeout" ? APPEAL.acceptedWhat.timeout : APPEAL.acceptedWhat.strike;
+function answerText(c: Case, accept: boolean, note: string, server: string, unbanned = false, timeoutStays = false, banned = false): string {
+  const what = c.kind === "ban" ? APPEAL.acceptedWhat.ban : c.kind === "kick" ? (banned ? "" : APPEAL.acceptedWhat.kick) : timeoutStays ? "" : c.timed_out_until > Date.now() || c.kind === "timeout" ? APPEAL.acceptedWhat.timeout : APPEAL.acceptedWhat.strike;
   const head = accept ? [APPEAL.accepted(server), what, unbanned ? APPEAL.acceptedWhat.ban : ""].filter(Boolean).join(" ") : APPEAL.kept(server);
   return note ? `${head}\n${DM.theySaid}\n${quoted(note)}` : head;
+}
+
+/**
+ * Whether a ban of theirs stands here now, in one read: their newest ban or unban is a ban (the module's, or one in
+ * Discord) that wasn't undone or accepted since.
+ */
+async function banStands(ctx: Ctx, guild: string, user: string): Promise<boolean> {
+  const [row] = await ctx.sql.query<{ kind: string; status: string }>(
+    "select kind, status from moderation_cases where guild_id = ? and user_id = ? and kind in ('ban', 'discord-ban', 'unban', 'discord-unban') order by case_id desc limit 1", guild, user);
+  return Boolean(row && (row.kind === "ban" || row.kind === "discord-ban") && row.status !== "undone" && row.status !== "accepted");
 }
 
 /** Check my appeal (the member's press on their DM): where it stands, privately, and the DM edited to match. */
@@ -200,7 +213,9 @@ export async function checkAppeal(event: InteractionEvent, ctx: Ctx, core: ModCo
   const appeal = c && c.user_id === event.user.id ? appealOf(c) : null;
   if (!c || !appeal) return void (await ctx.reply(privately("That appeal is gone.")));
   const { name } = await serverFacts(ctx, await readServer(ctx, guild));
-  const text = appeal.answer ? answerText(c, appeal.answer === "accepted", appeal.note ?? "", name, appeal.unbanned) : APPEAL.waiting;
+  // An accepted kick (whose answer a kicked member reads only here) says they can join again only while no ban stands.
+  const banned = appeal.answer === "accepted" && c.kind === "kick" && (await banStands(ctx, guild, c.user_id));
+  const text = appeal.answer ? answerText(c, appeal.answer === "accepted", appeal.note ?? "", name, appeal.unbanned, false, banned) : APPEAL.waiting;
   if (appeal.answer && event.message) await ctx.discord.edit(event.message.id, { content: fitText(text, 2000), components: [] }).catch(() => undefined);
   await ctx.reply(privately(text));
 }

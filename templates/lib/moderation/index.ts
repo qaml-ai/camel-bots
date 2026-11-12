@@ -112,7 +112,7 @@ export default defineModule({
     else if (timer.kind === "minors") await deleteHeld(ctx, core, await readServer(ctx, timer.guild), Number(timer.key));
     else if (timer.kind === "step") await queueStepAgain(core, timer.guild, timer.data);
     else if (timer.kind === "raid:renew") await renewHolds(ctx, core, timer.guild);
-    else if (timer.kind === "unban") await banTimeUp(ctx, await readServer(ctx, timer.guild), timer.key, data.name ?? "");
+    else if (timer.kind === "unban") await banTimeUp(ctx, await readServer(ctx, timer.guild), timer.key, data.name ?? "", Number(data.case) || 0);
   },
 
   async job(job, ctx, core) {

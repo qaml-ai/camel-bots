@@ -31,7 +31,8 @@ past its bounds, never the safety rules, and staff see and remove what it learne
 ## Commands (group `mod`)
 
 `setup` and `rules` (Manage Server), `warn`, `timeout`, `history` (Timeout Members), `kick` (Kick Members), `ban`
-(with how much to delete and how long), `unban` (Ban Members), `purge` (Manage Messages). In a bot of moderation alone
+(with how much to delete and how long: its end lifts that ban only, so one lifted early and given again stays),
+`unban` (Ban Members), `purge` (Manage Messages). In a bot of moderation alone
 they have no group (`/setup`, `/warn`). Copy that names one uses `slash(core, "setup")` (cases.ts).
 
 ## Where to change what
@@ -95,7 +96,12 @@ The raid's Ban asks no role order of each account (a raid's accounts are new and
   sexual content, Protect minors or self-harm message's words are a spoiler there and in its case window
   (`spoiler_text`, kit 3), as on its card. **People**: members with strikes, or anyone with
   a record. **Appeals**: waiting appeals whose case still stands (one undone since has nothing left to answer, and
-  is refused), and one whose ticket closed unanswered. **History**: every case, with filters.
+  is refused), and one whose ticket closed unanswered. For a viewer with Timeout Members, each listed appeal of a
+  staff timeout still on reads the bot's role and the server's roles once (whether the bot can lift it), so a page of
+  25 rows makes at most 25 such reads. **History**: every case, with filters. Staff's bans, kicks, unbans and timeouts
+  in Discord itself are cases too, except an entry with a camel bot's own mark (camel's prefix, then ` [case N]` of
+  that member's case) or this bot's id in brackets. A moderator who types that into a Discord reason hides that action
+  from History. Only staff can, as it takes the permission itself, and Discord's audit log keeps the action.
 - **Member** window (a click on a person): dates, strikes, their record, Add a note, and Allow appeals, Warn, Time out,
   Kick, Ban. **Case** window (a click on a case or appeal): the message, rule, why, appeal, and the answers. Each says
   in one line why a button is missing (`missing_line`).
@@ -133,7 +139,8 @@ Data (read-only, `guild_id = ?` first; a field that doesn't apply is left out, n
   can_accept can_stop`; for a flag still open (within the 30 days), its row's `can_remove can_fine can_onit can_joke
   can_delete` with `remove_line gives_strike delete_line`. Case window. Keep it shows on
   `can_answer` and Accept on `can_accept` (an appeal's row has both): the same, but false on a ban's case (a ban, or a
-  strike whose step banned) when the viewer lacks Ban Members or a newer ban or unban replaced that ban, or when it
+  strike whose step banned) when the viewer lacks Ban Members or a newer ban or unban replaced that ban (Accept also on
+  a strike whose step's ban had its own appeal kept, as that ban stays), or when it
   would lift a timeout and they lack Timeout Members or the bot's role isn't above the member's (it can't lift one
   any more than set one: the press says so). `can_undo` is false on the same
   terms, and while an appeal the page can answer waits (Accept is the undo there). Undo, Accept, Remove strike,
@@ -155,15 +162,18 @@ after the press; a part that didn't go is named after "Done.":
   staff timeout Timeout Members (it is lifted only while it is still the case's, read first: when Discord doesn't
   answer that read, nothing is done). A ban stands while it is the member's newest ban or unban: Undo and Accept on
   one a newer case replaced (a timed ban that ran out too, as its end is a case) are refused before anything changes,
-  so the member is never told their appeal was accepted while they stay banned. The card's Undo: on a removal card,
-  every removal on it still open.
+  so the member is never told their appeal was accepted while they stay banned. The refusal follows what replaced it:
+  after an unban (its time's end, or anyone's) there is no ban to lift, and staff aren't told to unban. Accept on a
+  strike whose step's ban had its own appeal kept is refused the same way. The card's Undo: on a removal card, every
+  removal on it still open.
 - `moderation_unstrike`: `case`. Staff. The `/mod history` card's Remove a strike.
 - `moderation_act`: `member`, `what` (warn, timeout, kick, ban, note), `reason`, `note`, `length`, `delete`. Staff,
   and the action's own: Timeout Members (warn, timeout), Kick Members, Ban Members; a note needs staff only; a bot gets
   no strike. `/mod warn`,
   `timeout`, `kick`, `ban`, the card's forms, the `/mod history` card's Add a note.
 - `moderation_appeal`: `case`, `answer` (accept, keep, stop), `note`. Staff; accepting a ban's case needs Ban
-  Members, a timeout's appeal Timeout Members. The card's Accept, Keep it, Stop their appeals.
+  Members, a timeout's appeal Timeout Members. The card's Accept, Keep it, Stop their appeals. An accepted kick's
+  answer (Check my appeal) says they can join again only while no ban of theirs stands.
 - `moderation_allow_appeals`: `member`. Staff. New, and it has no card: it clears what Stop their appeals set, and is
   recorded as a case (`allowappeals`, "Appeals allowed again by").
 - `moderation_raid`: `raid`, `what` (end, not, ban), `accounts` (Ban's window's count: it bans at most that many, the
