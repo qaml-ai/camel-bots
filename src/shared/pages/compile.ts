@@ -22,7 +22,7 @@ import { pageEmoji, pageTime } from "./field-values.ts";
 import { canonicalTimeZone, CONFIG_CHANNEL_KINDS } from "../bot-config.ts";
 import { DEFAULT_INPUT, jsonValueProblem, type JsonSchema } from "../bot-ui.ts";
 import {
-  PAGE_ICONS, PAGE_LIMITS, PAGE_TREE_VERSION, isPageNode, formPreviewArgs, type PageAccess, type PageDataFetch, type PageFormat, type PageLiteral, type PageNode,
+  PAGE_ICONS, PAGE_LIMITS, PAGE_TREE_VERSION, isPageNode, formActions, formPreviewArgs, type PageAccess, type PageDataFetch, type PageFormat, type PageLiteral, type PageNode,
   type PagePath, type PageProp, type PageRefresh, type PageTree, type PageValue,
 } from "./tree.ts";
 
@@ -207,7 +207,7 @@ export function checkPageUserPaths(shown: readonly PageShownPath[], sends: PageS
 }
 
 const COMPONENTS = ["Page", "Section", "Text", "Stat", "Table", "List", "Chart", "Form", "Field", "Button", "Tabs", "Tab",
-  "Image", "Settings", "Person", "Tag", "DiscordLink", "Window", "Progress", "Message", "FieldList", "Switch"] as const;
+  "Image", "Settings", "Person", "Tag", "DiscordLink", "Window", "Progress", "Message", "FieldList", "Switch", "Submit"] as const;
 const PART_SUGGESTIONS: Readonly<Record<string, string>> = {
   ProgressBar: 'Write <Progress value={bot.data("stats").points} max={100} />.',
   Meter: 'Write <Progress value={bot.data("stats").points} max={100} />.',
@@ -456,6 +456,9 @@ const PICKER_TYPES: readonly string[] = ["channel", "role", "member"];
 const KIT3_FIELD_TYPES: readonly string[] = [...PICKER_TYPES, "date", "datetime", "duration"];
 
 const SECTION_TONE = "A Section's tone is \"danger\" or \"warning\". Write <Section tone=\"warning\"><Text>Check this.</Text></Section>.";
+const SUBMIT_LABEL = 'A Submit needs 1 to 40 characters of fixed words. Write <Submit action={bot.method("post")} label="Save and post" />.';
+const SUBMIT_CONFIRM = 'A Submit confirm is a sentence that says what happens. Write confirm="Save and post these changes?".';
+
 const RULES: Readonly<Record<Component, { children: Children; props: Readonly<Record<string, PropRule>> }>> = {
   Page: {
     children: "content",
@@ -539,6 +542,15 @@ const RULES: Readonly<Record<Component, { children: Children; props: Readonly<Re
   Form: {
     children: "fields",
     props: { action: { form: "method", required: true }, submit: TEXT_RULE, confirm: TEXT_RULE, args: { form: "args" } },
+  },
+  Submit: {
+    children: "none",
+    props: {
+      action: { form: "method", required: true },
+      label: { form: "literal", required: true, fixed: SUBMIT_LABEL, check: value => typeof value === "string" && value.trim() && value.length <= 40 ? null : refusal("submit_label", SUBMIT_LABEL) },
+      confirm: { form: "literal", fixed: SUBMIT_CONFIRM, check: value => typeof value === "string" && value.trim().split(/\s+/).length > 2 ? null : refusal("submit_confirm_words", SUBMIT_CONFIRM) },
+      keep: { form: "bare", write: '<Submit action={bot.method("test")} label="Send a test" keep />' },
+    },
   },
   Field: {
     children: "none",
@@ -685,6 +697,7 @@ const RESERVED_FIELD = (name: string) => `"${name}" isn't a field a page can rea
 const WHEN_VALUE = "when needs a value from data, config or the row. Write when={bot.data(\"name\").field} or when={row.field}. To always show the part, leave when out.";
 /** The parts that always show, and what to do instead of a `when` on them. */
 const NO_WHEN: Partial<Record<Component, string>> = {
+  Submit: 'A Submit takes no when. Write <Submit action={bot.method("post")} label="Save and post" /> and check access in its method.',
   FieldList: 'A FieldList takes no when. Put showIf on its child Fields. For example, write showIf={{ key: "enabled", equals: true }} after a boolean Field named "enabled".',
   Page: "<Page> takes no when. A page always shows. Put when on the parts inside, like <Text when={config.show}>Hello</Text>.",
   Tab: "a Tab takes no when. Tabs always show. Put when on the parts inside the Tab, like <Text when={config.show}>Hello</Text>.",
@@ -884,7 +897,7 @@ class Compiler {
   private ownFetch = false;
   /** Each Window by its id, and each `opens`. They are matched once the page is read: a Window is written after the lists that open it. */
   private readonly windows = new Map<string, { at: ts.Node; scope: WindowScope; opened: boolean }>();
-  private readonly openers: Array<{ id: string; at: ts.Node; schema: PageSchema | undefined; data: string; of?: DataRef }> = [];
+  private readonly openers: Array<{ id: string; at: ts.Node; schema: PageSchema | undefined; data: string; of?: DataRef; window?: string }> = [];
 
   constructor(file: ts.SourceFile, context: PageContext, path: string) {
     this.file = file;
@@ -1134,13 +1147,18 @@ class Compiler {
     const name = this.tag(opening.tagName);
     // Set anywhere inside a Window's content: the Window's row is always the first scope, since a Window is the Page's own child.
     const inWindow = rows[0]?.window;
+    if (parent === "Form" && name === "Button") this.fail(opening, "form_button", 'A Form\'s second button is <Submit action={bot.method("post")} label="Save and post" />. It sends the Form\'s fields to its own method.');
+    if (name === "Submit") {
+      if (parent !== "Form") this.fail(opening, "submit_parent", 'Submit goes directly inside a Form. Write <Form action={bot.method("save")}><Submit action={bot.method("post")} label="Save and post" /></Form>.');
+      if (rows.some(row => !row.window)) this.fail(opening, "submit_row", 'A row template\'s Form has one action. Move the Form into <Window id="edit" title="Edit"> to add <Submit action={bot.method("post")} label="Save and post" />.');
+    }
     if (parent === "Form" && name === "List") this.fail(opening, "form_list", 'Write <FieldList name="questions" label="Questions"><Field name="label" label="Question" type="text" /></FieldList> inside the Form.');
     if (name === "FieldList" && (parent !== "Form" || rows.some(row => !row.window))) {
       this.fail(opening, "field_list_parent", 'FieldList goes directly inside a Form on the page or in a Window. Write <Form action={bot.method("save")}><FieldList name="questions" label="Questions"><Field name="label" label="Question" type="text" /></FieldList></Form>.');
     }
     if (parent === "FieldList" && name !== "Field") this.fail(opening, "field_list_child", 'FieldList holds only Fields, with no nested lists. Write <Field name="label" label="Question" type="text" /> inside it.');
     if (name === "Window") {
-      if (inWindow) this.fail(opening, "nested_window", "a Window can't be inside a Window. Only one window can be open at a time. Write each Window right inside <Page>, and open it with opens=\"id\" on a Table or List.");
+      if (inWindow) this.fail(opening, "nested_window", "a Window can't be inside a Window. Write each Window right inside <Page>, and open it with opens=\"id\" on a Table or List.");
       if (parent !== undefined && parent !== "Page") {
         this.fail(opening, "window_parent", `a Window goes right inside <Page>, not inside <${parent}>. Write it once, after the page's parts, and open it with opens="id" on a Table or List.`);
       }
@@ -1158,10 +1176,11 @@ class Compiler {
     if (name === "Field" && parent !== "Form" && parent !== "Button" && parent !== "FieldList") this.fail(opening, "field_parent", "Field is only allowed inside a Form or a Button's window. Write <Form action={bot.method(\"save\")}><Field name=\"name\" label=\"Name\" type=\"text\" /></Form>.");
     if (name === "Tab" && parent !== "Tabs") this.fail(opening, "tab_parent", "Tab is only allowed inside Tabs. Write <Tabs><Tab title=\"Overview\"><Text>Hello</Text></Tab></Tabs>.");
     if (parent === "Tabs" && name !== "Tab") this.fail(opening, "tabs_child", `Tabs holds only Tab. <${name}> goes inside a <Tab>. Write <Tab title="Overview"><Text>Hello</Text></Tab>.`);
-    if (parent === "Form" && !["Field", "FieldList", "Message"].includes(name)) this.fail(opening, "form_child", `Form holds Fields, FieldLists and a live Message. Put <${name}> next to the Form. Write <Form action={bot.method("save")}><Field name="name" label="Name" type="text" /></Form>.`);
+    if (parent === "Form" && !["Field", "FieldList", "Message", "Submit"].includes(name)) this.fail(opening, "form_child", `Form holds Fields, FieldLists, Submits and a live Message. Put <${name}> next to the Form. Write <Form action={bot.method("save")}><Field name="name" label="Name" type="text" /></Form>.`);
     if (KIT_PARTS.has(name)) this.usesKit = Math.max(this.usesKit, 2);
     if (name === "Progress" || name === "Message") this.usesKit = Math.max(this.usesKit, 3);
-    if (name === "FieldList" || name === "Switch") this.usesKit = 4;
+    if (name === "FieldList" || name === "Switch") this.usesKit = Math.max(this.usesKit, 4);
+    if (name === "Submit") this.usesKit = Math.max(this.usesKit, 5);
     const rule = RULES[name];
     // What a list with paged, search or filters shows changes as a person pages and types, so its fetch is its own.
     const controlled = (name === "Table" || name === "List") && opening.attributes.properties.some(attribute =>
@@ -1198,6 +1217,7 @@ class Compiler {
       if (!spec || spec.kit) this.usesKit = Math.max(this.usesKit, spec?.kit ?? 2);
     }
     for (const [propName, spec] of Object.entries(rule.props)) {
+      if (name === "Submit" && propName === "label" && !given.has(propName)) this.fail(opening, "submit_label", SUBMIT_LABEL);
       if (spec.required && !given.has(propName)) this.fail(opening, "required_prop", spec.needs ?? `<${name}> needs ${propName}=${requiredForm(spec)}. For example, write ${propName}={${requiredExample(spec, propName)}}.`);
     }
     if (name === "Text" && given.has("quote") && given.has("format")) this.fail(at.get("format")!, "quote_format", "quote is for someone's words. It takes no format. Take format out. Write <Text quote>Someone said this.</Text>.");
@@ -1228,8 +1248,13 @@ class Compiler {
     const rowSchema = of ? this.rowSchema(of) : undefined;
     if ((name === "Table" || name === "Chart" || name === "List") && of) this.noteUnchecked(of.index, [], at.get("of")!);
     if (given.has("opens")) {
-      if (inWindow) this.fail(at.get("opens")!, "window_opens", "a Table or List inside a Window can't open a Window. Only one window can be open at a time. Take opens out, and show what the row needs in the row. For example, show <Text>{row.name}</Text>.");
-      this.openers.push({ id: String(this.literalProp(node, "opens")), at: at.get("opens")!, schema: rowSchema, data: of ? this.meta[of.index]!.name : "", of });
+      const id = String(this.literalProp(node, "opens"));
+      if (inWindow) {
+        props.opensOver = props.opens!;
+        delete props.opens;
+        this.usesKit = Math.max(this.usesKit, 5);
+      }
+      this.openers.push({ id, at: at.get("opens")!, schema: rowSchema, data: of ? this.meta[of.index]!.name : "", of, window: inWindow?.id });
     }
     const windowScope = name === "Window" ? this.startWindow(opening, node, at) : undefined;
     if (name === "Table") this.checkTableKeys(props, at.get("columns")!, rowSchema);
@@ -1260,6 +1285,7 @@ class Compiler {
     if (name === "Form" || name === "FieldList" || name === "Button") this.checkFieldSiblings(node);
     if (name === "FieldList") this.checkFieldList(node, at, rows);
     if (name === "Form") {
+      this.checkSubmits(node);
       this.checkHiddenFormArgs(node);
       this.checkLiveForm(node);
     }
@@ -1292,10 +1318,10 @@ class Compiler {
       const value = props[key];
       if (value && "data" in value && !value.path.length) this.fail(at.get(key)!, "value_field", `${key} reads a field, not a whole data answer. Write ${key}={bot.data("state").${key}}.`);
     }
-    if (node.t === "Section" && this.literalProp(node, "columns") === 4) this.usesKit = 4;
+    if (node.t === "Section" && this.literalProp(node, "columns") === 4) this.usesKit = Math.max(this.usesKit, 4);
     const format = this.literalProp(node, "format");
     if (node.t === "Text" && ["markdown", "role", "channel"].includes(String(format))) {
-      this.usesKit = 4;
+      this.usesKit = Math.max(this.usesKit, 4);
       if (["quote", "title", "spoiler"].some(key => given.has(key))) {
         const example = format === "markdown" ? "**Hello**" : "123456789012345678";
         this.fail(at.get("format")!, `${format}_style`, `${format} takes no quote, title or spoiler. Write <Text format="${format}">${example}</Text>.`);
@@ -1312,7 +1338,7 @@ class Compiler {
         if (("row" in props.choices && !ownWindow) || ("data" in props.choices && !props.choices.path.length)) {
           this.fail(at.get("choices")!, "field_choices", 'choices reads a data field, config or the row in a Window. Write choices={bot.data("shop").itemChoices}.');
         }
-        this.usesKit = 4;
+        this.usesKit = Math.max(this.usesKit, 4);
       }
       if (node.t === "Field" && props.zone) {
         if (!["date", "datetime", "time"].includes(String(this.literalProp(node, "type")))) this.fail(at.get("zone")!, "field_zone_type", 'zone is for date, datetime or time. Write type="datetime" zone="America/New_York".');
@@ -1335,7 +1361,7 @@ class Compiler {
       const unit = props.unit;
       const reads = Object.entries(props).some(([key, value]) => !["unit", "when", "unless"].includes(key) && "data" in value && "data" in unit && value.data === unit.data);
       if (!("config" in unit) && !("data" in unit && unit.path.length && reads)) this.fail(at.get("unit")!, "unit_source", 'unit reads config or a field of data this part already reads. Write value={bot.data("stats").total} unit={bot.data("stats").unit}.');
-      this.usesKit = 4;
+      this.usesKit = Math.max(this.usesKit, 4);
     }
     if (node.t === "List" || node.t === "Table") {
       const empty = props.empty;
@@ -1344,7 +1370,7 @@ class Compiler {
         if (!("config" in empty) && !("data" in empty && empty.path.length && of && "data" in of && of.data === empty.data && !controlled)) {
           this.fail(at.get("empty")!, "empty_source", 'empty reads config or a field of the same data on a list without paged, search or filters. Write of={bot.data("items").rows} empty={bot.data("items").empty}, or empty={config.empty}.');
         }
-        this.usesKit = 4;
+        this.usesKit = Math.max(this.usesKit, 4);
       }
       if (props.reorder && controlled) this.fail(at.get("reorder")!, "reorder_controls", 'reorder works on a whole list. Take out paged, search and filters, or order it with a number field. Write <Field name="order" label="Order" type="number" />.');
       if (props.reorder && given.has("limit")) this.fail(at.get("limit")!, "reorder_limit", 'A reorder list shows every row, up to 200. Take out limit.');
@@ -1562,9 +1588,11 @@ class Compiler {
   private checkWindows(): void {
     const ids = [...this.windows.keys()];
     const read = new Map<WindowScope, WindowRead>();
+    const inner = new Set(this.openers.filter(opener => opener.window).map(opener => opener.id));
     for (const opener of this.openers) {
       if (this.refusedWindows.has(opener.id)) continue;
       this.attempt(() => {
+        if (opener.window && inner.has(opener.window)) this.fail(opener.at, "inner_window_opens", "A window opened from a window can't open a third. Put what it would show in this window, or open it from the page.");
         const invalid = OPENS(opener.id);
         if (invalid) this.fail(opener.at, invalid.code, invalid.message);
         const found = this.windows.get(opener.id);
@@ -1706,7 +1734,7 @@ class Compiler {
       if (typeof filter.choices === "string") {
         if (of.path.at(-1) !== "rows") this.fail(where, "filter_choices_rows", 'A filter with choices from data reads .rows. Write of={bot.data("items").rows} filters={[{ name: "item", label: "Item", choices: "items" }]}.');
         this.checkDataPath(of.index, [filter.choices], at.get("filters")!);
-        this.usesKit = 4;
+        this.usesKit = Math.max(this.usesKit, 4);
         filters.push({ name: String(filter.name) });
         continue;
       }
@@ -1829,9 +1857,9 @@ class Compiler {
     const name = this.literalProp(node, "name");
     if (typeof name === "string" && RESERVED.has(name)) this.fail(at.get("name")!, "field_reserved", `a Field can't be named "${name}". Give it another name, like "reason".`);
     const max = this.literalProp(node, "max");
-    if (["color", "emoji", "time"].includes(type)) this.usesKit = 4;
+    if (["color", "emoji", "time"].includes(type)) this.usesKit = Math.max(this.usesKit, 4);
     if (given.has("multiple")) {
-      if (type === "text") this.usesKit = 4;
+      if (type === "text") this.usesKit = Math.max(this.usesKit, 4);
       if (!["text", "select", ...PICKER_TYPES].includes(type)) this.fail(at.get("multiple")!, "field_multiple", 'multiple is for text, select, channel, role or member Fields. Write <Field name="roles" label="Roles" type="role" multiple />.');
       if (max !== undefined && !(typeof max === "number" && Number.isInteger(max) && max >= 1 && max <= (type === "text" ? 500 : 25))) {
         this.fail(at.get("max")!, "field_multiple_max", `max with multiple is a whole number from 1 to ${type === "text" ? 500 : 25}.${type === "text" ? " Keep words short so the list fits the 32 KiB save." : ""} Write max={5}, or leave max out for 25.`);
@@ -1872,42 +1900,58 @@ class Compiler {
     }
   }
 
+  private checkSubmits(node: PageNode): void {
+    const submits = (node.c ?? []).filter(isPageNode).filter(child => child.t === "Submit");
+    const methods = new Set([this.literalProp(node, "action")]);
+    for (const [index, submit] of submits.entries()) {
+      const at = this.where.get(submit)!;
+      if (index === 2) this.fail(at, "submit_count", 'A Form has at most two Submits. Keep two, like <Submit action={bot.method("post")} label="Save and post" />, and move other actions to another Form.');
+      const method = this.literalProp(submit, "action");
+      if (methods.has(method)) this.fail(at, "submit_method", 'Each action in a Form needs its own method. Write <Submit action={bot.method("saveAndPost")} label="Save and post" /> beside the Form\'s save action.');
+      methods.add(method);
+    }
+  }
+
   private checkPickerAccess(node: PageNode): void {
-    const method = String(this.literalProp(node, "action"));
-    this.methodCallers.push({ method, part: node.t, reorder: false,
-      lists: (node.c ?? []).filter(isPageNode).filter(child => child.t === "FieldList").map(child => String(this.literalProp(child, "name"))),
-      source: { path: this.path, ...position(this.file, this.where.get(node)!.getStart(this.file)) } });
-    const args = node.p?.args;
-    if (args && "args" in args) for (const name of Object.keys(args.args)) {
-      // Forms write their fields over args. Button windows give args precedence and refuse the overlap.
-      const overwritten = node.t === "Form" && (node.c ?? []).some(child => isPageNode(child) && (child.t === "Field" || child.t === "FieldList") && this.literalProp(child, "name") === name);
-      this.methodArgs.push({ method, name, part: node.t, ...(overwritten ? { overwritten: true } : {}), source: { path: this.path, ...position(this.file, this.where.get(node)!.getStart(this.file)) } });
-    }
-    if (node.t === "Switch") {
-      this.methodFields.push({ method, name: String(this.literalProp(node, "name") ?? "on"), type: "boolean", multiple: false, checked: true, part: "Switch",
+    for (const method of node.t === "Form" ? formActions(node) : [String(this.literalProp(node, "action"))]) {
+      this.methodCallers.push({ method, part: node.t, reorder: false,
+        lists: (node.c ?? []).filter(isPageNode).filter(child => child.t === "FieldList").map(child => String(this.literalProp(child, "name"))),
         source: { path: this.path, ...position(this.file, this.where.get(node)!.getStart(this.file)) } });
-      return;
-    }
-    const controllers = new Set<string>();
-    const collectControllers = (group: PageNode, prefix = ""): void => {
-      for (const field of (group.c ?? []).filter(isPageNode)) {
-        const condition = this.literalProp(field, "showIf");
-        if (condition && typeof condition === "object" && !Array.isArray(condition) && typeof condition.key === "string") controllers.add(prefix + condition.key);
-        if (field.t === "FieldList") collectControllers(field, `${this.literalProp(field, "name")}[].`);
+      const args = node.p?.args;
+      if (args && "args" in args) for (const name of Object.keys(args.args)) {
+        // Forms write their fields over args. Button windows give args precedence and refuse the overlap.
+        const overwritten = node.t === "Form" && (node.c ?? []).some(child => isPageNode(child) && (child.t === "Field" || child.t === "FieldList") && this.literalProp(child, "name") === name);
+        this.methodArgs.push({ method, name, part: node.t, ...(overwritten ? { overwritten: true } : {}), source: { path: this.path, ...position(this.file, this.where.get(node)!.getStart(this.file)) } });
       }
-    };
-    collectControllers(node);
-    const visit = (field: PageNode, prefix: string): void => {
-      if (field.t !== "Field" && field.t !== "FieldList") return;
-      const name = prefix + String(this.literalProp(field, "name"));
-      const type = field.t === "FieldList" ? "FieldList" : String(this.literalProp(field, "type"));
-      this.methodFields.push({ method, name, type, multiple: this.literalProp(field, "multiple") === true,
-        ...(field.p?.showIf ? { hides: true } : {}),
-        ...(prefix || field.t === "FieldList" || controllers.has(name) ? { checked: true, part: field.t } : {}),
-        source: { path: this.path, ...position(this.file, this.where.get(field)!.getStart(this.file)) } });
-      if (field.t === "FieldList") for (const child of (field.c ?? []).filter(isPageNode)) visit(child, `${name}[].`);
-    };
-    for (const field of (node.c ?? []).filter(isPageNode)) visit(field, "");
+      if (node.t === "Switch") {
+        this.methodFields.push({ method, name: String(this.literalProp(node, "name") ?? "on"), type: "boolean", multiple: false, checked: true, part: "Switch",
+          source: { path: this.path, ...position(this.file, this.where.get(node)!.getStart(this.file)) } });
+        return;
+      }
+      const controllers = new Set<string>();
+      const collectControllers = (group: PageNode, prefix = ""): void => {
+        for (const field of (group.c ?? []).filter(isPageNode)) {
+          const condition = this.literalProp(field, "showIf");
+          if (condition && typeof condition === "object" && !Array.isArray(condition) && typeof condition.key === "string") controllers.add(prefix + condition.key);
+          if (field.t === "FieldList") collectControllers(field, `${this.literalProp(field, "name")}[].`);
+        }
+      };
+      collectControllers(node);
+      const visit = (field: PageNode, prefix: string): void => {
+        if (field.t !== "Field" && field.t !== "FieldList") return;
+        if (PICKER_TYPES.includes(String(this.literalProp(field, "type"))) && this.context.methods?.[method]?.access === "member") {
+          this.fail(this.where.get(field)!, "picker_access", `A picker lists the server's channels, roles or people, so it is only for admins, and bot.method("${method}") has access "member". Give the method { access: "guildAdmin" }. For members, write <Field name="choice" label="Choice" type="text" /> and check it in the method.`);
+        }
+        const name = prefix + String(this.literalProp(field, "name"));
+        const type = field.t === "FieldList" ? "FieldList" : String(this.literalProp(field, "type"));
+        this.methodFields.push({ method, name, type, multiple: this.literalProp(field, "multiple") === true,
+          ...(field.p?.showIf ? { hides: true } : {}),
+          ...(prefix || field.t === "FieldList" || controllers.has(name) ? { checked: true, part: field.t } : {}),
+          source: { path: this.path, ...position(this.file, this.where.get(field)!.getStart(this.file)) } });
+        if (field.t === "FieldList") for (const child of (field.c ?? []).filter(isPageNode)) visit(child, `${name}[].`);
+      };
+      for (const field of (node.c ?? []).filter(isPageNode)) visit(field, "");
+    }
   }
 
   private checkChart(node: PageNode, at: ReadonlyMap<string, ts.Node>): void {
@@ -1975,7 +2019,7 @@ class Compiler {
       this.fail(this.where.get(parts[WINDOW_PART_LIMIT]!) ?? opening, "button_parts", `a Button's window holds ${WINDOW_PART_LIMIT} parts at most, not ${parts.length}. Put the rest on the page or in a Window. For example, move <Text>Details</Text> to a Section on the page.`);
     }
     const fields = parts.filter(part => part.t === "Field");
-    if (fields.length > 5 || parts.length > 8) this.usesKit = 4;
+    if (fields.length > 5 || parts.length > 8) this.usesKit = Math.max(this.usesKit, 4);
     if (fields.length > PAGE_LIMITS.windowFields) {
       this.fail(this.where.get(fields[PAGE_LIMITS.windowFields]!) ?? opening, "button_fields", `a Button's window has ${PAGE_LIMITS.windowFields} fields at most, not ${fields.length}. Ask for less, or use a Form on the page. For example, use <Form action={bot.method("save")}> for the fields.`);
     }
@@ -2029,7 +2073,7 @@ class Compiler {
     if (component === "Field" && "data" in value) {
       this.fail(attribute, "field_when_data", words("a Field's when reads the row or config, not bot.data. The window must know it the moment it opens. Return the yes or no in the row, like when={row.gives_strike}."));
     }
-    if (component === "Field" && parent === "Form") this.usesKit = 4;
+    if (component === "Field" && parent === "Form") this.usesKit = Math.max(this.usesKit, 4);
     return { value, unless };
   }
 
@@ -2476,7 +2520,7 @@ class Compiler {
       if (!entry || typeof entry !== "object" || Array.isArray(entry)) continue;
       const column = entry as Record<string, PageLiteral>;
       if (column.unit !== undefined) this.usesKit = Math.max(this.usesKit, 3);
-      if (column.format === "markdown" || column.format === "role" || column.format === "channel") this.usesKit = 4;
+      if (column.format === "markdown" || column.format === "role" || column.format === "channel") this.usesKit = Math.max(this.usesKit, 4);
       // A column's key, and the kit 2 keys beside it (avatar, tag, channel, message), each name a field of the row.
       for (const name of ["key", ...Object.keys(COLUMN_FIELDS)]) {
         const field = column[name];

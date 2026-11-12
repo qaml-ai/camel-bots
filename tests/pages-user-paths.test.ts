@@ -2,6 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync, readdirSync } from "node:fs";
 import { compilePage, shownPageUserPaths } from "../src/shared/pages/compile.ts";
+import { pageNameFields } from "../src/shared/pages/name-paths.ts";
 import type { PageTree } from "../src/shared/pages/tree.ts";
 import { PAGE_EACH } from "../src/api/page-paths.ts";
 import { pageUserPaths } from "../src/api/page-users.ts";
@@ -187,4 +188,53 @@ test("the compiler's shown paths match the server's rewrite walk for every fixtu
       assert.deepEqual(pageUserPaths([tree], name), expected, `${label}: ${name}`);
     }
   }
+});
+
+test("an inner opener counts once across many outer openers and cannot follow a stored third level", () => {
+  const root = '<List of={bot.data("panels")} opens="panel">{(row) => <Text>{row.name}</Text>}</List>';
+  const outer = '<Window id="panel" title="Panel">{(row) => <List of={bot.data("categories", { panel: row.id })} opens="category">{(c) => <Text>{c.name}</Text>}</List>}</Window>';
+  const inner = '<Window id="category" title="Category">{(c) => <Section><Text format="role">{c.role}</Text><Table of={bot.data("members", { category: c.id })} columns={[{ key: "user_id", label: "Member", format: "user" }]} /></Section>}</Window>';
+  const result = compilePage("ui/index.tsx", page(root.repeat(60) + outer + inner));
+  assert.ok(result.ok, JSON.stringify(result));
+  assert.deepEqual(pageNameFields(result.tree), [
+    { name: "categories", path: [PAGE_EACH, "role"], format: "role" },
+    { name: "members", path: [PAGE_EACH, "user_id"], format: "user" },
+  ]);
+  assert.deepEqual(result.shownUsers, [{ name: "members", path: ["*", "user_id"] }]);
+  assert.equal(result.openerSends.filter(opener => opener.name === "categories").length, 1);
+  const category = result.tree.root.c!.find(node => "t" in node && node.t === "Window" && node.p?.id && "lit" in node.p.id && node.p.id.lit === "category");
+  assert.ok(category && "t" in category);
+  category.row!.c!.push({ t: "List", p: { of: { data: 2, path: [] }, opensOver: { lit: "third" } }, row: { t: "Text", c: [{ row: ["name"] }] } });
+  result.tree.root.c!.push({ t: "Window", p: { id: { lit: "third" } }, row: { t: "Text", p: { format: { lit: "role" } }, c: [{ row: ["secret"] }] } });
+  assert.equal(pageNameFields(result.tree).length, 2);
+});
+
+test("inner Window sends are compared with names in their own opener's rows", () => {
+  const body = `<Table of={bot.data("categories")} columns={[{ key: "user_id", label: "Member", format: "user" }]} />
+<List of={bot.data("panels")} opens="panel">{(row) => <Text>{row.name}</Text>}</List>
+<Window id="panel" title="Panel">{(row) => <List of={bot.data("categories", { panel: row.id })} opens="category">{(c) => <Text>{c.name}</Text>}</List>}</Window>
+<Window id="category" title="Category">{(row) => <Section>${send}<Text>{bot.data("details", { member: row.user_id }).note}</Text></Section>}</Window>`;
+  const result = compilePage("ui/index.tsx", page(body));
+  assert.ok(!result.ok);
+  assert.equal(result.problems.filter(problem => problem.code === "user_name_sent").length, 2);
+  const safe = compilePage("ui/index.tsx", page(body.replaceAll('member: row.user_id', 'member: row.id')));
+  assert.ok(safe.ok, JSON.stringify(safe));
+  assert.equal(safe.openerSends.filter(opener => opener.name === "categories").length, 1);
+  assert.equal(safe.openerSends.find(opener => opener.name === "categories")!.sent.length, 2);
+});
+
+test("inner openers share the 64-name budget and keep the 16-field depth bound", () => {
+  const opener = '<List of={bot.data("categories")} opens="category">{(c) => <Text>{c.name}</Text>}</List>';
+  const source = (count: number, read = 'c.role') => page(`<List of={bot.data("panels")} opens="panel">{(row) => <Text>{row.name}</Text>}</List>
+<Window id="panel" title="Panel">{(row) => <Section>${opener.repeat(count)}</Section>}</Window>
+<Window id="category" title="Category">{(c) => <Text format="role">{${read}}</Text>}</Window>`);
+  const sixtyFour = compilePage("ui/index.tsx", source(64));
+  assert.ok(sixtyFour.ok, JSON.stringify(sixtyFour));
+  assert.equal(pageNameFields(sixtyFour.tree).length, 64);
+  const tooMany = compilePage("ui/index.tsx", source(65));
+  assert.ok(!tooMany.ok);
+  assert.ok(tooMany.problems.some(problem => problem.code === "name_fields"));
+  const tooDeep = compilePage("ui/index.tsx", source(1, 'c.' + Array(16).fill('role').join('.')));
+  assert.ok(!tooDeep.ok);
+  assert.ok(tooDeep.problems.some(problem => problem.code === "name_depth"));
 });

@@ -13,7 +13,7 @@ export const PAGE_TREE_VERSION = 1 as const;
  * `kit` on a tree only when the page uses something from that kit; a renderer that meets a higher number than its
  * own asks for a reload of the tab.
  */
-export const PAGE_KIT = 4;
+export const PAGE_KIT = 5;
 
 /** Fixed lucide names. A page chooses a name, never a URL or its own icon markup. */
 export const PAGE_ICONS = [
@@ -106,7 +106,9 @@ export type PageNodeType = "Page" | "Section" | "Text" | "Stat" | "Table" | "Lis
   // Kit 3. Data-bound leaves use the same props and pruning as Stat.
   "Progress" | "Message" |
   // Kit 4. A list of rows inside a Form (its child Fields in `c`), and an on/off that saves when pressed.
-  "FieldList" | "Switch";
+  "FieldList" | "Switch" |
+  // Kit 5. Another action that sends its Form's fields.
+  "Submit";
 
 export interface PageNode {
   /** The component (`@camel/ui`'s name). */
@@ -333,6 +335,14 @@ function pruneNode(node: PageNode, prune: Prune): PageNode | undefined {
   // empty (an authored <Section/>) stays: nothing was removed from it.
   if ((node.t === "Tab" || node.t === "Section" || node.t === "Tabs") && hadChildren && !children.length) return undefined;
   return kept;
+}
+
+/** A Form offers the same fields and args to its own action and each direct Submit. */
+export function formActions(node: PageNode): string[] {
+  return [node, ...(node.c ?? []).filter(isPageNode).filter(child => child.t === "Submit")].flatMap(part => {
+    const action = part.p?.action;
+    return action && "lit" in action && typeof action.lit === "string" ? [action.lit] : [];
+  });
 }
 
 /** The Form's literal preview args and all names it owns, shared by compilation and pruning. */

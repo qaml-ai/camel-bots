@@ -371,7 +371,7 @@ test("templates, Field, Tab and Page are only where they belong", () => {
     [`<Tab title="T"><Text>a</Text></Tab>`, /Tab is only allowed inside Tabs/],
     [`<Tabs><Text>a</Text></Tabs>`, /Tabs holds only Tab/],
     [`<Page title="inner" />`, /Page must be the root and appear exactly once/],
-    [`<Form action={bot.method("m")}><Stat label="a" value={1} /></Form>`, /Form holds Fields, FieldLists and a live Message/],
+    [`<Form action={bot.method("m")}><Stat label="a" value={1} /></Form>`, /Form holds Fields, FieldLists, Submits and a live Message/],
     [`<List of={bot.data("rows")} />`, /<List> needs a \(row\) => <…> template/],
   ];
   for (const [body, expected] of cases) assert.match(problem(page(body), { methods: { m: {} } }).message, expected, body);
@@ -1294,7 +1294,7 @@ test("opens names a Window on the page, on a Table or a List", () => {
     [page(`<List of={bot.data("people")} opens="2nd one">{(row) => <Text>{row.name}</Text>}</List>`), "opens is a Window's id, in quotes, like opens=\"member\", not \"2nd one\"."],
     [page(`<List of={bot.data("people")} opens>{(row) => <Text>{row.name}</Text>}</List>`), `opens is a Window's id, in quotes, like opens="member", not true.`],
     [windowed(`<List of={bot.data("cases", { member: row.user_id })} opens="member">{(row) => <Text>{row.what}</Text>}</List>`),
-      "a Table or List inside a Window can't open a Window. Only one window can be open at a time. Take opens out, and show what the row needs in the row. For example, show <Text>{row.name}</Text>."],
+      "A window opened from a window can't open a third. Put what it would show in this window, or open it from the page."],
   ];
   for (const [source, expected] of cases) assert.equal(problem(source).message, expected, source);
   // The problem is at the opens that names it.
@@ -1314,7 +1314,7 @@ test("a Window goes right inside the Page, with an id, a title and one template"
     [button(`<Window id="member" title="Member">${content}</Window>`), place("Button")],
     [page(`<List of={bot.data("people")}>{(row) => <Window id="member" title="Member">${content}</Window>}</List>`), place("List")],
     [windowed(`<Window id="other" title="Other">${content}</Window>`),
-      `a Window can't be inside a Window. Only one window can be open at a time. Write each Window right inside <Page>, and open it with opens="id" on a Table or List.`],
+      `a Window can't be inside a Window. Write each Window right inside <Page>, and open it with opens="id" on a Table or List.`],
     [page(`<Window title="Member">${content}</Window>`), `<Window> needs an id. <Window id="member" title="Member">. A Table or List opens it with opens="member".`],
     [page(`<Window id="member">${content}</Window>`), `<Window> needs a title, in quotes. <Window id="member" title="Member">. It is the window's name.`],
     [page(`<Window id="2 people" title="Member">${content}</Window>`),
@@ -1626,6 +1626,15 @@ test("all kit 2, kit 3 and kit 4 fixtures keep their exact bytes and only known 
       if (kit === 3) assert.equal(result.tree.kit, 3, file);
       assert.deepEqual(Object.keys(result.tree).filter(key => !["v", "kit", "id", "title", "order", "access", "refresh", "data", "methods", "configKeys", "sourceHash", "root"].includes(key)), []);
     }
+  }
+});
+
+test("kit 5 fixtures use only the known wire shapes", () => {
+  for (const file of readdirSync(new URL("./fixtures/pages/kit5/", import.meta.url)).filter(file => file.endsWith(".tsx.txt") && !file.startsWith("refuse-"))) {
+    const result = compiled(fixtureText(`kit5/${file}`));
+    onlyKnownShapes(result.tree);
+    assert.equal(result.tree.v, 1);
+    assert.equal(result.tree.kit, file === "kit4-only.tsx.txt" ? 4 : 5);
   }
 });
 

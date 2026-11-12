@@ -1,0 +1,104 @@
+{
+  "refuse-form-button": {
+    "code": "form_button",
+    "part": "Button"
+  },
+  "refuse-submit-outside": {
+    "code": "submit_parent",
+    "part": "Submit"
+  },
+  "refuse-submit-field-list": {
+    "code": "submit_parent",
+    "part": "Submit"
+  },
+  "refuse-submit-button": {
+    "code": "submit_parent",
+    "part": "Submit"
+  },
+  "refuse-submit-list-row": {
+    "code": "submit_row",
+    "part": "Submit"
+  },
+  "refuse-submit-table-row": {
+    "code": "submit_row",
+    "part": "Submit"
+  },
+  "refuse-third-submit": {
+    "code": "submit_count",
+    "part": "Submit"
+  },
+  "refuse-form-method": {
+    "code": "submit_method",
+    "part": "Submit"
+  },
+  "refuse-repeated-method": {
+    "code": "submit_method",
+    "part": "Submit"
+  },
+  "refuse-missing-label": {
+    "code": "submit_label",
+    "part": "Submit"
+  },
+  "refuse-empty-label": {
+    "code": "submit_label",
+    "part": "Submit"
+  },
+  "refuse-blank-label": {
+    "code": "submit_label",
+    "part": "Submit"
+  },
+  "refuse-long-label": {
+    "code": "submit_label",
+    "part": "Submit"
+  },
+  "refuse-dynamic-label": {
+    "code": "prop_literal",
+    "part": "Submit"
+  },
+  "refuse-one-word-confirm": {
+    "code": "submit_confirm_words",
+    "part": "Submit"
+  },
+  "refuse-two-words-confirm": {
+    "code": "submit_confirm_words",
+    "part": "Submit"
+  },
+  "refuse-valued-keep": {
+    "code": "bare_prop",
+    "part": "Submit"
+  },
+  "refuse-missing-action": {
+    "code": "required_prop",
+    "part": "Submit"
+  },
+  "refuse-member-picker": {
+    "code": "picker_access",
+    "part": "Field",
+    "context": {
+      "methods": {
+        "save": {
+          "access": "guildAdmin"
+        },
+        "post": {
+          "access": "member"
+        }
+      }
+    }
+  },
+  "refuse-third-window": {
+    "code": "inner_window_opens",
+    "part": "List"
+  },
+  "refuse-self-window": {
+    "code": "inner_window_opens",
+    "part": "List"
+  },
+  "refuse-window-cycle": {
+    "code": "inner_window_opens",
+    "part": "List"
+  },
+  "refuse-submit-when": {
+    "code": "when_part",
+    "part": "Submit"
+  }
+}

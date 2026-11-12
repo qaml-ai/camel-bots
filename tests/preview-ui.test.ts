@@ -196,3 +196,54 @@ test("a member sees no Window whose data is for admins, and none of its fetches 
   assert.match(owner.outline, /Window: Member \| opened by: People, Flagged/);
   assert.match(owner.outline, /Window: Spare \| opened by: nothing/);
 });
+
+test("preview runs page, outer Window and inner Window fetches in three passes", async () => {
+  const source = `import { Page, Section, Text, List, Window, bot } from "@camel/ui";
+export default <Page title="Panels">
+  <Window id="category" title="Category">{(c) => <Section><Text title>{c.name}</Text><Text>{bot.data("category", { id: c.id }).detail}</Text></Section>}</Window>
+  <Window id="panel" title="Panel">{(row) => <List of={bot.data("categories", { panel: row.id })} opens="category">{(c) => <Text>{c.name}</Text>}</List>}</Window>
+  <List of={bot.data("panels")} opens="panel">{(row) => <Text>{row.name}</Text>}</List>
+</Page>;`;
+  const manifest: BotManifest = { ui: { data: { panels: { access: "owner" }, categories: { access: "owner", input: { type: "object" } }, category: { access: "owner", input: { type: "object" } } } } };
+  const compiled = compilePages({ "ui/index.tsx": source }, manifest);
+  assert.deepEqual(compiled.problems, []);
+  for (const empty of ["", "panels", "categories"]) {
+    const events: Array<{ name: string; args: unknown }> = [];
+    const result = await previewPage({}, { ...compiled, manifest, config: {}, guild: { id: "100000000000000001", name: "Preview" } }, "bot", { id: "200000000000000001", name: "Owner" }, async event => {
+      events.push({ name: event.name, args: event.args });
+      return { ok: true, result: event.name === empty ? [] : event.name === "panels" ? [{ id: "p1", name: "Help" }] : event.name === "categories" ? [{ id: "c1", name: "Support" }] : { detail: "The category details" }, wallMs: 0, logs: [] };
+    });
+    const expected = [{ name: "panels", args: {} }, { name: "categories", args: { panel: "p1" } }, { name: "category", args: { id: "c1" } }];
+    assert.deepEqual(events, expected.slice(0, empty === "panels" ? 1 : empty === "categories" ? 2 : 3));
+    assert.deepEqual(result.data.map(entry => entry.name), ["category", "categories", "panels"]);
+    assert.match(result.outline, /Window: Category \| opened by: categories in Panel/);
+    if (empty) assert.equal(result.data[0]!.note, "not run: no rows to open");
+    else {
+      assert.match(result.outline, /Text: The category details/);
+      assert.deepEqual(result.data[0]!.args, { id: "c1" });
+    }
+    assert.deepEqual(result.dataErrors, []);
+  }
+});
+
+test("preview fetches shared page data once and defers Window-only data even without row args", async () => {
+  const source = `import { Page, Section, Text, List, Window, bot } from "@camel/ui";
+export default <Page title="Panels">
+  <List of={bot.data("panels")} opens="panel">{(row) => <Text>{row.name}</Text>}</List>
+  <Window id="panel" title="Panel">{(row) => <Section><Text title>{row.name}</Text><List of={bot.data("panels")} opens="detail">{(c) => <Text>{c.name}</Text>}</List></Section>}</Window>
+  <Window id="detail" title="Detail">{(c) => <Text>{bot.data("details").text}</Text>}</Window>
+</Page>;`;
+  const manifest: BotManifest = { ui: { data: { panels: { access: "owner" }, details: { access: "owner" } } } };
+  const compiled = compilePages({ "ui/index.tsx": source }, manifest);
+  assert.deepEqual(compiled.problems, []);
+  for (const empty of [false, true]) {
+    const events: string[] = [];
+    const result = await previewPage({}, { ...compiled, manifest, config: {}, guild: { id: "100000000000000001", name: "Preview" } }, "bot", { id: "200000000000000001", name: "Owner" }, async event => {
+      events.push(event.name);
+      return { ok: true, result: event.name === "panels" ? empty ? [] : [{ id: "p1", name: "Panel" }] : { text: "Details" }, wallMs: 0, logs: [] };
+    });
+    assert.deepEqual(events, empty ? ["panels"] : ["panels", "details"]);
+    if (empty) assert.equal(result.data[1]!.note, "not run: no rows to open");
+    else assert.match(result.outline, /Text: Details/);
+  }
+});

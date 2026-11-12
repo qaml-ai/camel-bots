@@ -1,7 +1,7 @@
 import { pageNames, type PageNameField, type PageNameFormat } from "../shared/pages/name-paths.ts";
 import { pageNameBudget, pageNameStep, walkPagePaths, type PageNameBudget, type PageNamePath } from "./page-paths.ts";
 import { pageColor, pageCustomEmoji, pageEmoji, pageTime, showIfMatches } from "../shared/pages/field-values.ts";
-import { isPageNode, type PageNode, type PageProp, type PageTree } from "../shared/pages/tree.ts";
+import { formActions, isPageNode, type PageNode, type PageProp, type PageTree } from "../shared/pages/tree.ts";
 
 export interface PagePickerField {
   /** A top-level name, or a row cell's path, such as questions[].channel. */
@@ -42,20 +42,20 @@ function methodFields(trees: readonly PageTree[], method: string, found: (node: 
   if (cached) { for (const field of cached) found(field.node, field.name, field.list, field.key); return; }
   const declarations: Declaration[] = [];
   const collect = (node: PageNode, name: string, list?: string, key?: string) => declarations.push({ node, name, list, key });
-  const visit = (node: PageNode, action?: string, list?: string) => {
+  const visit = (node: PageNode, actions: readonly string[] = [], list?: string) => {
     if (node.t === "Form" || node.t === "Button" || node.t === "Switch") {
       const value = literal(node.p?.action);
-      action = typeof value === "string" ? value : undefined;
+      actions = node.t === "Form" ? formActions(node) : typeof value === "string" ? [value] : [];
       list = undefined;
     }
     const name = node.t === "Switch" ? literal(node.p?.name) ?? "on" : literal(node.p?.name);
-    if (action === method && typeof name === "string" && ["Field", "FieldList", "Switch"].includes(node.t)) {
+    if (actions.includes(method) && typeof name === "string" && ["Field", "FieldList", "Switch"].includes(node.t)) {
       collect(node, list ? `${list}[].${name}` : name, list, list ? name : undefined);
       if (node.t === "FieldList") list = name;
     }
     if ((node.t === "List" || node.t === "Table") && literal(node.p?.reorder) === method) collect(node, "ids");
-    for (const child of node.c ?? []) if (isPageNode(child)) visit(child, action, list);
-    if (node.row) visit(node.row, action, list);
+    for (const child of node.c ?? []) if (isPageNode(child)) visit(child, actions, list);
+    if (node.row) visit(node.row, actions, list);
   };
   for (const tree of trees) visit(tree.root);
   const cache = declarationCache.get(trees) ?? new Map<string, Declaration[]>();
@@ -279,15 +279,15 @@ export function pageLiveMethods(trees: readonly PageTree[], name: string): reado
   if (!cache) {
     const methods = new Map<string, Set<string>>();
     for (const tree of trees) {
-      const visit = (node: PageNode, method?: string): void => {
-        if (node.t === "Form") method = String(literal(node.p?.action));
+      const visit = (node: PageNode, actions: readonly string[] = []): void => {
+        if (node.t === "Form") actions = formActions(node);
         const of = node.p?.of;
-        if (node.t === "Message" && literal(node.p?.live) === true && of && "data" in of && method) {
+        if (node.t === "Message" && literal(node.p?.live) === true && of && "data" in of && actions.length) {
           const name = tree.data[of.data]?.name;
-          if (name) { const found = methods.get(name) ?? new Set<string>(); found.add(method); methods.set(name, found); }
+          if (name) { const found = methods.get(name) ?? new Set<string>(); for (const method of actions) found.add(method); methods.set(name, found); }
         }
-        for (const child of node.c ?? []) if (isPageNode(child)) visit(child, method);
-        if (node.row) visit(node.row, method);
+        for (const child of node.c ?? []) if (isPageNode(child)) visit(child, actions);
+        if (node.row) visit(node.row, actions);
       };
       visit(tree.root);
     }

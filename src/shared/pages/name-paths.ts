@@ -28,7 +28,7 @@ const append = (binding: Binding, suffix: PageNamePath): Binding => ({ ...bindin
 
 /**
  * One flat budget for all formats and data names. Windows are read in their opener's position, once per opener.
- * Window templates are temporary flat reads, released after this pass. Stored trees cannot follow Window chains.
+ * Inner openers are deferred once per outer template. Their own templates cannot open another Window.
  */
 export function pageNameFields(tree: PageTree, refuse?: (code: keyof typeof PAGE_NAME_LIMIT, node: PageNode) => void): PageNameField[] {
   const fields: PageNameField[] = [], windows = new Map<string, PageNode>();
@@ -43,6 +43,7 @@ export function pageNameFields(tree: PageTree, refuse?: (code: keyof typeof PAGE
   };
   findWindows(tree.root);
   const templates = new Map<string, { reads: Read[]; minRowDepth: number; direct: boolean }>();
+  const deferred: Array<{ of: Binding; opens: string }> = [];
   const binding = (value: PageProp | undefined, row?: Binding): Binding | undefined => {
     if (!value || "args" in value) return;
     if ("data" in value) {
@@ -51,7 +52,7 @@ export function pageNameFields(tree: PageTree, refuse?: (code: keyof typeof PAGE
     } else if ("row" in value) return row && append(row, value.row);
     else return { value, path: [] };
   };
-  function* reads(node: PageNode, row?: Binding, inWindow = false): Generator<Read> {
+  function* reads(node: PageNode, row?: Binding, depth = 0): Generator<Read> {
     if (node.t === "Window") return;
     const of = binding(node.p?.of, row), format = literal(node.p?.format);
     if (node.t === "Message" && of) yield { ...of, format: "message", node };
@@ -72,33 +73,41 @@ export function pageNameFields(tree: PageTree, refuse?: (code: keyof typeof PAGE
       const parts = column.key.split(".", PAGE_NAME_DEPTH + 1);
       yield { ...append(of, [PAGE_EACH, ...parts]), format: column.format, node };
     }
-    for (const child of node.c ?? []) if (isPageNode(child)) yield* reads(child, row, inWindow);
-    if (node.row) yield* reads(node.row, of && append(of, [PAGE_EACH]), inWindow);
-    const opens = literal(node.p?.opens);
-    if (!inWindow && of && typeof opens === "string" && (node.t === "List" || node.t === "Table")) {
-      const window = windows.get(opens);
-      if (!window?.row) return;
-      let template = templates.get(opens);
-      if (!template) {
-        const own = [...reads(window.row, { row: true, path: [] }, true)].filter(read => refuse || read.path);
-        template = { reads: own, minRowDepth: Infinity, direct: false };
-        for (const read of own) {
-          if (!read.row) template.direct = true;
-          else if (read.path) template.minRowDepth = Math.min(template.minRowDepth, read.path.length);
-        }
-        templates.set(opens, template);
-      }
-      const prefix = append(of, [PAGE_EACH]);
-      // An impossible opener costs one comparison, not a scan of all the Window's reads. Every other expansion
-      // keeps at least one field, so the page's 64-field budget also bounds the number of expansions.
-      if (!refuse && !template.direct && (!prefix.path || prefix.path.length + template.minRowDepth > PAGE_NAME_DEPTH)) return;
-      for (const read of template.reads) {
-        if (!refuse && read.row && (!prefix.path || !read.path || prefix.path.length + read.path.length > PAGE_NAME_DEPTH)) continue;
-        yield read.row ? { ...prefix, path: read.path ? append(prefix, read.path).path : undefined, format: read.format, node: read.node } : read;
-      }
+    for (const child of node.c ?? []) if (isPageNode(child)) yield* reads(child, row, depth);
+    if (node.row) yield* reads(node.row, of && append(of, [PAGE_EACH]), depth);
+    const opens = literal(depth ? node.p?.opensOver : node.p?.opens);
+    if (depth < 2 && of && typeof opens === "string" && (node.t === "List" || node.t === "Table")) {
+      if (depth === 0) yield* expand(of, opens, 1);
+      // An inner List's of is always bot.data, so its prefix is independent of the outer opener's row.
+      else if (node.p?.of && "data" in node.p.of) deferred.push({ of, opens });
     }
   }
-  for (const read of reads(tree.root)) {
+  function* expand(of: Binding, opens: string, depth: number): Generator<Read> {
+    const window = windows.get(opens);
+    if (!window?.row) return;
+    let template = templates.get(opens);
+    if (!template) {
+      const own = [...reads(window.row, { row: true, path: [] }, depth)].filter(read => refuse || read.path);
+      template = { reads: own, minRowDepth: Infinity, direct: false };
+      for (const read of own) {
+        if (!read.row) template.direct = true;
+        else if (read.path) template.minRowDepth = Math.min(template.minRowDepth, read.path.length);
+      }
+      templates.set(opens, template);
+    }
+    const prefix = append(of, [PAGE_EACH]);
+    // An impossible opener costs one comparison. Every other expansion consumes the shared field budget.
+    if (!refuse && !template.direct && (!prefix.path || prefix.path.length + template.minRowDepth > PAGE_NAME_DEPTH)) return;
+    for (const read of template.reads) {
+      if (!refuse && read.row && (!prefix.path || !read.path || prefix.path.length + read.path.length > PAGE_NAME_DEPTH)) continue;
+      yield read.row ? { ...prefix, path: read.path ? append(prefix, read.path).path : undefined, format: read.format, node: read.node } : read;
+    }
+  }
+  function* allReads(): Generator<Read> {
+    yield* reads(tree.root);
+    for (const { of, opens } of deferred) yield* expand(of, opens, 2);
+  }
+  for (const read of allReads()) {
     if (!read.path) {
       if (refuse) { refuse("name_depth", read.node); break; }
       continue;
