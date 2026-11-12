@@ -3669,5 +3669,6 @@
   "Allowed": "許可されています",
   "Kicks and bans": "キックとBAN",
   "Up to {perHour} an hour and {perDay} a day": "1時間に{perHour}回、1日に{perDay}回まで",
-  "No extra limit": "追加の制限なし"
+  "No extra limit": "追加の制限なし",
+  "Back to {title}": "{title}に戻る"
 }

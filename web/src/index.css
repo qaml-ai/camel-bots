@@ -3274,6 +3274,57 @@
     .dash-save-acts { column-gap: 12px; }
     .dash-save-reset { min-height: 36px; padding: 0 4px; }
   }
+
+  /* ---- Kit 5: a Form's second buttons, a window over a window, a window's footer holding its Form's buttons
+     (actions.tsx FormBlock, window.tsx; docs/design/pages.md, Kit 5). */
+  /* A Form's buttons in one row at its end: its Submits, grey, then its own, blurple, last, as Discord puts the main
+     button last. On a narrow page they wrap to another line, never shrink. */
+  .dash-form-acts { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; align-self: flex-start; min-width: 0; }
+  .dash-form-acts > .dash-btn { min-height: 40px; padding-inline: 16px; }
+  /* A window's footer holding its Form's buttons (spec 3): the window's own Buttons on the left, the Form's on the
+     right, its own last; the bot's no over them, the footer's width. With no Button of its own, a footer whose Form
+     isn't drawn yet (its data is coming) isn't drawn either. */
+  .dash-form.is-footed { padding-bottom: 0; }
+  /* A Form in a row's window lines up with the window's head, its other parts and its footer (24px in, 16px on a
+     phone): no sides of its own, as a form lying flush in a card has. */
+  .dash-window-body .dash-form:not(.dash-form-flat) { padding-inline: 0; }
+  .dash-window-form-acts { display: contents; }
+  .dash-window-form-acts > .dash-btn { min-height: 40px; }
+  .dash-window-form-acts > .dash-btn:first-of-type { margin-inline-start: auto; }
+  .dash-window-form-acts > .dash-form-problem { order: -1; flex: 0 0 100%; }
+  .dash-window-foot.is-form-only:has(> .dash-window-form-acts:empty) { display: none; }
+  /* A window opened over another (spec 2): an arrow back to it before its title, in the cross's look (32px to press,
+     grey, white when pointed at). Its ring has the head's room around it. On a phone the header's arrow is the one. */
+  .dash-window-back {
+    flex: none;
+    display: grid;
+    place-items: center;
+    align-self: flex-start;
+    width: 32px;
+    height: 32px;
+    margin: -4px -6px -4px -6px;
+    border-radius: 8px;
+    color: var(--muted-foreground);
+    cursor: pointer;
+  }
+  .dash-window-back:hover { color: var(--dc-strong); }
+  .dash-window-back > svg { width: 20px; height: 20px; }
+  .dash-window-head.has-back:has(> .dash-window-who > .dash-person) > .dash-window-back { align-self: center; margin-block: 0; }
+  /* A test's done words while the page's unsaved changes bar stays (a Submit that `keep`s): the toast goes over the
+     bar, not on it. The toaster is the app's own (sonner): its place is set here only while such a bar shows. */
+  body:has(.dash-save:not(.dash-window-body .dash-save)) [data-sonner-toaster][data-y-position="bottom"] { bottom: calc(var(--offset-bottom) + 80px) !important; }
+  @media (max-width: 600px) {
+    body:has(.dash-save:not(.dash-window-body .dash-save)) [data-sonner-toaster][data-y-position="bottom"] { bottom: calc(var(--mobile-offset-bottom) + 80px) !important; }
+  }
+  @media (min-width: 560px) {
+    /* The window under it is not seen meanwhile, as under a confirm, and its dim is the only one. */
+    .dash-window.is-under { opacity: 0; pointer-events: none; }
+  }
+  @media (max-width: 559.98px) {
+    .dash-window-back { display: none; }
+    .dash-window-form-acts > .dash-btn { flex: 1 1 0; min-width: max-content; min-height: 44px; padding-inline: 4px; }
+    .dash-window-foot.is-many > .dash-window-form-acts > .dash-btn { flex: 1 1 30%; padding-inline: 2px; }
+  }
 }
 /* ==== end bot dashboards ==== */
 

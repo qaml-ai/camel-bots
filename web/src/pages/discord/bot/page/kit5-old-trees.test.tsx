@@ -9,9 +9,9 @@ vi.mock("sonner", async original => ({ ...(await original<typeof import("sonner"
 
 /**
  * Kit 5 changes how a Form draws its buttons (a second action, `Submit`) and how a window lays out its footer. A tree
- * that uses neither draws exactly as it did before kit 5: this file holds the markup kit 4's renderer drew for such
- * trees (`kit5-old-trees.golden.json`, written at main 2b82e575 with GOLDEN_WRITE=1) and compares today's with it. The
- * ids React makes and the clock's words are taken out first: they are the only parts that change from run to run.
+ * that uses neither draws exactly as it did before kit 5: `kit5-old-trees.golden.json` holds the markup kit 4's
+ * renderer drew for such trees (written at main 2b82e575 with GOLDEN_WRITE=1), and today's is compared with it. The
+ * ids React makes and the clock's words are taken out of both first: they are all that changes from run to run.
  */
 
 const GOLDEN = new URL("./kit5-old-trees.golden.json", import.meta.url);
@@ -42,7 +42,8 @@ function dataOf(tree: PageTree): Record<number, DataState> {
 
 /** The markup with what changes from run to run taken out: React's ids, and times of day. */
 const steady = (markup: string) => markup
-  .replace(/_r_[0-9a-z]+_|«r[0-9a-z]+»|:r[0-9a-z]+:/g, "ID")
+  .replace(/_r_[0-9a-z]+_|«r[0-9a-z]+»|:r[0-9a-z]+:/gi, "ID")
+  .replace(/\d{4}-\d{2}-\d{2}T[^"<Z]*Z/g, "MOMENT")
   .replace(/\b\d{1,2}:\d{2}(\s?[AP]M)?\b/g, "TIME");
 
 function drawn(): Record<string, string> {
@@ -63,6 +64,6 @@ describe("trees from before kit 5", () => {
     expect(existsSync(GOLDEN)).toBe(true);
     const before = JSON.parse(readFileSync(GOLDEN, "utf8")) as Record<string, string>;
     expect(Object.keys(now)).toEqual(Object.keys(before));
-    for (const [id, markup] of Object.entries(before)) expect(now[id], id).toBe(markup);
+    for (const [id, markup] of Object.entries(before)) expect(now[id], id).toBe(steady(markup));
   });
 });

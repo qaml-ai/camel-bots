@@ -3669,5 +3669,6 @@
   "Allowed": "अनुमति है",
   "Kicks and bans": "Kick और ban",
   "Up to {perHour} an hour and {perDay} a day": "एक घंटे में {perHour} तक और एक दिन में {perDay} तक",
-  "No extra limit": "कोई अतिरिक्त सीमा नहीं"
+  "No extra limit": "कोई अतिरिक्त सीमा नहीं",
+  "Back to {title}": "{title} पर वापस जाएँ"
 }

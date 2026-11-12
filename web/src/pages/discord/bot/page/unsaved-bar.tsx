@@ -39,10 +39,17 @@ export function UnsavedBarRoom({ children }: { children: ReactNode }) {
   </Room.Provider>;
 }
 
-export function UnsavedBar({ form, saving = false, alert, again, onReset }: {
+export function UnsavedBar({ form, saving = false, waiting = false, save = true, alert, again, onReset }: {
   /** The id of the form "Save changes" sends, so Enter in one of its fields saves too. */
   form?: string;
   saving?: boolean;
+  /** Kit 5: another of the form's calls runs (a Submit's): Reset and "Save changes" wait, without the dots. */
+  waiting?: boolean;
+  /**
+   * Kit 5 (spec 3): false where the form's own button is right under the bar (a row's window's footer): the bar says
+   * the words and keeps Reset, without a second "Save changes".
+   */
+  save?: boolean;
   /** Why the last save didn't go through, or what holds this one back. */
   alert?: ReactNode;
   /** One button in place of both: the changes can't be saved as they are (they were made on settings that have moved on). */
@@ -74,11 +81,11 @@ export function UnsavedBar({ form, saving = false, alert, again, onReset }: {
           {again
             ? <Button type="button" size="sm" variant="grey" className={cn(DO, GREY)} onClick={again.run}>{again.label}</Button>
             : <>
-              <button type="button" className="dash-save-reset dash-focus" disabled={saving} onClick={onReset}>{t("Reset")}</button>
+              <button type="button" className="dash-save-reset dash-focus" disabled={saving || waiting} onClick={onReset}>{t("Reset")}</button>
               {/* While it saves the button stays green at its own width and shows the dots; a second press does nothing. */}
-              <Button type={form && !saving ? "submit" : "button"} form={form} size="sm" variant="green" className={DO} aria-disabled={saving || undefined} aria-busy={saving || undefined}>
+              {save ? <Button type={form && !saving && !waiting ? "submit" : "button"} form={form} size="sm" variant="green" className={DO} aria-disabled={saving || waiting || undefined} aria-busy={saving || undefined}>
                 <Words busy={saving}>{t("Save changes")}</Words>
-              </Button>
+              </Button> : null}
             </>}
         </div>
       </div>

@@ -10,6 +10,7 @@ import { isKit3Data as isKit3PartsData, isKit3Method as isKit3PartsMethod, KIT3_
 import { LEADERBOARD_TREE, TICKETS_TREE } from "./pages-trees";
 import { isKit4PartsData, isKit4PartsMethod, KIT4_PARTS_ACCESS, kit4PartsBook, kit4PartsCall, kit4PartsData, KIT4_PARTS_TREES, type Kit4PartsBook } from "./pages-kit4-parts";
 import { isKit4FormsData, isKit4FormsMethod, KIT4_FORMS_ACCESS, KIT4_FORMS_TREES, kit4FormsCall, kit4FormsData, resetKit4Forms } from "./pages-kit4-forms";
+import { isKit5Data, isKit5Method, KIT5_ACCESS, KIT5_TREES, kit5Call, kit5Data, resetKit5 } from "./pages-kit5";
 
 /**
  * The pages routes, imitated (docs/design/pages.md §3–§4): bot_mochi has the doc's two example pages (the leaderboard
@@ -25,8 +26,8 @@ import { isKit4FormsData, isKit4FormsMethod, KIT4_FORMS_ACCESS, KIT4_FORMS_TREES
  */
 
 const ITEM_ACCESS = {
-  data: { top: "member", week: "member", stats: "guildAdmin", openTickets: "guildAdmin", followups: "guildAdmin", followups_waiting: "guildAdmin", followups_strikes: "guildAdmin", ...KIT2_ACCESS.data, ...KIT3_ACCESS.data, ...KIT3_PARTS_ACCESS.data, ...KIT4_PARTS_ACCESS.data, ...KIT4_FORMS_ACCESS.data },
-  methods: { resetWeek: "guildAdmin", close: "guildAdmin", followup_note: "guildAdmin", followup_done: "guildAdmin", followup_strike: "guildAdmin", followup_ban: "guildAdmin", followup_clear: "guildAdmin", ...KIT2_ACCESS.methods, ...KIT3_ACCESS.methods, ...KIT3_PARTS_ACCESS.methods, ...KIT4_PARTS_ACCESS.methods, ...KIT4_FORMS_ACCESS.methods },
+  data: { top: "member", week: "member", stats: "guildAdmin", openTickets: "guildAdmin", followups: "guildAdmin", followups_waiting: "guildAdmin", followups_strikes: "guildAdmin", ...KIT2_ACCESS.data, ...KIT3_ACCESS.data, ...KIT3_PARTS_ACCESS.data, ...KIT4_PARTS_ACCESS.data, ...KIT4_FORMS_ACCESS.data, ...KIT5_ACCESS.data },
+  methods: { resetWeek: "guildAdmin", close: "guildAdmin", followup_note: "guildAdmin", followup_done: "guildAdmin", followup_strike: "guildAdmin", followup_ban: "guildAdmin", followup_clear: "guildAdmin", ...KIT2_ACCESS.methods, ...KIT3_ACCESS.methods, ...KIT3_PARTS_ACCESS.methods, ...KIT4_PARTS_ACCESS.methods, ...KIT4_FORMS_ACCESS.methods, ...KIT5_ACCESS.methods },
 } as const;
 
 /**
@@ -37,8 +38,8 @@ const ITEM_ACCESS = {
  * `?mockMod=empty,noban,long` for a new server, a viewer without Ban Members and a record of two pages). Kept for the tab, so moving around the
  * app keeps them.
  */
-type KitPages = "kit2" | "fixtures" | "kit3" | "kit4-parts" | "kit4-forms" | "template";
-const KIT_PAGES: readonly string[] = ["kit2", "fixtures", "kit3", "kit4-parts", "kit4-forms", "template"];
+type KitPages = "kit2" | "fixtures" | "kit3" | "kit4-parts" | "kit4-forms" | "template" | "kit5";
+const KIT_PAGES: readonly string[] = ["kit2", "fixtures", "kit3", "kit4-parts", "kit4-forms", "template", "kit5"];
 function kitPages(): KitPages | null {
   const asked = new URLSearchParams(globalThis.window?.location?.search ?? "").get("mockPages");
   const known = (kept: string | null) => (kept && KIT_PAGES.includes(kept) ? kept as KitPages : null);
@@ -167,7 +168,7 @@ function pagesOf(bot: string, preview = false): Array<{ id: string; title: strin
   if (bot !== "bot_mochi" && bot !== "b00000000000000aa") return [{ id: "index", title: "Settings", tree: SETTINGS_ONLY }];
   const kit = kitPages();
   const added = kit === "fixtures" ? [...KIT2_TREES, FOLLOW_UPS] : kit === "kit2" ? [MODERATION_TREE] : kit === "kit3" ? [GIVEAWAYS_TREE, ...KIT3_TREES]
-    : kit === "kit4-parts" ? [...KIT4_PARTS_TREES] : kit === "kit4-forms" ? [...KIT4_FORMS_TREES] : kit === "template" ? [TEMPLATE_MODERATION_TREE] : [];
+    : kit === "kit4-parts" ? [...KIT4_PARTS_TREES] : kit === "kit4-forms" ? [...KIT4_FORMS_TREES] : kit === "template" ? [TEMPLATE_MODERATION_TREE] : kit === "kit5" ? [...KIT5_TREES] : [];
   const pages = [
     { id: "index", title: "Leaderboard", tree: LEADERBOARD_TREE },
     { id: "tickets", title: "Tickets", tree: TICKETS_TREE },
@@ -312,6 +313,12 @@ export const mockPages = {
           const { value, mentions } = kit4FormsData(fetch.name, fetch.args);
           return { ok: true, value, ...(mentions ? { mentions } : {}) };
         }
+        // Kit 5's pages: second actions, windows over windows.
+        if (isKit5Data(fetch.name) && !failing(fetch.name)) {
+          if (viewer === "member") throw new ApiError(403, "forbidden", "You no longer have access");
+          const { value, mentions } = kit5Data(fetch.name, fetch.args);
+          return { ok: true, value: structuredClone(value), ...(mentions ? { mentions } : {}) };
+        }
         return { ok: true, value: structuredClone(dataOf(book, fetch.name, fetch.args, viewer)) };
       } catch (error) {
         const e = error instanceof ApiError ? error : new ApiError(500, "handler_error", String(error));
@@ -343,6 +350,7 @@ export const mockPages = {
     else if (isKit4PartsMethod(request.method)) result = kit4PartsCall(book.kit4Parts, request.method, request.args, viewer);
     // Kit 4's forms: a cell that isn't right is 400 field_invalid with its path (`questions.1.label`), and the method never runs.
     else if (isKit4FormsMethod(request.method)) result = kit4FormsCall(request.method, request.args, viewer, request);
+    else if (isKit5Method(request.method)) result = kit5Call(request.method, request.args, viewer);
     else if ((bot === "bot_mochi" || bot === "b00000000000000aa") && request.method === "resetWeek") {
       book.scores = [];
       result = { ok: true };
@@ -382,5 +390,6 @@ export const mockPages = {
     books.live = fresh(false);
     books.preview = fresh(true);
     resetKit4Forms();
+    resetKit5();
   },
 };

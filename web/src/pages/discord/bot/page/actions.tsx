@@ -1,4 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 import { Check, ChevronDown, CircleAlert } from "lucide-react";
 import { AlertDialog as AlertDialogPrimitive, Popover as PopoverPrimitive } from "radix-ui";
 import { toast } from "sonner";
@@ -36,29 +37,52 @@ import { useHeldPress, useUnsavedReport } from "./unsaved-guard";
 export const newCallId = () => (typeof crypto !== "undefined" && "randomUUID" in crypto ? crypto.randomUUID() : `call-${Date.now()}-${Math.random().toString(36).slice(2)}`);
 
 /**
+ * The calls of one control, or of one Form and its Submits (kit 5): one at a time for all of them, the next press
+ * doing nothing (null) while one runs. Each button (`key`) keeps its own call id: made for a press, and kept for that
+ * button's next press only when the answer was lost, so the server answers once for both (a write is never retried by
+ * itself). The server ties an id to its method and args, so two buttons never share one. `busy` hears which button's
+ * call runs, and null when none does.
+ */
+export function callQueue(call: (method: string, args: Record<string, unknown>, id: string) => Promise<CallResult>, busy: (key: string | null) => void = () => {}) {
+  let running: string | null = null;
+  const ids = new Map<string, string>();
+  return {
+    running: () => running,
+    async run(key: string, method: string, args: Record<string, unknown>): Promise<CallResult | null> {
+      if (running !== null) return null;
+      running = key;
+      busy(key);
+      const id = ids.get(key) ?? newCallId();
+      ids.set(key, id);
+      try {
+        const result = await call(method, args, id);
+        if (result.outcome !== "unknown") ids.delete(key);
+        return result;
+      } finally {
+        running = null;
+        busy(null);
+      }
+    },
+  };
+}
+
+/** A `callQueue` for a component: the host's call as it is now, and which button's call runs, as state. */
+function useCalls() {
+  const host = usePageHost();
+  const now = useRef(host);
+  now.current = host;
+  const [running, setRunning] = useState<string | null>(null);
+  const [queue] = useState(() => callQueue((method, args, id) => now.current.call(method, args, id), setRunning));
+  return { running, queue };
+}
+
+/**
  * One method call at a time from one control. A call whose answer was lost keeps its id for the next click, so the
  * server answers once for both (a write is never retried by itself). It says how the call went; the control shows it.
  */
 function useAction(method: string) {
-  const host = usePageHost();
-  const [busy, setBusy] = useState(false);
-  const running = useRef(false);
-  const id = useRef<string | null>(null);
-  const run = async (args: Record<string, unknown>): Promise<CallResult | null> => {
-    if (running.current) return null;
-    running.current = true;
-    setBusy(true);
-    id.current ??= newCallId();
-    try {
-      const result = await host.call(method, args, id.current);
-      if (result.outcome !== "unknown") id.current = null;
-      return result;
-    } finally {
-      running.current = false;
-      setBusy(false);
-    }
-  };
-  return { busy, run };
+  const { running, queue } = useCalls();
+  return { busy: running !== null, run: (args: Record<string, unknown>) => queue.run("one", method, args) };
 }
 
 /** What a press that did not work says, in place: the bot's own words, or ours with the owner's detail a layer down. */
@@ -1095,6 +1119,52 @@ export function formChanged(fields: readonly FieldSpec[], values: Readonly<Recor
 }
 
 /**
+ * Kit 5: one of a Form's buttons. `key` is the button's own (its call id is kept by it): "form" for the Form's own
+ * action, `submit-<n>` for its Submits in order. `keep`: what the form shows stays after the call works (a test send).
+ */
+export interface FormButton { key: string; method: string; label: string; confirm?: string; keep: boolean; primary: boolean }
+/** The most Submits a Form draws (the compiler's bound): more, in a tree made by hand, are not drawn. */
+export const MOST_SUBMITS = 2;
+
+/**
+ * Kit 5 (`<Submit>`, spec 1): a Form's second actions, in the order written. Each has its own method, which gets what
+ * the Form's own action would get, its own words, and its own `confirm`. One with no method or no words isn't drawn.
+ */
+export function submitsOf(node: PageNode, at: PageResolver = {}): Array<Omit<FormButton, "primary">> {
+  const out: Array<Omit<FormButton, "primary">> = [];
+  for (const child of kidsOf(node)) {
+    if ((child.t as string) !== "Submit") continue;
+    const p = resolveProps(child, at);
+    const method = typeof p.action === "string" ? p.action : "";
+    const label = typeof p.label === "string" ? p.label.trim() : "";
+    if (!method || !label) continue;
+    const confirm = typeof p.confirm === "string" && p.confirm.trim() ? p.confirm : undefined;
+    out.push({ key: `submit-${out.length}`, method, label, ...(confirm ? { confirm } : {}), keep: p.keep === true });
+    if (out.length === MOST_SUBMITS) break;
+  }
+  return out;
+}
+
+/**
+ * A Form's buttons in the order drawn (spec 1): its Submits as written, then its own last, as Discord puts the main
+ * button last. A Form in a row's template is one line and draws its own button only.
+ */
+export function formButtons(node: PageNode, props: Record<string, unknown>, label: string, flat = false, at: PageResolver = {}): FormButton[] {
+  const confirm = typeof props.confirm === "string" && props.confirm ? props.confirm : undefined;
+  const own: FormButton = { key: "form", method: typeof props.action === "string" ? props.action : "", label, ...(confirm ? { confirm } : {}), keep: false, primary: true };
+  return [...(flat ? [] : submitsOf(node, at).map(button => ({ ...button, primary: false }))), own];
+}
+
+/** Whether a Form shows what it showed after a call of this button ended: its defaults again after one that worked, unless it `keep`s. */
+export const resetsAfter = (button: Pick<FormButton, "keep">, result: CallResult | null) => result?.outcome === "ok" && !button.keep;
+
+/**
+ * Kit 5 (spec 3): a row's window whose content ends in its one Form (window.tsx, `windowLayout`) draws that Form's
+ * buttons in its footer, on the right. `form` is that Form; `slot` is the footer's place for them.
+ */
+export const WindowFootContext = createContext<{ form?: PageNode; slot: HTMLElement | null }>({ slot: null });
+
+/**
  * `place` is where the form sits: by itself on the page it is its own card, in a section's card it lies flush, and
  * in a list row or table cell it is bare, with its fields and its button on one line. The bot's no shows under its
  * button, and the values stay.
@@ -1108,6 +1178,13 @@ export function formChanged(fields: readonly FieldSpec[], values: Readonly<Recor
  * Settings block does (unsaved-guard.tsx): the unsaved changes bar shows (Reset, Save changes, which sends this form),
  * the presses that would throw the changes away are held back, and in a row's window so are its other Buttons and
  * Switches and its close (window.tsx). Its live preview says "Not saved yet" then, and only then.
+ *
+ * Kit 5 (spec 1): its Submits are buttons before its own, in one row at its end, grey; its own stays blurple, last.
+ * Each sends what its own button would send to its own method, after the same checks, asking first with its own
+ * `confirm`. One call at a time for the whole Form: while any of its calls runs, every one of its buttons waits, and
+ * only the one pressed shows the dots, then the check. Enter in a field and the bar's "Save changes" send its own
+ * action only. Spec 3: in a row's window whose content ends in this Form, its buttons are the window's footer's (on
+ * the right), and the bar there says the words and keeps Reset, without a second "Save changes".
  */
 export function FormBlock({ node, at, props, place = "page" }: { node: PageNode; at: PageResolver; props: Record<string, unknown>; place?: Place }) {
   const host = usePageHost();
@@ -1129,14 +1206,20 @@ export function FormBlock({ node, at, props, place = "page" }: { node: PageNode;
   const [problems, setProblems] = useState<Record<string, string>>({});
   const [refused, setRefused] = useState<string | null>(null);
   const mark = useDoneMark();
-  const [asking, setAsking] = useState(false);
-  const method = typeof props.action === "string" ? props.action : "";
-  const action = useAction(method);
+  // The button whose check shows (kit 5: the one pressed), and the button whose confirm is open.
+  const [marked, setMarked] = useState("form");
+  const [asking, setAsking] = useState<string | null>(null);
+  const { running, queue } = useCalls();
+  const busy = running !== null;
   const base = useId();
   const form = useRef<HTMLFormElement>(null);
   useWidthMarks(form);
   const submitLabel = typeof props.submit === "string" && props.submit ? props.submit : t("Submit");
-  const confirm = typeof props.confirm === "string" && props.confirm ? props.confirm : undefined;
+  const buttons = formButtons(node, props, submitLabel, flat, at);
+  const own = buttons.at(-1)!;
+  // Kit 5 (spec 3): this Form's buttons go in its window's footer.
+  const foot = useContext(WindowFootContext);
+  const footed = !flat && foot.form === node;
   const rowsOf = (list: ListSpec) => rows[list.name] ?? list.initial;
   const cellId = (list: ListSpec, row: ListRow, field: FieldSpec) => `${base}-${list.name}-${row.key}-${field.name}`;
   /** What the form sends now (Save's call, and its live preview): its args, the shown fields' values, each FieldList's rows. */
@@ -1156,19 +1239,23 @@ export function FormBlock({ node, at, props, place = "page" }: { node: PageNode;
   /** The bar's Reset: the form as it opened (or was last saved), with nothing said under its fields. */
   const reset = () => { setValues({}); setRows({}); setProblems({}); setRefused(null); };
   const forget = (key: string) => setProblems(old => (Object.hasOwn(old, key) ? Object.fromEntries(Object.entries(old).filter(([name]) => name !== key)) : old));
-  /** Sends the form; false when a call of it was already running, so this press did nothing. */
-  const run = async (): Promise<boolean> => {
+  /** Sends the form with one of its buttons; false when a call of it was already running, so this press did nothing. */
+  const run = async (button: FormButton): Promise<boolean> => {
     setRefused(null);
     mark.clear();
     sentRows.current = Object.fromEntries(lists.map(list => [list.name, rowsOf(list)]));
-    const result = await action.run(argsNow());
+    const result = await queue.run(button.key, button.method, argsNow());
     if (result === null) return false;
     // The values stay if the call fails, so nothing typed is lost.
     const wrong = invalidKey(result, shownFields(fields, values), lists, sentRows.current);
     // A form that worked goes back to its defaults as they are now, the page's data fetched again before the call
     // answers: a default from the data (who hosts) shows what was just saved. Kit 3: done words in the toast, a check.
-    if (result.outcome === "ok") { setValues({}); setRows({}); setSaves(old => old + 1); if (result.done) { doneToast(result.done, host); mark.show(); } }
-    else if (wrong !== null && result.outcome === "invalid") {
+    // Kit 5: a button that `keep`s (a test) leaves what the form shows as it is; the check is on the button pressed.
+    if (result.outcome === "ok") {
+      if (resetsAfter(button, result)) { setValues({}); setRows({}); }
+      setSaves(old => old + 1);
+      if (result.done) { doneToast(result.done, host); setMarked(button.key); mark.show(); }
+    } else if (wrong !== null && result.outcome === "invalid") {
       // The server's words about one field go under it, as ours do.
       setProblems({ [wrong]: result.words });
       focusable(document.getElementById(idOfKey(wrong)))?.focus();
@@ -1188,9 +1275,9 @@ export function FormBlock({ node, at, props, place = "page" }: { node: PageNode;
   const alone = lone !== undefined && !lone.hint && (lone.type === "number" || (lone.type === "text" && !lone.multiline && !lone.multiple) || (hasOwnControl(lone) && !["datetime", "duration", "color", "time"].includes(lone.type) && !(lone.type === "text" && lone.multiple)));
   const labelled = flat && !alone && fields.some(field => field.type !== "boolean");
   // We check the fields ourselves, before the confirm window, and say what is wrong under each one, in the order they
-  // are drawn; the first with a problem takes the focus.
-  const send = () => {
-    if (action.busy) return;
+  // are drawn; the first with a problem takes the focus. Enter and the bar's "Save changes" send with its own button.
+  const send = (button: FormButton = own) => {
+    if (queue.running() !== null) return;
     const found: Record<string, string> = {};
     const order: string[] = [];
     const check = (field: FieldSpec, raw: FieldValue | undefined, key: string, id: string) => {
@@ -1207,14 +1294,14 @@ export function FormBlock({ node, at, props, place = "page" }: { node: PageNode;
     }
     setProblems(found);
     if (order.length) focusable(document.getElementById(idOfKey(order[0]!)))?.focus();
-    else if (confirm) setAsking(true);
-    else void run();
+    else if (button.confirm) setAsking(button.key);
+    else void run(button);
   };
 
   const drawField = (field: FieldSpec, index: number) => {
     if (!fieldShows(field, fields, values)) return null;
     const problem = problems[field.name];
-    return <FieldBox key={field.name} field={field} id={`${base}-${field.name}`} value={values[field.name] ?? field.initial} busy={action.busy} problem={problem} problemId={`${base}-problem-${index}`} alone={alone}
+    return <FieldBox key={field.name} field={field} id={`${base}-${field.name}`} value={values[field.name] ?? field.initial} busy={busy} problem={problem} problemId={`${base}-problem-${index}`} alone={alone}
       set={next => { setValues(old => ({ ...old, [field.name]: next })); if (problem) forget(field.name); }} />;
   };
   const drawList = (list: ListSpec) => {
@@ -1228,7 +1315,7 @@ export function FormBlock({ node, at, props, place = "page" }: { node: PageNode;
     return <div key={list.name} role="group" aria-labelledby={labelId} aria-describedby={list.hint ? hintId : undefined} className={cn("dash-field dash-field-list", list.min > 0 && "is-required")}>
       <span id={labelId} className={cn("dash-label", list.hint && "has-help")}>{list.label}</span>
       {list.hint ? <p id={hintId} className="dash-field-help">{list.hint}</p> : null}
-      <FieldListBlock list={list} rows={listed} base={base} busy={action.busy} problem={problems[list.name]} problemId={`${base}-${list.name}-problem`} labelId={labelId}
+      <FieldListBlock list={list} rows={listed} base={base} busy={busy} problem={problems[list.name]} problemId={`${base}-${list.name}-problem`} labelId={labelId}
         describedBy={list.hint ? hintId : undefined} onRows={setList}
         newRow={() => ({ key: `n${made.current++}`, values: Object.fromEntries(list.fields.map(field => [field.name, field.initial])) })}
         cells={(row, _index, layout) => list.fields.map(field => {
@@ -1242,27 +1329,43 @@ export function FormBlock({ node, at, props, place = "page" }: { node: PageNode;
           const key = problemKey(list.name, row.key, field.name), id = cellId(list, row, field);
           // Stacked, a switch is on its label's line.
           return <div key={field.name} className={cn("dash-flist-cell", field.type === "boolean" && "is-boolean")} style={place}>
-            <FieldBox field={field} id={id} value={row.values[field.name] ?? field.initial} busy={action.busy} problem={problems[key]} problemId={`${id}-problem`} cell quiet={layout.across}
+            <FieldBox field={field} id={id} value={row.values[field.name] ?? field.initial} busy={busy} problem={problems[key]} problemId={`${id}-problem`} cell quiet={layout.across}
               line={!layout.across} set={next => setCell(row, field.name, next)} />
           </div>;
         })} />
     </div>;
   };
   const items = itemsOf(node, fields, lists).map(item => (item.kind === "field" ? drawField(item.field, fields.indexOf(item.field)) : drawList(item.list)));
-  /* Blurple is for the one main thing on a view. A form repeated down a list has the grey button, as a row's plain button has. */
-  const button = <Button type="submit" size="default" variant={flat ? "grey" : "blurple"} className={cn(BTN, flat ? GREY : FILLED, !flat && "dash-form-send", action.busy && "pointer-events-none", mark.on && !action.busy && DONE_FILL)} aria-disabled={action.busy || undefined} aria-busy={action.busy || undefined}>
-    <Words busy={action.busy} done={mark.on}>{submitLabel}</Words>
-  </Button>;
+  /**
+   * Blurple is for the one main thing on a view. A form repeated down a list has the grey button, as a row's plain
+   * button has. Kit 5: a Submit is grey too, before it. While any of the form's calls runs, all its buttons wait (no
+   * press reaches them) and the pressed one shows the dots. In a window's footer they have the footer's size.
+   */
+  const drawButton = (button: FormButton) => {
+    const calling = running === button.key, done = mark.on && marked === button.key && !busy;
+    const look = cn(BTN, button.primary && !flat ? FILLED : GREY, footed ? "dash-foot-btn" : button.primary && !flat && "dash-form-send", busy && "pointer-events-none", done && DONE_FILL);
+    const words = <Words busy={calling} done={done}>{button.label}</Words>;
+    // The form's own button sends the form, from the window's footer too (`form`); a Submit is a button of its own.
+    return button.primary
+      ? <Button key={button.key} type="submit" form={footed ? formId : undefined} size={footed ? "sm" : "default"} variant={flat ? "grey" : "blurple"} className={look} aria-disabled={busy || undefined} aria-busy={calling || undefined}>{words}</Button>
+      : <Button key={button.key} type="button" size={footed ? "sm" : "default"} variant="grey" className={look} aria-disabled={busy || undefined} aria-busy={calling || undefined} onClick={() => send(button)}>{words}</Button>;
+  };
+  // Kit 4's one button as it was, when there is no Submit; the row of them when there is.
+  const acts = buttons.length > 1 ? <div className="dash-form-acts">{buttons.map(drawButton)}</div> : drawButton(own);
   // While the bar shows, the bot's no is said in it, where Save changes was pressed (the form's own button may be out of sight).
   const problemLine = refused !== null && !dirty ? <ProblemLine problem={{ words: refused }} className="dash-form-problem" /> : null;
-  return <form ref={form} id={formId} noValidate aria-busy={action.busy || undefined} className={cn("dash-form", place === "page" && "dash-card", flat && "dash-form-flat", labelled && "has-labels", live && "has-preview")} onSubmit={event => { event.preventDefault(); send(); }}>
+  const asked = asking === null ? undefined : buttons.find(button => button.key === asking);
+  return <form ref={form} id={formId} noValidate aria-busy={busy || undefined} className={cn("dash-form", place === "page" && "dash-card", flat && "dash-form-flat", labelled && "has-labels", live && "has-preview", footed && "is-footed")} onSubmit={event => { event.preventDefault(); send(); }}>
     {live ? <>
       <div className="dash-form-fields">{items}</div>
       <LivePreview node={live} args={previewArgs()} changed={dirty} flush={saves} />
-      <div className="dash-form-foot">{button}{problemLine}</div>
-    </> : <>{items}{button}{problemLine}</>}
-    {asking ? <Confirm question={confirm!} action={submitLabel} tone="default" busy={action.busy} onCancel={() => setAsking(false)} onConfirm={() => void run().then(ran => { if (ran) setAsking(false); }, () => setAsking(false))} /> : null}
-    {dirty ? <UnsavedBar form={formId} saving={action.busy} alert={refused ?? undefined} onReset={reset} /> : null}
+      {footed ? null : <div className="dash-form-foot">{acts}{problemLine}</div>}
+    </> : <>{items}{footed ? null : <>{acts}{problemLine}</>}</>}
+    {/* Spec 3: in the window's footer, the bot's no over the buttons, then the buttons, the form's own last. */}
+    {footed && foot.slot ? createPortal(<>{problemLine}{buttons.map(drawButton)}</>, foot.slot) : null}
+    {asked?.confirm ? <Confirm question={asked.confirm} action={asked.label} tone="default" busy={running === asked.key} onCancel={() => setAsking(null)}
+      onConfirm={() => void run(asked).then(ran => { if (ran) setAsking(null); }, () => setAsking(null))} /> : null}
+    {dirty ? <UnsavedBar form={formId} saving={running === own.key} waiting={busy && running !== own.key} save={!footed} alert={refused ?? undefined} onReset={reset} /> : null}
   </form>;
 }
 

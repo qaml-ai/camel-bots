@@ -106,7 +106,9 @@ export type PageNodeType = "Page" | "Section" | "Text" | "Stat" | "Table" | "Lis
   // Kit 3. Data-bound leaves use the same props and pruning as Stat.
   "Progress" | "Message" |
   // Kit 4. A list of rows inside a Form (its child Fields in `c`), and an on/off that saves when pressed.
-  "FieldList" | "Switch";
+  "FieldList" | "Switch" |
+  // Kit 5. A Form's second button: its own method, sent the Form's fields (in the Form's `c`).
+  "Submit";
 
 export interface PageNode {
   /** The component (`@camel/ui`'s name). */

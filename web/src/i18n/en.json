@@ -3669,5 +3669,6 @@
   "Allowed": "Allowed",
   "Kicks and bans": "Kicks and bans",
   "Up to {perHour} an hour and {perDay} a day": "Up to {perHour} an hour and {perDay} a day",
-  "No extra limit": "No extra limit"
+  "No extra limit": "No extra limit",
+  "Back to {title}": "Back to {title}"
 }
