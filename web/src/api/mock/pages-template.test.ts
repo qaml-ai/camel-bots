@@ -384,13 +384,14 @@ describe("the moderation template's page in the mock", () => {
     expect(read(book, "moderation_person", { member: dax })).toMatchObject({ now_line: "Banned.", can_warn: false, can_ban: false, can_timeout: false, can_kick: false });
     expect(read(book, "moderation_person", { member: dax }).missing_line).toBeUndefined();
     // A newer unban (in Discord) replaced dax's ban: no Accept, the window says why (no ban to lift, since L's ruling 61)
-    // and where it stands (unbanned, since N's ruling 67), Accept is refused in those words, Keep it still answers.
+    // and where it stands (unbanned, since N's ruling 67), Accept is refused in those words, and Keep it keeps nothing
+    // (O's ruling 70).
     book.cases.push({ ...book.cases.find(c => c.case_id === 1226)!, case_id: 1241, kind: "discord-unban", by_id: "399999999999999998", by_name: "kai", appeal: null, card: null, status: "right", at: NOW - 60_000 });
     expect(read(book, "moderation_case", { case: 1226 })).toMatchObject({ can_answer: true, can_accept: false, can_undo: false, stands_line: "They're unbanned now.",
       missing_line: "They were unbanned since, so there's no ban to lift." });
     expect((read(book, "moderation_cases", { view: "appeals", page: 1, limit: 10 }).rows as Answer[]).find(row => row.case_id === 1226)).toMatchObject({ can_answer: true, can_accept: false });
     expect(refusal(book, "moderation_appeal", { case: 1226, answer: "accept" })).toBe("They were unbanned since, so there's no ban to lift.");
-    expect(call(book, "moderation_appeal", { case: 1226, answer: "keep" })).toEqual({ done: "Kept. Told them by DM." });
+    expect(refusal(book, "moderation_appeal", { case: 1226, answer: "keep" })).toBe("They're unbanned now, so there's nothing to keep.");
     // A flag older than Needs a look's 30 days has no buttons in its window: History's alone.
     book = templateBook(NOW, BUSY);
     book.cases.find(c => c.case_id === 1235)!.at = NOW - 31 * 24 * 60 * 60_000;
@@ -558,6 +559,22 @@ describe("the moderation template's page in the mock", () => {
     expect(read(book, "moderation_person", { member: second!.user_id }).now_line).toMatch(/^Banned for /);
     expect(call(book, "moderation_appeal", { case: timed.case_id, answer: "accept" })).toEqual({ done: "Accepted. They'll see it when they press Check my appeal." });
     expect(read(book, "moderation_person", { member: second!.user_id }).now_line).toBe("Not in the server.");
+  });
+
+  it("answers O's last fix as the handlers do: Keep it on a ban's appeal once they were unbanned keeps nothing, and a newer ban's still keeps", () => {
+    const KAI = "399999999999999998", NOTHING = "They're unbanned now, so there's nothing to keep.";
+    let book = templateBook(NOW, BUSY);
+    const ban = book.cases.find(c => c.case_id === 1226)!, newer = (fields: Partial<ModCase>): ModCase => ({ ...ban, case_id: 1241, appeal: null, card: null, status: "right", at: NOW - 60_000, ...fields });
+    // dax unbanned by kai in Discord, or at the ban's time's end: refused, and nothing changes (ruling 70).
+    for (const fields of [{ kind: "discord-unban", by_id: KAI, by_name: "kai" }, { kind: "unban", by_id: "", by_name: "", reason: "The ban's time is up" }]) {
+      book = templateBook(NOW, BUSY);
+      book.cases.push(newer(fields));
+      expect(refusal(book, "moderation_appeal", { case: 1226, answer: "keep" })).toBe(NOTHING);
+    }
+    // A newer ban: the old ban's appeal can still be kept.
+    book = templateBook(NOW, BUSY);
+    book.cases.push(newer({ kind: "discord-ban", by_id: KAI, by_name: "kai" }));
+    expect(call(book, "moderation_appeal", { case: 1226, answer: "keep" })).toEqual({ done: "Kept. Told them by DM." });
   });
 
   it("gives quill a record of more than a page with mockMod=long, in the same shapes", () => {

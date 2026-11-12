@@ -1070,10 +1070,13 @@ function appeal(book: ModBook, args: Record<string, unknown>, viewer: PageViewer
   const accepted = what === "accept", ban = banState(book, c);
   // A ban's case (a ban, or a strike whose step banned them) takes Ban Members whether or not that ban still stands, and
   // lifting a timeout Timeout Members, asked first; a ban a newer case replaced is refused, in words that follow what
-  // replaced it, and so is a strike whose step's ban had its own appeal kept: that ban stays (answerAppeal).
+  // replaced it, and so is a strike whose step's ban had its own appeal kept: that ban stays (answerAppeal). Keep it on
+  // a ban an unban replaced is refused too: there's nothing to keep.
   if (accepted && ban && !may(book, viewer, "ban")) refuse(PAGE.refusal.permission("Ban Members"));
   if (accepted && ban?.replaced) refuse(replacedRefusal(ban));
   if (accepted && ban?.kept) refuse(PAGE.refusal.banKept);
+  // Keep it on a ban's own appeal once they were unbanned (anyone's unban, or its time's end) keeps nothing.
+  if (!accepted && c.kind === "ban" && ban?.lifted) refuse(PAGE.refusal.nothingToKeep);
   if (accepted && c.kind === "timeout" && !may(book, viewer, "timeout")) refuse(PAGE.refusal.permission("Timeout Members"));
   if (accepted && mine(book, c)) refuse(REPLY.ownCase);
   // A staff timeout the bot's role isn't above can't be lifted: nothing is answered yet, and it says so (REPLY.cantLift).
