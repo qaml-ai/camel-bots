@@ -7,14 +7,17 @@ import type { PageMentions, PageScope } from "../pages";
  * the kit 4 spec, sections 1, 2, 4 and 6): a "Welcome" page with a live preview beside its form (a colour, an emoji, a
  * message with help words) and Settings in a half column; a "Support" page of FieldLists (questions with a field that
  * shows for short answers only, reaction roles side by side, replies stacked); and an "AutoMod" page with fields that
- * show and hide, words as chips, a big Button window that scrolls, and times in a named zone. The call route answers
+ * show and hide, words as chips, a big Button window that scrolls, and times in a named zone. The Welcome form and a
+ * panel's window edit what is saved (their fields start from the bot's data), so they have unsaved changes; the
+ * panel's window has "Update" and "Delete panel" in its footer (the probe's save trap). The call route answers
  * as the server would: `field_invalid` with a cell's path (`questions.1.label`) or none ("This page changed. Reload it
  * to save."), and `call.refuse` words. Trees are written by hand in the shapes the kit 4 compiler writes.
  */
 
 export const KIT4_FORMS_ACCESS: { data: Record<string, PageAccess>; methods: Record<string, PageAccess> } = {
-  data: { k4_welcome_preview: "guildAdmin", k4_rules: "guildAdmin", k4_panel: "guildAdmin" },
-  methods: { k4_welcome_save: "guildAdmin", k4_questions_save: "guildAdmin", k4_roles_save: "guildAdmin", k4_replies_save: "guildAdmin", k4_rule_save: "guildAdmin", k4_announce: "guildAdmin", k4_hours_save: "guildAdmin" },
+  data: { k4_welcome_preview: "guildAdmin", k4_welcome: "guildAdmin", k4_rules: "guildAdmin", k4_panel: "guildAdmin", k4_panels: "guildAdmin", k4_panel_one: "guildAdmin" },
+  methods: { k4_welcome_save: "guildAdmin", k4_questions_save: "guildAdmin", k4_roles_save: "guildAdmin", k4_replies_save: "guildAdmin", k4_rule_save: "guildAdmin", k4_announce: "guildAdmin", k4_hours_save: "guildAdmin",
+    k4_panel_save: "guildAdmin", k4_panel_post: "guildAdmin", k4_panel_delete: "guildAdmin" },
 };
 export const isKit4FormsData = (name: string): boolean => Object.hasOwn(KIT4_FORMS_ACCESS.data, name);
 export const isKit4FormsMethod = (name: string): boolean => Object.hasOwn(KIT4_FORMS_ACCESS.methods, name);
@@ -52,6 +55,9 @@ const data = (index: number, ...path: Array<string | number>): PageValue => ({ d
 /** A node of any name: kit 4's own (`FieldList`, `Message`) as the tree holds them. */
 const n = (t: string, p: Record<string, unknown> = {}, c?: unknown[]): PageNode => ({ t, p, ...(c ? { c } : {}) }) as unknown as PageNode;
 const field = (p: Record<string, unknown>): PageNode => n("Field", Object.fromEntries(Object.entries(p).map(([key, value]) => [key, lit(value)])));
+/** A field that starts from the bot's data (`default={bot.data("welcome").message}`): what is saved. */
+const savedField = (p: Record<string, unknown>, from: PageValue): PageNode => ({ ...field(p), p: { ...field(p).p, default: from } }) as PageNode;
+const row = (...path: string[]): PageValue => ({ row: path }) as unknown as PageValue;
 const text = (words: string, p: Record<string, unknown> = {}) => n("Text", p, [lit(words)]);
 const tree = (id: string, title: string, root: PageNode[], extra: Partial<PageTree>): PageTree => ({
   v: 1, kit: PAGE_KIT, id, title: lit(title) as PageTree["title"], access: "guildAdmin", refresh: "live", data: [], methods: [], configKeys: [], sourceHash: `mock-${id}`,
@@ -61,13 +67,14 @@ const tree = (id: string, title: string, root: PageNode[], extra: Partial<PageTr
 /** Welcome: a live preview beside its form, and Settings in a half column (the probe's crushed rows). */
 const WELCOME_TREE = tree("k4-welcome", "Welcome", [
   n("Section", { title: lit("Welcome message"), icon: lit("party-popper"), description: lit("What a new member sees when they join.") }, [
+    // What is saved (`k4_welcome`): the form edits it, so a change is unsaved until Save.
     n("Form", { action: lit("k4_welcome_save"), submit: lit("Save") }, [
       field({ name: "channel", label: "Post it in", type: "channel", channelTypes: ["text", "announcement"] }),
-      field({ name: "message", label: "Message", type: "text", multiline: true, max: 400, default: "Welcome {user} to **{server}**! Grab your roles and say hi.",
-        hint: "{user} pings them and {server} is the server's name." }),
-      field({ name: "color", label: "Card colour", type: "color", default: 0x5865f2 }),
-      field({ name: "emoji", label: "Reaction", type: "emoji", default: "👋", hint: "mochi reacts to the welcome with it." }),
-      field({ name: "ping", label: "Ping them", type: "boolean", default: true }),
+      savedField({ name: "message", label: "Message", type: "text", multiline: true, max: 400, hint: "{user} pings them and {server} is the server's name." }, data(1, "message")),
+      savedField({ name: "color", label: "Card colour", type: "color" }, data(1, "color")),
+      savedField({ name: "emoji", label: "Reaction", type: "emoji", hint: "mochi reacts to the welcome with it." }, data(1, "emoji")),
+      savedField({ name: "minutes", label: "Delete it after (minutes)", type: "number", min: 0, max: 60, hint: "0 keeps it." }, data(1, "minutes")),
+      savedField({ name: "ping", label: "Ping them", type: "boolean" }, data(1, "ping")),
       n("Message", { of: data(0), live: lit(true) }),
     ]),
   ]),
@@ -76,7 +83,7 @@ const WELCOME_TREE = tree("k4-welcome", "Welcome", [
     n("Section", { title: lit("Last welcome"), description: lit("Sent to Mika 3 minutes ago.") }, [n("Message", { of: data(0) })]),
   ]),
 ], {
-  data: [{ name: "k4_welcome_preview", args: { message: lit("Welcome {user} to **{server}**! Grab your roles and say hi."), color: lit(0x5865f2), emoji: lit("👋"), ping: lit(true) } }],
+  data: [{ name: "k4_welcome_preview", args: { message: lit("Welcome {user} to **{server}**! Grab your roles and say hi."), color: lit(0x5865f2), emoji: lit("👋"), ping: lit(true) } }, { name: "k4_welcome", args: {} }],
   methods: ["k4_welcome_save"],
 });
 
@@ -106,13 +113,34 @@ const TICKETS_TREE = tree("k4-tickets", "Support", [
     ]),
     n("Section", { title: lit("Auto replies"), description: lit("mochi picks one of these at random.") }, [
       n("Form", { action: lit("k4_replies_save"), submit: lit("Save replies") }, [
-        n("FieldList", { name: lit("replies"), label: lit("Replies"), add: lit("Add a reply"), max: lit(3) }, [
+        // At least one (`min`): the list starts with one empty reply, not "None yet".
+        n("FieldList", { name: lit("replies"), label: lit("Replies"), add: lit("Add a reply"), min: lit(1), max: lit(3) }, [
           field({ name: "words", label: "Reply", type: "text", multiline: true, required: true, max: 300 }),
         ]),
       ]),
     ]),
   ]),
-], { data: [{ name: "k4_panel", args: {} }], methods: ["k4_questions_save", "k4_roles_save", "k4_replies_save"] });
+  // Panels, each opening its window: a Form that edits the panel (its fields from `k4_panel_one`), and in the window's
+  // footer "Update" (posts what is saved) and "Delete panel": held back while the form has unsaved changes.
+  n("Section", { title: lit("Panels"), description: lit("Each panel is a message in Discord with its roles.") }, [
+    { ...n("List", { of: data(1, "rows"), opens: lit("panel"), empty: lit("No panels yet.") }), row: n("Section", {}, [n("Text", {}, [row("name")]), n("Text", { size: lit("sm"), tone: lit("muted") }, [row("line")])]) } as PageNode,
+  ]),
+  { ...n("Window", { id: lit("panel"), title: lit("Panel") }), row: n("Section", {}, [
+    n("Text", { title: lit(true) }, [row("name")]),
+    n("Text", { size: lit("sm") }, [row("line")]),
+    n("Form", { action: lit("k4_panel_save"), submit: lit("Save panel"), args: { args: { id: row("id") } } }, [
+      savedField({ name: "name", label: "Name", type: "text", required: true, max: 40 }, data(2, "name")),
+      savedField({ name: "title", label: "Title", type: "text", max: 80, hint: "The words over the buttons in Discord." }, data(2, "title")),
+      savedField({ name: "color", label: "Colour", type: "color" }, data(2, "color")),
+      savedField({ name: "cooldown", label: "Cooldown (seconds)", type: "number", min: 0, max: 3600, hint: "How long before someone can pick again." }, data(2, "cooldown")),
+    ]),
+    n("Button", { action: lit("k4_panel_post"), label: lit("Update"), args: { args: { id: row("id") } } }),
+    n("Button", { action: lit("k4_panel_delete"), label: lit("Delete panel"), tone: lit("danger"), confirm: lit("Its message in Discord is deleted too."), submit: lit("Delete panel"), args: { args: { id: row("id") } } }),
+  ]) } as PageNode,
+], {
+  data: [{ name: "k4_panel", args: {} }, { name: "k4_panels", args: {} }, { name: "k4_panel_one", args: { id: row("id") } }],
+  methods: ["k4_questions_save", "k4_roles_save", "k4_replies_save", "k4_panel_save", "k4_panel_post", "k4_panel_delete"],
+});
 
 const DAYS = [{ label: "Monday", value: "mon" }, { label: "Tuesday", value: "tue" }, { label: "Wednesday", value: "wed" }, { label: "Thursday", value: "thu" },
   { label: "Friday", value: "fri" }, { label: "Saturday", value: "sat" }, { label: "Sunday", value: "sun" }];
@@ -174,11 +202,33 @@ function welcomeOf(args: Record<string, unknown>): { value: unknown; mentions?: 
 /** The ticket form's questions as saved: what its FieldList starts from. One copy for the page load. */
 const FIRST_QUESTIONS: ReadonlyArray<Record<string, unknown>> = [{ label: "What do you need help with?", style: "long", must: true }, { label: "Your in-game name", style: "short", must: true, example: "GoblinKing42" }];
 let questions: Array<Record<string, unknown>> = FIRST_QUESTIONS.map(row => ({ ...row }));
-/** For tests: the questions as they first were. */
-export function resetKit4Forms() { questions = FIRST_QUESTIONS.map(row => ({ ...row })); }
+/** The welcome as saved: what its form starts from. */
+const FIRST_WELCOME = { message: "Welcome {user} to **{server}**! Grab your roles and say hi.", color: 0x5865f2, emoji: "👋", minutes: 0, ping: true };
+let welcome: Record<string, unknown> = { ...FIRST_WELCOME };
+/** The panels as saved: their list, and what each one's window form starts from. */
+const FIRST_PANELS: ReadonlyArray<Record<string, unknown>> = [
+  { id: "p1", name: "Roles panel", channel: "#roles", roles: 5, title: "Pick your roles", color: 0x5865f2, cooldown: 30, posted: "Pick your roles" },
+  { id: "p2", name: "Game night", channel: "#events", roles: 2, title: "Who's in this Friday?", color: 0xe67e22, cooldown: 0, posted: "Who's in this Friday?" },
+];
+let panels: Array<Record<string, unknown>> = FIRST_PANELS.map(panel => ({ ...panel }));
+/** For tests: the questions, the welcome and the panels as they first were. */
+export function resetKit4Forms() {
+  questions = FIRST_QUESTIONS.map(row => ({ ...row }));
+  welcome = { ...FIRST_WELCOME };
+  panels = FIRST_PANELS.map(panel => ({ ...panel }));
+}
+/** A panel's line in its list and window: where it is, its roles, and whether Discord shows what is saved. */
+const panelLine = (panel: Record<string, unknown>) => `${String(panel.channel)} · ${String(panel.roles)} roles${panel.posted === panel.title ? "" : " · Not updated in Discord"}`;
 
 export function kit4FormsData(name: string, args: Record<string, unknown>): { value: unknown; mentions?: PageMentions } {
   if (name === "k4_panel") return { value: { questions: questions.map(row => ({ ...row })) } };
+  if (name === "k4_welcome") return { value: { ...welcome } };
+  if (name === "k4_panels") return { value: { rows: panels.map(panel => ({ id: panel.id, name: panel.name, line: panelLine(panel) })) } };
+  if (name === "k4_panel_one") {
+    const panel = panels.find(one => one.id === args.id);
+    if (!panel) throw new ApiError(404, "not_found", "That panel is gone.");
+    return { value: { name: panel.name, title: panel.title, color: panel.color, cooldown: panel.cooldown } };
+  }
   if (name === "k4_welcome_preview") {
     // A preview that fails, for its error state: a message with "fail" in it.
     if (typeof args.message === "string" && /\bfail\b/i.test(args.message)) throw new ApiError(500, "handler_error", "Error in data \"k4_welcome_preview\": Cannot read properties of undefined (reading 'name')");
@@ -204,6 +254,7 @@ export function kit4FormsCall(method: string, args: Record<string, unknown>, vie
     case "k4_welcome_save": {
       if (args.color !== undefined && (typeof args.color !== "number" || !Number.isInteger(args.color) || args.color < 0 || args.color > 0xffffff)) invalid("color", "Pick a colour.");
       if (typeof args.message === "string" && /\bfail\b/i.test(args.message)) refuse("mochi can't save a message that says fail.");
+      welcome = { ...welcome, ...Object.fromEntries(["message", "color", "emoji", "minutes", "ping"].filter(key => Object.hasOwn(args, key)).map(key => [key, args[key]])) };
       return { ok: true, done: "Saved. New members get this message." };
     }
     case "k4_questions_save": {
@@ -239,6 +290,23 @@ export function kit4FormsCall(method: string, args: Record<string, unknown>, vie
       return { ok: true, done: args.repeats === "once" ? "Scheduled. It posts once." : "Scheduled. It posts on time, in New York time." };
     }
     case "k4_hours_save": return { ok: true, done: "Saved. Tickets wait outside these hours." };
+    case "k4_panel_save": {
+      const panel = panels.find(one => one.id === args.id);
+      if (!panel) refuse("That panel is gone.");
+      if (typeof args.name !== "string" || !args.name.trim()) invalid("name", "Give it a name.");
+      Object.assign(panel, Object.fromEntries(["name", "title", "color", "cooldown"].filter(key => Object.hasOwn(args, key)).map(key => [key, args[key]])));
+      return { ok: true, done: panel.posted === panel.title ? "Saved." : "Saved. Press Update to show it in Discord." };
+    }
+    case "k4_panel_post": {
+      const panel = panels.find(one => one.id === args.id);
+      if (!panel) refuse("That panel is gone.");
+      panel.posted = panel.title;
+      return { ok: true, done: `Updated in ${String(panel.channel)}.` };
+    }
+    case "k4_panel_delete": {
+      panels = panels.filter(one => one.id !== args.id);
+      return { ok: true, done: "Deleted. Its message in Discord is gone." };
+    }
     default: throw new ApiError(404, "not_found", `No method named "${method}"`);
   }
 }

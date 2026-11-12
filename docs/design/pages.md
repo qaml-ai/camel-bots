@@ -353,6 +353,13 @@ the normal event limits.
     holds the unsaved block. Not held back, on purpose: closing or reloading the browser tab, the browser's back,
     "Open full size", and camel-builder changing the draft under an open page. The server settings screen keeps its
     own way: its page select and its back button ask "Discard unsaved settings?".
+    Kit 4: a Form that edits what is saved (a Field or FieldList in it starts from the bot's data, its settings or the
+    row) is such a block too, while what it shows differs from how it started: the same bar shows (Reset, and "Save
+    changes", which sends that Form), and the same presses are held back. A Form that makes or tries something (its
+    fields start empty or from fixed words) holds nothing back. In a row's Window, the Window's own Buttons and
+    Switches and its close (Escape, the cross, a press outside, a phone's back arrow) are held back too, since
+    "Update" or "Delete" would act on what is saved and leave the edits behind; the bar floats at the bottom of the
+    window's body there (web/src/pages/discord/bot/page/window.tsx).
 
 ### The member door
 

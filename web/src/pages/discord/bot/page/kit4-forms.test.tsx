@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import type { PageNode } from "@shared/pages";
-import { bareConfirm, fieldProblem, fieldShows, fieldsOf, formArgs, initialOf, invalidKey, listArgs, listsOf, MOST_WORDS, problemKey, rowValues, shownFields, submitOf, windowArgs, type ListRow } from "./actions";
+import { bareConfirm, editsSaved, fieldProblem, fieldShows, fieldsOf, formArgs, formChanged, initialOf, invalidKey, listArgs, listsOf, MOST_WORDS, numberWidth, problemKey, rowValues, shownFields, submitOf, windowArgs, type ListRow } from "./actions";
 import { QUARTER_HOURS } from "./dates";
 import { addWords, wordsIn } from "./field-chips";
 import { colourText, COLOUR_PRESETS, hexToHsv, hsvToHex, tickIsDark, typedWhole } from "./field-color";
@@ -451,5 +451,54 @@ describe("kit 4 forms, critic round 2", () => {
     expect(out).toContain('class="dash-emoji-img dash-emoji-chosen" data-state="waiting" aria-hidden="true"></span>');
     expect(out).not.toContain("<img");
     expect(out).toContain('<bdi class="dash-pick-name">:goblin_wave:</bdi>');
+  });
+});
+
+describe("kit 4 probe re-run (the save trap, min rows, number boxes, Not saved yet)", () => {
+  const saved = (name: string, from: unknown): PageNode => ({ t: "Field", p: { name: lit(name), label: lit(name), type: lit("text"), default: from as never } });
+  it("counts a form as editing what is saved only when a field or list starts from the bot's data, settings or row", () => {
+    expect(editsSaved(form(field({ name: "m", label: "Message", type: "text" })))).toBe(false);
+    expect(editsSaved(form(field({ name: "m", label: "Message", type: "text", default: "Hi" })))).toBe(false);
+    expect(editsSaved(form(saved("m", { data: 0, path: ["message"] })))).toBe(true);
+    expect(editsSaved(form(saved("m", { row: ["name"] } as never)))).toBe(true);
+    expect(editsSaved(form(saved("m", { config: "greeting" } as never)))).toBe(true);
+    expect(editsSaved(form({ t: "FieldList" as PageNode["t"], p: { name: lit("q"), label: lit("Q"), default: { data: 0, path: ["questions"] } }, c: [field({ name: "a", label: "A" })] }))).toBe(true);
+  });
+  it("has changes only while something differs from how the form started, typed back being no change", () => {
+    const node = form(field({ name: "m", label: "M", type: "text", default: "Hi" }), field({ name: "n", label: "N", type: "number", default: 5 }),
+      list({ name: "l", label: "L", default: [{ a: "x" }, { a: "y" }] }, field({ name: "a", label: "A" })));
+    const fields = fieldsOf(node, {}), lists = listsOf(node, {});
+    const rows = lists[0]!.initial;
+    expect(formChanged(fields, {}, lists, {})).toBe(false);
+    expect(formChanged(fields, { m: "Hi" }, lists, {})).toBe(false);
+    expect(formChanged(fields, { m: "Hey" }, lists, {})).toBe(true);
+    expect(formChanged(fields, {}, lists, { l: [...rows] })).toBe(false);
+    expect(formChanged(fields, {}, lists, { l: moveRow(rows, 0, 1) })).toBe(true);
+    expect(formChanged(fields, {}, lists, { l: rows.slice(0, 1) })).toBe(true);
+    expect(formChanged(fields, {}, lists, { l: [rows[0]!, { ...rows[1]!, values: { a: "z" } }] })).toBe(true);
+  });
+  it("starts a list that needs rows with that many empty ones, after its saved ones", () => {
+    const of = (p: Record<string, unknown>) => listsOf(form(list({ name: "l", label: "L", ...p }, field({ name: "a", label: "A", default: "?" }))), {})[0]!.initial;
+    expect(of({})).toEqual([]);
+    expect(of({ min: 1 })).toEqual([{ key: "m0", values: { a: "?" } }]);
+    expect(of({ min: 2 }).map(row => row.key)).toEqual(["m0", "m1"]);
+    expect(of({ min: 2, default: [{ a: "kept" }] })).toEqual([{ key: "d0", values: { a: "kept" } }, { key: "m1", values: { a: "?" } }]);
+    // Drawn: one empty row, not "None yet".
+    const out = html({ tree: treeOf([form(list({ name: "l", label: "Replies", add: "Add a reply", min: 1 }, field({ name: "a", label: "Reply" })))]) });
+    expect((out.match(/class="dash-flist-row"/g) ?? []).length).toBe(1);
+    expect(out).not.toContain("None yet");
+  });
+  it("draws a number in a form as a compact box, wider only for a long max", () => {
+    expect(numberWidth({})).toBe("120px");
+    expect(numberWidth({ min: 0, max: 60 })).toBe("120px");
+    expect(numberWidth({ max: 1_000_000_000_000 })).toBe("calc(14ch + 26px)");
+    expect(numberWidth({ min: -999_999_999 })).toBe("calc(11ch + 26px)");
+    const out = html({ tree: treeOf([form(field({ name: "n", label: "XP", type: "number", max: 1000, default: 15 }))]) });
+    expect(out).toMatch(/<input id="[^"]+" class="dash-input" type="number"[^>]*style="width:120px"/);
+  });
+  it("shows no unsaved changes bar while nothing has changed", () => {
+    const out = html({ tree: treeOf([form({ t: "Field", p: { name: lit("m"), label: lit("Message"), type: lit("text"), default: { data: 0, path: ["message"] } } })], [{ name: "welcome", args: {} }]), data: { 0: ready({ message: "Hi" }) } });
+    expect(out).toContain('value="Hi"');
+    expect(out).not.toContain("dash-save");
   });
 });

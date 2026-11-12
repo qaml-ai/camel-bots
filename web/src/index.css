@@ -3225,6 +3225,24 @@
   .dash-modal-scroll[data-top] { box-shadow: inset 0 1px 0 var(--border); }
   .dash-modal-scroll[data-more] { box-shadow: inset 0 -1px 0 var(--border); }
   .dash-modal-scroll[data-top][data-more] { box-shadow: inset 0 1px 0 var(--border), inset 0 -1px 0 var(--border); }
+
+  /* A number in a Form is a compact box (actions.tsx, `numberWidth`), never wider than its form. */
+  .dash-field > input.dash-input[type="number"] { max-width: 100%; }
+  /* A Form's unsaved changes bar in a row's window (window.tsx): the last thing in its body, kept 12px over its bottom
+     (just over the footer) while the body scrolls; the long words and roomier buttons by the window's own width. A
+     field the keyboard brings into view stops above it. */
+  .dash-window-body > .dash-save-slot { bottom: 12px; padding: 0; }
+  .dash-window-body:has(> .dash-save-slot > .dash-save) { --dash-save-room: 100px; }
+  .dash-window-body:has(> .dash-save-slot .dash-save-alert) { --dash-save-room: 160px; }
+  .dash-window-body :is(input, textarea, button, a, [tabindex]) { scroll-margin-bottom: var(--dash-save-room, 0px); }
+  @container dash-win (min-width: 480px) {
+    .dash-save-long { display: inline; }
+    .dash-save-short { display: none; }
+    .dash-save-bar { column-gap: 12px; padding: 10px 10px 10px 16px; }
+    .dash-save-text { padding: 8px 0; }
+    .dash-save-acts { column-gap: 12px; }
+    .dash-save-reset { min-height: 36px; padding: 0 4px; }
+  }
 }
 /* ==== end bot dashboards ==== */
 
