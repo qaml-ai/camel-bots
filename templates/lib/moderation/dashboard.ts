@@ -660,8 +660,9 @@ async function caseDetail(args: Args, who: PageCaller, ctx: Ctx, core: ModCore):
     can_stop: Boolean(appeal) && await view.staff() && !await stopped(ctx, guild, c.user_id),
     // A ban a newer case changed since doesn't stand, whatever its own status (standingBans).
     stands_line: c.kind === "ban" && c.status === "right" && !reach.standing.has(c.case_id) ? PAGE.stands.banChanged : stands(c, handled, kind === "safety") };
-  // A flag still open has the buttons its Needs a look row has, with their lines (openRows).
-  const flag = c.status === "open" && ["unsure", "safety", "minorsHeld"].includes(kind ?? "") && await view.staff();
+  // A flag still open has the buttons its Needs a look row has, with their lines (openRows), while Needs a look holds it
+  // (its 30 days: older ones are History's alone).
+  const flag = c.status === "open" && c.at > now - LOOK_MS && ["unsure", "safety", "minorsHeld"].includes(kind ?? "") && await view.staff();
   const deleted = (notesOf(c).embed?.title ?? "").startsWith("Deleted ·");
   Object.assign(row, { can_remove: flag && kind === "unsure", can_fine: flag && kind === "unsure", can_onit: flag && kind === "safety", can_joke: flag && kind === "safety",
     can_delete: flag && kind === "minorsHeld" && !deleted });

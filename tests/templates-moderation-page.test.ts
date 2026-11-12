@@ -480,6 +480,17 @@ test("Needs a look holds the open cases of the last 30 days: a removal and an ur
   assert.equal((await read(rig, "case", { case: 1 })).stands_line, "Nobody has looked yet.", "the 31-day-old urgent flag is still open, in History");
 });
 
+// Security round three, ruling 43: the case window's flag buttons keep Needs a look's 30 days.
+test("an Unsure flag 31 days old, still open, has no Remove it or It's fine in its case window (History's alone); one 29 days old has both", options, async () => {
+  const rig = await rigWith();
+  opened.push(rig);
+  const now = Date.now(), card = JSON.stringify({ kind: "unsure", embed: { title: "Unsure · Be respectful", fields: [] } });
+  for (const [id, days] of [[1, 31], [2, 29]] as const) insertCase(rig, { case_id: id, user_id: IDS.cy, user_name: "Cy", kind: "unsure", rule_id: "respect", status: "open", channel_id: B,
+    message_id: `21000000000000050${id}`, text: id === 1 ? "" : CY_TEXT, notes: card, at: now - days * DAY });
+  assert.deepEqual(trueOf(await read(rig, "case", { case: 1 }), CASE_FLAGS), []);
+  assert.deepEqual(trueOf(await read(rig, "case", { case: 2 }), CASE_FLAGS), ["can_remove", "can_fine"]);
+});
+
 // Look ruling 18: an Unsure case says where the AI acts in plain words, on its card and in its window, a card kept
 // from before (its Why field) too.
 test("an Unsure case window says \"It removes a message on its own when it's 90% sure.\", for a card drawn now and one kept with the old words", options, async () => {
