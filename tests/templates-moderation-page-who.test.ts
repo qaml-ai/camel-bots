@@ -585,7 +585,7 @@ test("a manager of a server reached by a public link that hasn't allowed the bot
 
 const INPUTS: Record<string, string[]> = {
   moderation_overview: [], moderation_cases: ["by", "limit", "member", "page", "q", "view", "what", "when"], moderation_people: ["limit", "page", "q", "who"],
-  moderation_person: ["member"], moderation_case: ["case"], moderation_answer: ["answer", "case", "strike"], moderation_undo: ["case"],
+  moderation_person: ["member"], moderation_case: ["case"], moderation_answer: ["answer", "case", "strike"], moderation_undo: ["case", "cases"],
   moderation_unstrike: ["case"], moderation_act: ["delete", "length", "member", "note", "reason", "what"], moderation_appeal: ["answer", "case", "note"],
   moderation_allow_appeals: ["member"], moderation_raid: ["accounts", "raid", "what"],
 };

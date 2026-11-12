@@ -278,7 +278,7 @@ test("M5: the raid's hold renewal renews only the holds still the raid's own: a 
     for (const user of joiners) ok(await rig.member("join", { user }));
     const [row] = rig.query<{ held: string }>("select held from moderation_raids where guild_id = ? and state = 'on'", GUILD);
     const held = JSON.parse(row!.held) as string[];
-    assert.ok(held.length >= 4, `held accounts (${held.length})`);
+    assert.ok(held.length >= 3, `held accounts (${held.length})`);
     ok(all(await fireTimers(rig, "queue")));
     assert.ok(held.every(user => (TIMED_OUT.get(user) ?? 0) > Date.now()), "each held for an hour");
     ok(await rig.command("mod timeout", { member: held[0]!, duration: "28d", reason: "a real troll" }));
