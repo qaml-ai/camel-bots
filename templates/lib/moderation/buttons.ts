@@ -19,7 +19,7 @@ import { mayDo } from "./exempt.ts";
 import { refusalWords, respond } from "./respond.ts";
 import { MAX_TIMEOUT, addNote, historyCard, removeStrike, staffAct, undoStaff, type StaffAction } from "./commands.ts";
 import type { ModCore, ModSettings } from "./settings.ts";
-import { formText, isId, mayTakeBack, notStaff, refuse, type Actor, type Result } from "./staff.ts";
+import { formText, isId, mayActOnNow, mayTakeBack, notStaff, refuse, type Actor, type Result } from "./staff.ts";
 
 /** A rule learning from staff: its line moved (bounded), and an example the second look reads ("Not like this"). */
 export async function learn(ctx: Ctx, server: Server, rule: Rule | undefined, move: number, example?: { text: string; by: string; byName: string }): Promise<boolean> {
@@ -151,8 +151,8 @@ export async function removeFlagged(ctx: Ctx, core: ModCore, guild: string, acto
   // The rule's response (its strike, timeout or step) is the bot's, as the server's rule, but staff pick it: only for a
   // member below them, as their own Time out is (someone promoted since the flag isn't).
   if (!only && rule) {
-    const refused = await core.mayActOn(guild, actor.id, c.user_id, "act on");
-    if (refused) return refuse("target", refused);
+    const refused = await mayActOnNow(core, guild, actor.id, c.user_id, "act on");
+    if (refused) return refused;
   }
   // A right call, then the rule's response or the delete. Claimed first, so a second call finds it handled. If Discord
   // then refuses the delete, the case is open again and the caller is told why: nothing is marked deleted that wasn't.

@@ -18,7 +18,7 @@ import { appealFor, dmCard, removalDm, takeBackRemoval } from "./respond.ts";
 import { setupCommand } from "./setup.ts";
 import { rulesCommand } from "./rules.ts";
 import type { ModCore, ModSettings } from "./settings.ts";
-import { isId, mayTakeBack, notStaff, refuse, type Actor, type Result } from "./staff.ts";
+import { isId, mayActOnNow, mayTakeBack, notStaff, refuse, type Actor, type Result } from "./staff.ts";
 
 export type Person = { id: string; name: string; avatar?: string };
 export interface StaffAction { action: "warn" | "timeout" | "kick" | "ban" | "unban"; reason: string; ms?: number; deleteSeconds?: number; banFor?: number }
@@ -83,8 +83,8 @@ export async function staffAct(ctx: Ctx, core: ModCore, server: Server, settings
   // A strike's step would kick or ban them: /mod warn, a card and the page share this one check.
   if (what.action === "warn" && (await orNull(core.member(guild, target.id)))?.bot) return refuse("target", REPLY.botStrikes);
   if (what.action !== "unban") {
-    const refused = await core.mayActOn(guild, actor.id, target.id, verb);
-    if (refused) return refuse("target", refused);
+    const refused = await mayActOnNow(core, guild, actor.id, target.id, verb);
+    if (refused) return refused;
   }
   const facts = await serverFacts(ctx, server);
   const lifting = what.action === "timeout" && !what.ms;

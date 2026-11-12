@@ -416,6 +416,30 @@ test("L11: History's Remove a strike from a stale card, on a strike undone since
   } finally { rig.close(); }
 });
 
+// ── Code review L12: a role-order read Discord doesn't answer refuses in words, for every moderator ──
+
+test("L12: a moderator's Undo, Remove it and Warn when Discord doesn't answer the member read for role order: refused \"Discord didn't answer. Try again in a minute.\" on the card and the page, and nothing is done", options, async () => {
+  const rig = await rigWith();
+  try {
+    const flag = await unsureFlag(rig, CY);
+    decideWith(rig, {});
+    ok(await rig.command("mod timeout", { member: IDS.bo, duration: "1h", reason: "loud" }));
+    const timeout = lastCase(rig, IDS.bo);
+    const mo = moderator(rig, "Mo", ["manageServer", "timeout", "kick", "ban", "manageMessages"]);
+    const words = "Discord didn't answer. Try again in a minute.";
+    const before = cases(rig);
+    rig.refusals.set("fetchMember", "Discord is unavailable");
+    const cards = [await press(rig, `moderation:sundo:${timeout}`, cardOf(rig, timeout), { user: mo }), await press(rig, `moderation:rm:${flag}`, cardOf(rig, flag), { user: mo })];
+    for (const run of cards) assert.equal(replyText(run), words);
+    for (const [name, args] of [["undo", { case: timeout }], ["answer", { case: flag, answer: "remove" }], ["act", { member: IDS.bo, what: "warn", reason: "x" }]] as const) {
+      refused(await asManager(rig, mo, "method", name, args), words);
+    }
+    rig.refusals.delete("fetchMember");
+    assert.deepEqual(cases(rig), before, "nothing done");
+    assert.deepEqual(cards.flatMap(run => [...calls(run, "timeout"), ...calls(run, "deleteMessage")]), []);
+  } finally { rig.close(); }
+});
+
 // ── Code review M5: a raid's hold renewal never cuts or brings back a timeout staff set ──
 
 test("M5: the raid's hold renewal renews only the holds still the raid's own: a held account Ada timed out for 28 days keeps it, one she let go stays free, the rest are held another hour", options, async () => {
