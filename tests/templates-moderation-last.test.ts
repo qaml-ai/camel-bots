@@ -268,6 +268,29 @@ test("M4: a removal merged onto Bo's card after Undo's window opened is left: th
   } finally { rig.close(); }
 });
 
+// ── Code review L1: the accepted appeal's DM says the timeout is lifted only when it was ──
+
+test("L1: an accepted appeal on a removal whose step timed them out: lifted, the DM says so; lengthened by staff since, or refused by Discord, it says nothing of a timeout", options, async () => {
+  const rig = await rigWith(["moderation"], { steps: "1 = 10m" });
+  try {
+    const mika = newAccount(300, "Mika"), lee = newAccount(300, "Lee");
+    const [bo, mi, le] = [await aiRemoval(rig, BO), await aiRemoval(rig, mika), await aiRemoval(rig, lee)];
+    decideWith(rig, {});
+    assert.ok([bo, mi, le].every(id => cases(rig).find(c => c.case_id === id)!.timed_out_until > Date.now()), "each strike's step timed them out");
+    for (const [id, person] of [[bo, BO], [mi, mika], [le, lee]] as const) ok(await appealFrom(rig, id, person));
+    ok(await rig.command("mod timeout", { member: mika.id, duration: "28d", reason: "worse since" }));
+    const told = async (id: number) => {
+      const run = await method(rig, "appeal", { case: id, answer: "accept" });
+      ok(run);
+      return dms(run).join("");
+    };
+    assert.match(await told(bo), /accepted your appeal\. Your timeout is lifted\./);
+    assert.doesNotMatch(await told(mi), /timeout/, "Mika's 28 days stay, and the DM doesn't say otherwise");
+    rig.refusals.set("timeout", "Discord won't let the bot time out that member: its app's highest role must be above the member's");
+    assert.doesNotMatch(await told(le), /timeout/, "Discord refused the lift");
+  } finally { rig.close(); }
+});
+
 // ── Code review M5: a raid's hold renewal never cuts or brings back a timeout staff set ──
 
 test("M5: the raid's hold renewal renews only the holds still the raid's own: a held account Ada timed out for 28 days keeps it, one she let go stays free, the rest are held another hour", options, async () => {
