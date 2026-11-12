@@ -331,7 +331,7 @@ for (const lang of ["en", "fr", "ja"] as const) {
       await page.keyboard.press("Escape");
       await expect(panelWindow).toBeVisible();
       // Saved from the bar: everything works again, and Update posts the new title.
-      await windowBar.getByRole("button", { name: "Save changes" }).click();
+      await windowBar.locator(".dash-save-do").click();
       await expect(page.locator('[data-sonner-toast][data-type="success"]', { hasText: "Saved. Press Update to show it in Discord." })).toBeVisible();
       await expect(windowBar).toHaveCount(0);
       await expect(panelWindow.getByLabel("Title", { exact: true })).toHaveValue("Pick your roles below");
