@@ -650,7 +650,7 @@ Never add `storage: "server"` to a bot that already has data, or to a template b
 On its own app, a bot with one database shows only its Settings in servers its owner or editors don't own; per-server storage is what keeps its pages there, so give a new public bot `storage: "server"` from the start.
 
 ## Pages
-<!-- index: pages: before a bot's web page: tables, charts, cards, row windows -->
+<!-- index: pages: before a bot's web page: tables, charts, cards, windows -->
 A page is `ui/<id>.tsx` (`ui/index.tsx` first): only `@camel/ui` imports and `export default (<Page>…</Page>)`.
 Components: Page, Section, Text, Stat, Progress, Table, List, Chart, Form+Field, FieldList, Switch, Button, Tabs+Tab, Image, Settings, Person, Tag, DiscordLink, Window, Message.
 Values are literals, `config.KEY`, `bot.data("name", args)` and its fields, or the row in `(row) => …` under List or Table. No other code: compute in the data handler, format with `format` (percent takes 0.25).
@@ -670,7 +670,7 @@ Anything that changes things (forms, field types, lists of rows, switches, reord
 One `<Settings />` per page or Tab. A bot without `ui/` gets a Settings page. After saving, run preview_ui as owner then member, fix problems, then point to its page on bots.camelai.com, and admins to Settings → Server settings.
 
 ## Page forms
-<!-- index: pages-forms: before a page that changes things: forms, field types, row lists, switches, reorder -->
+<!-- index: pages-forms: before a page that changes things: forms, switches, reorder -->
 `<Form action={bot.method("save")} args={{ id: row.id }} submit="Save">` holds `<Field>`s, sent beside `args`. A Field has `name`, `label`, `hint="help under it"`, `default`, `required`.
 `type`: text (`multiline`), number (`min`, `max`), boolean, select (`choices={[{ label, value }]}`, or from data: `choices={bot.data("shop").items}`), duration (ms), date (`YYYY-MM-DD`), datetime (UTC ISO), time (`"18:00"`), color (a number, as an embed's `color`), emoji (😀 or `<:name:id>`); and for guildAdmin methods channel, role, member (ids; `channelTypes={["text"]}`). `multiple` sends a list: several picks, or words as chips on text (at most `max`).
 `zone={config.tz}` (a timezone setting) on date, datetime and time picks in that zone; say the zone in the `hint` too.
