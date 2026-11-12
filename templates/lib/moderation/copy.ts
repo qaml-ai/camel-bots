@@ -376,7 +376,7 @@ export const PAGE = {
   short: { ban: "Banned", kick: "Kicked", timeout: "Timed out", warn: "Warned" } as Readonly<Record<string, string>>,
   upper: (text: string) => text.replace(/^./, first => first.toUpperCase()),
   sentence: (words: string): string => `${PAGE.upper(words)}.`,
-  bot: "the bot", moderator: "a moderator",
+  you: "you", bot: "the bot", moderator: "a moderator",
   /** A staff member by their plain name: a page shows no mention, and an @ in plain text reads as one. */
   staffName: (name: string) => name,
   by: (who: string) => `by ${who}`,

@@ -82,7 +82,8 @@ function caseWords(c: Case, length: string): { what: string; headline: string; b
 }
 
 function stands(c: Case, who: string, safety: boolean): string {
-  const name = PAGE.upper(who);
+  // A sentence starts with a capital, but a name keeps its own case ("kai said it was the right call.").
+  const name = [PAGE.you, PAGE.bot, PAGE.moderator].includes(who) ? PAGE.upper(who) : who;
   switch (c.status) {
     case "open": return PAGE.stands.open;
     case "right": return c.by_id ? PAGE.stands.still : c.handled_by ? PAGE.stands.right(name) : PAGE.stands.marked;
@@ -284,13 +285,13 @@ function channelsOf(ctx: Ctx, guild: string) {
 }
 
 async function handledName(ctx: Ctx, core: ModCore, who: PageCaller, c: Case): Promise<string> {
-  if (c.handled_by === who.user.id) return "you";
-  if (!c.handled_by) return "a moderator";
+  if (c.handled_by === who.user.id) return PAGE.you;
+  if (!c.handled_by) return PAGE.moderator;
   const member = await core.member(who.guild.id, c.handled_by).catch(() => null);
   if (member?.name && bare(member.name)) return bare(member.name);
   const [row] = await ctx.sql.query<{ by_name: string }>(
     "select by_name from moderation_cases where guild_id = ? and by_id = ? and by_name != '' order by case_id desc limit 1", who.guild.id, c.handled_by);
-  return bare(row?.by_name ?? "") || "a moderator";
+  return bare(row?.by_name ?? "") || PAGE.moderator;
 }
 
 async function midnight(core: ModCore, guild: string, now: number): Promise<number> {

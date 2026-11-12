@@ -481,6 +481,21 @@ test("Needs a look holds the open cases of the last 30 days: a removal and an ur
   assert.equal((await read(rig, "case", { case: 1 })).stands_line, "Nobody has looked yet.", "the 31-day-old urgent flag is still open, in History");
 });
 
+// Look ruling 6: a name keeps its case at the start of a sentence; only the module's own words take a capital.
+test("where a case stands names staff as they wrote their name: \"kai said it was the right call.\", and \"You said …\" for the viewer", options, async () => {
+  const rig = await rigWith();
+  opened.push(rig);
+  const now = Date.now(), KAI = "300000000000000021", card = JSON.stringify({ kind: "removal", embed: { title: "Right call · Removed · No blocked words", fields: [] } });
+  insertCase(rig, { case_id: 1, user_id: IDS.cy, user_name: "Cy", kind: "note", by_id: KAI, by_name: "kai", reason: "Watch", status: "right", at: now - DAY });
+  insertCase(rig, { case_id: 2, user_id: IDS.bo, user_name: "Bo", kind: "remove", rule_id: "words", status: "right", handled_by: KAI, notes: card, at: now - HOUR });
+  insertCase(rig, { case_id: 3, user_id: IDS.bo, user_name: "Bo", kind: "remove", rule_id: "words", status: "right", handled_by: IDS.ada, notes: card, at: now });
+  rig.inServer.set(`${GUILD}:${KAI}`, null);
+  try {
+    assert.equal((await read(rig, "case", { case: 2 })).stands_line, "kai said it was the right call.");
+    assert.equal((await read(rig, "case", { case: 3 })).stands_line, "You said it was the right call.");
+  } finally { rig.inServer.delete(`${GUILD}:${KAI}`); }
+});
+
 // Security round three, ruling 43: the case window's flag buttons keep Needs a look's 30 days.
 test("an Unsure flag 31 days old, still open, has no Remove it or It's fine in its case window (History's alone); one 29 days old has both", options, async () => {
   const rig = await rigWith();
