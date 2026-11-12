@@ -11,9 +11,8 @@ export { landing, moved } from "./row-drag";
  * `{ ...reorderArgs, ids }`: every row's id in the new order, once for each drop.
  *
  * A row starts with a handle, Discord's six dots, seen when the row is pointed at and always on a touch screen. Dragged
- * with a pointer (row-drag.ts, shared with FieldList), a see-through copy of the row follows the pointer while the row
- * stays faded in its place, and a 2px blurple line under the copy shows where it lands, as Discord's role and channel
- * lists do. On a phone a long press on the handle starts the drag, and the page does not scroll while it lasts.
+ * with a pointer (row-drag.ts, shared with FieldList), a copy of the row follows the pointer while the row stays
+ * faded in its place, and a 2px blurple line over it shows where it lands, as Discord's role and channel lists do. On a phone a long press on the handle starts the drag, and the page does not scroll while it lasts.
  * The handle is a button for the keyboard: Space picks the row up, the arrows move it, Space drops it, Escape puts it
  * back; Alt with an arrow moves the row that has the focus at once. A hidden line says where it is ("Moved to 3 of
  * 7."). The new order shows at once; when the call fails the rows go back and the words show in the toast. Pointer

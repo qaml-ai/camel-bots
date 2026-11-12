@@ -5,7 +5,7 @@ import { KIT4_PARTS_TREES, kit4PartsBook, kit4PartsCall, kit4PartsData } from "@
 import type { CallResult, DataState } from "./host";
 import { parsePageMarkdown, parseMarkdown, plainText, flatInline } from "./markdown";
 import { gripKey, landing, moved, MOST_REORDERED, reorderable, reorderSpec, type GrabState } from "./reorder";
-import { countWords } from "./render";
+import { countWords, fitMarkdownColumns, MARKDOWN_BUDGET } from "./render";
 import { pressedView, Saves } from "./saves";
 import { dragPlace, linePlace } from "./row-drag";
 import { html, lit, ready, treeOf } from "./test-host";
@@ -340,6 +340,56 @@ describe("markdown on a page (spec 7)", () => {
     expect(out).toMatch(/<span class="dash-md-size" aria-hidden="true"><span data-piece="">Big<\/span><span data-piece=""> <\/span><span data-piece=""><strong class="dash-dcm-b">Rules<\/strong><\/span>/);
     expect(out).toContain('<span class="dash-cell-text">**Rules**</span>');
     expect(plainText(flatInline(parsePageMarkdown("> **a**\n```\nb\nc\n```")))).toBe("a b c");
+  });
+});
+
+describe("markdown columns take their column's room (critic 2, item 2)", () => {
+  /**
+   * A table as fitMarkdownColumns measures it: 500px of other columns and one markdown column of 400px of words, its
+   * cap the wrap's `--dash-md-max`; the table stretches to its box when it is narrower. The heading's own width is
+   * what the column gets when the table fits at 240.
+   */
+  function table(box: number) {
+    const vars = new Map<string, string>();
+    const cap = () => { const value = vars.get("--dash-md-max"); return value === undefined ? 240 : value === "none" ? Infinity : parseFloat(value); };
+    const width = () => 500 + Math.min(400, cap());
+    const head = { getBoundingClientRect: () => ({ width: Math.max(width(), box) - 500 + 32 }) };
+    const wrap = {
+      get scrollWidth() { return Math.max(width(), box); },
+      clientWidth: box,
+      querySelectorAll: () => [head],
+      style: { setProperty: (name: string, value: string) => vars.set(name, value), removeProperty: (name: string) => vars.delete(name) },
+    } as unknown as HTMLElement;
+    return { wrap, cap: () => vars.get("--dash-md-max") };
+  }
+  const computed = globalThis.getComputedStyle;
+  it("leaves the cap off when the table fits, raises it to the column when 240 fits, and goes down to 160 before scrolling", () => {
+    globalThis.getComputedStyle = (() => ({ paddingLeft: "16px", paddingRight: "16px" })) as unknown as typeof getComputedStyle;
+    try {
+      const wide = table(1000);
+      fitMarkdownColumns(wide.wrap);
+      expect(wide.cap()).toBe("none");
+      const roomy = table(800);
+      fitMarkdownColumns(roomy.wrap);
+      expect(roomy.cap()).toBe("300px");
+      const tight = table(700);
+      fitMarkdownColumns(tight.wrap);
+      expect(tight.cap()).toBe("200px");
+      const narrow = table(600);
+      fitMarkdownColumns(narrow.wrap);
+      expect(narrow.cap()).toBe("160px");
+    } finally {
+      globalThis.getComputedStyle = computed;
+    }
+  });
+});
+
+describe("a drawing budget for markdown Texts (security a2, finding 5)", () => {
+  it("draws the page's first markdown Texts whole and the rest as one line each, a list's rows counted as Messages are", () => {
+    const rows = Array.from({ length: 150 }, (_, i) => ({ id: i, w: `**Row ${i}** ||secret||` }));
+    const out = html({ tree: tree([node("List", { of: data(0), limit: lit(150) }, undefined, { row: node("Text", { format: lit("markdown") }, [row("w")]) })], 1), data: { 0: ready(rows) } });
+    expect(out.match(/class="dash-text-md text-sm"/g)).toHaveLength(MARKDOWN_BUDGET);
+    expect(out.match(/class="dash-text-md is-line text-sm"/g)).toHaveLength(150 - MARKDOWN_BUDGET);
   });
 });
 

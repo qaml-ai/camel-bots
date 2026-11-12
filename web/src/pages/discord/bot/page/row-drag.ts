@@ -6,9 +6,10 @@ import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent, ty
  *
  * - The handle starts it: a mouse once it moves 3px; a finger once it has been held still 350 ms (moving 8px first is a
  *   swipe, not a drag), and while a finger drags the page doesn't scroll.
- * - A see-through copy of the row (85%) follows the pointer, kept between the first row's top and the last row's
- *   bottom; the row itself stays in its place at 40% (`data-drag-ghost`); a 2px blurple line under the copy shows where
- *   it lands, inside the rows. Near the top or bottom of what scrolls, it scrolls.
+ * - A solid copy of the row follows the pointer, kept between the first row's top and the last row's bottom; the row
+ *   itself stays in its place at 40% (`data-drag-ghost`); a 2px blurple line over everything shows where it lands,
+ *   inside the rows. Near the top or bottom of what scrolls, it scrolls. A press on a handle takes no focus, and
+ *   another row's handle that had it lets it go.
  * - Its listeners are on `document` while it lasts. A drop calls `onDrop` (only when the row lands somewhere new).
  *   Everything else ends it with nothing changed: a pointer cancel, a lost pointer capture, the row or the handle
  *   leaving the page, the hook's part unmounting, and Escape, which is caught on `window` in the capture phase and
@@ -148,6 +149,12 @@ export function useRowDrag({ body, frame, enabled, onDrop }: RowDragOptions): Ro
     if (!enabled || ending.current || (event.pointerType === "mouse" && event.button !== 0)) return;
     event.preventDefault();
     const grip = event.currentTarget, pointer = event.pointerId, touch = event.pointerType !== "mouse";
+    // The press takes no focus (no text is chosen as it drags), so another row's handle that has it (a key moved that
+    // row) lets it go: no ring stays on a row that isn't moving.
+    const focused = document.activeElement;
+    const rowOf = (element: Element) => element.closest("[data-drag-key]");
+    if (focused instanceof HTMLElement && focused !== grip && focused.tagName === grip.tagName && focused.className === grip.className
+      && body.current?.contains(focused) && rowOf(focused) !== rowOf(grip)) focused.blur();
     const x0 = event.clientX, y0 = event.clientY;
     try { grip.setPointerCapture(pointer); } catch { /* an old browser: the moves still come to the page */ }
     let started: { row: HTMLElement; from: number; spots: Spot[]; startY: number; lastY: number; scroller: HTMLElement | null; raf: number; copy: HTMLElement; line: HTMLElement } | null = null;

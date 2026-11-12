@@ -70,6 +70,11 @@ for (const width of [1920, 1440, 1100, 390]) {
     await part(replies, `k4p-24-replies-hover-${width}`);
     await page.getByRole("switch", { name: "how do i get roles" }).click();
     await expect(page.getByRole("switch", { name: "how do i get roles" })).toBeChecked();
+    // With room, a markdown cell is cut only at its column's edge (critic 2): the cap is off or the column's own width.
+    if (width >= 1440) {
+      const cap = await replies.locator(".dash-table-wrap").evaluate(wrap => getComputedStyle(wrap).getPropertyValue("--dash-md-max").trim());
+      expect(cap === "none" || parseFloat(cap) > 240).toBe(true);
+    }
 
     // The keyboard: Space picks !rules up, two downs move it, Space drops it, saved once.
     await page.getByRole("button", { name: "Move !rules" }).focus();
@@ -98,8 +103,15 @@ for (const width of [1920, 1440, 1100, 390]) {
     await page.mouse.move(from.x + from.width / 2, from.y - 10, { steps: 4 });
     await page.mouse.move(from.x + from.width / 2, top.y + 6, { steps: 8 });
     await expect(page.locator(".dash-drop-line")).toBeVisible();
-    // A see-through copy follows the pointer; the row stays in its slot, faded.
+    // A solid copy follows the pointer, the line drawn over it; the row stays in its slot, faded. The handle a key moved
+    // before lets the focus go: no ring on a row that isn't moving.
     await expect(replies.locator("table.dash-drag-copy")).toBeVisible();
+    await expect(page.getByRole("button", { name: "Move !rules" })).not.toBeFocused();
+    const layers = await replies.evaluate(card => {
+      const line = card.querySelector(".dash-drop-line"), copy = card.querySelector(".dash-drag-copy");
+      return line && copy ? { line: Number(getComputedStyle(line).zIndex), copy: Number(getComputedStyle(copy).zIndex), opacity: getComputedStyle(copy).opacity } : null;
+    });
+    expect(layers && layers.line > layers.copy && layers.opacity === "1").toBe(true);
     await expect(replies.locator("tbody tr[data-drag-ghost]")).toHaveCount(1);
     await page.waitForTimeout(100);
     await part(replies, `k4p-26-replies-dragging-${width}`);
