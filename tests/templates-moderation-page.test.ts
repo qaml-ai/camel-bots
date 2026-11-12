@@ -631,7 +631,7 @@ test("the can_* flags follow the card's kind: removal and urgent Right call and 
   assert.deepEqual(trueOf(await read(second.rig, "case", { case: second.held }), CASE_FLAGS), ["can_undo", "can_delete"]);
 });
 
-test("a held Protect minors flag: its row links to the message still up, says it stays up for staff, and offers Delete it and Undo with their lines; its case window has the report line for a message still up", options, async () => {
+test("a held Protect minors flag: its row links to the message still up, says it stays up for staff, and offers Delete it and Undo with their lines (Undo's says the message stays up: look ruling 10); its case window has the report line for a message still up", options, async () => {
   const { rig, kim, held } = await heldBoard();
   const c = stored(rig, held);
   const row = (await read(rig, "cases", { view: "open", limit: 25 })).rows.find((found: Answer) => found.case_id === held);
@@ -639,14 +639,14 @@ test("a held Protect minors flag: its row links to the message still up, says it
     id: held, case_id: held, user_id: KIM.id, name: "Kim", avatar: avatarOf(KIM.id, c.user_avatar), username: KIM.id, at: c.at, tag: "Urgent", tone: "danger",
     text: KIM_TEXT, rule: "Protect minors", channel_id: IDS.general, channel_name: "deleted-channel", message_id: kim, ...aiLine(c),
     note_line: "The message stays up for 10 minutes so staff can report it.", ...flags(["can_undo", "can_delete"]),
-    undo_line: KIM_UNDO, delete_line: "It goes now, not in 10 minutes. Kim stays timed out.",
+    undo_line: `The message stays up. ${KIM_UNDO}`, delete_line: "It goes now, not in 10 minutes. Kim stays timed out.",
   });
   const { why_line, ...detail } = await read(rig, "case", { case: held });
   assert.match(why_line, /^The AI was \d+% sure/);
   assert.deepEqual(detail, {
     has_message: true, text: KIM_TEXT, rule: "Protect minors", channel_id: IDS.general, channel_name: "deleted-channel", message_id: kim, stands_line: "Nobody has looked yet.",
     report_line: "If it's real, report their account to Discord: open their profile, press ⋯ and Report. The bot deletes it 10 minutes after it was posted, so you can report it until then. How to report: dis.gd/report.",
-    can_right: false, can_undo: true, undo_line: KIM_UNDO, can_answer: false, can_accept: false, can_stop: false,
+    can_right: false, can_undo: true, undo_line: `The message stays up. ${KIM_UNDO}`, can_answer: false, can_accept: false, can_stop: false,
     can_remove: false, can_fine: false, can_onit: false, can_joke: false, can_delete: true, delete_line: "It goes now, not in 10 minutes. Kim stays timed out.",
   });
 });

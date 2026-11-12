@@ -432,6 +432,7 @@ export const PAGE = {
   /** A scam's cleanup: the member's other messages of its last 10 minutes, which Undo and Accept put back too. */
   sweptBack: (n: number) => `This also puts back ${n === 1 ? "1 more message" : `${n} more messages`} of theirs that the bot deleted with the scam link.`,
   sorry: (name: string) => `${name} gets a DM that says sorry.`,
+  heldStays: "The message stays up.",
   learns: "The bot will be a little less strict about this rule.",
   nothingChanges: "Nothing else changes.",
   onlyMessage: "Only the message goes.",

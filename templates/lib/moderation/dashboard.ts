@@ -129,7 +129,8 @@ function undoLine(c: Case, name: string, rule: Rule | undefined, settings: ModSe
     if (c.kind === "warn") return [PAGE.strikeOff, c.timed_out_until > now ? PAGE.timeoutLifted : "", lifts ? PAGE.banLifted : ""].filter(Boolean).join(" ");
   }
   const parts = undoParts(c, now, lifts, reach);
-  const lines = parts.length ? [PAGE.sentence(joinList(parts))] : [];
+  // A held message still up stays up: Undo ends its case, so the bot never deletes it (buttons.ts deleteHeld).
+  const lines = [notes.kind === "minorsHeld" && messageUp(c) ? PAGE.heldStays : "", parts.length ? PAGE.sentence(joinList(parts)) : ""].filter(Boolean);
   // The other removals on its card are undone with it (their messages put back too), though their rows say nothing of it.
   const others = reach.filter(one => one.case_id !== c.case_id), back = others.filter(one => goesBack(one, now)).length;
   if (others.length) lines.push(back ? PAGE.alsoBack(back, others.length) : PAGE.alsoUndone(others.length));
