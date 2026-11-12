@@ -1,0 +1,654 @@
+// Giveaways' dashboard reads and actions (page.tsx; words in PAGE, config.ts). Reads stay in this server and change
+// nothing. Actions call the same plain functions as the buttons and commands (joinGiveaway, leaveGiveaway, claimPrize,
+// startGiveaway, endGiveaway, rerollGiveaway, cancelNow), which check the state again at the press.
+//
+// Anyone in the server reads `board` and presses `entry`, for themselves alone. A member sees a giveaway only in a
+// channel Discord says they can view: the distinct channels a list would show (at most VIEW_CHANNELS), one
+// memberPermissions each per call, and the SQL kept to those channels, so paging and totals stay right. A Join makes
+// its free SQL checks first and at most one Discord read of its own (that channel's view); the member facts its rules
+// need come from core's member read at the page's door, which core shares. Manage Server reads `admin` and `preview`
+// and runs `run` and `settings`.
+import type { Ctx, JsonSchema } from "camel-bots";
+import { errorText, fitText, plural, type ModuleUi, type PageCaller } from "../core/index.ts";
+import {
+  ENTRIES_KEPT_MS, GIVEAWAYS_DM, LATE_NOTE_MS, LEVEL_RULE, MAX_ABOUT, MAX_DURATION, MAX_PRIZE, MAX_RUNNING, MAX_TRIES, MAX_WINNERS, MIN_DURATION,
+  NEW_ACCOUNT_WARN_MS, NEW_MEMBER_WARN_MS, PAGE, ROLE_PINGS, TEXT,
+} from "./config.ts";
+import { SETTINGS, type GiveawaySettings, type GiveawaysCore } from "./settings.ts";
+import { getGiveaway, poolTickets, winnersOf, type Giveaway, type Winner } from "./store.ts";
+import { accountMadeAt, accountRefusal } from "./rules.ts";
+import { joinGiveaway, leaveGiveaway, showCount, type Joined } from "./enter.ts";
+import { claimPrize } from "./claim.ts";
+import { startGiveaway, startProblem, type StartOptions } from "./start.ts";
+import { cancelNow, endGiveaway, rerollGiveaway, stoppedAtCap } from "./finish.ts";
+import { current, lengthWords, runningPost } from "./views.ts";
+
+const MINUTE = 60_000, HOUR = 3_600_000, DAY = 86_400_000;
+/** The most channels a member's list asks Discord about, per call: rows in further channels are left out. */
+const VIEW_CHANNELS = 10;
+/** Running cards: every running giveaway (MAX_RUNNING at most, unless the bot's owner raised it). */
+const RUNNING_ROWS = 25;
+const needs = ["manageServer"] as const;
+type Args = Record<string, unknown>;
+type Row = Record<string, string | number | boolean>;
+type Key = Extract<keyof typeof SETTINGS, string>;
+
+const cleanText = (text: string) => text.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, "");
+/** A name without bidi controls (U+202A to U+202E, U+2066 to U+2069, U+200E, U+200F), which would turn a line around. */
+const bare = (name: string) => name.replace(/[‎‏‪-‮⁦-⁩]/g, "");
+/** A stored name (an entry's, a host's), as the page shows it: plain, never a mention. */
+const nameOf = (name: string) => fitText(bare(cleanText(name)).trim(), 80) || "Someone";
+const prizeOf = (g: Pick<Giveaway, "prize">) => fitText(bare(cleanText(g.prize)).trim(), MAX_PRIZE) || PAGE.previewPrize;
+const like = (q: string) => `%${q.replace(/[\\%_]/g, char => `\\${char}`)}%`;
+const ids = (values: readonly (string | number)[]) => JSON.stringify(values);
+
+function pageOf(args: Args, most: number) {
+  const whole = (value: unknown) => typeof value === "number" && Number.isInteger(value) && value >= 1;
+  const page = whole(args.page) ? args.page as number : 1;
+  const limit = Math.min(whole(args.limit) ? args.limit as number : 10, most);
+  return { limit, offset: (page - 1) * limit };
+}
+
+function choice<T extends string>(value: unknown, choices: readonly T[], who: PageCaller, fallback?: T): T {
+  if (value === undefined && fallback !== undefined) return fallback;
+  if (typeof value !== "string" || !choices.includes(value as T)) who.refuse(PAGE.reload);
+  return value as T;
+}
+
+function textArg(value: unknown, who: PageCaller): string {
+  if (value === undefined) return "";
+  if (typeof value !== "string") who.refuse(PAGE.reload);
+  return value;
+}
+
+/** A giveaway's number: a whole number from 1, as the server numbers them. */
+function numberArg(value: unknown, who: PageCaller): number {
+  if (typeof value !== "number" || !Number.isInteger(value) || value < 1) who.refuse(PAGE.reload);
+  return value;
+}
+
+/** A Discord id (a member, a channel, a role): 15 to 21 digits and a 64-bit number, as the host takes one. */
+function idArg(value: unknown, who: PageCaller): string {
+  if (typeof value !== "string" || !/^\d{15,21}$/.test(value) || BigInt(value) >= 2n ** 64n) who.refuse(PAGE.reload);
+  return value;
+}
+
+const search = (args: Args, who: PageCaller) => textArg(args.q, who).trim().slice(0, 100);
+
+/** A wait in words, rounded up (a refusal says when they can enter): "in 3 days", "in 2 hours", "in 5 minutes". */
+function waitWords(ms: number): string {
+  if (ms >= 2 * DAY) return plural(Math.ceil(ms / DAY), "day");
+  if (ms >= HOUR) return plural(Math.ceil(ms / HOUR), "hour");
+  return plural(Math.max(1, Math.ceil(ms / MINUTE)), "minute");
+}
+
+/**
+ * Whether the person using the page can view a channel, as Discord says now: one memberPermissions per channel per
+ * call, kept for the call. A read that fails, someone not in the server, or a server that hasn't allowed the bot to
+ * read roles: not shown. The builder's preview has no Discord, and its test server's channels are everyone's.
+ */
+function channelViews(ctx: Ctx, who: PageCaller) {
+  const seen = new Map<string, Promise<boolean>>();
+  return (channel: string): Promise<boolean> => {
+    if (who.preview) return Promise.resolve(true);
+    let found = seen.get(channel);
+    if (!found) {
+      found = ctx.discord.memberPermissions(who.guild.id, who.user.id, channel).then(held => held?.includes("view") === true, () => false);
+      seen.set(channel, found);
+    }
+    return found;
+  };
+}
+
+/**
+ * The channels a member's list may show: those of the giveaways it would list (`which`: running, or settled ended
+ * ones), the first VIEW_CHANNELS of them in the list's own order, that the person can view.
+ */
+async function shownChannels(ctx: Ctx, who: PageCaller, which: "running" | "ended", can: ReturnType<typeof channelViews>): Promise<string[]> {
+  const rows = which === "running"
+    ? await ctx.sql.query<{ channel_id: string }>("select channel_id, min(ends_at) as soonest from giveaways_giveaways where guild_id = ? and status = 'running' group by channel_id order by soonest limit ?", who.guild.id, VIEW_CHANNELS)
+    : await ctx.sql.query<{ channel_id: string }>("select channel_id, max(ended_at) as latest from giveaways_giveaways where guild_id = ? and status = 'ended' and step = '' group by channel_id order by latest desc limit ?", who.guild.id, VIEW_CHANNELS);
+  const viewable = await Promise.all(rows.map(row => can(row.channel_id)));
+  return rows.filter((_, at) => viewable[at]).map(row => row.channel_id);
+}
+
+/** Whether a round is still being drawn past this winner's row, so it isn't theirs yet (claimPrize's `committed`). */
+const settled = (w: Pick<Winner, "round" | "status" | "out_round">, g: { round: number; step: string }) =>
+  !(w.round === g.round && ["draw", "post", "commit"].includes(g.step)) && !(w.status === "replaced" && w.out_round === g.round && g.step !== "");
+
+/** Whether a win can be claimed now, as Discord offers the button: a claim window still open, or a prize ticket (tickets in the bot). */
+const claimable = (w: Pick<Winner, "status" | "claim_by">, now: number, tickets: boolean) =>
+  w.status === "won" && (w.claim_by !== null ? w.claim_by >= now : tickets);
+
+/** Their chance of winning as it stands, an estimate (winners × their entries over all entries). */
+function chanceLine(g: Giveaway, mine: number): string {
+  if (g.entries <= g.winners) return PAGE.chanceAll(mine);
+  const p = Math.min(1, (g.winners * mine) / Math.max(1, g.tickets));
+  return PAGE.chance(mine, p >= 0.5 ? `${Math.round(p * 100)}%` : `1 in ${Math.max(2, Math.round(1 / p))}`);
+}
+
+// ── The board: anyone in the server ──
+
+/** The rules that hold for every giveaway here, for How entering works. Role lists as ids, each drawn as its role. */
+function rules(s: GiveawaySettings): Record<string, unknown> {
+  return {
+    ...(s.accountAge > 0 ? { account_line: PAGE.ruleAccount(lengthWords(s.accountAge)) } : {}),
+    ...(s.memberAge > 0 ? { member_line: PAGE.ruleMember(lengthWords(s.memberAge)) } : {}),
+    ...(s.blockedRoles.length ? { blocked_line: PAGE.ruleBlocked } : {}), blocked_roles: s.blockedRoles.map(id => ({ id })),
+    ...(s.bonusRoles.length ? { bonus_line: PAGE.ruleBonus(s.bonusEntries) } : {}), bonus_roles: s.bonusRoles.map(id => ({ id })),
+    ...(s.claimTime > 0 ? { claim_rule_line: PAGE.ruleClaim(lengthWords(s.claimTime)) } : {}),
+  };
+}
+
+function runningRow(g: Giveaway & { mine: number }, s: GiveawaySettings, who: PageCaller, now: number): Row {
+  const shut = now >= g.ends_at || g.step !== "", account = accountRefusal(g, s, who.user.id, now);
+  const row: Row = {
+    id: g.number, number: g.number, prize: prizeOf(g), ends_at: g.ends_at, winners: g.winners, entries: g.entries,
+    entered_line: PAGE.entered(g.entries, g.tickets), host: nameOf(g.host_name), channel_id: g.channel_id, message_id: g.message_id,
+    in: g.mine > 0, can_join: !g.mine && !shut && !account, can_leave: g.mine > 0 && !shut,
+  };
+  if (g.about) row.about = fitText(cleanText(g.about), 300);
+  if (g.role_id) row.role_id = g.role_id;
+  if (g.level > 0) row.level = g.level;
+  if (shut) row.closed_line = PAGE.beingDrawn;
+  else if (g.mine) row.chance_line = chanceLine(g, g.mine);
+  else if (account) Object.assign(row, account.from! > g.ends_at ? { cant_line: PAGE.accountThis(lengthWords(s.accountAge)) } : { cant_line: PAGE.accountSoon, enter_from: account.from! });
+  return row;
+}
+
+/** The tiles, the prize to claim, How entering works and the running cards: what the page's top and Running read. */
+async function home(who: PageCaller, ctx: Ctx, core: GiveawaysCore) {
+  const guild = who.guild.id, me = who.user.id, now = Date.now(), s = await core.settings(guild);
+  const channels = await shownChannels(ctx, who, "running", channelViews(ctx, who));
+  const running = channels.length ? await ctx.sql.query<Giveaway & { mine: number }>(
+    `select g.*, coalesce(e.tickets, 0) as mine from giveaways_giveaways g left join giveaways_entries e on e.guild_id = g.guild_id and e.number = g.number and e.user_id = ?
+     where g.guild_id = ? and g.status = 'running' and g.channel_id in (select value from json_each(?)) order by g.ends_at, g.number limit ?`, me, guild, ids(channels), RUNNING_ROWS) : [];
+  const [count] = channels.length ? await ctx.sql.query<{ n: number }>(
+    "select count(*) as n from giveaways_giveaways where guild_id = ? and status = 'running' and channel_id in (select value from json_each(?))", guild, ids(channels)) : [];
+  const [entered] = await ctx.sql.query<{ n: number }>(
+    "select count(*) as n from giveaways_entries e join giveaways_giveaways g on g.guild_id = e.guild_id and g.number = e.number where e.guild_id = ? and e.user_id = ? and g.status = 'running'", guild, me);
+  const wins = await ctx.sql.query<Winner & { number: number; prize: string; g_round: number; step: string }>(
+    `select w.*, g.prize, g.round as g_round, g.step from giveaways_winners w join giveaways_giveaways g on g.guild_id = w.guild_id and g.number = w.number
+     where w.guild_id = ? and w.user_id = ? and g.status = 'ended' and w.status in ('won', 'claimed') order by w.claim_by is null, w.claim_by, w.number`, guild, me);
+  const tickets = core.module("tickets") !== null;
+  const mine = wins.filter(w => settled(w, { round: w.g_round, step: w.step }));
+  const toClaim = mine.filter(w => claimable(w, now, tickets));
+  const first = toClaim[0];
+  return {
+    running_count: count?.n ?? 0, mine: entered?.n ?? 0, to_claim: toClaim.length, wins: mine.length,
+    ...(first ? {
+      claim_giveaway: first.number, claim_label: first.claim_by === null ? PAGE.ticketLabel : PAGE.claimLabel,
+      claim_line: PAGE.claimNotice(prizeOf(first), first.claim_by === null, toClaim.length - 1),
+    } : {}),
+    running: running.map(g => runningRow(g, s, who, now)),
+    ...rules(s),
+  };
+}
+
+/** Yours: their running entries and their wins (to claim first), paged. Their own rows: no Discord read. */
+async function mine(args: Args, who: PageCaller, ctx: Ctx, core: GiveawaysCore) {
+  const guild = who.guild.id, me = who.user.id, now = Date.now(), { limit, offset } = pageOf(args, 25);
+  const entries = await ctx.sql.query<Pick<Giveaway, "number" | "prize" | "channel_id" | "message_id" | "ends_at" | "step"> & { tickets: number }>(
+    `select g.number, g.prize, g.channel_id, g.message_id, g.ends_at, g.step, e.tickets from giveaways_entries e join giveaways_giveaways g on g.guild_id = e.guild_id and g.number = e.number
+     where e.guild_id = ? and e.user_id = ? and g.status = 'running'`, guild, me);
+  const wins = await ctx.sql.query<Winner & Pick<Giveaway, "prize" | "channel_id" | "message_id" | "host_name" | "step"> & { number: number; g_round: number }>(
+    `select w.*, g.prize, g.channel_id, g.message_id, g.host_name, g.round as g_round, g.step from giveaways_winners w join giveaways_giveaways g on g.guild_id = w.guild_id and g.number = w.number
+     where w.guild_id = ? and w.user_id = ? and g.status = 'ended' and w.status in ('won', 'claimed', 'expired', 'replaced') order by w.drawn_at desc limit 1000`, guild, me);
+  const tickets = core.module("tickets") !== null;
+  const rows: Array<Row & { order: number; sort: number }> = [];
+  for (const e of entries) {
+    const shut = now >= e.ends_at || e.step !== "";
+    rows.push({ id: e.number, number: e.number, prize: prizeOf(e), tag: PAGE.tag.in, tone: "success", state_line: shut ? PAGE.beingDrawn : PAGE.youreIn(e.tickets),
+      ends_at: e.ends_at, channel_id: e.channel_id, message_id: e.message_id, can_leave: !shut, can_claim: false, order: 1, sort: e.ends_at });
+  }
+  for (const w of wins) {
+    if (!settled(w, { round: w.g_round, step: w.step })) continue;
+    const can = claimable(w, now, tickets);
+    const [tag, tone, state] = w.status === "claimed" ? [PAGE.tag.claimed, "success", PAGE.claimedIt]
+      : w.status === "expired" ? [PAGE.tag.late, "muted", PAGE.expired]
+        : w.status === "replaced" ? [PAGE.tag.replaced, "muted", PAGE.replaced]
+          : can ? [PAGE.tag.won, "warning", w.claim_by === null ? PAGE.wonTicket : PAGE.wonClaim]
+            : w.claim_by !== null && w.claim_by < now ? [PAGE.tag.late, "muted", PAGE.wonLate] : [PAGE.tag.won, "success", PAGE.wonHost(nameOf(w.host_name))];
+    rows.push({ id: w.number, number: w.number, prize: prizeOf(w), tag, tone, state_line: state, drawn_at: w.drawn_at, channel_id: w.channel_id, message_id: w.message_id,
+      can_leave: false, can_claim: can, ...(can ? { claim_label: w.claim_by === null ? PAGE.ticketLabel : PAGE.claimLabel } : {}),
+      ...(can && w.claim_by !== null ? { claim_by: w.claim_by } : {}), order: can ? 0 : 2, sort: can ? w.claim_by ?? Infinity : -w.drawn_at });
+  }
+  rows.sort((a, b) => a.order - b.order || a.sort - b.sort || (a.number as number) - (b.number as number));
+  return { rows: rows.slice(offset, offset + limit).map(({ order: _order, sort: _sort, ...row }) => row), total: rows.length };
+}
+
+/** A settled giveaway's results, in the Results card's words (names, never mentions). */
+async function resultLines(ctx: Ctx, g: Giveaway, winners: readonly Winner[], tickets: number | undefined, me: string, now: number): Promise<Row> {
+  const names = new Map(winners.map(w => [w.user_id, nameOf(w.name)]));
+  const won = current(winners), purged = now > g.ends_at + ENTRIES_KEPT_MS;
+  const row: Row = {
+    id: g.number, number: g.number, prize: prizeOf(g), ended_at: g.ended_at ?? g.ends_at, drawn_at: g.ended_at ?? g.ends_at,
+    entered_line: PAGE.enteredAll(g.entries, g.tickets),
+    won_line: won.length ? PAGE.wonBy(won.map(w => names.get(w.user_id)!)) : (await stoppedAtCap(ctx, g, winners)) ? PAGE.drawStopped : g.entries ? PAGE.nobodyCould : PAGE.nobodyEntered,
+  };
+  if (won.some(w => w.user_id === me)) row.your_line = PAGE.youWon;
+  else if (!purged) row.your_line = tickets ? PAGE.youWereIn(tickets) : PAGE.youWerent;
+  const claimed = winners.filter(w => w.status === "claimed").map(w => names.get(w.user_id)!);
+  if (claimed.length) row.claimed_line = PAGE.claimedBy(claimed);
+  const redraws = winners.filter(w => w.replaces).map(w => {
+    const old = winners.find(o => o.user_id === w.replaces), oldName = names.get(w.replaces!) ?? "someone";
+    return old?.status === "expired" ? PAGE.redrawClaim(names.get(w.user_id)!, oldName) : PAGE.redrawStaff(names.get(w.user_id)!, oldName);
+  });
+  if (redraws.length) row.redraw_line = redraws.join(" ");
+  const skipped = winners.filter(w => w.status === "skipped").length;
+  if (skipped) row.skipped_line = PAGE.skipped(skipped);
+  if (g.late_ms > LATE_NOTE_MS) row.late_line = PAGE.late(lengthWords(g.late_ms));
+  if (g.ended_by) row.ended_line = PAGE.endedEarly(nameOf(g.ended_by));
+  return row;
+}
+
+/** Results: settled giveaways in channels they can view, newest first, paged, by prize or number. */
+async function ended(args: Args, who: PageCaller, ctx: Ctx) {
+  const guild = who.guild.id, now = Date.now(), q = search(args, who), { limit, offset } = pageOf(args, 25);
+  const channels = await shownChannels(ctx, who, "ended", channelViews(ctx, who));
+  if (!channels.length) return { rows: [], total: 0 };
+  const digits = /^#?\d{1,9}$/.test(q) ? Number(q.replace("#", "")) : -1;
+  const where = `guild_id = ? and status = 'ended' and step = '' and channel_id in (select value from json_each(?)) and (? = '' or number = ? or prize like ? escape '\\' collate nocase)`;
+  const values = [guild, ids(channels), q, digits, like(q)];
+  const found = await ctx.sql.query<Giveaway>(`select * from giveaways_giveaways where ${where} order by ended_at desc, number desc limit ? offset ?`, ...values, limit, offset);
+  const [count] = await ctx.sql.query<{ n: number }>(`select count(*) as n from giveaways_giveaways where ${where}`, ...values);
+  if (!found.length) return { rows: [], total: count?.n ?? 0 };
+  const numbers = ids(found.map(g => g.number));
+  const drawn = await ctx.sql.query<Winner & { number: number }>("select * from giveaways_winners where guild_id = ? and number in (select value from json_each(?)) order by number, round, drawn_at, user_id", guild, numbers);
+  const theirs = await ctx.sql.query<{ number: number; tickets: number }>("select number, tickets from giveaways_entries where guild_id = ? and user_id = ? and number in (select value from json_each(?))", guild, who.user.id, numbers);
+  const mineOf = new Map(theirs.map(row => [row.number, row.tickets]));
+  const rows: Row[] = [];
+  for (const g of found) rows.push(await resultLines(ctx, g, drawn.filter(w => w.number === g.number), mineOf.get(g.number), who.user.id, now));
+  return { rows, total: count?.n ?? 0 };
+}
+
+async function board(args: Args, who: PageCaller, ctx: Ctx, core: GiveawaysCore) {
+  const view = choice(args.view, ["home", "mine", "ended"] as const, who, "home");
+  if (view === "mine") return mine(args, who, ctx, core);
+  if (view === "ended") return ended(args, who, ctx);
+  return home(who, ctx, core);
+}
+
+// ── Joining, leaving and claiming from the page: anyone in the server, for themselves ──
+
+function joinWords(joined: Exclude<Joined, { ok: true }>, s: GiveawaySettings, now: number): string {
+  if ("refused" in joined) {
+    switch (joined.why) {
+      case "account": return joined.from! > joined.g.ends_at ? PAGE.accountThis(lengthWords(s.accountAge)) : PAGE.accountSoonIn(waitWords(joined.from! - now));
+      case "new": return joined.from! > joined.g.ends_at ? PAGE.memberThis(lengthWords(s.memberAge)) : PAGE.memberSoonIn(waitWords(joined.from! - now));
+      case "blocked": return PAGE.blocked;
+      case "role": return PAGE.needRole;
+      case "level": return PAGE.needLevel(joined.g.level, joined.level ?? 0);
+      default: return PAGE.unread;
+    }
+  }
+  if (joined.why === "already") return PAGE.already;
+  return joined.why === "before" ? PAGE.cantSee : PAGE.shut[joined.why];
+}
+
+/**
+ * Join's own Discord read, after the free checks: whether they can view the giveaway's channel now (a role or member
+ * deny included). Someone who can't is refused; so is a server that hasn't allowed the bot to read roles.
+ */
+async function mayView(ctx: Ctx, who: PageCaller, g: Giveaway): Promise<boolean> {
+  if (who.preview) return true;
+  let refusal: string;
+  try {
+    if ((await ctx.discord.memberPermissions(who.guild.id, who.user.id, g.channel_id))?.includes("view")) return true;
+    refusal = PAGE.cantSee;
+  } catch (error) {
+    refusal = errorText(error).startsWith("This server hasn't allowed ") ? PAGE.cantCheck : PAGE.checkFailed;
+  }
+  return who.refuse(refusal);
+}
+
+async function entry(args: Args, who: PageCaller, ctx: Ctx, core: GiveawaysCore) {
+  const action = choice(args.action, ["join", "leave", "claim"] as const, who), number = numberArg(args.giveaway, who);
+  const guild = who.guild.id, now = Date.now();
+  if (action === "join") {
+    const joined = await joinGiveaway(ctx, core, guild, who.user, number, now, g => mayView(ctx, who, g));
+    if (!joined.ok) who.refuse(joinWords(joined, await core.settings(guild), now));
+    // The post's count, batched as the button's (at most one edit every REFRESH_MS in a rush).
+    await showCount(ctx, core, joined.g, joined.s, now);
+    return { done: joined.tickets > 1 ? PAGE.joinedExtra(joined.tickets) : PAGE.joined };
+  }
+  if (action === "leave") {
+    const left = await leaveGiveaway(ctx, guild, who.user.id, number, now);
+    // After the end time Leave changes nothing (the card says "ended" for one being drawn too).
+    if (!left.ok) who.refuse(left.why === "drawing" ? PAGE.shut.ended : PAGE.shut[left.why]);
+    if (!left.tickets) who.refuse(PAGE.notIn);
+    if (left.counted) await showCount(ctx, core, left.counted, await core.settings(guild), now);
+    return { done: PAGE.left(prizeOf(left.g)) };
+  }
+  const claimed = await claimPrize(ctx, core, guild, who.user, number);
+  if (!claimed.ok) who.refuse(PAGE.claim[claimed.why]);
+  const prize = prizeOf(claimed.g), host = nameOf(claimed.g.host_name), ticket = claimed.ticket;
+  return { done: ticket && "opened" in ticket ? PAGE.claimedTicket(prize) : ticket ? PAGE.claimedNoTicket(prize, host) : PAGE.claimed(prize, host) };
+}
+
+// ── Manage: Manage Server ──
+
+function statusTag(g: Pick<Giveaway, "status" | "step" | "ends_at">, now: number): Row {
+  if (g.status === "cancelled") return { tag: PAGE.status.cancelled, tone: "muted" };
+  if (g.step !== "" || (g.status === "running" && now >= g.ends_at)) return { tag: PAGE.status.drawing, tone: "warning" };
+  return g.status === "running" ? { tag: PAGE.status.running, tone: "success" } : { tag: PAGE.status.ended, tone: "default" };
+}
+
+async function summary(who: PageCaller, ctx: Ctx, core: GiveawaysCore) {
+  const guild = who.guild.id, now = Date.now(), s = await core.settings(guild);
+  const [row] = await ctx.sql.query<{ running: number; entries: number; ended_week: number }>(
+    `select coalesce(sum(status = 'running'), 0) as running, coalesce(sum(case when status = 'running' then entries end), 0) as entries,
+       coalesce(sum(status = 'ended' and ended_at >= ?), 0) as ended_week from giveaways_giveaways where guild_id = ?`, now - 7 * DAY, guild);
+  const [waiting] = await ctx.sql.query<{ n: number }>(
+    "select count(*) as n from giveaways_winners w join giveaways_giveaways g on g.guild_id = w.guild_id and g.number = w.number where w.guild_id = ? and g.status = 'ended' and g.step = '' and w.status = 'won' and w.claim_by >= ?", guild, now);
+  return {
+    running: row?.running ?? 0, entries: row?.entries ?? 0, ended_week: row?.ended_week ?? 0, waiting: waiting?.n ?? 0, who_line: PAGE.whoLine,
+    ...(GIVEAWAYS_DM && ROLE_PINGS ? {} : { owner_line: PAGE.ownerLine }),
+    settings: settingsOf(s),
+  };
+}
+
+/** The settings as the Settings form starts on them (a channel left out when there is none). */
+function settingsOf(s: GiveawaySettings) {
+  return {
+    ...(s.channel ? { channel: s.channel } : {}), ...(s.logChannel ? { log_channel: s.logChannel } : {}), ...(ROLE_PINGS && s.pingRole ? { ping_role: s.pingRole } : {}),
+    account_age: s.accountAge, member_age: s.memberAge, blocked_roles: s.blockedRoles, bonus_roles: s.bonusRoles, bonus_entries: s.bonusEntries,
+    claim_time: s.claimTime, message: s.message,
+  };
+}
+
+async function list(args: Args, who: PageCaller, ctx: Ctx) {
+  const show = choice(args.show, ["all", "running", "ended", "cancelled"] as const, who, "all"), q = search(args, who), { limit, offset } = pageOf(args, 50), now = Date.now();
+  const digits = /^#?\d{1,9}$/.test(q) ? Number(q.replace("#", "")) : -1;
+  const where = "guild_id = ? and (? = 'all' or status = ?) and (? = '' or number = ? or prize like ? escape '\\' collate nocase)";
+  const values = [who.guild.id, show, show, q, digits, like(q)];
+  const found = await ctx.sql.query<Giveaway>(
+    `select * from giveaways_giveaways where ${where} order by status = 'running' desc, case when status = 'running' then ends_at end, number desc limit ? offset ?`, ...values, limit, offset);
+  const [count] = await ctx.sql.query<{ n: number }>(`select count(*) as n from giveaways_giveaways where ${where}`, ...values);
+  return {
+    rows: found.map(g => ({ id: String(g.number), number: g.number, title: PAGE.title(g.number, prizeOf(g)), prize: prizeOf(g), channel_id: g.channel_id, message_id: g.message_id,
+      ...statusTag(g, now), at: g.status === "running" ? g.ends_at : g.ended_at ?? g.ends_at, entries: g.entries })),
+    total: count?.n ?? 0,
+  };
+}
+
+async function one(args: Args, who: PageCaller, ctx: Ctx) {
+  const g = await getGiveaway(ctx, who.guild.id, numberArg(args.giveaway, who));
+  if (!g) return who.refuse(PAGE.noSuch);
+  const now = Date.now(), winners = await winnersOf(ctx, g), won = current(winners);
+  const purged = now > g.ends_at + ENTRIES_KEPT_MS, settledEnd = g.status === "ended" && g.step === "";
+  const pool = settledEnd && !purged && g.entries > 0 ? await poolTickets(ctx, g) : 0;
+  const empty = settledEnd ? Math.max(0, g.winners - won.length) : 0;
+  const row: Row = {
+    number: g.number, prize: prizeOf(g), ...statusTag(g, now), channel_id: g.channel_id, message_id: g.message_id, host: nameOf(g.host_name),
+    starts_at: g.starts_at, ends_at: g.ends_at, entered_line: PAGE.enteredAll(g.entries, g.tickets), winners: g.winners,
+    can_end_now: g.status === "running" && g.step === "" && now < g.ends_at,
+    can_finish: g.step !== "" || (g.status === "running" && now >= g.ends_at),
+    can_reroll: settledEnd && !purged && won.length > 0 && pool > 0,
+    can_draw_empty: settledEnd && !purged && empty > 0 && pool > 0,
+    can_cancel: g.status === "running",
+    has_entries: g.entries > 0 && !purged && g.status !== "cancelled",
+  };
+  if (g.about) row.about = fitText(cleanText(g.about), MAX_ABOUT);
+  if (g.role_id) row.role_id = g.role_id;
+  if (g.level > 0) row.level = g.level;
+  if (g.ended_at) row.ended_at = g.ended_at;
+  if (g.status === "cancelled") row.ended_line = g.ended_by ? PAGE.cancelledBy(nameOf(g.ended_by)) : PAGE.cancelledOnly;
+  else if (g.ended_by) row.ended_line = PAGE.endedEarly(nameOf(g.ended_by));
+  if (g.status === "ended") {
+    const names = won.map(w => nameOf(w.name));
+    row.won_line = names.length ? PAGE.wonBy(names) : (await stoppedAtCap(ctx, g, winners)) ? PAGE.drawStopped : g.entries ? PAGE.nobodyCould : PAGE.nobodyEntered;
+  }
+  if (g.redraws) row.redraws_line = PAGE.redraws(g.redraws);
+  if (row.can_finish) row.draw_line = g.tries >= MAX_TRIES ? PAGE.drawStuck : g.busy_since ? PAGE.drawWaiting : PAGE.drawRunning;
+  if (purged && g.status === "ended") row.cleared_line = PAGE.cleared(lengthWords(ENTRIES_KEPT_MS));
+  if (row.can_end_now) row.end_title = PAGE.endTitle(g.number);
+  if (row.can_finish) row.finish_title = PAGE.finishTitle(g.number);
+  if (row.can_draw_empty) Object.assign(row, { empty_title: PAGE.emptyTitle(g.number), empty_line: PAGE.emptyLine(empty) });
+  if (row.can_cancel) Object.assign(row, { cancel_title: PAGE.cancelTitle(g.number), cancel_line: PAGE.cancelLine(prizeOf(g), g.entries) });
+  const choices = row.can_reroll ? won.map(w => ({ label: nameOf(w.name), value: w.user_id })) : [];
+  if (row.can_reroll) Object.assign(row, { reroll_title: PAGE.rerollTitle(g.number), ...(choices.length === 1 ? { reroll_default: choices[0]!.value } : {}) });
+  return { ...row, reroll_choices: choices };
+}
+
+/** Who was drawn, in the order of the draw: what happened to each, and a warning for new accounts. */
+async function drawn(args: Args, who: PageCaller, ctx: Ctx) {
+  const g = await getGiveaway(ctx, who.guild.id, numberArg(args.giveaway, who));
+  if (!g) return { rows: [], total: 0 };
+  const winners = await winnersOf(ctx, g), names = new Map(winners.map(w => [w.user_id, nameOf(w.name)]));
+  const rows = winners.map(w => {
+    const by = winners.find(o => o.replaces === w.user_id);
+    const reason = w.status === "skipped" ? PAGE.skipReason[w.reason] ?? PAGE.skipReason.other!
+      : (w.status === "replaced" || w.status === "expired") && by ? PAGE.replacedBy(names.get(by.user_id)!) : w.reason === "unchecked" ? PAGE.unchecked : "";
+    const account = w.drawn_at - accountMadeAt(w.user_id), joined = w.joined_at === null ? Infinity : w.drawn_at - w.joined_at;
+    const warn = (w.status === "won" || w.status === "claimed") && (account < NEW_ACCOUNT_WARN_MS || joined < NEW_MEMBER_WARN_MS)
+      ? PAGE.newWinner(account < NEW_ACCOUNT_WARN_MS ? lengthWords(Math.max(0, account)) : null, joined < NEW_MEMBER_WARN_MS ? lengthWords(Math.max(0, joined)) : null) : "";
+    return { id: w.user_id, user_id: w.user_id, name: names.get(w.user_id)!, tag: PAGE.drawn[w.status] ?? w.status,
+      tone: w.status === "won" || w.status === "claimed" ? "success" : "muted", drawn_at: w.drawn_at, ...(reason ? { reason_line: reason } : {}), ...(warn ? { warn_line: warn } : {}) };
+  });
+  return { rows, total: rows.length };
+}
+
+/** Who entered, first in first, paged, by name or user ID. Gone 30 days after the end. */
+async function entries(args: Args, who: PageCaller, ctx: Ctx) {
+  const number = numberArg(args.giveaway, who), q = search(args, who), { limit, offset } = pageOf(args, 50);
+  const where = "guild_id = ? and number = ? and (? = '' or user_id = ? or name like ? escape '\\' collate nocase)";
+  const values = [who.guild.id, number, q, q, like(q)];
+  const found = await ctx.sql.query<{ user_id: string; name: string; tickets: number; entered_at: number }>(
+    `select user_id, name, tickets, entered_at from giveaways_entries where ${where} order by entered_at, user_id limit ? offset ?`, ...values, limit, offset);
+  const [count] = await ctx.sql.query<{ n: number }>(`select count(*) as n from giveaways_entries where ${where}`, ...values);
+  return { rows: found.map(e => ({ id: e.user_id, user_id: e.user_id, name: nameOf(e.name), tickets: e.tickets, entered_at: e.entered_at })), total: count?.n ?? 0 };
+}
+
+async function admin(args: Args, who: PageCaller, ctx: Ctx, core: GiveawaysCore) {
+  const view = choice(args.view, ["summary", "list", "one", "drawn", "entries"] as const, who, "summary");
+  if (view === "list") return list(args, who, ctx);
+  if (view === "one") return one(args, who, ctx);
+  if (view === "drawn") return drawn(args, who, ctx);
+  if (view === "entries") return entries(args, who, ctx);
+  return summary(who, ctx, core);
+}
+
+/** What Start's form would post, as Discord draws it: the post of a giveaway not saved yet. An unfinished form shows its nearest. */
+async function preview(args: Args, who: PageCaller, ctx: Ctx, core: GiveawaysCore) {
+  const guild = who.guild.id, now = Date.now(), s = await core.settings(guild);
+  const text = (value: unknown, most: number) => (typeof value === "string" ? value.trim().slice(0, most) : "");
+  const runs = typeof args.giveaways_runs_for === "number" && args.giveaways_runs_for >= MIN_DURATION && args.giveaways_runs_for <= MAX_DURATION ? args.giveaways_runs_for : DAY;
+  const winners = typeof args.winners === "number" && Number.isInteger(args.winners) ? Math.min(MAX_WINNERS, Math.max(1, args.winners)) : 1;
+  const role = typeof args.giveaways_only_role === "string" && /^\d{15,21}$/.test(args.giveaways_only_role) && args.giveaways_only_role !== guild ? args.giveaways_only_role : null;
+  const [next] = await ctx.sql.query<{ n: number }>("select coalesce(max(number), 0) + 1 as n from giveaways_giveaways where guild_id = ?", guild);
+  const g: Giveaway = {
+    guild_id: guild, number: next?.n ?? 1, channel_id: "", message_id: "", host_id: who.user.id, host_name: who.user.name,
+    prize: text(args.prize, MAX_PRIZE) || PAGE.previewPrize, about: text(args.about, MAX_ABOUT), winners, role_id: role,
+    level: LEVEL_RULE && typeof args.level === "number" && Number.isInteger(args.level) && args.level > 0 ? args.level : 0, ping_role: null,
+    status: "running", starts_at: now, ends_at: now + runs, ended_at: null, ended_by: "", late_ms: 0, entries: 0, tickets: 0,
+    shown_entries: 0, shown_at: now, seed: "", round: 0, step: "", tries: 0, redraws: 0, round_by: "", busy_since: 0,
+  };
+  return { layout: runningPost(g, s).layout };
+}
+
+// ── Running giveaways from the page: Manage Server, asked of Discord on every press ──
+
+const START_WORDS: Record<string, string> = { everyone: PAGE.everyone };
+
+async function start(args: Args, who: PageCaller, ctx: Ctx, core: GiveawaysCore) {
+  const guild = who.guild.id;
+  if (args.winners !== undefined && (typeof args.winners !== "number" || !Number.isInteger(args.winners))) who.refuse(TEXT.winnersRange(MAX_WINNERS));
+  const options: StartOptions = {
+    prize: textArg(args.prize, who).trim(), about: textArg(args.about, who).trim(), winners: (args.winners as number | undefined) ?? 1,
+    role: args.giveaways_only_role === undefined ? null : idArg(args.giveaways_only_role, who),
+    level: LEVEL_RULE && args.level !== undefined ? args.level as number : null,
+  };
+  const problem = startProblem(core, guild, options);
+  if (problem) who.refuse(START_WORDS[problem.why] ?? problem.text);
+  const runs = args.giveaways_runs_for;
+  if (typeof runs !== "number" || !Number.isInteger(runs) || runs < MIN_DURATION || runs > MAX_DURATION) return who.refuse(PAGE.runsFor(lengthWords(MIN_DURATION), lengthWords(MAX_DURATION)));
+  const picked = args.giveaways_post_channel === undefined ? null : idArg(args.giveaways_post_channel, who);
+  // Where it goes: the pick, else the Giveaway channel. The presser must see and post there, as Discord's channel
+  // option lists only channels they see (one read: their permissions in that channel).
+  const started = await startGiveaway(ctx, core, guild, who.user, options, Date.now() + runs, async s => {
+    const channel = picked ?? s.channel;
+    if (!channel) return who.refuse(PAGE.pickChannel);
+    if (!who.preview) {
+      const held = await ctx.discord.memberPermissions(guild, who.user.id, channel).catch(() => null);
+      if (!held?.includes("view") || !held.includes("send")) who.refuse(PAGE.cantPost);
+    }
+    return channel;
+  });
+  if (!started.ok) return who.refuse(started.why === "full" ? TEXT.tooMany(MAX_RUNNING) : PAGE.postProblem[started.problem] ?? PAGE.postProblem.other!);
+  return { done: PAGE.started(started.g.number, lengthWords(runs)) };
+}
+
+async function run(args: Args, who: PageCaller, ctx: Ctx, core: GiveawaysCore) {
+  const action = choice(args.action, ["start", "end", "reroll", "cancel"] as const, who);
+  if (action === "start") return start(args, who, ctx, core);
+  const number = numberArg(args.giveaway, who), by = who.user.name;
+  if (action === "cancel") {
+    const cancelled = await cancelNow(ctx, core, who.guild.id, number, by);
+    if (cancelled === "gone") who.refuse(PAGE.noSuch);
+    if (cancelled === "cancelledAlready") who.refuse(PAGE.wasCancelled(number));
+    if (cancelled === "ended") who.refuse(PAGE.cancelEnded(number));
+    return { done: PAGE.isCancelled(number) };
+  }
+  // Read again at the press: a stale tab, or two staff at once.
+  const g = await getGiveaway(ctx, who.guild.id, number);
+  if (!g) return who.refuse(PAGE.noSuch);
+  if (g.status === "cancelled") who.refuse(PAGE.wasCancelled(number));
+  if (action === "end") {
+    const ending = await endGiveaway(ctx, core, g, by);
+    if (ending.kind === "endedAlready") who.refuse(PAGE.endedAlready(number));
+    if (ending.kind === "cancelled") who.refuse(PAGE.wasCancelled(number));
+    if (ending.kind === "ending") return { done: PAGE.ending(number) };
+    if (ending.kind !== "ended") return who.refuse(PAGE.reload);
+    const names = ending.won.map(w => nameOf(w.name));
+    if (ending.stopped) return { done: PAGE.endedStopped(number, names) };
+    return { done: names.length ? PAGE.endedWon(number, names) : ending.after.entries ? PAGE.endedNobodyCould(number) : PAGE.endedNobody(number) };
+  }
+  const member = args.member === undefined ? null : idArg(args.member, who);
+  const done = await rerollGiveaway(ctx, core, g, by, member);
+  switch (done.kind) {
+    case "drawing": return who.refuse(PAGE.stillBeing(number));
+    case "notEnded": return who.refuse(PAGE.notEnded(number));
+    case "cleared": return who.refuse(PAGE.cleared(lengthWords(ENTRIES_KEPT_MS)));
+    case "didntWin": return who.refuse(PAGE.notAWinner);
+    case "pickOne": return who.refuse(PAGE.pickWinner);
+    case "nobodyNew": return who.refuse(PAGE.nobodyNew);
+    case "noWinnerToReplace": return who.refuse(PAGE.noWinnerToReplace(number));
+    case "drawingNew": return { done: PAGE.drawingNew(number) };
+    case "drew": return { done: PAGE.drew(nameOf(done.fresh.name), nameOf(done.old.name)) };
+    case "noNewWinner": return { done: done.stopped ? PAGE.noNewWinnerStopped(nameOf(done.old.name)) : PAGE.noNewWinner(nameOf(done.old.name)) };
+    case "nobodyElse": return { done: done.stopped ? PAGE.nobodyElseStopped : PAGE.nobodyElse };
+    case "drewFree": return { done: PAGE.drewFree(done.fresh.map(w => nameOf(w.name)), done.stopped) };
+  }
+}
+
+// ── Settings: what /settings does, for the module's own keys ──
+
+/**
+ * The Settings form's fields and the settings they change. A picker, duration or multiple field carries the module's
+ * id, as two modules' fields in one bot can't share a name with different types. A channel picker left empty sends
+ * nothing, which clears it (the form always holds both); an empty Winner message is the default, as in /settings.
+ */
+const SETTING_FIELDS: ReadonlyArray<readonly [string, Key]> = [
+  ["giveaways_channel", "channel"], ["giveaways_log_channel", "logChannel"], ["giveaways_ping_role", "pingRole"],
+  ["giveaways_account_age", "accountAge"], ["giveaways_member_age", "memberAge"], ["giveaways_blocked_roles", "blockedRoles"],
+  ["giveaways_bonus_roles", "bonusRoles"], ["bonus_entries", "bonusEntries"], ["giveaways_claim_time", "claimTime"], ["message", "message"],
+];
+
+async function saveSettings(args: Args, who: PageCaller, ctx: Ctx, core: GiveawaysCore) {
+  const guild = who.guild.id, now = await core.settings(guild) as Record<Key, unknown>;
+  const hidden = ROLE_PINGS ? [] : ["pingRole"];
+  const changes: Array<[Key, unknown]> = [];
+  for (const [field, key] of SETTING_FIELDS) {
+    if (hidden.includes(key)) {
+      if (args[field] !== undefined) who.refuse(PAGE.reload);
+      continue;
+    }
+    const kind = SETTINGS[key].kind;
+    let value = args[field];
+    if (value === undefined) {
+      if (kind === "channel" || kind === "role") value = null;
+      else if (key === "message") value = SETTINGS.message.default;
+      else continue;
+    } else if (key === "message" && typeof value === "string" && !value.trim()) value = SETTINGS.message.default;
+    const checked = await core.checkSetting(key, value);
+    if (!checked.ok) return who.refuse(checked.words);
+    if (JSON.stringify(checked.value) !== JSON.stringify(now[key])) changes.push([key, checked.value]);
+  }
+  for (const [key, value] of changes) await core.setSetting(guild, key, value as never);
+  return { done: changes.length ? PAGE.saved(changes.map(([key]) => SETTINGS[key].label)) : PAGE.nothingChanged };
+}
+
+// ── The schemas: closed, every field the page reads ──
+
+const string: JsonSchema = { type: "string" }, integer: JsonSchema = { type: "integer" }, number: JsonSchema = { type: "number" }, boolean: JsonSchema = { type: "boolean" };
+const fields = (schema: JsonSchema, names: string): Record<string, JsonSchema> => Object.fromEntries(names.split(" ").map(name => [name, schema]));
+const object = (properties: Record<string, JsonSchema>, required = Object.keys(properties)): JsonSchema => ({ type: "object", properties, required, additionalProperties: false });
+const array = (items: JsonSchema): JsonSchema => ({ type: "array", items });
+const oneOf = (...choices: string[]): JsonSchema => ({ type: "string", enum: choices });
+const giveaway: JsonSchema = { type: "integer", minimum: 1 }, id: JsonSchema = { type: "string", maxLength: 21 };
+/** The most pages a list has: 50,000 entries at 50 a page (a page past SQLite's offset would be its error, not a no). */
+const paging = { page: { type: "integer", minimum: 1, maximum: 1_000 } as JsonSchema, limit: { type: "integer", minimum: 1 } as JsonSchema, q: { type: "string", maxLength: 200 } as JsonSchema };
+const roleRow = object({ id: string });
+
+const boardRow = object({
+  ...fields(integer, "id number winners entries level"), ...fields(number, "ends_at enter_from ended_at drawn_at claim_by"),
+  ...fields(string, "prize about host channel_id message_id role_id entered_line chance_line cant_line closed_line tag tone state_line claim_label won_line your_line claimed_line redraw_line skipped_line late_line ended_line"),
+  ...fields(boolean, "in can_join can_leave can_claim"),
+}, ["id", "number", "prize"]);
+const boardOutput = object({
+  ...fields(integer, "running_count mine to_claim wins claim_giveaway total"), ...fields(string, "claim_line claim_label account_line member_line blocked_line bonus_line claim_rule_line"),
+  running: array(boardRow), rows: array(boardRow), blocked_roles: array(roleRow), bonus_roles: array(roleRow),
+}, []);
+const boardEmpty = { running_count: 0, mine: 0, to_claim: 0, wins: 0, running: [], rows: [], total: 0, blocked_roles: [], bonus_roles: [] };
+
+const settingsShape = object({
+  ...fields(string, "channel log_channel ping_role message"), ...fields(integer, "account_age member_age bonus_entries claim_time"),
+  blocked_roles: array(string), bonus_roles: array(string),
+}, ["account_age", "member_age", "bonus_entries", "claim_time", "message", "blocked_roles", "bonus_roles"]);
+const adminRow = object({
+  ...fields(string, "id user_id title prize channel_id message_id tag tone name reason_line warn_line"), ...fields(integer, "number entries tickets"),
+  ...fields(number, "at drawn_at entered_at"),
+}, ["id"]);
+const adminOutput = object({
+  ...fields(integer, "running entries ended_week waiting total number winners level"), ...fields(number, "starts_at ends_at ended_at"),
+  ...fields(string, "who_line owner_line prize about tag tone channel_id message_id host entered_line role_id ended_line won_line redraws_line draw_line cleared_line end_title finish_title reroll_title reroll_default empty_title empty_line cancel_title cancel_line"),
+  ...fields(boolean, "can_end_now can_finish can_reroll can_draw_empty can_cancel has_entries"),
+  settings: settingsShape, rows: array(adminRow), reroll_choices: array(object({ label: string, value: string })),
+}, []);
+const defaults = { account_age: SETTINGS.accountAge.default, member_age: SETTINGS.memberAge.default, bonus_entries: SETTINGS.bonusEntries.default, claim_time: SETTINGS.claimTime.default, message: SETTINGS.message.default, blocked_roles: [], bonus_roles: [] };
+const adminEmpty = { running: 0, entries: 0, ended_week: 0, waiting: 0, rows: [], total: 0, reroll_choices: [], settings: defaults };
+
+/** Start's fields. */
+const startFields = {
+  prize: { type: "string", maxLength: 1_000 } as JsonSchema, about: { type: "string", maxLength: 4_000 } as JsonSchema, winners: integer,
+  giveaways_runs_for: integer, giveaways_post_channel: id, giveaways_only_role: id, level: integer,
+};
+/**
+ * The live preview reads Start's fields as the form holds them (and the form's `action`), unfinished ones too: numbers
+ * that aren't whole yet are taken, and preview shows its nearest (it refuses nothing).
+ */
+const previewInput = object({ action: oneOf("start"), ...fields(string, "prize about giveaways_post_channel giveaways_only_role"), ...fields(number, "winners giveaways_runs_for level") }, []);
+/** The post as card() lays it out (views.ts runningPost): one container of texts, a separator and the Join row. */
+const button = object({ ...fields(string, "type customId label style emoji url"), disabled: boolean }, []);
+const part = object({ ...fields(string, "type content"), divider: boolean, components: array(button) }, []);
+const previewOutput = object({ layout: array(object({ ...fields(string, "type content"), accentColor: integer, components: array(part) }, [])) });
+const done = object({ done: string });
+
+export const dashboardUi: ModuleUi<typeof SETTINGS> = {
+  data: {
+    board: { needs: [], run: board, empty: boardEmpty, output: boardOutput, input: object({ ...paging, view: oneOf("home", "mine", "ended") }, []) },
+    admin: { needs, run: admin, empty: adminEmpty, output: adminOutput,
+      input: object({ ...paging, view: oneOf("summary", "list", "one", "drawn", "entries"), show: oneOf("all", "running", "ended", "cancelled"), giveaway }, []) },
+    preview: { needs, run: preview, empty: { layout: [] }, output: previewOutput, input: previewInput },
+  },
+  methods: {
+    entry: { needs: [], output: done, run: entry, input: object({ action: oneOf("join", "leave", "claim"), giveaway }) },
+    run: { needs, output: done, run, input: object({ action: oneOf("start", "end", "reroll", "cancel"), giveaway, member: id, ...startFields }, ["action"]) },
+    settings: { needs, output: done, run: saveSettings,
+      input: object({
+        ...fields(id, "giveaways_channel giveaways_log_channel giveaways_ping_role"), ...fields(integer, "giveaways_account_age giveaways_member_age giveaways_claim_time bonus_entries"),
+        giveaways_blocked_roles: { type: "array", items: id, maxItems: 10 }, giveaways_bonus_roles: { type: "array", items: id, maxItems: 10 }, message: { type: "string", maxLength: 1_000 },
+      }, []) },
+  },
+};
