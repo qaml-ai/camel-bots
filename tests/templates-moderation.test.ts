@@ -621,6 +621,7 @@ test("32, 33: a banned member appeals from their DM: the card shows who decided 
     // Answered status outlives the 30-day submission window.
     rig.execIn(null, "update kv set value = json_set(value, '$.expires', ?) where key = ?", Date.now() - 1, `moderation:appeal:${IDS.guildA}:${cases(rig, IDS.bo)[0]!.case_id}`);
     const check = await inDm(rig, `moderation:check:${IDS.guildA}:${cases(rig, IDS.bo)[0]!.case_id}`, { messageId: dmId });
+    assert.match(replyText(check), /^Recorded staff answer\. Later bans or timeouts may have changed your access\./);
     assert.match(replyText(check), /\*\*Good news\.\*\* The staff of \*\*Test server\*\* accepted your appeal\. You're unbanned\. You can join again with an invite\.\nThey said this\.\n```\nWelcome back\n```/);
   } finally { rig.close(); }
 });

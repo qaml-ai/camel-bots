@@ -195,12 +195,13 @@ export async function answerAppeal(ctx: Ctx, core: ModCore, guild: string, by: A
   const answered: Appeal = { ...appeal, answer: accept ? "accepted" : "kept", note, ...(done?.unbanned || stepBan ? { unbanned: true } : {}) };
   await saveAppeal(ctx, c, answered);
   const { name } = await serverFacts(ctx, server);
-  await appealStatus(ctx, guild, caseId, answerText(c, accept, note, name, answered.unbanned, c.kind === "timeout" && !lift), true);
+  const banned = accept && (await banStands(ctx, core, guild, c.user_id));
+  const answer = answerText(c, accept, note, name, answered.unbanned, (c.kind === "timeout" || timedOut(c)) && !(liftedNow || done?.lifted), banned);
+  await appealStatus(ctx, guild, caseId, answer, true);
   let told = APPEAL.toldCheck;
   if (!appeal.gone) {
     // Told now, so whether a ban of theirs stands (one the answer didn't lift) is read now: never "Good news" while banned.
-    const banned = accept && (await banStands(ctx, core, guild, c.user_id));
-    told = (await tell(ctx, c.user_id, answerText(c, accept, note, name, answered.unbanned, (c.kind === "timeout" || timedOut(c)) && !(liftedNow || done?.lifted), banned))) ? APPEAL.toldDm : APPEAL.toldNot;
+    told = (await tell(ctx, c.user_id, answer)) ? APPEAL.toldDm : APPEAL.toldNot;
   }
   if (appeal.ticket) await core.emit("tickets:close", { guild, number: appeal.ticket, by: by.id, reason: note || (accept ? "Appeal accepted" : "Appeal kept"), outcome: accept ? "Accepted" : "Kept" });
   // An appeal Accept only closed lifted nothing: staff read why (they were unbanned since).
@@ -241,7 +242,12 @@ async function banStands(ctx: Ctx, core: ModCore, guild: string, user: string): 
 export async function checkAppeal(event: InteractionEvent, ctx: Ctx, core: ModCore, guild: string, caseId: number): Promise<void> {
   if (core.storage === "server" && !event.guild) {
     const shared = await receipt(ctx, guild, caseId, event.user.id, true);
-    await ctx.reply(privately(shared ? shared.status ?? "Your appeal is waiting for the server to receive it." : "That appeal is gone."));
+    const status = shared?.status ?? "Your appeal is waiting for the server to receive it.";
+    // A DM cannot inspect the server database. Present the answer as a historical receipt,
+    // never as a fresh claim that the member is still unbanned or their timeout is lifted.
+    await ctx.reply(privately(shared ? shared.answered
+      ? `Recorded staff answer. Later bans or timeouts may have changed your access.\n\n${status}`
+      : status : "That appeal is gone."));
     return;
   }
   const c = await getCase(ctx, guild, caseId);
