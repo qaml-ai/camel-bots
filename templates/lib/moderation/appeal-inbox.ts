@@ -47,6 +47,8 @@ export async function appealStatus(ctx: Ctx, guild: string, id: number, status: 
 
 /** Remove member-facing text after its retention window, including when polling has stopped. */
 export async function cleanAppeals(ctx: Ctx, guild: string | null, now = Date.now()): Promise<void> {
+  // KV is lazy: a new bot may sweep before any shared receipt has been written.
+  if (!(await ctx.shared.sql.query("select 1 from sqlite_master where type = 'table' and name = 'kv'")).length) return;
   await ctx.shared.sql.exec("delete from kv where key like ? and coalesce(json_extract(value, '$.retainUntil'), json_extract(value, '$.expires')) <= ?", guild ? `moderation:appeal:${guild}:%` : "moderation:appeal:%", now);
 }
 
