@@ -99,6 +99,15 @@ function stands(c: Case, who: string, safety: boolean): string {
   }
 }
 
+/**
+ * Where a case stands while its appeal waits: when it was appealed, unless it is a ban's own case and they were unbanned
+ * since (`lifted`, banStates), which is what its appeal asked: then that.
+ */
+function waitsLine(c: Case, bans: Bans, ago: string): string {
+  const lifted = c.kind === "ban" ? bans(c)?.lifted : null;
+  return lifted === "unban" ? PAGE.stands.unbannedNow : lifted === "time" ? PAGE.stands.timeRanOut : PAGE.appealed(ago);
+}
+
 /** What Undo or Accept does to a staff timeout: lifts it while it is the case's own (undoStaff, answerAppeal). */
 const staffTimeout = (c: Case, now: number) => c.timed_out_until > now ? PAGE.timeoutUnlessChanged : PAGE.timeoutEnded;
 
@@ -734,9 +743,10 @@ async function caseDetail(args: Args, who: PageCaller, ctx: Ctx, core: ModCore):
   const has_message = !c.by_id && ["remove", "unsure", "urgent", "safety"].includes(c.kind);
   const row: Row = { has_message, can_right, can_undo, can_answer, can_accept: !mine && await mayAccept(c, can_answer, view, reach.bans, lifts),
     can_stop: Boolean(appeal) && !mine && await view.staff() && !await stopped(ctx, guild, c.user_id),
-    // While an appeal waits, that is where it stands ("Appealed 3 hours ago.", as the board); a ban a newer case changed
-    // since doesn't stand, whatever its own status (banStates).
-    stands_line: appeal && !appeal.answer && openOnCard(c) ? PAGE.appealed(agoWords(now - appeal.at))
+    // While an appeal waits, that is where it stands ("Appealed 3 hours ago.", as the board), unless what a ban's appeal
+    // asks happened another way (unbanned since: anyone's unban, or its time's end); a ban a newer case changed since
+    // doesn't stand, whatever its own status (banStates).
+    stands_line: appeal && !appeal.answer && openOnCard(c) ? waitsLine(c, reach.bans, agoWords(now - appeal.at))
       : c.kind === "ban" && c.status === "right" && reach.bans(c)?.replaced ? PAGE.stands.banChanged : stands(c, handled, kind === "safety") };
   // Why Undo or Accept is missing, in one line: a ban a newer case replaced, a step's ban kept on its own appeal, or the
   // viewer's permission (a ban's case, or lifting a timeout).

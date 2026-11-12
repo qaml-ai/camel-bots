@@ -825,3 +825,29 @@ test("66: the page's Accept line for a kick says a ban of theirs stands and they
     assert.equal((await read(rig, "case", { case: bo })).accept_line, again("Bo"));
   } finally { rig.close(); }
 });
+
+// ── Ruling 67: "Where it stands" on a waiting appeal says when they were unbanned another way ──
+
+test("67: a ban's case whose appeal waits says where it stands as what happened, not \"Appealed …\", once they were unbanned since: Bo by Kai in Discord, Cy at his 1-day ban's end; a ban a newer ban replaced (Mo) still says when it was appealed", options, async () => {
+  const rig = await rigWith();
+  try {
+    decideWith(rig, {});
+    const mo = newAccount(300, "Mo");
+    ok(await rig.command("mod ban", { member: IDS.bo, reason: "spam" }));
+    ok(await rig.command("mod ban", { member: IDS.cy, reason: "spam", for: "1" }));
+    ok(await rig.command("mod ban", { member: mo.id, reason: "spam" }));
+    const [bo, cy, old] = [lastCase(rig, IDS.bo), lastCase(rig, IDS.cy), lastCase(rig, mo.id)];
+    for (const [id, person] of [[bo, BO], [cy, CY], [old, mo]] as const) ok(await appealFrom(rig, id, person));
+    const standsOf = async (id: number) => (await read(rig, "case", { case: id })).stands_line;
+    for (const id of [bo, cy, old]) assert.match(await standsOf(id), /^Appealed (just now|\d+ minutes? ago)\.$/, `case ${id}`);
+
+    await audit(rig, { action: "unban", target: IDS.bo, user: newAccount(300, "Kai").id });
+    ok(all(await fireTimers(rig, "unban")));
+    ok(await rig.command("mod ban", { member: mo.id, reason: "spam again" }));
+    assert.equal(await standsOf(bo), "They're unbanned now.");
+    assert.equal(await standsOf(cy), "The ban's time ran out.");
+    assert.match(await standsOf(old), /^Appealed (just now|\d+ minutes? ago)\.$/);
+    // Why Accept is missing is said below it, as before (rulings 53 and 61).
+    for (const [id, line] of [[bo, UNBANNED], [cy, ENDED], [old, REPLACED_LINE]] as const) assert.equal((await read(rig, "case", { case: id })).missing_line, line, `case ${id}`);
+  } finally { rig.close(); }
+});

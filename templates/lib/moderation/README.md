@@ -135,7 +135,8 @@ Data (read-only, `guild_id = ?` first; a field that doesn't apply is left out, n
   `can_warn can_timeout can_kick can_ban` (also the roles and the bot's; no Warn or Ban for someone banned) and
   `can_allow`. Member window.
 - `moderation_case`: `case`. The whole text (`text`, or `spoiler_text` for a safety rule's), `rule`, `channel_*`,
-  `stands_line`, `why_line`, `reason`, `report_line`, the appeal and its answer (or `ticket_id ticket_name` while it
+  `stands_line` (while an appeal waits, when it was appealed; a ban's, once they were unbanned since, says that),
+  `why_line`, `reason`, `report_line`, the appeal and its answer (or `ticket_id ticket_name` while it
   waits in a ticket), `undo_line`, `accept_line`, `keep_line`, `missing_line`, and `can_right can_undo can_answer
   can_accept can_stop`; for a flag still open (within the 30 days), its row's `can_remove can_fine can_onit can_joke
   can_delete` with `remove_line gives_strike delete_line`. Case window. Keep it shows on

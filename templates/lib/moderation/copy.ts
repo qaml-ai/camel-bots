@@ -429,6 +429,8 @@ export const PAGE = {
   } as Readonly<Record<string, string>>,
   stands: {
     open: "Nobody has looked yet.", still: "It still stands.", marked: "Marked a right call.", banChanged: "A newer case changed this ban.",
+    /** A ban's case whose appeal waits, when what it asks has happened another way: someone's unban, or its time's end. */
+    unbannedNow: "They're unbanned now.", timeRanOut: "The ban's time ran out.",
     right: (who: string) => `${who} said it was the right call.`,
     joke: (who: string) => `${who} said it was a joke.`,
     fine: (who: string) => `${who} said it was fine.`,
