@@ -31,7 +31,8 @@ for (const width of [1920, 1440, 1100, 390]) {
 
     // The Auto-replies page as it opens: four bars across, a card of switches, tabs with counts, the replies table.
     await page.goto(dashboard("kit4-replies"));
-    await expect(page.getByRole("switch", { name: "Reply in threads" })).toBeChecked();
+    // The first page a worker opens waits for the app's code, and four workers start at once.
+    await expect(page.getByRole("switch", { name: "Reply in threads" })).toBeChecked({ timeout: 30_000 });
     await expect(page.getByRole("button", { name: "Move !rules" })).toBeAttached();
     await shot(page, `k4p-01-replies-top-${width}`);
     await page.setViewportSize({ width, height: tall(width) });

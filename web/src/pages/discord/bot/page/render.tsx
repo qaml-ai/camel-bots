@@ -72,9 +72,10 @@ function SwitchRows({ place, children }: { place: Place; children: ReactNode }) 
 
 /**
  * The kit this renderer draws (docs/design/pages.md, Kit 2). A tree that needs a newer one asks for a reload. It draws
- * kit 3's charts, folds, icons and messages, so it is at least 3 whatever `PAGE_KIT` the shared types say yet.
+ * kit 4's parts (Switch, reorder, role and markdown formats, tab counts; FieldList and the new fields are the forms'
+ * side of the same kit), so it is at least 4 whatever `PAGE_KIT` the shared types say yet.
  */
-export const KIT = Math.max(PAGE_KIT, 3);
+export const KIT = Math.max(PAGE_KIT, 4);
 
 export function PageView({ host }: { host: PageHost }) {
   // The tips' provider is the page's own, so they work wherever a page is drawn. They wait as long as the app's.

@@ -43,7 +43,7 @@ const REPLIES_TREE: PageTree = {
     n("Section", { columns: lit(4) }, [
       n("Progress", { label: lit("Replies today"), value: data(0, "today"), max: lit(500), format: lit("number") }),
       n("Progress", { label: lit("Saved replies"), value: data(0, "saved"), max: lit(25) }),
-      n("Progress", { label: lit("Roles people can pick"), value: data(0, "pickable"), max: lit(10), tone: lit("success") }),
+      n("Progress", { label: lit("Pickable roles"), value: data(0, "pickable"), max: lit(10), tone: lit("success") }),
       n("Progress", { label: lit("Reports read"), value: data(0, "read"), max: lit(128), tone: lit("warning") }),
     ]),
     // A card of switches under its title: each saves when pressed.

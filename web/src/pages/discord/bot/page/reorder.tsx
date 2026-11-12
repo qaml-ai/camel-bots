@@ -287,16 +287,22 @@ export function useReorder({ rows, keys, spec, nameOf }: { rows: readonly unknow
       show();
       started.frame = requestAnimationFrame(edge);
     };
+    /**
+     * Where the lifted row is (`dy`, kept between the first row's top and the last row's bottom, never over a table's
+     * heading) and where it would land (`to`).
+     */
+    const where = (on: NonNullable<typeof started>, box: HTMLElement) => {
+      const { spots, from } = on;
+      const spot = spots[from]!;
+      const dy = Math.max(spots[0]!.top - spot.top, Math.min(spots.at(-1)!.bottom - spot.bottom, on.lastY - box.getBoundingClientRect().top - on.startY));
+      return { dy, to: landing(spots.map(one => (one.top + one.bottom) / 2), from, (spot.top + spot.bottom) / 2 + dy) };
+    };
     /** Where the row is now, drawn once a frame at most. */
     const show = () => {
       const box = frame.current;
       if (!started || !box) return;
-      const top = box.getBoundingClientRect().top;
-      const { spots, from } = started;
-      const spot = spots[from]!;
-      const dy = Math.max(-spot.top, Math.min(spots.at(-1)!.bottom - spot.bottom, started.lastY - top - started.startY));
-      const to = landing(spots.map(one => (one.top + one.bottom) / 2), from, (spot.top + spot.bottom) / 2 + dy);
-      const others = spots.filter((_, at) => at !== from);
+      const { dy, to } = where(started, box);
+      const others = started.spots.filter((_, at) => at !== started!.from);
       const line = to < others.length ? others[to]!.top : others.at(-1)!.bottom;
       setDrag({ key, dy, to, line, left: box.scrollLeft, width: box.clientWidth });
     };
@@ -340,12 +346,10 @@ export function useReorder({ rows, keys, spec, nameOf }: { rows: readonly unknow
       cancelAnimationFrame(was.frame);
       document.documentElement.classList.remove("dash-dragging");
       const box = frame.current;
-      const spot = was.spots[was.from]!;
-      const top = box ? box.getBoundingClientRect().top : 0;
-      const dy = Math.max(-spot.top, Math.min(was.spots.at(-1)!.bottom - spot.bottom, was.lastY - top - was.startY));
-      const to = landing(was.spots.map(one => (one.top + one.bottom) / 2), was.from, (spot.top + spot.bottom) / 2 + dy);
       setDrag(null);
-      if (!drop || to === was.from) return;
+      if (!drop || !box) return;
+      const { to } = where(was, box);
+      if (to === was.from) return;
       const now = latest.current;
       const from = now.indexOf(key);
       if (from < 0) return;
