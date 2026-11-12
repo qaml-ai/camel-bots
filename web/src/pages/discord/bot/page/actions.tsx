@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { Check, ChevronDown, CircleAlert } from "lucide-react";
 import { AlertDialog as AlertDialogPrimitive, Popover as PopoverPrimitive } from "radix-ui";
 import { toast } from "sonner";
@@ -188,10 +188,13 @@ export function ConfirmWindow({ title, text, hidden, body, problem, action, canc
   // after the next paint: until then Escape goes to what was open under it (a row's window, which leaves it alone,
   // window.tsx), or nowhere. An Escape from inside this window that the dialog did not give it closes it here.
   const given = useRef<Event | null>(null);
+  const hold = useHeldTop();
+  // One ref for the life of the window: a new one each render would watch it afresh and miss a change of its height.
+  const setBox = useCallback((element: HTMLDivElement | null) => { box.current = element; hold(element); }, [hold]);
   return <AlertDialog open onOpenChange={open => { if (!open) leave(); }}>
     <AlertDialogPortal>
       <AlertDialogOverlay className={cn("dash-dim bg-black/70", stacked && "is-stacked")} />
-      <AlertDialogPrimitive.Content ref={box} className="dash-modal duration-200 data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:zoom-in-95"
+      <AlertDialogPrimitive.Content ref={setBox} className="dash-modal duration-200 data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:zoom-in-95"
         // Read before the dialog moves focus to Cancel (ours runs first). With fields and a mouse, the first one has it.
         onOpenAutoFocus={event => {
           opener.current = document.activeElement;
@@ -232,6 +235,38 @@ export function ConfirmWindow({ title, text, hidden, body, problem, action, canc
       </AlertDialogPrimitive.Content>
     </AlertDialogPortal>
   </AlertDialog>;
+}
+
+/**
+ * Kit 4: a window whose fields come and go (`showIf`) keeps its top where it opened and grows or shrinks at its foot,
+ * so its title never moves under the pointer (a centred window would move both ways). Held at the first change of its
+ * height, before that change paints; past the screen's foot its middle scrolls (`ModalScroll`). Written on the window
+ * directly, so nothing is drawn again.
+ */
+function useHeldTop(): (element: HTMLElement | null) => void {
+  const watching = useRef<{ element: HTMLElement; observer: ResizeObserver } | null>(null);
+  useEffect(() => () => watching.current?.observer.disconnect(), []);
+  // The window is drawn in a portal a moment after this component: it is watched from when it is there.
+  return useCallback((element: HTMLElement | null) => {
+    if (watching.current?.element === element) return;
+    watching.current?.observer.disconnect();
+    watching.current = null;
+    if (!element || typeof ResizeObserver === "undefined") return;
+    let height: number | null = null, top = 0, held = false;
+    const observer = new ResizeObserver(() => {
+      const now = element.offsetHeight;
+      if (!held && height !== null && now !== height && top > 16) {
+        held = true;
+        element.style.marginTop = `${top}px`;
+        element.style.marginBottom = "auto";
+        element.style.maxHeight = `calc(100% - ${top + 16}px)`;
+      }
+      height = now;
+      top = element.offsetTop;
+    });
+    observer.observe(element);
+    watching.current = { element, observer };
+  }, []);
 }
 
 /**
