@@ -6,7 +6,8 @@ import { channelMention, defineModule, localDate, privately, timestamp } from ".
 import { AI_CACHE_MAX, STUCK_MS, SWEEP_KEEPS, TRIVIA_CHAMPION } from "./config.ts";
 import { COPY } from "./copy.ts";
 import { boardCard, statsCard, type Which } from "./boards.ts";
-import { answerDaily, armDaily, closeDayAgain, nextDaily, postDaily, postDailyAgain, postWeekly, postWeeklyAgain, toggleNotify, writeDaily } from "./daily.ts";
+import { answerDaily, closeDayAgain, nextDaily, postDaily, postDailyAgain, postWeekly, postWeeklyAgain, settingsChanged, toggleNotify, writeDaily } from "./daily.ts";
+import { dashboardUi } from "./dashboard.ts";
 import {
   askNext, close, currentQuestion, endAgain, getRound, hint, lobbyAgain, payAgain, postEnd, roundScores, settle, showAgain, startRound, stopRound, submitGuess, typedMessage, typedQuestion, writeForRound, pick, type Step,
 } from "./rounds.ts";
@@ -73,6 +74,10 @@ export default defineModule({
   // `history`: `trivia play` checks the bot is added to the channel (a one-message read) before a round begins.
   // `roles` only for the weekly champion role, which is off (TRIVIA_CHAMPION in config.ts).
   manifest: { history: true, ...(TRIVIA_CHAMPION ? { roles: true } : {}), commands: COMMANDS, modals: MODALS },
+  // The dashboard page's reads and actions (dashboard.ts; the page is ui/trivia.tsx). Members read the leaderboard, their
+  // own stats and the rounds in channels they can see; the rest needs Manage Server. Reading the caller's own
+  // permissions needs no `roles` (core 6).
+  ui: dashboardUi,
 
   // Every message: one query (is a typed question open in this channel?). Only typed guesses cost more.
   async message(event, ctx, core) {
@@ -153,13 +158,9 @@ export default defineModule({
     roundScores: (guild, channel) => roundScores(ctx, guild, channel),
   }),
 
-  async settingsChanged(guild, changed, ctx, core) {
-    if (changed.some(key => ["dailyChannel", "dailyHour", "weekly", "core.timezone"].includes(key))) await armDaily(core, guild);
-    const settings = await core.settings(guild);
-    if (changed.some(key => key === "dailySource" || key === "dailyTopic") && settings.dailySource === "topic" && settings.dailyTopic) {
-      await core.timers.set({ guild, kind: "gen", key: "daily", when: 1_000 });
-    }
-  },
+  // The timers follow the daily settings; a new daily topic is written now, as one of the day's AI rounds (daily.ts).
+  // The page's settings method calls the same function.
+  settingsChanged,
 
   hidden: () => (TRIVIA_CHAMPION ? [] : ["championRole"]),
 
