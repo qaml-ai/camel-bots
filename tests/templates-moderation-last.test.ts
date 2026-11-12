@@ -413,6 +413,19 @@ test("56: a moderator Discord timed out (camel still calls him a manager) reads 
   } finally { rig.close(); }
 });
 
+// ── Code review L7: the page's door says "timed out" whatever the masked list holds ──
+
+test("L7: a timed-out moderator in a server where only channels' own rules give View Channel (Discord's answer holds nothing) is told at the page's door that he is timed out", options, async () => {
+  const rig = await rigWith();
+  try {
+    const mo = moderator(rig, "Mo", []);
+    TIMED_OUT.set(mo.id, Date.now() + DAY);
+    refused(await asManager(rig, mo, "method", "act", { member: IDS.bo, what: "warn", reason: "x" }), "You're timed out in this server, so you can't do that until it ends.");
+    TIMED_OUT.delete(mo.id);
+    refused(await asManager(rig, mo, "method", "act", { member: IDS.bo, what: "warn", reason: "x" }), "You need Manage Server in this server to do that.");
+  } finally { rig.close(); }
+});
+
 // ── Code review M6: a step's ban is its own member's, and a dropped one leaves its strike ──
 
 test("M6: a strike's step ban Discord refuses for good leaves the strike with no ban; the server's next case (Cy's warn, under the same number) is never claimed by the strike's Undo, nor is a number kept from before", options, async () => {

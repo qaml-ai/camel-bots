@@ -683,9 +683,10 @@ async function admit(op: PageOp, entry: PageEntry, caller: ReturnType<typeof cal
   if (!entry.needs.length) refuse(pageCall, `Only people in ${who.guild.name} can use this.`);
   const held = who.preview ? [] : await permissions();
   if (held === null) refuse(pageCall, `Only people in ${who.guild.name} can use this.`);
-  // Discord leaves a timed-out member View Channel and Read Message History alone (the permissions read as those and no
-  // more): told that, not a permission they hold. Their member is read only then.
-  if (op === "methods" && !who.preview && held.length > 0 && held.every(permission => permission === "view" || permission === "history") && await caller.timedOut()) {
+  // Discord leaves a timed-out member View Channel and Read Message History at most (the permissions read as those and
+  // no more, or none where only a channel's own rules give View Channel): told that, not a permission they hold. Their
+  // member is read only then.
+  if (op === "methods" && !who.preview && held.every(permission => permission === "view" || permission === "history") && await caller.timedOut()) {
     refuse(pageCall, "You're timed out in this server, so you can't do that until it ends.");
   }
   const needs = op === "methods" ? entry.needs.filter(permission => !held.includes(permission)) : entry.needs;
