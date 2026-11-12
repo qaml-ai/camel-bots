@@ -1,4 +1,5 @@
-import { PAGE_EACH, PAGE_NAME_DEPTH, PagePathBuilder, pageNameCache, pageColumnPath, pageNamePathKey, pagePaths, walkPagePaths, type PageNamePath, type PagePaths } from "./page-paths.ts";
+import { pageNames, type PageNameField, type PageNameFormat } from "../shared/pages/name-paths.ts";
+import { pageNameBudget, pageNameStep, walkPagePaths, type PageNameBudget, type PageNamePath } from "./page-paths.ts";
 import { pageColor, pageCustomEmoji, pageEmoji, pageTime, showIfMatches } from "../shared/pages/field-values.ts";
 import { isPageNode, type PageNode, type PageProp, type PageTree } from "../shared/pages/tree.ts";
 
@@ -352,110 +353,47 @@ export function pagePickerProblem(field: PagePickerField, value: unknown, target
   return null;
 }
 
-/** Stored path strings are literal keys, including "*". Only PAGE_EACH expands array rows. */
-export type PageMentionPath = PageNamePath | { path: PageNamePath; format: "markdown" | "role" | "channel" };
-type MentionFormat = "message" | "markdown" | "role" | "channel";
-type Opening = { id: string; prefix: PageNamePath };
-
-/** Collect direct reads separately from Window row reads, which do not depend on a data name. */
-function collectMessagePaths(tree: PageTree, start: PageNode, result: PagePathBuilder<MentionFormat>, name?: string,
-  windows?: Map<string, PageNode>, openings?: Map<string, Opening>, initialRow?: PageNamePath): void {
-  const pending: Array<{ node: PageNode; row?: PageNamePath; inWindow: boolean }> = [{ node: start, row: initialRow, inWindow: name === undefined }];
-  while (pending.length && !result.full) {
-    const { node, row, inWindow } = pending.pop()!;
-    const binding = (value?: PageProp): PageNamePath | undefined => {
-      if (!value) return;
-      if ("data" in value && name !== undefined && tree.data[value.data]?.name === name && value.path.length <= PAGE_NAME_DEPTH) return value.path;
-      if ("row" in value && row && row.length + value.row.length <= PAGE_NAME_DEPTH) return [...row, ...value.row];
-    };
-    const add = (read: PageNamePath | undefined, format: MentionFormat) => { if (read) result.add(read, format); };
-    const of = binding(node.p?.of), format = literal(node.p?.format);
-    if (node.t === "Message") add(of, "message");
-    if (node.t === "Text" && (format === "markdown" || format === "role" || format === "channel")) {
-      for (const child of node.c ?? []) {
-        if (result.full) break;
-        if (!isPageNode(child)) add(binding(child), format);
-      }
-    }
-    const columns = literal(node.p?.columns);
-    if (node.t === "Table" && of && Array.isArray(columns)) for (const column of columns) {
-      if (result.full) break;
-      const col = record(column);
-      if (typeof col.key === "string" && (col.format === "markdown" || col.format === "role" || col.format === "channel")) {
-        const path = pageColumnPath(of, col.key); if (path) result.add(path, col.format);
-      }
-    }
-    const opens = literal(node.p?.opens);
-    // The compiler refuses openers inside Windows. Stored trees follow the same rule: no Window chains.
-    if (!inWindow && (node.t === "List" || node.t === "Table") && of && of.length < PAGE_NAME_DEPTH && typeof opens === "string") {
-      const prefix: PageNamePath = [...of, PAGE_EACH];
-      openings?.set(JSON.stringify([opens, pageNamePathKey(prefix)]), { id: opens, prefix });
-    }
-    if (node.row) {
-      if (node.t === "Window") {
-        const id = literal(node.p?.id);
-        if (!inWindow && typeof id === "string") windows?.set(id, node);
-        // Direct data reads still count even if this name has no opener. Row reads wait for the shared trie.
-        pending.push({ node: node.row, inWindow: true });
-      } else pending.push({ node: node.row, row: of && of.length < PAGE_NAME_DEPTH ? [...of, PAGE_EACH] : undefined, inWindow });
-    }
-    // LIFO preserves the old child-before-row traversal and therefore which names survive a cap.
-    for (let i = (node.c?.length ?? 0) - 1; i >= 0; i--) {
-      const child = node.c![i]!;
-      if (isPageNode(child)) pending.push({ node: child, row, inWindow });
-    }
-  }
+/** Only drawn values supply ids. Paths are prepared with the view, under the page's shared name budget. */
+export type PageMentionPath = PageNamePath | { path: PageNamePath; format: Exclude<PageNameFormat, "user"> };
+export function pageMessagePaths(trees: readonly PageTree[], name: string): PageMentionPath[] {
+  return messageNamePaths(pageNames(trees), name);
 }
-
-/** Only drawn values supply ids. Each opened Window shares one cached row trie across all data names and views. */
-export function pageMessagePaths(trees: readonly PageTree[], name: string): PagePaths<MentionFormat> {
-  const key = `message:${name}`, cached = pageNameCache.get<MentionFormat>(trees, key);
-  if (cached) return cached;
-  const result = new PagePathBuilder<MentionFormat>();
-  for (const tree of trees) {
-    if (result.full) break;
-    const windows = new Map<string, PageNode>(), openings = new Map<string, Opening>();
-    collectMessagePaths(tree, tree.root, result, name, windows, openings);
-    for (const { id, prefix } of openings.values()) {
-      if (result.full) break;
-      const node = windows.get(id);
-      if (!node?.row) continue;
-      let paths = pageNameCache.get<MentionFormat>(node, "window");
-      if (!paths) {
-        const own = new PagePathBuilder<MentionFormat>();
-        collectMessagePaths(tree, node.row, own, undefined, undefined, undefined, []);
-        paths = own.root;
-        pageNameCache.set(node, "window", paths);
-      }
-      result.attach(prefix, paths);
-    }
-  }
-  pageNameCache.set(trees, key, result.root);
-  return result.root;
+export function messageNamePaths(fields: readonly PageNameField[], name: string): PageMentionPath[] {
+  return fields.flatMap(field => field.name === name && field.format !== "user" ? [{ path: field.path, format: field.format }] : []);
 }
 
 export interface PageMentionIds { users: Set<string>; roles: Set<string>; channels: Set<string> }
 export interface PageMentions { users?: Record<string, string>; roles?: Record<string, { name: string; color: number }>; channels?: Record<string, string | null> }
 /** Read only the text Discord draws, never urls, custom ids or arbitrary object fields. */
-export function pageMentionIds(value: unknown, paths: readonly PageMentionPath[] | PagePaths<MentionFormat>): PageMentionIds {
+export function pageMentionIds(value: unknown, paths: readonly PageMentionPath[], budget: PageNameBudget = pageNameBudget()): PageMentionIds {
   const ids: PageMentionIds = { users: new Set(), roles: new Set(), channels: new Set() };
-  const full = () => ids.users.size >= 50 && ids.roles.size >= 50 && ids.channels.size >= 50;
+  const idsFull = () => ids.users.size >= 50 && ids.roles.size >= 50 && ids.channels.size >= 50;
+  const full = () => budget.remaining <= 0 || idsFull();
   const text = (value: unknown) => {
-    if (full() || typeof value !== "string") return;
-    for (const match of value.matchAll(/<(@[!&]?|#)(\d{15,21})>/g)) {
+    if (full() || !pageNameStep(budget) || typeof value !== "string") return;
+    // Scanning repeated long strings also spends steps; only a complete mention within the kept prefix is named.
+    const words = value.slice(0, budget.remaining);
+    budget.remaining -= words.length;
+    for (const match of words.matchAll(/<(@[!&]?|#)(\d{15,21})>/g)) {
       const kind = match[1] === "#" ? "channels" : match[1] === "@&" ? "roles" : "users";
       if (ids[kind].size < 50) ids[kind].add(match[2]);
-      if (full()) break;
+      if (idsFull()) break;
     }
   };
   const layout = (value: unknown) => {
-    if (full()) return;
-    const component = record(value);
-    if (component.type === "text") text(component.content);
-    if (component.type === "section") for (const words of Array.isArray(component.text) ? component.text : [component.text]) text(words);
-    if (component.type === "container" && Array.isArray(component.components)) for (const child of component.components) { if (full()) break; layout(child); }
+    const pending = [{ values: [value], index: 0 }];
+    while (pending.length && !full()) {
+      const frame = pending[pending.length - 1]!;
+      if (frame.index >= frame.values.length) { pending.pop(); continue; }
+      if (!pageNameStep(budget)) break;
+      const component = record(frame.values[frame.index++]);
+      if (component.type === "text") text(component.content);
+      if (component.type === "section") for (const words of Array.isArray(component.text) ? component.text : [component.text]) { if (full()) break; text(words); }
+      if (component.type === "container" && Array.isArray(component.components)) pending.push({ values: component.components, index: 0 });
+    }
   };
   const message = (value: unknown) => {
+    if (!pageNameStep(budget)) return;
     text(value);
     const message = record(value);
     text(message.content);
@@ -469,28 +407,27 @@ export function pageMentionIds(value: unknown, paths: readonly PageMentionPath[]
   };
   const mention = (value: unknown, kind: "roles" | "channels", pattern: RegExp) => {
     for (const entry of Array.isArray(value) ? value : [value]) {
-      if (ids[kind].size >= 50) break;
+      if (ids[kind].size >= 50 || !pageNameStep(budget)) break;
+      if (typeof entry === "string") {
+        if (entry.length > budget.remaining) { budget.remaining = 0; break; }
+        budget.remaining -= entry.length;
+      }
       const words = typeof entry === "number" && Number.isSafeInteger(entry) ? String(entry) : typeof entry === "string" ? entry.trim() : "";
       const match = pattern.exec(words);
       const id = match?.[1] ?? match?.[2];
       if (id) ids[kind].add(id);
     }
   };
-  let trie: PagePaths<MentionFormat>;
-  if ("children" in paths) trie = paths;
-  else {
-    const cached = pageNameCache.get<MentionFormat>(paths, "mentions");
-    trie = cached ?? pagePaths<MentionFormat>((function* () {
-      for (const path of paths) yield "path" in path ? { path: path.path, value: path.format } : { path, value: "message" as const };
-    })());
-    if (!cached) pageNameCache.set(paths, "mentions", trie);
+  for (const entry of paths) {
+    if (full()) break;
+    const path = "path" in entry ? entry.path : entry;
+    const format = "path" in entry ? entry.format : "message";
+    walkPagePaths(value, path, budget, value => {
+      if (format === "role") mention(value, "roles", /^(?:<@&(\d{15,21})>|(\d{15,21}))$/);
+      if (format === "channel") mention(value, "channels", /^(?:<#(\d{15,21})>|(\d{15,21}))$/);
+      if (format === "message") message(value);
+      if (format === "markdown") text(value);
+    }, full);
   }
-  walkPagePaths(value, trie, (value, formats) => {
-    if (formats.has("role")) mention(value, "roles", /^(?:<@&(\d{15,21})>|(\d{15,21}))$/);
-    if (formats.has("channel")) mention(value, "channels", /^(?:<#(\d{15,21})>|(\d{15,21}))$/);
-    if (formats.has("message")) message(value);
-    else if (formats.has("markdown")) text(value);
-    return value;
-  }, full);
   return ids;
 }

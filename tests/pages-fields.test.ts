@@ -112,7 +112,7 @@ test("dates are real calendar dates and datetimes are ISO strings in UTC", () =>
 
 const message = (of: object): PageNode => ({ t: "Message", p: { of } } as unknown as PageNode);
 
-test("Message paths follow the named fetch and list rows, without reading a Window's own row", () => {
+test("Message paths follow the named fetch and list rows; unopened Windows contribute no reads", () => {
   const pages = [tree([
     message({ data: 0, path: ["welcome"] }), message({ data: 1, path: [] }), message({ lit: "fixed" }),
     { t: "List", p: { of: { data: 0, path: ["rows"] } }, row: { t: "Section", c: [message({ row: ["message"] }),
@@ -121,11 +121,11 @@ test("Message paths follow the named fetch and list rows, without reading a Wind
     { t: "Text", c: [{ data: 0, path: ["ignored"] }] },
   ])];
   const paths = pageMessagePaths(pages, "messages");
-  assert.equal(paths.count, 4);
+  assert.equal(paths.length, 3);
   const value = { welcome: `<@${U}>`, rows: [{ message: `<@&${R}>`, nested: [`<#${C}>`] }], details: `<@!${U}>`, ignored: "<@300000000000000099>" };
   const ids = pageMentionIds(value, paths);
   assert.deepEqual([...ids.users], [U]); assert.deepEqual([...ids.roles], [R]); assert.deepEqual([...ids.channels], [C]);
-  assert.equal(pageMessagePaths(pages, "absent").count, 0);
+  assert.equal(pageMessagePaths(pages, "absent").length, 0);
   assert.equal(pageMentionIds(value, []).users.size, 0);
 });
 
@@ -299,7 +299,7 @@ test("markdown and role columns name values at numbered path segments as the ren
     { users: new Set([U]), roles: new Set([R]), channels: new Set([C]) });
 });
 
-test("channel paths include Text, columns, nested lists and Window rows, deduped per version", () => {
+test("channel paths include Text, columns, nested lists and every Window opener", () => {
   const text = (value: object): PageNode => ({ t: "Text", p: { format: { lit: "channel" } }, c: [value] } as PageNode);
   const page = tree([
     text({ data: 0, path: ["channel"] }), text({ data: 0, path: ["channel"] }),
@@ -310,12 +310,10 @@ test("channel paths include Text, columns, nested lists and Window rows, deduped
   ]);
   const pages = [page, structuredClone(page)];
   const paths = pageMessagePaths(pages, "messages");
-  assert.equal(paths.count, 4);
-  assert.equal(pageMessagePaths(pages, "messages"), paths);
-  assert.notEqual(pageMessagePaths(structuredClone(pages), "messages"), paths, "a new version gets its own paths");
+  assert.equal(paths.length, 10, "every place counts, including repeated paths and pages");
   const channels = Array.from({ length: 4 }, (_, i) => String(BigInt(C) + BigInt(i)));
   const value = { channel: channels[0], rows: [{ channels: [`<#${channels[1]}>`], nested: [{ channel: channels[2] }], moreChannels: [channels[0], `<#${channels[3]}>`] }] };
-  assert.deepEqual(pageMentionIds(value, paths), { users: new Set(), roles: new Set(), channels: new Set(channels) });
+  assert.deepEqual(pageMentionIds(value, paths), { users: new Set(), roles: new Set(), channels: new Set([channels[0], channels[1], channels[3], channels[2]]) });
 });
 
 test("channel format reads only ids and channel mentions, sharing the existing 50-channel cap", () => {
@@ -328,11 +326,11 @@ test("channel format reads only ids and channel mentions, sharing the existing 5
   }
   const channels = Array.from({ length: 60 }, (_, i) => String(BigInt(C) + BigInt(i)));
   const words = channels.slice(0, 20).map(id => `<#${id}>`).join(" ");
-  assert.deepEqual(pageMentionIds({ words, channel: channels.slice(10).map(id => `<#${id}>`) }, paths).channels, new Set(channels.slice(0, 50)));
+  assert.deepEqual(pageMentionIds({ words, channel: channels.slice(10).map(id => `<#${id}>`) }, paths).channels, new Set(channels.slice(10)));
   let reads = 0;
   const shared = [{ path: ["channel"], format: "channel" as const }, { path: ["channel"], format: "markdown" as const }];
   assert.deepEqual(pageMentionIds({ get channel() { reads++; return `<#${C}>`; } }, shared).channels, new Set([C]));
-  assert.equal(reads, 1, "overlapping formats use the same trie walk");
+  assert.equal(reads, 2, "each flat path follows its own fields");
 });
 
 test("lookalike literal and row field names keep independent checks, offerings and hidden conditions", () => {

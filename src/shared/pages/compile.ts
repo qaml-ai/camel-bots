@@ -17,6 +17,7 @@
  * one version of a page from another.
  */
 import ts from "typescript";
+import { PAGE_EACH, PAGE_NAME_LIMIT, pageNameFields } from "./name-paths.ts";
 import { pageEmoji, pageTime } from "./field-values.ts";
 import { canonicalTimeZone, CONFIG_CHANNEL_KINDS } from "../bot-config.ts";
 import { DEFAULT_INPUT, jsonValueProblem, type JsonSchema } from "../bot-ui.ts";
@@ -114,37 +115,9 @@ export interface PageSentPath extends PageDataPath {
 
 /** The compiler's walk of fields displayed as user names; guarded against page-users.ts's walk by fixture tests. */
 export function shownPageUserPaths(tree: PageTree): PageDataPath[] {
-  // The server names no path longer than this (PAGE_NAME_DEPTH in src/api/page-paths.ts): check lengths before copying.
-  const DEPTH = 32;
-  const shown: PageDataPath[] = [];
-  const visit = (node: PageNode, row?: PageDataPath): void => {
-    const path = (value: PageProp | undefined): PageDataPath | undefined => {
-      if (!value) return;
-      if ("data" in value) {
-        const fetch = tree.data[value.data];
-        if (fetch) return { name: fetch.name, path: value.path };
-      }
-      if ("row" in value && row && row.path.length + 1 + value.row.length <= DEPTH) return { name: row.name, path: [...row.path, "*", ...value.row] };
-    };
-    const format = node.p?.format;
-    if (format && "lit" in format && format.lit === "user") {
-      for (const value of [node.p?.value, ...(node.c ?? []).filter((child): child is PageValue => !isPageNode(child))]) {
-        const found = path(value); if (found) shown.push(found);
-      }
-    }
-    const of = path(node.p?.of);
-    const columns = node.p?.columns;
-    if (of && of.path.length + 2 <= DEPTH && columns && "lit" in columns && Array.isArray(columns.lit)) for (const column of columns.lit) {
-      if (column && typeof column === "object" && !Array.isArray(column) && column.format === "user" && typeof column.key === "string") {
-        const parts = column.key.split(".", DEPTH);
-        if (of.path.length + 1 + parts.length <= DEPTH) shown.push({ name: of.name, path: [...of.path, "*", ...parts] });
-      }
-    }
-    for (const child of node.c ?? []) if (isPageNode(child)) visit(child, row);
-    if (node.row) visit(node.row, of);
-  };
-  visit(tree.root);
-  return shown;
+  return pageNameFields(tree).flatMap(field => field.format === "user" && field.name ? [{ name: field.name,
+    path: field.path.map(part => part === PAGE_EACH ? "*" : part),
+  }] : []);
 }
 
 /** A field shown with format="user", and its file when that is another page (the refusal names it). */
@@ -1001,6 +974,7 @@ class Compiler {
       access: access as PageAccess, refresh: refresh as PageRefresh,
       data: this.data, methods: this.methods, configKeys: this.configKeys, sourceHash: sourceHash(this.file.text), root: page,
     };
+    pageNameFields(tree, (code, node) => this.attempt(() => this.fail(this.where.get(node) ?? 0, code, PAGE_NAME_LIMIT)));
     this.shownUsers = shownPageUserPaths(tree);
     checkPageUserPaths(this.shownUsers, this, (sent, message) => this.attempt(() => this.fail(sent.source.start, "user_name_sent", message)));
     this.attempt(() => this.checkLimits(tree, page));

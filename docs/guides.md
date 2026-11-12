@@ -659,6 +659,7 @@ Handlers: `export const ui = { data: { name: { access, input, output, run(args, 
 Data handlers only read (no writes, `ctx.ai`, fetch or Discord actions); methods make changes, once per click.
 `<Person name avatar detail time>`, `<Tag text tone>`, `<DiscordLink channel message label>` or `user` (`name=` for a #mention). No web addresses. Table columns take `avatar`, `tag`, `channel`, `message` or `progress` (the max), each a row field, and `unit` words.
 Text and Table columns take `format="markdown"` (Discord markdown, mentions, `</command>` pills), `format="role"` (coloured role pill) or `format="channel"` (#channel pill). Store ids, not names.
+A page names at most 64 fields, 16 deep; return other names from the data handler.
 A List row starting with `<Person>` looks like a Discord message: `time`, `<Text quote>` (`spoiler` hides it), small Texts and links on one line, a Tag, Buttons.
 `<Progress value max label />` is a bar. Chart `kind`: line, bar (`stacked`), donut; `names={{ warns: "Warnings" }}` names its `y`. `icon="trophy"` on Stat, Progress or a titled Section; `unit="coins"` (or `config.KEY`) on Stat and Progress.
 `<List columns={3}>` draws cards; `<Section columns={4}>` four tiles. `<Section title="Rules" fold>` opens on a click. `<Tab title="Appeals" count={bot.data("a").open}>` shows a red count. `<Message of={bot.data("x")} />` draws what `send` takes, as Discord will: build it with the code that posts it.

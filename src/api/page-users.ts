@@ -1,43 +1,9 @@
-import { PAGE_EACH, PAGE_NAME_DEPTH, PagePathBuilder, pageNameCache, pageColumnPath, walkPagePaths, type PageNamePath, type PagePaths } from "./page-paths.ts";
+import { pageNameFields, pageNames, type PageNameField } from "../shared/pages/name-paths.ts";
+import { pageNameBudget, patchPageNames, walkPagePaths, type PageNameBudget, type PagePosition } from "./page-paths.ts";
 import { isPageNode, type PageNode, type PageTree, type PageValue } from "../shared/pages/tree.ts";
 
-/** Paths rewritten for one data name, in the same order across all of the viewer's pages. */
-export function pageUserPaths(trees: readonly PageTree[], name: string): PagePaths<boolean> {
-  const key = `user:${name}`, cached = pageNameCache.get<boolean>(trees, key);
-  if (cached) return cached;
-  const result = new PagePathBuilder<boolean>();
-  for (const tree of trees) {
-    if (result.full) break;
-    const visit = (node: PageNode, row?: PageNamePath) => {
-      if (result.full) return;
-      const path = (v: unknown): PageNamePath | undefined => {
-        if (!v || typeof v !== "object") return;
-        const ref = v as PageValue;
-        if ("data" in ref && tree.data[ref.data]?.name === name && ref.path.length <= PAGE_NAME_DEPTH) return ref.path;
-        if ("row" in ref && row && row.length + 1 + ref.row.length <= PAGE_NAME_DEPTH) return [...row, PAGE_EACH, ...ref.row];
-      };
-      const format = node.p?.format;
-      if (format && "lit" in format && format.lit === "user") {
-        for (const prop of [node.p?.value, ...(node.c ?? []).filter(child => !isPageNode(child))]) {
-          if (result.full) break;
-          const found = path(prop); if (found) result.add(found, true);
-        }
-      }
-      const of = path(node.p?.of);
-      const columns = node.p?.columns;
-      if (of && columns && "lit" in columns && Array.isArray(columns.lit)) for (const col of columns.lit) {
-        if (result.full) break;
-        if (col && typeof col === "object" && !Array.isArray(col) && col.format === "user" && typeof col.key === "string") {
-          const found = pageColumnPath(of, col.key); if (found) result.add(found, true);
-        }
-      }
-      for (const child of node.c ?? []) { if (result.full) break; if (isPageNode(child)) visit(child, row); }
-      if (node.row) visit(node.row, of);
-    };
-    visit(tree.root);
-  }
-  pageNameCache.set(trees, key, result.root);
-  return result.root;
+export function pageUserPaths(trees: readonly PageTree[], name: string) {
+  return pageNames(trees).filter(field => field.name === name && field.format === "user").map(field => field.path);
 }
 
 /** One page load's bounded name lookup, shared across a batch. Missing members keep their original id. */
@@ -51,23 +17,42 @@ export function pageUserName(names: PageUserNames, id: string, lookup: (id: stri
   names.set(id, pending);
   return pending;
 }
-export async function formatPageUsers(trees: readonly PageTree[], name: string, value: unknown, names: PageUserNames, lookup: (id: string) => Promise<string | null>) {
-  const trie = pageUserPaths(trees, name);
-  const found = new Map<string, Promise<string>>();
-  walkPagePaths(value, trie, entry => {
-    if (typeof entry !== "string" || !/^\d{15,21}$/.test(entry) || found.has(entry)) return entry;
-    const pending = pageUserName(names, entry, lookup);
-    if (pending) found.set(entry, pending);
-    return entry;
-  });
-  if (!found.size) return value;
-  const resolved = new Map(await Promise.all([...found].map(async ([id, promise]) => [id, await promise] as const)));
-  return walkPagePaths(value, trie, entry => typeof entry === "string" ? resolved.get(entry) ?? entry : entry);
+/** Record only ids we can name, with their concrete positions. Never keep a path index across a lookup wait. */
+export function preparePageUsers(fields: readonly PageNameField[], name: string, value: unknown, names: PageUserNames,
+  lookup: (id: string) => Promise<string | null>, budget: PageNameBudget) {
+  const positions: Array<{ path: PagePosition; id: string }> = [], found = new Map<string, Promise<string>>();
+  for (const field of fields) {
+    if (!budget.remaining) break;
+    if (field.name !== name || field.format !== "user") continue;
+    walkPagePaths(value, field.path, budget, (entry, path) => {
+      if (typeof entry !== "string" || !/^\d{15,21}$/.test(entry)) return;
+      const pending = found.get(entry) ?? pageUserName(names, entry, lookup);
+      if (!pending) return;
+      found.set(entry, pending);
+      positions.push({ path: [...path], id: entry });
+    });
+  }
+  return { positions, found };
+}
+
+export async function resolvePageUsers(found: ReadonlyMap<string, Promise<string>>): Promise<Map<string, string>> {
+  return new Map(await Promise.all([...found].map(async ([id, promise]) => [id, await promise] as const)));
+}
+async function finishUsers(json: string, prepared: ReturnType<typeof preparePageUsers>) {
+  const resolved = await resolvePageUsers(prepared.found);
+  return patchPageNames(JSON.parse(json), prepared.positions, resolved);
+}
+export function formatPageUsers(trees: readonly PageTree[], name: string, value: unknown, names: PageUserNames,
+  lookup: (id: string) => Promise<string | null>, budget = pageNameBudget()): Promise<unknown> {
+  const prepared = preparePageUsers(pageNames(trees), name, value, names, lookup, budget);
+  return prepared.found.size ? finishUsers(JSON.stringify(value), prepared) : Promise.resolve(value);
 }
 
 /** Static and config-bound user labels can be resolved with the tree; data/row references wait for data. */
-export async function formatPageTreeUsers(tree: PageTree, config: Record<string, unknown>, names: PageUserNames, lookup: (id: string) => Promise<string | null>): Promise<PageTree> {
+export async function formatPageTreeUsers(tree: PageTree, config: Record<string, unknown>, names: PageUserNames, lookup: (id: string) => Promise<string | null>, fields: readonly PageNameField[] = pageNameFields(tree)): Promise<PageTree> {
+  const allowed = new Set(fields.filter(field => field.format === "user").map(field => field.value));
   const label = async (value: PageValue): Promise<PageValue> => {
+    if (!allowed.has(value)) return value;
     const id = "lit" in value ? value.lit : "config" in value ? config[value.config] : undefined;
     if (typeof id !== "string" || !/^\d{15,21}$/.test(id)) return value;
     const pending = pageUserName(names, id, lookup);

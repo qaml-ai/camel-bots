@@ -1065,13 +1065,18 @@ with no kit.
   their own fields. Checks then walk submitted keys, not every declared cell for every row. Declarations, offerings
   and visibility rules are cached per version and viewer level. The existing 600 parts per page, 10 pages, 5 cells per
   FieldList and 25 rows still bound declarations; no further authoring cap was added.
-- **Mention work.** Message and user-name tries are cached per version, viewer level and data name. Each keeps at most
-  2,000 distinct paths (`PAGE_NAME_PATHS`) per data name, stopping generation at the cap. Paths longer than 32 parts
-  (`PAGE_NAME_DEPTH`) are skipped before copying their prefixes. A Window's own reads are built once and shared under
-  its openers, counting only the distinct pairs kept; the 32 parts include the opener's prefix. The trie keeps numeric
-  and wildcard children separate. Each walk stops at depth 32, after 100,000 steps (`PAGE_NAME_STEPS`), including child
-  probes, or at the id caps. Formats join only at the answer value. Stored `"*"` and `"00"` field names stay literal;
-  the array wildcard is a server-only marker. Names beyond these caps remain ids; the fetch still succeeds.
+- **Mention work.** A page has at most 64 name paths (`PAGE_NAME_FIELDS`), each at most 16 fields deep
+  (`PAGE_NAME_DEPTH`), across user, role, channel, markdown and Message reads. A Window's reads count once per opener,
+  including its prefix. The compiler refuses more with a code, a part and words asking for names from the data handler.
+  Older stored pages keep the first 64 short paths in tree order; the rest show ids. These flat paths are prepared once
+  with the version's viewer trees: at most 10 × 64 for a bot. Tries, merges, the name-path cache and its node budgets
+  were removed. Direct walks share 50,000 steps (`PAGE_NAME_STEPS`) across every format and fetch in a data request.
+  Stored `"*"` and `"00"` fields stay literal; only the private wildcard visits array items. A cut walk finds fewer ids.
+  During Discord lookups, keep serialized answers and the ids' concrete positions; copy names into those positions
+  afterward. Completed fetches also wait as JSON. The view cache keeps at most 16 MB of tree JSON and keys, evicts
+  least recently used entries and drops entries idle for ten minutes. A data request loads its build once, including
+  draft compilation for previews; no build is shared across requests or viewers. Name-budget sweeps run at most once
+  a second. Names past any runtime budget stay ids; the fetch still succeeds.
 - **Live previews.** A handler used by a live Message gets the same field checks as its Form's method before it runs,
   including server membership, row checks and the 25-person budget. A bad fetch answers `field_invalid`.
 - **Old colour inputs.** All-digit strings mean decimal integers; `#rrggbb` and bare six-digit hex containing a letter

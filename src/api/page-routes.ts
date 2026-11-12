@@ -1,5 +1,6 @@
-import { formatPageUsers, formatPageTreeUsers, pageUserName, type PageUserNames } from "./page-users.ts";
-import { pageLiveData, pageLiveMethods, pageBoundedArgs, pageNormalizedArgs, offeredFields, pageVisibleArgs, pageFieldValues, pageEmojiId, PAGE_CHANGED, pageMentionIds, pageMessagePaths, pagePickerProblem, serverPicker, type PageMentions, type PagePickerTargets } from "./page-fields.ts";
+import { pageNames, pageNameBudget, patchPageNames, type PageNameBudget, type PageNameField } from "./page-paths.ts";
+import { preparePageUsers, resolvePageUsers, formatPageTreeUsers, pageUserName, type PageUserNames } from "./page-users.ts";
+import { pageLiveData, pageLiveMethods, pageBoundedArgs, pageNormalizedArgs, offeredFields, pageVisibleArgs, pageFieldValues, pageEmojiId, PAGE_CHANGED, pageMentionIds, messageNamePaths, pagePickerProblem, serverPicker, type PageMentionIds, type PageMentions, type PagePickerTargets } from "./page-fields.ts";
 import { createHash, randomUUID } from "node:crypto";
 import { z } from "zod";
 import { pageEvent } from "../app/page-calls.ts";
@@ -77,20 +78,33 @@ export class PageGuard {
   }
 }
 
+export const PAGE_VIEW_BYTES = 16_000_000;
+export const PAGE_VIEW_IDLE_MS = 10 * 60_000;
+type PageView = { all: PageTree[]; pages: PageTree[]; nameFields: PageNameField[]; bytes: number; at: number };
+
 export class PageRoutes {
   private readonly guard = new PageGuard();
   private readonly nameBudgets = new Map<string, { at: number; used: number }>();
   private readonly names = new Map<string, { at: number; values: PageUserNames }>();
+  private namesSweptAt = 0;
+  private sweepNames(now: number) {
+    if (now - this.namesSweptAt < 1000) return;
+    this.namesSweptAt = now;
+    for (const [key, entry] of this.names) if (now - entry.at >= 60_000) this.names.delete(key);
+    for (const [key, entry] of this.nameBudgets) if (now - entry.at >= 60_000) this.nameBudgets.delete(key);
+  }
   private userNames(session: Session, bot: string, scope: Scope, version: number): PageUserNames {
     const now = Date.now();
-    for (const [key, entry] of this.names) if (now - entry.at >= 60_000) this.names.delete(key);
+    this.sweepNames(now);
     const key = JSON.stringify([session.user.id, bot, scope.guild, scope.preview, version]);
+    if (now - (this.names.get(key)?.at ?? now) >= 60_000) this.names.delete(key);
     if (!this.names.has(key)) {
       const values: PageUserNames = new Map();
       values.allowLookup = () => {
         const now = Date.now(), key = JSON.stringify([session.user.id, bot]);
-        for (const [key, entry] of this.nameBudgets) if (now - entry.at >= 60_000) this.nameBudgets.delete(key);
-        const budget = this.nameBudgets.get(key) ?? { at: now, used: 0 };
+        this.sweepNames(now);
+        const before = this.nameBudgets.get(key);
+        const budget = before && now - before.at < 60_000 ? before : { at: now, used: 0 };
         if (budget.used >= 100) return false;
         budget.used++; this.nameBudgets.set(key, budget); return true;
       };
@@ -98,16 +112,52 @@ export class PageRoutes {
     }
     return this.names.get(key)!.values;
   }
-  // Views retain stable tree identities, but all name tries live in the separate node-bounded pageNameCache.
-  private readonly views = new Map<string, { all: PageTree[]; pages: PageTree[] }>();
+  private readonly views = new Map<string, PageView>();
+  private viewBytes = 0;
+  private viewsSweptAt = 0;
+  private viewTimer?: ReturnType<typeof setTimeout>;
+  private expireViews(now: number) {
+    // Map order is recency order: the first live entry ends the idle sweep.
+    for (const [key, view] of this.views) {
+      if (now - view.at < PAGE_VIEW_IDLE_MS) break;
+      this.dropView(key, view);
+    }
+  }
+  private scheduleViews() {
+    if (this.viewTimer || !this.views.size) return;
+    const oldest = this.views.values().next().value!;
+    this.viewTimer = setTimeout(() => {
+      this.viewTimer = undefined;
+      this.expireViews(Date.now());
+      this.scheduleViews();
+    }, Math.max(1, oldest.at + PAGE_VIEW_IDLE_MS - Date.now()));
+    this.viewTimer.unref?.();
+  }
+  private dropView(key: string, view: PageView) {
+    this.views.delete(key); this.viewBytes -= view.bytes;
+  }
   private view(bot: string, preview: boolean, build: Awaited<ReturnType<Bots["pageBuild"]>>, level: "owner" | "guildAdmin" | "member", closed = false) {
     const key = JSON.stringify([bot, preview, build.version, build.generation, "savedHash" in build ? build.savedHash : null, level, closed,
       build.pages?.map(page => [page.id, page.sourceHash]), build.manifest.ui, build.manifest.config]);
+    const now = Date.now();
+    if (now - this.viewsSweptAt >= 1000) {
+      this.viewsSweptAt = now;
+      this.expireViews(now);
+    }
     let view = this.views.get(key);
-    if (!view) {
-      view = { all: [...(build.pages ?? [])], pages: viewerPages(build, level, closed) };
-      this.views.set(key, view);
-      if (this.views.size > 128) this.views.delete(this.views.keys().next().value!);
+    if (view && now - view.at >= PAGE_VIEW_IDLE_MS) { this.dropView(key, view); view = undefined; }
+    if (view) { this.views.delete(key); view.at = now; this.views.set(key, view); return view; }
+    const all = [...(build.pages ?? [])], pages = viewerPages(build, level, closed);
+    const bytes = Buffer.byteLength(JSON.stringify({ all, pages })) + Buffer.byteLength(key);
+    view = { all, pages, nameFields: pageNames(pages), bytes, at: now };
+    if (bytes <= PAGE_VIEW_BYTES) {
+      this.views.set(key, view); this.viewBytes += bytes;
+      // One iterator per eviction pass: do not rescan deleted Map slots for each removed entry.
+      for (const [oldKey, oldView] of this.views) {
+        if (this.viewBytes <= PAGE_VIEW_BYTES && this.views.size <= 128) break;
+        this.dropView(oldKey, oldView);
+      }
+      this.scheduleViews();
     }
     return view;
   }
@@ -218,7 +268,9 @@ export class PageRoutes {
 
   async list(session: Session, bot: string, scope: Scope) {
     this.guard.take(bot, session.user.id);
-    const { pages, build } = await this.load(session, bot, scope);
+    const loaded = await this.load(session, bot, scope);
+    const { pages, build } = loaded;
+    const request = { load: async () => loaded, budget: pageNameBudget() };
     const turn = turns(PAGE_MENTION_LOOKUPS);
     return Promise.all(pages.map(async tree => {
       const data: unknown[] = [];
@@ -226,7 +278,7 @@ export class PageRoutes {
         const fetch = tree.data[tree.title.data];
         const args = Object.fromEntries(Object.entries(fetch.args).map(([key, value]) => [key, resolveValue(value, { config: build.config })]));
         this.guard.take(bot, session.user.id);
-        data[tree.title.data] = (await this.run(session, bot, scope, build.version, "data", fetch.name, args, randomUUID(), this.userNames(session, bot, scope, build.version), turn)).value;
+        data[tree.title.data] = (await this.run(session, bot, scope, build.version, "data", fetch.name, args, randomUUID(), this.userNames(session, bot, scope, build.version), turn, request)).value;
       }
       // `sourceHash` is the tree's own, from the one build above: a reader can tell which pages changed without opening each.
       return { id: tree.id, title: String(resolveValue(tree.title, { config: build.config, data }) ?? "—"), access: tree.access,
@@ -238,7 +290,7 @@ export class PageRoutes {
   async tree(session: Session, bot: string, page: string, scope: Scope, kit: number) {
     session = { ...session };
     this.guard.take(bot, session.user.id);
-    const { pages, build, rights, viewer, guild } = await this.load(session, bot, scope);
+    const { pages, build, rights, viewer, guild, nameFields } = await this.load(session, bot, scope);
     const tree = pages.find(tree => tree.id === page);
     if (!tree) throw notFound("No such page");
     // Recompute config keys from surviving nodes, so pruned names and values never cross the wire.
@@ -250,7 +302,7 @@ export class PageRoutes {
     };
     visit(tree.root); visit(tree.data);
     const event = pageEvent({ bot, op: "data", name: "user", args: {}, callId: randomUUID() }, { user: viewer, rights, guild, surface: "web", preview: scope.preview });
-    const shown = await formatPageTreeUsers(tree, build.config, this.userNames(session, bot, scope, build.version), id => this.bots.pageMember(event, build.manifest, id));
+    const shown = await formatPageTreeUsers(tree, build.config, this.userNames(session, bot, scope, build.version), id => this.bots.pageMember(event, build.manifest, id), nameFields);
     // A tab from before kits draws what it knows of a newer page and nothing for the rest, with no word about it. So it
     // is told, first on the page, in a part every tab can draw. Only what is sent has the line: the kept tree does not.
     const root = kit < 2 && (shown.kit ?? 1) > kit ? { ...shown.root, c: [RELOAD_LINE, ...(shown.root.c ?? [])] } : shown.root;
@@ -260,12 +312,12 @@ export class PageRoutes {
   }
 
   /** `turn`: the request's mention lookups, PAGE_MENTION_LOOKUPS at once across all its fetches. */
-  private async run(session: Session, bot: string, scope: Scope, version: number, op: "data" | "method", name: string, args: Record<string, unknown>, id: string, names: PageUserNames = new Map(), turn = turns(PAGE_MENTION_LOOKUPS)): Promise<{ value: unknown; mentions?: PageMentions }> {
+  private async run(session: Session, bot: string, scope: Scope, version: number, op: "data" | "method", name: string, args: Record<string, unknown>, id: string, names: PageUserNames = new Map(), turn = turns(PAGE_MENTION_LOOKUPS), request?: { load: () => Promise<Awaited<ReturnType<PageRoutes["load"]>>>; budget: PageNameBudget }): Promise<{ value: unknown; mentions?: PageMentions }> {
     if (Buffer.byteLength(JSON.stringify(args)) > PAGE_ARGS_BYTES) {
       limitHit("page_args_bytes", bot, session.user.id, PAGE_ARGS_BYTES);
       throw new ApiError(400, "field_invalid", "That's too much to save at once.");
     }
-    const loaded = await this.load(session, bot, scope);
+    const loaded = { ...await (request ? request.load() : this.load(session, bot, scope)) };
     if (loaded.closed) throw new ApiError(403, "page_forbidden", "You no longer have access");
     if (version !== loaded.build.version) throw new ApiError(409, "version_changed", "This page was updated. Reload");
     const spec = (op === "data" ? loaded.build.manifest.ui?.data : loaded.build.manifest.ui?.methods)?.[name];
@@ -355,18 +407,29 @@ export class PageRoutes {
         reason === "page_unavailable" ? 5 : reason === "page_calls_queued" ? 1 : undefined);
     }
     if (op === "method") return { value: outcome.result ?? null };
-    const raw = outcome.result ?? null;
-    const ids = pageMentionIds(raw, pageMessagePaths(loaded.pages, name));
     const live = pageLiveData(loaded.all, name);
     const lookup = (id: string) => {
       if (live) this.guard.charge(bot, session.user.id);
       return turn(() => member(id));
     };
-    // User formatting takes its names from the 100 first, as in kit 3, then the Message's people take what is left.
-    // formatPageUsers reserves its names before it first waits, so every lookup is started before any is waited for.
-    const formatting = formatPageUsers(loaded.pages, name, raw, names, lookup);
+    // Return without awaiting: this run's outcome and parsed answer are released during Discord's wait.
+    return this.nameData(outcome.result ?? null, loaded, name, names, lookup, spend, scope, session, bot, request?.budget ?? pageNameBudget());
+  }
+
+  private nameData(raw: unknown, loaded: Awaited<ReturnType<PageRoutes["load"]>>, name: string, names: PageUserNames,
+    lookup: (id: string) => Promise<string | null>, spend: () => void, scope: Scope, session: Session, bot: string, budget: PageNameBudget) {
+    // User fields reserve names first, as in kit 3. Every format and every fetch spends the same walk budget.
+    const prepared = preparePageUsers(loaded.nameFields, name, raw, names, lookup, budget);
+    const ids = pageMentionIds(raw, messageNamePaths(loaded.nameFields, name), budget);
     for (const id of ids.users) pageUserName(names, id, lookup);
-    const value = await formatting;
+    if (!prepared.found.size && !ids.users.size && !ids.roles.size && !ids.channels.size) return Promise.resolve({ value: raw });
+    // Keep JSON, concrete positions and ids across the wait, not the parsed answer or a walk structure.
+    return this.finishNames(JSON.stringify(raw), prepared, ids, names, loaded.level, loaded.guild.id, spend, scope, session, bot);
+  }
+
+  private async finishNames(json: string, prepared: ReturnType<typeof preparePageUsers>, ids: PageMentionIds, names: PageUserNames,
+    level: "owner" | "guildAdmin" | "member", guild: string, spend: () => void, scope: Scope, session: Session, bot: string) {
+    const resolved = await resolvePageUsers(prepared.found);
     const mentions: PageMentions = {};
     for (const id of ids.users) {
       const found = names.has(id) ? await names.get(id)! : id;
@@ -379,19 +442,20 @@ export class PageRoutes {
     // deleted channel, a made-up id) never makes Discord be asked again before the copy runs out. Discord failing leaves
     // the names out: the fetch still answers.
     if (ids.roles.size) {
-      const roles = scope.preview ? preview?.displayRoles ?? preview?.roles ?? [] : await this.bots.pageRoles(loaded.guild.id, bot, spend).catch(() => []);
+      const roles = scope.preview ? preview?.displayRoles ?? preview?.roles ?? [] : await this.bots.pageRoles(guild, bot, spend).catch(() => []);
       for (const id of ids.roles) {
         const role = roles.find(role => role.id === id);
         if (role) (mentions.roles ??= {})[id] = { name: role.name, color: role.color };
       }
     }
     if (ids.channels.size) {
-      const channels = scope.preview ? preview?.channels ?? [] : await this.bots.pickerChannels(loaded.guild.id, bot, [], spend).catch(() => []);
+      const channels = scope.preview ? preview?.channels ?? [] : await this.bots.pickerChannels(guild, bot, [], spend).catch(() => []);
       for (const id of ids.channels) {
         const channel = channels.find(channel => channel.id === id);
-        (mentions.channels ??= {})[id] = channel && (loaded.level !== "member" || channel.everyoneCanView === true) ? channel.name : null;
+        (mentions.channels ??= {})[id] = channel && (level !== "member" || channel.everyoneCanView === true) ? channel.name : null;
       }
     }
+    const value = patchPageNames(JSON.parse(json), prepared.positions, resolved);
     return { value, ...(Object.keys(mentions).length ? { mentions } : {}) };
   }
 
@@ -439,14 +503,22 @@ export class PageRoutes {
     this.guard.take(bot, session.user.id, Math.max(1, input.fetches.length));
     if (!input.fetches.length) return [];
     const names = this.userNames(session, bot, input, input.version), turn = turns(PAGE_MENTION_LOOKUPS);
-    return Promise.all(input.fetches.map(async fetch => {
-      try { return { ok: true as const, ...await this.run(session, bot, input, input.version, "data", fetch.name, fetch.args, randomUUID(), names, turn) }; }
+    let loaded: Promise<Awaited<ReturnType<PageRoutes["load"]>>> | undefined;
+    const request = { load: () => loaded ??= this.load(session, bot, input), budget: pageNameBudget() };
+    const answers = await Promise.all(input.fetches.map(async fetch => {
+      try {
+        const answer = await this.run(session, bot, input, input.version, "data", fetch.name, fetch.args, randomUUID(), names, turn, request);
+        // Completed fetches must not pin large parsed arrays while another fetch is still looking up a person.
+        return { ok: true as const, json: JSON.stringify(answer.value), mentions: answer.mentions };
+      }
       catch (error) {
         if (!(error instanceof ApiError)) throw error;
         return { ok: false as const, error: { status: error.status, code: error.code, message: error.message,
           ...(error.retryAfter ? { retryAfterMs: error.retryAfter * 1000 } : {}) } };
       }
     }));
+    return answers.map(answer => answer.ok ? { ok: true as const, value: JSON.parse(answer.json),
+      ...(answer.mentions ? { mentions: answer.mentions } : {}) } : answer);
   }
   async call(session: Session, bot: string, input: z.infer<typeof PageCallInput>) {
     this.guard.take(bot, session.user.id);
