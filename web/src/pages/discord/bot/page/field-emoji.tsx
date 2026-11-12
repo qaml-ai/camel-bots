@@ -1,6 +1,7 @@
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { Apple, Car, ChevronDown, Flag, Gamepad2, Heart, Leaf, Lightbulb, Smile, SmilePlus, Sticker, type LucideIcon } from "lucide-react";
 import { Popover } from "radix-ui";
+import { pageCustomEmoji } from "@shared/pages/field-values";
 import { cn } from "@/lib/utils";
 import { usePageHost, type ServerEmojiList } from "./host";
 import { CustomEmoji } from "./markdown-view";
@@ -38,10 +39,11 @@ export function loadUnicode(): Promise<UnicodeGroup[]> {
 
 /** A server emoji as a field sends it: `<:name:id>`, or `<a:name:id>` when it moves. */
 export const customText = (emoji: { id: string; name: string; animated: boolean }) => `<${emoji.animated ? "a" : ""}:${emoji.name}:${emoji.id}>`;
-/** A server emoji in a field's value, read back. */
+/** A server emoji in a field's value, read back by the server's own pattern (`pageCustomEmoji`), so both agree. */
 export function readCustom(value: string): { name: string; id: string; animated: boolean } | null {
-  const found = /^<(a?):([A-Za-z0-9_]{1,32}):(\d{17,20})>$/.exec(value.trim());
-  return found ? { animated: found[1] === "a", name: found[2]!, id: found[3]! } : null;
+  const trimmed = value.trim();
+  const found = pageCustomEmoji(trimmed);
+  return found ? { ...found, animated: trimmed.startsWith("<a:") } : null;
 }
 
 /** What typed words find: a unicode emoji by its `:name:` or its words, a server emoji by its name. */

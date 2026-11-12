@@ -137,7 +137,7 @@ describe("hint, zone and the new kinds (spec 4 and 6)", () => {
 });
 
 describe("words as chips (text multiple)", () => {
-  it("is a list of words, 25 at most unless `max` says, 1,000 at most", () => {
+  it("is a list of words, 25 at most unless `max` says, 500 at most", () => {
     expect(spec({ type: "text", multiple: true }).multiple).toBe(true);
     expect(spec({ type: "text", multiple: true }).initial).toEqual([]);
     expect(spec({ type: "text", multiple: true, max: 5000 }).max).toBe(MOST_WORDS);
@@ -356,6 +356,53 @@ describe("kit 4 forms, critic round 1", () => {
   it("puts the box to type in inside the chips' list, after the last chip", () => {
     const out = html({ tree: treeOf([form(field({ name: "w", label: "Words", type: "text", multiple: true, default: ["spam"] }))]) });
     expect(out).toMatch(/<li class="dash-chip">.*?<\/li><li role="none" class="dash-chips-typing"><input/s);
+  });
+});
+
+describe("code review round (findings 3, 4, 12, 13)", () => {
+  it("reads showIf with the server's own matcher, on what the named field sends", () => {
+    const numbers = fieldsOf(form(
+      field({ name: "level", label: "Level", type: "select", choices: [{ label: "One", value: 1 }, { label: "Two", value: 2 }] }),
+      field({ name: "note", label: "Note", type: "text", showIf: { key: "level", equals: 2 } }),
+      field({ name: "text", label: "Text", type: "text", showIf: { key: "level", equals: "2" } }),
+      field({ name: "mode", label: "Mode", type: "text" }),
+      field({ name: "why", label: "Why", type: "text", default: "w", showIf: { key: "mode", equals: "ban" } }),
+    ), {});
+    const named = (name: string) => numbers.find(one => one.name === name)!;
+    // A choice's own value is a number: 2 matches it, "2" doesn't (as on the server, and the compiler refuses "2").
+    expect(fieldShows(named("note"), numbers, { level: "2" })).toBe(true);
+    expect(fieldShows(named("text"), numbers, { level: "2" })).toBe(false);
+    // Words are trimmed on both sides; an empty box sends nothing, so it matches nothing.
+    expect(fieldShows(named("why"), numbers, { mode: "ban " })).toBe(true);
+    expect(fieldShows(named("why"), numbers, { mode: "" })).toBe(false);
+    expect(formArgs(numbers, { level: "2", mode: "ban ", why: "spam" }, {})).toMatchObject({ level: 2, mode: "ban ", why: "spam" });
+  });
+  it("asks a live preview with what Save would send, from the first draw: resolved args, data defaults, nothing for an empty or hidden field", () => {
+    const node: PageNode = { t: "Form", p: { action: lit("save"), args: { args: { panel: { config: "panel" } } } }, c: [
+      { t: "Field", p: { name: lit("text"), label: lit("Text"), default: { data: 1, path: ["text"] } } },
+      field({ name: "empty", label: "Empty", type: "text", default: "" }),
+      field({ name: "mode", label: "Mode", type: "text" }),
+      field({ name: "why", label: "Why", type: "text", default: "x", showIf: { key: "mode", equals: "ban" } }),
+      { t: "Message" as PageNode["t"], p: { of: { data: 0, path: [] }, live: lit(true) } },
+    ] };
+    const sent: Array<{ name: string; args: Record<string, unknown> | null }> = [];
+    html({ tree: treeOf([node], [{ name: "preview", args: { kind: lit("welcome"), text: lit("old words"), empty: lit("old"), why: lit("x") } }, { name: "saved", args: {} }]),
+      data: { 0: ready("Hi"), 1: ready({ text: "Saved words" }) }, config: { panel: "p1" }, sent });
+    expect(sent.filter(one => one.name === "preview")).toEqual([{ name: "preview", args: { kind: "welcome", text: "Saved words", panel: "p1" } }]);
+  });
+  it("starts a FieldList from saved rows read from data, as a Field starts from its data default", () => {
+    const node = form({ t: "FieldList" as PageNode["t"], p: { name: lit("questions"), label: lit("Questions"), default: { data: 0, path: ["questions"] } }, c: [field({ name: "label", label: "Question", type: "text" })] });
+    const [saved] = listsOf(node, { data: [{ questions: [{ label: "Saved one" }, { label: "Saved two" }] }] });
+    expect(saved!.initial.map(row => row.values.label)).toEqual(["Saved one", "Saved two"]);
+    expect(listsOf(node, { data: [{ questions: "nope" }] })[0]!.initial).toEqual([]);
+  });
+  it("reads a server emoji with the server's own pattern", () => {
+    expect(readCustom("<:gg:123456789012345>")).toEqual({ name: "gg", id: "123456789012345", animated: false });
+    expect(readCustom("<:g:1180000000000000002>")).toBeNull();
+    expect(readCustom("<a:crit:1180000000000000003>")?.animated).toBe(true);
+  });
+  it("holds words as chips to 500", () => {
+    expect(MOST_WORDS).toBe(500);
   });
 });
 
