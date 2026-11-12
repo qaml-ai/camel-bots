@@ -772,3 +772,30 @@ test("63: while a ban of theirs stands, an accepted appeal says what was taken b
     assert.equal(replyText(await checkAppeal(rig, strike, CY)), STILL_BANNED("the strike"));
   } finally { rig.close(); }
 });
+
+// ── Ruling 64: Accept on a timed ban's appeal ends its timer, as Undo does ──
+
+test("64: Accept on a 7-day ban's appeal, on the card (Bo) and the page (Cy), ends its unban timer as Undo does: the member window says \"Not in the server.\", not \"Banned for\", and the timer's time lifts nothing and writes no case", options, async () => {
+  const rig = await rigWith();
+  try {
+    decideWith(rig, {});
+    const timers = (user: string) => rig.query<{ n: number }>("select count(*) as n from core_timers where module = 'moderation' and kind = 'unban' and key = ?", user)[0]!.n;
+    for (const person of [BO, CY]) {
+      ok(await rig.command("mod ban", { member: person.id, reason: "spam", for: "7" }));
+      rig.inServer.set(`${GUILD}:${person.id}`, null);
+    }
+    const [bo, cy] = [lastCase(rig, IDS.bo), lastCase(rig, IDS.cy)];
+    for (const [id, person] of [[bo, BO], [cy, CY]] as const) ok(await appealFrom(rig, id, person));
+    assert.deepEqual([timers(IDS.bo), timers(IDS.cy)], [1, 1]);
+    assert.match((await read(rig, "person", { member: IDS.bo })).now_line, /^Banned for /);
+
+    ok(await acceptOnCard(rig, bo));
+    ok(await method(rig, "appeal", { case: cy, answer: "accept" }));
+    assert.deepEqual([statusOf(rig, bo), statusOf(rig, cy)], ["accepted", "accepted"]);
+    assert.deepEqual([timers(IDS.bo), timers(IDS.cy)], [0, 0], "no unban timer left");
+    for (const user of [IDS.bo, IDS.cy]) assert.equal((await read(rig, "person", { member: user })).now_line, "Not in the server.", user);
+    const fired = all(await fireTimers(rig, "unban"));
+    assert.deepEqual(calls(fired, "unban"), []);
+    assert.deepEqual([IDS.bo, IDS.cy].map(user => cases(rig, user).map(c => c.kind)), [["ban"], ["ban"]], "and no case is written");
+  } finally { rig.close(); }
+});
