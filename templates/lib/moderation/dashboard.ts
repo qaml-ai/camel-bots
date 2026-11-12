@@ -681,11 +681,15 @@ async function caseDetail(args: Args, who: PageCaller, ctx: Ctx, core: ModCore):
   if (filesOf(c)) row.files_line = PAGE.files(filesOf(c));
   if (!c.by_id) {
     row.rule = ruleName(server, c);
-    // An Unsure card kept from before version 20 says "It acts from 90%.": the page says it as cards do now.
-    const why = [plain(c.reason), plain(fieldOf(c, "Why")).replace(/\bIt acts from (\d+)%\./, (_, line: string) => actsFrom(Number(line)))].filter(Boolean).join(" ");
+    // Why the bot acted is its card's Why field alone (the rule is its own fact, and the member's reason is written to
+    // them); a card that kept none has no Why. An Unsure card kept from before version 20 says "It acts from 90%.":
+    // the page says it as cards do now. Without control characters, as every row's text.
+    const why = cleanText(plain(fieldOf(c, "Why")).replace(/\bIt acts from (\d+)%\./, (_, line: string) => actsFrom(Number(line))));
     if (why) row.why_line = why;
   }
-  if ((c.by_id || c.kind === "note") && c.reason) row.reason = reasonOf(c);
+  // Staff's reason, or a Discord case's (the audit log's, from any tool), cleaned as the record's row is.
+  const reason = (c.by_id || c.kind === "note") && c.reason ? cleanText(reasonOf(c)) : "";
+  if (reason) row.reason = reason;
   const channel = channelsOf(ctx, guild);
   if (c.channel_id) {
     row.channel_id = c.channel_id;

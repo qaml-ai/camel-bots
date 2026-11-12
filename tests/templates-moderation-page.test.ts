@@ -11,7 +11,8 @@ import { jsonValueProblem } from "../src/shared/bot-ui.ts";
 import { isPageNode, PAGE_LIMITS, prunePage, resolvePath, type PageItemAccess, type PageNode, type PagePath, type PageProp, type PageTree, type PageValue } from "../src/shared/pages/tree.ts";
 import { checkBotClean, components, IDS, TemplateRig, textOf, type Checked, type PageAs, type PagePerson } from "./template-harness.ts";
 import { A, B, BO, C, CY, DAY, HOUR, TIMED_OUT, decideWith, message, newAccount, ok, pool, rigWith, send, setMod, setRow, skip, snowflake, type Person } from "./templates-moderation-rig.ts";
-import { RAID_TEXT } from "../templates/lib/moderation/copy.ts";
+import { readFileSync } from "node:fs";
+import { CARD, DONE, RAID_TEXT, REPLY } from "../templates/lib/moderation/copy.ts";
 
 const options = { skip, timeout: 300_000 };
 const GUILD = IDS.guildA;
@@ -496,7 +497,7 @@ test("an Unsure flag 31 days old, still open, has no Remove it or It's fine in i
 test("an Unsure case window says \"It removes a message on its own when it's 90% sure.\", for a card drawn now and one kept with the old words", options, async () => {
   const { rig } = await board();
   const now = await read(rig, "case", { case: 12 });
-  assert.match(now.why_line, /^It breaks the rule Be respectful\. The AI was \d+% sure\. It removes a message on its own when it's \d+% sure\.$/);
+  assert.match(now.why_line, /^The AI was \d+% sure\. It removes a message on its own when it's \d+% sure\.$/);
   const fresh = await rigWith();
   opened.push(fresh);
   insertCase(fresh, { case_id: 1, user_id: IDS.cy, user_name: "Cy", kind: "unsure", rule_id: "respect", status: "open", channel_id: B, message_id: "210000000000000401", text: CY_TEXT,
@@ -549,6 +550,36 @@ test("a staff warn whose step timed them out: its Undo line and its appeal's Acc
   assert.equal((await read(rig, "case", { case: 1 })).undo_line, "The strike comes off. Their timeout is lifted, unless it was changed since.");
 });
 
+// Security round three, ruling 48: the case window's reason and why line are cleaned as every row text is.
+test("the case window's reason (a Discord case's is the audit log's, written by any tool) and its why line come without control characters", options, async () => {
+  const rig = await rigWith();
+  opened.push(rig);
+  const now = Date.now();
+  insertCase(rig, { case_id: 1, user_id: IDS.bo, user_name: "Bo", kind: "discord-ban", by_id: ELI, reason: "spam\u0007 bot\u001b[2J", status: "right", at: now - HOUR });
+  insertCase(rig, { case_id: 2, user_id: IDS.cy, user_name: "Cy", kind: "remove", rule_id: "words", strikes: 1, status: "open", channel_id: A, message_id: "210000000000000601", text: "x",
+    notes: JSON.stringify({ kind: "removal", embed: { title: "Removed · No blocked words", fields: [{ name: "Why", value: "It has the word 'x\u0000y'." }] } }), at: now });
+  assert.equal((await read(rig, "case", { case: 1 })).reason, "spam bot[2J");
+  assert.equal((await read(rig, "case", { case: 2 })).why_line, "It has the word 'xy'.");
+});
+
+// Ruling 48's B-N7: a done answer names a part that didn't go by finding the module's own words in it (dashboard.ts
+// NOT_DONE). Those words are copy.ts's, which a builder may rewrite: this fails the day a pattern stops finding them.
+test("each NOT_DONE pattern finds the copy.ts words of the part it names, and a refused lift never reads as a timeout that wasn't set", () => {
+  const source = readFileSync(new URL("../templates/lib/moderation/dashboard.ts", import.meta.url), "utf8");
+  const block = /const NOT_DONE[^=]*= \[([\s\S]*?)\n\];/.exec(source)?.[1] ?? "";
+  const patterns = new Map([...block.matchAll(/\[\/(.+?)\/, PAGE\.notDone\.(\w+)\]/g)].map(([, pattern, part]) => [part!, new RegExp(pattern!)]));
+  // "Discord refused to delete messages of …" is act.ts's (refusalOf), not copy.ts's.
+  const words: Record<string, string[]> = {
+    timeout: [DONE.noTimeout, REPLY.botRefused("time out", "Mika", "Timeout Members"), REPLY.notIn("Mika")],
+    kick: [REPLY.botRefused("kick", "Mika", "Kick Members")], ban: [REPLY.botRefused("ban", "Mika", "Ban Members")],
+    unban: [REPLY.stillBanned("Unbanning needs Ban Members.")], back: [CARD.putBackFailed("<#200000000000000031>", "hi")],
+    banStays: [REPLY.banChanged("/mod unban")], lift: [REPLY.timeoutStays(REPLY.botBelow), REPLY.timeoutStays("")],
+  };
+  assert.deepEqual([...patterns.keys()].sort(), [...Object.keys(words), "delete"].sort(), "every pattern is read");
+  for (const [part, texts] of Object.entries(words)) for (const text of texts) assert.match(text, patterns.get(part)!, `${part}: ${text}`);
+  for (const text of words.lift!) assert.doesNotMatch(text, patterns.get("timeout")!, text);
+});
+
 // Security round two, ruling 30: what the member wrote in the appeal and staff's note go through the rows' cleanText.
 test("the case window's appeal and the note in its answer line come without control characters, as every row's text", options, async () => {
   const rig = await rigWith();
@@ -594,7 +625,7 @@ test("a held Protect minors flag: its row links to the message still up, says it
     undo_line: KIM_UNDO, delete_line: "It goes now, not in 10 minutes. Kim stays timed out.",
   });
   const { why_line, ...detail } = await read(rig, "case", { case: held });
-  assert.match(why_line, /^It breaks the rule Protect minors\./);
+  assert.match(why_line, /^The AI was \d+% sure/);
   assert.deepEqual(detail, {
     has_message: true, text: KIM_TEXT, rule: "Protect minors", channel_id: IDS.general, channel_name: "deleted-channel", message_id: kim, stands_line: "Nobody has looked yet.",
     report_line: "If it's real, report their account to Discord: open their profile, press ⋯ and Report. The bot deletes it 10 minutes after it was posted, so you can report it until then. How to report: dis.gd/report.",
@@ -830,11 +861,12 @@ test("the case window, field by field: the message and its rule, where it was, w
   const detail = (id: number) => read(rig, "case", { case: id });
 
   const { why_line: why11, ...bo } = await detail(11);
-  assert.match(why11, /^It breaks the rule Be respectful\. The AI was \d+% sure/);
+  // Look ruling 1: "Why the bot acted" is the card's Why field alone, never the rule again or the member's reason.
+  assert.match(why11, /^The AI was \d+% sure/);
   assert.deepEqual(bo, { has_message: true, text: BO_TEXT, rule: "Be respectful", ...at(IDS.general), stands_line: "Nobody has looked yet.",
     ...none, can_right: true, can_undo: true, undo_line: BO_UNDO });
   const { why_line: why14, ...kim } = await detail(14);
-  assert.match(why14, /^It breaks the rule Protect minors\./);
+  assert.match(why14, /^The AI was \d+% sure/);
   assert.deepEqual(kim, { has_message: true, text: KIM_TEXT, rule: "Protect minors", ...at(A), stands_line: "Nobody has looked yet.",
     report_line: `If it's real, report their account to Discord: open their profile, press ⋯ and Report. The message is gone, so give Discord their user ID (${KIM.id}) and what it said. How to report: dis.gd/report.`,
     ...none, can_right: true, can_undo: true, undo_line: KIM_UNDO });
@@ -847,9 +879,9 @@ test("the case window, field by field: the message and its rule, where it was, w
   assert.deepEqual(await detail(17), { has_message: false, reason: "Spam", stands_line: "It still stands.", ...none, can_undo: true, undo_line: UNBAN });
   assert.deepEqual(await detail(15), { has_message: false, reason: "Too loud", stands_line: "It still stands.", appeal_what: "I was quiet", appeal_why: "Please",
     ...none, can_answer: true, can_accept: true, can_stop: true, accept_line: `${TIMEOUT_UNDO} Cy is told by DM.`, keep_line: "Cy is told by DM." });
-  // An older removal Ada marked a right call, now appealed: its text is gone, why is the bot's reason.
+  // An older removal Ada marked a right call, now appealed: its text is gone, and its card kept no Why, so none.
   assert.deepEqual(await detail(2), { has_message: true, gone_line: gone, rule: "No blocked words", ...at(A), stands_line: "You said it was the right call.",
-    why_line: "It has a word that isn't allowed here.", appeal_what: "That word was a name", ...none, can_answer: true, can_accept: true, can_stop: true,
+    appeal_what: "That word was a name", ...none, can_answer: true, can_accept: true, can_stop: true,
     accept_line: "The strike comes off. Bo is told by DM.", keep_line: "Bo is told by DM." });
   assert.deepEqual(await detail(8), { has_message: true, gone_line: gone, rule: "No invites to other servers", stands_line: "You kept the decision after their appeal.",
     appeal_what: "It was my own server", answer_line: "Kept by you. Their note: Ask first.", ...none, can_stop: true });
