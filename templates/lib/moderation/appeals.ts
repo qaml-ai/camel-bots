@@ -177,7 +177,11 @@ export async function answerAppeal(ctx: Ctx, core: ModCore, guild: string, by: A
   await saveAppeal(ctx, c, answered);
   const { name } = await serverFacts(ctx, server);
   let told = APPEAL.toldCheck;
-  if (!appeal.gone) told = (await tell(ctx, c.user_id, answerText(c, accept, note, name, answered.unbanned, (c.kind === "timeout" || timedOut(c)) && !(lift || done?.lifted)))) ? APPEAL.toldDm : APPEAL.toldNot;
+  if (!appeal.gone) {
+    // Told now, so whether a ban of theirs stands (one the answer didn't lift) is read now: never "Good news" while banned.
+    const banned = accept && (await banStands(ctx, guild, c.user_id));
+    told = (await tell(ctx, c.user_id, answerText(c, accept, note, name, answered.unbanned, (c.kind === "timeout" || timedOut(c)) && !(lift || done?.lifted), banned))) ? APPEAL.toldDm : APPEAL.toldNot;
+  }
   if (appeal.ticket) await core.emit("tickets:close", { guild, number: appeal.ticket, by: by.id, reason: note || (accept ? "Appeal accepted" : "Appeal kept"), outcome: accept ? "Accepted" : "Kept" });
   const line = fitText([`${accept ? "Accepted" : "Kept"} by ${userMention(by.id)}. ${told}`, ...(done?.lost ?? [])].join("\n"), 1900);
   if (pressed === undefined) await markAppealCard(ctx, c, accept, line);
@@ -188,12 +192,14 @@ export async function answerAppeal(ctx: Ctx, core: ModCore, guild: string, by: A
 
 /**
  * What the member is told of the answer (moderators unnamed). `timeoutStays`: a timeout that wasn't lifted (it ended,
- * changed since, or Discord refused), so the answer says nothing of one. `banned`: a ban stands now, so an accepted
- * kick or ban never says they're unbanned or can join again.
+ * changed since, or Discord refused), so the answer says nothing of one. `banned`: a ban of theirs stands now, so an
+ * accepted appeal says plainly what was taken back and that they stay banned: never "Good news", never "join again".
  */
 function answerText(c: Case, accept: boolean, note: string, server: string, unbanned = false, timeoutStays = false, banned = false): string {
-  const what = c.kind === "ban" ? (banned ? "" : APPEAL.acceptedWhat.ban) : c.kind === "kick" ? (banned ? "" : APPEAL.acceptedWhat.kick) : timeoutStays ? "" : c.timed_out_until > Date.now() || c.kind === "timeout" ? APPEAL.acceptedWhat.timeout : APPEAL.acceptedWhat.strike;
-  const head = accept ? [APPEAL.accepted(server), what, unbanned && !banned ? APPEAL.acceptedWhat.ban : ""].filter(Boolean).join(" ") : APPEAL.kept(server);
+  const what = c.kind === "ban" ? APPEAL.acceptedWhat.ban : c.kind === "kick" ? APPEAL.acceptedWhat.kick : timeoutStays ? "" : c.timed_out_until > Date.now() || c.kind === "timeout" ? APPEAL.acceptedWhat.timeout : APPEAL.acceptedWhat.strike;
+  const taken = c.kind === "ban" || c.kind === "kick" || c.kind === "timeout" ? APPEAL.takenBack[c.kind] : APPEAL.takenBack.strike;
+  const head = !accept ? APPEAL.kept(server) : banned ? APPEAL.acceptedBanned(server, taken, c.kind === "ban" || unbanned)
+    : [APPEAL.accepted(server), what, unbanned ? APPEAL.acceptedWhat.ban : ""].filter(Boolean).join(" ");
   return note ? `${head}\n${DM.theySaid}\n${quoted(note)}` : head;
 }
 
@@ -213,9 +219,9 @@ export async function checkAppeal(event: InteractionEvent, ctx: Ctx, core: ModCo
   const appeal = c && c.user_id === event.user.id ? appealOf(c) : null;
   if (!c || !appeal) return void (await ctx.reply(privately("That appeal is gone.")));
   const { name } = await serverFacts(ctx, await readServer(ctx, guild));
-  // An accepted kick or ban (whose answer a kicked or banned member reads only here) says they're unbanned, or can join
-  // again, only while no ban stands: a ban since (theirs again, or Discord's) is read at the press.
-  const banned = appeal.answer === "accepted" && (c.kind === "kick" || c.kind === "ban") && (await banStands(ctx, guild, c.user_id));
+  // An accepted appeal (a kick's or a ban's answer is read only here) is "Good news" only while no ban of theirs stands:
+  // a ban since (theirs again, or Discord's) is read at the press.
+  const banned = appeal.answer === "accepted" && (await banStands(ctx, guild, c.user_id));
   const text = appeal.answer ? answerText(c, appeal.answer === "accepted", appeal.note ?? "", name, appeal.unbanned, false, banned) : APPEAL.waiting;
   if (appeal.answer && event.message) await ctx.discord.edit(event.message.id, { content: fitText(text, 2000), components: [] }).catch(() => undefined);
   await ctx.reply(privately(text));

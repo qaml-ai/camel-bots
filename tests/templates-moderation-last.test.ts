@@ -688,7 +688,8 @@ test("59: a kick's accepted appeal tells Bo he can join again only while no ban 
     ok(await rig.command("mod ban", { member: IDS.bo, reason: "back and spamming" }));
     ok(await acceptOnCard(rig, kick));
     assert.equal(appealOf(rig, kick)?.answer, "accepted");
-    assert.equal(replyText(await checkAppeal(rig, kick, BO)), "**Good news.** The staff of **Test server** accepted your appeal.");
+    // Ruling 63: nor "Good news" (its own test is below).
+    assert.equal(replyText(await checkAppeal(rig, kick, BO)), "The staff of **Test server** looked at your appeal and took back the kick. You're still banned from **Test server**.");
     ok(await rig.command("mod unban", { member: IDS.bo }));
     assert.equal(replyText(await checkAppeal(rig, kick, BO)), "**Good news.** The staff of **Test server** accepted your appeal. You can join again with an invite.");
   } finally { rig.close(); }
@@ -734,10 +735,40 @@ test("62: a ban's appeal accepted, then banned again before reading it (Bo with 
     ok(await rig.command("mod ban", { member: IDS.bo, reason: "back and spamming" }));
     await audit(rig, { action: "ban", target: IDS.cy, reason: "I don't agree" });
     assert.deepEqual([IDS.bo, IDS.cy].map(user => cases(rig, user).map(c => c.kind)), [["ban", "ban"], ["ban", "discord-ban"]]);
+    // And, ruling 63, never "Good news": what was taken back, and that they were banned since.
     for (const [id, person] of [[bo, BO], [cy, CY]] as const) {
-      assert.doesNotMatch(replyText(await checkAppeal(rig, id, person)), /unbanned|join again/, `case ${id}`);
+      assert.equal(replyText(await checkAppeal(rig, id, person)), "The staff of **Test server** looked at your appeal and took back the ban. You've been banned from **Test server** again since.", `case ${id}`);
     }
     ok(await rig.command("mod unban", { member: IDS.bo }));
     assert.equal(replyText(await checkAppeal(rig, bo, BO)), "**Good news.** The staff of **Test server** accepted your appeal. You're unbanned. You can join again with an invite.");
+  } finally { rig.close(); }
+});
+
+// ── Ruling 63: an accepted appeal while a ban of theirs stands is never "Good news" ──
+
+const STILL_BANNED = (what: string) => `The staff of **Test server** looked at your appeal and took back ${what}. You're still banned from **Test server**.`;
+
+test("63: while a ban of theirs stands, an accepted appeal says what was taken back and that they're still banned, never \"Good news\" or \"join again\": Bo's kick (Check my appeal) and Cy's strike (the page's Accept: its DM, and Check my appeal)", options, async () => {
+  const rig = await rigWith();
+  try {
+    decideWith(rig, {});
+    ok(await rig.command("mod kick", { member: IDS.bo, reason: "spam" }));
+    ok(await rig.command("mod warn", { member: IDS.cy, reason: "spam" }));
+    const [kick, strike] = [lastCase(rig, IDS.bo), lastCase(rig, IDS.cy)];
+    ok(await appealFrom(rig, kick, BO));
+    ok(await appealFrom(rig, strike, CY));
+    for (const person of [BO, CY]) ok(await rig.command("mod ban", { member: person.id, reason: "back and spamming" }));
+
+    const card = await acceptOnCard(rig, kick);
+    ok(card);
+    assert.deepEqual(dms(card), [], "a kick's answer waits for Check my appeal");
+    assert.equal(replyText(await checkAppeal(rig, kick, BO)), STILL_BANNED("the kick"));
+
+    const page = await method(rig, "appeal", { case: strike, answer: "accept" });
+    ok(page);
+    assert.equal(answerText(page), "Accepted. Told them by DM.");
+    assert.deepEqual(calls(page, "dm").map(call => call.args[1]), [STILL_BANNED("the strike")]);
+    assert.equal(statusOf(rig, strike), "accepted");
+    assert.equal(replyText(await checkAppeal(rig, strike, CY)), STILL_BANNED("the strike"));
   } finally { rig.close(); }
 });
