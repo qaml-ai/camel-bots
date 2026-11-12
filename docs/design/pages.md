@@ -353,6 +353,13 @@ the normal event limits.
     holds the unsaved block. Not held back, on purpose: closing or reloading the browser tab, the browser's back,
     "Open full size", and camel-builder changing the draft under an open page. The server settings screen keeps its
     own way: its page select and its back button ask "Discard unsaved settings?".
+    Kit 4: a Form that edits what is saved (a Field or FieldList in it starts from the bot's data, its settings or the
+    row) is such a block too, while what it shows differs from how it started: the same bar shows (Reset, and "Save
+    changes", which sends that Form), and the same presses are held back. A Form that makes or tries something (its
+    fields start empty or from fixed words) holds nothing back. In a row's Window, the Window's own Buttons and
+    Switches and its close (Escape, the cross, a press outside, a phone's back arrow) are held back too, since
+    "Update" or "Delete" would act on what is saved and leave the edits behind; the bar floats at the bottom of the
+    window's body there (web/src/pages/discord/bot/page/window.tsx).
 
 ### The member door
 
@@ -1032,7 +1039,7 @@ Picture upload and a staff level were left out.
 | `Message` | `live` | Inside a Form: re-reads its own data with the form's current values as args, about 500 ms after the last change, keeping the last answer up meanwhile. Beside the form from 720px of room, under it below. Old tab: nothing. |
 | `Button` | `label` as a value; `submit` | Words from the row or data; `submit` names the button in the window `confirm` opens (needs `confirm`). Old tab: the label resolves as before; `submit` is ignored. |
 | `List`, `Table` | `reorder`, `reorderArgs` | A drag handle on each row (pointer, long press on touch, keyboard). The method gets `{ ...reorderArgs, ids }` in the new order. Only on a whole list of rows: not with `paged`, `search`, `filters` or cards. Old tab: no handles. |
-| `Text`, Table column | `format`: `markdown`, `role` | Discord's markdown with mentions and `</command>` pills, and a role id as its coloured mention. Names and colours come from the server, never from the data. Old tab: the raw text. |
+| `Text`, Table column | `format`: `markdown`, `role`, `channel` | Discord's markdown with mentions and `</command>` pills, a role id as its coloured mention, or a channel id as its mention. Names and colours come from the server; channel names follow §10's member visibility rule. Old tab: the raw text. |
 | `Tab` | `count` | Discord's red count badge, from data or config; loads while the tab is hidden. Old tab: ignored, never fetched. |
 | `Section` | `columns={4}` | Four tiles from 880px of room, two below. Old tab: no columns. |
 | Table/List filter | `choices: "field"` | The filter's choices are that field of the list's answer (`of` ends in `.rows`). Old tab: no pick list. |

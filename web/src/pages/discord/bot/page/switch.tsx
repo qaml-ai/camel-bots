@@ -2,6 +2,7 @@ import { useId, type ReactNode } from "react";
 import { cn } from "@/lib/utils";
 import { isSomething, plain } from "./format";
 import { usePressed } from "./saves";
+import { useHeldPress } from "./unsaved-guard";
 
 /**
  * Kit 4's Switch (spec 3): an on/off that saves when pressed. `<Switch label="Welcome new members" value={…}
@@ -33,9 +34,11 @@ export function SwitchView({ props, place }: { props: Record<string, unknown>; p
   const disabled = !method || isSomething(props.disabled);
   // What the switch shows: what was pressed until the server catches up, then the server's (saves.ts, `usePressed`).
   const { shown: on, press: save } = usePressed(isSomething(props.value), method);
+  // In a row's window, held back while a Form there has unsaved changes (unsaved-guard.tsx, `useHeldPress`).
+  const held = useHeldPress();
   const press = () => {
     if (disabled) return;
-    save(!on, { ...args, [name]: !on });
+    held(() => save(!on, { ...args, [name]: !on }));
   };
   const control = <input id={id} type="checkbox" role="switch" className="dash-switch" checked={on} disabled={disabled}
     aria-label={place === "row" ? label : undefined} aria-describedby={place !== "row" && hint ? `${id}-hint` : undefined} onChange={press} />;

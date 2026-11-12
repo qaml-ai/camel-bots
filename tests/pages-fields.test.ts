@@ -298,6 +298,45 @@ test("markdown and role columns name values at numbered path segments as the ren
     { users: new Set([U]), roles: new Set([R]), channels: new Set([C]) });
 });
 
+test("channel paths include Text, columns, nested lists and Window rows, deduped per version", () => {
+  const text = (value: object): PageNode => ({ t: "Text", p: { format: { lit: "channel" } }, c: [value] } as PageNode);
+  const page = tree([
+    text({ data: 0, path: ["channel"] }), text({ data: 0, path: ["channel"] }),
+    text({ lit: C }), text({ data: 1, path: ["other"] }),
+    { t: "Table", p: { of: { data: 0, path: ["rows"] }, opens: { lit: "detail" }, columns: { lit: [{ key: "channels.0", label: "Channel", format: "channel" }] } } },
+    { t: "List", p: { of: { data: 0, path: ["rows"] } }, row: { t: "List", p: { of: { row: ["nested"] } }, row: text({ row: ["channel"] }) } },
+    { t: "Window", p: { id: { lit: "detail" } }, row: text({ row: ["moreChannels"] }) },
+  ]);
+  const pages = [page, structuredClone(page)];
+  const paths = pageMessagePaths(pages, "messages");
+  assert.deepEqual(paths, [
+    { path: ["channel"], format: "channel" }, { path: ["rows", "*", "channels", 0], format: "channel" },
+    { path: ["rows", "*", "nested", "*", "channel"], format: "channel" }, { path: ["rows", "*", "moreChannels"], format: "channel" },
+  ]);
+  assert.equal(pageMessagePaths(pages, "messages"), paths);
+  assert.notEqual(pageMessagePaths(structuredClone(pages), "messages"), paths, "a new version gets its own paths");
+  const channels = Array.from({ length: 4 }, (_, i) => String(BigInt(C) + BigInt(i)));
+  const value = { channel: channels[0], rows: [{ channels: [`<#${channels[1]}>`], nested: [{ channel: channels[2] }], moreChannels: [channels[0], `<#${channels[3]}>`] }] };
+  assert.deepEqual(pageMentionIds(value, paths), { users: new Set(), roles: new Set(), channels: new Set(channels) });
+});
+
+test("channel format reads only ids and channel mentions, sharing the existing 50-channel cap", () => {
+  const paths = [{ path: ["channel"], format: "channel" as const }, { path: ["words"], format: "markdown" as const }];
+  for (const channel of [C, `<#${C}>`, ` <#${C}> `, [C, `<#${C}>`]]) {
+    assert.deepEqual(pageMentionIds({ channel }, paths), { users: new Set(), roles: new Set(), channels: new Set([C]) });
+  }
+  for (const channel of [null, true, {}, { content: `<#${C}>` }, [[C]], `<@${C}>`, `<@&${C}>`, `hello <#${C}>`, "123", "1".repeat(22), Number(C)]) {
+    assert.deepEqual(pageMentionIds({ channel }, paths).channels, new Set(), JSON.stringify(channel));
+  }
+  const channels = Array.from({ length: 60 }, (_, i) => String(BigInt(C) + BigInt(i)));
+  const words = channels.slice(0, 20).map(id => `<#${id}>`).join(" ");
+  assert.deepEqual(pageMentionIds({ words, channel: channels.slice(10).map(id => `<#${id}>`) }, paths).channels, new Set(channels.slice(0, 50)));
+  let reads = 0;
+  const shared = [{ path: ["channel"], format: "channel" as const }, { path: ["channel"], format: "markdown" as const }];
+  assert.deepEqual(pageMentionIds({ get channel() { reads++; return `<#${C}>`; } }, shared).channels, new Set([C]));
+  assert.equal(reads, 1, "overlapping formats use the same trie walk");
+});
+
 test("lookalike literal and row field names keep independent checks, offerings and hidden conditions", () => {
   const list: PageNode = { t: "FieldList", p: { name: { lit: "questions" } }, c: [field("channel", "channel", { showIf: { lit: { key: "action", equals: "post" } } })] };
   const rows = tree([form("save", [list])]);

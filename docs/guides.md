@@ -658,7 +658,7 @@ Handlers: `export const ui = { data: { name: { access, input, output, run(args, 
 `access` on Page, data and methods: "owner" (default), "guildAdmin" (Manage Server), "member" (anyone in the server). A member method changes only `call.user.id`'s rows; member data shows only what any member may see, whatever `args` holds.
 Data handlers only read (no writes, `ctx.ai`, fetch or Discord actions); methods make changes, once per click.
 `<Person name avatar detail time>`, `<Tag text tone>`, `<DiscordLink channel message label>` or `user` (`name=` for a #mention). No web addresses. Table columns take `avatar`, `tag`, `channel`, `message` or `progress` (the max), each a row field, and `unit` words.
-`format="markdown"` on a Text or a Table column draws Discord markdown and mentions (`<@id>`, `</command>` pills); `format="role"` draws a role id as its coloured pill. Store ids, not names.
+Text and Table columns take `format="markdown"` (Discord markdown, mentions, `</command>` pills), `format="role"` (coloured role pill) or `format="channel"` (#channel pill). Store ids, not names.
 A List row starting with `<Person>` looks like a Discord message: `time`, `<Text quote>` (`spoiler` hides it), small Texts and links on one line, a Tag, Buttons.
 `<Progress value max label />` is a bar. Chart `kind`: line, bar (`stacked`), donut; `names={{ warns: "Warnings" }}` names its `y`. `icon="trophy"` on Stat, Progress or a titled Section; `unit="coins"` (or `config.KEY`) on Stat and Progress.
 `<List columns={3}>` draws cards; `<Section columns={4}>` four tiles. `<Section title="Rules" fold>` opens on a click. `<Tab title="Appeals" count={bot.data("a").open}>` shows a red count. `<Message of={bot.data("x")} />` draws what `send` takes, as Discord will: build it with the code that posts it.
@@ -676,6 +676,8 @@ One `<Settings />` per page or Tab. A bot without `ui/` gets a Settings page. Af
 `zone={config.tz}` (a timezone setting) on date, datetime and time picks in that zone; say the zone in the `hint` too.
 `showIf={{ key: "action", equals: "timeout" }}` shows a Field only while an earlier Field has that value (`equals` may be a list). A hidden Field isn't sent; `required` counts only while shown.
 `<FieldList name="questions" label="Questions" add="Add a question" max={10}>` holds 1 to 5 Fields, only in a Form. People add, remove and drag rows; the method gets `questions: [{ … }]` in their order, `[]` when empty. To edit saved rows, use `default={bot.data("panel").questions}`.
+A Form that edits what's saved takes its defaults from data (`default={bot.data("panel", { id: row.id }).name}` in a Window), not the row, so it shows the saved values after a save.
+A Form that edits what's saved takes its defaults from data (`default={bot.data("panel", { id: row.id }).name}` in a Window), not the row, so it shows the saved values after a save.
 Live preview: `<Message of={bot.data("preview")} live />` inside a Form re-reads `preview` with the form's values as args while people type. Build it with the code that posts it, so `{user}` comes out as it will; declare the fields in its `input`.
 `<Switch label="Welcome new members" value={bot.data("w").on} action={bot.method("setWelcome")} />` saves when pressed; the method gets `{ ...args, on: true }` or `false` (`name="enabled"` renames it). In a row: `label={row.name} value={row.enabled} args={{ id: row.id }}`. Prefer it to an On/Off pair of Buttons.
 A reorder method and a FieldList's method each serve only that list. Give Buttons and Switches their own methods.

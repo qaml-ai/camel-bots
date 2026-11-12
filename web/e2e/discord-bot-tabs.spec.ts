@@ -998,7 +998,7 @@ test("Switch app to Camel's app: a server camel is in but you don't manage asks 
   // Discord's page adds camel to Study Hall (and a channel there): it says so once camel has heard.
   const popup = context.waitForEvent("page");
   await row("Study Hall").getByRole("link", { name: /^Add to server/ }).click();
-  await authorize(await popup);
+  await (await popup).getByRole("button", { name: "Authorize" }).click();
   await expect(row("Study Hall")).toContainText("Added", { timeout: 10_000 });
 });
 

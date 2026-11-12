@@ -100,7 +100,7 @@ export class PageRoutes {
   }
   private readonly views = new Map<string, { all: PageTree[]; pages: PageTree[] }>();
   private view(bot: string, preview: boolean, build: Awaited<ReturnType<Bots["pageBuild"]>>, level: "owner" | "guildAdmin" | "member", closed = false) {
-    const key = JSON.stringify([bot, preview, build.version, build.generation, build.savedHash, level, closed,
+    const key = JSON.stringify([bot, preview, build.version, build.generation, "savedHash" in build ? build.savedHash : null, level, closed,
       build.pages?.map(page => [page.id, page.sourceHash]), build.manifest.ui, build.manifest.config]);
     let view = this.views.get(key);
     if (!view) {
