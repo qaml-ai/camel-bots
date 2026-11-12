@@ -1289,6 +1289,22 @@ export type ConfigOverrides = Record<string, { type: ConfigOption["type"]; value
      */
     leaveServer(guild: Snowflake): Promise<{ left: boolean }>;
     /**
+     * Replace call.guild.id's commands, only from a ui.methods handler whose call.rights is owner or manager.
+     * Returns how people type them, in order: ["/mochi rules"] on Camel's app, ["/rules"] on its own app.
+     * At most 10; [] clears them. Save forms with setServerForms first. Throws with words a page can show.
+     * Commands and forms together may change 20 times an hour; an unchanged set costs nothing. Own apps may try
+     * at most 50 new command names per server per UTC day, retries included. The manifest always wins on release:
+     * clashing commands, or last ones that don't fit, are left out. Other nodes see changes within 10 seconds.
+     */
+    setServerCommands(commands: ServerCommand[]): Promise<string[]>;
+    /**
+     * Replace call.guild.id's forms, under the same dashboard-action rights as setServerCommands. At most 10 forms,
+     * 16 KB of JSON together; {} clears them. Names: 1-32 lowercase letters, digits, - or _. A name also in the
+     * manifest overrides that form in this server. A form changed while open must be opened again before submitting.
+     * Previews record both calls and keep their sets for that test-data generation, without writing to Discord.
+     */
+    setServerForms(forms: Record<string, Modal>): Promise<void>;
+    /**
      * Move a member who is in voice to another voice or stage channel of the server, or disconnect them (`channel`
      * null; someone already out of voice is fine): needs `moveMembers: true` (its servers are asked for Move Members
      * and Connect). An AFK mover, a "move everyone to the stage" command. A moderation action: 120 a minute, in the
@@ -1857,6 +1873,18 @@ export type ConfigOverrides = Record<string, { type: ConfigOption["type"]; value
     | (ModalFieldBase & { type: "checkbox"; default?: boolean })
     /** Text shown in the form (markdown), not asked. */
     | { type: "text"; content: string };
+  /** A command set by this server's manager from a dashboard action (ctx.discord.setServerCommands). */
+  export interface ServerCommand {
+    /** 1-32 lowercase letters (any script), digits, -, _ or '. Not a manifest command or group name, or camel, help, settings. */
+    name: string;
+    /** 1-100 characters on one line. */
+    description: string;
+    /** Open this form instead of running command: a manifest modal's name or one saved with setServerForms. */
+    form?: string;
+    /** Answer privately. */
+    ephemeral?: boolean;
+  }
+
   export interface Command {
     /** 1-32 letters (lowercase; any script, such as Arabic or Japanese), digits, -, _ or '. */
     name: string;

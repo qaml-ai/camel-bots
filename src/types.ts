@@ -798,6 +798,9 @@ export interface BotHost {
      * camel app never leaves). `left` false when it wasn't in it.
      */
     leaveServer(guild: Snowflake): Promise<{ left: boolean }>;
+    /** Replace the calling dashboard manager's server's commands or forms; only in ui.methods. */
+    setServerCommands(commands: ServerCommand[]): Promise<string[]>;
+    setServerForms(forms: Record<string, BotModal>): Promise<void>;
     /**
      * Move a member in voice to another voice channel of the server, or (null) disconnect them (the manifest's
      * `moveMembers`: Move Members): rate-limited and counted by the moderation breaker as moderation is.
@@ -1512,6 +1515,14 @@ export interface BotToolSpec {
   cpuMs?: number;
   /** The line a streamed answer shows while it runs, in the bot's language ("🎨 Desenhando…"); else "🛠 <name>". */
   working?: string;
+}
+
+/** A server's page command. No options or groups; its event has the name and empty options. */
+export interface ServerCommand {
+  name: string;
+  description: string;
+  form?: string;
+  ephemeral?: boolean;
 }
 
 /** A form: 1-5 fields (text included). */
