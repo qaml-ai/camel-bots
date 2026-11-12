@@ -4,7 +4,7 @@ import type { Ctx, JsonSchema } from "camel-bots";
 import { fitText, joinList, localDate, zonedTime, type ModuleUi, type PageCaller } from "../core/index.ts";
 import { PAGE, RAID_TEXT, actsFrom, agoWords, leftWords, lengthWords, stepWords } from "./copy.ts";
 import { CASE_TEXT_DAYS, GENTLE, NEVER_LEARNS, RAID, SPOILERED } from "./config.ts";
-import { getCase, openOnCard, ruleNameOf, standingBans, unbans, type Case, type CardNotes } from "./cases.ts";
+import { banStates, getCase, openOnCard, ruleNameOf, unbans, type Bans, type Case, type CardNotes } from "./cases.ts";
 import { gentleUntil, readServer, type Rule, type Server } from "./server.ts";
 import { activeStrikes, parseSteps, stepFor, type Step } from "./strikes.ts";
 import { accountMadeAt } from "./checks.ts";
@@ -157,14 +157,14 @@ function removeLine(rule: Rule | undefined, server: Server, name: string, steps:
   return { gives_strike: true, remove_line: PAGE.withStrikes(k, name, n, then) };
 }
 
-function acceptLine(c: Case, name: string, gone: boolean, now: number, standing: ReadonlySet<number>, swept: number, unban: string): string {
+function acceptLine(c: Case, name: string, gone: boolean, now: number, bans: Bans, swept: number, unban: string): string {
   let line = "";
-  if (c.kind === "ban") line = unbans(c, standing) ? PAGE.accept.ban : PAGE.banChanged(unban);
+  if (c.kind === "ban") line = unbans(c, bans) ? PAGE.accept.ban : PAGE.banChanged(unban);
   else if (c.kind === "kick") line = PAGE.accept.kick;
   else if (c.kind === "timeout") line = staffTimeout(c, now);
-  else if (c.kind === "warn") line = [PAGE.strikeOff, c.timed_out_until > now ? PAGE.accept.timeoutToo : "", unbans(c, standing) ? PAGE.banLifted : ""].filter(Boolean).join(" ");
+  else if (c.kind === "warn") line = [PAGE.strikeOff, c.timed_out_until > now ? PAGE.accept.timeoutToo : "", unbans(c, bans) ? PAGE.banLifted : ""].filter(Boolean).join(" ");
   else if (!c.by_id) {
-    const parts = undoParts(c, now, unbans(c, standing));
+    const parts = undoParts(c, now, unbans(c, bans));
     line = [parts.length ? PAGE.sentence(joinList(parts)) : PAGE.accept.takenBack, swept ? PAGE.sweptBack(swept) : ""].filter(Boolean).join(" ");
   }
   return [line, PAGE.keepLine(name, gone)].filter(Boolean).join(" ");
@@ -335,13 +335,13 @@ function statusTag(c: Case): Row {
  * Whether Accept shows: as Keep it does (`can_answer`), but not when accepting unbans and the viewer lacks Ban Members,
  * or lifts a timeout and they lack Timeout Members. answerAppeal checks again.
  */
-async function mayAccept(c: Case, can_answer: boolean, view: ReturnType<typeof viewer>, standing: ReadonlySet<number>): Promise<boolean> {
-  return can_answer && (!unbans(c, standing) || await view.may("ban")) && (c.kind !== "timeout" || await view.may("timeout"));
+async function mayAccept(c: Case, can_answer: boolean, view: ReturnType<typeof viewer>, bans: Bans): Promise<boolean> {
+  return can_answer && (!unbans(c, bans) || await view.may("ban")) && (c.kind !== "timeout" || await view.may("timeout"));
 }
 
 /** `swept`: the case's own scam cleanup that can go back, as Accept undoes the case alone (appeals.ts answerAppeal). */
-function appealLines(c: Case, name: string, appeal: Appeal, now: number, standing: ReadonlySet<number>, swept: number, unban: string) {
-  return { accept_line: acceptLine(c, name, appeal.gone, now, standing, swept, unban), keep_line: PAGE.keepLine(name, appeal.gone) };
+function appealLines(c: Case, name: string, appeal: Appeal, now: number, bans: Bans, swept: number, unban: string) {
+  return { accept_line: acceptLine(c, name, appeal.gone, now, bans, swept, unban), keep_line: PAGE.keepLine(name, appeal.gone) };
 }
 
 /**
@@ -370,10 +370,10 @@ async function undoReach(ctx: Ctx, guild: string, cases: readonly Case[], now: n
     "select * from moderation_cases where guild_id = ? and (case_id in (select value from json_each(?)) or card_case in (select value from json_each(?))) order by case_id", guild, JSON.stringify(owners), JSON.stringify(owners)) : [];
   const cards = new Map<number, Case[]>();
   for (const one of found) cards.set(one.card_case || one.case_id, [...(cards.get(one.card_case || one.case_id) ?? []), one]);
-  const standing = await standingBans(ctx, guild, [...cases, ...found]), back = await sweptBack(ctx, guild, [...cases, ...found], now);
+  const bans = await banStates(ctx, guild, [...cases, ...found]), back = await sweptBack(ctx, guild, [...cases, ...found], now);
   // Only the cases undo takes back: those still open on their card (buttons.ts undo).
   const of = (c: Case) => ((MERGED_UNDO.includes(cardKind(c) ?? "") ? cards.get(c.card_case || c.case_id) : undefined) ?? [c]).filter(openOnCard);
-  return { of, standing, back, lifts: (c: Case) => of(c).some(one => unbans(one, standing)), swept: (c: Case) => back(of(c)) };
+  return { of, bans, back, lifts: (c: Case) => of(c).some(one => unbans(one, bans)), swept: (c: Case) => back(of(c)) };
 }
 
 /** Pass through only words that work away from Discord: a no is refused in them, a yes answers them as `done`. */
@@ -513,7 +513,7 @@ async function openRows(cases: Case[], view: View): Promise<Row[]> {
 }
 
 async function appealRows(cases: Case[], view: View): Promise<Row[]> {
-  const rows: Row[] = [], standing = await standingBans(view.ctx, view.who.guild.id, cases);
+  const rows: Row[] = [], bans = await banStates(view.ctx, view.who.guild.id, cases);
   const swept = await sweptBack(view.ctx, view.who.guild.id, cases, view.now);
   for (const c of cases) {
     const appeal = appealOf(c)!, name = view.name(c), ticket = inTicket(appeal), words = caseWords(c, fieldOf(c, "Length"));
@@ -522,8 +522,8 @@ async function appealRows(cases: Case[], view: View): Promise<Row[]> {
     rows.push({
       ...identity(c, view), headline: words.headline,
       case_line: PAGE.caseLine(c.case_id), appeal_at: appeal.at, appeal: cut(cleanText(appeal.what), 500), what: words.what,
-      ...(!c.by_id ? { rule: ruleName(view.server, c) } : {}), can_answer, can_accept: c.user_id !== view.who.user.id && await mayAccept(c, can_answer, view.viewer, standing),
-      ...(can_answer ? appealLines(c, name, appeal, view.now, standing, swept([c]), unbanCommand(view.core)) : {}),
+      ...(!c.by_id ? { rule: ruleName(view.server, c) } : {}), can_answer, can_accept: c.user_id !== view.who.user.id && await mayAccept(c, can_answer, view.viewer, bans),
+      ...(can_answer ? appealLines(c, name, appeal, view.now, bans, swept([c]), unbanCommand(view.core)) : {}),
       ...(ticket ? { ticket_id: appeal.ticketChannel!, ticket_name: await view.channel(appeal.ticketChannel!, `ticket ${appeal.ticket}`) } : {}),
     });
   }
@@ -692,15 +692,15 @@ async function caseDetail(args: Args, who: PageCaller, ctx: Ctx, core: ModCore):
   const can_undo = undoable && !mine && !waits && await view.staff() && (!reach.lifts(c) || await view.may("ban")) && (kind !== "staff" || c.kind !== "timeout" || await view.may("timeout"));
   const can_answer = waits && await view.staff();
   const has_message = !c.by_id && ["remove", "unsure", "urgent", "safety"].includes(c.kind);
-  const row: Row = { has_message, can_right, can_undo, can_answer, can_accept: !mine && await mayAccept(c, can_answer, view, reach.standing),
+  const row: Row = { has_message, can_right, can_undo, can_answer, can_accept: !mine && await mayAccept(c, can_answer, view, reach.bans),
     can_stop: Boolean(appeal) && !mine && await view.staff() && !await stopped(ctx, guild, c.user_id),
     // While an appeal waits, that is where it stands ("Appealed 3 hours ago.", as the board); a ban a newer case changed
-    // since doesn't stand, whatever its own status (standingBans).
+    // since doesn't stand, whatever its own status (banStates).
     stands_line: appeal && !appeal.answer ? PAGE.appealed(agoWords(now - appeal.at))
-      : c.kind === "ban" && c.status === "right" && !reach.standing.has(c.case_id) ? PAGE.stands.banChanged : stands(c, handled, kind === "safety") };
+      : c.kind === "ban" && c.status === "right" && !unbans(c, reach.bans) ? PAGE.stands.banChanged : stands(c, handled, kind === "safety") };
   // Why Undo or Accept is missing, in one line, when the viewer's permission hides it: lifting a ban or a timeout.
   const undoHidden = !mine && undoable && !waits && !can_undo && await view.staff(), acceptHidden = !mine && can_answer && !row.can_accept;
-  if ((undoHidden || acceptHidden) && (acceptHidden ? unbans(c, reach.standing) : reach.lifts(c)) && !await view.may("ban")) row.missing_line = PAGE.youNeed("Ban Members", "lift a ban");
+  if ((undoHidden || acceptHidden) && (acceptHidden ? unbans(c, reach.bans) : reach.lifts(c)) && !await view.may("ban")) row.missing_line = PAGE.youNeed("Ban Members", "lift a ban");
   else if ((undoHidden || acceptHidden) && c.kind === "timeout" && !await view.may("timeout")) row.missing_line = PAGE.youNeed("Timeout Members", "lift a timeout");
   // A flag still open has the buttons its Needs a look row has, with their lines (openRows), while Needs a look holds it
   // (its 30 days: older ones are History's alone).
@@ -748,7 +748,7 @@ async function caseDetail(args: Args, who: PageCaller, ctx: Ctx, core: ModCore):
     if (appeal.answer) row.answer_line = PAGE.answered(appeal.answer === "accepted", handled, cleanText(appeal.note ?? ""));
     // In a ticket, as its Appeals row says: answered there.
     else if (inTicket(appeal)) Object.assign(row, { ticket_id: appeal.ticketChannel!, ticket_name: await channel(appeal.ticketChannel!, `ticket ${appeal.ticket}`) });
-    if (can_answer) Object.assign(row, appealLines(c, name, appeal, now, reach.standing, reach.back([c]), unbanCommand(core)));
+    if (can_answer) Object.assign(row, appealLines(c, name, appeal, now, reach.bans, reach.back([c]), unbanCommand(core)));
   }
   if (can_undo) row.undo_line = undoLine(c, name, ruleOf(server, c), settings, now, reach.lifts(c), reach.of(c), reach.swept(c), unbanCommand(core));
   return row;

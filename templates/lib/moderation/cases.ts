@@ -66,36 +66,52 @@ export const refusedWords = (refused: Refusal, retry: string) => (refused.why ==
  * its case as it was (unbanning takes the presser's own Ban Members, as the card's Ban does).
  */
 export async function liftStepBan(ctx: Ctx, core: ModCore, server: Server, strike: Case, by: { id: string; name: string }, to: string): Promise<boolean | string> {
-  const ban = stepBanOf(strike);
   // Only a ban that still stands is the step's to lift: one a newer ban or unban changed since is that case's.
-  if (!ban || !(await standingBans(ctx, server.guild, [strike])).has(ban) || !(await handle(ctx, server.guild, [ban], ["right"], to, by.id))) return false;
+  const ban = strike.kind === "ban" ? null : (await banStates(ctx, server.guild, [strike]))(strike);
+  if (!ban?.standing || !(await handle(ctx, server.guild, [ban.id], ["right"], to, by.id))) return false;
   const may = await mayDo(ctx, server, by.id, "ban");
-  const refused = may ? await removeMember(ctx, server, "unban", { id: strike.user_id, name: strike.user_name }, auditReason("Undone", by.name, ban)) : null;
+  const refused = may ? await removeMember(ctx, server, "unban", { id: strike.user_id, name: strike.user_name }, auditReason("Undone", by.name, ban.id)) : null;
   if (may && (!refused || refused.why === "gone")) return true;
-  await handle(ctx, server.guild, [ban], [to], "right", "");
+  await handle(ctx, server.guild, [ban.id], [to], "right", "");
   return REPLY.stillBanned(refused ? refusedWords(refused, `Use ${slash(core, "unban")} in a minute.`) : "Unbanning needs Ban Members.");
 }
 
-/** The case of the ban a strike's step made, kept on the strike (0: none). */
+/** The case of the ban a strike's step made, as kept on the strike (0: none). banStates reads it only as this member's ban. */
 const stepBanOf = (c: Pick<Case, "notes">) => (JSON.parse(c.notes || "{}") as Partial<CardNotes>).ban ?? 0;
 
 /**
- * Of these cases' bans (a ban's own case, or the ban a strike's step made), those that still stand, in one read: what
- * Undo or Accept would lift. A ban stands while it is the member's newest ban or unban here (one since, by anyone, is
- * that case's now), and a step's ban while its case is a right call.
+ * The ban an Undo or Accept of a case is about (banStates): its case, whether it still stands (what they would lift),
+ * and whether a newer ban or unban of the member replaced it.
  */
-export async function standingBans(ctx: Ctx, guild: string, cases: readonly Pick<Case, "notes" | "kind" | "case_id">[]): Promise<Set<number>> {
-  const steps = [...new Set(cases.map(stepBanOf).filter(id => id > 0))], own = [...new Set(cases.filter(c => c.kind === "ban").map(c => c.case_id))];
-  if (!steps.length && !own.length) return new Set();
-  const rows = await ctx.sql.query<{ case_id: number }>(
-    `select b.case_id from moderation_cases b where b.guild_id = ? and ((b.case_id in (select value from json_each(?)) and b.status = 'right') or b.case_id in (select value from json_each(?)))
-       and not exists (select 1 from moderation_cases n where n.guild_id = b.guild_id and n.user_id = b.user_id and n.case_id > b.case_id and n.kind in ('ban', 'discord-ban', 'unban', 'discord-unban'))`,
-    guild, JSON.stringify(steps), JSON.stringify(own));
-  return new Set(rows.map(row => row.case_id));
+export interface BanState { id: number; standing: boolean; replaced: boolean }
+type BanCase = Pick<Case, "notes" | "kind" | "case_id" | "user_id">;
+/** A case's ban (null: it has none), from banStates. */
+export type Bans = (c: BanCase) => BanState | null;
+
+/**
+ * The bans these cases are about, in one read: a ban's own case, or the ban a strike's step made, only while that case
+ * is a ban of the same member in this server (a case Discord refused is dropped, and the server's next case reuses its
+ * number). A ban is replaced once the member has a newer ban or unban here (by anyone: that case's now); until then it
+ * stands, a step's ban while its case is a right call.
+ */
+export async function banStates(ctx: Ctx, guild: string, cases: readonly BanCase[]): Promise<Bans> {
+  const idOf = (c: BanCase) => (c.kind === "ban" ? c.case_id : stepBanOf(c));
+  const ids = [...new Set(cases.map(idOf).filter(id => id > 0))];
+  const rows = ids.length ? await ctx.sql.query<{ case_id: number; user_id: string; status: string; replaced: number }>(
+    `select b.case_id, b.user_id, b.status, exists (select 1 from moderation_cases n where n.guild_id = b.guild_id and n.user_id = b.user_id and n.case_id > b.case_id
+       and n.kind in ('ban', 'discord-ban', 'unban', 'discord-unban')) as replaced
+     from moderation_cases b where b.guild_id = ? and b.kind = 'ban' and b.case_id in (select value from json_each(?))`, guild, JSON.stringify(ids)) : [];
+  const found = new Map(rows.map(row => [row.case_id, row]));
+  return c => {
+    const id = idOf(c), row = found.get(id);
+    if (!row || row.user_id !== c.user_id) return null;
+    const replaced = Boolean(row.replaced);
+    return { id, replaced, standing: !replaced && (c.kind === "ban" || row.status === "right") };
+  };
 }
 
-/** Whether undoing or accepting a case lifts a ban: a ban's own case, or a strike whose step's ban, while it still stands (`standing`, from standingBans). */
-export const unbans = (c: Pick<Case, "kind" | "notes" | "case_id">, standing: ReadonlySet<number>) => standing.has(c.kind === "ban" ? c.case_id : stepBanOf(c));
+/** Whether undoing or accepting a case lifts a ban: a ban's own case, or a strike whose step's ban, while it still stands (`bans`, from banStates). */
+export const unbans = (c: BanCase, bans: Bans) => bans(c)?.standing === true;
 
 /** A member's timeout as Discord has it now (`until`: none when they have none, or aren't in the server). */
 export type TimeoutNow = { until?: number };

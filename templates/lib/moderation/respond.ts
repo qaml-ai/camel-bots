@@ -276,13 +276,20 @@ interface StepJob { user: string; name: string; action: "kick" | "ban"; case: nu
 async function stepRemoval(ctx: Ctx, core: ModCore, server: Server, data: StepJob): Promise<void> {
   const guild = server.guild, ban = data.action === "ban";
   const strike = await getCase(ctx, guild, data.case);
+  // Its case goes, and a ban's number leaves the strike with it: the server's next case takes that number.
+  const drop = async (own: number) => {
+    await takeBackRemoval(ctx, server, own, data.user, ban, true);
+    const now = strike && (await getCase(ctx, guild, strike.case_id));
+    const notes = now?.notes ? (JSON.parse(now.notes) as CardNotes) : null;
+    if (notes?.ban === own) { delete notes.ban; await setCaseNotes(ctx, guild, now!.case_id, notes); }
+  };
   if (strike && (strike.status === "undone" || strike.status === "accepted")) {
-    if (data.own) await takeBackRemoval(ctx, server, data.own, data.user, ban, true);
+    if (data.own) await drop(data.own);
     return;
   }
   const blocked = await core.botMayActOn(guild, data.user, data.action);
   if (blocked) {
-    if (data.own) await takeBackRemoval(ctx, server, data.own, data.user, ban, true);
+    if (data.own) await drop(data.own);
     if (strike) await noteOnCard(ctx, guild, strike.case_id, blocked);
     return;
   }
@@ -301,7 +308,7 @@ async function stepRemoval(ctx: Ctx, core: ModCore, server: Server, data: StepJo
     return;
   }
   if (!refused) return;
-  await takeBackRemoval(ctx, server, own, data.user, ban, true);
+  await drop(own);
   if (strike) await noteOnCard(ctx, guild, strike.case_id, refused.text);
 }
 

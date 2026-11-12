@@ -10,7 +10,7 @@ import { COLORS, fitText, privately, userMention } from "../core/index.ts";
 import { APPEAL_DAYS, APPEALS_AS_TICKETS } from "./config.ts";
 import { APPEAL, CARD, DM, REPLY, quoted } from "./copy.ts";
 import { readServer, type Server } from "./server.ts";
-import { alertsChannel, getCase, handle, newCase, refusedWords, ruleNameOf, serverFacts, setCaseNotes, slash, standingBans, timedOut, timeoutNow, timeoutStillOn, unbans, type Case, type CardNotes } from "./cases.ts";
+import { alertsChannel, getCase, handle, newCase, refusedWords, ruleNameOf, serverFacts, setCaseNotes, slash, banStates, timedOut, timeoutNow, timeoutStillOn, unbans, type Case, type CardNotes } from "./cases.ts";
 import { auditReason, removeMember, tell, timeoutMember } from "./act.ts";
 import { undo } from "./buttons.ts";
 import { mayDo } from "./exempt.ts";
@@ -35,7 +35,7 @@ export async function submitAppeal(event: InteractionEvent, ctx: Ctx, core: ModC
   const blocked = await ctx.sql.query<{ n: number }>("select no_appeals as n from moderation_members where guild_id = ? and user_id = ?", guild, event.user.id);
   // With "no appeals for bans", the case's own ban counts: itself, or the ban its strike's step made (whichever DM they press Appeal on).
   const own = JSON.stringify([c?.case_id, (JSON.parse(c?.notes || "{}") as CardNotes).ban]);
-  const [after] = settings.appeals === "nobans" ? await ctx.sql.query<{ n: number }>("select count(*) as n from moderation_cases where guild_id = ? and kind = 'ban' and status = 'right' and case_id in (select value from json_each(?))", guild, own) : [];
+  const [after] = settings.appeals === "nobans" ? await ctx.sql.query<{ n: number }>("select count(*) as n from moderation_cases where guild_id = ? and user_id = ? and kind = 'ban' and status = 'right' and case_id in (select value from json_each(?))", guild, event.user.id, own) : [];
   const banned = (after?.n ?? 0) > 0;
   const refusal = !c || c.user_id !== event.user.id ? "That isn't your case."
     : settings.appeals === "off" ? APPEAL.off(name)
@@ -141,8 +141,8 @@ export async function answerAppeal(ctx: Ctx, core: ModCore, guild: string, by: A
   // Unbanning (a ban, or the ban a strike's step made) takes the answerer's own Ban Members, as the card's Ban does:
   // asked first, so nothing is half done and the appeal isn't used up. Only a ban that still stands is lifted: one a
   // newer ban or unban changed since is that case's (`banStays`).
-  const standing = await standingBans(ctx, guild, [c]), banStays = c.kind === "ban" && !standing.has(c.case_id);
-  if (accept && unbans(c, standing) && !(await mayDo(ctx, server, by.id, "ban"))) return refuse("permission", REPLY.noPermission("Ban Members", "unban"));
+  const bans = await banStates(ctx, guild, [c]), banStays = c.kind === "ban" && !unbans(c, bans);
+  if (accept && unbans(c, bans) && !(await mayDo(ctx, server, by.id, "ban"))) return refuse("permission", REPLY.noPermission("Ban Members", "unban"));
   // Lifting a timeout takes Timeout Members, as setting one does; and only the case's own is lifted (one changed since stays).
   if (accept && c.kind === "timeout" && !(await mayDo(ctx, server, by.id, "timeout"))) return refuse("permission", REPLY.noPermission("Timeout Members", "lift a timeout"));
   // Then who it is about: never their own case, and only below them (as giving it was).

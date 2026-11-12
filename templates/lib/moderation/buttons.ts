@@ -12,7 +12,7 @@ import { CASE_TEXT_DAYS, LEARN, NEVER_LEARNS, PINGS_MAX } from "./config.ts";
 import { CARD, DM, PINGS, REPLY } from "./copy.ts";
 import { pingList, readServer, saveRow, saveRule, type Rule, type Server } from "./server.ts";
 import { auditReason, deleteMessages } from "./act.ts";
-import { cardCases, dropCase, getCase, handle, liftOwnTimeout, liftStepBan, markCard, noteOnCard, openOnCard, serverFacts, setCaseNotes, standingBans, timedOut, timeoutNow, unbans, type Case, type CardKind, type CardNotes, type TimeoutNow } from "./cases.ts";
+import { cardCases, dropCase, getCase, handle, liftOwnTimeout, liftStepBan, markCard, noteOnCard, openOnCard, serverFacts, setCaseNotes, banStates, timedOut, timeoutNow, unbans, type Case, type CardKind, type CardNotes, type TimeoutNow } from "./cases.ts";
 import { cachedMessages } from "./store.ts";
 import { blockedWords, findInvite, findLink, findWord, listOf } from "./checks.ts";
 import { mayDo } from "./exempt.ts";
@@ -192,8 +192,8 @@ export async function undoCase(ctx: Ctx, core: ModCore, guild: string, actor: Ac
   if (kind !== "removal" && kind !== "urgent" && kind !== "minorsHeld") return refuse("nothing", "");
   // A ban a strike's step made goes with it, which takes the presser's own Ban Members: asked first, so nothing is half done.
   const reach = (alone ? [c] : await cardCases(ctx, guild, c.card_case || c.case_id)).filter(openOnCard);
-  const standing = await standingBans(ctx, guild, reach);
-  if (reach.some(one => unbans(one, standing)) && !(await mayDo(ctx, server, actor.id, "ban"))) return refuse("permission", REPLY.noPermission("Ban Members", "unban"));
+  const bans = await banStates(ctx, guild, reach);
+  if (reach.some(one => unbans(one, bans)) && !(await mayDo(ctx, server, actor.id, "ban"))) return refuse("permission", REPLY.noPermission("Ban Members", "unban"));
   // Then who it is about: never their own case, and only below them (as for every take-back).
   const theirs = await mayTakeBack(core, guild, actor.id, c.user_id, "undo cases of");
   if (theirs) return theirs;
