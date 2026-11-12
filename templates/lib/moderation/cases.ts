@@ -116,6 +116,20 @@ export async function banStates(ctx: Ctx, guild: string, cases: readonly BanCase
   };
 }
 
+/**
+ * Which of these members a ban of theirs stands on here now, in one read: their newest ban or unban is a ban (the
+ * module's, or one in Discord) that wasn't undone or accepted since. An accepted appeal's words (appeals.ts) and the
+ * page's Accept line for a kick go by it: never "join again" while banned.
+ */
+export async function bannedNow(ctx: Ctx, guild: string, users: readonly string[]): Promise<Set<string>> {
+  const ids = [...new Set(users)];
+  const rows = ids.length ? await ctx.sql.query<{ user_id: string; kind: string; status: string }>(
+    `select user_id, kind, status from moderation_cases where guild_id = ? and case_id in (select max(case_id) from moderation_cases
+       where guild_id = ? and user_id in (select value from json_each(?)) and kind in ('ban', 'discord-ban', 'unban', 'discord-unban') group by user_id)`,
+    guild, guild, JSON.stringify(ids)) : [];
+  return new Set(rows.filter(row => (row.kind === "ban" || row.kind === "discord-ban") && row.status !== "undone" && row.status !== "accepted").map(row => row.user_id));
+}
+
 /** Whether undoing or accepting a case lifts a ban: a ban's own case, or a strike whose step's ban, while it still stands (`bans`, from banStates). */
 export const unbans = (c: BanCase, bans: Bans) => bans(c)?.standing === true;
 

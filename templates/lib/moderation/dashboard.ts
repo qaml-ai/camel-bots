@@ -4,7 +4,7 @@ import type { Ctx, JsonSchema } from "camel-bots";
 import { fitText, joinList, localDate, zonedTime, type ModuleUi, type PageCaller } from "../core/index.ts";
 import { PAGE, RAID_TEXT, REPLY, actsFrom, agoWords, leftWords, lengthWords, stepWords } from "./copy.ts";
 import { CASE_TEXT_DAYS, GENTLE, NEVER_LEARNS, RAID, SPOILERED } from "./config.ts";
-import { banStates, getCase, openOnCard, ruleNameOf, unbans, type Bans, type Case, type CardNotes } from "./cases.ts";
+import { bannedNow, banStates, getCase, openOnCard, ruleNameOf, unbans, type Bans, type Case, type CardNotes } from "./cases.ts";
 import { gentleUntil, readServer, type Rule, type Server } from "./server.ts";
 import { activeStrikes, parseSteps, stepFor, type Step } from "./strikes.ts";
 import { accountMadeAt } from "./checks.ts";
@@ -159,10 +159,11 @@ function removeLine(rule: Rule | undefined, server: Server, name: string, steps:
   return { gives_strike: true, remove_line: PAGE.withStrikes(k, name, n, then) };
 }
 
-function acceptLine(c: Case, name: string, gone: boolean, now: number, bans: Bans, swept: number): string {
+/** `banned`: a kick's member has a ban that stands (bannedNow), so its line says they stay banned, as their answer does. */
+function acceptLine(c: Case, name: string, gone: boolean, now: number, bans: Bans, swept: number, banned: boolean): string {
   let line = "";
   if (c.kind === "ban") line = PAGE.accept.ban;
-  else if (c.kind === "kick") line = PAGE.accept.kick;
+  else if (c.kind === "kick") line = banned ? PAGE.accept.kickBanned : PAGE.accept.kick;
   else if (c.kind === "timeout") line = staffTimeout(c, now);
   else if (c.kind === "warn") line = [PAGE.strikeOff, c.timed_out_until > now ? PAGE.accept.timeoutToo : "", unbans(c, bans) ? PAGE.banLifted : ""].filter(Boolean).join(" ");
   else if (!c.by_id) {
@@ -365,8 +366,8 @@ async function mayAccept(c: Case, can_answer: boolean, view: ReturnType<typeof v
 }
 
 /** `swept`: the case's own scam cleanup that can go back, as Accept undoes the case alone (appeals.ts answerAppeal). */
-function appealLines(c: Case, name: string, appeal: Appeal, now: number, bans: Bans, swept: number) {
-  return { accept_line: acceptLine(c, name, appeal.gone, now, bans, swept), keep_line: PAGE.keepLine(name, appeal.gone) };
+function appealLines(c: Case, name: string, appeal: Appeal, now: number, bans: Bans, swept: number, banned: boolean) {
+  return { accept_line: acceptLine(c, name, appeal.gone, now, bans, swept, banned), keep_line: PAGE.keepLine(name, appeal.gone) };
 }
 
 /**
@@ -546,6 +547,8 @@ async function openRows(cases: Case[], view: View): Promise<Row[]> {
 async function appealRows(cases: Case[], view: View): Promise<Row[]> {
   const rows: Row[] = [], bans = await banStates(view.ctx, view.who.guild.id, cases);
   const swept = await sweptBack(view.ctx, view.who.guild.id, cases, view.now);
+  // A kick's Accept line says whether a ban of theirs stands: one read for the page's kicks, none without one.
+  const banned = await bannedNow(view.ctx, view.who.guild.id, cases.filter(c => c.kind === "kick").map(c => c.user_id));
   for (const c of cases) {
     const appeal = appealOf(c)!, name = view.name(c), ticket = inTicket(appeal), words = caseWords(c, fieldOf(c, "Length"));
     const can_answer = !ticket && await view.viewer.staff();
@@ -554,7 +557,7 @@ async function appealRows(cases: Case[], view: View): Promise<Row[]> {
       ...identity(c, view), headline: words.headline,
       case_line: PAGE.caseLine(c.case_id), appeal_at: appeal.at, appeal: cut(cleanText(appeal.what), 500), what: words.what,
       ...(!c.by_id ? { rule: ruleName(view.server, c) } : {}), can_answer, can_accept: c.user_id !== view.who.user.id && await mayAccept(c, can_answer, view.viewer, bans, () => liftable(view.core, view.who.guild.id, c, view.now)),
-      ...(can_answer ? appealLines(c, name, appeal, view.now, bans, swept([c])) : {}),
+      ...(can_answer ? appealLines(c, name, appeal, view.now, bans, swept([c]), banned.has(c.user_id)) : {}),
       ...(ticket ? { ticket_id: appeal.ticketChannel!, ticket_name: await view.channel(appeal.ticketChannel!, `ticket ${appeal.ticket}`) } : {}),
     });
   }
@@ -793,7 +796,10 @@ async function caseDetail(args: Args, who: PageCaller, ctx: Ctx, core: ModCore):
     if (appeal.answer) row.answer_line = PAGE.answered(appeal.answer === "accepted", handled, cleanText(appeal.note ?? ""));
     // In a ticket, as its Appeals row says: answered there.
     else if (inTicket(appeal)) Object.assign(row, { ticket_id: appeal.ticketChannel!, ticket_name: await channel(appeal.ticketChannel!, `ticket ${appeal.ticket}`) });
-    if (can_answer) Object.assign(row, appealLines(c, name, appeal, now, reach.bans, reach.back([c])));
+    if (can_answer) {
+      const banned = c.kind === "kick" && (await bannedNow(ctx, guild, [c.user_id])).has(c.user_id);
+      Object.assign(row, appealLines(c, name, appeal, now, reach.bans, reach.back([c]), banned));
+    }
   }
   if (can_undo) Object.assign(row, { undo_line: undoLine(c, name, ruleOf(server, c), settings, now, reach.lifts(c), reach.of(c), reach.swept(c)), undo_cases: reach.count(c) });
   return row;

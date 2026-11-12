@@ -476,6 +476,8 @@ export const PAGE = {
   accept: {
     ban: "The ban is lifted. They need an invite to join again. You can paste one in the note.",
     kick: "Being kicked can't be taken back, so this only marks it. They can join again with an invite.",
+    /** A kick's, while a ban of theirs stands (cases.ts bannedNow), as the member's words say it. */
+    kickBanned: "Being kicked can't be taken back, so this only marks it. A ban of theirs stands, so they stay banned.",
     timeoutToo: "Their timeout is lifted too, unless it was changed since.", takenBack: "What was done is taken back.",
   },
   refusal: {

@@ -98,7 +98,8 @@ The raid's Ban asks no role order of each account (a raid's accounts are new and
   a record. **Appeals**: waiting appeals whose case still stands (one undone since has nothing left to answer, and
   is refused), and one whose ticket closed unanswered. For a viewer with Timeout Members, each listed appeal of a
   staff timeout still on reads the bot's role and the server's roles once (whether the bot can lift it), so a page of
-  25 rows makes at most 25 such reads. **History**: every case, with filters. Staff's bans, kicks, unbans and timeouts
+  25 rows makes at most 25 such reads. A kick's Accept line says they stay banned while a ban of theirs stands, as
+  their answer does (one read for the page's kicks). **History**: every case, with filters. Staff's bans, kicks, unbans and timeouts
   in Discord itself are cases too, except an entry with a camel bot's own mark (camel's prefix, then ` [case N]` of
   that member's case) or this bot's id in brackets. A moderator who types that into a Discord reason hides that action
   from History. Only staff can, as it takes the permission itself, and Discord's audit log keeps the action.

@@ -10,7 +10,7 @@ import { COLORS, fitText, privately, userMention, type Events } from "../core/in
 import { APPEAL_DAYS, APPEALS_AS_TICKETS } from "./config.ts";
 import { APPEAL, CARD, DM, REPLY, quoted } from "./copy.ts";
 import { readServer, type Server } from "./server.ts";
-import { alertsChannel, getCase, handle, newCase, openOnCard, refusedWords, replacedWords, ruleNameOf, serverFacts, setCaseNotes, slash, banStates, timedOut, timeoutNow, timeoutStillOn, type Case, type CardNotes } from "./cases.ts";
+import { alertsChannel, bannedNow, getCase, handle, newCase, openOnCard, refusedWords, replacedWords, ruleNameOf, serverFacts, setCaseNotes, slash, banStates, timedOut, timeoutNow, timeoutStillOn, type Case, type CardNotes } from "./cases.ts";
 import { auditReason, removeMember, tell, timeoutMember } from "./act.ts";
 import { undo } from "./buttons.ts";
 import { mayDo } from "./exempt.ts";
@@ -205,15 +205,8 @@ function answerText(c: Case, accept: boolean, note: string, server: string, unba
   return note ? `${head}\n${DM.theySaid}\n${quoted(note)}` : head;
 }
 
-/**
- * Whether a ban of theirs stands here now, in one read: their newest ban or unban is a ban (the module's, or one in
- * Discord) that wasn't undone or accepted since.
- */
-async function banStands(ctx: Ctx, guild: string, user: string): Promise<boolean> {
-  const [row] = await ctx.sql.query<{ kind: string; status: string }>(
-    "select kind, status from moderation_cases where guild_id = ? and user_id = ? and kind in ('ban', 'discord-ban', 'unban', 'discord-unban') order by case_id desc limit 1", guild, user);
-  return Boolean(row && (row.kind === "ban" || row.kind === "discord-ban") && row.status !== "undone" && row.status !== "accepted");
-}
+/** Whether a ban of theirs stands here now (bannedNow, the read the page's Accept line for a kick makes too). */
+const banStands = async (ctx: Ctx, guild: string, user: string) => (await bannedNow(ctx, guild, [user])).has(user);
 
 /** Check my appeal (the member's press on their DM): where it stands, privately, and the DM edited to match. */
 export async function checkAppeal(event: InteractionEvent, ctx: Ctx, core: ModCore, guild: string, caseId: number): Promise<void> {

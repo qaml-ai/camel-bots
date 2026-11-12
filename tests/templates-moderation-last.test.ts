@@ -799,3 +799,29 @@ test("64: Accept on a 7-day ban's appeal, on the card (Bo) and the page (Cy), en
     assert.deepEqual([IDS.bo, IDS.cy].map(user => cases(rig, user).map(c => c.kind)), [["ban"], ["ban"]], "and no case is written");
   } finally { rig.close(); }
 });
+
+// ── Ruling 66: the page's Accept line for a kick follows the member's words ──
+
+const KICK_LINE = "Being kicked can't be taken back, so this only marks it.";
+
+test("66: the page's Accept line for a kick says a ban of theirs stands and they stay banned while one does (Bo, banned since), on the Appeals row and the case window, as his answer says; with none (Cy, and Bo once unbanned in Discord), that they can join again", options, async () => {
+  const rig = await rigWith();
+  try {
+    decideWith(rig, {});
+    for (const person of [BO, CY]) ok(await rig.command("mod kick", { member: person.id, reason: "spam" }));
+    const [bo, cy] = [lastCase(rig, IDS.bo), lastCase(rig, IDS.cy)];
+    for (const [id, person] of [[bo, BO], [cy, CY]] as const) ok(await appealFrom(rig, id, person));
+    ok(await rig.command("mod ban", { member: IDS.bo, reason: "back and spamming" }));
+    const stays = `${KICK_LINE} A ban of theirs stands, so they stay banned. Bo sees it when they press Check my appeal.`;
+    const again = (name: string) => `${KICK_LINE} They can join again with an invite. ${name} sees it when they press Check my appeal.`;
+    const rowLines = async () => {
+      const { rows } = await rowsOf(rig, { view: "appeals" });
+      return [bo, cy].map(id => rows.find(row => row.case_id === id)?.accept_line);
+    };
+    assert.deepEqual(await rowLines(), [stays, again("Cy")]);
+    assert.equal((await read(rig, "case", { case: bo })).accept_line, stays);
+    await audit(rig, { action: "unban", target: IDS.bo });
+    assert.deepEqual(await rowLines(), [again("Bo"), again("Cy")]);
+    assert.equal((await read(rig, "case", { case: bo })).accept_line, again("Bo"));
+  } finally { rig.close(); }
+});
