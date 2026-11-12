@@ -47,6 +47,12 @@ It creates no decisions, releases or snapshots and takes no update locks. It is 
 
 An owner asks camel-builder to “update @bot”. It reads `template_updates`, explains the pending changes, then calls
 `update_templates`. The card is the owner's yes. Edited files need a manual merge first.
+
+On request only, an update also adds the dashboard page of each installed module the bot never had (`ui/<module>.tsx`),
+and the one line bot.ts needs for it. Automatic updates never add a page. Nothing about the bot's data or where it is
+kept changes. `template_updates` lists each page a request adds, and why any is not added (`templates/README.md`,
+“Updating live bots”). If the check refuses a page, the fixes are applied without it and `detail.pagesDropped` says
+why. The dry run's `pages`, on each bot, and `totals.byPages` (counted in bots) say what requests would add.
 “Undo the update on @bot” uses `undo_template_update`, with approval. It releases the previous code as a new version.
 Undo refuses if the owner has published since or has a draft in progress. A later template target can still update it.
 

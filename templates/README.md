@@ -99,14 +99,24 @@ Source lives in camelRun, so a table keeps the record outside the files the buil
 `src/templates/update.ts` plans from the live version's pinned sources. It changes only current template paths in
 core and installed catalog modules, including unoffered modules. A recorded original hash must match; without a
 record, the exact content must match a released hash. One edited or deleted file in the move blocks the whole move.
-The target is the current tree. `bot.ts`, `NOTES.md`, and files outside that tree stay as released.
+The target is the current tree. `bot.ts` (but for a page's one line, below), `NOTES.md`, and files outside that tree
+stay as released.
 
 A module's page (`ui/<id>.tsx`) has rules of its own, because it is the owner's to change and only calls its module by
 add-only names. It never blocks a move. The copy the bot was given, untouched (its recorded hash, or a released one),
 moves with the module's code, and goes if the templates removed it. A page the owner changed, wrote themselves or
-deleted stays exactly as it is, and the module's code still updates. A page the bot never had is not added: bot.ts
-would need the `ui` export, and bot.ts is not an update's to change. A fix that changes only a page is pending only
+deleted stays exactly as it is, and the module's code still updates. A fix that changes only a page is pending only
 for a bot whose copy of the page moves. `ui/<id>.tsx` of a module the bot doesn't have is the bot's own page.
+
+A page the bot never had (no file, and no record of one) is added on the owner's request only, in the same release,
+decision and undo as the move; every plan's `pages` says what a request would add. bot.ts is never made again, since
+it holds the bot's storage mode: it gets `UI_EXPORT` by one anchored edit (`uiExportEdit`: `Ui` in its one camel-bots
+type import, the export after its tools line), or already has it, or the page is not added and camel-builder gets the
+lines to add by hand. A page is not added either when the owner deleted it (a record and no file), lib/core after the
+move is older than `PAGES_CORE`, any of the module's code differs from the template's, the bot would lose the Settings
+page it has with no page of its own (`manifest.config`), or the modules' page handlers (32 data and 32 methods) or the
+bot's pages (10) would pass a bot's limits. If the release's check refuses a page, the fixes go again without the
+pages and bot.ts's line, in the same lock, and the decision's `detail.pagesDropped` says why.
 Once a module has a page, `released.json` must list it: the service refuses to start a plan when the tree and the
 newest release differ, for every bot.
 

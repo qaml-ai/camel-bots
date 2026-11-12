@@ -6,31 +6,63 @@ import type { BotWorkers } from "../api/bot-workers.ts";
 import { ApiError, notFound } from "../api/http.ts";
 import { BOT_BANNED_REFUSAL, botBanned, botBannedError } from "../app/bans.ts";
 import type { Versions } from "../app/versions.ts";
-import { isPagePath, readCatalog, templateFiles, templateModule, TEMPLATES, type CatalogEntry } from "./assemble.ts";
+import { PAGE_LIMITS as UI_LIMITS } from "../shared/bot-ui.ts";
+import { PAGE_LIMITS } from "../shared/pages/tree.ts";
+import { botTs, coreVersion, isPagePath, pagePath, PAGES_CORE, readCatalog, resolveModules, templateFiles, templateModule, TEMPLATES, UI_EXPORT_HOW, uiExportEdit, type CatalogEntry } from "./assemble.ts";
 import { readChangelog, type Changelog, type ChangelogEntry } from "./changelog.ts";
 import { liveForms, pastLimit, UPDATE_WAITS, type FitLimit } from "./fit.ts";
 import { fileHash, readCopies, recordCopies, type TemplateCopy } from "./record.ts";
 import { readReleased, releasedMatch, latestOf } from "./released.ts";
+import { readReleasedUi } from "./released-ui.ts";
 
 export type Released = ReturnType<typeof readReleased>;
 export type UpdateState = "current" | "not_template_bot" | "no_source" | "ready" | "held" | "blocked" | "manual_data";
 export interface UpdateFile {
   path: string;
-  /** `removed`: a file the templates dropped, which the bot has untouched. `deleted`: the owner deleted it, and an update restores it. */
-  action: "update" | "add" | "edited" | "deleted" | "removed";
+  /**
+   * `removed`: a file the templates dropped, which the bot has untouched. `deleted`: the owner deleted it, and an update
+   * restores it. `page`: a module's dashboard page the bot never had, added as the latest release has it, and `export`:
+   * bot.ts gaining the one line that page needs (uiExportEdit). Those two come only on the owner's request.
+   */
+  action: "update" | "add" | "edited" | "deleted" | "removed" | "page" | "export";
   baseVersion: number;
   before?: string;
   /** Absent for a file the templates removed. */
   after?: string;
 }
+/** Why a module's page the bot never had is not added. */
+export type PageSkipReason = "deleted" | "core" | "own_code" | "settings" | "bot_ts" | "budget" | "page_cap" | "check";
+export interface PageSkip {
+  path: string;
+  reason: PageSkipReason;
+  /** Words camel-builder can tell the owner. */
+  why: string;
+  /** `bot_ts`: what to put in bot.ts by hand, with the owner's yes (UI_EXPORT_HOW). The next request adds the page. */
+  add?: string;
+}
+/** The dashboard pages of the bot's modules that it never had: what an owner's request adds, and what it doesn't. */
+export interface PagePlan {
+  /** ui/<id>.tsx each, in compose order. */
+  add: string[];
+  /** bot.ts gets the `ui` export ("added"), has it already ("has"), or is left alone (null: no page is added). */
+  botTs: "added" | "has" | null;
+  /** The export goes into a bot.ts as generated, which becomes what a new bot with these modules has. */
+  generated?: boolean;
+  skipped: PageSkip[];
+}
 export interface UpdatePlan {
   state: UpdateState;
   pending: ChangelogEntry[];
-  /** D: only the files whose contents would change. */
+  /** D: only the files whose contents would change, by path. */
   files: UpdateFile[];
   reasons: string[];
   fromTemplates: number;
   toTemplates: number;
+  /**
+   * Module pages the bot never had (planPages), worked out in every mode; their files are in `files` only on request.
+   * Absent for a plan that can't move (no sources, not a template bot, blocked by an edit, or a data fix pending).
+   */
+  pages?: PagePlan;
 }
 export interface PlanInput {
   sources: Readonly<Record<string, string>> | null;
@@ -39,6 +71,65 @@ export interface PlanInput {
   changelog: Changelog;
   catalog: readonly CatalogEntry[];
   records?: readonly Pick<TemplateCopy, "path" | "hash" | "version">[];
+  /**
+   * The owner asked (mode "request"): the pages in `pages.add` and bot.ts's export go into `files`, and hold the plan for
+   * that request. Otherwise they are only reported: an automatic update never adds a page.
+   */
+  pages?: boolean;
+  /** How many page data and methods each module has released (templates/released-ui.json), by module id. */
+  handlers?: Readonly<Record<string, { data: number; methods: number }>>;
+  /** The live manifest has settings fields (`config`), so with no page of its own the bot has a Settings page. */
+  ownSettings?: boolean;
+}
+
+/** A module's code, for the pages rule: what must be the template's for its page to be added. */
+const MODULE_CODE = /\.m?[tj]s$/;
+
+/**
+ * The pages of installed modules the bot never had, on `after` (its sources with this plan's moves). One is added at
+ * the latest release where the bot has no file at its path and no record of one (a record and no file: the owner
+ * deleted it), lib/core can hold pages (PAGES_CORE), and the module's code is the template's, every file of it. Then
+ * the pages go in compose order while: the bot keeps a Settings page of its own (a bot with no page and settings fields
+ * has one, and any page would take its place); bot.ts takes the export by uiExportEdit, or has it; the modules'
+ * handlers fit a bot's (an export not there yet hands over every installed module's); and the bot stays within its ten
+ * pages. A page at the path already, the bot's own or a copy, is the moving rules' (planUpdate).
+ */
+function planPages(input: PlanInput, after: Readonly<Record<string, string>>, installed: readonly string[], recorded: ReadonlySet<string>): { plan: PagePlan; botTs?: string } {
+  const { latest, handlers = {}, ownSettings = false } = input;
+  const plan: PagePlan = { add: [], botTs: null, skipped: [] };
+  const skip = (path: string, reason: PageSkipReason, why: string, add?: string) => { plan.skipped.push({ path, reason, why, ...(add ? { add } : {}) }); };
+  const core = coreVersion(after["lib/core/version.ts"]) ?? 1;
+  const wanted: string[] = [];
+  for (const id of installed) {
+    const path = pagePath(id);
+    if (!Object.hasOwn(latest, path) || Object.hasOwn(after, path)) continue;
+    if (recorded.has(path)) { skip(path, "deleted", "It was deleted from this bot, so it stays deleted."); continue; }
+    if (core < PAGES_CORE) { skip(path, "core", `The bot's lib/core is version ${core}, from before pages (they need version ${PAGES_CORE}).`); continue; }
+    const code = (files: Readonly<Record<string, string>>) => Object.keys(files).filter(file => file.startsWith(`lib/${id}/`) && MODULE_CODE.test(file));
+    const own = [...new Set([...code(latest), ...code(after)])].sort().find(file => after[file] !== latest[file]);
+    if (own) { skip(path, "own_code", `${own} is this bot's own version, so the ${id} dashboard page isn't added: the page is made for the template's code.`); continue; }
+    wanted.push(path);
+  }
+  if (!wanted.length) return { plan };
+  const every = (reason: PageSkipReason, why: string, add?: string) => { for (const path of wanted) skip(path, reason, why, add); return { plan }; };
+  const pages = Object.keys(after).filter(path => path.startsWith("ui/"));
+  if (!pages.length && ownSettings) return every("settings", "The bot's Settings page on the web would go: a bot has it only while it has no page of its own.");
+  const edit = uiExportEdit(after["bot.ts"]);
+  if ("why" in edit) return every("bot_ts", edit.why, UI_EXPORT_HOW);
+  if ("botTs" in edit) {
+    const count = (op: "data" | "methods") => installed.reduce((sum, id) => sum + (handlers[id]?.[op] ?? 0), 0);
+    const data = count("data"), methods = count("methods");
+    if (data > UI_LIMITS.items || methods > UI_LIMITS.items) {
+      return every("budget", `The bot's modules have ${data} page data and ${methods} page methods: a bot has ${UI_LIMITS.items} of each at most.`);
+    }
+  }
+  const room = Math.max(0, PAGE_LIMITS.pages - pages.length);
+  plan.add = wanted.slice(0, room);
+  for (const path of wanted.slice(room)) skip(path, "page_cap", `The bot would have ${pages.length + wanted.length} pages: a bot has ${PAGE_LIMITS.pages} at most.`);
+  if (!plan.add.length) return { plan };
+  if ("has" in edit) return { plan: { ...plan, botTs: "has" } };
+  const generated = (["server", "bot"] as const).some(storage => after["bot.ts"] === botTs(installed, false, storage));
+  return { plan: { ...plan, botTs: "added", ...(generated ? { generated } : {}) }, botTs: edit.botTs };
 }
 
 /** Plan from the live sources. No reads, writes, or changes to the input. */
@@ -102,7 +193,7 @@ export function planUpdate(input: PlanInput): UpdatePlan {
   // looser than code: a page only calls its module's page handlers by name, and those names are add-only
   // (templates/README.md). So a page never blocks and is never restored: the copy the bot got, untouched, moves with
   // the rest; one the owner edited, wrote themselves or deleted is left exactly as it is. A page the bot never had is
-  // not added either: bot.ts would have to export `ui` for it, and bot.ts is not an update's to change.
+  // planPages' (below), added only on the owner's request.
   // (Pages sort after every lib/ path, so `files` stays in path order.)
   for (const path of [...new Set([...Object.keys(latest), ...onceReleased])].filter(isPage).sort()) {
     const before = sources[path], after = latest[path];
@@ -125,9 +216,30 @@ export function planUpdate(input: PlanInput): UpdatePlan {
   }));
   const edited = result.files.filter(file => file.action === "edited" || file.action === "deleted");
   if (edited.length) return { ...result, state: "blocked", reasons: [`These template files were edited or deleted: ${edited.map(file => file.path).join(", ")}. Nothing can be updated until they are merged by hand.`] };
-  if (!result.pending.length && !result.files.some(file => file.action === "add" || file.action === "removed")) return result;
   if (result.pending.some(fix => fix.data)) return { ...result, state: "manual_data", reasons: ["A pending fix changes stored data. This update path cannot apply it; it needs a manual update."] };
+  // The pages, on the bot as this move leaves it. They ride the same move (one release, one decision, one undo), and
+  // only on the owner's request: they change bot.ts, and what the bot answers on the web.
+  const after: Record<string, string> = { ...sources };
+  for (const file of result.files) {
+    if (file.after === undefined) delete after[file.path];
+    else after[file.path] = file.after;
+  }
+  const installed = resolveModules([...modules].filter(id => id !== "core"), catalog).modules.map(entry => entry.id).filter(id => modules.has(id));
+  const pages = planPages(input, after, installed, new Set(records.keys()));
+  result.pages = pages.plan;
+  const pageWork = input.pages === true && pages.plan.add.length > 0;
+  if (pageWork) {
+    for (const path of pages.plan.add) result.files.push({ path, action: "page", baseVersion: toTemplates, after: latest[path]! });
+    if (pages.botTs !== undefined) result.files.push({ path: "bot.ts", action: "export", baseVersion: toTemplates, before: sources["bot.ts"]!, after: pages.botTs });
+    result.files.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+  }
+  if (!result.pending.length && !result.files.some(file => file.action === "add" || file.action === "removed" || file.action === "page")) return result;
   if (result.pending.some(fix => fix.kind === "normal")) return { ...result, state: "held", reasons: ["A normal fix is pending. The whole update, including its safety fixes, needs the owner's request."] };
+  if (pageWork) {
+    return { ...result, state: "held", reasons: [pages.botTs !== undefined
+      ? "A module's dashboard page can be added. It changes bot.ts, so it needs the owner's request."
+      : "A module's dashboard page can be added. It needs the owner's request."] };
+  }
   return { ...result, state: "ready", reasons: ["Every pending fix is a safety fix without data changes, and every changed file is untouched."] };
 }
 
@@ -179,6 +291,8 @@ interface LiveBot {
   saved_hash: string | null;
   saved_seq: string | null;
   saved_snapshot: string | null;
+  /** The live manifest's settings fields. */
+  config: unknown;
 }
 export interface BotUpdatePlan extends UpdatePlan {
   bot: { id: string; name: string };
@@ -197,6 +311,31 @@ interface LoadedPlan { plan: BotUpdatePlan; live: LiveBot; sources: Record<strin
 export interface ApplyResult {
   plan: BotUpdatePlan; status: UpdateRow["status"] | "nothing"; reasonCode: string; reason: string; row?: UpdateRow;
   manifestChanges?: Awaited<ReturnType<BotsService["sourceManifestChanges"]>>;
+  /** The pages the check refused, so the update went without them (and without bot.ts's export): its first problem. */
+  pagesDropped?: { pages: string[]; problem: string };
+}
+/** A page the bot never had, or bot.ts's export for it: what an update leaves out when the check refuses the pages. */
+const isPageWork = (file: UpdateFile) => file.action === "page" || file.action === "export";
+
+/** Manifest changes with the page handlers (`ui`) as their names: their schemas are long (moderation's, about 9 KB). */
+export function shortManifestChanges<T extends { added: Record<string, unknown> } | null>(changes: T): T {
+  const ui = changes?.added.ui as { data?: Record<string, unknown>; methods?: Record<string, unknown> } | undefined;
+  if (!changes || !ui || typeof ui !== "object") return changes;
+  return { ...changes, added: { ...changes.added, ui: { data: Object.keys(ui.data ?? {}), methods: Object.keys(ui.methods ?? {}) } } };
+}
+
+/** A refused check's first problem, as camel-builder can tell it: where, and its first line. */
+function firstProblem(error: ApiError): string {
+  const problem = error.problems?.[0];
+  if (!problem) return error.message;
+  const at = problem.file ? `${problem.file}${problem.line ? `:${problem.line}` : ""}: ` : "";
+  return `${at}${problem.message.split("\n")[0]}`;
+}
+
+/** templates/released-ui.json's handlers, or none for a templates folder without the file (a test's). */
+function releasedUiOrNone(dir: string): ReturnType<typeof readReleasedUi> {
+  try { return readReleasedUi(dir); }
+  catch (error) { if ((error as { code?: string }).code === "ENOENT") return {}; throw error; }
 }
 export interface TemplateUpdatesOptions {
   db: Db;
@@ -222,6 +361,7 @@ export class TemplateUpdates {
   private readonly catalog: CatalogEntry[];
   private readonly changelog: Changelog;
   private readonly released: Released;
+  private readonly handlers: Record<string, { data: number; methods: number }>;
   constructor(options: TemplateUpdatesOptions) {
     this.options = options;
     const dir = options.dir ?? TEMPLATES;
@@ -229,6 +369,7 @@ export class TemplateUpdates {
     this.latest = Object.assign(templateFiles("core", dir), ...this.catalog.filter(entry => entry.kind === "module").map(entry => templateFiles(entry.id, dir)));
     this.changelog = options.changelog ?? readChangelog(dir);
     this.released = options.released ?? readReleased(dir);
+    this.handlers = Object.fromEntries(Object.entries(releasedUiOrNone(dir)).map(([id, ui]) => [id, { data: Object.keys(ui.data ?? {}).length, methods: Object.keys(ui.methods ?? {}).length }]));
     const target = latestOf(this.released);
     if (Object.keys(this.latest).length !== Object.keys(target).length || Object.entries(this.latest).some(([path, content]) => fileHash(content) !== target[path])) {
       throw new Error("The current templates tree does not match the latest released hashes.");
@@ -244,7 +385,7 @@ export class TemplateUpdates {
   private async live(bot: string): Promise<LiveBot> {
     const { rows: [row] } = await this.options.db.query<LiveBot>(`
       select b.bot, coalesce(d.name, b.bot) as name, b.owner, r.version, v.source_hash,
-        b.saved_hash, b.saved_seq, b.saved_snapshot
+        b.saved_hash, b.saved_seq, b.saved_snapshot, v.manifest -> 'config' as config
       from app_bots b left join discord_bots d using (bot) left join bot_releases r using (bot)
       left join bot_versions v on v.bot = r.bot and v.version = r.version where b.bot = $1`, [bot]);
     if (!row) throw notFound(`No bot ${bot}`);
@@ -283,7 +424,10 @@ export class TemplateUpdates {
         if (!draftInProgress) draftInProgress = !await this.options.drafts.savedMatchesVersion(bot, live.version!);
       }
     } catch (error) { failure = { error, message: error instanceof Error ? error.message : String(error) }; }
-    const planned = planUpdate({ sources: failure ? null : sources, latest: this.latest, catalog: this.catalog, changelog: this.changelog, released: this.released, records });
+    // Pages only on the owner's request: the sweep, plan() and the dry run report them and never add one.
+    const ownSettings = !!live.config && typeof live.config === "object" && Object.keys(live.config).length > 0;
+    const planned = planUpdate({ sources: failure ? null : sources, latest: this.latest, catalog: this.catalog, changelog: this.changelog, released: this.released, records,
+      pages: mode === "request", handlers: this.handlers, ownSettings });
     const reasonCode = failure ? "unreadable" : planned.state;
     const reason = failure?.message ?? planned.reasons[0] ?? "The live template files are current.";
     return { live, sources, ...(failure ? { error: failure.error } : {}), plan: { ...planned, bot: { id: bot, name: live.name }, owner: live.owner, liveVersion: live.version, draftInProgress, alreadyTried, draftStale, draftWaitRecorded, reasonCode, reason } };
@@ -310,7 +454,7 @@ export class TemplateUpdates {
     const limit = movable ? await this.fit(plan, loaded.sources!) : null;
     if (limit) plan = { ...plan, tooBig: limit, reasonCode: "too_big", reason: UPDATE_WAITS[limit], reasons: [UPDATE_WAITS[limit], ...plan.reasons] };
     const manifestChanges = ["ready", "held"].includes(plan.state) && plan.liveVersion !== null
-      ? await this.options.bots.sourceManifestChanges(bot, files, plan.liveVersion) : null;
+      ? shortManifestChanges(await this.options.bots.sourceManifestChanges(bot, files, plan.liveVersion)) : null;
     let remaining = 16_000;
     return { ...plan, manifestChanges, files: plan.files.map(({ before, after, ...file }) => {
       const preview = shortDiff(file.path, before ?? "", after ?? "", Math.min(2_000, remaining));
@@ -365,6 +509,8 @@ export class TemplateUpdates {
       const loaded = await this.load(bot, options.mode);
       const { plan, live, sources } = loaded;
       if (options.mode === "request" && options.user !== live.owner) throw notFound(`No bot ${bot}`);
+      // load() never plans one in this mode: a page changes bot.ts and what the bot answers on the web.
+      if (options.mode === "auto" && plan.files.some(isPageWork)) throw new Error("An automatic template update never adds a module's page.");
       const nothing = (reasonCode: string, reason: string): ApplyResult => ({ plan, status: "nothing", reasonCode, reason });
       if (options.mode === "auto" && !this.enabled) return nothing("auto_off", "Automatic template updates are off.");
       // A banned bot is never released (src/app/bans.ts): the sweep passes it by, and a person asking is told why.
@@ -394,32 +540,58 @@ export class TemplateUpdates {
       // an automatic update of normal fixes alone stays held for those, as before, and tells nobody (owner-notices.ts).
       const limit = await this.fit(plan, sources!);
       if (limit) return this.record(plan, options.mode, "held", "too_big", UPDATE_WAITS[limit], { limit });
-      const files = moved(sources!, plan.files);
+      const write = (planned: readonly UpdateFile[]) => {
+        const files = { ...sources! };
+        for (const file of planned) {
+          if (file.after === undefined) delete files[file.path];
+          else files[file.path] = file.after;
+        }
+        return files;
+      };
       const removed = plan.files.filter(file => file.after === undefined).map(file => file.path);
-      let released: Awaited<ReturnType<BotsService["releaseSources"]>> & { publishWarning?: string };
-      try {
-        released = await this.options.bots.releaseSources(bot, files, {
-          ...(options.mode === "request" ? { user: options.user } : {}), ...(removed.length ? { removed } : {}), expectedVersion: live.version!,
-          unchangedManifest: options.mode === "auto",
-          beforePublish: async () => {
-            if ((await this.options.versions.releasedMetadata(bot))?.version !== live.version) throw new ApiError(409, "changed_meanwhile", "The live version changed meanwhile; nothing was published.");
-            if (!await this.stillClean(live, live.version!, options.mode)) throw new ApiError(409, "draft_in_progress", "The draft changed during the check. Publish or discard it first.");
-          },
-        });
-      } catch (error) {
+      const release = (files: Record<string, string>) => this.options.bots.releaseSources(bot, files, {
+        ...(options.mode === "request" ? { user: options.user } : {}), ...(removed.length ? { removed } : {}), expectedVersion: live.version!,
+        unchangedManifest: options.mode === "auto",
+        beforePublish: async () => {
+          if ((await this.options.versions.releasedMetadata(bot))?.version !== live.version) throw new ApiError(409, "changed_meanwhile", "The live version changed meanwhile; nothing was published.");
+          if (!await this.stillClean(live, live.version!, options.mode)) throw new ApiError(409, "draft_in_progress", "The draft changed during the check. Publish or discard it first.");
+        },
+      });
+      const refused = (error: unknown, tried: BotUpdatePlan): Promise<ApplyResult> => {
         const code = (error as { code?: string } | null)?.code;
         if (code === "draft_in_progress") return waiting();
-        if (code === "manifest_changed") return this.record(plan, options.mode, "held", "manifest_changed", (error as Error).message);
+        if (code === "manifest_changed") return this.record(tried, options.mode, "held", "manifest_changed", (error as Error).message);
         if (code === "changed_meanwhile") {
-          return this.record(plan, options.mode, "skipped", "changed_meanwhile", "The live version changed meanwhile; the template update was stopped.");
+          return this.record(tried, options.mode, "skipped", "changed_meanwhile", "The live version changed meanwhile; the template update was stopped.");
         }
-        return this.failed(plan, options.mode, error);
+        return this.failed(tried, options.mode, error);
+      };
+      let applying = plan;
+      let files = write(plan.files);
+      let pagesDropped: ApplyResult["pagesDropped"];
+      let released: Awaited<ReturnType<BotsService["releaseSources"]>> & { publishWarning?: string };
+      try {
+        released = await release(files);
+      } catch (error) {
+        // The release's own checks (the bundle, the pages, the types, the storage) refused it before anything was pinned.
+        // A page must never cost the bot its fixes: they go again alone, in this lock, and the page waits.
+        const pageWork = plan.files.filter(isPageWork);
+        if (!pageWork.length || !(error instanceof ApiError && error.status === 422 && error.code === "draft_invalid")) return refused(error, plan);
+        const problem = firstProblem(error);
+        const rest = plan.files.filter(file => !isPageWork(file));
+        if (!rest.length) return this.failed(plan, options.mode, new ApiError(422, "draft_invalid", `The page didn't pass the check: ${problem}`, error.problems));
+        const pages = plan.pages!;
+        pagesDropped = { pages: pages.add, problem };
+        applying = { ...plan, files: rest, pages: { add: [], botTs: null, skipped: [...pages.skipped, ...pages.add.map(path => ({ path, reason: "check" as const, why: `It didn't pass the check: ${problem}` }))] } };
+        files = write(rest);
+        try { released = await release(files); }
+        catch (again) { return refused(again, applying); }
       }
       // Record the live result first. A stale draft permits a fresh decision if a later publish regresses the fix.
       const applied = await transaction(this.options.db, async sql => {
-        const result = await this.record(plan, options.mode, "applied", "applied", "The live bot was updated to the current templates.",
-          released.publishWarning ? { publishWarning: released.publishWarning } : {}, released.version, sql);
-        await recordCopies(sql, bot, files, plan.files.map(file => file.path), plan.toTemplates);
+        const result = await this.record(applying, options.mode, "applied", "applied", "The live bot was updated to the current templates.",
+          { ...(released.publishWarning ? { publishWarning: released.publishWarning } : {}), ...(pagesDropped ? { pagesDropped } : {}) }, released.version, sql);
+        await recordCopies(sql, bot, files, applying.files.map(file => file.path), applying.toTemplates);
         return result;
       });
       if (released.publishWarning) this.log("template_update_publish_sync_failed", bot, released.publishWarning);
@@ -438,7 +610,7 @@ export class TemplateUpdates {
         this.log("template_update_draft_restore_failed", bot, error);
         await stale({ draftRestoreError: (error as Error).message });
       }
-      return { ...applied, manifestChanges: released.manifestChanges };
+      return { ...applied, manifestChanges: shortManifestChanges(released.manifestChanges), ...(pagesDropped ? { pagesDropped } : {}) };
     });
   }
 
@@ -523,7 +695,9 @@ export class TemplateUpdates {
     limit = Math.min(limit, 200);
     const { rows: candidates } = await this.options.db.query<{ bot: string; name: string }>("select r.bot, coalesce(d.name, r.bot) as name from bot_releases r left join discord_bots d using (bot) where ($1::text is null or r.bot = $1) and ($2::text is null or r.bot > $2) order by r.bot limit $3", [bot ?? null, after ?? null, limit + 1]);
     const rows = candidates.slice(0, limit);
-    type Row = { bot: string; name: string; state: UpdateState; reasonCode: string; reason: string; pending: ChangelogEntry[]; files: Array<Omit<UpdateFile, "before" | "after">>; wouldDo: "apply" | "notice" | "nothing"; why: string };
+    // `pages`: what the owner's request would add of its modules' pages (an automatic update adds none), null when the
+    // bot can't move.
+    type Row = { bot: string; name: string; state: UpdateState; reasonCode: string; reason: string; pending: ChangelogEntry[]; files: Array<Omit<UpdateFile, "before" | "after">>; wouldDo: "apply" | "notice" | "nothing"; why: string; pages: PagePlan | null };
     const results = new Array<Row>(rows.length);
     let next = 0;
     await Promise.all(Array.from({ length: Math.min(concurrency, rows.length) }, async () => {
@@ -553,9 +727,10 @@ export class TemplateUpdates {
             if (!limit) wouldDo = "apply";
             else { wouldDo = plan.pending.some(fix => fix.kind === "safety") ? "notice" : "nothing"; reasonCode = "too_big"; why = UPDATE_WAITS[limit]; }
           }
-          results[index] = { bot: row.bot, name: row.name, state: plan.state, reasonCode, reason: plan.reason, pending: plan.pending, files: plan.files.map(({ before, after, ...file }) => file), wouldDo, why };
+          const pages = plan.pages ? { ...plan.pages, skipped: plan.pages.skipped.map(({ add: _, ...skip }) => skip) } : null;
+          results[index] = { bot: row.bot, name: row.name, state: plan.state, reasonCode, reason: plan.reason, pending: plan.pending, files: plan.files.map(({ before, after, ...file }) => file), wouldDo, why, pages };
         } catch (error) {
-          results[index] = { bot: row.bot, name: row.name, state: "no_source", reasonCode: "unreadable", reason: (error as Error).message, pending: [], files: [], wouldDo: "nothing", why: "The live sources could not be read." };
+          results[index] = { bot: row.bot, name: row.name, state: "no_source", reasonCode: "unreadable", reason: (error as Error).message, pending: [], files: [], wouldDo: "nothing", why: "The live sources could not be read.", pages: null };
         }
       }
     }));

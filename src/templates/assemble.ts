@@ -242,6 +242,37 @@ export const importLine = (id: string) => `import ${importName(id)} from "./lib/
 
 /** bot.ts's line that gives a bot its modules' page handlers (the data and methods their dashboard pages call). */
 export const UI_EXPORT = "export const ui = bot.ui satisfies Ui;";
+/** bot.ts's tools line, which every generated bot.ts has: UI_EXPORT goes after it. */
+const TOOLS_EXPORT = "export const tools = bot.tools satisfies Tools;";
+/** What camel-builder adds to a bot.ts by hand for a module's page (use_template's answer, draft.ts, says the same). */
+export const UI_EXPORT_WHAT = "Ui in the camel-bots type import and this export (a bot.ts with a `ui` of its own spreads bot.ui.data and bot.ui.methods into it)";
+export const UI_EXPORT_HOW = `${UI_EXPORT_WHAT}: ${UI_EXPORT}`;
+const CAMEL_BOTS_TYPES = /^import type \{\s*([A-Za-z_$][\w$]*(?:\s*,\s*[A-Za-z_$][\w$]*)*)\s*\} from "camel-bots";$/;
+
+/**
+ * What gives the page handlers of a bot.ts's composed modules to their pages, for a template update that adds a
+ * module's page (update.ts): nothing (`has`: bot.ts exports them already), bot.ts with the export added, or why not.
+ * It is one anchored edit, all or nothing: the one `import type { ... } from "camel-bots"` line gains `Ui`, and
+ * UI_EXPORT goes after the one tools line. Nothing else changes, compose's line (and the storage it sets) least of all:
+ * bot.ts is never made again, since the owner's bot.ts is theirs. A generated bot.ts becomes exactly what a new bot with
+ * those modules and that storage has (botTs(ids, true, storage)). CRLF line ends match no anchor.
+ */
+export function uiExportEdit(text: string | undefined): { has: true } | { botTs: string } | { why: string } {
+  if (text === undefined) return { why: "The bot has no bot.ts." };
+  const lines = text.split("\n");
+  if (lines.includes(UI_EXPORT) || (/^export const ui\b/m.test(text) && /\.\.\.bot\.ui\.data\b/.test(text) && /\.\.\.bot\.ui\.methods\b/.test(text))) return { has: true };
+  if (/\bexport\b[^\n;]*\bui\b/.test(text) || /^\s*export\s*[{*]/m.test(text)) return { why: "bot.ts has a ui export of its own." };
+  if (/\bUi\b|\bbot\.ui\b/.test(text)) return { why: "bot.ts already names Ui or bot.ui." };
+  // Lines, not text.replace: the same words in a comment, or `$` in a name, must not move the edit.
+  const imports = lines.flatMap((line, at) => { const found = CAMEL_BOTS_TYPES.exec(line); return found ? [{ at, names: found[1]! }] : []; });
+  const composes = lines.filter(line => line.startsWith("const bot = compose("));
+  const tools = lines.flatMap((line, at) => (line === TOOLS_EXPORT ? [at] : []));
+  if (imports.length !== 1 || composes.length !== 1 || tools.length !== 1) return { why: "bot.ts doesn't compose its modules the usual way." };
+  const edited = [...lines];
+  edited[imports[0]!.at] = `import type { ${imports[0]!.names}, Ui } from "camel-bots";`;
+  edited.splice(tools[0]! + 1, 0, UI_EXPORT);
+  return { botTs: edited.join("\n") };
+}
 
 /**
  * bot.ts for these modules, in this order. `ui`: one of them has a dashboard page, so bot.ts exports the page handlers
@@ -260,7 +291,7 @@ export function botTs(ids: readonly string[], ui = false, storage: "server" | "b
     "",
     "export const manifest = bot.manifest satisfies Manifest;",
     "export default bot.handlers satisfies Bot;",
-    "export const tools = bot.tools satisfies Tools;",
+    TOOLS_EXPORT,
     ...(ui ? [UI_EXPORT] : []),
     "",
   ].join("\n");

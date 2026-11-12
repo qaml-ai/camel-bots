@@ -355,7 +355,7 @@ test("/ops/template-updates requires the token and shows turning on updates with
     // The old panel has the safety fixes 4 and 5 pending, with the normal fix 6 (the time zone list) behind them: held for the owner's request.
     assert.equal(body.bots[0].wouldDo, "notice");
     assert.equal(body.bots[0].reasonCode, "normal_fix");
-    assert.deepEqual(body.totals, { byWouldDo: { apply: 0, notice: 1, nothing: 0 }, byReason: { normal_fix: 1 } });
+    assert.deepEqual(body.totals, { byWouldDo: { apply: 0, notice: 1, nothing: 0 }, byReason: { normal_fix: 1 }, byPages: {} });
     assert.deepEqual(await counts(), before);
     assert.ok(camelRun.calls.slice(calls).every(call => call.method === "GET"));
     assert.equal((await node.templateUpdates!.dryRun({ bot })).bots[0].reasonCode, "auto_off");
