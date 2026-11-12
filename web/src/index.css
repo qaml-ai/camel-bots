@@ -2936,6 +2936,13 @@
   .dash-table-wrap[data-tight] :is(td, th).dash-tag-col:where([data-room~="480"] *) { min-width: 0; }
   .dash-table-wrap[data-tight] > .dash-table :is(td, th):not(:last-child):where([data-room~="480"] *):where(:not(.dash-window-body *)) { padding-right: 8px; }
   .dash-table-wrap[data-tight] > .dash-table :is(td, th):not(:first-child):where([data-room~="480"] *):where(:not(.dash-window-body *)) { padding-left: 12px; }
+  /* Kit 4, probe re-run R3: the pinned first column's words wrap to two lines at most, then end in "…", whole on
+     hover (render.tsx `Cell`). Tight, it keeps its words' one-line width up to 128px (`--dash-pin-least`, from
+     `fitMarkdownColumns`), so the middle columns scroll before it is squeezed to a word a line. On a phone it takes up
+     to 128px for its two lines, where it was one line cut at 120. */
+  .dash-table td.dash-pin-end .dash-cell-text { display: -webkit-inline-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+  .dash-table-wrap[data-tight] td.dash-pin-end .dash-cell-text:where([data-room~="480"] *) { min-width: var(--dash-pin-least, 0px); }
+  .dash-table td.dash-pin-end .dash-cell-text:not(:where([data-room~="560"] *)) { max-width: 128px; white-space: normal; }
 
   /* Kit 4, probe re-run (welcome): an embed with a thumbnail and a big picture, as Discord lays it out. Its words on
      the left, the thumbnail at the top right in a column of its own fixed width, and the picture under both, at most

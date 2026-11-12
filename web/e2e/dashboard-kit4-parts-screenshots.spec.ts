@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { expect, type Locator, type Page, test } from "@playwright/test";
 
 /**
@@ -7,7 +8,8 @@ import { expect, type Locator, type Page, test } from "@playwright/test";
  * hover, a row lifted with the landing line, the keyboard, a long press on a phone, an order the bot refuses), role
  * pills, markdown in a Text and in cells, tab counts, `<Section columns={4}>`, a Button's words from its row, a wide
  * table's scroll cue and a window's columns. Dark at 1920, 1440, 1100 and 390; French and Japanese at 1440 and 390;
- * the builder chat's dashboard window at 1440, 1100 and 390. Into SHOTS_DIR as k4p-<shot>-<width>[-<lang>].png.
+ * the builder chat's dashboard window at 1440, 1100 and 390, in all three. Into SHOTS_DIR as
+ * k4p-<shot>-<width>[-<lang>].png.
  * Run with `SHOTS=1 npx playwright test --project=screenshots e2e/dashboard-kit4-parts-screenshots.spec.ts`.
  */
 
@@ -24,6 +26,29 @@ const triggers = (page: Page) => page.locator(".dash-table-wrap.has-grip tbody t
 const toast = (page: Page) => page.locator("[data-sonner-toast]").first();
 /** Every toast so far is bottom-centre, in one place (critic 1, item 5). */
 const oneToastPlace = async (page: Page) => expect(page.locator('[data-sonner-toaster]:not([data-x-position="center"]) [data-sonner-toast]')).toHaveCount(0);
+type Lang = "en" | "fr" | "ja";
+const CATALOGS = Object.fromEntries((["fr", "ja"] as const).map(lang => [lang, JSON.parse(readFileSync(new URL(`../src/i18n/${lang}.json`, import.meta.url), "utf8")) as Record<string, string>]));
+/** The app's words in `lang`, as the chat says them (its catalogs; the page's own words stay as the bot wrote them). */
+const say = (lang: Lang, key: string, values: Record<string, string> = {}) =>
+  Object.entries(values).reduce((done, [name, value]) => done.split(`{${name}}`).join(value), lang === "en" ? key : CATALOGS[lang]?.[key] ?? key);
+/**
+ * The pinned first column's words (probe re-run R3): two lines at most, and never narrower than they are on one line,
+ * up to 128px. Each fault as words.
+ */
+const pinnedFaults = (scope: Page | Locator) => scope.locator(".dash-table td.dash-pin-end .dash-cell-text").evaluateAll(all => all.flatMap(words => {
+  const box = words.getBoundingClientRect();
+  if (!box.width && !box.height) return [];
+  const probe = words.cloneNode(true) as HTMLElement;
+  probe.style.cssText = "position: absolute; display: inline-block; width: max-content; max-width: none; min-width: 0; white-space: nowrap; visibility: hidden";
+  words.parentElement!.append(probe);
+  const line = probe.getBoundingClientRect().width;
+  probe.remove();
+  const high = parseFloat(getComputedStyle(words).lineHeight) || 20;
+  return [
+    ...box.width + 1 < Math.min(line, 128) ? [`narrow ${Math.round(box.width)}px: ${words.textContent}`] : [],
+    ...box.height > high * 2 + 1 ? [`over two lines: ${words.textContent}`] : [],
+  ];
+}));
 /** Every pill a cut line shows is whole: inside the line, never cut by its edge (critic 1, item 4). */
 const noCutPills = async (page: Page) => {
   const cut = await page.locator(".dash-md-shown").evaluateAll(lines => lines.flatMap(line => {
@@ -45,6 +70,7 @@ for (const width of [1920, 1440, 1100, 390]) {
     await expect(page.getByRole("switch", { name: "Reply in threads" })).toBeChecked({ timeout: 30_000 });
     await expect(page.getByRole("button", { name: "Move !rules" })).toBeAttached();
     await shot(page, `k4p-01-replies-top-${width}`);
+    expect(await pinnedFaults(page)).toEqual([]);
     // Tile labels are never cut: three short tiles go three across only while their labels fit (probe re-run).
     const cut = await page.locator(".dash-stat-label").evaluateAll(labels => labels.filter(label => label.scrollHeight > label.clientHeight + 1).map(label => label.textContent));
     expect(cut).toEqual([]);
@@ -273,6 +299,17 @@ for (const width of [1920, 1440, 1100, 390]) {
     expect((await card.locator(".dash-dcm-embed-desc").boundingBox())!.width).toBeGreaterThan(width < 600 ? 150 : 250);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= globalThis.innerWidth)).toBe(true);
     await part(page.locator(".dash-dcm").first(), `k4p-36-card-${width}`);
+    // The first column's words: two lines at most, never squeezed; the long one cut with "…" where its column is
+    // narrow (a tight table at 1440 and up gives it room for two lines), whole on hover.
+    expect(await pinnedFaults(page)).toEqual([]);
+    const longName = page.locator(".dash-card").filter({ hasText: "History" }).locator("td.dash-pin-end .dash-cell-text").last();
+    const longCut = await longName.evaluate(words => words.scrollHeight > words.clientHeight + 1);
+    if (width <= 1100) expect(longCut).toBe(true);
+    if (longCut) {
+      await longName.hover();
+      await expect(page.getByRole("tooltip")).toContainText("every fix since March");
+      await page.mouse.move(1, 1);
+    }
     await page.waitForTimeout(200);
     await shot(page, `k4p-06-posts-whole-${width}`);
     await page.setViewportSize({ width, height });
@@ -331,6 +368,7 @@ for (const [lang, width] of [["fr", 1440], ["ja", 1440], ["fr", 390], ["ja", 390
     await expect(page.locator(".dash-grip").first()).toBeAttached();
     await page.waitForTimeout(200);
     await shot(page, `k4p-12-replies-${width}-${lang}`);
+    expect(await pinnedFaults(page)).toEqual([]);
     await page.getByRole("tab").nth(2).click();
     await expect(page.locator(".dash-cell-md").first()).toBeVisible();
     await shot(page, `k4p-13-reports-${width}-${lang}`);
@@ -338,6 +376,7 @@ for (const [lang, width] of [["fr", 1440], ["ja", 1440], ["fr", 390], ["ja", 390
     await expect(page.locator(".dash-switch").first()).toBeAttached();
     await page.waitForTimeout(200);
     await shot(page, `k4p-14-posts-${width}-${lang}`);
+    expect(await pinnedFaults(page)).toEqual([]);
   });
 }
 
@@ -381,25 +420,23 @@ test.describe("on a phone", () => {
   });
 });
 
-const box = (page: Page) => page.getByRole("combobox", { name: "Message camel-builder" });
-const panel = (page: Page) => page.getByRole("region", { name: /^mochi's (test channel|dashboard)$/ });
 
-for (const width of [1440, 1100, 390]) {
-  test(`kit 4 parts in the builder chat's dashboard window ${width}`, async ({ page }) => {
+for (const lang of ["en", "fr", "ja"] as const) for (const width of [1440, 1100, 390]) {
+  test(`kit 4 parts in the builder chat's dashboard window ${lang} ${width}`, async ({ page }) => {
     test.setTimeout(180_000);
-    const mobile = width < 600;
+    const mobile = width < 600, name = (shotName: string) => (lang === "en" ? shotName : `${shotName}-${lang}`);
     await page.setViewportSize({ width, height: mobile ? 844 : 900 });
-    await page.goto("/?mock=seeded&fast&mockPages=kit4-parts");
+    await page.goto(`/?mock=seeded&fast&mockPages=kit4-parts${lang === "en" ? "" : `&lang=${lang}`}`);
     await expect(page.getByText("is ready to try. It has /welcome")).toBeVisible();
-    await box(page).fill("@mochi ");
-    if (mobile) await page.getByRole("button", { name: "Try mochi in its test channel" }).click();
-    const mochi = panel(page);
+    await page.getByRole("combobox", { name: say(lang, "Message camel-builder") }).fill("@mochi ");
+    if (mobile) await page.getByRole("button", { name: say(lang, "Try {value1} in its test channel", { value1: "mochi" }) }).click();
+    const mochi = page.getByRole("region", { name: new RegExp(`^(${[say(lang, "{bot}'s dashboard", { bot: "mochi" }), say(lang, "{value1}'s test channel", { value1: "mochi" })].map(words => words.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|")})$`) });
     await expect(mochi).toBeVisible();
-    await mochi.getByRole("navigation", { name: "Preview" }).getByRole("button", { name: /^Dashboard/ }).click();
-    const pages = mochi.getByRole("navigation", { name: "Pages" });
+    await mochi.getByRole("navigation", { name: say(lang, "Preview") }).getByRole("button", { name: new RegExp(`^${say(lang, "Dashboard")}`) }).click();
+    const pages = mochi.getByRole("navigation", { name: say(lang, "Pages") });
     await pages.getByRole("button", { name: /Auto-replies/ }).click();
     await expect(mochi.getByRole("switch", { name: "Reply in threads" })).toBeVisible();
-    await shot(page, `k4p-40-window-replies-${width}`);
+    await shot(page, name(`k4p-40-window-replies-${width}`));
     // The replies table in the narrow window: it scrolls sideways and says so.
     await mochi.locator(".dash-table-wrap.has-grip").evaluate(table => table.scrollIntoView({ block: "center" }));
     await page.waitForTimeout(200);
@@ -410,18 +447,29 @@ for (const width of [1440, 1100, 390]) {
       expect(toggle.x + toggle.width).toBeLessThanOrEqual(wrap.x + wrap.width);
     }
     await noCutPills(page);
-    await shot(page, `k4p-41-window-table-${width}`);
+    // Its first column keeps its words' width (up to 128px) and two lines; the middle columns scroll instead (R3).
+    expect(await pinnedFaults(mochi)).toEqual([]);
+    await shot(page, name(`k4p-41-window-table-${width}`));
     await mochi.locator(".dash-table-wrap.has-grip").evaluate(table => { table.scrollLeft = table.scrollWidth; });
     await page.waitForTimeout(200);
-    await shot(page, `k4p-42-window-table-scrolled-${width}`);
+    await shot(page, name(`k4p-42-window-table-scrolled-${width}`));
     await mochi.getByRole("tab", { name: /Reports/ }).click();
     await page.waitForTimeout(200);
-    await shot(page, `k4p-43-window-reports-${width}`);
+    await shot(page, name(`k4p-43-window-reports-${width}`));
+    expect(await pinnedFaults(mochi)).toEqual([]);
+    // A table whose first column is a person: the automod log, its names whole beside their pictures.
+    const log = mochi.locator(".dash-stack, .dash-card").filter({ has: page.getByRole("heading", { name: "What it did" }) }).last();
+    await log.evaluate(card => card.scrollIntoView({ block: "start" }));
+    await expect(log.locator("td.dash-pin-end .dash-person-name").first()).toHaveText("xXsniperXx");
+    expect(await log.locator("td.dash-pin-end .dash-person-name").evaluateAll(names => names.filter(one => one.scrollWidth > one.clientWidth).map(one => one.textContent))).toEqual([]);
+    await page.waitForTimeout(200);
+    await shot(page, name(`k4p-46-window-log-${width}`));
     await mochi.getByRole("tab", { name: /Roles/ }).click();
     await page.waitForTimeout(200);
-    await shot(page, `k4p-44-window-roles-${width}`);
+    await shot(page, name(`k4p-44-window-roles-${width}`));
     await pages.getByRole("button", { name: /Announcements/ }).click();
     await expect(mochi.getByRole("switch", { name: "Post in a thread" })).toBeVisible();
-    await shot(page, `k4p-45-window-posts-${width}`);
+    expect(await pinnedFaults(mochi)).toEqual([]);
+    await shot(page, name(`k4p-45-window-posts-${width}`));
   });
 }
