@@ -284,7 +284,7 @@ export const mockPages = {
         if (viewer === "member" && !["top", "week"].includes(fetch.name) && !isKit2Data(fetch.name) && !isKit3Data(fetch.name) && !isKit3PartsData(fetch.name)) throw new ApiError(403, "forbidden", "You no longer have access");
         // Kit 4's parts: answers with the server's names for the ids in them (`mentions`).
         if (isKit4PartsData(fetch.name) && !failing(fetch.name)) {
-          const { value, mentions } = kit4PartsData(book.kit4Parts, fetch.name);
+          const { value, mentions } = kit4PartsData(book.kit4Parts, fetch.name, Date.now(), fetch.args);
           return { ok: true, value: structuredClone(value), ...(mentions ? { mentions } : {}) };
         }
         // Kit 3: an answer with messages names the ids in them (`mentions`), as the server's does.

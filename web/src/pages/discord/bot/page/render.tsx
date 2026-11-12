@@ -363,6 +363,12 @@ const FORMATS: readonly PageFormat[] = ["number", "percent", "date", "datetime",
 const pick = <T extends string>(value: unknown, allowed: readonly T[]): T | undefined => allowed.find(option => option === value);
 const rowsOf = (value: unknown): unknown[] => (Array.isArray(value) ? value : []);
 const limitOf = (value: unknown) => Math.min(PAGE_LIMITS.rows, Math.max(1, typeof value === "number" && Number.isFinite(value) ? Math.floor(value) : PAGE_LIMITS.rowsDefault));
+/**
+ * How many rows a List or Table shows: its `limit`, else 50. Kit 4 (code review finding 1): one put in order by hand
+ * (`reorder`, which the compiler refuses with `limit`) shows up to 200, so its handles can move every row; past that it
+ * has none (`reorderSpec` with the answer's whole count).
+ */
+const rowsShown = (node: PageNode, props: Record<string, unknown>) => (node.p?.reorder !== undefined && node.p?.limit === undefined && typeof props.reorder === "string" ? PAGE_LIMITS.rows : limitOf(props.limit));
 const kidsOf = (node: PageNode): PageNode[] => (node.c ?? []).filter(isPageNode);
 const toneOfSection = (node: PageNode, props: Record<string, unknown>) => (node.p?.tone !== undefined ? pick(props.tone, ["danger", "warning"]) : undefined);
 
@@ -397,7 +403,8 @@ const RowIndexContext = createContext(0);
  * writes as a number (a paged list's always), else 50; one that isn't a number counts as the most a list may hold.
  */
 function rowsMost(node: PageNode): number {
-  if (node.p?.limit === undefined) return PAGE_LIMITS.rowsDefault;
+  // Kit 4: a list put in order by hand shows every row, up to 200 (`rowsShown`).
+  if (node.p?.limit === undefined) return node.p?.reorder !== undefined ? PAGE_LIMITS.rows : PAGE_LIMITS.rowsDefault;
   const limit = litOf(node.p?.limit);
   return typeof limit === "number" && Number.isFinite(limit) ? Math.min(PAGE_LIMITS.rows, Math.max(1, Math.floor(limit))) : PAGE_LIMITS.rows;
 }
@@ -849,15 +856,15 @@ function Ready({ node, scope, data }: { node: PageNode; scope: Scope; data: read
       </div>;
     }
     case "Table": {
-      const rows = rowsOf(props.of).slice(0, limitOf(props.limit));
+      const all = rowsOf(props.of), rows = all.slice(0, rowsShown(node, props));
       if (!rows.length) return <Empty text={asText(props.empty)} />;
-      return carded(place, <TableRows node={node} props={props} rows={rows} />);
+      return carded(place, <TableRows node={node} props={props} rows={rows} total={all.length} />);
     }
     case "List": {
-      const rows = rowsOf(props.of).slice(0, limitOf(props.limit));
+      const all = rowsOf(props.of), rows = all.slice(0, rowsShown(node, props));
       if (!rows.length) return <Empty text={asText(props.empty)} />;
       // Kit 3: rows as cards are cards themselves, with no card around them.
-      return cardColumnsOf(node) || listColumns ? <ListRows node={node} props={props} rows={rows} /> : carded(place, <ListRows node={node} props={props} rows={rows} />);
+      return cardColumnsOf(node) || listColumns ? <ListRows node={node} props={props} rows={rows} total={all.length} /> : carded(place, <ListRows node={node} props={props} rows={rows} total={all.length} />);
     }
     case "Chart": {
       const rows = rowsOf(props.of);
@@ -1064,14 +1071,14 @@ export function rowKeys(rows: readonly unknown[]): string[] {
  * pressed anywhere, and ends on a chevron when it shows no Button: in a column of its own, or in its empty actions
  * cell. The actions column is reached by scrolling, at the row's end.
  */
-function TableRows({ node, props, rows, dim, controlled = false }: { node: PageNode; props: Record<string, unknown>; rows: unknown[]; dim?: boolean; controlled?: boolean }) {
+function TableRows({ node, props, rows, total = rows.length, dim, controlled = false }: { node: PageNode; props: Record<string, unknown>; rows: unknown[]; total?: number; dim?: boolean; controlled?: boolean }) {
   const { t, locale } = usePageHost();
   const mentions = useMentions();
   const columns = columnsOf(props.columns);
   const numbered = props.numbered === true;
   const opens = useOpens(props);
   // Kit 4: put in order by hand (reorder.tsx), each row named for its handle by its first column.
-  const reorder = useReorder({ rows, keys: rowKeys(rows), spec: reorderSpec(props, rows, controlled),
+  const reorder = useReorder({ rows, keys: rowKeys(rows), spec: reorderSpec(props, rows, controlled, total),
     nameOf: (row, at) => cellWords(columns[0], row, locale, mentions, t("deleted-role")) || t("Row {at}", { at: at + 1 }) });
   const keys = reorder.keys;
   const room = useRef<HTMLDivElement>(null);
@@ -1095,8 +1102,6 @@ function TableRows({ node, props, rows, dim, controlled = false }: { node: PageN
         {reorder.rows.map((row, index) => <RowIndexContext.Provider key={keys[index]} value={index}><TableRow node={node} row={row} index={index} columns={columns} numbered={numbered} opens={opens} locale={locale} reorder={reorder} pinRight={pinRight} /></RowIndexContext.Provider>)}
       </tbody>
     </table>
-    {/* Kit 4: where a dragged row lands, across what can be seen of the table. */}
-    {reorder.line ? <div className="dash-drop-line" aria-hidden="true" style={{ top: reorder.line.line - 1, left: reorder.line.left, width: reorder.line.width }} /> : null}
     {/* A thin bar over the table's foot that shows how far along it is, while it is pointed at or scrolled (index.css). */}
     <div className="dash-table-bar" aria-hidden="true"><span className="dash-table-thumb" onPointerDown={dragThumb} /></div>
   </div>;
@@ -1210,7 +1215,7 @@ function TableRow({ node, row, index, columns, numbered, opens, locale, reorder,
  * A List's rows: its template once for each, small and bare, by the row's rules (message.tsx). Whether its rows start
  * with a person, and which side columns they have, is decided once for the list from its template, so they line up.
  */
-function ListRows({ node, props, rows, dim, controlled = false }: { node: PageNode; props: Record<string, unknown>; rows: unknown[]; dim?: boolean; controlled?: boolean }) {
+function ListRows({ node, props, rows, total = rows.length, dim, controlled = false }: { node: PageNode; props: Record<string, unknown>; rows: unknown[]; total?: number; dim?: boolean; controlled?: boolean }) {
   const { t, locale, config } = usePageHost();
   const mentions = useMentions();
   const opens = useOpens(props);
@@ -1223,7 +1228,7 @@ function ListRows({ node, props, rows, dim, controlled = false }: { node: PageNo
   const unmeasured = useRef<HTMLUListElement>(null);
   useRoom(cards ? unmeasured : room);
   // Kit 4: put in order by hand (reorder.tsx), each row named for its handle by its first words. Not a grid of cards.
-  const reorder = useReorder({ rows, keys: rowKeys(rows), spec: cards ? null : reorderSpec(props, rows, controlled),
+  const reorder = useReorder({ rows, keys: rowKeys(rows), spec: cards ? null : reorderSpec(props, rows, controlled, total),
     nameOf: (row, at) => rowWords(node.row, row, { config, locale, mentions, deleted: t("deleted-role") }) || t("Row {at}", { at: at + 1 }) });
   const keys = reorder.keys;
   return <ul ref={element => { room.current = element; reorder.setBody(element); reorder.setFrame(element); }}
@@ -1231,8 +1236,6 @@ function ListRows({ node, props, rows, dim, controlled = false }: { node: PageNo
     <ListColumnsContext.Provider value={undefined}>
       <PlaceContext.Provider value="row">{reorder.rows.map((row, index) => <RowIndexContext.Provider key={keys[index]} value={index}><RowItem template={node.row} row={row} shape={shape} opens={opens} reorder={reorder} at={index} /></RowIndexContext.Provider>)}</PlaceContext.Provider>
     </ListColumnsContext.Provider>
-    {/* Kit 4: where a dragged row lands. */}
-    {reorder.line ? <li aria-hidden="true" className="dash-drop-line" style={{ top: reorder.line.line - 1 }} /> : null}
   </ul>;
 }
 

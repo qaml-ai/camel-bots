@@ -1,4 +1,4 @@
-import { useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { doneToast, newCallId, problemOf } from "./actions";
 import { usePageHost, type CallResult, type PageHost } from "./host";
@@ -87,4 +87,43 @@ export function toastEnded(result: CallResult, more: boolean, host: Pick<PageHos
   if (result.outcome === "refused") { toast.error(host.t("{bot} says", { bot: host.botName }), { description: result.words, ...place }); return; }
   const problem = problemOf(result, host);
   if (problem) toast.error(problem.words, { description: problem.details, ...place });
+}
+
+/**
+ * `usePressed`'s rule, alone: what shows, and whether what was pressed can go (`caughtUp`): its saves have ended and
+ * the server's value has moved from `base` or matches what was pressed.
+ */
+export function pressedView<T>(pressed: { value: T; base: T } | null, server: T, busy: boolean, same: (a: T, b: T) => boolean = Object.is): { shown: T; caughtUp: boolean } {
+  const caughtUp = pressed !== null && !busy && (!same(pressed.base, server) || same(pressed.value, server));
+  return { shown: pressed && !caughtUp && (busy || same(pressed.base, server)) ? pressed.value : server, caughtUp };
+}
+
+/**
+ * What a control that saves as it is pressed shows (a Switch's on or off, a list's order; kit 4): what was pressed
+ * (`press`, or `show` without saving, as a key holding a row does), from the press until its saves have ended and the
+ * server has caught up: its value has moved from what it was at the press, or come to match what was pressed. From
+ * then on, the server's value, so a later change of the server's (another admin, another button) shows. While the
+ * server keeps the value it had at the press (a value read from an open window's copy of its row, which no call
+ * changes), what was pressed stays. A failure, the bot's no or a lost answer shows the server's at once. The saves'
+ * words go in the toast (`toastEnded`). `same` compares two values (`Object.is` unless given).
+ */
+export function usePressed<T>(server: T, method: string | null, same: (a: T, b: T) => boolean = Object.is): {
+  shown: T; busy: boolean; press: (value: T, args: Record<string, unknown>) => void; show: (value: T | null) => void;
+} {
+  const host = usePageHost();
+  const [pressed, setPressed] = useState<{ value: T; base: T } | null>(null);
+  const saves = useSaves(method, (result, more) => {
+    if (result.outcome !== "ok") setPressed(null);
+    // Drawn again as the last save ends, so `busy` is read again.
+    else if (!more) setPressed(old => (old ? { ...old } : old));
+    toastEnded(result, more, host);
+  });
+  const { shown, caughtUp } = pressedView(pressed, server, saves.busy, same);
+  useEffect(() => { if (caughtUp) setPressed(null); }, [caughtUp]);
+  return {
+    shown,
+    busy: saves.busy,
+    press: (value, args) => { setPressed({ value, base: server }); saves.want(args); },
+    show: value => setPressed(value === null ? null : { value, base: server }),
+  };
 }

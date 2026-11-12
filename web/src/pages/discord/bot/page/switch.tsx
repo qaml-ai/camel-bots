@@ -1,8 +1,7 @@
-import { useId, useState, type ReactNode } from "react";
+import { useId, type ReactNode } from "react";
 import { cn } from "@/lib/utils";
 import { isSomething, plain } from "./format";
-import { usePageHost } from "./host";
-import { toastEnded, useSaves } from "./saves";
+import { usePressed } from "./saves";
 
 /**
  * Kit 4's Switch (spec 3): an on/off that saves when pressed. `<Switch label="Welcome new members" value={…}
@@ -16,8 +15,8 @@ import { toastEnded, useSaves } from "./saves";
  *
  * It flips at once. One call at a time: presses while one is on its way come down to the last state wanted, sent when
  * it ends (saves.ts). A failure or the bot's no puts it back to what the server says and shows the words in the toast;
- * the method's done words show as a Button's do. Once saved it follows the server again as soon as the server's value
- * changes. `disabled` greys it, and it takes no press. The method still checks:
+ * the method's done words show as a Button's do. Once saved it shows what was pressed until the server's value moves
+ * or matches, then the server's again. `disabled` greys it, and it takes no press. The method still checks:
  * the switch is for looks, the server decides.
  */
 
@@ -25,7 +24,6 @@ import { toastEnded, useSaves } from "./saves";
 export type SwitchPlace = "setting" | "row";
 
 export function SwitchView({ props, place }: { props: Record<string, unknown>; place: SwitchPlace }) {
-  const host = usePageHost();
   const id = useId();
   const method = typeof props.action === "string" && props.action ? props.action : null;
   const name = typeof props.name === "string" && props.name ? props.name : "on";
@@ -33,23 +31,11 @@ export function SwitchView({ props, place }: { props: Record<string, unknown>; p
   const label = props.label === undefined || props.label === null ? "" : plain(props.label);
   const hint = props.hint === undefined || props.hint === null ? "" : plain(props.hint);
   const disabled = !method || isSomething(props.disabled);
-  const server = isSomething(props.value);
-  // What was pressed, and what the server said then. It shows while its calls are on their way, and after they worked
-  // until the server says something new: a value read from the row of an open window is the row's copy, which no call
-  // changes, so it would put the switch back.
-  const [wanted, setWanted] = useState<{ value: boolean; base: boolean } | null>(null);
-  const saves = useSaves(method, (result, more) => {
-    if (result.outcome !== "ok") setWanted(null);
-    else if (!more) setWanted(old => (old ? { ...old } : old));
-    // The words go in the toast, bottom centre, wherever the switch is: it has no note of its own.
-    toastEnded(result, more, host);
-  });
-  const on = wanted && (saves.busy || wanted.base === server) ? wanted.value : server;
+  // What the switch shows: what was pressed until the server catches up, then the server's (saves.ts, `usePressed`).
+  const { shown: on, press: save } = usePressed(isSomething(props.value), method);
   const press = () => {
     if (disabled) return;
-    const next = !on;
-    setWanted({ value: next, base: server });
-    saves.want({ ...args, [name]: next });
+    save(!on, { ...args, [name]: !on });
   };
   const control = <input id={id} type="checkbox" role="switch" className="dash-switch" checked={on} disabled={disabled}
     aria-label={place === "row" ? label : undefined} aria-describedby={place !== "row" && hint ? `${id}-hint` : undefined} onChange={press} />;

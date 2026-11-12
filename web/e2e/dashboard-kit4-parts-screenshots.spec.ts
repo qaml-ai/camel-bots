@@ -100,13 +100,30 @@ for (const width of [1920, 1440, 1100, 390]) {
     await expect(page.locator(".dash-drop-line")).toBeVisible();
     // A see-through copy follows the pointer; the row stays in its slot, faded.
     await expect(replies.locator("table.dash-drag-copy")).toBeVisible();
-    await expect(replies.locator("tbody tr.is-ghost")).toHaveCount(1);
+    await expect(replies.locator("tbody tr[data-drag-ghost]")).toHaveCount(1);
     await page.waitForTimeout(100);
     await part(replies, `k4p-26-replies-dragging-${width}`);
     await page.mouse.up();
     await expect(replies.locator(".dash-drag-copy")).toHaveCount(0);
     await expect.poll(() => triggers(page)).toEqual(["!help", "!ip", "how do i get roles", "!rules", "!apply"]);
     await part(replies, `k4p-27-replies-dropped-${width}`);
+
+    // A row that leaves the page mid-drag (its tab closed by the keyboard) ends the drag cleanly: no copy, no line, no
+    // grabbing cursor left on the page, and nothing moved (code review finding 8).
+    const ip = (await page.getByRole("button", { name: "Move !ip" }).boundingBox())!;
+    await page.mouse.move(ip.x + ip.width / 2, ip.y + ip.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(ip.x + ip.width / 2, ip.y + 40, { steps: 4 });
+    await expect(page.locator(".dash-drag-copy")).toBeVisible();
+    await expect(page.locator("html")).toHaveClass(/dash-dragging/);
+    await page.getByRole("tab", { name: "Replies", exact: true }).focus();
+    await page.keyboard.press("ArrowRight");
+    await expect(page.getByRole("tab", { name: /Roles/ })).toHaveAttribute("aria-selected", "true");
+    await expect(page.locator(".dash-drag-copy, .dash-drop-line, [data-drag-ghost]")).toHaveCount(0);
+    await expect(page.locator("html")).not.toHaveClass(/dash-dragging/);
+    await page.mouse.up();
+    await page.getByRole("tab", { name: "Replies", exact: true }).click();
+    await expect.poll(() => triggers(page)).toEqual(["!help", "!ip", "how do i get roles", "!rules", "!apply"]);
 
     // A row's window: tiles three across and facts two across in its 550px, markdown, a role, two switches.
     await page.setViewportSize({ width, height });
@@ -120,6 +137,29 @@ for (const width of [1920, 1440, 1100, 390]) {
     const tops = await tiles.evaluateAll(list => list.map(tile => Math.round(tile.getBoundingClientRect().top)));
     expect(new Set(tops).size).toBe(1);
     await shot(page, `k4p-03-reply-window-${width}`);
+    // A list put in order inside the window: Escape mid-drag puts the row back and the window stays (code review
+    // finding 7); a drop saves the new order with the window's reply (`reorderArgs`).
+    const words = () => window.locator(".dash-list.has-grip .dash-item p").allInnerTexts();
+    await expect.poll(words).toEqual(["server ip", "what is the ip", "how do i join"]);
+    const wordGrip = window.getByRole("button", { name: "Move server ip" });
+    await wordGrip.scrollIntoViewIfNeeded();
+    const word = (await wordGrip.boundingBox())!;
+    const lastWord = (await window.locator(".dash-list.has-grip .dash-item").last().boundingBox())!;
+    await page.mouse.move(word.x + word.width / 2, word.y + word.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(word.x + word.width / 2, lastWord.y + lastWord.height - 4, { steps: 8 });
+    await expect(window.locator(".dash-drag-copy")).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(window).toBeVisible();
+    await expect(window.locator(".dash-drag-copy, .dash-drop-line")).toHaveCount(0);
+    await page.mouse.up();
+    await expect.poll(words).toEqual(["server ip", "what is the ip", "how do i join"]);
+    await page.mouse.move(word.x + word.width / 2, word.y + word.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(word.x + word.width / 2, lastWord.y + lastWord.height + 20, { steps: 8 });
+    await part(window, `k4p-19-window-list-dragging-${width}`);
+    await page.mouse.up();
+    await expect.poll(words).toEqual(["what is the ip", "how do i join", "server ip"]);
     await window.getByRole("switch", { name: "Delete the message that set it off" }).click();
     await expect(window.getByRole("switch", { name: "Delete the message that set it off" })).not.toBeChecked();
     await window.getByRole("switch", { name: "On", exact: true }).click();
@@ -198,7 +238,7 @@ for (const width of [1920, 1440, 1100, 390]) {
     await page.mouse.move(mika.x + mika.width / 2, last.y + 8, { steps: 10 });
     await expect(page.locator(".dash-drop-line")).toBeVisible();
     await expect(staff.locator("li.dash-drag-copy")).toBeVisible();
-    await expect(staff.locator("li.dash-item.is-ghost")).toHaveCount(1);
+    await expect(staff.locator("li.dash-item[data-drag-ghost]")).toHaveCount(1);
     await page.waitForTimeout(100);
     await part(staff, `k4p-33-staff-dragging-${width}`);
     await page.mouse.up();
