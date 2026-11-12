@@ -281,7 +281,7 @@ async function pages(rig: TemplateRig, label: string, handler: string, args: Rec
 
 // ── What we count ourselves ──
 
-const OPEN_EVER = "status = 'open' and by_id = '' and kind in ('remove', 'unsure', 'urgent', 'safety')";
+const OPEN_EVER = "status = 'open' and by_id = '' and kind in ('remove', 'unsure', 'urgent', 'safety') and notes not like '%\"raid\":true%'";
 /** Needs a look: the open cases of the last 30 days (bind `lookSince()`). */
 const OPEN = `${OPEN_EVER} and at > ?`;
 const lookSince = () => Date.now() - 30 * DAY;

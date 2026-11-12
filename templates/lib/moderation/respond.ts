@@ -158,7 +158,9 @@ export async function respond(ctx: Ctx, core: ModCore, server: Server, settings:
     const notes = await cardFor(ctx, core, server, hit, c, plan.card, done, { strikes: active, steps, timedOutUntil, lasts: settings.strikesLast, swept });
     await postCard(ctx, core, server, settings, c, notes, { exempt: plan.timeoutMs >= 86_400_000 });
   } else if (!plan.card && plan.delete) {
-    await ctx.sql.exec("update moderation_cases set summed = 1, notes = ? where guild_id = ? and case_id = ?", JSON.stringify({ kind: "removal", embed: { title: CARD.removed(rule.name) } }), guild, caseId);
+    // A raider's removal is the raid's (its card counts it, and the page's raid block): kept as such (`raid`).
+    const notes: CardNotes = { kind: "removal", embed: { title: CARD.removed(rule.name) }, ...(raided ? { raid: true } : {}) };
+    await ctx.sql.exec("update moderation_cases set summed = 1, notes = ? where guild_id = ? and case_id = ?", JSON.stringify(notes), guild, caseId);
     await armSummary(core, guild);
   }
   await core.emit("moderation:case", { guild, user: message.user.id, case: caseId, rule: rule.id, kind: plan.unsure ? "unsure" : "remove" });

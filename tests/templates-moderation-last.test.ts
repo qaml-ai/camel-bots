@@ -440,6 +440,26 @@ test("L12: a moderator's Undo, Remove it and Warn when Discord doesn't answer th
   } finally { rig.close(); }
 });
 
+// ── Code review L14: a raid's removals are the raid's, not Needs a look's ──
+
+test("L14: removals summed onto the raid's card stay out of Needs a look and its count (the raid block has them) and are in History; a member's removal outside the raid is listed as before", options, async () => {
+  const rig = await rigWith();
+  try {
+    decideWith(rig, {});
+    const joiners = Array.from({ length: 12 }, (_, i) => newAccount(1, `J${i}`));
+    for (const user of joiners) ok(await rig.member("join", { user }));
+    for (const user of joiners.slice(0, 2)) ok(await message(rig, `join my server https://discord.gg/abc${user.name}`, { user, id: snowflake() }));
+    const raiders = rig.query<{ case_id: number; notes: string }>("select case_id, notes from moderation_cases where guild_id = ? and kind = 'remove'", GUILD);
+    assert.ok(raiders.length >= 1 && raiders.every(c => (JSON.parse(c.notes) as { raid?: boolean }).raid === true), "the raiders' removals are the raid's");
+    const removal = await aiRemoval(rig, BO);
+    const open = await rowsOf(rig, { view: "open" });
+    assert.deepEqual([open.total, open.rows.map(row => row.case_id)], [1, [removal]]);
+    assert.equal((await read(rig, "overview")).open, 1);
+    const history = (await rowsOf(rig, { view: "all" })).rows.map(row => row.case_id);
+    assert.ok(raiders.every(c => history.includes(c.case_id)), "History has them");
+  } finally { rig.close(); }
+});
+
 // ── Code review M5: a raid's hold renewal never cuts or brings back a timeout staff set ──
 
 test("M5: the raid's hold renewal renews only the holds still the raid's own: a held account Ada timed out for 28 days keeps it, one she let go stays free, the rest are held another hour", options, async () => {
