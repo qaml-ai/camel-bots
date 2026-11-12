@@ -115,7 +115,7 @@ test("live previews get one private fetch seeded only from literal Form args and
   refused(form('<Message of={bot.data("preview")} />'),"form_message");
   refused(form('<Message of={bot.data("preview")} live /><Message of={bot.data("preview")} live />'),"live_count");
   refused(form('<Message of={config.preview} live />'),"live_data");
-  refused('<Text live>Preview</Text>',"unknown_prop");
+  refused('<Text live>Preview</Text>',"live_parent");
   const twice=compiled(form('<Message of={bot.data("preview")} live />')+form('<Message of={bot.data("preview")} live />'));
   assert.equal(twice.tree.data.length,2);
 });
@@ -131,7 +131,8 @@ test("new Field types, chip limits, hints and zones use the specified sources", 
   refused('<List of={bot.data("rows")}>{(row) => '+form(field("text","text",'hint={row.help}'))+'}</List>',"field_hint");
   for (const type of ["date","datetime","time"]) compiled(form(field("at",type,'zone="America/New_York"')));
   refused(form(field("at","text",'zone="UTC"')),"field_zone_type");
-  for (const zone of ['"No/Such_Zone"','"+05:00"','bot.data("x").zone']) refused(form(field("at","time",`zone={${zone}}`)),"field_zone");
+  for (const zone of ['"No/Such_Zone"','"+05:00"']) refused(form(field("at","time",`zone={${zone}}`)),"field_zone");
+  refused(form(field("at","time",'zone={bot.data("x").zone}')),"field_zone_fetch");
   compiled(form(field("at","time",'zone={config.zone}')),{config:["zone"],configTypes:{zone:"timezone"}});
   refused(form(field("at","time",'zone={config.zone}')),"field_zone_config",{config:["zone"],configTypes:{zone:"text"}});
 });

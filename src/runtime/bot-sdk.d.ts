@@ -2110,47 +2110,55 @@ declare module "@camel/ui" {
   export type Content = Element | Element[];
   /** `when={value}` hides a part while the value is false, 0, empty or missing; `when={!value}` (written `unless` in the tree) while it isn't. Not both on one part. It is for looks: the handler still checks. Every part takes it but Page, Tab and Window. */
   export interface Shown { when?: Value; unless?: Value }
+  /** Shows a Form part while an earlier Field matches. A select controller has fixed choices. The controller has no showIf of its own. */
+  export type ShowIf = { key: string; equals: string | number | boolean | Array<string | number | boolean> };
   /** A small icon beside a Stat's, Progress's or titled Section's words: one of these names, never a web address. */
   export type Icon = "users" | "user" | "user-plus" | "user-minus" | "user-check" | "message-square" | "messages-square" | "hash" | "at-sign" | "shield" | "shield-check" | "shield-alert" | "ban" | "gavel" | "ticket" | "coins" | "wallet" | "gem" | "gift" | "party-popper" | "trophy" | "medal" | "crown" | "star" | "heart" | "flame" | "zap" | "sparkles" | "target" | "clock" | "calendar" | "timer" | "hourglass" | "trending-up" | "trending-down" | "activity" | "server" | "gamepad-2" | "dice-5" | "swords" | "music" | "mic" | "bell" | "megaphone" | "mail" | "book-open" | "scroll-text" | "circle-help" | "info" | "circle-check" | "triangle-alert" | "lock" | "flag" | "settings" | "bot" | "globe";
   /** `order={10}` sorts a bot's pages: low first, pages with no order after them. */
   export interface PageProps { title: Value; access?: import("camel-bots").PageAccess; refresh?: "live" | "off"; order?: number; children?: Content }
   /** `tone` makes a notice box for Text and Buttons. `fact` (with a `title`) is a small label over one Text, Tag, DiscordLink or Person. `fold` (with a `title`) is closed until clicked, and what it reads loads then: rules, FAQs, long logs. `icon` goes before the title. */
   export interface SectionProps extends Shown { title?: Value; description?: Value; columns?: 1 | 2 | 3 | 4; tone?: "danger" | "warning"; fact?: true; fold?: true; icon?: Icon; children?: Content }
-  /** `quote` is for someone's words. `spoiler` hides the words until pressed. `title` is the title of a Window or of a Button's window, written first in it. */
-  export interface TextProps extends Shown { tone?: Tone; size?: "sm" | "md" | "lg"; format?: Format | "markdown" | "role"; quote?: true; spoiler?: true; title?: true; children?: Value | Value[] }
-  /** `unit` is words after the value ("2,500 coins"), not with a date or duration format. `icon` goes before the label. */
-  export interface StatProps extends Shown { label: Value; value: Value; format?: Format; hint?: Value; icon?: Icon; unit?: Value }
+  /** `quote` is for someone's words. `spoiler` hides the words until pressed. `title` is the title of a Window or of a Button's window, written first in it. In a Form, plain Text reads fixed words or config. `live` reads data with the Form values, sharing at most two fetches across its live parts. `showIf` only applies inside a Form. `zone` on date, datetime or relative reads an IANA name, timezone config, a Window row or a field of data this Text already reads. */
+  export interface TextProps extends Shown { showIf?: ShowIf; zone?: Value; live?: true; tone?: Tone; size?: "sm" | "md" | "lg"; format?: Format | "markdown" | "role"; quote?: true; spoiler?: true; title?: true; children?: Value | Value[] }
+  /** `unit` is words after the value ("2,500 coins"), not with a date or duration format. `icon` goes before the label. `zone` on date, datetime or relative reads an IANA name, timezone config, a Window row or a field of data this Stat already reads. Invalid data zones fall back to the viewer's zone. */
+  export interface StatProps extends Shown { zone?: Value; label: Value; value: Value; format?: Format; hint?: Value; icon?: Icon; unit?: Value }
   /** A bar: `value` of `max` (100 when left out), the label over it on the left and "1,240 / 2,000" on the right, `hint` under it. `tone` may come from data, as a Tag's. */
   export interface ProgressProps extends Shown { value: Value; max?: Value; label?: Value; hint?: Value; tone?: Value; format?: Format; icon?: Icon; unit?: Value }
-  /** What the bot will post, drawn as Discord draws it: `of` is what `ctx.discord.send` takes (words, content with embeds and rows, or a layout). Build it in the data handler with the same code that posts it. Links show as words; buttons do nothing. `time` is when it is posted (a date from data or the row); without it, now. */
-  export interface MessageProps extends Shown { of: Value; time?: Value; live?: true }
-  /** `avatar`, `tag`, `channel`, `message` and `progress` each name another field of the row: a picture beside the name, the tone of a label, the ids of a link into Discord, the most for a small bar of `key`. One kind per column. `unit` is words after the value. */
-  export interface Column { key: string; label: string; format?: Format | "markdown" | "role"; align?: "start" | "end"; avatar?: string; tag?: string; channel?: string; message?: string; progress?: string; unit?: string }
+  /** What the bot will post, drawn as Discord draws it: `of` is what `ctx.discord.send` takes (words, content with embeds and rows, or a layout). Build it in the data handler with the same code that posts it. Links show as words; buttons do nothing. `time` is when it is posted (a date from data or the row); without it, now. Inside a Form, use `live` to follow its values and optionally `showIf`. At most one live Message and two distinct live fetches per Form. */
+  export interface MessageProps extends Shown { showIf?: ShowIf; of: Value; time?: Value; live?: true }
+  /** A Discord form preview. `of` is a Modal from a data handler or the row. Its buttons do nothing and mentions stay unnamed. Inside a Form use `live`, with optional `showIf`. At most one live Modal and two distinct live fetches shared by all live parts per Form. */
+  export interface ModalProps extends Shown { showIf?: ShowIf; of: Value; live?: true }
+  /** `avatar`, `tag`, `channel`, `message` and `progress` each name another field of the row: a picture beside the name, the tone of a label, the ids of a link into Discord, the most for a small bar of `key`. One kind per column. `unit` is words after the value. `zone` on date, datetime or relative reads an IANA name, timezone config, a Window row or a field of the Table's fetch. The column names the zone after its label. */
+  export interface Column { zone?: Value; key: string; label: string; format?: Format | "markdown" | "role"; align?: "start" | "end"; avatar?: string; tag?: string; channel?: string; message?: string; progress?: string; unit?: string }
   /** A pick list over a Table or List. The handler gets the picked choice's value in `args` under `name`. It starts on the first choice. */
   export interface Filter { name: string; label: string; choices: Array<{ label: string; value: string | number }> | string }
-  /** `paged` needs `of={bot.data("x").rows}`: the handler gets `page` (from 1) and `limit` in `args` and returns `{ rows, total }`. `search` is the box's grey hint: the handler gets `q`. `opens` is a Window's id. */
-  export interface TableProps extends Shown { of: Value; columns: Column[]; numbered?: boolean; empty?: Value; limit?: number; paged?: true; search?: string; filters?: Filter[]; opens?: string; reorder?: string; reorderArgs?: Record<string, Value>; children?: (row: any) => Element }
-  /** `columns` draws the rows as cards in a grid of 2 or 3 (a shop, giveaways). */
-  export interface ListProps extends Shown { of: Value; empty?: Value; limit?: number; columns?: 2 | 3; paged?: true; search?: string; filters?: Filter[]; opens?: string; reorder?: string; reorderArgs?: Record<string, Value>; children: (row: any) => Element }
+  /** `paged` needs `of={bot.data("x").rows}`: the handler gets `page` (from 1) and `limit` in `args` and returns `{ rows, total }`. `search` is the box's grey hint: the handler gets `q`. `opens` is a Window's id and works inside a Window, opening another over it. `highlight="isMe"` names a row field and highlights rows where it is true. */
+  export interface TableProps extends Shown { of: Value; columns: Column[]; numbered?: boolean; empty?: Value; limit?: number; paged?: true; search?: string; filters?: Filter[]; opens?: string; highlight?: string; reorder?: string; reorderArgs?: Record<string, Value>; children?: (row: any) => Element }
+  /** `columns` draws the rows as cards in a grid of 2 or 3 (a shop, giveaways). `opens` works inside a Window, opening another over it. `highlight="isMe"` names a row field and highlights rows where it is true. */
+  export interface ListProps extends Shown { of: Value; empty?: Value; limit?: number; columns?: 2 | 3; paged?: true; search?: string; filters?: Filter[]; opens?: string; highlight?: string; reorder?: string; reorderArgs?: Record<string, Value>; children: (row: any) => Element }
   /** A donut takes one `y` and names its slices by `x`. `stacked` bars take 2 to 4 `y`. `names` gives each `y` its words in the legend: `{ warns: "Warnings" }`. */
   export interface ChartProps extends Shown { of: Value; kind: "line" | "bar" | "donut"; x: string; y: string | string[]; names?: Record<string, string>; label?: string; format?: Format; stacked?: true }
+  /** Fields and live parts, plus up to two Submits. Enter and Save changes run the Form action. */
   export interface FormProps extends Shown { action: string; submit?: string; confirm?: string; args?: Record<string, Value>; children?: Content }
+  /** An extra Form action, directly inside it and outside list row templates. Sends the same fields and args. Use a different method and 1 to 40 fixed characters for label. `confirm` is a sentence asking first. `keep` keeps edits after success. */
+  export interface SubmitProps { action: string; label: string; confirm?: string; keep?: true }
   /**
    * What the method gets: text, a number, true or false, a choice's value; `date` "2026-11-12"; `datetime` a UTC ISO time
    * ("2026-11-12T15:00:00.000Z"), picked in the person's own time zone; `duration` whole milliseconds; `channel`, `role`,
    * `member` a Discord id, checked by the server to be in this server. Channel, role and member pickers are for a
    * method with `access: "guildAdmin"` or "owner". `multiple` (text, select, channel, role, member) sends a list, at most `max`
    * (25, up to 500 for text chips). `channelTypes` narrows a channel picker. `color` sends an integer from 0 to
-   * 16777215, `emoji` one emoji, `time` "HH:MM". `zone` reads an IANA name or a timezone setting. `hint` reads fixed
-   * words, config or a Window row. `showIf` names an earlier sibling without showIf. Required applies while shown.
+   * 16777215, `emoji` one emoji, `time` "HH:MM". `zone` reads an IANA name, a timezone setting, a Window row or a data
+   * field from a fetch the Form already reads (such as a Field default). A non-IANA data value falls back to the
+   * viewer's zone. `hint` reads fixed words, config or a Window row. `showIf` names an earlier sibling without showIf. Required applies while shown.
    * Dynamic choices are checked for shape by the server. Check membership in the method.
    */
   export interface FieldProps extends Shown { name: string; label: string; type: "text" | "number" | "boolean" | "select" | "channel" | "role" | "member" | "date" | "datetime" | "duration" | "color" | "emoji" | "time"; default?: Value; choices?: Value; hint?: Value; zone?: Value; showIf?: { key: string; equals: string | number | boolean | Array<string | number | boolean> }; min?: number; max?: number; multiple?: true; channelTypes?: Array<"text" | "announcement" | "voice" | "stage" | "forum" | "media" | "category">; multiline?: boolean; required?: boolean }
-  /** A Form's ordered rows, each with 1 to 5 Fields. Sends an array of objects, including [] when empty. No nesting. */
+  /** A Form's ordered rows, each with 1 to 5 Fields. Sends an array of objects, including [] when empty. `max` defaults to 25 and can be up to 50. No nesting. */
   export interface FieldListProps { name: string; label: string; add?: string; min?: number; max?: number; hint?: Value; default?: Value; children: Content }
-  /** Saves immediately. Sends args plus the boolean named by name ("on" when omitted). */
+  /** Saves immediately. `disabled={!row.enabled}` fades it while the value is false. Sends args plus the boolean named by name ("on" when omitted). */
   export interface SwitchProps extends Shown { label: Value; value: Value; action: string; args?: Record<string, Value>; name?: string; hint?: Value; disabled?: Value }
-  /** With `confirm`, the Button asks first in a window. Its children go in that window: a `<Text title>`, Texts, a Person, and Fields that reach the method beside `args`. `disabled={row.full}` keeps it in its place, faded, unpressable; the method still checks. A method that returns `{ done: "Words." }` has them shown to whoever pressed. */
+  /** With `confirm`, the Button asks first in a window. Its children go in that window: a `<Text title>`, Texts, a Person, and Fields that reach the method beside `args`. `disabled={row.full}` keeps it in its place, faded, unpressable; `disabled={!row.enabled}` fades it while the value is false. The method still checks. A method that returns `{ done: "Words." }` has them shown to whoever pressed. */
   export interface ButtonProps extends Shown { action: string; label: Value; submit?: string; args?: Record<string, Value>; confirm?: string; tone?: "default" | "danger"; disabled?: Value; children?: Content }
   export interface TabsProps extends Shown { children?: Content }
   export interface TabProps { title: string; count?: Value; children?: Content }
@@ -2158,8 +2166,8 @@ declare module "@camel/ui" {
   export interface SettingsProps extends Shown { fields?: string[] }
   /** A round picture, the name, and a small grey line (`detail`). `time` is a date from data or the row, shown beside the name. */
   export interface PersonProps extends Shown { name: Value; avatar?: Value; detail?: Value; time?: Value }
-  /** A small label. The tone comes from the data handler: `{ status: "Open", tone: "warning" }`. */
-  export interface TagProps extends Shown { text: Value; tone?: Value }
+  /** A small label. The tone comes from the data handler: `{ status: "Open", tone: "warning" }`. Inside a Form use `live` to follow its current values, with optional `showIf`. Its reads share the Form's limit of two distinct live fetches. */
+  export interface TagProps extends Shown { showIf?: ShowIf; live?: true; text: Value; tone?: Value }
   /** A link into Discord from ids: `channel` (and `message`), or `user`. `label` is fixed words; `name` in its place draws a #mention or @mention. A page can't hold a web address. */
   export interface DiscordLinkProps extends Shown { channel?: Value; message?: Value; user?: Value; label?: string; name?: Value }
   /** One row's details, as a child of Page. A Table or List opens it with `opens="<id>"`. Only inside it may `bot.data` take the row: `bot.data("person", { user: row.user_id })`. */
@@ -2170,10 +2178,12 @@ declare module "@camel/ui" {
   export function Stat(props: StatProps): Element;
   export function Progress(props: ProgressProps): Element;
   export function Message(props: MessageProps): Element;
+  export function Modal(props: ModalProps): Element;
   export function Table(props: TableProps): Element;
   export function List(props: ListProps): Element;
   export function Chart(props: ChartProps): Element;
   export function Form(props: FormProps): Element;
+  export function Submit(props: SubmitProps): Element;
   export function Field(props: FieldProps): Element;
   export function FieldList(props: FieldListProps): Element;
   export function Switch(props: SwitchProps): Element;

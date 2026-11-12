@@ -53,7 +53,8 @@ export function pageNameFields(tree: PageTree, refuse?: (code: keyof typeof PAGE
     else return { value, path: [] };
   };
   function* reads(node: PageNode, row?: Binding, depth = 0): Generator<Read> {
-    if (node.t === "Window") return;
+    // Modal text keeps unnamed pills, with no mention or name paths.
+    if (node.t === "Window" || node.t === "Modal") return;
     const of = binding(node.p?.of, row), format = literal(node.p?.format);
     if (node.t === "Message" && of) yield { ...of, format: "message", node };
     if (formatOf(format)) {

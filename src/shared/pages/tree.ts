@@ -107,8 +107,8 @@ export type PageNodeType = "Page" | "Section" | "Text" | "Stat" | "Table" | "Lis
   "Progress" | "Message" |
   // Kit 4. A list of rows inside a Form (its child Fields in `c`), and an on/off that saves when pressed.
   "FieldList" | "Switch" |
-  // Kit 5. Another action that sends its Form's fields.
-  "Submit";
+  // Kit 5. Another action that sends its Form's fields, and a Discord form preview.
+  "Submit" | "Modal";
 
 export interface PageNode {
   /** The component (`@camel/ui`'s name). */
@@ -304,10 +304,10 @@ function pruneNode(node: PageNode, prune: Prune): PageNode | undefined {
       const name = child.p?.name;
       return name && "lit" in name && typeof name.lit === "string" ? [name.lit] : [];
     }));
-    // A dependent Field cannot outlive the controller whose value decides whether it is offered.
+    // A dependent Field or display part cannot outlive its showIf controller.
     for (let index = children.length - 1; index >= 0; index--) {
       const child = children[index]!;
-      if (!isPageNode(child) || child.t !== "Field") continue;
+      if (!isPageNode(child)) continue;
       const condition = child.p?.showIf;
       if (condition && "lit" in condition && condition.lit && typeof condition.lit === "object" && !Array.isArray(condition.lit)
         && typeof condition.lit.key === "string" && !names.has(condition.lit.key)) children.splice(index, 1);
@@ -366,6 +366,15 @@ export function formPreviewArgs(form: PageNode): { args: Record<string, PageValu
   return { args, names };
 }
 
+/** Data reads belonging to one live leaf, including Text words and every Tag prop. */
+export function livePartFetches(node: PageNode): Set<number> {
+  const found = new Set<number>();
+  if (!["Message", "Modal", "Text", "Tag"].includes(node.t) || !(node.p?.live && "lit" in node.p.live && node.p.live.lit === true)) return found;
+  for (const value of Object.values(node.p ?? {})) if ("data" in value) found.add(value.data);
+  for (const value of node.c ?? []) if (!isPageNode(value) && "data" in value) found.add(value.data);
+  return found;
+}
+
 /** Live preview fetches carry copies of their Form's literals. Prune those copies with their source controls. */
 function livePreviewArgs(root: PageNode): Map<number, ReturnType<typeof formPreviewArgs>> {
   const found = new Map<number, ReturnType<typeof formPreviewArgs>>();
@@ -374,8 +383,7 @@ function livePreviewArgs(root: PageNode): Map<number, ReturnType<typeof formPrev
       const fields = (node.c ?? []).filter(isPageNode);
       const args = formPreviewArgs(node);
       for (const preview of fields) {
-        const of = preview.p?.of;
-        if (preview.t === "Message" && preview.p?.live && of && "data" in of) found.set(of.data, args);
+        for (const index of livePartFetches(preview)) found.set(index, args);
       }
     }
     for (const child of node.c ?? []) if (isPageNode(child)) visit(child);

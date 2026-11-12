@@ -1,7 +1,7 @@
 import { pageNames, type PageNameField, type PageNameFormat } from "../shared/pages/name-paths.ts";
 import { pageNameBudget, pageNameStep, walkPagePaths, type PageNameBudget, type PageNamePath } from "./page-paths.ts";
 import { pageColor, pageCustomEmoji, pageEmoji, pageTime, showIfMatches } from "../shared/pages/field-values.ts";
-import { formActions, isPageNode, type PageNode, type PageProp, type PageTree } from "../shared/pages/tree.ts";
+import { formActions, livePartFetches, isPageNode, type PageNode, type PageProp, type PageTree } from "../shared/pages/tree.ts";
 
 export interface PagePickerField {
   /** A top-level name, or a row cell's path, such as questions[].channel. */
@@ -87,7 +87,7 @@ export function pagePickerFields(trees: readonly PageTree[], method: string, che
     if (typeof type !== "string" || !checkedIds.has(id)) continue;
     const max = literal(node.p?.max), min = literal(node.p?.min), choices = literal(node.p?.choices);
     const field: PagePickerField = { name, type: type as PagePickerField["type"], multiple, ...(controllers.has(id) ? { controller: true } : {}),
-      max: type === "text" && !multiple ? typeof max === "number" ? max : 4000 : type === "reorder" ? 200 : typeof max === "number" && Number.isFinite(max) ? Math.max(1, Math.min(type === "text" && multiple ? 500 : 25, Math.floor(max))) : 25,
+      max: type === "text" && !multiple ? typeof max === "number" ? max : 4000 : type === "reorder" ? 200 : typeof max === "number" && Number.isFinite(max) ? Math.max(1, Math.min(type === "text" && multiple ? 500 : type === "list" ? 50 : 25, Math.floor(max))) : 25,
       ...(list ? { list, key } : {}),
       ...(type === "list" ? { min: typeof min === "number" ? min : 0, children: (node.c ?? []).flatMap(child => {
         const name = isPageNode(child) && child.t === "Field" ? literal(child.p?.name) : undefined;
@@ -273,7 +273,7 @@ export function pageNormalizedArgs(fields: readonly PagePickerField[], args: Rec
 }
 
 const liveMethods = new WeakMap<readonly PageTree[], Map<string, string[]>>();
-/** A fetch used by any live Message gets all of its Forms' method checks, even when called directly. */
+/** A fetch used by any live part gets all of its Forms' method checks, even when called directly. */
 export function pageLiveMethods(trees: readonly PageTree[], name: string): readonly string[] {
   let cache = liveMethods.get(trees);
   if (!cache) {
@@ -281,9 +281,8 @@ export function pageLiveMethods(trees: readonly PageTree[], name: string): reado
     for (const tree of trees) {
       const visit = (node: PageNode, actions: readonly string[] = []): void => {
         if (node.t === "Form") actions = formActions(node);
-        const of = node.p?.of;
-        if (node.t === "Message" && literal(node.p?.live) === true && of && "data" in of && actions.length) {
-          const name = tree.data[of.data]?.name;
+        for (const index of actions.length ? livePartFetches(node) : []) {
+          const name = tree.data[index]?.name;
           if (name) { const found = methods.get(name) ?? new Set<string>(); for (const method of actions) found.add(method); methods.set(name, found); }
         }
         for (const child of node.c ?? []) if (isPageNode(child)) visit(child, actions);

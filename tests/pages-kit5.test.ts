@@ -7,7 +7,7 @@ import { PAGE_KIT, formActions, isPageNode, prunePage, type PageNode } from "../
 import type { BotManifest } from "../src/types.ts";
 
 const fixture = (name: string) => readFileSync(new URL(`./fixtures/pages/kit5/${name}.tsx.txt`, import.meta.url), "utf8");
-const page = (body: string) => `import { Page, Section, Text, List, Table, Window, Form, Field, FieldList, Submit, Button, bot, config } from "@camel/ui"; export default <Page title="Test">${body}</Page>;`;
+const page = (body: string) => `import { Page, Section, Text, Stat, Tag, Message, Modal, Switch, List, Table, Window, Form, Field, FieldList, Submit, Button, bot, config } from "@camel/ui"; export default <Page title="Test">${body}</Page>;`;
 const submit = '<Submit action={bot.method("post")} label="Save and post" />';
 const fields = '<Field name="color" label="Colour" type="color" /><FieldList name="questions" label="Questions"><Field name="label" label="Label" type="text" /></FieldList>';
 const form = (body = fields + submit, props = '') => `<Form action={bot.method("save")} ${props}>${body}</Form>`;
@@ -57,7 +57,7 @@ test("every kit 5 refusal names a part and tells the builder what to write", () 
     assert.ok(found, `${name}: ${JSON.stringify(result.problems)}`);
     assert.equal(found.part, expected.part, name);
     assert.ok(found.message.endsWith("."), found.message);
-    assert.match(found.message, /Write|write|Give|Keep|Move|Put|<Submit/);
+    assert.match(found.message, /Write|write|Give|Keep|Move|Put|Add|<Submit/);
     assert.doesNotMatch(found.message, /\w: [A-Z]/);
   }
 });
@@ -130,4 +130,156 @@ test("inner Window row reads are checked against each inner opener, with the out
   assert.ok(scope.problems.some(problem => problem.code === "compute"), JSON.stringify(scope));
   const both = source.replace('<Window id="category"', '<List of={bot.data("allCategories")} opens="category">{(c) => <Text>{c.name}</Text>}</List><Window id="category"');
   assert.ok(compiled(both).ok);
+});
+
+test("shown zones use existing value shapes and never add an unrelated fetch", () => {
+  const shown = compiled(fixture("shown-zones")).tree;
+  const table = parts(shown.root).find(node => node.t === "Table")!;
+  assert.deepEqual(table.p!.columnZones, { args: { 0: { lit: "UTC" }, 1: { config: "zone" }, 2: { data: 1, path: ["tz"] } } });
+  assert.deepEqual(table.p!.columns, { lit: [
+    { key: "at", label: "When", format: "date" }, { key: "at", label: "Local", format: "datetime" }, { key: "at", label: "Server", format: "relative" },
+  ] });
+  assert.deepEqual(shown.configKeys, ["zone"]);
+  assert.equal(shown.data.length, 2);
+  for (const name of ["data-zones", "row-zones"]) assert.equal(compiled(fixture(name)).tree.kit, 5);
+  // A dynamic string is checked for its schema path, never for an IANA value at compile time.
+  const dynamic = compiled(fixture("data-zones"), { data: { server: { output: { type: "object", properties: { at: { type: "string" }, tz: { type: "string", enum: ["not a zone"] } } } } } });
+  assert.equal(dynamic.tree.data.length, 1);
+  const attrs = ['of={bot.data("events").rows}', 'columns={[{key:"at",label:"When",format:"datetime",zone:bot.data("events").tz}]}'];
+  for (const controlled of ["", "paged", 'search="Find"']) for (const order of [attrs, [...attrs].reverse()]) {
+    const tree = compiled(page(`<Table ${order.join(" ")} ${controlled} />`)).tree;
+    assert.equal(tree.data.length, 1);
+    const part = parts(tree.root).find(node => node.t === "Table")!;
+    assert.deepEqual(part.p!.columnZones, { args: { 0: { data: 0, path: ["tz"] } } });
+  }
+  const hidden = prunePage({ ...shown, access: "member" }, "member", { data: { server: "owner", events: "member" } })!;
+  assert.deepEqual(parts(hidden.root).find(node => node.t === "Table")!.p!.columnZones, { args: { 0: {lit:"UTC"}, 1: {config:"zone"}, 2: {data:0,path:["tz"]} } });
+});
+
+test("Field zones share their Form's existing field reads in either order", () => {
+  const zone = '<Field name="at" label="When" type="datetime" zone={bot.data("server").tz} />';
+  const other = '<Field name="name" label="Name" type="text" default={bot.data("server").name} />';
+  for (const body of [zone + other, other + zone, `<FieldList name="items" label="Items">${zone}</FieldList>` + other]) {
+    const tree = compiled(page(form(body))).tree;
+    assert.equal(tree.data.length, 1);
+    assert.equal(tree.kit, 5);
+  }
+  for (const read of ['<Text live>{bot.data("server").name}</Text>', '<Field name="at" label="When" type="datetime" zone={bot.data("server").tz} />']) {
+    const result = compilePage("ui/index.tsx", page(form(zone + read)));
+    assert.ok(!result.ok && result.problems.some(problem => problem.code === "field_zone_fetch"));
+  }
+});
+
+test("disabled negation writes disabledUnless and plain disabled keeps its old bytes", () => {
+  const tree = compiled(fixture("disabled-unless")).tree;
+  for (const node of parts(tree.root).filter(node => node.t === "Button" || node.t === "Switch")) {
+    assert.deepEqual(node.p!.disabledUnless, { row: ["enabled"] });
+    assert.equal(node.p!.disabled, undefined);
+  }
+  const plain = compiled(fixture("disabled-unless").replaceAll("!row.enabled", "row.enabled")).tree;
+  assert.equal(plain.kit, 4);
+  for (const node of parts(plain.root).filter(node => node.t === "Button" || node.t === "Switch")) {
+    assert.deepEqual(node.p!.disabled, { row: ["enabled"] });
+    assert.equal(node.p!.disabledUnless, undefined);
+  }
+});
+
+test("highlight names schema-checked row fields for both lists and tables", () => {
+  const tree = compiled(fixture("highlight"), { data: { rows: { output: { type: "array", items: { type: "object", properties: { name: { type: "string" }, isMe: {type:"boolean"}, flags: { type: "object", properties: { isMe: {type:"boolean"} } } } } } } } }).tree;
+  assert.deepEqual(parts(tree.root).filter(node => node.p?.highlight).map(node => node.p!.highlight), [{lit:"isMe"},{lit:"flags.isMe"}]);
+  for (const component of ["List", "Table"]) {
+    const body = component === "List" ? '<List of={bot.data("rows")} highlight="missing">{(row) => <Text>{row.name}</Text>}</List>' : '<Table of={bot.data("rows")} highlight="missing" columns={[{key:"name",label:"Name"}]} />';
+    const result = compilePage("ui/index.tsx", page(body), { data: { rows: { output: {type:"array",items:{type:"object",properties:{name:{type:"string"}}}} } } });
+    assert.ok(!result.ok && result.problems.some(problem => problem.code === "unknown_field" && problem.part === component));
+  }
+});
+
+test("live parts share two private fetches, receive Form defaults and remain separate between Forms", () => {
+  const tree = compiled(fixture("live-parts")).tree;
+  assert.deepEqual(tree.data, [{name:"preview",args:{}},{name:"preview",args:{on:{lit:true}}},{name:"dialog",args:{on:{lit:true}}}]);
+  assert.deepEqual(prunePage(tree, "owner")!.data, tree.data);
+  for (const name of ["live-show-if", "live-modal", "form-text", "modal"]) assert.equal(compiled(fixture(name)).tree.kit, 5);
+  const body = '<Field name="text" label="Text" type="text" default="Hello" /><Text live>{bot.data("preview").answer}</Text><Tag live text={bot.data("preview").label} tone={bot.data("other").tone} />';
+  const twice = compiled(page(form(body) + form(body.replace('default="Hello"', 'default="Bye"')))).tree;
+  assert.deepEqual(twice.data.map(fetch => fetch.args), [{text:{lit:"Hello"}},{text:{lit:"Hello"}},{text:{lit:"Bye"}},{text:{lit:"Bye"}}]);
+  for (const child of ['<Text live>{bot.data("preview",{text:"own"}).answer}</Text>', '<Tag live text={bot.data("preview").label} tone={bot.data("other",{text:"own"}).tone} />']) {
+    const result = compilePage("ui/index.tsx", page(form('<Field name="text" label="Text" type="text" />' + child)));
+    assert.ok(!result.ok && result.problems.some(problem => problem.code === "live_arg_clash"));
+  }
+  const invalid = compilePage("ui/index.tsx", page(form(body)), { data: { preview: { input: {type:"object",properties:{text:{type:"string"}}} }, other: { input: {type:"object",properties:{text:{type:"integer"}}} } } });
+  assert.ok(!invalid.ok && invalid.problems.some(problem => problem.code === "live_defaults" && problem.part === "Tag"));
+});
+
+test("pruning live displays drops their fetches and defaults with unavailable controls", () => {
+  const body = '<Field name="on" label="On" type="select" choices={bot.data("private").choices} default="yes" /><Text showIf={{key:"on",equals:"yes"}}>Help</Text><Text live showIf={{key:"on",equals:"yes"}}>{bot.data("preview").answer}</Text><Modal live of={bot.data("dialog")} />';
+  // The controller needs literal choices, so use its data-bound default to test access pruning.
+  const tree = compiled(page('<Text>Still here</Text>' + form(body.replace('choices={bot.data("private").choices} default="yes"', 'choices={[{label:"Yes",value:"yes"}]} default={bot.data("private").choice}')))).tree;
+  const kept = prunePage({...tree,access:"member"}, "member", {data:{private:"owner",preview:"member",dialog:"member"},methods:{save:"member"}})!;
+  assert.ok(!parts(kept.root).some(node => node.p?.showIf));
+  assert.deepEqual(kept.data.map(fetch => fetch.name), ["dialog"]);
+  assert.deepEqual(kept.data[0]!.args, {});
+});
+
+test("live fetches from every kind of part get every Form action's field checks", async () => {
+  const { pageLiveMethods, pagePickerFields, pageVisibleArgs, pageNormalizedArgs, pageMessagePaths } = await import("../src/api/page-fields.ts");
+  const tree = compiled(fixture("live-parts")).tree;
+  for (const name of ["preview", "dialog"]) assert.deepEqual(pageLiveMethods([tree], name), ["save", "test"]);
+  const body = '<Field name="color" label="Colour" type="color" /><Field name="on" label="On" type="boolean" /><Text showIf={{key:"on",equals:true}}>Help</Text><Text live>{bot.data("answer").text}</Text><Tag live text={bot.data("answer").label} tone={bot.data("tone").value} /><Submit action={bot.method("post")} label="Post" />';
+  const trees = [compiled(page(form(body))).tree];
+  for (const name of ["answer", "tone"]) assert.deepEqual(pageLiveMethods(trees, name), ["save", "post"]);
+  assert.deepEqual(pagePickerFields(trees, "post").map(field => field.name), ["color"]);
+  const args = {on:false,color:"#abcdef"};
+  assert.deepEqual(pageVisibleArgs(trees, "post", args), args, "showIf on a display part does not drop arguments");
+  assert.deepEqual(pageNormalizedArgs(pagePickerFields(trees, "post"), args), {on:false,color:0xabcdef});
+  assert.deepEqual(pageMessagePaths([compiled(fixture("modal")).tree], "dialog"), []);
+});
+
+test("the server keeps the explicit FieldList maximum of 50 and the default of 25", async () => {
+  const { pagePickerFields, pagePickerProblem } = await import("../src/api/page-fields.ts");
+  for (const [source, max] of [[fixture("large-field-list"), 50], [fixture("large-field-list").replace(' max={50}', ''), 25]] as const) {
+    const tree = compiled(source).tree;
+    const list = pagePickerFields([tree], "save").find(field => field.type === "list")!;
+    assert.equal(list.max, max);
+    assert.equal(pagePickerProblem(list, Array.from({length:max}, () => ({name:"Item"}))), null);
+    assert.ok(pagePickerProblem(list, Array.from({length:max+1}, () => ({name:"Item"}))));
+    assert.equal(tree.kit, max === 50 ? 5 : 4);
+  }
+});
+
+test("round 1 kit 5 fixtures retain their exact bytes", async () => {
+  const { createHash } = await import("node:crypto");
+  // Captured from this branch's committed round 1 compiler, including the source hash and key order.
+  const hashes = {
+    "submits": "c8b63db71c59f0f5038e7d15fa9c9b06e3309f02bf4bc072a754b6c4884cff7d",
+    "submit-window": "5bd760d9512a9972a5ced22caa1f90bc327d90b91cd1fd053a07489442883491",
+    "inner-list": "8767bf90d3de3d15c25116f39f142c26638fd5b278fbc01c3288193a7e28b554",
+    "inner-table": "938f43b03c1132bdbaaf1ba4c9e5b11ceb86237f9e8352b1beb7c5539a6375e9",
+    "kit4-only": "03c02ffdc90788338f00d36094a25175abcadc3374bdf437a72a2f90fa087c3b",
+  };
+  for (const [name, hash] of Object.entries(hashes)) assert.equal(createHash("sha256").update(JSON.stringify(compiled(fixture(name)).tree)).digest("hex"), hash, name);
+});
+
+test("the changed SDK declarations keep the compiler's prop names and required props", async () => {
+  const ts = (await import("typescript")).default;
+  const parse = (path: string) => ts.createSourceFile(path, readFileSync(new URL(path, import.meta.url), "utf8"), ts.ScriptTarget.Latest, true);
+  const compiler = parse("../src/shared/pages/compile.ts"), sdk = parse("../src/runtime/bot-sdk.d.ts");
+  const rules = compiler.statements.filter(ts.isVariableStatement).flatMap(node => [...node.declarationList.declarations]).find(node => node.name.getText(compiler) === "RULES")!.initializer!;
+  assert.ok(ts.isObjectLiteralExpression(rules));
+  const ui = sdk.statements.find(node => ts.isModuleDeclaration(node) && node.name.getText(sdk) === '"@camel/ui"')!;
+  assert.ok(ts.isModuleDeclaration(ui) && ui.body && ts.isModuleBlock(ui.body));
+  const declarations = ui.body.statements.filter(ts.isInterfaceDeclaration);
+  for (const component of rules.properties.filter(ts.isPropertyAssignment)) {
+    const name = component.name.getText(compiler);
+    if (!["Text", "Tag", "Message", "Modal", "Submit", "Stat", "List", "Table", "Field", "FieldList"].includes(name)) continue;
+    assert.ok(ts.isObjectLiteralExpression(component.initializer));
+    const table = component.initializer.properties.find(node => ts.isPropertyAssignment(node) && node.name.getText(compiler) === "props")!;
+    assert.ok(ts.isPropertyAssignment(table) && ts.isObjectLiteralExpression(table.initializer));
+    const props = table.initializer.properties.filter(ts.isPropertyAssignment);
+    const members = declarations.find(node => node.name.text === `${name}Props`)!.members.filter(ts.isPropertySignature).filter(node => node.name.getText(sdk) !== "children");
+    assert.deepEqual(members.map(node => node.name.getText(sdk)).sort(), props.map(node => node.name.getText(compiler)).sort(), name);
+    for (const prop of props) {
+      const required = ts.isObjectLiteralExpression(prop.initializer) && prop.initializer.properties.some(node => ts.isPropertyAssignment(node) && node.name.getText(compiler) === "required" && node.initializer.kind === ts.SyntaxKind.TrueKeyword);
+      assert.equal(!members.find(node => node.name.getText(sdk) === prop.name.getText(compiler))!.questionToken, required, `${name}.${prop.name.getText(compiler)}`);
+    }
+  }
 });

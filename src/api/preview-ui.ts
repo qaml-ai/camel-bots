@@ -164,6 +164,7 @@ function pageOutline(tree: PageTree, config: Record<string, unknown>, data: unkn
     // A Text's `title` is a flag (the Text is its window's title), not words. A Person, a Tag and a DiscordLink carry
     // their words in props of their own.
     const keys = node.t === "Text" ? LABELS.filter(key => key !== "title") : [...LABELS, ...(OWN_LABELS[node.t] ?? [])];
+    // Message and Modal stay structural leaves. Their of values are fetched but never expanded into names here.
     const labels = keys.map(prop).filter(value => value !== undefined).map(text);
     if (node.t === "Text") for (const child of node.c ?? []) if (!isPageNode(child)) labels.push(text(resolveValue(child, values)));
     const list = node.t === "List" || node.t === "Table";

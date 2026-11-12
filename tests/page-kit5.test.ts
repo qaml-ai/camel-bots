@@ -59,8 +59,13 @@ test("a Submit drops hidden fields and row cells before picker checks", async ()
   await assert.rejects(call("post", { on: true, channel: C, questions: [] }), (error: any) => error.status === 403 && error.code === "page_forbidden");
 });
 
-test("live previews include every Form action and its other declarations", async () => {
-  const live: PageNode = { t: "Message", p: { live: { lit: true }, of: { data: 0, path: [] } } };
+const liveParts: PageNode[] = [
+  { t: "Message", p: { live: { lit: true }, of: { data: 0, path: [] } } },
+  { t: "Modal", p: { live: { lit: true }, of: { data: 0, path: [] } } },
+  { t: "Text", p: { live: { lit: true } }, c: [{ data: 0, path: ["answer"] }] },
+  { t: "Tag", p: { live: { lit: true }, text: { lit: "Answer" }, tone: { data: 0, path: ["tone"] } } },
+];
+for (const live of liveParts) test(`live ${live.t} includes every Form action and its other declarations`, async () => {
   const { pages, read, state } = serving([field("color", "color"), list(field("role", "role")), live]);
   // Only the second action has this extra checked field elsewhere. A live call must include its checks too.
   pages[0]!.root.c!.push({ t: "Form", p: { action: { lit: "post" } }, c: [field("channel", "channel"), list(field("role", "role"))] });
@@ -82,4 +87,24 @@ test("a pruned Submit cannot be called, and a pruned Form removes its Submit's f
   pages[0]!.access = "owner";
   await assert.rejects(call("post", { color: 1 }), (error: any) => error.status === 400 && error.code === "field_invalid");
   assert.equal(state.events.length, 0);
+});
+
+test("50 FieldList rows are checked for methods and live previews, with 51 refused before running", async () => {
+  const items = list(field("color", "color"));
+  items.p!.max = { lit: 50 };
+  const {call, read, state} = serving([items, {t:"Modal",p:{of:{data:0,path:[]},live:{lit:true}}}]);
+  const questions = Array.from({length:50}, () => ({color:"#abcdef"}));
+  const expected = questions.map(() => ({color:0xabcdef}));
+  for (const method of ["save", "post"]) assert.deepEqual((await call(method, {questions})).result, {questions:expected});
+  const live = await read({questions});
+  assert.ok(live[0]!.ok);
+  assert.deepEqual(state.events.at(-1)!.args, {questions:expected});
+  const count = state.events.length;
+  for (const method of ["save", "post"]) {
+    await assert.rejects(call(method, {questions:[...questions, questions[0]]}), invalid("questions"));
+    await assert.rejects(call(method, {questions:questions.map((item,i) => i === 49 ? {color:"bad"} : item)}), invalid("questions.49.color"));
+  }
+  const bad = await read({questions:[...questions, questions[0]]});
+  assert.ok(!bad[0]!.ok);
+  assert.equal(state.events.length, count);
 });

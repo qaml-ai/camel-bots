@@ -247,3 +247,24 @@ export default <Page title="Panels">
     else assert.match(result.outline, /Text: Details/);
   }
 });
+
+test("Modal fetches and outlines follow Message, including live Form defaults and Window rows", async () => {
+  const input: JsonSchema = {type:"object",properties:{text:{type:"string"},id:{type:"string"}}};
+  const manifest: BotManifest = {ui:{data:{rows:{access:"owner",input},dialog:{access:"owner",input}},methods:{save:{access:"owner",input}}}};
+  const source = `import {Page,Text,List,Window,Form,Field,Modal,bot} from "@camel/ui";
+    export default <Page title="Forms"><Modal of={bot.data("dialog")} />
+    <Form action={bot.method("save")}><Field name="text" label="Text" type="text" default="Hello" /><Modal of={bot.data("dialog")} live /></Form>
+    <List of={bot.data("rows")} opens="edit">{(row)=><Text>{row.name}</Text>}</List>
+    <Window id="edit" title="Edit">{(row)=><Modal of={bot.data("dialog",{id:row.id})} />}</Window></Page>;`;
+  const compiled = compilePages({"ui/index.tsx":source},manifest);
+  assert.deepEqual(compiled.problems, []);
+  const events: Array<{name:string;args:unknown}> = [];
+  const result = await previewPage({}, {pages:compiled.pages,manifest,config:{},guild:{id:"100000000000000001",name:"Server"}}, "bot", {id:"200000000000000001",name:"Owner"}, async event => {
+    events.push({name:event.name,args:event.args});
+    return {ok:true,result:event.name === "rows" ? [{id:"first",name:"First"}] : {title:"<@300000000000000001>",components:[]},logs:[],wallMs:0};
+  });
+  assert.deepEqual(events, [{name:"dialog",args:{}},{name:"dialog",args:{text:"Hello"}},{name:"rows",args:{}},{name:"dialog",args:{id:"first"}}]);
+  assert.equal(result.outline.match(/Modal/g)?.length,3);
+  assert.doesNotMatch(result.outline, /300000000000000001/);
+  assert.deepEqual(result.dataErrors, []);
+});

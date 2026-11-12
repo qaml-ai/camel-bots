@@ -348,7 +348,7 @@ test("only @camel/ui components and their props can be written", () => {
   const cases: Array<[string, RegExp]> = [
     [`<div>hi</div>`, /only @camel\/ui components can be used here\. <div> → use Section or Text/],
     [`<Card />`, /Write <Section title="Details">/],
-    [`<Stat label="a" value={1} colour="red" />`, /<Stat> takes label, value, format, hint, icon, unit, not "colour"/],
+    [`<Stat label="a" value={1} colour="red" />`, /<Stat> takes label, value, format, hint, icon, unit, zone, not "colour"/],
     [`<Text style="color: red">a</Text>`, /<Text> takes no style/],
     [`<Section className="row"><Text>a</Text></Section>`, /<Section> takes no className/],
     [`<Text dangerouslySetInnerHTML={{ __html: "a" }} />`, /<Text> takes no dangerouslySetInnerHTML/],
@@ -371,7 +371,7 @@ test("templates, Field, Tab and Page are only where they belong", () => {
     [`<Tab title="T"><Text>a</Text></Tab>`, /Tab is only allowed inside Tabs/],
     [`<Tabs><Text>a</Text></Tabs>`, /Tabs holds only Tab/],
     [`<Page title="inner" />`, /Page must be the root and appear exactly once/],
-    [`<Form action={bot.method("m")}><Stat label="a" value={1} /></Form>`, /Form holds Fields, FieldLists, Submits and a live Message/],
+    [`<Form action={bot.method("m")}><Stat label="a" value={1} /></Form>`, /Form holds Fields, FieldLists, Submits, Text and live Text, Tag, Message or Modal parts/],
     [`<List of={bot.data("rows")} />`, /<List> needs a \(row\) => <…> template/],
   ];
   for (const [body, expected] of cases) assert.match(problem(page(body), { methods: { m: {} } }).message, expected, body);
@@ -539,7 +539,7 @@ test("when: a part shows only while a value from data, config or the row is some
   assert.match(problem(page(`<Text>a</Text>`, `title="Test" when={config.on}`)).message, /<Page> takes no when\. A page always shows\. Put when on the parts inside/);
   // Tabs itself may come and go; a part's other props are told as before.
   assert.equal(compiled(page(`<Tabs when={config.on}><Tab title="T"><Text>a</Text></Tab></Tabs>`)).tree.kit, 2);
-  assert.match(problem(page(`<Stat label="a" value={1} when={config.on} colour="red" />`)).message, /<Stat> takes label, value, format, hint, icon, unit, not "colour"/);
+  assert.match(problem(page(`<Stat label="a" value={1} when={config.on} colour="red" />`)).message, /<Stat> takes label, value, format, hint, icon, unit, zone, not "colour"/);
 });
 
 test("order: a Page's place among the bot's pages, a whole number from 0 to 999", () => {
