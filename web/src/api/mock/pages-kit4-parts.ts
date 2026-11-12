@@ -210,7 +210,7 @@ export function kit4PartsBook(now = Date.now()): Kit4PartsBook {
     ],
     posts: [
       { id: "p1", name: "Weekly game night", channel: CHANNEL.announcements, repeats: "Every Friday at 6:00 PM", next: now + 2 * DAY, paused: false, last: "Posted last Friday" },
-      { id: "p2", name: "Server rules reminder", channel: CHANNEL.general, repeats: "Every month on the 1st", next: now + 9 * DAY, paused: true, last: "Failed: the bot can't post in that channel" },
+      { id: "p2", name: "Server rules reminder", channel: CHANNEL.hidden, repeats: "Every month on the 1st", next: now + 9 * DAY, paused: true, last: "Failed: the bot can't post in that channel" },
       { id: "p3", name: "Patch notes", channel: CHANNEL.updates, repeats: "Once", next: now + 5 * HOUR, paused: false, last: "Not posted yet" },
     ],
     posting: { threads: false, ping: true, preview: false },
