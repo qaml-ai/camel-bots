@@ -207,14 +207,14 @@ test("S1, the page: Bo (Manage Server, no Ban Members) has no Undo or Accept on 
     }
     assert.equal(caseRows(rig), before, "nothing changed, and the appeal still waits");
 
-    // Unbanned another way (/mod unban, or the ban's own card): Undo and Accept lift nothing more, so Bo has Accept,
-    // and the row's Undo (the case window's waits for the appeal's answer, look ruling 11).
+    // Unbanned another way (the ban's own appeal, say): Undo and Accept lift nothing more, and they still ask for Ban
+    // Members (the final check's ruling 53: every ban's case does), so Bo still has neither.
     rig.exec("update moderation_cases set status = 'undone' where guild_id = ? and case_id = ?", IDS.guildA, ban.case_id);
     const after = await read("owner", "case", { case: strike.case_id });
     assert.doesNotMatch(`${after.undo_line} ${after.accept_line}`, /ban/);
     const free = await read("manager", "case", { case: strike.case_id });
-    assert.deepEqual([free.can_undo, free.can_accept], [false, true]);
-    assert.equal((await row("manager", "open")).can_undo, true);
+    assert.deepEqual([free.can_undo, free.can_accept, free.missing_line], [false, false, "You need Ban Members to lift a ban."]);
+    assert.equal((await row("manager", "open")).can_undo, false);
   } finally { rig.close(); }
 });
 
