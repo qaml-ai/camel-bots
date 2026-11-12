@@ -764,7 +764,7 @@ export class Bots {
   /** Channel and role names for settings' pickers, by kind, app and server, for CONFIG_LABELS_MS (`labels`): names, never who may see them. */
   private readonly configLabels = new Map<string, { at: number; value: unknown[] }>();
   /** A page call's picker check's last read of a server's channels or roles, by kind, app and server, for PICKER_REREAD_MS (`pickerList`), failed ones too. */
-  private readonly pickerReads = new Map<string, { at: number; value: Promise<unknown[]> }>();
+  private readonly pickerReads = new Map<string, { at: number; value: Promise<unknown[]>; pending: boolean }>();
   /** Member search answers by app, server and words, for MEMBER_SEARCH_MS (`configMembers`). */
   private readonly memberSearches = new Map<string, { at: number; value: Promise<ConfigMember[]> }>();
   /** Each bot's channel change under way (`bind`): the next waits for it, so none undoes another's. */
@@ -1067,8 +1067,9 @@ export class Bots {
     return row;
   }
 
-  async runPage(bot: string, user: string, build: Awaited<ReturnType<Bots["pageBuild"]>>, event: import("../types.ts").PageEvent) {
-    if (build.generation !== undefined) {
+  async runPage(bot: string, user: string, build: Awaited<ReturnType<Bots["pageBuild"]>> | undefined, event: import("../types.ts").PageEvent) {
+    if (event.call.preview) {
+      if (build?.generation === undefined) throw new ApiError(409, "version_changed", "This page was updated. Reload");
       // Preview versions identify source + generation, not a released version number.
       const { version: _version, ...previewEvent } = event;
       return (await this.deps.dispatcher.preview({ bot, owner: user, store: previewStore(bot, build.generation),
@@ -3263,8 +3264,8 @@ export class Bots {
     });
   }
 
-  async pickerEmojis(guild: string, bot: string, ids: readonly string[], spend: () => void): Promise<ConfigEmoji[]> {
-    return this.pickerList("emojis", guild, bot, ids, async app => ({ value: await offeredEmojis(guild, pickerRest(await this.restOf(app), spend), !!app), keep: true }));
+  async pickerEmojis(guild: string, bot: string, ids: readonly string[], spend: () => void, waiting?: () => void): Promise<ConfigEmoji[]> {
+    return this.pickerList("emojis", guild, bot, ids, async app => ({ value: await offeredEmojis(guild, pickerRest(await this.restOf(app), spend), !!app), keep: true }), waiting);
   }
 
   /** Display names include managed roles. A separate copy can never admit them to a role picker. */
@@ -3275,15 +3276,15 @@ export class Bots {
   /**
    * A page call's picker check (docs/design/pages.md §10, "Pickers"): the server's channels as `configChannels` offers
    * them, to look `ids` up in. See `pickerList` for when Discord is asked; `spend` is told of each request this asker's
-   * read sends.
+   * read sends. `waiting` runs before an uncached lookup or a shared lookup still in flight.
    */
-  async pickerChannels(guild: string, bot: string, ids: readonly string[], spend: () => void): Promise<ConfigChannel[]> {
-    return this.pickerList("channels", guild, bot, ids, async app => offeredChannels(guild, await this.listGuildChannels(guild, app ?? undefined, rest => pickerRest(rest, spend))));
+  async pickerChannels(guild: string, bot: string, ids: readonly string[], spend: () => void, waiting?: () => void): Promise<ConfigChannel[]> {
+    return this.pickerList("channels", guild, bot, ids, async app => offeredChannels(guild, await this.listGuildChannels(guild, app ?? undefined, rest => pickerRest(rest, spend))), waiting);
   }
 
   /** As `pickerChannels`, the roles a role setting may offer (`configRoles`). */
-  async pickerRoles(guild: string, bot: string, ids: readonly string[], spend: () => void): Promise<ConfigRole[]> {
-    return this.pickerList("roles", guild, bot, ids, async app => ({ value: await offeredRoles(guild, pickerRest(await this.restOf(app), spend), !!app), keep: true }));
+  async pickerRoles(guild: string, bot: string, ids: readonly string[], spend: () => void, waiting?: () => void): Promise<ConfigRole[]> {
+    return this.pickerList("roles", guild, bot, ids, async app => ({ value: await offeredRoles(guild, pickerRest(await this.restOf(app), spend), !!app), keep: true }), waiting);
   }
 
   /**
@@ -3293,15 +3294,19 @@ export class Bots {
    * So ids that aren't there (made up, or another server's) can't make each call read the server. A read that is kept
    * fills the pickers' copy.
    */
-  private async pickerList<T extends { id: string }>(kind: "channels" | "roles" | "emojis" | "displayRoles", guild: string, bot: string, ids: readonly string[], read: (app: string | null) => Promise<{ value: T[]; keep: boolean }>): Promise<T[]> {
+  private async pickerList<T extends { id: string }>(kind: "channels" | "roles" | "emojis" | "displayRoles", guild: string, bot: string, ids: readonly string[], read: (app: string | null) => Promise<{ value: T[]; keep: boolean }>, waiting?: () => void): Promise<T[]> {
     const app = (await this.deps.admin.directory.bot(bot))?.app ?? null;
     const key = `${kind}:${app ?? ""}:${guild}`, now = Date.now();
     const kept = this.configLabels.get(key) as { at: number; value: T[] } | undefined;
     if (kept && kept.at > now - CONFIG_LABELS_MS && (kept.at > now - PICKER_REREAD_MS || ids.every(id => kept.value.some(entry => entry.id === id)))) return kept.value;
     const recent = this.pickerReads.get(key);
-    if (recent && recent.at > now - PICKER_REREAD_MS) return recent.value as Promise<T[]>;
+    if (recent && recent.at > now - PICKER_REREAD_MS) {
+      if (recent.pending) waiting?.();
+      return recent.value as Promise<T[]>;
+    }
     // Bounded by the reads of the last PICKER_REREAD_MS: one per kind, app and server.
     for (const [old, entry] of this.pickerReads) if (entry.at <= now - PICKER_REREAD_MS) this.pickerReads.delete(old);
+    waiting?.();
     const value = read(app).then(({ value, keep }) => {
       if (!keep) this.configLabels.delete(key);
       else {
@@ -3310,9 +3315,10 @@ export class Bots {
       }
       return value;
     });
-    this.pickerReads.set(key, { at: now, value });
+    const entry = { at: now, value, pending: true };
+    this.pickerReads.set(key, entry);
     // Each asker is told the failure; kept, it answers the next ones in PICKER_REREAD_MS without an unhandled rejection.
-    value.catch(() => {});
+    void value.then(() => { entry.pending = false; }, () => { entry.pending = false; });
     return value;
   }
 

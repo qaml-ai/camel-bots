@@ -7,13 +7,17 @@ export function pageUserPaths(trees: readonly PageTree[], name: string) {
 }
 
 /** One page load's bounded name lookup, shared across a batch. Missing members keep their original id. */
-export type PageUserNames = Map<string, Promise<string>> & { allowLookup?: () => boolean };
+export type PageUserNames = Map<string, string | Promise<string>> & { allowLookup?: () => boolean };
 /** Reserve before starting a lookup so concurrent fetches share both the promise and the viewer's budget. */
 export function pageUserName(names: PageUserNames, id: string, lookup: (id: string) => Promise<string | null>): Promise<string> | undefined {
   const cached = names.get(id);
-  if (cached) return cached;
+  if (cached) return Promise.resolve(cached);
   if (names.size >= 100 || names.allowLookup && !names.allowLookup()) return;
-  const pending = lookup(id).then(name => name ? `@${name}` : id).catch(() => id);
+  const pending = lookup(id).then(name => name ? `@${name}` : id).catch(() => id).then(name => {
+    // A field check can use a settled name without releasing and reloading its build.
+    if (names.get(id) === pending) names.set(id, name);
+    return name;
+  });
   names.set(id, pending);
   return pending;
 }
