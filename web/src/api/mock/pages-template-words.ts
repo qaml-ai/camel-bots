@@ -202,6 +202,8 @@ export const PAGE = {
   } as Readonly<Record<string, string>>,
   stands: {
     open: "Nobody has looked yet.", still: "It still stands.", marked: "Marked a right call.", banChanged: "A newer case changed this ban.",
+    /** A ban's case whose appeal waits, when what it asks has happened another way: someone's unban, or its time's end. */
+    unbannedNow: "They're unbanned now.", timeRanOut: "The ban's time ran out.",
     right: (who: string) => `${who} said it was the right call.`,
     joke: (who: string) => `${who} said it was a joke.`,
     fine: (who: string) => `${who} said it was fine.`,
@@ -249,6 +251,8 @@ export const PAGE = {
   accept: {
     ban: "The ban is lifted. They need an invite to join again. You can paste one in the note.",
     kick: "Being kicked can't be taken back, so this only marks it. They can join again with an invite.",
+    /** A kick's, while a ban of theirs stands (cases.ts bannedNow), as the member's words say it. */
+    kickBanned: "Being kicked can't be taken back, so this only marks it. A ban of theirs stands, so they stay banned.",
     timeoutToo: "Their timeout is lifted too, unless it was changed since.", takenBack: "What was done is taken back.",
   },
   refusal: {

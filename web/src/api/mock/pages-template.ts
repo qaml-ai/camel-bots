@@ -386,6 +386,19 @@ function banState(book: ModBook, c: ModCase): BanState | null {
 const replacedRefusal = (ban: Pick<BanState, "lifted">) => (ban.lifted === "time" ? PAGE.banEnded : ban.lifted === "unban" ? PAGE.unbannedSince : PAGE.refusal.banReplaced);
 /** Whether undoing or accepting a case lifts a ban: a ban's own case, or a strike whose step's ban, while it still stands (cases.ts unbans). */
 const unbans = (book: ModBook, c: ModCase) => banState(book, c)?.standing === true;
+/** Whether a ban of theirs stands now (cases.ts bannedNow): their newest ban or unban is a ban not undone or accepted since. */
+function bannedNow(book: ModBook, user: string): boolean {
+  const c = book.cases.filter(one => one.user_id === user && BAN_KINDS.includes(one.kind)).sort((a, b) => b.case_id - a.case_id)[0];
+  return Boolean(c && (c.kind === "ban" || c.kind === "discord-ban") && c.status !== "undone" && c.status !== "accepted");
+}
+/**
+ * Where a case stands while its appeal waits (dashboard.ts waitsLine): when it was appealed, unless it is a ban's own
+ * case and they were unbanned since, which is what its appeal asked: then that.
+ */
+function waitsLine(book: ModBook, c: ModCase, ago: string): string {
+  const lifted = c.kind === "ban" ? banState(book, c)?.lifted : null;
+  return lifted === "unban" ? PAGE.stands.unbannedNow : lifted === "time" ? PAGE.stands.timeRanOut : PAGE.appealed(ago);
+}
 /** The unban command, for a ban a newer case replaced (PAGE.banReplaced). */
 const unbanCommand = (book: ModBook) => `/${book.prefix} mod unban`;
 // What an Undo of a case reaches, as dashboard.ts undoReach has it: whether a ban goes with it (`lifts`: one that still
@@ -462,7 +475,8 @@ function removeLine(c: ModCase, name: string, active: number): { gives_strike: b
 function acceptLine(book: ModBook, c: ModCase, name: string, gone: boolean): string {
   let line = "";
   if (c.kind === "ban") line = PAGE.accept.ban;
-  else if (c.kind === "kick") line = PAGE.accept.kick;
+  // A kick's says they stay banned while a ban of theirs stands, as the member's answer does.
+  else if (c.kind === "kick") line = bannedNow(book, c.user_id) ? PAGE.accept.kickBanned : PAGE.accept.kick;
   else if (c.kind === "timeout") line = staffTimeout(c, book.now);
   else if (c.kind === "warn") line = [PAGE.strikeOff, c.timed_out_until > book.now ? PAGE.accept.timeoutToo : "", unbans(book, c) ? PAGE.banLifted : ""].filter(Boolean).join(" ");
   else if (!c.by_id) {
@@ -774,8 +788,9 @@ function caseDetail(book: ModBook, args: Record<string, unknown>, viewer: PageVi
   const row: Record<string, string | number | boolean> = {
     has_message, can_right, can_undo, can_answer, can_accept: !own && mayAccept(book, viewer, c, can_answer),
     can_stop: Boolean(appeal) && !own && staff && !book.members.get(c.user_id)?.noAppeals,
-    // While an appeal waits, that is where it stands ("Appealed 3 hours ago."); a ban a newer case replaced doesn't stand.
-    stands_line: appeal && !appeal.answer && openOnCard(c) ? PAGE.appealed(agoWords(now - appeal.at))
+    // While an appeal waits, that is where it stands ("Appealed 3 hours ago."), unless a ban's was unbanned since (what its
+    // appeal asked); a ban a newer case replaced doesn't stand.
+    stands_line: appeal && !appeal.answer && openOnCard(c) ? waitsLine(book, c, agoWords(now - appeal.at))
       : c.kind === "ban" && c.status === "right" && banState(book, c)?.replaced ? PAGE.stands.banChanged : stands(c, handled),
   };
   // Why Undo or Accept is missing, in one line: a ban a newer case replaced, a step's ban kept on its own appeal, the
