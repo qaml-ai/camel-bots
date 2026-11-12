@@ -267,7 +267,7 @@ test("removeFlagged: only staff, only this server's cases, only what the case's 
     assert.equal(removed.answer.ok, true);
     assert.match(removed.answer.text, /^Deleted\. Gave strike 1\./);
     assert.ok(deletedIds(removed.run).includes(messageOf(rig, first.case_id)));
-    assert.deepEqual(of(dee), [["unsure", "right", 0], ["remove", "open", 1]]);
+    assert.deepEqual(of(dee), [["unsure", "right", 0], ["remove", "right", 1]]);
     assert.equal(rowValue(rig, IDS.guildA, "rule:respect").nudge, -0.01);
     const removedCard = drawnOn(removed.run, first.card_id);
     assert.deepEqual(removedCard.map(call => call.args[0]), [ALERTS], "the flag's card, where its case says it is");
@@ -283,7 +283,7 @@ test("removeFlagged: only staff, only this server's cases, only what the case's 
       assert.deepEqual(again.answer, { ok: false, why: "handled", text: HANDLED_BY_ADA });
       assert.deepEqual([deletedIds(again.run), calls(again.run, "edit")], [[], []]);
     }
-    assert.deepEqual(of(dee), [["unsure", "right", 0], ["remove", "open", 1]]);
+    assert.deepEqual(of(dee), [["unsure", "right", 0], ["remove", "right", 1]]);
 
     // Delete only, by a moderator: the message goes, and nothing else happens to the member.
     const deleted = await remove(second.case_id, true, mo);
@@ -313,7 +313,7 @@ test("removeFlagged: only staff, only this server's cases, only what the case's 
     assert.equal(rowValue(rig, IDS.guildA, "rule:respect").nudge, -0.02, "nothing is learned from what didn't happen");
     const then = await remove(third.case_id);
     assert.equal(then.answer.ok, true);
-    assert.deepEqual(of(fay), [["unsure", "right", 0], ["remove", "open", 1]]);
+    assert.deepEqual(of(fay), [["unsure", "right", 0], ["remove", "right", 1]]);
 
     // A held Protect minors card's Delete it: the message goes, and that rule is never tuned.
     const minors = rowValue(rig, IDS.guildA, "rule:minors");

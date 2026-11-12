@@ -350,7 +350,7 @@ test("Remove it on a member promoted to the presser's role since the flag is ref
     assert.deepEqual(cases(rig), before, "the flag is still open, and no case was made");
 
     ok(await method(rig, "answer", { case: c, answer: "remove" }));
-    assert.deepEqual(cases(rig, ivy.id).map(row => [row.kind, row.status]), [["unsure", "right"], ["remove", "open"]], "the owner's Remove it");
+    assert.deepEqual(cases(rig, ivy.id).map(row => [row.kind, row.status]), [["unsure", "right"], ["remove", "right"]], "the owner's Remove it: its removal a right call (code review M2)");
   } finally { rig.close(); }
 });
 
@@ -612,7 +612,7 @@ test("Remove it on the page does what an Unsure card's Remove it does with Give 
     card: async (rig, [strike, only]) => [await press(rig, `moderation:rm:${strike}`, cardOf(rig, strike)), await press(rig, `moderation:del:${only}`, cardOf(rig, only))],
     page: async (rig, [strike, only]) => [await method(rig, "answer", { case: strike, answer: "remove", strike: true }), await method(rig, "answer", { case: only, answer: "remove", strike: false })],
   });
-  assert.deepEqual(page.cases.filter(row => row.user_id === rae.id).map(row => [row.kind, row.status, row.strikes]), [["unsure", "right", 0], ["remove", "open", 1]], "removed, with a strike");
+  assert.deepEqual(page.cases.filter(row => row.user_id === rae.id).map(row => [row.kind, row.status, row.strikes]), [["unsure", "right", 0], ["remove", "right", 1]], "removed, with a strike, its removal a right call (code review M2)");
   assert.deepEqual(page.cases.filter(row => row.user_id === tom.id).map(row => [row.kind, row.status, row.strikes]), [["unsure", "right", 0]], "deleted, and nothing else");
   assert.deepEqual(deletedIn(page).sort(), [...ids].sort());
   assert.equal(page.cards.length, 2);

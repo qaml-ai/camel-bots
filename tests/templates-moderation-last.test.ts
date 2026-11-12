@@ -220,6 +220,27 @@ test("M1: an appeal on a removal undone since leaves Appeals and its count, its 
   } finally { rig.close(); }
 });
 
+// ── Code review M2: Remove it leaves nothing new in Needs a look ──
+
+test("M2: Remove it on an Unsure flag, on the page or the card: its removal is the presser's right call as it is made, so Needs a look and its count go down by one, no new row asks for a Right call, and the rule learns once", options, async () => {
+  const rig = await rigWith();
+  try {
+    const [page, card] = [await unsureFlag(rig, BO), await unsureFlag(rig, CY, "honestly you are kind of an idiot sometimes")];
+    decideWith(rig, {});
+    const nudge = () => (rig.query<{ value: string }>("select value from moderation_server where guild_id = ? and key = 'rule:respect'", GUILD).map(row => JSON.parse(row.value) as { nudge: number })[0]?.nudge ?? 0);
+    const before = { open: (await read(rig, "overview")).open, nudge: nudge() };
+    assert.equal(before.open, 2);
+    ok(await method(rig, "answer", { case: page, answer: "remove" }));
+    const once = nudge();
+    assert.notEqual(once, before.nudge, "the rule learned");
+    ok(await press(rig, `moderation:rm:${card}`, cardOf(rig, card)));
+    for (const user of [IDS.bo, IDS.cy]) assert.deepEqual(cases(rig, user).map(c => [c.kind, c.status]), [["unsure", "right"], ["remove", "right"]]);
+    assert.equal((await read(rig, "overview")).open, 0);
+    assert.deepEqual(await rowsOf(rig, { view: "open" }), { rows: [], total: 0 });
+    assert.equal(nudge() - once, once - before.nudge, "each Remove it taught the rule once");
+  } finally { rig.close(); }
+});
+
 // ── Code review M5: a raid's hold renewal never cuts or brings back a timeout staff set ──
 
 test("M5: the raid's hold renewal renews only the holds still the raid's own: a held account Ada timed out for 28 days keeps it, one she let go stays free, the rest are held another hour", options, async () => {

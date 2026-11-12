@@ -168,6 +168,9 @@ export async function removeFlagged(ctx: Ctx, core: ModCore, guild: string, acto
       await dropCase(ctx, guild, done.caseId);
       return reopen(done.done.join(" ") || "Couldn't remove it.");
     }
+    // Its removal is staff's call, made as it is made: a right call by the presser, so nothing new waits in Needs a
+    // look (it has no card to answer either) and the rule learns once, below.
+    await handle(ctx, guild, [done.caseId], ["open"], "right", actor.id);
     [said, prefix, line] = [done.done.join(" ") || "Removed.", CARD.handled.removed, `${handled} ${done.done.join(" ")}`];
   }
   if (c.kind === "unsure") await learn(ctx, server, rule, LEARN.right);
