@@ -143,11 +143,11 @@ function useWords(node: PageNode, scope: { row?: unknown }): { ready: boolean; a
 }
 
 /** A Text's format, from its resolved props. */
-const formatOf = (p: Record<string, unknown>) => (typeof p.format === "string" ? p.format as ShownFormat : undefined);
+const formatOf = (p: Record<string, unknown>) => (typeof p.format === "string" ? p.format as PageFormat : undefined);
 
 /** A Text's words, as it shows them: each child through its format. */
 export function textOf(node: PageNode, at: PageResolver, locale: string): string {
-  const format = valueFormat(formatOf(resolveProps(node, at)));
+  const format = formatOf(resolveProps(node, at));
   return (node.c ?? []).map(child => (isPageNode(child) ? "" : formatPageValue(resolveValue(child, at), format, locale))).join("");
 }
 
@@ -157,25 +157,17 @@ export function textOf(node: PageNode, at: PageResolver, locale: string): string
  * direction, so a direction character in it (U+202E) cannot reorder the words around it. A quote does not use it: its
  * words take their direction as a whole (`dir="auto"`), which a `<bdi>` inside would hide from it.
  */
-/**
- * The formats a page's words are drawn in: the tree's, and (kit 4, web first) `"channel"`, a channel id as Discord's
- * #channel mention. The compiler and server take it in a later round; until then the renderer draws it if it comes.
- */
-export type ShownFormat = PageFormat | "channel";
-/** A format as `formatPageValue` takes it: a mention's format shows the value as written there. */
-export const valueFormat = (format: ShownFormat | undefined): PageFormat | undefined => (format === "channel" ? undefined : format);
-
-export function textParts(children: PageNode["c"], at: PageResolver, format: ShownFormat | undefined, locale: string): ReactNode[] {
+export function textParts(children: PageNode["c"], at: PageResolver, format: PageFormat | undefined, locale: string): ReactNode[] {
   // Kit 4: Discord's markdown, read from the Text's words together (a mark may open in one part and close in another),
   // on one line here; a page's Text draws its blocks (render.tsx).
   if (format === "markdown") {
-    const source = (children ?? []).map(child => (isPageNode(child) ? "" : formatPageValue(resolveValue(child, at), valueFormat(format), locale))).join("");
+    const source = (children ?? []).map(child => (isPageNode(child) ? "" : formatPageValue(resolveValue(child, at), format, locale))).join("");
     return [<MarkdownLine key="md" source={source} />];
   }
   return (children ?? []).map((child, index) => {
     if (isPageNode(child)) return null;
     const value = resolveValue(child, at);
-    const words = formatPageValue(value, valueFormat(format), locale);
+    const words = formatPageValue(value, format, locale);
     // Kit 4: a role id, or a channel id, drawn as Discord's mention of it, named by the server.
     if (format === "role" && !("lit" in child)) return <bdi key={index}><RoleMentions value={value} fallback={words} /></bdi>;
     if (format === "channel" && !("lit" in child)) return <bdi key={index}><ChannelMentions value={value} fallback={words} /></bdi>;

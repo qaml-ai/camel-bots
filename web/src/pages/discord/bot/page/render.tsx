@@ -1,7 +1,7 @@
 import { Component, createContext, Fragment, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent, type PointerEvent, type ReactNode, type RefObject } from "react";
 import { ChevronRight, CircleAlert, Inbox, RefreshCw, Search, Siren, TriangleAlert } from "lucide-react";
 import { Tabs as TabsPrimitive } from "radix-ui";
-import { isPageNode, PAGE_KIT, PAGE_LIMITS, PAGE_MISSING_TEXT, resolvePath, resolveProps, resolveValue, type PageNode, type PageProp, type PageResolver, type PageValue } from "@shared/pages";
+import { isPageNode, PAGE_KIT, PAGE_LIMITS, PAGE_MISSING_TEXT, resolvePath, resolveProps, resolveValue, type PageFormat, type PageNode, type PageProp, type PageResolver, type PageValue } from "@shared/pages";
 import { Button } from "@/components/ui/button";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
@@ -28,7 +28,7 @@ import { UnsavedGuarded, useUnsavedGuard } from "./unsaved-guard";
 import { RowWindow, useWindows, windowLayout, windowsOf, WindowsContext, type Windows } from "./window";
 /* ---- Kit 4: switch, reorder, role pills, markdown, tab counts */
 import { ChannelMentions, channelWords, Markdown, MarkdownLine, RoleMentions, roleWords, wordsOfMarkdown } from "./markdown-view";
-import { isControl, valueFormat, type ShownFormat } from "./message";
+import { isControl } from "./message";
 import { LiveLine, reorderSpec, useReorder, type Reorder } from "./reorder";
 import { SwitchRow, SwitchView } from "./switch";
 
@@ -360,8 +360,8 @@ const SIZE = { sm: "text-xs", md: "text-sm", lg: "text-base font-semibold text-d
 const TONE = { default: "", muted: "text-muted-foreground", success: "text-dc-green-text", warning: "text-warning", danger: "text-dc-red-soft" } as const;
 
 const asText = (value: unknown) => (value === undefined || value === null ? undefined : plain(value));
-/** The formats this renderer draws. Kit 4 adds Discord's markdown and a role's mention, on Texts and Table columns. */
-const FORMATS: readonly ShownFormat[] = ["number", "percent", "date", "datetime", "relative", "duration", "user", "markdown", "role", "channel"];
+/** The formats this renderer draws. Kit 4 adds markdown, and role and channel mentions, on Texts and columns. */
+const FORMATS: readonly PageFormat[] = ["number", "percent", "date", "datetime", "relative", "duration", "user", "markdown", "role", "channel"];
 const pick = <T extends string>(value: unknown, allowed: readonly T[]): T | undefined => allowed.find(option => option === value);
 const rowsOf = (value: unknown): unknown[] => (Array.isArray(value) ? value : []);
 const limitOf = (value: unknown) => Math.min(PAGE_LIMITS.rows, Math.max(1, typeof value === "number" && Number.isFinite(value) ? Math.floor(value) : PAGE_LIMITS.rowsDefault));
@@ -805,9 +805,7 @@ function Ready({ node, scope, data }: { node: PageNode; scope: Scope; data: read
   useEffect(() => {
     if (missing) for (const path of missing.split("\n")) host.reportMissing?.(path);
   }, [missing, host]);
-  // Kit 4: "channel" is drawn by Text (as Discord's #channel mention) and shows as written everywhere else.
-  const shownFormat = pick<ShownFormat>(props.format, FORMATS);
-  const format = valueFormat(shownFormat);
+  const format = pick<PageFormat>(props.format, FORMATS);
   const listColumns = useContext(ListColumnsContext);
   const messageRanks = useContext(MessageRanksContext), markdownRanks = useContext(MarkdownRanksContext), rowIndex = useContext(RowIndexContext);
   // Kit 3: a Progress (progress.tsx). On the page by itself it is a card; after another one, they share one (Blocks).
@@ -853,7 +851,7 @@ function Ready({ node, scope, data }: { node: PageNode; scope: Scope; data: read
       const hang = hangOf(text);
       // A fact's value keeps its tone and its format; its size is the fact's. Each value in a box of its own direction.
       return <p className={cn("whitespace-pre-wrap break-words", SIZE[place === "fact" ? "md" : pick(props.size, ["sm", "md", "lg"]) ?? "md"], tone, hang && "dash-hang")}
-        style={hang ? { "--hang": hang } as CSSProperties : undefined}>{veil(textParts(node.c, at, shownFormat === "channel" ? shownFormat : format, locale))}</p>;
+        style={hang ? { "--hang": hang } as CSSProperties : undefined}>{veil(textParts(node.c, at, format, locale))}</p>;
     }
     case "Stat": {
       const label = asText(props.label) ?? "", value = formatPageValue(props.value, format, locale), hint = asText(props.hint);
@@ -973,7 +971,7 @@ function LinkPart({ node, props }: { node: PageNode; props: Record<string, unkno
  * label (`tag` names its tone's), or a link into Discord (`channel`, and `message`, name the ids' fields). One kind.
  */
 interface Column {
-  key: string; label: string; format?: ShownFormat; align: "start" | "end"; avatar?: string; tag?: string; channel?: string; message?: string;
+  key: string; label: string; format?: PageFormat; align: "start" | "end"; avatar?: string; tag?: string; channel?: string; message?: string;
   /** Kit 3: a bar of `key` over this field (the most), and words after a value ("2,500 coins"). */
   progress?: string; unit?: string;
 }
@@ -986,7 +984,7 @@ function columnsOf(value: unknown): Column[] {
     if (typeof c.key !== "string") return [];
     const avatar = fieldName(c.avatar), tag = avatar ? undefined : fieldName(c.tag), channel = avatar || tag ? undefined : fieldName(c.channel);
     const progress = avatar || tag || channel ? undefined : fieldName(c.progress);
-    const format = avatar || tag || channel || progress ? undefined : pick<ShownFormat>(c.format, FORMATS);
+    const format = avatar || tag || channel || progress ? undefined : pick<PageFormat>(c.format, FORMATS);
     // A unit follows a number or a bar, never a time, a person or a label.
     const unit = avatar || tag || channel || (format && format !== "number" && format !== "percent") ? undefined : unitOf(c.unit);
     return [{ key: c.key, label: typeof c.label === "string" ? c.label : c.key, format,
@@ -1021,19 +1019,18 @@ function Cell({ column, row, locale }: { column: Column; row: unknown; locale: s
   // Kit 3: a bar, and a unit after a value.
   if (column.progress) return <ProgressCell value={field(column.key)} max={field(column.progress)} unit={column.unit} label={column.label} locale={locale} t={t} />;
   // Kit 4: Discord's markdown on one line, cut with "…"; a role as Discord's mention of it.
-  const shown = valueFormat(column.format);
-  if (column.format === "markdown") return <MarkdownLine source={formatPageValue(field(column.key), shown, locale)} />;
-  if (column.format === "role") return <span className="dash-cell-text"><RoleMentions value={field(column.key)} fallback={formatPageValue(field(column.key), shown, locale)} /></span>;
+  if (column.format === "markdown") return <MarkdownLine source={formatPageValue(field(column.key), column.format, locale)} />;
+  if (column.format === "role") return <span className="dash-cell-text"><RoleMentions value={field(column.key)} fallback={formatPageValue(field(column.key), column.format, locale)} /></span>;
   // Kit 4: a channel id as Discord's #channel mention, named by the server ("No Access" where this viewer can't see it).
-  if (column.format === "channel") return <span className="dash-cell-text"><ChannelMentions value={field(column.key)} fallback={formatPageValue(field(column.key), shown, locale)} /></span>;
-  return <span className="dash-cell-text">{withUnit(formatPageValue(field(column.key), shown, locale), column.unit)}</span>;
+  if (column.format === "channel") return <span className="dash-cell-text"><ChannelMentions value={field(column.key)} fallback={formatPageValue(field(column.key), column.format, locale)} /></span>;
+  return <span className="dash-cell-text">{withUnit(formatPageValue(field(column.key), column.format, locale), column.unit)}</span>;
 }
 
 /** Kit 4: a cell's words as a screen reader hears them, for the name of its row's handle ("Move @Moderators"). */
 function cellWords(column: Column | undefined, row: unknown, locale: string, mentions: PageMentions, deleted: string, locked: string): string {
   if (!column) return "";
   const value = resolvePath(row, keyPath(column.key));
-  const words = formatPageValue(value, valueFormat(column.format), locale);
+  const words = formatPageValue(value, column.format, locale);
   if (column.format === "role") return roleWords(value, mentions.roles, deleted) ?? words;
   if (column.format === "channel") return channelWords(value, mentions.channels, locked) ?? words;
   if (column.format === "markdown") return wordsOfMarkdown(words);
