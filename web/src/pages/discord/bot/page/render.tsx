@@ -95,12 +95,14 @@ function PageRoot() {
   const shown = open ? windows.get(open.id) : undefined;
   // Kit 3: a page's Messages beyond its budget draw folded (MESSAGE_BUDGET), ranked once from the tree.
   const ranks = useMemo(() => rankMessages(host.tree.root), [host.tree]);
-  return <WindowsContext.Provider value={api}><MessageRanksContext.Provider value={ranks}>
+  // Kit 4: a page's markdown Texts beyond theirs draw as one line (MARKDOWN_BUDGET).
+  const markdownRanks = useMemo(() => rankMessages(host.tree.root, isMarkdownText), [host.tree]);
+  return <WindowsContext.Provider value={api}><MessageRanksContext.Provider value={ranks}><MarkdownRanksContext.Provider value={markdownRanks}>
     {/* Kit 4: the hidden line a list put in order by hand speaks through (reorder.tsx). A row's window has its own. */}
     <LiveLine><NodeView node={host.tree.root} scope={null} /></LiveLine>
     {/* The window's Messages that read its row get the names its list was answered with. */}
     {open && shown ? <MentionsContext.Provider value={open.mentions ?? {}}><WindowView key={open.at} node={shown} row={open.row} from={open.from} onClose={() => setOpen(null)} /></MentionsContext.Provider> : null}
-  </MessageRanksContext.Provider></WindowsContext.Provider>;
+  </MarkdownRanksContext.Provider></MessageRanksContext.Provider></WindowsContext.Provider>;
 }
 
 /**
@@ -394,6 +396,15 @@ function hangOf(text: string): string | undefined {
  * head and a line, opened on a press.
  */
 export const MESSAGE_BUDGET = 40;
+/**
+ * Kit 4 (security review a2, finding 5): how many markdown Texts a page draws whole, counted as Messages are
+ * (`rankMessages`, a template's once for each row its list may draw). Data a member wrote can hold a thousand spoilers
+ * or time chips in one Text; past this many, a Text is one line cut by whole pieces (`MarkdownLine`, at most 160
+ * pieces), its whole words in the tip.
+ */
+export const MARKDOWN_BUDGET = 100;
+const isMarkdownText = (node: PageNode) => node.t === "Text" && litOf(node.p?.format) === "markdown" && node.p?.quote === undefined;
+const MarkdownRanksContext = createContext<ReadonlyMap<PageNode, MessageRank>>(new Map());
 type MessageRank = { at: number; perRow: number };
 const MessageRanksContext = createContext<ReadonlyMap<PageNode, MessageRank>>(new Map());
 /** The row of the List a part is drawn in: 0 outside one. */
@@ -414,13 +425,13 @@ function rowsMost(node: PageNode): number {
  * Messages are walked, and the places of the rest of the rows its list may draw are kept for them. So the budget is
  * the whole page's, however many lists share it. The compiler refuses a list inside a template.
  */
-function rankMessages(root: PageNode): Map<PageNode, MessageRank> {
+function rankMessages(root: PageNode, isPart: (node: PageNode) => boolean = isMessageNode): Map<PageNode, MessageRank> {
   const out = new Map<PageNode, MessageRank>();
   let next = 0;
-  const count = (node: PageNode | undefined): number => (!node ? 0 : (isMessageNode(node) ? 1 : 0) + kidsOf(node).reduce((sum, kid) => sum + count(kid), 0) + count(node.row));
+  const count = (node: PageNode | undefined): number => (!node ? 0 : (isPart(node) ? 1 : 0) + kidsOf(node).reduce((sum, kid) => sum + count(kid), 0) + count(node.row));
   const walk = (node: PageNode | undefined, perRow: number) => {
     if (!node) return;
-    if (isMessageNode(node)) out.set(node, { at: next++, perRow });
+    if (isPart(node)) out.set(node, { at: next++, perRow });
     for (const kid of kidsOf(node)) walk(kid, perRow);
     if (!node.row) return;
     // A Window's content is drawn once, for the row it was opened from.
@@ -793,7 +804,7 @@ function Ready({ node, scope, data }: { node: PageNode; scope: Scope; data: read
   }, [missing, host]);
   const format = pick<PageFormat>(props.format, FORMATS);
   const listColumns = useContext(ListColumnsContext);
-  const messageRanks = useContext(MessageRanksContext), rowIndex = useContext(RowIndexContext);
+  const messageRanks = useContext(MessageRanksContext), markdownRanks = useContext(MarkdownRanksContext), rowIndex = useContext(RowIndexContext);
   // Kit 3: a Progress (progress.tsx). On the page by itself it is a card; after another one, they share one (Blocks).
   if ((node.t as string) === "Progress") return <ProgressView value={props.value} max={props.max} label={textOf(props.label)} hint={textOf(props.hint)} tone={props.tone} format={format} unit={unitOf(props.unit)} icon={props.icon}
     locale={locale} t={t} card={place === "page"} row={place === "row"} />;
@@ -824,8 +835,15 @@ function Ready({ node, scope, data }: { node: PageNode; scope: Scope; data: read
       const veil = (words: ReactNode) => (isSpoiler(node) ? <Spoiler>{words}</Spoiler> : words);
       // Someone's words: the quote's bar, the words whole outside a row, in their own direction (spec 9.2).
       if (node.p?.quote !== undefined) return text ? <blockquote dir="auto" className={cn("dash-quote is-whole", tone)}>{veil(text)}</blockquote> : null;
-      // Kit 4: Discord's markdown, drawn as a message's words are (markdown-view.tsx), at the Text's size and tone.
-      if (format === "markdown") return text ? <div className={cn("dash-text-md", SIZE[place === "fact" ? "md" : pick(props.size, ["sm", "md", "lg"]) ?? "md"], tone)}><Markdown source={text} page /></div> : null;
+      // Kit 4: Discord's markdown, drawn as a message's words are (markdown-view.tsx), at the Text's size and tone;
+      // past the page's budget, one line (MARKDOWN_BUDGET).
+      if (format === "markdown") {
+        if (!text) return null;
+        const size = SIZE[place === "fact" ? "md" : pick(props.size, ["sm", "md", "lg"]) ?? "md"];
+        const rank = markdownRanks.get(node);
+        if (rank !== undefined && rank.at + rowIndex * rank.perRow >= MARKDOWN_BUDGET) return <p className={cn("dash-text-md is-line", size, tone)}><MarkdownLine source={text} /></p>;
+        return <div className={cn("dash-text-md", size, tone)}><Markdown source={text} page /></div>;
+      }
       // Kit 3: a line that starts with a list's mark ("1. ", "- ") hangs its wrapped lines under its words.
       const hang = hangOf(text);
       // A fact's value keeps its tone and its format; its size is the fact's. Each value in a box of its own direction.
@@ -1139,21 +1157,31 @@ export function markScrolled(wrap: HTMLElement, scrolled = false) {
   scrollTimers.set(wrap, setTimeout(() => mark("scrolling", false), 900));
 }
 /**
- * Kit 4: a table's markdown columns (`format="markdown"`, not the pinned first) are 240px at most, and give up width,
- * down to 160px, before the table has to scroll (`--dash-md-max`, index.css): a row's last column (its switch, its
- * buttons) stays in sight in the chat's narrow window. Worked out again from 240px each time the table changes size.
+ * Kit 4: a table's markdown columns (`format="markdown"`, not the pinned first) take the room their column has, and a
+ * line is cut only at its edge (`--dash-md-max`, index.css). Only when the table would be wider than its box are they
+ * held to 240px, and then down to 160px, before the table has to scroll: a row's last column (its switch, its
+ * buttons) stays in sight in the chat's narrow window. When the 240px fits, the cap is raised to the narrowest such
+ * column's own width, so no cell is cut short of its column's edge. Worked out from the start each time the table
+ * changes size.
  */
 export function fitMarkdownColumns(wrap: HTMLElement) {
-  const count = wrap.querySelectorAll(":scope > table > thead th.dash-md-col").length;
-  if (!count) return;
-  const set = (most: number) => { if (most >= 240) wrap.style.removeProperty("--dash-md-max"); else wrap.style.setProperty("--dash-md-max", `${most}px`); };
+  const heads = [...wrap.querySelectorAll<HTMLElement>(":scope > table > thead th.dash-md-col")];
+  if (!heads.length) return;
+  const set = (most: number | null) => { if (most === null) wrap.style.setProperty("--dash-md-max", "none"); else wrap.style.setProperty("--dash-md-max", `${most}px`); };
+  const over = () => wrap.scrollWidth - wrap.clientWidth;
+  set(null);
+  if (over() <= 0) return;
   set(240);
-  let over = wrap.scrollWidth - wrap.clientWidth;
-  if (over <= 0) return;
-  const most = Math.max(160, 240 - Math.ceil(over / count));
+  const left = over();
+  if (left <= 0) {
+    // It fits with room to spare: each column is at least 240px; the cap goes up to the narrowest one's words' room.
+    const room = Math.min(...heads.map(head => { const style = getComputedStyle(head); return head.getBoundingClientRect().width - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight); }));
+    if (room > 240) set(Math.floor(room));
+    return;
+  }
+  const most = Math.max(160, 240 - Math.ceil(left / heads.length));
   set(most);
-  over = wrap.scrollWidth - wrap.clientWidth;
-  if (over > 0 && most > 160) set(160);
+  if (over() > 0 && most > 160) set(160);
 }
 
 /** The thumb dragged with a pointer scrolls the table, as a scrollbar's does. */

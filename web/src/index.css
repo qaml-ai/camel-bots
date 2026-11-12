@@ -2796,12 +2796,12 @@
     .dash-grip { transition: none; }
   }
   html.dash-dragging, html.dash-dragging * { cursor: grabbing !important; user-select: none !important; -webkit-user-select: none !important; }
-  /* Where a dragged row lands: Discord's 2px blurple line, under the dragged copy, over the rows. */
-  .dash-drop-line { position: absolute; z-index: 2; height: 2px; border-radius: 1px; background: var(--brand); pointer-events: none; }
-  /* While a row is dragged its copy follows the pointer, see-through (85%), so the line and the row it covers show;
-     the row itself stays in its place at 40% (row-drag.ts: `liftedCopy`, `data-drag-ghost`). Any list that uses the
-     drag gets these. */
-  .dash-drag-copy { position: absolute; z-index: 3; margin: 0; opacity: 0.85; pointer-events: none; }
+  /* Where a dragged row lands: Discord's 2px blurple line, the strongest mark on screen, over the rows and the copy. */
+  .dash-drop-line { position: absolute; z-index: 4; height: 2px; border-radius: 1px; background: var(--brand); pointer-events: none; }
+  /* While a row is dragged its copy follows the pointer, solid (its fill, edge lines and shadow), so the row it covers
+     never shows through; the row itself stays in its place at 40% (row-drag.ts: `liftedCopy`, `data-drag-ghost`). Any
+     list that uses the drag gets these. */
+  .dash-drag-copy { position: absolute; z-index: 3; margin: 0; opacity: 1; pointer-events: none; }
   [data-drag-ghost] { opacity: 0.4; }
 
   /* In a table the handle has a narrow column of its own, pinned with the first column, which stays pinned beside it. */
@@ -2856,7 +2856,7 @@
   .dash-md-shown .dash-dcm-mention { display: inline-block; }
   .dash-cell-md .dash-dcm-code { white-space: nowrap; }
   .dash-table .dash-pin .dash-cell-md:not(:where([data-room~="560"] *)) { max-width: 120px; }
-  :is(.dash-row, .dash-meta, .dash-open-lead) .dash-cell-md { max-width: 100%; }
+  :is(.dash-row, .dash-meta, .dash-open-lead, .dash-text-md.is-line) .dash-cell-md { max-width: 100%; }
 
   /* A tab's count: Discord's red badge after its title, 16px tall, 12px bold white numbers. */
   .dash-tab-count {
