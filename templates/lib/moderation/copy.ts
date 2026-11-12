@@ -224,6 +224,8 @@ export const REPLY = {
   warned: (mention: string, n: number) => `Gave ${mention} a strike. They have ${n} now.`,
   stepRan: (n: number, length: string) => `That's ${plural(n, "strike")}, so they're timed out for ${length}.`,
   stillBanned: (why: string) => `They're still banned. ${why}`,
+  /** Undo or Accept on a ban case a newer ban or unban changed since: nothing is lifted, as that case is the one that counts. */
+  banChanged: (unban: string) => `Their ban changed since, so it stays as it is. To lift it, use ${unban} or the newer case.`,
   timeoutChanged: "Their timeout changed since, so it stays.", timeoutOver: "Their timeout had already ended.",
   /** A read of their timeout that Discord didn't answer: refused before anything changes, as nothing is lifted blind. */
   noAnswer: "Discord didn't answer. Try again in a minute.",
@@ -385,7 +387,7 @@ export const PAGE = {
     "discord-timeout": "Timed out in Discord by", "discord-unban": "Unbanned in Discord by",
   } as Readonly<Record<string, string>>,
   stands: {
-    open: "Nobody has looked yet.", still: "It still stands.", marked: "Marked a right call.",
+    open: "Nobody has looked yet.", still: "It still stands.", marked: "Marked a right call.", banChanged: "A newer case changed this ban.",
     right: (who: string) => `${who} said it was the right call.`,
     joke: (who: string) => `${who} said it was a joke.`,
     fine: (who: string) => `${who} said it was fine.`,
@@ -405,6 +407,8 @@ export const PAGE = {
   /** A staff timeout's Undo and Accept lift it only while it is the case's own. */
   timeoutUnlessChanged: "Their timeout is lifted, unless it was changed since.", timeoutEnded: "Their timeout already ended, so nothing is lifted.",
   unbannedInvite: "They're unbanned. They need an invite to join again.",
+  /** A ban case a newer ban or unban changed since: Undo and Accept leave the ban as it is. */
+  banChanged: (unban: string) => `Their ban changed since, so it stays as it is. To lift it, use ${unban} in Discord or the newer case.`,
   alsoBack: (back: number, others: number) => `This also puts back ${back < others ? `${back} of the other ${others} messages` : others === 1 ? "the other message" : `the other ${others} messages`} removed with it.`,
   alsoUndone: (n: number) => `This also undoes ${n === 1 ? "the other removal" : `the other ${n} removals`} made with it.`,
   /** A scam's cleanup: the member's other messages of its last 10 minutes, which Undo and Accept put back too. */
@@ -452,5 +456,6 @@ export const PAGE = {
   notDone: {
     timeout: "They couldn't be timed out.", kick: "They couldn't be kicked.", ban: "They couldn't be banned.",
     unban: "Their ban couldn't be lifted.", delete: "A message couldn't be deleted.", back: "A message couldn't be put back.",
+    banStays: "Their ban changed since, so it stays as it is.",
   },
 };

@@ -67,7 +67,8 @@ export const refusedWords = (refused: Refusal, retry: string) => (refused.why ==
  */
 export async function liftStepBan(ctx: Ctx, core: ModCore, server: Server, strike: Case, by: { id: string; name: string }, to: string): Promise<boolean | string> {
   const ban = stepBanOf(strike);
-  if (!ban || !(await handle(ctx, server.guild, [ban], ["right"], to, by.id))) return false;
+  // Only a ban that still stands is the step's to lift: one a newer ban or unban changed since is that case's.
+  if (!ban || !(await standingBans(ctx, server.guild, [strike])).has(ban) || !(await handle(ctx, server.guild, [ban], ["right"], to, by.id))) return false;
   const may = await mayDo(ctx, server, by.id, "ban");
   const refused = may ? await removeMember(ctx, server, "unban", { id: strike.user_id, name: strike.user_name }, auditReason("Undone", by.name, ban)) : null;
   if (may && (!refused || refused.why === "gone")) return true;
@@ -78,16 +79,23 @@ export async function liftStepBan(ctx: Ctx, core: ModCore, server: Server, strik
 /** The case of the ban a strike's step made, kept on the strike (0: none). */
 const stepBanOf = (c: Pick<Case, "notes">) => (JSON.parse(c.notes || "{}") as Partial<CardNotes>).ban ?? 0;
 
-/** Of these cases' step bans, those that still stand (their case still a right call), in one read: what Undo or Accept would lift. */
-export async function standingBans(ctx: Ctx, guild: string, cases: readonly Pick<Case, "notes">[]): Promise<Set<number>> {
-  const ids = [...new Set(cases.map(stepBanOf).filter(id => id > 0))];
-  if (!ids.length) return new Set();
-  const rows = await ctx.sql.query<{ case_id: number }>("select case_id from moderation_cases where guild_id = ? and case_id in (select value from json_each(?)) and status = 'right'", guild, JSON.stringify(ids));
+/**
+ * Of these cases' bans (a ban's own case, or the ban a strike's step made), those that still stand, in one read: what
+ * Undo or Accept would lift. A ban stands while it is the member's newest ban or unban here (one since, by anyone, is
+ * that case's now), and a step's ban while its case is a right call.
+ */
+export async function standingBans(ctx: Ctx, guild: string, cases: readonly Pick<Case, "notes" | "kind" | "case_id">[]): Promise<Set<number>> {
+  const steps = [...new Set(cases.map(stepBanOf).filter(id => id > 0))], own = [...new Set(cases.filter(c => c.kind === "ban").map(c => c.case_id))];
+  if (!steps.length && !own.length) return new Set();
+  const rows = await ctx.sql.query<{ case_id: number }>(
+    `select b.case_id from moderation_cases b where b.guild_id = ? and ((b.case_id in (select value from json_each(?)) and b.status = 'right') or b.case_id in (select value from json_each(?)))
+       and not exists (select 1 from moderation_cases n where n.guild_id = b.guild_id and n.user_id = b.user_id and n.case_id > b.case_id and n.kind in ('ban', 'discord-ban', 'unban', 'discord-unban'))`,
+    guild, JSON.stringify(steps), JSON.stringify(own));
   return new Set(rows.map(row => row.case_id));
 }
 
-/** Whether undoing or accepting a case lifts a ban: a ban's own case, or a strike whose step's ban still stands (`standing`, from standingBans). */
-export const unbans = (c: Pick<Case, "kind" | "notes">, standing: ReadonlySet<number>) => c.kind === "ban" || standing.has(stepBanOf(c));
+/** Whether undoing or accepting a case lifts a ban: a ban's own case, or a strike whose step's ban, while it still stands (`standing`, from standingBans). */
+export const unbans = (c: Pick<Case, "kind" | "notes" | "case_id">, standing: ReadonlySet<number>) => standing.has(c.kind === "ban" ? c.case_id : stepBanOf(c));
 
 /** A member's timeout as Discord has it now (`until`: none when they have none, or aren't in the server). */
 export type TimeoutNow = { until?: number };

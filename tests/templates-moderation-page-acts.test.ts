@@ -419,6 +419,42 @@ test("Undo, Accept, Remove strike and Allow appeals: never on one's own case, an
   } finally { rig.close(); }
 });
 
+// Security round three, ruling 42: an old ban case lifts only its own ban, never one a newer case made.
+test("A 1-day ban that ran out, then a 7-day ban: Undo on the old ban's card and Accept on its appeal on the page lift nothing, and say the ban changed since; the window says so before; the new ban stands", options, async () => {
+  const rig = await rigWith();
+  try {
+    decideWith(rig, {});
+    ok(await rig.command("mod ban", { member: IDS.bo, reason: "spam", for: "1" }));
+    const old = lastCase(rig, IDS.bo);
+    ok(all(await fireTimers(rig, "unban")));
+    ok(await rig.command("mod ban", { member: IDS.bo, reason: "spam again", for: "7" }));
+    const now = lastCase(rig, IDS.bo);
+    assert.ok(now > old, "a newer ban");
+    const changed = "Their ban changed since, so it stays as it is. To lift it, use /unban in Discord or the newer case.";
+    const window = await rig.pageAs("owner", "data", "moderation_case", { case: old });
+    ok(window);
+    const detail = window.outcome.result as Record<string, unknown>;
+    assert.deepEqual([detail.stands_line, detail.can_undo, detail.undo_line], ["A newer case changed this ban.", true, changed]);
+
+    ok(await appealFrom(rig, old, BO));
+    const [row] = (await rowsOf(rig, { view: "appeals" })).filter(found => found.case_id === old);
+    assert.equal(row?.accept_line, `${changed} Bo sees it when they press Check my appeal.`);
+    const unbans = (run: Run) => run.calls.filter(call => call.method === "unban");
+    const card = await press(rig, `moderation:sundo:${old}`, cardOf(rig, old));
+    assert.equal(replyText(card), "Undone. Their ban changed since, so it stays as it is. To lift it, use /unban or the newer case.");
+    const accept = await method(rig, "appeal", { case: old, answer: "accept" });
+    ok(accept);
+    assert.equal(answerText(accept), "Done. Their ban changed since, so it stays as it is.");
+    assert.deepEqual([...unbans(card), ...unbans(accept)], [], "the newer ban is left as it is");
+    assert.deepEqual([statusOf(rig, old), statusOf(rig, now)], ["undone", "right"]);
+    assert.equal(rig.query<{ n: number }>("select count(*) as n from core_timers where module = 'moderation' and kind = 'unban'")[0]!.n, 1, "the new ban's 7 days still end it");
+    // The member reads the answer without "You're unbanned": the ban that stands is the newer one.
+    const checked = await send(rig, { kind: "interaction", guild: null, channel: "200000000000000077", user: BO, customId: `moderation:check:${GUILD}:${old}`, interaction: { id: snowflake(), token: "rig" } });
+    assert.doesNotMatch(replyText(checked), /unbanned/);
+    assert.match(replyText(checked), /accepted your appeal/);
+  } finally { rig.close(); }
+});
+
 // Security round one, ruling 2: Undo on one row of a card undoes every removal on that card, so each row says so.
 test("A flood and a scam link merged on one card: each row says the other is on it, each Undo line says the other message goes back too, and the page's Undo of one row undoes both", options, async () => {
   const rig = await rigWith();

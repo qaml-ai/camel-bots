@@ -123,7 +123,9 @@ a part that didn't go is named after "Done.":
   a joke, Delete it.
 - `moderation_undo`: `case`. Staff; what would unban (a ban, or a strike whose step banned them) needs Ban Members, a
   staff timeout Timeout Members (it is lifted only while it is still the case's, read first: when Discord doesn't
-  answer that read, nothing is done). The card's Undo: on a removal card, every removal on it still open.
+  answer that read, nothing is done). A ban is lifted only while it is the member's newest ban or unban: one a newer
+  case changed is left as it is, and Undo and Accept say so. The card's Undo: on a removal card, every removal on it
+  still open.
 - `moderation_unstrike`: `case`. Staff. History's Remove a strike.
 - `moderation_act`: `member`, `what` (warn, timeout, kick, ban, note), `reason`, `note`, `length`, `delete`. Staff,
   and the action's own: Timeout Members (warn, timeout), Kick Members, Ban Members; a note needs staff only; a bot gets
