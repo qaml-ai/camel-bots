@@ -2744,6 +2744,172 @@
   .dash-dcm-spoiler { background: color-mix(in srgb, var(--dc-text) 17%, transparent); }
   .dash-dcm-spoiler:hover { background: color-mix(in srgb, var(--dc-text) 24%, transparent); }
   .dash-dcm-spoiler.is-shown { background: color-mix(in srgb, var(--dc-text) 10%, transparent); }
+
+  /* Kit 4: parts (switch.tsx, reorder.tsx, render.tsx; docs/design/pages.md, Kit 4). Switches, rows put in order by
+     hand, Discord's markdown and role mentions on a page, tab counts, four columns, and three look fixes: a table
+     that scrolls says so, windows use their width, and a cell's markdown is drawn. */
+
+  /* Switches that follow each other: one card of rows, as Discord's settings lists are; each row is the Settings
+     board's (`.dash-setting.is-switch`). Inside a card's padding and in a row's window, rows with no card around. */
+  .dash-switches { display: flex; flex-direction: column; min-width: 0; }
+  .dash-switches > * + * { border-top: 1px solid var(--border); }
+  .dash-switches.is-bare > .dash-setting { padding: 12px 0; }
+  .dash-switches.is-bare > .dash-setting:first-child { padding-top: 4px; }
+  .dash-switches.is-bare > .dash-setting:last-child { padding-bottom: 4px; }
+  .dash-card > .dash-switches:not(:first-child) { border-top: 1px solid var(--border); }
+  .dash-card > .dash-switches + :is(.dash-card-body, .dash-chart, .dash-form) { padding-top: 16px; border-top: 1px solid var(--border); }
+  /* A switch that takes no press: its words fade with it, as Discord's do. */
+  .dash-setting.is-off > .dash-setting-words { opacity: 0.5; }
+  /* One that couldn't load is a line among the rows, not a box in the card. */
+  .dash-switches > .dash-notice { border: 0; border-radius: 0; }
+  .dash-switch-alone { display: inline-flex; flex: none; vertical-align: middle; }
+  /* A List row that ends on switches alone keeps them at its right at every width: a switch is narrow, and Discord's
+     lists keep theirs there (a row's Buttons go under its words when the row is narrow). */
+  .dash-item.has-end:has(> .dash-row-end > .dash-switch-alone:only-child) { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: 12px; }
+  .dash-item.has-end:has(> .dash-row-end > .dash-switch-alone:only-child) > :not(.dash-grip) { align-self: center; }
+  .dash-switch-skel { display: block; width: 48px; height: 24px; border-radius: 12px; }
+
+  /* A list put in order by hand. Its handle, Discord's six dots, at the row's start: seen when the row is pointed at,
+     while it has the keyboard's focus or is held, and always on a touch screen. A finger gets 40px. */
+  .dash-grip {
+    display: inline-grid;
+    flex: none;
+    place-items: center;
+    width: 20px;
+    height: 32px;
+    padding: 0;
+    border-radius: 4px;
+    color: var(--muted-foreground);
+    opacity: 0;
+    cursor: grab;
+    touch-action: none;
+    user-select: none;
+    -webkit-user-select: none;
+    -webkit-touch-callout: none;
+    transition: opacity 0.1s;
+  }
+  .dash-grip:hover { color: var(--dc-strong); }
+  .dash-grip-dots { width: 16px; height: 16px; }
+  :is(tr, .dash-item):hover .dash-grip, .dash-grip:focus-visible, .dash-grip[aria-pressed="true"], :is(.is-lifted, .is-held) .dash-grip { opacity: 1; }
+  .dash-grip[aria-pressed="true"] { color: var(--dc-strong); cursor: grabbing; }
+  @media (hover: none) {
+    .dash-grip { opacity: 1; }
+  }
+  @media (pointer: coarse) {
+    .dash-grip { width: 32px; height: 40px; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .dash-grip { transition: none; }
+  }
+  html.dash-dragging, html.dash-dragging * { cursor: grabbing !important; user-select: none !important; -webkit-user-select: none !important; }
+  /* Where a dragged row lands: Discord's 2px blurple line. */
+  .dash-drop-line { position: absolute; z-index: 4; height: 2px; border-radius: 1px; background: var(--brand); pointer-events: none; }
+
+  /* In a table the handle has a narrow column of its own, pinned with the first column, which stays pinned beside it. */
+  .dash-table-wrap.has-grip { --dash-grip: 32px; }
+  .dash-table :is(td, th).dash-grip-cell { width: var(--dash-grip); min-width: var(--dash-grip); padding: 0 0 0 8px; }
+  .dash-table .dash-grip-cell + :is(td, th) { padding-left: 4px; }
+  .dash-table .dash-grip-cell.dash-pin + .dash-pin { left: var(--dash-grip); }
+  .dash-table .dash-grip-cell.dash-pin + .dash-rank.dash-pin + .dash-pin { left: calc(var(--dash-grip) + var(--dash-pin-left, var(--dash-rank))); }
+  .dash-window-body .dash-table-wrap.has-grip { --dash-grip: 24px; }
+  .dash-window-body .dash-table :is(td, th).dash-grip-cell { padding-left: 0; }
+  @media (pointer: coarse) {
+    .dash-table-wrap.has-grip { --dash-grip: 40px; }
+    .dash-table :is(td, th).dash-grip-cell { padding-left: 4px; }
+  }
+  /* The row being dragged lifts: the menu's fill and a shadow, over the rows it passes. */
+  .dash-table tr:is(.is-lifted, .is-held) { position: relative; z-index: 3; }
+  .dash-table tr:is(.is-lifted, .is-held) > td, .dash-table tbody tr:is(.is-lifted, .is-held):hover > td { background: var(--popover); }
+  .dash-table tr:is(.is-lifted, .is-held) > td { box-shadow: inset 0 1px 0 var(--dc-window-border), inset 0 -1px 0 var(--dc-window-border); }
+  .dash-table tr.is-lifted { filter: drop-shadow(0 6px 12px rgb(0 0 0 / 45%)); }
+
+  /* In a list it sits in the row's left edge, the row's words 40px in. */
+  .dash-list.has-grip { position: relative; }
+  .dash-list.has-grip > .dash-item { position: relative; padding-left: 40px; }
+  .dash-list.has-grip > .dash-item > .dash-grip { position: absolute; top: 50%; left: 12px; translate: 0 -50%; }
+  .dash-list.has-grip > .dash-drop-line { left: 0; right: 0; }
+  .dash-list.has-grip > .dash-item:is(.is-lifted, .is-held), .dash-list.has-grip > .dash-item:is(.is-lifted, .is-held):hover { z-index: 3; background: var(--popover); }
+  .dash-list.has-grip > .dash-item.is-lifted { box-shadow: 0 8px 24px rgb(0 0 0 / 50%); }
+  .dash-window-body .dash-list.has-grip > .dash-item { padding-left: 28px; }
+  .dash-window-body .dash-list.has-grip > .dash-item > .dash-grip { left: 0; }
+  @media (pointer: coarse) {
+    .dash-list.has-grip > .dash-item { padding-left: 48px; }
+    .dash-list.has-grip > .dash-item > .dash-grip { left: 8px; }
+    .dash-window-body .dash-list.has-grip > .dash-item { padding-left: 36px; }
+  }
+  /* Message rows laid in the list's own columns (a wide card): the list's first column, its left edge, holds the
+     handle. The same columns as kit 2's, with 24px for it in place of 0. */
+  .dash-list.has-grip.is-msgs:where(:not(.has-tag.has-acts)):where(.has-tag, .has-acts, .has-go):where([data-room~="720"] *) { grid-template-columns: 24px 40px minmax(0, 1fr) auto 0; }
+  .dash-list.has-grip.is-msgs.has-tag.has-go:not(.has-acts):where([data-room~="720"] *) { grid-template-columns: 24px 40px minmax(0, 1fr) 120px 16px 0; }
+  .dash-list.has-grip.is-msgs.has-tag:not(.has-go, .has-acts):where([data-room~="720"] *) { grid-template-columns: 24px 40px minmax(0, 1fr) 120px 0; }
+  .dash-list.has-grip.is-msgs.has-go:not(.has-tag, .has-acts):where([data-room~="720"] *) { grid-template-columns: 24px 40px minmax(0, 1fr) 16px 0; }
+  .dash-list.has-grip.is-msgs.has-tag.has-acts:where([data-room~="840"] *) { grid-template-columns: 24px 40px minmax(0, 1fr) 120px auto 0; }
+
+  /* Discord's markdown in a page's Text (spec 7), at the Text's own size, and in a Table cell on one line, cut with "…". */
+  .dash-text-md { --dcm-tint: var(--dc-text); min-width: 0; overflow-wrap: break-word; }
+  .dash-cell-md { --dcm-tint: var(--dc-text); display: inline-block; max-width: 240px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: middle; }
+  .dash-cell-md .dash-dcm-code { white-space: nowrap; }
+  .dash-table .dash-pin .dash-cell-md:not(:where([data-room~="560"] *)) { max-width: 120px; }
+  :is(.dash-row, .dash-meta, .dash-open-lead) .dash-cell-md { max-width: 100%; }
+
+  /* A tab's count: Discord's red badge after its title, 16px tall, 12px bold white numbers. */
+  .dash-tab-count {
+    display: inline-block;
+    min-width: 16px;
+    height: 16px;
+    margin-left: 2px;
+    padding: 0 4px;
+    border-radius: 8px;
+    background: var(--dc-red-text);
+    color: #fff;
+    font-size: 12px;
+    line-height: 16px;
+    font-weight: 700;
+    text-align: center;
+    vertical-align: 1px;
+    font-variant-numeric: tabular-nums;
+  }
+
+  /* `<Section columns={4}>`: two across, four once there is the room. A List alone in one: its rows as cards. */
+  @container dash (min-width: 320px) {
+    .dash-cols-4 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  }
+  @container dash (min-width: 720px) {
+    .dash-cols-4 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  }
+  @container dash (min-width: 560px) {
+    .dash-list.dash-cards-4 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  }
+  @container dash (min-width: 960px) {
+    .dash-list.dash-cards-4 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  }
+
+  /* Look fix (probe R1): a table that scrolls sideways says so at rest. Its cut edge fades over 64px, and its bar shows
+     a faint track with the thumb on it, clearer while pointed at or scrolling, on a phone too. */
+  .dash-table-wrap[data-more] {
+    -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 64px), transparent);
+    mask-image: linear-gradient(to right, #000 calc(100% - 64px), transparent);
+  }
+  .dash-table-bar::before { content: ""; position: absolute; right: 0; bottom: 3px; left: 0; height: 6px; border-radius: 3px; background: rgb(255 255 255 / 6%); }
+  .dash-table-wrap > .dash-table-bar > .dash-table-thumb, .dash-table-wrap:hover:not([data-scrolling]) > .dash-table-bar > .dash-table-thumb { opacity: 1; background: color-mix(in srgb, var(--foreground) 34%, transparent); }
+  .dash-table-wrap:is(:hover, [data-scrolling]) > .dash-table-bar > .dash-table-thumb { background: color-mix(in srgb, var(--foreground) 52%, transparent); }
+
+  /* Look fix (probe R3): a row's window lays its columns out by its own width (550px inside a computer's window), so
+     facts, tiles and words stay side by side down to about 160px each. Columns holding a table, a list, a chart, a
+     form, a message or switches keep one across: those need the whole width. */
+  .dash-window-body { container: dash-win / inline-size; }
+  /* A columns Section in a window is a grid, as on the page (its holder's flex column drew it as one column). */
+  .dash-window-body .dash-win-stack.dash-cols { display: grid; gap: 12px 16px; }
+  /* A tile that is a cell of its own (not in a row of tiles) has its own rows: kit 3's shared rows need the tiles' row. */
+  :not(.dash-stats) > .dash-stat { grid-template-rows: none; }
+  @container dash-win (min-width: 336px) {
+    .dash-window-body :is(.dash-cols-2, .dash-cols-4):not(:has(.dash-table-wrap, .dash-list, .dash-listbox, .dash-chart, .dash-donut, .dash-form, .dash-dcm, .dash-switches)) { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  }
+  @container dash-win (min-width: 512px) {
+    .dash-window-body .dash-cols-3:not(:has(.dash-table-wrap, .dash-list, .dash-listbox, .dash-chart, .dash-donut, .dash-form, .dash-dcm, .dash-switches)) { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+    .dash-window-body .dash-stats-3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+    .dash-window-body .dash-stats-3 > :last-child:nth-child(odd):not(:first-child, .dash-notice) { grid-column: auto; }
+  }
 }
 /* ==== end bot dashboards ==== */
 

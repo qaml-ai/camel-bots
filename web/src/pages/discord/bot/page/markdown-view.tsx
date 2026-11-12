@@ -4,9 +4,9 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 import { cn } from "@/lib/utils";
 import { chatTime, clockOf, dateFormat, imageUrl, relativeFormat } from "./format";
 import { usePageHost } from "./host";
-import { parseInline, parseMarkdown, type MdBlock, type MdInline, type MdTimeStyle } from "./markdown";
+import { flatInline, parseInline, parseMarkdown, parsePageMarkdown, plainText, type MdBlock, type MdInline, type MdTimeStyle } from "./markdown";
 import { useMentions } from "./mentions";
-import { TIP } from "./tip";
+import { isCut, Tip, TIP } from "./tip";
 
 /**
  * Discord's markdown drawn (docs/design/pages.md, Kit 3; spec 6), from markdown.ts's tree into React elements: every
@@ -139,13 +139,7 @@ function Mention({ node }: { node: Extract<MdInline, { k: "user" | "role" | "cha
       const name = bare(mentions.users?.[node.id]);
       return <span className="dash-dcm-mention">@<bdi>{name ?? t("unknown-user")}</bdi></span>;
     }
-    case "role": {
-      const role = mentions.roles?.[node.id];
-      const name = bare(role?.name);
-      if (!role || !name) return <span className="dash-dcm-mention">@<bdi>{t("deleted-role")}</bdi></span>;
-      const color = colorOf(role.color);
-      return <span className={cn("dash-dcm-mention", color && "is-role")} style={color ? { "--role": color } as CSSProperties : undefined}>@<bdi>{name}</bdi></span>;
-    }
+    case "role": return <RoleMention id={node.id} />;
     case "channel": {
       const name = mentions.channels?.[node.id];
       if (typeof name !== "string") return <span className="dash-dcm-mention is-locked"><Lock aria-hidden="true" className="dash-dcm-mention-icon" />{t("No Access")}</span>;
@@ -155,6 +149,59 @@ function Mention({ node }: { node: Extract<MdInline, { k: "user" | "role" | "cha
     case "everyone": return <span className="dash-dcm-mention">@everyone</span>;
     case "here": return <span className="dash-dcm-mention">@here</span>;
   }
+}
+
+/**
+ * A role, as Discord's mention draws it: "@Name" in the role's colour on a 10% wash of it, or blurple when the role has
+ * no colour; one the server couldn't name (deleted, or not this server's) as Discord's "@deleted-role". Names and
+ * colours are the server's (`mentions.roles`), never the bot's data.
+ */
+export function RoleMention({ id }: { id: string }) {
+  const { t } = usePageHost();
+  const role = useMentions().roles?.[id];
+  const name = bare(role?.name);
+  if (!role || !name) return <span className="dash-dcm-mention">@<bdi>{t("deleted-role")}</bdi></span>;
+  const color = colorOf(role.color);
+  return <span className={cn("dash-dcm-mention", color && "is-role")} style={color ? { "--role": color } as CSSProperties : undefined}>@<bdi>{name}</bdi></span>;
+}
+
+/** A role's id in a value: a bare id, or a mention of it (`<@&id>`). null for anything else. */
+export function roleIdOf(value: unknown): string | null {
+  const text = typeof value === "number" && Number.isSafeInteger(value) ? String(value) : typeof value === "string" ? value.trim() : "";
+  const m = /^(?:<@&(\d{15,21})>|(\d{15,21}))$/.exec(text);
+  return m ? m[1] ?? m[2]! : null;
+}
+
+/**
+ * Kit 4, `format="role"` (spec 12): a role id, or a list of them, as Discord's role mentions, one after another. A value
+ * that isn't one is shown as it came, as a tab from before kit 4 shows it.
+ */
+export function RoleMentions({ value, fallback }: { value: unknown; fallback: string }) {
+  const values = Array.isArray(value) ? value : [value];
+  const ids = values.map(roleIdOf);
+  if (!values.length || ids.some(id => id === null)) return <>{fallback}</>;
+  return <>{ids.map((id, at) => <Fragment key={at}>{at ? " " : null}<RoleMention id={id!} /></Fragment>)}</>;
+}
+
+/** The words a role value reads as ("@Moderators"), for a name a screen reader hears. */
+export function roleWords(value: unknown, roles: Record<string, { name: string }> | undefined, deleted: string): string | null {
+  const values = Array.isArray(value) ? value : [value];
+  const ids = values.map(roleIdOf);
+  if (!values.length || ids.some(id => id === null)) return null;
+  return ids.map(id => `@${bare(roles?.[id!]?.name) ?? deleted}`).join(" ");
+}
+
+/** A page's markdown as plain words (mentions left out): a row's name for a screen reader. */
+export const wordsOfMarkdown = (source: string) => plainText(flatInline(parsePageMarkdown(source))).trim();
+
+/**
+ * Kit 4, a Table cell with `format="markdown"` (spec 7): its marks on one line, cut with "…" at the cell's width, the
+ * whole line (as drawn, names included) in the app's tip while it is cut.
+ */
+export function MarkdownLine({ source }: { source: string }) {
+  const nodes = flatInline(parsePageMarkdown(source));
+  if (!nodes.length) return null;
+  return <Tip text={line => (isCut(line) ? { main: line.textContent ?? "" } : null)}><span className="dash-cell-md"><Inline nodes={nodes} /></span></Tip>;
 }
 
 /** `<t:unix:style>`: the time in the viewer's words, on a faint chip, the whole date and time in its tip. */
@@ -228,8 +275,9 @@ export function InlineMarkdown({ source }: { source: string }) {
  * Some Discord markdown, drawn. `size`: a message's own words and a layout's text are 16px; an embed's description and
  * fields 14px. `jumbo`: a message whose words are only emoji draws them large, as Discord does (its content only).
  */
-export function Markdown({ source, size = "message", jumbo, className }: { source: string; size?: "message" | "embed"; jumbo?: boolean; className?: string }) {
-  const blocks = parseMarkdown(source);
+export function Markdown({ source, size = "message", jumbo, page, className }: { source: string; size?: "message" | "embed"; jumbo?: boolean; page?: boolean; className?: string }) {
+  // Kit 4: a page's own Text (`page`) also takes `</name>` as a command.
+  const blocks = page ? parsePageMarkdown(source) : parseMarkdown(source);
   if (!blocks.length) return null;
   return <div className={cn("dash-dcm-md", size === "embed" && "is-small", jumbo && isOnlyEmoji(blocks) && "is-jumbo", className)}><Blocks blocks={blocks} /></div>;
 }

@@ -234,6 +234,8 @@ export function RowWindow({ title, row, from, head, body, foot, buttons, loading
           const at = event.target;
           const outside = at instanceof Element && at !== document.body && !box.current?.contains(at);
           if (outside || (at instanceof HTMLInputElement && at.type === "search" && at.value)) event.preventDefault();
+          // Kit 4: Escape on a row that is held to be moved (reorder.tsx) puts the row back; the window stays.
+          if (at instanceof Element && at.closest('.dash-grip[aria-pressed="true"]')) event.preventDefault();
         }}
         onCloseAutoFocus={event => {
           const to = backTo(from, home.current);

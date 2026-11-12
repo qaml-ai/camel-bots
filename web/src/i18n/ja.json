@@ -3606,5 +3606,13 @@
   "We see your Discord name, picture, email and which servers you're in. We can't read your messages or post as you.": "見えるのは、あなたのDiscordの名前と画像、メールアドレス、参加しているサーバーだけです。あなたのメッセージを読んだり、あなたとして投稿したりはできません。",
   "Sign in again": "もう一度ログイン",
   "Welcome to #{channel}!": "#{channel}へようこそ！",
-  "Try {command} or say “{name}”.": "{command} を試すか、「{name}」と話しかけてみてください。"
+  "Try {command} or say “{name}”.": "{command} を試すか、「{name}」と話しかけてみてください。",
+  "Move {name}": "{name} を移動",
+  "Move": "移動",
+  "Press Space to pick it up, the arrow keys to move it, and Space to drop it. Escape puts it back.": "スペースキーで持ち上げ、矢印キーで動かし、もう一度スペースキーで置きます。Escキーで元の位置に戻ります。",
+  "Picked up {name}.": "{name} を持ち上げました。",
+  "Moved to {at} of {count}.": "{count} 件中 {at} 番目に移動しました。",
+  "Dropped {name}.": "{name} を置きました。",
+  "Put {name} back.": "{name} を元の位置に戻しました。",
+  "Row {at}": "{at} 行目"
 }

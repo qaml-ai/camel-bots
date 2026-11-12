@@ -3606,5 +3606,13 @@
   "We see your Discord name, picture, email and which servers you're in. We can't read your messages or post as you.": "हम आपका Discord नाम, तस्वीर, ईमेल और यह देखते हैं कि आप किन सर्वरों में हैं। हम आपके मैसेज नहीं पढ़ सकते और आपकी ओर से पोस्ट नहीं कर सकते।",
   "Sign in again": "फिर से साइन इन करें",
   "Welcome to #{channel}!": "#{channel} में आपका स्वागत है!",
-  "Try {command} or say “{name}”.": "{command} आज़माएँ या “{name}” कहें।"
+  "Try {command} or say “{name}”.": "{command} आज़माएँ या “{name}” कहें।",
+  "Move {name}": "{name} को खिसकाएँ",
+  "Move": "खिसकाएँ",
+  "Press Space to pick it up, the arrow keys to move it, and Space to drop it. Escape puts it back.": "उठाने के लिए Space दबाएँ, खिसकाने के लिए तीर कुंजियाँ, और रखने के लिए फिर Space। Escape इसे वापस रख देता है।",
+  "Picked up {name}.": "{name} उठाया गया।",
+  "Moved to {at} of {count}.": "{count} में से {at} पर खिसकाया गया।",
+  "Dropped {name}.": "{name} रखा गया।",
+  "Put {name} back.": "{name} वापस रखा गया।",
+  "Row {at}": "पंक्ति {at}"
 }
