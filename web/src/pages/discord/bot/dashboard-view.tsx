@@ -128,7 +128,8 @@ function View({ bot, me }: { bot: Bot; me: Me }) {
           : shown === null ? <p className="text-sm text-muted-foreground">{t("Nothing here yet.")}</p>
           : view.isError ? <LoadError onRetry={() => void view.refetch()} />
           : !view.data ? <PageLoading />
-          : <PageSurface key={`${guild}:${preview}:${as}:${shown}:${view.data.version}`} bot={bot} scope={scope} view={view.data} reload={() => void view.refetch()} />}
+          : <PageSurface key={`${guild}:${preview}:${as}:${shown}:${view.data.version}`} bot={bot} scope={scope} view={view.data} reload={() => void view.refetch()}
+            server={preview ? (testServer.data?.copying ? { name: testServer.data.copying.name, iconUrl: testServer.data.copying.iconUrl } : undefined) : servers.find(one => one.id === guild)} />}
       </DashboardFrame>
     </div>
   </UnsavedGuarded></div>;

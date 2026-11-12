@@ -15,7 +15,7 @@ import { DateField, DateTimeField, DurationField, TimeField } from "./field-date
 import { ChipsField } from "./field-chips";
 import { ColorField, colourText } from "./field-color";
 import { EmojiField } from "./field-emoji";
-import { fieldRoom, FieldListBlock } from "./field-list";
+import { cellFlex, FieldListBlock, fullLine } from "./field-list";
 import { ChoicesField, PickerField, type PickSpec } from "./field-pick";
 import { LivePreview, liveMessageOf } from "./form-preview";
 import { isSomething, plain } from "./format";
@@ -979,9 +979,11 @@ function ButtonWindow({ node, at, label, args, confirm, tone, action, onClose }:
  * is under its label, as every cell's control is. `quiet`: the label and words are there for a screen reader only (a
  * FieldList's rows after the first, side by side under the first row's labels).
  */
-function FieldBox({ field, id, value, busy, problem, problemId, set, alone = false, cell = false, quiet = false }: {
+function FieldBox({ field, id, value, busy, problem, problemId, set, alone = false, cell = false, quiet = false, line = false }: {
   field: FieldSpec; id: string; value: FieldValue; busy: boolean; problem?: string; problemId: string; set: (next: FieldValue) => void;
   alone?: boolean; cell?: boolean; quiet?: boolean;
+  /** A switch in a stacked row's cell: on its label's line, as a Form's own switch is. */
+  line?: boolean;
 }) {
   const labelId = `${id}-label`, hintId = `${id}-hint`;
   const help = field.hint ? <p id={hintId} className="dash-field-help">{field.hint}</p> : null;
@@ -989,13 +991,13 @@ function FieldBox({ field, id, value, busy, problem, problemId, set, alone = fal
   // While the call runs a field keeps its look and its place for the keyboard. It only stops taking changes.
   const state = { required: field.required, readOnly: busy, "aria-invalid": problem ? true : undefined, "aria-describedby": describedBy } as const;
   const look = cn("dash-field", field.required && "is-required", alone && "is-alone", quiet && "is-quiet", cell && "is-cell");
-  if (field.type === "boolean") return cell
+  if (field.type === "boolean") return cell && !line
     ? <div className={cn(look, "is-boolean")}>
       <label className="dash-label" id={labelId} htmlFor={id}>{field.label}</label>
       {help}
       <input id={id} type="checkbox" role="switch" className="dash-switch" checked={value === true} disabled={busy} aria-describedby={field.hint ? hintId : undefined} onChange={event => set(event.target.checked)} />
     </div>
-    : <label className={cn("dash-field dash-field-switch", field.hint && "has-help")}>
+    : <label className={cn("dash-field dash-field-switch", field.hint && "has-help", cell && "is-cell")}>
       {field.hint ? <span className="dash-switch-text"><span className="dash-label">{field.label}</span>{help}</span> : <span className="dash-label">{field.label}</span>}
       <input id={id} type="checkbox" role="switch" className="dash-switch" checked={value === true} disabled={busy} aria-describedby={field.hint ? hintId : undefined} onChange={event => set(event.target.checked)} />
     </label>;
@@ -1041,6 +1043,8 @@ export function FormBlock({ node, at, props, place = "page" }: { node: PageNode;
   const [values, setValues] = useState<Record<string, FieldValue>>({});
   const [rows, setRows] = useState<Record<string, ListRow[]>>({});
   const made = useRef(0);
+  // How many saves worked: a live preview asks again at once after each, with what the form shows then.
+  const [saves, setSaves] = useState(0);
   // The rows as they were sent, so the server's words about "questions.2.label" find the row they are about.
   const sentRows = useRef<Record<string, readonly ListRow[]>>({});
   /** What is wrong with each field, by its name (a FieldList's cell, by `problemKey`). Filled when the form is sent, cleared for a field as it changes. */
@@ -1071,7 +1075,7 @@ export function FormBlock({ node, at, props, place = "page" }: { node: PageNode;
     const wrong = invalidKey(result, shownFields(fields, values), lists, sentRows.current);
     // A form that worked goes back to its defaults as they are now, the page's data fetched again before the call
     // answers: a default from the data (who hosts) shows what was just saved. Kit 3: done words in the toast, a check.
-    if (result.outcome === "ok") { setValues({}); setRows({}); if (result.done) { doneToast(result.done, host); mark.show(); } }
+    if (result.outcome === "ok") { setValues({}); setRows({}); setSaves(old => old + 1); if (result.done) { doneToast(result.done, host); mark.show(); } }
     else if (wrong !== null && result.outcome === "invalid") {
       // The server's words about one field go under it, as ours do.
       setProblems({ [wrong]: result.words });
@@ -1137,14 +1141,13 @@ export function FormBlock({ node, at, props, place = "page" }: { node: PageNode;
         newRow={() => ({ key: `n${made.current++}`, values: Object.fromEntries(list.fields.map(field => [field.name, field.initial])) })}
         cells={(row, _index, layout) => list.fields.map(field => {
           const shows = fieldShows(field, list.fields, row.values);
-          // Side by side, a hidden field keeps its column empty (its label over the first row), so the columns line up.
-          if (!shows) return layout.across ? <div key={field.name} className="dash-field is-cell is-gap" aria-hidden="true" style={{ flex: field.type === "boolean" ? "0 0 72px" : `1 1 ${fieldRoom(field)}px` }}>
-            {layout.labels ? <span className="dash-label">{field.label}</span> : null}
-          </div> : null;
+          // Side by side, a hidden field keeps its column empty, so the columns line up under their labels.
+          if (!shows) return layout.across ? <div key={field.name} className="dash-field is-cell is-gap" aria-hidden="true" style={cellFlex(field)} /> : null;
           const key = problemKey(list.name, row.key, field.name), id = cellId(list, row, field);
-          return <div key={field.name} className="dash-flist-cell" style={layout.across ? { flex: field.type === "boolean" ? "0 0 auto" : `1 1 ${fieldRoom(field)}px`, minWidth: field.type === "boolean" ? 72 : undefined } : undefined}>
-            <FieldBox field={field} id={id} value={row.values[field.name] ?? field.initial} busy={action.busy} problem={problems[key]} problemId={`${id}-problem`} cell quiet={!layout.labels}
-              set={next => setCell(row, field.name, next)} />
+          // Stacked, a switch is on its label's line; long words, chips, a colour and a date with a time take a line.
+          return <div key={field.name} className={cn("dash-flist-cell", !layout.across && fullLine(field) && "is-full", field.type === "boolean" && "is-boolean")} style={layout.across ? cellFlex(field) : undefined}>
+            <FieldBox field={field} id={id} value={row.values[field.name] ?? field.initial} busy={action.busy} problem={problems[key]} problemId={`${id}-problem`} cell quiet={layout.across}
+              line={!layout.across} set={next => setCell(row, field.name, next)} />
           </div>;
         })} />
     </div>;
@@ -1159,7 +1162,7 @@ export function FormBlock({ node, at, props, place = "page" }: { node: PageNode;
   return <form ref={form} noValidate aria-busy={action.busy || undefined} className={cn("dash-form", place === "page" && "dash-card", flat && "dash-form-flat", labelled && "has-labels", live && "has-preview")} onSubmit={event => { event.preventDefault(); send(); }}>
     {live ? <>
       <div className="dash-form-fields">{items}</div>
-      <LivePreview node={live} args={changed ? argsNow() : null} />
+      <LivePreview node={live} args={changed ? argsNow() : null} flush={saves} />
       <div className="dash-form-foot">{button}{problemLine}</div>
     </> : <>{items}{button}{problemLine}</>}
     {asking ? <Confirm question={confirm!} action={submitLabel} tone="default" busy={action.busy} onCancel={() => setAsking(false)} onConfirm={() => void run().then(ran => { if (ran) setAsking(false); }, () => setAsking(false))} /> : null}

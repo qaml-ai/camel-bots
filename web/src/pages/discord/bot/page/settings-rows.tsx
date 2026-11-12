@@ -159,7 +159,8 @@ export function SettingsView({ formId, idBase, data, draft, saving, failure, ask
   const { t } = useI18n();
   const guild = data.guild;
   const values = shownValues(data, draft.edits);
-  const groups = groupsOf(data, values);
+  // Kit 4: rows with no group first, right under the part's own title, then each headed group (critic 1, 10).
+  const groups = groupsOf(data, values).sort((a, b) => Number(Boolean(a.group)) - Number(Boolean(b.group)));
   const dirty = isDirty(data, draft.edits);
 
   /** What holds a row's edit back, if anything does. */

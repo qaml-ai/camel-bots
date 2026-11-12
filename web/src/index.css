@@ -2963,15 +2963,21 @@
   :is(.dash-field-switch, .dash-switch-row).has-help { align-items: flex-start; }
   :is(.dash-field-switch, .dash-switch-row).has-help > .dash-switch { margin-top: -2px; }
 
-  /* Words as chips (`text multiple`): Discord's AutoMod keyword box. The chips, then the box to type in on the same
-     line while there is room; the whole box lights while it is typed in. */
+  /* Words as chips (`text multiple`): Discord's AutoMod keyword box. The chips and, as the list's last item, the box
+     to type in, right after the last chip: it takes a line of its own only while it is typed in (140px at least) and
+     the line has no room; empty and left, it needs 40px. The whole box lights while it is typed in. */
   .dash-chips.is-typed { padding: 5px 8px 5px 5px; cursor: text; }
   .dash-chips.is-typed:focus-within:not(.is-invalid) { border-color: var(--brand); }
-  .dash-chips.is-typed > .dash-chips-list { flex: 0 1 auto; pointer-events: auto; }
+  .dash-chips.is-typed > .dash-chips-list { flex: 1 1 auto; margin: 0; padding: 0; list-style: none; pointer-events: auto; }
   .dash-chips.is-typed .dash-chip { cursor: default; }
+  .dash-chips-typing { display: flex; flex: 1 0 40px; min-width: 40px; }
+  .dash-chips-typing:is(:focus-within, [data-typed]) { flex-basis: 140px; min-width: 140px; }
+  /* With no chip yet, the box is the whole line, its words cut with "…" when the field is narrow. */
+  .dash-chips-typing:only-child { flex-basis: 100%; }
   .dash-chips-input {
-    flex: 1 0 140px;
-    min-width: 140px;
+    flex: 1 1 auto;
+    width: 100%;
+    min-width: 0;
     height: 28px;
     padding: 0 4px 0 7px;
     border: 0;
@@ -2980,6 +2986,7 @@
     color: var(--foreground);
     font-size: 16px;
     line-height: 20px;
+    text-overflow: ellipsis;
   }
   .dash-chips-input::placeholder { color: var(--muted-foreground); opacity: 1; }
   .dash-chip-x:focus-visible { outline: 2px solid var(--brand); outline-offset: 0; }
@@ -3012,19 +3019,50 @@
   .dash-colors-grid { display: grid; flex: 0 1 auto; grid-template-columns: repeat(10, minmax(16px, 24px)); gap: 8px; min-width: 0; }
   .dash-colors-grid > .dash-swatch { width: 100%; height: auto; aspect-ratio: 1; }
   /* The Custom swatch's box: a hex code, the colour beside it. */
-  .dash-hex { width: 264px; padding-top: 8px; }
-  .dash-hex-row { display: flex; align-items: center; gap: 8px; padding: 0 8px; }
+  /* The Custom swatch's box, Discord's custom colour: a square of saturation and brightness in the strip's hue, the
+     strip of hues under it, then the hex code with the colour beside it. */
+  .dash-hex { width: 264px; padding-top: 12px; }
+  .dash-hue-square {
+    position: relative;
+    height: 150px;
+    margin: 0 12px;
+    border-radius: 6px;
+    background: linear-gradient(to top, #000, transparent), linear-gradient(to right, #fff, var(--hue));
+    box-shadow: inset 0 0 0 1px rgb(255 255 255 / 10%);
+    cursor: crosshair;
+    touch-action: none;
+  }
+  .dash-hue-strip {
+    position: relative;
+    height: 12px;
+    margin: 12px 18px;
+    border-radius: 6px;
+    background: linear-gradient(to right, #f00 0%, #ff0 16.67%, #0f0 33.33%, #0ff 50%, #00f 66.67%, #f0f 83.33%, #f00 100%);
+    cursor: pointer;
+    touch-action: none;
+  }
+  /* The thumbs: a ring of white with a dark edge, in the colour under them. Pointed at with a finger, a 32px place. */
+  .dash-hue-thumb { position: absolute; width: 14px; height: 14px; border: 2px solid #fff; border-radius: 50%; box-shadow: 0 0 0 1px rgb(0 0 0 / 45%), 0 1px 3px rgb(0 0 0 / 40%); translate: -50% -50%; pointer-events: none; }
+  .dash-hue-thumb.is-strip { top: 50%; width: 16px; height: 16px; }
+  :is(.dash-hue-square, .dash-hue-strip)[aria-disabled="true"] { cursor: default; }
+  .dash-hex-row { display: flex; align-items: center; gap: 8px; padding: 0 12px; }
   .dash-hex-chip { flex: none; width: 36px; height: 36px; border-radius: 6px; background: var(--swatch); box-shadow: inset 0 0 0 1px rgb(255 255 255 / 12%); }
   .dash-hex-input { flex: 1 1 0; min-width: 0; min-height: 36px; padding-block: 7px; font-variant-numeric: tabular-nums; }
   .dash-hex-input.is-bad { border-color: var(--dc-red-soft); }
-  .dash-hex > .dash-pick-note { padding: 6px 10px 10px; font-size: 12px; line-height: 16px; }
+  .dash-hex > .dash-pick-note { padding: 6px 14px 12px; font-size: 12px; line-height: 16px; }
 
   /* An emoji: the field shows it, and its :name: once the list knows it. Its picker is Discord's: the search and the
      category marks on top, eight emojis to a line under sticky headings, the one pointed at named at the foot. */
   .dash-emoji-chosen { flex: none; }
   .dash-emoji-chosen.is-text { font-size: 20px; line-height: 20px; }
   img.dash-emoji-chosen { width: 22px; height: 22px; object-fit: contain; }
-  .dash-emoji-menu { width: min(368px, calc(100vw - 16px)); max-height: min(440px, var(--radix-popover-content-available-height)); }
+  /* One size whatever it shows (a search doesn't shrink it): 440px tall where there is room, never under 360px, so
+     with less room under its field it opens over it (a phone's field low on the screen). */
+  .dash-emoji-menu {
+    width: min(368px, calc(100vw - 16px));
+    height: max(360px, min(440px, var(--radix-popover-content-available-height, 440px)));
+    max-height: calc(100dvh - 16px);
+  }
   .dash-emoji-top { flex: none; padding: 8px 8px 0; }
   .dash-emoji-top > .dash-emoji-search { width: 100%; margin: 0; }
   .dash-emoji-tabs { display: flex; flex-wrap: wrap; gap: 2px; margin: 0 -8px; padding: 6px 6px 4px; border-bottom: 1px solid var(--dash-pop-edge); }
@@ -3049,6 +3087,11 @@
     text-transform: uppercase;
   }
   .dash-emoji-head > svg { width: 14px; height: 14px; }
+  .dash-emoji-head > bdi { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  /* A server's picture, as Discord marks its emojis: a small rounded square, its first letters when it has none. */
+  .dash-emoji-server { display: inline-grid; flex: none; place-items: center; width: 16px; height: 16px; overflow: hidden; border-radius: 4px; background: var(--secondary); color: var(--dc-strong); font-size: 7px; line-height: 1; font-weight: 600; text-transform: none; letter-spacing: 0; }
+  .dash-emoji-server > img { width: 100%; height: 100%; object-fit: cover; }
+  .dash-emoji-tab > .dash-emoji-server { width: 20px; height: 20px; border-radius: 6px; font-size: 8px; }
   .dash-emoji-cells { display: grid; grid-template-columns: repeat(8, minmax(0, 40px)); gap: 2px; }
   .dash-emoji-cell {
     display: grid;
@@ -3072,17 +3115,17 @@
   .dash-emoji-clear { flex: none; margin-left: auto; }
 
   /* A FieldList: rows in boxes one step lighter than the card, 8px apart, a grip at the start and a bin at the end of
-     each; side by side (`is-across`) the cells share the row in columns, the labels over the first row only. */
+     each. Side by side (`is-across`) the cells share the row in columns under a line of their labels; stacked they lie
+     in a grid of 176px columns; in a narrow list (`is-compact`) the grip and the bin go on a line at the row's top. */
   .dash-form:not(.dash-form-flat) > .dash-field-list { max-width: none; }
   .dash-flist { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
   .dash-flist-rows { position: relative; display: flex; flex-direction: column; gap: 8px; min-width: 0; margin: 0; padding: 0; list-style: none; }
-  .dash-flist-row { display: flex; align-items: flex-start; gap: 12px; min-width: 0; padding: 12px; border: 1px solid var(--border); border-radius: 8px; background: var(--muted); }
-  .dash-flist-row.is-lifted { position: relative; z-index: 2; border-color: var(--dash-pop-edge); background: var(--dash-pop); box-shadow: 0 8px 24px rgb(0 0 0 / 55%); }
-  .dash-flist-rows.is-dragging, .dash-flist-rows.is-dragging * { cursor: grabbing; }
+  .dash-flist-row { position: relative; z-index: 1; display: flex; align-items: flex-start; gap: 12px; min-width: 0; padding: 12px; border: 1px solid var(--border); border-radius: 8px; background: var(--muted); }
+  /* Dragged: the row lifts and follows the pointer, a dashed outline holds its place, and a 2px blurple line in the gap
+     between two rows shows where it lands. (To become reorder.tsx's shared drag.) */
+  .dash-flist-row.is-lifted { z-index: 3; border-color: var(--dash-pop-edge); background: var(--dash-pop); box-shadow: 0 8px 24px rgb(0 0 0 / 55%); opacity: 0.9; cursor: grabbing; }
   .dash-flist-slot { position: absolute; right: 0; left: 0; z-index: 0; border: 1px dashed var(--input); border-radius: 8px; pointer-events: none; }
-  .dash-flist-row { position: relative; z-index: 1; }
-  /* Over the lifted row too: it marks where the row lands, wherever the row is held. */
-  .dash-flist-line { position: absolute; right: 0; left: 0; z-index: 3; height: 2px; border-radius: 1px; background: var(--brand); box-shadow: 0 0 0 1px rgb(0 0 0 / 40%); pointer-events: none; }
+  .dash-flist-line { position: absolute; right: 0; left: 0; z-index: 2; height: 2px; border-radius: 1px; background: var(--brand); pointer-events: none; }
   .dash-flist-grip, .dash-flist-bin { display: grid; flex: none; place-items: center; width: 32px; height: 40px; border-radius: 6px; color: var(--muted-foreground); cursor: pointer; }
   .dash-flist-grip { cursor: grab; touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
   .dash-flist-grip:hover, .dash-flist-bin:hover { background: var(--accent); color: var(--dc-strong); }
@@ -3091,18 +3134,42 @@
   .dash-flist-grip[aria-disabled="true"] { opacity: 0.4; }
   .dash-flist-grip[aria-disabled="true"]:hover { background: none; color: var(--muted-foreground); }
   .dash-flist-bin[aria-disabled="true"] { pointer-events: none; }
-  :is(.dash-flist-grip, .dash-flist-bin) > svg { width: 18px; height: 18px; }
-  /* The grip and the bin on the first control's line: under a 16px label and its 4px. */
-  .dash-flist-row.is-labelled > :is(.dash-flist-grip, .dash-flist-bin) { margin-top: 20px; }
+  .dash-flist-bin > svg { width: 18px; height: 18px; }
+  .dash-flist-grip > .dash-grip-dots { width: 16px; height: 16px; }
   .dash-flist-cells { display: flex; flex: 1 1 auto; flex-direction: column; gap: 12px; min-width: 0; }
-  .dash-flist-rows.is-across .dash-flist-cells { flex-direction: row; align-items: flex-start; }
   .dash-flist-cell { min-width: 0; }
+  /* Side by side: the labels' line over the rows, in the rows' columns (the row's 1px edge and 12px, the grip's 32px
+     and 12px before the first). */
+  .dash-flist-head { display: flex; gap: 12px; min-width: 0; padding: 0 13px; color: var(--muted-foreground); font-size: 12px; line-height: 16px; font-weight: 500; }
+  .dash-flist-head-end { flex: none; width: 32px; }
+  .dash-flist-head-cells { display: flex; flex: 1 1 auto; gap: 12px; min-width: 0; }
+  .dash-flist-head-cell { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .dash-flist-head-cell.is-required::after { content: " *"; color: var(--dc-red-text); }
+  /* A switch's column is as narrow as the switch: its label may run on into the room over the bin. */
+  .dash-flist-head-cell.is-switch { overflow: visible; text-overflow: clip; }
+  .dash-flist-rows.is-across .dash-flist-cells { flex-direction: row; align-items: flex-start; }
+  /* Stacked: a grid of columns at least 176px wide; long words, chips, a colour, a date with its time on a line each.
+     A switch sits on its label's line, level with the fields beside it. The grip and the bin face the first field. */
+  .dash-flist-rows.is-stacked .dash-flist-cells { display: grid; grid-template-columns: repeat(auto-fill, minmax(176px, 1fr)); gap: 12px; }
+  .dash-flist-rows.is-stacked .dash-flist-cell.is-full { grid-column: 1 / -1; }
+  .dash-flist-rows.is-stacked .dash-flist-cell.is-boolean { display: flex; align-self: end; }
+  .dash-flist-rows.is-stacked .dash-flist-cell.is-boolean > .dash-field-switch { flex: 1 1 auto; }
+  .dash-flist-rows.is-stacked:not(.is-compact) .dash-flist-row > :is(.dash-flist-grip, .dash-flist-bin) { margin-top: 20px; }
+  /* A narrow list: the grip at the left and the bin at the right of a line at the row's top, the fields under them at
+     the row's whole width. */
+  .dash-flist-rows.is-compact .dash-flist-row { display: grid; grid-template-areas: "grip . bin" "cells cells cells"; grid-template-columns: auto minmax(0, 1fr) auto; gap: 4px 0; padding-top: 4px; }
+  .dash-flist-rows.is-compact .dash-flist-grip { grid-area: grip; margin-left: -6px; }
+  .dash-flist-rows.is-compact .dash-flist-bin { grid-area: bin; margin-right: -6px; }
+  .dash-flist-rows.is-compact .dash-flist-cells { grid-area: cells; grid-template-columns: minmax(0, 1fr); }
   .dash-field.is-cell > .dash-label { margin-bottom: 4px; color: var(--muted-foreground); font-size: 12px; line-height: 16px; font-weight: 500; }
   .dash-field.is-cell > .dash-label.has-help { margin-bottom: 0; }
   .dash-field.is-cell > .dash-field-help { margin-bottom: 4px; font-size: 12px; line-height: 16px; }
   .dash-field.is-cell.is-quiet > :is(.dash-label, .dash-field-help) { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
   .dash-field.is-cell.is-boolean { display: flex; flex-direction: column; align-items: flex-start; }
   .dash-field.is-cell.is-boolean > .dash-switch { margin: 8px 0; }
+  /* A switch on its label's line in a stacked row: the cells' small label, the switch at the cell's end, 40px tall. */
+  .dash-field-switch.is-cell { min-height: 40px; }
+  .dash-field-switch.is-cell > .dash-label { color: var(--muted-foreground); font-size: 12px; line-height: 16px; font-weight: 500; }
   .dash-field.is-gap { min-width: 0; }
   .dash-flist-empty { padding: 11px 16px; border: 1px dashed var(--input); border-radius: 8px; color: var(--muted-foreground); font-size: 14px; line-height: 20px; }
   .dash-flist-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }

@@ -60,6 +60,8 @@ export function usePageSource(botId: string, view: BotPageView, scope: PageScope
   botName: string;
   /** The bot's picture (`PageHost.botFace`), for a Message drawn as the bot sent it. */
   botFace?: PageHost["botFace"];
+  /** The server the page is open in (`PageHost.server`), for an emoji field's picker. */
+  server?: PageHost["server"];
 }): PageHost {
   const { t, locale } = useI18n();
   const client = useQueryClient();
@@ -72,6 +74,8 @@ export function usePageSource(botId: string, view: BotPageView, scope: PageScope
   // Kept by its parts, so a new object from the caller each render does not make a new host.
   const { picture, emoji, color } = extra.botFace ?? {};
   const botFace = useMemo(() => (picture || emoji ? { picture, emoji, color } : undefined), [picture, emoji, color]);
+  const serverName = extra.server?.name, serverIcon = extra.server?.iconUrl;
+  const place = useMemo(() => (serverName ? { name: serverName, iconUrl: serverIcon ?? null } : undefined), [serverName, serverIcon]);
   // The lists' searches, filters and pages: this page's, until its version changes (its surface is keyed by it).
   const lists = useMemo(listStore, []);
 
@@ -145,8 +149,8 @@ export function usePageSource(botId: string, view: BotPageView, scope: PageScope
 
   // Links into Discord go to the server the page is open in. The preview's test server is not one.
   const server = preview ? null : guild;
-  return useMemo(() => ({ tree: tree as PageTree, config, guild: server, imageHost: view.imageHost, locale, t, useData, call, lists, renderSettings, botName, botFace, isOwner, preview, reload, reportMissing, usePickList, useServerEmojis }),
-    [tree, config, server, view.imageHost, locale, t, useData, call, lists, renderSettings, botName, botFace, isOwner, preview, reload, reportMissing, usePickList, useServerEmojis]);
+  return useMemo(() => ({ tree: tree as PageTree, config, guild: server, imageHost: view.imageHost, locale, t, useData, call, lists, renderSettings, botName, botFace, isOwner, preview, reload, reportMissing, usePickList, useServerEmojis, server: place }),
+    [tree, config, server, view.imageHost, locale, t, useData, call, lists, renderSettings, botName, botFace, isOwner, preview, reload, reportMissing, usePickList, useServerEmojis, place]);
 }
 
 /** The most chosen people one page load names, and how many of them it asks about at once (`MemberNaming`). */

@@ -76,6 +76,8 @@ for (const lang of ["en", "fr", "ja"] as const) {
       await open(page, "k4-welcome", lang, width);
       const preview = page.locator(".dash-form-preview");
       await expect(preview.getByRole("article")).toBeVisible();
+      // As it opens: nothing changed, so no words over the preview.
+      await expect(preview.locator(".dash-form-preview-note")).toHaveCount(0);
       await shot("01-welcome");
 
       // Typed: the preview follows half a second after the last key, the last answer on screen meanwhile.
@@ -88,15 +90,31 @@ for (const lang of ["en", "fr", "ja"] as const) {
       await preview.scrollIntoViewIfNeeded();
       await shot("02-typed");
 
-      // The custom colour's box.
+      // The custom colour's box: Discord's square and strip of hues, the keyboard on the square as it opens.
       await page.getByRole("button", { name: /^(Custom colour|Couleur personnalisée|カスタムカラー)$/ }).click();
+      const square = page.locator(".dash-hue-square");
+      await expect(square).toBeFocused();
+      await still(page.locator(".dash-hex"));
+      await shot("03-colour-picker");
+      // The strip by the keyboard, ten degrees at a time; the square, brighter and less grey.
+      await page.keyboard.press("Tab");
+      await expect(page.locator(".dash-hue-strip")).toBeFocused();
+      for (let at = 0; at < 6; at++) await page.keyboard.press("Shift+ArrowRight");
+      await square.focus();
+      await page.keyboard.press("Shift+ArrowUp");
+      await expect(page.locator(".dash-swatch.is-custom.is-on")).toBeVisible();
+      // A code half typed is no colour yet, and red only once Enter asks for it.
       const hex = page.locator(".dash-hex-input");
-      await expect(hex).toBeVisible();
       await hex.fill("#f0b2");
+      await expect(hex).not.toHaveClass(/is-bad/);
+      await hex.press("Enter");
+      await expect(hex).toHaveClass(/is-bad/);
       await shot("03-colour-typing");
       await hex.fill("#f0b232");
       await hex.press("Enter");
+      await expect(page.locator(".dash-hex")).toBeHidden();
       await expect(page.locator(".dash-swatch.is-custom.is-on")).toBeVisible();
+      await expect(preview.locator(".dash-form-preview-note")).not.toHaveClass(/is-busy/, { timeout: 5000 });
       await shot("04-colour-custom");
 
       // The emoji picker: the server's own first, then the unicode ones by category; a search.
@@ -132,6 +150,11 @@ for (const lang of ["en", "fr", "ja"] as const) {
       await message.fill("Welcome {user}! Say hi in #general.");
       await page.getByRole("button", { name: "Save", exact: true }).click();
       await expect(page.locator('[data-sonner-toast][data-type="success"]', { hasText: SAVE_DONE })).toBeVisible();
+      // Saved: the preview asks again at once, with what the form shows now; no error from before stays.
+      await expect(preview.getByRole("article")).toBeVisible();
+      await expect(preview.locator(".dash-form-preview-error")).toHaveCount(0);
+      await expect(preview.locator(".dash-form-preview-note")).toHaveCount(0);
+      await preview.scrollIntoViewIfNeeded();
       await shot("11-saved");
       await toastsGone(page);
 
@@ -171,6 +194,7 @@ for (const lang of ["en", "fr", "ja"] as const) {
       await page.mouse.move(grip!.x + grip!.width / 2, grip!.y + grip!.height / 2);
       await page.mouse.down();
       await page.mouse.move(grip!.x + grip!.width / 2, next!.y + next!.height * 0.9, { steps: 8 });
+      await expect(page.locator(".dash-flist-row.is-lifted")).toHaveCount(1);
       await expect(page.locator(".dash-flist-line")).toBeVisible();
       await shot("23-dragging");
       await page.mouse.up();
