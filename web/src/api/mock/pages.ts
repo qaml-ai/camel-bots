@@ -6,6 +6,7 @@ import { KIT2_TREES, MODERATION_TREE } from "./pages-kit2-trees";
 import { GIVEAWAYS_TREE, isKit3Data, isKit3Method, KIT3_ACCESS, kit3Book, kit3Call, kit3Data, type Kit3Book } from "./pages-kit3-forms";
 import { isKit3Data as isKit3PartsData, isKit3Method as isKit3PartsMethod, KIT3_ACCESS as KIT3_PARTS_ACCESS, kit3Data as kit3PartsData, KIT3_TREES } from "./pages-kit3";
 import { LEADERBOARD_TREE, TICKETS_TREE } from "./pages-trees";
+import { isKit4PartsData, isKit4PartsMethod, KIT4_PARTS_ACCESS, kit4PartsBook, kit4PartsCall, kit4PartsData, KIT4_PARTS_TREES, type Kit4PartsBook } from "./pages-kit4-parts";
 
 /**
  * The pages routes, imitated (docs/design/pages.md §3–§4): bot_mochi has the doc's two example pages (the leaderboard
@@ -21,8 +22,8 @@ import { LEADERBOARD_TREE, TICKETS_TREE } from "./pages-trees";
  */
 
 const ITEM_ACCESS = {
-  data: { top: "member", week: "member", stats: "guildAdmin", openTickets: "guildAdmin", followups: "guildAdmin", followups_waiting: "guildAdmin", followups_strikes: "guildAdmin", ...KIT2_ACCESS.data, ...KIT3_ACCESS.data, ...KIT3_PARTS_ACCESS.data },
-  methods: { resetWeek: "guildAdmin", close: "guildAdmin", followup_note: "guildAdmin", followup_done: "guildAdmin", followup_strike: "guildAdmin", followup_ban: "guildAdmin", followup_clear: "guildAdmin", ...KIT2_ACCESS.methods, ...KIT3_ACCESS.methods, ...KIT3_PARTS_ACCESS.methods },
+  data: { top: "member", week: "member", stats: "guildAdmin", openTickets: "guildAdmin", followups: "guildAdmin", followups_waiting: "guildAdmin", followups_strikes: "guildAdmin", ...KIT2_ACCESS.data, ...KIT3_ACCESS.data, ...KIT3_PARTS_ACCESS.data, ...KIT4_PARTS_ACCESS.data },
+  methods: { resetWeek: "guildAdmin", close: "guildAdmin", followup_note: "guildAdmin", followup_done: "guildAdmin", followup_strike: "guildAdmin", followup_ban: "guildAdmin", followup_clear: "guildAdmin", ...KIT2_ACCESS.methods, ...KIT3_ACCESS.methods, ...KIT3_PARTS_ACCESS.methods, ...KIT4_PARTS_ACCESS.methods },
 } as const;
 
 /**
@@ -31,9 +32,9 @@ const ITEM_ACCESS = {
  * tests/fixtures/pages/kit2 too, and the Follow-ups page (`FOLLOW_UPS`). Kept for the tab, so moving around the app
  * keeps them.
  */
-function kitPages(): "kit2" | "fixtures" | "kit3" | null {
+function kitPages(): "kit2" | "fixtures" | "kit3" | "kit4-parts" | null {
   const asked = new URLSearchParams(globalThis.window?.location?.search ?? "").get("mockPages");
-  const known = (kept: string | null) => (kept === "kit2" || kept === "fixtures" || kept === "kit3" ? kept : null);
+  const known = (kept: string | null) => (kept === "kit2" || kept === "fixtures" || kept === "kit3" || kept === "kit4-parts" ? kept : null);
   try {
     if (asked) globalThis.sessionStorage?.setItem("mockPages", asked);
     return known(asked ?? globalThis.sessionStorage?.getItem("mockPages") ?? null);
@@ -63,6 +64,8 @@ interface Book {
   kit2: Kit2Book;
   /** Kit 3's Giveaways page's. */
   kit3: Kit3Book;
+  /** Kit 4's display parts' pages' (`?mockPages=kit4-parts`). */
+  kit4Parts: Kit4PartsBook;
 }
 
 // `user_id` holds what the server sends for Text/Table `format="user"`: it has already swapped the id for @name.
@@ -82,6 +85,7 @@ const fresh = (preview: boolean, now = Date.now()): Book => ({
   strikes: [{ id: "u-7", name: "Jo", case: 41 }, { id: "u-7", name: "Lu", case: 40 }],
   kit2: kit2Book(now),
   kit3: kit3Book(now),
+  kit4Parts: kit4PartsBook(now),
 });
 const books = { live: fresh(false), preview: fresh(true) };
 const bookOf = (preview: boolean) => (preview ? books.preview : books.live);
@@ -149,7 +153,7 @@ const FOLLOW_UPS: PageTree = {
 function pagesOf(bot: string, preview = false): Array<{ id: string; title: string; tree: PageTree }> {
   if (bot !== "bot_mochi" && bot !== "b00000000000000aa") return [{ id: "index", title: "Settings", tree: SETTINGS_ONLY }];
   const kit = kitPages();
-  const added = kit === "fixtures" ? [...KIT2_TREES, FOLLOW_UPS] : kit === "kit2" ? [MODERATION_TREE] : kit === "kit3" ? [GIVEAWAYS_TREE, ...KIT3_TREES] : [];
+  const added = kit === "fixtures" ? [...KIT2_TREES, FOLLOW_UPS] : kit === "kit2" ? [MODERATION_TREE] : kit === "kit3" ? [GIVEAWAYS_TREE, ...KIT3_TREES] : kit === "kit4-parts" ? [...KIT4_PARTS_TREES] : [];
   const pages = [
     { id: "index", title: "Leaderboard", tree: LEADERBOARD_TREE },
     { id: "tickets", title: "Tickets", tree: TICKETS_TREE },
@@ -277,6 +281,11 @@ export const mockPages = {
     return request.fetches.map((fetch): PageDataResult => {
       try {
         if (viewer === "member" && !["top", "week"].includes(fetch.name) && !isKit2Data(fetch.name) && !isKit3Data(fetch.name) && !isKit3PartsData(fetch.name)) throw new ApiError(403, "forbidden", "You no longer have access");
+        // Kit 4's parts: answers with the server's names for the ids in them (`mentions`).
+        if (isKit4PartsData(fetch.name) && !failing(fetch.name)) {
+          const { value, mentions } = kit4PartsData(book.kit4Parts, fetch.name);
+          return { ok: true, value: structuredClone(value), ...(mentions ? { mentions } : {}) };
+        }
         // Kit 3: an answer with messages names the ids in them (`mentions`), as the server's does.
         if (isKit3PartsData(fetch.name) && !failing(fetch.name)) {
           const { value, mentions } = kit3PartsData(fetch.name, viewer, Date.now(), fetch.args);
@@ -308,6 +317,7 @@ export const mockPages = {
     // Kit 3's: a pick that isn't the server's is 400 field_invalid, and the method never runs.
     else if (isKit3Method(request.method)) result = kit3Call(book.kit3, request.method, request.args, viewer, request);
     else if (isKit3PartsMethod(request.method)) result = { ok: true };
+    else if (isKit4PartsMethod(request.method)) result = kit4PartsCall(book.kit4Parts, request.method, request.args, viewer);
     else if ((bot === "bot_mochi" || bot === "b00000000000000aa") && request.method === "resetWeek") {
       book.scores = [];
       result = { ok: true };

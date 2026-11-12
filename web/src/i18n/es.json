@@ -3606,5 +3606,13 @@
   "We see your Discord name, picture, email and which servers you're in. We can't read your messages or post as you.": "Vemos tu nombre, tu foto y tu correo de Discord, y en qué servidores estás. No podemos leer tus mensajes ni publicar en tu nombre.",
   "Sign in again": "Volver a iniciar sesión",
   "Welcome to #{channel}!": "¡Te damos la bienvenida a #{channel}!",
-  "Try {command} or say “{name}”.": "Prueba {command} o di “{name}”."
+  "Try {command} or say “{name}”.": "Prueba {command} o di “{name}”.",
+  "Move {name}": "Mover {name}",
+  "Move": "Mover",
+  "Press Space to pick it up, the arrow keys to move it, and Space to drop it. Escape puts it back.": "Pulsa Espacio para tomarlo, las flechas para moverlo y Espacio para soltarlo. Escape lo devuelve a su sitio.",
+  "Picked up {name}.": "Has tomado {name}.",
+  "Moved to {at} of {count}.": "Movido a la posición {at} de {count}.",
+  "Dropped {name}.": "Has soltado {name}.",
+  "Put {name} back.": "{name} volvió a su sitio.",
+  "Row {at}": "Fila {at}"
 }

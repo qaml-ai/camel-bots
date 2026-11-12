@@ -1,0 +1,338 @@
+import { describe, expect, it } from "vitest";
+import type { PageNode } from "@shared/pages";
+import type { PageMentions } from "@/api/pages";
+import { KIT4_PARTS_TREES, kit4PartsBook, kit4PartsCall, kit4PartsData } from "@/api/mock/pages-kit4-parts";
+import type { CallResult, DataState } from "./host";
+import { parsePageMarkdown, parseMarkdown, plainText, flatInline } from "./markdown";
+import { gripKey, landing, moved, MOST_REORDERED, reorderable, reorderSpec, type GrabState } from "./reorder";
+import { countWords } from "./render";
+import { Saves } from "./saves";
+import { html, lit, ready, treeOf } from "./test-host";
+import { roleIdOf } from "./markdown-view";
+
+/** Kit 4's display parts as the page draws them (docs/design/pages.md, Kit 4): Switch, reorder, role pills, markdown, tab counts, four columns. */
+
+const data = (index: number, ...path: Array<string | number>) => ({ data: index, path });
+const row = (...path: Array<string | number>) => ({ row: path });
+const node = (t: string, p: Record<string, unknown> = {}, c?: unknown[], extra: Record<string, unknown> = {}) => ({ t, p, ...(c ? { c } : {}), ...extra }) as unknown as PageNode;
+const text = (words: string, p: Record<string, unknown> = {}) => node("Text", p, [lit(words)]);
+const tree = (kids: PageNode[], fetches = 2) => treeOf(kids, Array.from({ length: fetches }, (_, i) => ({ name: `d${i}`, args: {} })));
+const named = (value: unknown, mentions: PageMentions): DataState => ({ status: "ready", value, mentions });
+const failed = (): DataState => ({ status: "error", error: { status: 500, code: "handler_error", message: "boom" } });
+const ROLE = { mods: "444444444444444444", members: "555555555555555556", gone: "888888888888888888", mika: "111111111111111111" };
+const MENTIONS: PageMentions = { users: { [ROLE.mika]: "Mika" }, roles: { [ROLE.mods]: { name: "Moderators", color: 0x57f287 }, [ROLE.members]: { name: "Members", color: 0 } } };
+const toggle = (p: Record<string, unknown> = {}) => node("Switch", { label: lit("Reply in threads"), value: lit(true), action: lit("set"), ...p });
+
+describe("saves that coalesce (spec 3)", () => {
+  /** A call that waits until it is told how it ended. */
+  function harness() {
+    const sent: Array<{ args: Record<string, unknown>; id: string; end: (result: CallResult) => void }> = [];
+    const ended: Array<{ outcome: string; more: boolean }> = [];
+    const saves = new Saves((args, id) => new Promise(resolve => sent.push({ args, id, end: resolve })), (result, more) => ended.push({ outcome: result.outcome, more }));
+    return { saves, sent, ended };
+  }
+  const tick = () => new Promise(resolve => setTimeout(resolve, 0));
+
+  it("sends one call at a time, and the last state wanted when it has worked", async () => {
+    const { saves, sent, ended } = harness();
+    saves.want({ on: false });
+    saves.want({ on: true });
+    saves.want({ on: false });
+    expect(sent).toHaveLength(1);
+    expect(saves.busy).toBe(true);
+    sent[0]!.end({ outcome: "ok" });
+    await tick();
+    // The last wanted is what was just saved: nothing more goes.
+    expect(sent).toHaveLength(1);
+    expect(ended).toEqual([{ outcome: "ok", more: false }]);
+    expect(saves.busy).toBe(false);
+  });
+  it("sends what waits when it differs, and says another call is coming", async () => {
+    const { saves, sent, ended } = harness();
+    saves.want({ id: "r1", on: false });
+    saves.want({ id: "r1", on: true });
+    sent[0]!.end({ outcome: "ok" });
+    await tick();
+    expect(sent.map(one => one.args)).toEqual([{ id: "r1", on: false }, { id: "r1", on: true }]);
+    expect(ended).toEqual([{ outcome: "ok", more: true }]);
+    expect(sent[1]!.id).not.toBe(sent[0]!.id);
+  });
+  it("drops what waits when a call fails or is refused", async () => {
+    const { saves, sent, ended } = harness();
+    saves.want({ on: false });
+    saves.want({ on: true });
+    sent[0]!.end({ outcome: "refused", words: "No." });
+    await tick();
+    expect(sent).toHaveLength(1);
+    expect(ended).toEqual([{ outcome: "refused", more: false }]);
+  });
+  it("keeps a lost call's id for the next try of the same args only", async () => {
+    const { saves, sent } = harness();
+    saves.want({ on: false });
+    sent[0]!.end({ outcome: "unknown", error: { status: 0, code: "network", message: "" } });
+    await tick();
+    saves.want({ on: false });
+    expect(sent[1]!.id).toBe(sent[0]!.id);
+    sent[1]!.end({ outcome: "ok" });
+    await tick();
+    saves.want({ on: false });
+    expect(sent[2]!.id).not.toBe(sent[0]!.id);
+  });
+  it("says a call that threw failed", async () => {
+    const ended: string[] = [];
+    const saves = new Saves(() => Promise.reject(new Error("offline")), result => ended.push(result.outcome));
+    saves.want({ on: true });
+    await tick();
+    expect(ended).toEqual(["failed"]);
+  });
+});
+
+describe("Switch (spec 3)", () => {
+  it("is a Settings row on the page, and switches that follow each other are one card of rows", () => {
+    const out = html({ tree: tree([toggle(), toggle({ label: lit("Ignore bots"), hint: lit("Bots never set it off."), value: lit(false) }), text("after")]) });
+    expect(out.match(/class="dash-card dash-switches"/g)).toHaveLength(1);
+    expect(out.match(/class="dash-setting is-switch"/g)).toHaveLength(2);
+    const [, first, second] = out.split('class="dash-setting is-switch"');
+    expect(first).toMatch(/<label class="dash-setting-title" for="([^"]+)">Reply in threads<\/label>.*<input id="\1" type="checkbox" role="switch" class="dash-switch" checked=""/s);
+    expect(second).toContain('<p id="');
+    expect(second).toContain('class="dash-setting-note">Bots never set it off.</p>');
+    expect(second).toMatch(/aria-describedby="[^"]+-hint"/);
+    expect(second).not.toContain("checked");
+  });
+  it("lies flush in a titled section's card", () => {
+    const out = html({ tree: tree([node("Section", { title: lit("How replies work") }, [toggle(), toggle()])]) });
+    expect(out).toMatch(/<section class="dash-card" aria-label="How replies work"><div class="dash-card-head">.*<\/div><div class="dash-switches">/s);
+  });
+  it("greys a disabled switch, which takes no press, and one with no method", () => {
+    expect(html({ tree: tree([toggle({ disabled: lit(true) })]) })).toMatch(/class="dash-setting is-switch is-off".*disabled=""/s);
+    expect(html({ tree: tree([node("Switch", { label: lit("No method"), value: lit(true) })]) })).toContain("disabled=\"\"");
+  });
+  it("is the switch alone, named by its label, in a Table's actions cell and at a List row's end", () => {
+    const rows = [{ id: "r1", trigger: "!rules", on: true }, { id: "r2", trigger: "!ip", on: false }];
+    const sw = node("Switch", { label: row("trigger"), value: row("on"), action: lit("set"), args: { args: { id: row("id") } } });
+    const table = html({ tree: tree([node("Table", { of: data(0), columns: lit([{ key: "trigger", label: "Trigger" }]) }, undefined, { row: sw })], 1), data: { 0: ready(rows) } });
+    expect(table).toContain('<td role="cell" class="dash-table-act"><span class="dash-switch-alone"><input');
+    expect(table).toContain('aria-label="!rules"');
+    expect(table).toContain('aria-label="!ip"');
+    const list = html({ tree: tree([node("List", { of: data(0) }, undefined, { row: node("Section", {}, [node("Text", {}, [row("trigger")]), sw]) })], 1), data: { 0: ready(rows) } });
+    expect(list).toContain('<div class="dash-btns dash-row-end"><span class="dash-switch-alone">');
+    expect(list).toContain("has-ends");
+  });
+  it("takes its value from data, with its row's shape while it loads", () => {
+    const loading = html({ tree: tree([toggle({ value: data(0, "on"), hint: lit("Words.") })], 1) });
+    expect(loading).toMatch(/class="dash-setting is-switch" aria-busy="true">.*Reply in threads.*Words\..*dash-switch-skel/s);
+    expect(html({ tree: tree([toggle({ value: data(0, "on") })], 1), data: { 0: ready({ on: 1 }) } })).toContain("checked");
+  });
+});
+
+describe("put in order by hand (spec 11)", () => {
+  it("knows which rows can be ordered: each with its own text or number id, 200 at most", () => {
+    expect(reorderable([{ id: "a" }, { id: 2 }])).toBe(true);
+    expect(reorderable([{ id: "a" }, { id: "a" }])).toBe(false);
+    expect(reorderable([{ id: "1" }, { id: 1 }])).toBe(true);
+    expect(reorderable([{ id: "a" }, { name: "b" }])).toBe(false);
+    expect(reorderable([{ id: null }])).toBe(false);
+    expect(reorderable(Array.from({ length: MOST_REORDERED }, (_, i) => ({ id: i })))).toBe(true);
+    expect(reorderable(Array.from({ length: MOST_REORDERED + 1 }, (_, i) => ({ id: i })))).toBe(false);
+  });
+  it("reads reorder and its args, never on a list with controls", () => {
+    const rows = [{ id: 1 }, { id: 2 }];
+    expect(reorderSpec({ reorder: "move", reorderArgs: { panel: "p1" } }, rows, false)).toEqual({ method: "move", args: { panel: "p1" } });
+    expect(reorderSpec({ reorder: "move" }, rows, true)).toBeNull();
+    expect(reorderSpec({}, rows, false)).toBeNull();
+    expect(reorderSpec({ reorder: "move" }, [{ id: 1 }], false)).toBeNull();
+  });
+  it("moves one and finds where a dragged row lands", () => {
+    expect(moved(["a", "b", "c", "d"], 0, 2)).toEqual(["b", "c", "a", "d"]);
+    expect(moved(["a", "b", "c", "d"], 3, 0)).toEqual(["d", "a", "b", "c"]);
+    const mids = [24, 72, 120, 168];
+    expect(landing(mids, 0, 24)).toBe(0);
+    expect(landing(mids, 0, 100)).toBe(1);
+    expect(landing(mids, 0, 200)).toBe(3);
+    expect(landing(mids, 3, 10)).toBe(0);
+    expect(landing(mids, 2, 80)).toBe(2);
+  });
+  it("picks a row up with Space, moves it with the arrows, and saves it once when dropped", () => {
+    let state: GrabState = { order: ["a", "b", "c"], held: null };
+    const picked = gripKey(state, " ", "a", false)!;
+    expect(picked.said).toEqual({ kind: "picked", key: "a", at: 1, count: 3 });
+    expect(picked.save).toBeUndefined();
+    state = picked.state;
+    const down = gripKey(state, "ArrowDown", "a", false)!;
+    expect(down.state.order).toEqual(["b", "a", "c"]);
+    expect(down.said).toEqual({ kind: "moved", key: "a", at: 2, count: 3 });
+    expect(down.save).toBeUndefined();
+    const again = gripKey(down.state, "ArrowDown", "a", false)!;
+    expect(again.state.order).toEqual(["b", "c", "a"]);
+    // At the end it stays, and says so.
+    expect(gripKey(again.state, "ArrowDown", "a", false)!.said).toEqual({ kind: "moved", key: "a", at: 3, count: 3 });
+    const dropped = gripKey(again.state, " ", "a", false)!;
+    expect(dropped.state.held).toBeNull();
+    expect(dropped.save).toEqual(["b", "c", "a"]);
+    expect(dropped.said?.kind).toBe("dropped");
+  });
+  it("puts a held row back with Escape, and saves nothing when dropped where it was", () => {
+    const held = gripKey({ order: ["a", "b"], held: null }, "Enter", "b", false)!.state;
+    const up = gripKey(held, "ArrowUp", "b", false)!.state;
+    const back = gripKey(up, "Escape", "b", false)!;
+    expect(back.state).toEqual({ order: ["a", "b"], held: null });
+    expect(back.said).toEqual({ kind: "back", key: "b", at: 2, count: 2 });
+    expect(gripKey(held, " ", "b", false)!.save).toBeUndefined();
+  });
+  it("moves a focused row at once with Alt and an arrow, saved at once; plain arrows and other keys are not the list's", () => {
+    const state: GrabState = { order: ["a", "b", "c"], held: null };
+    const step = gripKey(state, "ArrowUp", "c", true)!;
+    expect(step.save).toEqual(["a", "c", "b"]);
+    expect(step.said).toEqual({ kind: "moved", key: "c", at: 2, count: 3 });
+    expect(gripKey(state, "ArrowUp", "a", true)!.save).toBeUndefined();
+    expect(gripKey(state, "ArrowUp", "c", false)).toBeNull();
+    expect(gripKey(state, "Escape", "c", false)).toBeNull();
+    expect(gripKey(state, "x", "c", false)).toBeNull();
+    // While one row is held, another's keys do nothing.
+    const held = gripKey(state, " ", "a", false)!.state;
+    expect(gripKey(held, "ArrowDown", "b", false)).toBeNull();
+    expect(gripKey(held, " ", "b", false)).toBeNull();
+  });
+  it("puts a handle at the start of each row of a Table, pinned with the first column, named by it", () => {
+    const rows = [{ id: "r1", trigger: "!rules" }, { id: "r2", trigger: "!ip" }];
+    const out = html({ tree: tree([node("Table", { of: data(0), reorder: lit("move"), numbered: lit(true), columns: lit([{ key: "trigger", label: "Trigger" }]) })], 1), data: { 0: ready(rows) } });
+    expect(out).toContain('class="dash-table-wrap has-grip"');
+    expect(out).toMatch(/<th role="columnheader" scope="col" class="dash-grip-cell dash-pin"><span class="sr-only">Move<\/span><\/th><th[^>]*class="dash-rank dash-pin">#<\/th>/);
+    expect(out).toMatch(/<tr role="row" data-reorder-key="id:&quot;r1&quot;" class=""><td role="cell" class="dash-grip-cell dash-pin"><button type="button" class="dash-grip dash-focus" data-grip="id:&quot;r1&quot;" aria-label="Move !rules"/);
+    expect(out).toContain('aria-pressed="false"');
+    expect(out).toContain('<svg viewBox="0 0 16 16" aria-hidden="true" class="dash-grip-dots">');
+  });
+  it("gives no handles to a list that can't be ordered: no reorder, repeated ids, or pages", () => {
+    const columns = lit([{ key: "trigger", label: "Trigger" }]);
+    const plain = html({ tree: tree([node("Table", { of: data(0), columns })], 1), data: { 0: ready([{ id: 1, trigger: "a" }, { id: 2, trigger: "b" }]) } });
+    expect(plain).not.toContain("dash-grip");
+    const repeated = html({ tree: tree([node("Table", { of: data(0), reorder: lit("move"), columns })], 1), data: { 0: ready([{ id: 1, trigger: "a" }, { id: 1, trigger: "b" }]) } });
+    expect(repeated).not.toContain("dash-grip");
+    const paged = html({ tree: tree([node("Table", { of: data(0, "rows"), paged: lit(true), limit: lit(5), reorder: lit("move"), columns })], 1), data: { 0: ready({ rows: [{ id: 1, trigger: "a" }, { id: 2, trigger: "b" }], total: 2 }) } });
+    expect(paged).toContain("dash-table-wrap");
+    expect(paged).not.toContain("dash-grip");
+  });
+  it("puts a handle in each row of a List, named by its first words (a role by its name), not on cards", () => {
+    const rows = [{ id: ROLE.mods }, { id: ROLE.gone }];
+    const out = html({ tree: tree([node("List", { of: data(0), reorder: lit("move") }, undefined, { row: node("Text", { format: lit("role") }, [row("id")]) })], 1), data: { 0: named(rows, MENTIONS) } });
+    expect(out).toContain('class="dash-list has-grip"');
+    expect(out).toContain('aria-label="Move @Moderators"');
+    expect(out).toContain('aria-label="Move @deleted-role"');
+    const cards = html({ tree: tree([node("List", { of: data(0), reorder: lit("move"), columns: lit(2) }, undefined, { row: text("x") })], 1), data: { 0: ready([{ id: 1 }, { id: 2 }]) } });
+    expect(cards).not.toContain("dash-grip");
+  });
+  it("describes every handle with the page's one instructions, and has a hidden line to speak through", () => {
+    const out = html({ tree: tree([node("Table", { of: data(0), reorder: lit("move"), columns: lit([{ key: "a", label: "A" }]) })], 1), data: { 0: ready([{ id: 1, a: "x" }, { id: 2, a: "y" }]) } });
+    const hint = /aria-describedby="([^"]+)"/.exec(out)![1]!;
+    expect(out).toContain(`<span id="${hint}" hidden="">Press Space to pick it up, the arrow keys to move it, and Space to drop it. Escape puts it back.</span>`);
+    expect(out).toContain('<p class="sr-only" aria-live="assertive" aria-atomic="true"></p>');
+  });
+});
+
+describe("role pills (spec 12)", () => {
+  it("draws a role id as Discord's mention in its colour, blurple with none, and an unknown one as @deleted-role", () => {
+    const out = html({ tree: tree([node("Text", { format: lit("role") }, [data(0, "a")]), node("Text", { format: lit("role") }, [data(0, "b")]), node("Text", { format: lit("role") }, [data(0, "c")])], 1),
+      data: { 0: named({ a: ROLE.mods, b: ROLE.members, c: ROLE.gone }, MENTIONS) } });
+    expect(out).toContain('<span class="dash-dcm-mention is-role" style="--role:#57f287">@<bdi>Moderators</bdi></span>');
+    expect(out).toContain('<span class="dash-dcm-mention">@<bdi>Members</bdi></span>');
+    expect(out).toContain('<span class="dash-dcm-mention">@<bdi>deleted-role</bdi></span>');
+  });
+  it("takes a mention or a list of ids, and shows anything else as it came", () => {
+    expect(roleIdOf(`<@&${ROLE.mods}>`)).toBe(ROLE.mods);
+    expect(roleIdOf(444444444444444)).toBe("444444444444444");
+    expect(roleIdOf("Moderators")).toBeNull();
+    const out = html({ tree: tree([node("Table", { of: data(0), columns: lit([{ key: "name", label: "Name" }, { key: "roles", label: "Roles", format: "role" }]) })], 1),
+      data: { 0: named([{ name: "a", roles: [ROLE.mods, ROLE.members] }, { name: "b", roles: "@Blue" }], MENTIONS) } });
+    expect(out).toContain('<span class="dash-cell-text"><span class="dash-dcm-mention is-role" style="--role:#57f287">@<bdi>Moderators</bdi></span> <span class="dash-dcm-mention">@<bdi>Members</bdi></span></span>');
+    expect(out).toContain('<span class="dash-cell-text">@Blue</span>');
+  });
+});
+
+describe("markdown on a page (spec 7)", () => {
+  it("draws a Text's marks, mentions named by the server, and commands as pills", () => {
+    const out = html({ tree: tree([node("Text", { format: lit("markdown") }, [data(0, "w")])], 1),
+      data: { 0: named({ w: `**Read** the rules, <@${ROLE.mika}>. Ask <@&${ROLE.mods}> or try </help:123456789012345678> and </roles list>.` }, MENTIONS) } });
+    expect(out).toContain('<div class="dash-text-md text-sm"><div class="dash-dcm-md">');
+    expect(out).toContain('<strong class="dash-dcm-b">Read</strong>');
+    expect(out).toContain("@<bdi>Mika</bdi>");
+    expect(out).toContain('style="--role:#57f287">@<bdi>Moderators</bdi>');
+    expect(out).toContain("/<bdi>help</bdi>");
+    expect(out).toContain("/<bdi>roles list</bdi>");
+  });
+  it("reads </name> as a command only on a page, and never an HTML closing tag", () => {
+    const commands = (blocks: ReturnType<typeof parseMarkdown>) => JSON.stringify(blocks).match(/"k":"command"/g)?.length ?? 0;
+    expect(commands(parsePageMarkdown("try </rank> or </top>"))).toBe(2);
+    expect(commands(parseMarkdown("try </rank>"))).toBe(0);
+    expect(commands(parsePageMarkdown("<b>bold</b> and </div>"))).toBe(0);
+    expect(commands(parsePageMarkdown("</Rank>"))).toBe(0);
+  });
+  it("draws a Table cell's marks on one line, cut with …, and leaves cells without the format as they are", () => {
+    const out = html({ tree: tree([node("Table", { of: data(0), columns: lit([{ key: "t", label: "T" }, { key: "m", label: "M", format: "markdown" }, { key: "raw", label: "R" }]) })], 1),
+      data: { 0: named([{ t: "a", m: `# Big\n**Rules** for <@${ROLE.mika}>\n- one`, raw: "**Rules**" }], MENTIONS) } });
+    expect(out).toMatch(/<span class="dash-cell-md"[^>]*>Big <strong class="dash-dcm-b">Rules<\/strong> for <span class="dash-dcm-mention">@<bdi>Mika<\/bdi><\/span> one<\/span>/);
+    expect(out).toContain('<span class="dash-cell-text">**Rules**</span>');
+    expect(plainText(flatInline(parsePageMarkdown("> **a**\n```\nb\nc\n```")))).toBe("a b c");
+  });
+});
+
+describe("tab counts (spec 7)", () => {
+  const tabs = (count: unknown) => tree([node("Tabs", {}, [node("Tab", { title: lit("Reports"), count }, [text("in")]), node("Tab", { title: lit("Other") }, [text("other")])])], 1);
+  it("puts Discord's red badge after the title, 99+ past 99", () => {
+    expect(html({ tree: tabs(data(0, "n")), data: { 0: ready({ n: 3 }) } })).toContain('Reports <span class="dash-tab-count">3</span>');
+    expect(html({ tree: tabs(data(0, "n")), data: { 0: ready({ n: 128 }) } })).toContain('<span class="dash-tab-count">99+</span>');
+    expect(html({ tree: tabs({ config: "waiting" }), config: { waiting: 12 } })).toContain('<span class="dash-tab-count">12</span>');
+  });
+  it("shows none while it loads, when it fails, at 0, or for what isn't a count", () => {
+    expect(html({ tree: tabs(data(0, "n")) })).not.toContain("dash-tab-count");
+    expect(html({ tree: tabs(data(0, "n")), data: { 0: failed() } })).not.toContain("dash-tab-count");
+    expect(html({ tree: tabs(data(0, "n")), data: { 0: ready({ n: 0 }) } })).not.toContain("dash-tab-count");
+    expect(countWords("7")).toBe("7");
+    expect(countWords(2.6)).toBe("2");
+    expect(countWords(-1)).toBeNull();
+    expect(countWords("lots")).toBeNull();
+    expect(countWords(true)).toBeNull();
+  });
+});
+
+describe("four columns and words from data (spec 7, 3)", () => {
+  it("lays four parts across in a Section with columns 4, and tiles four across", () => {
+    expect(html({ tree: tree([node("Section", { columns: lit(4) }, [text("a"), text("b"), text("c"), text("d")])]) })).toContain('class="dash-cols dash-cols-4"');
+    const tiles = html({ tree: tree([node("Section", { columns: lit(4) }, [node("Stat", { label: lit("A"), value: lit(1) }), node("Stat", { label: lit("B"), value: lit(2) })])]) });
+    expect(tiles).toContain('class="dash-stats dash-stats-4"');
+  });
+  it("gives a row's Button its words from the row", () => {
+    const out = html({ tree: tree([node("Table", { of: data(0), columns: lit([{ key: "name", label: "Post" }]) }, undefined,
+      { row: node("Button", { action: lit("pause"), label: row("pause_label"), args: { args: { id: row("id") } } }) })], 1),
+      data: { 0: ready([{ id: "p1", name: "Game night", pause_label: "Pause" }, { id: "p2", name: "Rules", pause_label: "Resume" }]) } });
+    expect(out).toMatch(/<span>Pause<\/span>/);
+    expect(out).toMatch(/<span>Resume<\/span>/);
+  });
+});
+
+describe("the kit 4 parts mock", () => {
+  it("draws both pages with their answers", () => {
+    const book = kit4PartsBook(Date.UTC(2026, 10, 11));
+    for (const page of KIT4_PARTS_TREES) {
+      const states: Record<number, DataState> = {};
+      page.data.forEach((fetch, index) => {
+        try {
+          const { value, mentions } = kit4PartsData(book, fetch.name);
+          states[index] = { status: "ready", value, ...(mentions ? { mentions } : {}) };
+        } catch {
+          states[index] = failed();
+        }
+      });
+      const out = html({ tree: page, data: states });
+      expect(out).toContain("dash-page");
+    }
+    expect(KIT4_PARTS_TREES.map(page => page.kit)).toEqual([4, 4]);
+  });
+  it("answers like the server: a new order saved, a changed list refused, done words", () => {
+    const book = kit4PartsBook();
+    kit4PartsCall(book, "k4_move_replies", { ids: ["r5", "r1", "r2", "r3", "r4"] }, "owner");
+    expect(book.replies.map(one => one.id)).toEqual(["r5", "r1", "r2", "r3", "r4"]);
+    expect(() => kit4PartsCall(book, "k4_move_replies", { ids: ["r1", "r2"] }, "owner")).toThrow(/changed while you moved it/);
+    expect(kit4PartsCall(book, "k4_pause", { id: "p1" }, "owner")).toEqual({ ok: true, done: "Paused Weekly game night." });
+    expect(() => kit4PartsCall(book, "k4_threads", { on: true }, "owner")).toThrow(/Create Public Threads/);
+  });
+});
