@@ -1,6 +1,8 @@
 // Every fixed word the character's module says. camel-builder may rephrase these in the character's voice. `{time}` is
 // a Discord timestamp ("in 3 hours"); `{name}` someone's name. The words that are the character's own (greeting, rest
-// line, emoji) are in persona.ts; ⟦bot⟧ lines are the bot's notes to the character, which people never see.
+// line, emoji) are in persona.ts; ⟦bot⟧ lines are the bot's notes to the character, which people never see. PAGE is
+// what the dashboard (page.tsx, dashboard.ts) says to staff.
+import { joinList, plural } from "../core/index.ts";
 import { MEMORIES_OWNER_LINE } from "./config.ts";
 
 export const SAY = {
@@ -86,4 +88,63 @@ export const BOT = {
   starter: "⟦bot⟧ No one has talked here for a while, but people are around in the server. Start a conversation with one short message: a question or a thought that fits you and this server. Don't say it has been quiet.",
   staffSay: "⟦bot⟧ Staff asked you to tell everyone here this, in your own words and voice, briefly: {what}",
   welcome: "⟦bot⟧ {names} just joined the server. Welcome them in one or two short lines, in your voice.",
+} as const;
+
+/**
+ * The dashboard's words for staff (page.tsx has its fixed labels; the settings' labels and help are settings.ts's). The
+ * page speaks about the character, as the cards' staff lines do. Notes are never shown: only who has them, and how many.
+ */
+export const PAGE = {
+  // The head: whether it answers now.
+  ready: "Ready",
+  resting: "Resting",
+  restingHere: "Resting here",
+  restingLine: "The bot's AI budget for today is used up, so it isn't answering anywhere. It's back at midnight UTC.",
+  restingHereLine: "It used all of today's replies in this server. It's back at midnight UTC.",
+
+  // About: DM chat is the same for every server, so it isn't changed here.
+  dmOn: "People can chat with it in DMs. This is the same in every server. The bot's owner changes it by asking camel-builder.",
+  dmOff: "It doesn't answer DMs. This is the same in every server. The bot's owner changes it by asking camel-builder.",
+
+  // In this server
+  memoryOffLine: "Memory is off here, so it doesn't save or use notes about people. What it kept is deleted 30 days after Memory was turned off, unless you turn it on again.",
+
+  // Memory
+  memoriesLine: (command: string) => `You see who it remembers and how many notes it keeps, never what they say. Each member sees and clears their own with /${command}.`,
+  on: "On",
+  offForThem: "Off for them",
+  noNotes: "It keeps no notes about them here.",
+  theyTurnedOff: "They turned memory off for themselves, so it doesn't save or use notes about them here.",
+  forgetPersonLine: (notes: number) => `The ${plural(notes, "note")} it keeps about them here ${notes === 1 ? "is" : "are"} deleted. This can't be undone. They aren't told.`,
+  forgetServerLine: (notes: number, people: number) => `${plural(notes, "note")} about ${plural(people, "person", "people")}. This can't be undone. Members aren't told.`,
+
+  // Done
+  saved: "Saved.",
+  toggled: {
+    memory: { on: "Memory is on. It remembers what people tell it here again.", off: "Memory is off. It stops saving and using notes here now, and deletes them in 30 days unless you turn it on again." },
+    pictures: { on: "Pictures are on here.", off: "Pictures are off here." },
+    starter: { on: "It starts conversations in its first chat channel again.", off: "It won't start conversations here." },
+  },
+  forgotPerson: (notes: number) => `Forgot ${plural(notes, "note")} about them. They aren't told.`,
+  forgotServer: (notes: number, people: number) => `Forgot ${plural(notes, "note")} about ${plural(people, "person", "people")} here. Members aren't told.`,
+
+  // Saying no
+  reload: "That didn't work. Reload the page and try again.",
+  changed: "Something changed since you opened this. Open it again.",
+  noNotesHere: "It keeps no notes in this server.",
+  noPictures: "This bot doesn't make pictures. The bot's owner can turn them on by asking camel-builder.",
+  /** A value /settings wouldn't take, by setting (an old tab's text box can send one); any other is `reload`. */
+  notTaken: {
+    dailyReplies: "Replies a day is a whole number from 20 to 20,000.",
+    serverNotes: "What it should know can be at most 1,000 characters.",
+  } as Readonly<Record<string, string>>,
+
+  // Changes made on this page (its fold): one line each.
+  log: {
+    turned: (label: string, on: boolean) => `Turned ${label} ${on ? "on" : "off"}.`,
+    changed: (labels: readonly string[]) => `Changed ${joinList([...labels])}.`,
+    forgotPerson: (notes: number) => `Forgot ${plural(notes, "note")} about a member.`,
+    forgotServer: (notes: number, people: number) => `Forgot ${plural(notes, "note")} about ${plural(people, "person", "people")}.`,
+    someone: "Someone",
+  },
 } as const;

@@ -4,7 +4,7 @@
 // after one query of its own: the conversation's row, which notes the line (`noteMessage`). No AI, no Discord call.
 import type { Attachment, Ctx, MessageEvent } from "camel-bots";
 import { escapeMarkdown, fillTemplate, timestamp } from "../core/index.ts";
-import { DECIDE, FOLLOW_UPS, HEAR_BOTS, NAME_ANYWHERE, ONLY_CHAT_CHANNELS, PER_PERSON, STARTER } from "./config.ts";
+import { DECIDE, DM_CHAT, FOLLOW_UPS, HEAR_BOTS, NAME_ANYWHERE, ONLY_CHAT_CHANNELS, PER_PERSON, STARTER } from "./config.ts";
 import { SAY } from "./copy.ts";
 import { CHARACTER } from "./persona.ts";
 import type { CharacterCore, CharacterSettings } from "./settings.ts";
@@ -28,6 +28,8 @@ export async function listen(event: MessageEvent, ctx: Ctx, core: CharacterCore)
   if (message.forOtherBot) return;
   if (message.fromBot && !(HEAR_BOTS && message.fromBot.camelBot && message.mentionsBot)) return;
   const guild = event.guild ?? "";
+  // DM_CHAT off: it never answers a DM; the Chat in DMs button is gone too.
+  if (!guild && !DM_CHAT) return;
   const settings = await core.settings(guild);
   if (guild && settings.quietChannels.includes(event.channel)) return;
   // With ONLY_CHAT_CHANNELS, a server that picked chat channels hears it nowhere else.
