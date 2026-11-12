@@ -97,6 +97,7 @@ const SAMPLES: Record<string, unknown[][]> = {
   "PAGE.heldWhat": [["1 day"]],
   "PAGE.appealed": [["20 minutes ago"]],
   "PAGE.banReplaced": [["/mochi mod unban"]],
+  "PAGE.banKept": [["/mochi mod unban"]],
   "PAGE.stands.right": [["Kai"]],
   "PAGE.stands.joke": [["You"]],
   "PAGE.stands.fine": [["Kai"]],

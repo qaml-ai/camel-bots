@@ -5,7 +5,7 @@ import { jsonValueProblem, type JsonSchema } from "@shared/bot-ui";
 import type { PageViewer } from "@shared/pages";
 import type { Api } from "../contract";
 import { ApiError } from "../types";
-import { TEMPLATE_DATA, TEMPLATE_METHODS, templateBook, templateCall, templateData, templateMode, type ModBook, type TemplateMode } from "./pages-template";
+import { TEMPLATE_DATA, TEMPLATE_METHODS, templateBook, templateCall, templateData, templateMode, type ModBook, type ModCase, type TemplateMode } from "./pages-template";
 import { TEMPLATE_MODERATION_TREE } from "./pages-template-trees";
 
 // The moderation template's page in the mock (`?mockPages=template`): the tree is the compiled page, and every answer
@@ -383,12 +383,13 @@ describe("the moderation template's page in the mock", () => {
     const dax = memberNamed(book, "dax");
     expect(read(book, "moderation_person", { member: dax })).toMatchObject({ now_line: "Banned.", can_warn: false, can_ban: false, can_timeout: false, can_kick: false });
     expect(read(book, "moderation_person", { member: dax }).missing_line).toBeUndefined();
-    // A newer unban (in Discord) replaced dax's ban: no Accept, the window says why, Accept is refused, Keep it still answers.
+    // A newer unban (in Discord) replaced dax's ban: no Accept, the window says why (no ban to lift, since L's ruling 61),
+    // Accept is refused in those words, Keep it still answers.
     book.cases.push({ ...book.cases.find(c => c.case_id === 1226)!, case_id: 1241, kind: "discord-unban", by_id: "399999999999999998", by_name: "kai", appeal: null, card: null, status: "right", at: NOW - 60_000 });
     expect(read(book, "moderation_case", { case: 1226 })).toMatchObject({ can_answer: true, can_accept: false, can_undo: false, stands_line: "Appealed 14 minutes ago.",
-      missing_line: "The ban was changed since. Unban with /mochi mod unban in Discord, or answer the newer case." });
+      missing_line: "They were unbanned since, so there's no ban to lift." });
     expect((read(book, "moderation_cases", { view: "appeals", page: 1, limit: 10 }).rows as Answer[]).find(row => row.case_id === 1226)).toMatchObject({ can_answer: true, can_accept: false });
-    expect(refusal(book, "moderation_appeal", { case: 1226, answer: "accept" })).toBe("The ban was changed since. Unban them in Discord, or answer the newer case.");
+    expect(refusal(book, "moderation_appeal", { case: 1226, answer: "accept" })).toBe("They were unbanned since, so there's no ban to lift.");
     expect(call(book, "moderation_appeal", { case: 1226, answer: "keep" })).toEqual({ done: "Kept. Told them by DM." });
     // A flag older than Needs a look's 30 days has no buttons in its window: History's alone.
     book = templateBook(NOW, BUSY);
@@ -466,6 +467,56 @@ describe("the moderation template's page in the mock", () => {
     book.members.set(book.viewer.id, { user_id: book.viewer.id, name: "Rowan", avatar: "", joined_at: NOW - 400 * 24 * 60 * 60_000, timedOutUntil: NOW + 30 * 60_000, banUntil: 0, noAppeals: false, aboveBot: false, bot: false });
     expect(read(book, "moderation_person", { member: noor }).missing_line).toBe("You're timed out in this server, so you can't do that until it ends.");
     expect(read(book, "moderation_case", { case: 1226 })).toMatchObject({ can_accept: false, missing_line: "You're timed out in this server, so you can't do that until it ends." });
+  });
+
+  it("answers L's last fixes as the handlers do: a replaced ban's words follow what replaced it, and a step's kept ban holds", () => {
+    const KAI = "399999999999999998";
+    let book = templateBook(NOW, BUSY);
+    const ban = book.cases.find(c => c.case_id === 1226)!, newer = (fields: Partial<ModCase>): ModCase => ({ ...ban, case_id: 1241, appeal: null, card: null, status: "right", at: NOW - 60_000, ...fields });
+    // kai's /mod unban: there is no ban to lift, and staff are never told to unban them.
+    book.cases.push(newer({ kind: "unban", by_id: KAI, by_name: "kai", reason: "Talked it over in DMs." }));
+    expect(read(book, "moderation_case", { case: 1226 })).toMatchObject({ can_accept: false, missing_line: "They were unbanned since, so there's no ban to lift." });
+    expect(refusal(book, "moderation_appeal", { case: 1226, answer: "accept" })).toBe("They were unbanned since, so there's no ban to lift.");
+    expect(refusal(book, "moderation_undo", { case: 1226 })).toBe("They were unbanned since, so there's no ban to lift.");
+    // The bot's unban at a timed ban's end (no one on it): the ban already ended.
+    book = templateBook(NOW, BUSY);
+    book.cases.push(newer({ kind: "unban", by_id: "", by_name: "", reason: "The ban's time is up" }));
+    expect(read(book, "moderation_case", { case: 1226 }).missing_line).toBe("The ban already ended, so there's no ban to lift.");
+    expect(refusal(book, "moderation_appeal", { case: 1226, answer: "accept" })).toBe("The ban already ended, so there's no ban to lift.");
+    // A newer ban still has ruling 53's words.
+    book = templateBook(NOW, BUSY);
+    book.cases.push(newer({ kind: "discord-ban", by_id: KAI, by_name: "kai" }));
+    expect(read(book, "moderation_case", { case: 1226 }).missing_line).toBe("The ban was changed since. Unban with /mochi mod unban in Discord, or answer the newer case.");
+    expect(refusal(book, "moderation_appeal", { case: 1226, answer: "accept" })).toBe("The ban was changed since. Unban them in Discord, or answer the newer case.");
+    // The newest of several says what replaced it: an unban, then a ban again.
+    book.cases.push(newer({ case_id: 1242, kind: "unban", by_id: KAI, by_name: "kai" }));
+    expect(refusal(book, "moderation_appeal", { case: 1226, answer: "accept" })).toBe("They were unbanned since, so there's no ban to lift.");
+    // Undo of a removal whose strike's step banned them, after that ban was unbanned: refused in the same words.
+    book = templateBook(NOW, BUSY);
+    const scam = book.cases.find(c => c.case_id === 1240)!;
+    book.cases.push({ ...scam, case_id: 1241, kind: "ban", rule_id: "", card: "staff", status: "right", text: "", appeal: null, swept: 0, at: NOW - 60_000 });
+    scam.ban = 1241;
+    book.cases.push({ ...scam, case_id: 1242, kind: "unban", by_id: KAI, by_name: "kai", rule_id: "", card: null, status: "right", text: "", ban: 0, swept: 0, at: NOW - 30_000 });
+    expect(([...open(book).rows, ...open(book, 2).rows] as Answer[]).find(row => row.case_id === 1240)).toMatchObject({ can_undo: false });
+    expect(refusal(book, "moderation_undo", { case: 1240 })).toBe("They were unbanned since, so there's no ban to lift.");
+    // A warn whose step banned them, that ban's own appeal kept: Accept on the warn's appeal is hidden and refused (the
+    // ban stays), the window names the ban; Keep it answers, and Undo of the warn lifts no ban.
+    book = templateBook(NOW, BUSY);
+    const noor = memberNamed(book, "noor"), at = NOW - 2 * 60 * 60_000;
+    const own = { user_id: noor, user_name: "noor", user_avatar: "", rule_id: "", cleared: false, why: "", channel_id: "", message_id: "", text: "", files: 0, score: 0,
+      deleted: false, card_case: 0, timed_out_until: 0, length: "", swept: 0, raid: false, by_id: KAI, by_name: "kai" };
+    book.cases.push({ ...own, case_id: 1241, kind: "warn", strikes: 1, reason: "Spam.", card: "staff", status: "right", ban: 1242, handled_by: "", at,
+      appeal: { what: "Warned", why: "It wasn't spam.", at: at + 60 * 60_000, gone: false } });
+    book.cases.push({ ...own, case_id: 1242, kind: "ban", strikes: 0, reason: "At 5 strikes, banned.", card: "staff", status: "kept", ban: 0, handled_by: KAI, at: at + 1000,
+      appeal: { what: "Banned", why: "Please.", at: at + 30 * 60_000, gone: true, answer: "kept" } });
+    expect(read(book, "moderation_case", { case: 1241 })).toMatchObject({ can_answer: true, can_accept: false,
+      missing_line: "The ban's appeal was kept, so the ban stays. Unban with /mochi mod unban in Discord." });
+    expect(refusal(book, "moderation_appeal", { case: 1241, answer: "accept" })).toBe("The ban's appeal was kept, so the ban stays. Unban them in Discord.");
+    expect(call(book, "moderation_appeal", { case: 1241, answer: "keep" })).toEqual({ done: "Kept. Told them by DM." });
+    book.cases.find(c => c.case_id === 1241)!.appeal = null;
+    Object.assign(book.cases.find(c => c.case_id === 1241)!, { status: "right" });
+    expect(call(book, "moderation_undo", { case: 1241 })).toEqual({ done: "Undone. The strike is gone." });
+    expect(book.cases.find(c => c.case_id === 1242)!.status).toBe("kept");
   });
 
   it("gives quill a record of more than a page with mockMod=long, in the same shapes", () => {

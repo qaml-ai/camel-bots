@@ -356,30 +356,44 @@ function reachOf(book: ModBook, c: ModCase): ModCase[] {
   return book.cases.filter(one => one.case_id === owner || one.card_case === owner).sort((a, b) => a.case_id - b.case_id).filter(openOnCard);
 }
 const BAN_KINDS = ["ban", "discord-ban", "unban", "discord-unban"];
-/** The ban an Undo or Accept of a case is about (cases.ts BanState). */
-interface BanState { id: number; standing: boolean; replaced: boolean }
+/**
+ * The ban an Undo or Accept of a case is about (cases.ts BanState): whether it stands, whether a newer ban or unban
+ * replaced it (`lifted`, when the newest is an unban: "time", the bot's at its time's end; "unban", anyone's), and
+ * (`kept`) whether a strike step's ban had its own appeal kept, so it holds though the strike's Undo or Accept won't lift it.
+ */
+interface BanState { id: number; standing: boolean; replaced: boolean; lifted: "time" | "unban" | null; kept: boolean }
 /**
  * A case's ban (cases.ts banStates; null: it has none): a ban's own case, or the ban its strike's step made, only while
  * that case is a ban of the same member. It is replaced once the member has a newer ban or unban (by anyone: that
- * case's now); until then it stands, a step's ban while its case is a right call.
+ * case's now), the newest of them saying by what; until then it stands, a step's ban while its case is a right call
+ * (kept on its own appeal, it holds and isn't the strike's).
  */
 function banState(book: ModBook, c: ModCase): BanState | null {
   const id = c.kind === "ban" ? c.case_id : c.ban;
   const ban = id > 0 ? book.cases.find(one => one.case_id === id && one.kind === "ban") : undefined;
   if (!ban || ban.user_id !== c.user_id) return null;
-  const replaced = book.cases.some(one => one.user_id === ban.user_id && one.case_id > ban.case_id && BAN_KINDS.includes(one.kind));
-  return { id, replaced, standing: !replaced && (c.kind === "ban" || ban.status === "right") };
+  const newer = book.cases.filter(one => one.user_id === ban.user_id && one.case_id > ban.case_id && BAN_KINDS.includes(one.kind))
+    .reduce<ModCase | null>((last, one) => (!last || one.case_id > last.case_id ? one : last), null);
+  const replaced = Boolean(newer);
+  // Only banTimeUp writes an unban with no one on it (the mock has no ban timer, so only a test writes one).
+  const lifted = newer?.kind === "unban" && !newer.by_id ? "time" : newer?.kind === "unban" || newer?.kind === "discord-unban" ? "unban" : null;
+  return { id, replaced, lifted, standing: !replaced && (c.kind === "ban" || ban.status === "right"), kept: !replaced && c.kind !== "ban" && ban.status === "kept" };
 }
+/**
+ * Undo's and Accept's refusal on a ban a newer case replaced, in the page's words (cases.ts replacedWords through
+ * dashboard.ts resultWords): after an unban there is no ban to lift; a newer ban is that case's.
+ */
+const replacedRefusal = (ban: Pick<BanState, "lifted">) => (ban.lifted === "time" ? PAGE.banEnded : ban.lifted === "unban" ? PAGE.unbannedSince : PAGE.refusal.banReplaced);
 /** Whether undoing or accepting a case lifts a ban: a ban's own case, or a strike whose step's ban, while it still stands (cases.ts unbans). */
 const unbans = (book: ModBook, c: ModCase) => banState(book, c)?.standing === true;
 /** The unban command, for a ban a newer case replaced (PAGE.banReplaced). */
 const unbanCommand = (book: ModBook) => `/${book.prefix} mod unban`;
 // What an Undo of a case reaches, as dashboard.ts undoReach has it: whether a ban goes with it (`lifts`: one that still
-// stands), whether it is a ban's case at all (`asks` Ban Members), whether a newer case replaced one (`replaced`: Undo
+// stands), whether it is a ban's case at all (`asks` Ban Members), the first a newer case replaced (`replaced`: Undo
 // is refused), and how many cases its card has now, whatever their status (`count`: what Undo's window counted).
 const lifts = (book: ModBook, c: ModCase) => reachOf(book, c).some(one => unbans(book, one));
 const asks = (book: ModBook, c: ModCase) => reachOf(book, c).some(one => banState(book, one) !== null);
-const replaced = (book: ModBook, c: ModCase) => reachOf(book, c).some(one => banState(book, one)?.replaced === true);
+const replaced = (book: ModBook, c: ModCase): BanState | null => reachOf(book, c).map(one => banState(book, one)).find(ban => ban?.replaced) ?? null;
 function cardCount(book: ModBook, c: ModCase): number {
   if (!MERGED_UNDO.includes(c.card ?? "")) return 1;
   const owner = c.card_case || c.case_id;
@@ -465,12 +479,13 @@ const messageUp = (c: ModCase) => c.card === "safety" || ((c.card === "unsure" |
 /** The viewer's flags: staff by the page's gate, and each action's own Discord permission. */
 const may = (book: ModBook, viewer: PageViewer, permission: "ban" | "kick" | "timeout") => staffSettled(viewer) && book.viewer[permission];
 /**
- * Whether Accept shows: as Keep it does, but not on a ban's case whose ban a newer case replaced, nor on one when the
- * viewer lacks Ban Members, nor when it lifts a timeout and they lack Timeout Members or the bot can't (liftable).
+ * Whether Accept shows: as Keep it does, but not on a ban's case whose ban a newer case replaced, nor on a strike whose
+ * step's ban had its own appeal kept, nor on one when the viewer lacks Ban Members, nor when it lifts a timeout and they
+ * lack Timeout Members or the bot can't (liftable).
  */
 function mayAccept(book: ModBook, viewer: PageViewer, c: ModCase, can_answer: boolean): boolean {
   const ban = banState(book, c);
-  return can_answer && !ban?.replaced && (!ban || may(book, viewer, "ban")) && (c.kind !== "timeout" || (may(book, viewer, "timeout") && liftable(book, c)));
+  return can_answer && !ban?.replaced && !ban?.kept && (!ban || may(book, viewer, "ban")) && (c.kind !== "timeout" || (may(book, viewer, "timeout") && liftable(book, c)));
 }
 /**
  * Whether the viewer is timed out now (dashboard.ts timedOutViewer): read only when they hold no moderation permission.
@@ -763,10 +778,13 @@ function caseDetail(book: ModBook, args: Record<string, unknown>, viewer: PageVi
     stands_line: appeal && !appeal.answer && openOnCard(c) ? PAGE.appealed(agoWords(now - appeal.at))
       : c.kind === "ban" && c.status === "right" && banState(book, c)?.replaced ? PAGE.stands.banChanged : stands(c, handled),
   };
-  // Why Undo or Accept is missing, in one line: a ban a newer case replaced, the viewer's permission (a ban's case, or
-  // lifting a timeout), or a timeout the bot's role isn't above.
+  // Why Undo or Accept is missing, in one line: a ban a newer case replaced, a step's ban kept on its own appeal, the
+  // viewer's permission (a ban's case, or lifting a timeout), or a timeout the bot's role isn't above.
   const undoHidden = !own && undoable && !waits && !can_undo && staff, acceptHidden = !own && can_answer && !row.can_accept;
-  if ((undoHidden && replaced(book, c)) || (acceptHidden && banState(book, c)?.replaced)) row.missing_line = PAGE.banReplaced(unbanCommand(book));
+  const accepting = acceptHidden ? banState(book, c) : null, replacedBan = (undoHidden ? replaced(book, c) : null) ?? (accepting?.replaced ? accepting : null);
+  // A ban an unban replaced has nothing to lift: never "unban them".
+  if (replacedBan) row.missing_line = replacedBan.lifted === "time" ? PAGE.banEnded : replacedBan.lifted === "unban" ? PAGE.unbannedSince : PAGE.banReplaced(unbanCommand(book));
+  else if (accepting?.kept) row.missing_line = PAGE.banKept(unbanCommand(book));
   else if ((undoHidden || acceptHidden) && (acceptHidden ? banState(book, c) !== null : asks(book, c)) && !may(book, viewer, "ban")) {
     row.missing_line = timedOutViewer(book, viewer) ? PAGE.timedOut : PAGE.youNeed("Ban Members", "lift a ban");
   } else if ((undoHidden || acceptHidden) && c.kind === "timeout" && !may(book, viewer, "timeout")) {
@@ -915,11 +933,11 @@ function undo(book: ModBook, args: Record<string, unknown>, viewer: PageViewer) 
   const most = args.cases === undefined ? undefined : caseArg(args.cases);
   if (kind === "staff") {
     // A ban's case (a ban, or a strike whose step banned them) takes Ban Members whether or not that ban still stands,
-    // and lifting a timeout Timeout Members, asked before anything changes; a ban a newer case replaced is that
-    // case's: refused (undoStaff, in resultWords' words).
+    // and lifting a timeout Timeout Members, asked before anything changes; a ban a newer case replaced is refused, in
+    // words that follow what replaced it (undoStaff's replacedWords, in resultWords' words).
     const ban = banState(book, c), unban = c.kind === "ban" && ban?.standing === true;
     if (ban && !may(book, viewer, "ban")) refuse(PAGE.refusal.permission("Ban Members"));
-    if (ban?.replaced) refuse(PAGE.refusal.banReplaced);
+    if (ban?.replaced) refuse(replacedRefusal(ban));
     if (c.kind === "timeout" && !may(book, viewer, "timeout")) refuse(PAGE.refusal.permission("Timeout Members"));
     // Then who it is about: never their own case (staff.ts mayTakeBack; the viewer is above everyone else here).
     if (mine(book, c)) refuse(REPLY.ownCase);
@@ -947,7 +965,9 @@ function undo(book: ModBook, args: Record<string, unknown>, viewer: PageViewer) 
   const upto = most === undefined ? card.length : Math.max(most, card.indexOf(c) + 1);
   const reach = card.slice(0, upto).filter(openOnCard), left = card.slice(upto).filter(openOnCard).length;
   if (reach.some(one => banState(book, one)) && !may(book, viewer, "ban")) refuse(PAGE.refusal.permission("Ban Members"));
-  if (reach.some(one => banState(book, one)?.replaced)) refuse(PAGE.refusal.banReplaced);
+  // The first one a newer case replaced refuses it, in words that follow what replaced it (undoCase's replacedWords).
+  const replacedBan = reach.map(one => banState(book, one)).find(ban => ban?.replaced);
+  if (replacedBan) refuse(replacedRefusal(replacedBan));
   if (mine(book, c)) refuse(REPLY.ownCase);
   let kept = false;
   for (const one of reach) {
@@ -1034,9 +1054,11 @@ function appeal(book: ModBook, args: Record<string, unknown>, viewer: PageViewer
   if (inTicket(c.appeal)) refuse(PAGE.inTicket);
   const accepted = what === "accept", ban = banState(book, c);
   // A ban's case (a ban, or a strike whose step banned them) takes Ban Members whether or not that ban still stands, and
-  // lifting a timeout Timeout Members, asked first; a ban a newer case replaced is that case's: refused (answerAppeal).
+  // lifting a timeout Timeout Members, asked first; a ban a newer case replaced is refused, in words that follow what
+  // replaced it, and so is a strike whose step's ban had its own appeal kept: that ban stays (answerAppeal).
   if (accepted && ban && !may(book, viewer, "ban")) refuse(PAGE.refusal.permission("Ban Members"));
-  if (accepted && ban?.replaced) refuse(PAGE.refusal.banReplaced);
+  if (accepted && ban?.replaced) refuse(replacedRefusal(ban));
+  if (accepted && ban?.kept) refuse(PAGE.refusal.banKept);
   if (accepted && c.kind === "timeout" && !may(book, viewer, "timeout")) refuse(PAGE.refusal.permission("Timeout Members"));
   if (accepted && mine(book, c)) refuse(REPLY.ownCase);
   // A staff timeout the bot's role isn't above can't be lifted: nothing is answered yet, and it says so (REPLY.cantLift).
