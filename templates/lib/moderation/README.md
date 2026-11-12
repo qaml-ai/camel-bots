@@ -91,9 +91,11 @@ The raid's Ban asks no role order of each account (a raid's accounts are new and
 
 - **Needs a look**: the raid block (only while a raid runs), then the open flags of the last 30 days (as long as a
   message's words are kept; older ones are History's, and their case window offers no flag buttons), urgent first. A
+  raid's removals are the raid block's, not listed there (History has them). A
   sexual content, Protect minors or self-harm message's words are a spoiler there and in its case window
   (`spoiler_text`, kit 3), as on its card. **People**: members with strikes, or anyone with
-  a record. **Appeals**: waiting appeals. **History**: every case, with filters.
+  a record. **Appeals**: waiting appeals whose case still stands (one undone since has nothing left to answer, and
+  is refused), and one whose ticket closed unanswered. **History**: every case, with filters.
 - **Member** window (a click on a person): dates, strikes, their record, Add a note, and Allow appeals, Warn, Time out,
   Kick, Ban. **Case** window (a click on a case or appeal): the message, rule, why, appeal, and the answers. Each says
   in one line why a button is missing (`missing_line`).
@@ -101,7 +103,8 @@ The raid's Ban asks no role order of each account (a raid's accounts are new and
 Data (read-only, `guild_id = ?` first; a field that doesn't apply is left out, never null):
 
 - `moderation_overview`: no args. `open removed undone people`, `help_line`, `raid` (`raid_id started_line done_line
-  accounts ban_title ban_line can_ban`, only while it runs; `ban_line` names up to five of the accounts). The tiles,
+  accounts ban_title ban_line can_ban can_not`, only while it runs; `ban_line` names up to five of the accounts;
+  `can_not`: It's not a raid, which takes Timeout Members). The tiles,
   foot line and raid block.
 - `moderation_cases`: `view` (open, appeals, all, member), `page` (1,000 at most), `limit`, `q`, `what`, `by`, `when`
   (all), `member` (member). `rows` and `total`. Needs a look is `open`, Appeals `appeals`, History `all`, a member's
@@ -144,8 +147,11 @@ after the press; a part that didn't go is named after "Done.":
 
 - `moderation_answer`: `case`, `answer` (right, fine, remove, onit, joke, delete), `strike`. Staff; Remove it only on a
   member below the presser; none of them on the person's own message (a Check on them flag about them included). The card's
-  Right call, It's fine, Remove it (with or without the strike), I'm on it, It was a joke, Delete it.
-- `moderation_undo`: `case`. Staff; a ban's case (a ban, or a strike whose step banned them) needs Ban Members, a
+  Right call, It's fine, Remove it (with or without the strike), I'm on it, It was a joke, Delete it. Remove it's
+  removal is the presser's right call as it is made, so nothing new waits in Needs a look.
+- `moderation_undo`: `case`, `cases` (how many cases its window counted on the removal's card, `undo_cases`: it
+  takes back at most those, oldest first, and says how many were removed since and stay; an old tab sends none and
+  takes back all, as the card does). Staff; a ban's case (a ban, or a strike whose step banned them) needs Ban Members, a
   staff timeout Timeout Members (it is lifted only while it is still the case's, read first: when Discord doesn't
   answer that read, nothing is done). A ban stands while it is the member's newest ban or unban: Undo and Accept on
   one a newer case replaced (a timed ban that ran out too, as its end is a case) are refused before anything changes,
