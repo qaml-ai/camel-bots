@@ -2924,8 +2924,9 @@
   /* Kit 4, probe re-run R1: a table too wide for its box first uses its width (render.tsx, `fitMarkdownColumns`):
      tight, with 480px of room or more, its plain words wrap down to their longest word and a label column is only as
      wide as its widest label. Only past that does it scroll. A phone keeps every column whole and scrolls. */
-  .dash-table-wrap[data-tight] td.dash-text-col .dash-cell-text:where([data-room~="480"] *) { width: auto; }
+  .dash-table-wrap[data-tight] td.dash-text-col .dash-cell-text:where([data-room~="480"] *) { width: auto; overflow-wrap: anywhere; }
   .dash-table-wrap[data-tight] :is(td, th).dash-tag-col:where([data-room~="480"] *) { min-width: 0; }
+  .dash-table-wrap[data-tight] > .dash-table :is(td, th):not(:last-child):where([data-room~="480"] *):where(:not(.dash-window-body *)) { padding-right: 8px; }
 
   /* Kit 4, probe re-run (welcome): an embed with a thumbnail and a big picture, as Discord lays it out. Its words on
      the left, the thumbnail at the top right in a column of its own fixed width, and the picture under both, at most

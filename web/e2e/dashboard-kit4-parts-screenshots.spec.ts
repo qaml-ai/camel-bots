@@ -215,8 +215,8 @@ for (const width of [1920, 1440, 1100, 390]) {
     // choices come from the answer (spec 5).
     const log = page.locator(".dash-stack, .dash-card").filter({ has: page.getByRole("heading", { name: "What it did" }) }).last();
     await expect(log.locator("tbody tr").first()).toBeVisible();
-    const logFits = await log.locator(".dash-table-wrap").evaluate(wrap => ({ fits: wrap.scrollWidth <= wrap.clientWidth + 1, tight: "tight" in (wrap as HTMLElement).dataset }));
-    if (width >= 1440) expect(logFits.fits).toBe(true);
+    const logFits = await log.locator(".dash-table-wrap").evaluate(wrap => wrap.scrollWidth <= wrap.clientWidth + 1);
+    if (width >= 1440) expect(logFits).toBe(true);
     await log.evaluate(card => card.scrollIntoView({ block: "start" }));
     await part(log, `k4p-34-log-${width}`);
     await log.getByRole("combobox", { name: "Rule" }).click();
@@ -346,8 +346,8 @@ test.describe("on a phone", () => {
     await expect(page.locator(".dash-drop-line")).toHaveCount(0);
     // The Reports tab scrolls sideways: its bar shows, and its edge fades.
     await page.getByRole("tab", { name: /Reports/ }).click();
-    await page.locator(".dash-tab-panel .dash-table-wrap").evaluate(table => table.scrollIntoView({ block: "center" }));
-    await expect(page.locator(".dash-tab-panel .dash-table-wrap[data-more]")).toBeAttached();
+    await page.locator(".dash-tab-panel .dash-table-wrap").first().evaluate(table => table.scrollIntoView({ block: "center" }));
+    await expect(page.locator(".dash-tab-panel .dash-table-wrap[data-more]").first()).toBeAttached();
     await shot(page, `k4p-18-phone-reports-390`);
   });
 });

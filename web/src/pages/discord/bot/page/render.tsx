@@ -1174,10 +1174,11 @@ export function markScrolled(wrap: HTMLElement, scrolled = false) {
  * 1. Every column as wide as its words want: markdown columns uncapped, plain words wrapping at 240px.
  * 2. Too wide for its box: markdown columns at 240px, their cap then raised to the narrowest one's own column when
  *    that fits, so no line is cut short of its column's edge (`--dash-md-max`).
- * 3. Still too wide: tight (`data-tight`, index.css, from 480px of room). Plain words wrap down to their longest word
- *    and a label column is only as wide as its widest label.
- * 4. Still too wide: markdown columns down to 160px. Past that the table scrolls, its first column pinned.
- * A phone (under 480px of room) keeps every column at its own width and scrolls, as the founder's call has it.
+ * 3. Still too wide: tight (`data-tight`, index.css, from 480px of room). Plain words wrap down to their longest word,
+ *    a label column is only as wide as its widest label, and cells keep 8px after their words.
+ * 4. Still too wide: markdown columns down to 160px.
+ * 5. Still too wide: not tight after all (words squeezed a word a line and the table scrolling anyway is the worst of
+ *    both), and the table scrolls, its first column pinned. A phone (under 480px of room) always scrolls.
  */
 export function fitMarkdownColumns(wrap: HTMLElement) {
   const heads = [...wrap.querySelectorAll<HTMLElement>(":scope > table > thead th.dash-md-col")];
@@ -1201,10 +1202,12 @@ export function fitMarkdownColumns(wrap: HTMLElement) {
     wrap.dataset.tight = "";
     if (over() <= 0) { if (heads.length) raise(); return; }
   }
-  if (!heads.length) return;
-  const most = Math.max(160, 240 - Math.ceil(over() / heads.length));
-  set(most);
-  if (over() > 0 && most > 160) set(160);
+  if (heads.length) {
+    const most = Math.max(160, 240 - Math.ceil(over() / heads.length));
+    set(most);
+    if (over() > 0 && most > 160) set(160);
+  }
+  if (texts && over() > 0) delete wrap.dataset.tight;
 }
 
 /** The thumb dragged with a pointer scrolls the table, as a scrollbar's does. */
