@@ -1,7 +1,6 @@
-import { createContext, useCallback, useContext, useId, useLayoutEffect, useRef, useState, type CSSProperties, type FocusEvent, type KeyboardEvent, type PointerEvent, type ReactNode } from "react";
-import { pressEnded } from "./actions";
+import { createContext, useCallback, useContext, useId, useLayoutEffect, useRef, useState, type FocusEvent, type KeyboardEvent, type PointerEvent, type ReactNode } from "react";
 import { usePageHost } from "./host";
-import { useSaves } from "./saves";
+import { toastEnded, useSaves } from "./saves";
 
 /**
  * Kit 4: a List or a Table dragged into a new order (spec 11). `reorder={bot.method("moveRole")}` on a list that shows
@@ -9,8 +8,8 @@ import { useSaves } from "./saves";
  * `{ ...reorderArgs, ids }`: every row's id in the new order, once for each drop.
  *
  * A row starts with a handle, Discord's six dots, seen when the row is pointed at and always on a touch screen. Dragged,
- * the row lifts and follows the pointer, and a 2px blurple line shows where it lands, as Discord's role and channel
- * lists do. On a phone a long press on the handle starts the drag, and the page does not scroll while it lasts.
+ * a see-through copy of the row follows the pointer while the row stays faded in its place, and a 2px blurple line
+ * under the copy shows where it lands, as Discord's role and channel lists do. On a phone a long press on the handle starts the drag, and the page does not scroll while it lasts.
  * The handle is a button for the keyboard: Space picks the row up, the arrows move it, Space drops it, Escape puts it
  * back; Alt with an arrow moves the row that has the focus at once. A hidden line says where it is ("Moved to 3 of
  * 7."). The new order shows at once; when the call fails the rows go back and the words show in the toast. Pointer
@@ -136,8 +135,8 @@ export function GripDots() {
   </svg>;
 }
 
-/** Where a pointer's drag is, as the rows draw it: the row lifted by `dy`, the line at `line` in the list's box. */
-interface DragShown { key: string; dy: number; to: number; line: number; left: number; width: number }
+/** Where a pointer's drag is, as the rows draw it: the row dragged (faded in its place), the line at `line` in the list's box. */
+interface DragShown { key: string; to: number; line: number; left: number; width: number }
 /** Where each row was as the drag started, against the list's box. */
 interface Spot { key: string; top: number; bottom: number }
 
@@ -148,6 +147,45 @@ function scrollerOf(element: Element): HTMLElement | null {
     if ((overflowY === "auto" || overflowY === "scroll") && at.scrollHeight > at.clientHeight) return at;
   }
   return document.scrollingElement instanceof HTMLElement ? document.scrollingElement : null;
+}
+
+/**
+ * The copy of a row that follows the pointer while it is dragged (Discord drags a see-through copy): drawn from the
+ * row as it is on screen, inert and hidden from screen readers, in the list's own box so the list's rules still
+ * shape it. A table row goes in a one-row table of the table's classes, each cell as wide as the row's. The row
+ * itself stays in its place, faded (`is-ghost`, index.css). Not React's: added and taken away by the drag.
+ */
+function liftedCopy(row: HTMLElement, frame: HTMLElement): HTMLElement {
+  const frameBox = frame.getBoundingClientRect(), rowBox = row.getBoundingClientRect();
+  const copy = row.cloneNode(true) as HTMLElement;
+  copy.removeAttribute("data-reorder-key");
+  for (const named of copy.querySelectorAll("[id]")) named.removeAttribute("id");
+  let lifted: HTMLElement = copy;
+  if (row.tagName === "TR") {
+    const table = row.closest("table");
+    const cells = [...row.children] as HTMLElement[];
+    cells.forEach((cell, at) => {
+      const width = `${cell.getBoundingClientRect().width}px`;
+      Object.assign((copy.children[at] as HTMLElement).style, { width, minWidth: width, maxWidth: width, boxSizing: "border-box" });
+    });
+    lifted = document.createElement("table");
+    lifted.className = `${table?.className ?? "dash-table"} dash-drag-copy`;
+    const body = document.createElement("tbody");
+    body.append(copy);
+    lifted.append(body);
+    Object.assign(lifted.style, { left: `${table?.offsetLeft ?? 0}px`, width: `${table?.offsetWidth ?? rowBox.width}px`, tableLayout: "fixed" });
+  } else {
+    lifted.classList.add("dash-drag-copy");
+    // A row laid in the list's columns (subgrid) keeps them, as numbers: out of the flow it has no grid of its own.
+    const style = getComputedStyle(row);
+    const columns = style.gridTemplateColumns.startsWith("subgrid") ? getComputedStyle(frame).gridTemplateColumns : style.gridTemplateColumns;
+    Object.assign(lifted.style, { left: `${rowBox.left - frameBox.left}px`, width: `${rowBox.width}px`, height: `${rowBox.height}px`, ...(style.display === "grid" ? { gridTemplateColumns: columns } : {}) });
+  }
+  lifted.style.top = `${rowBox.top - frameBox.top + frame.scrollTop}px`;
+  lifted.setAttribute("aria-hidden", "true");
+  lifted.inert = true;
+  frame.append(lifted);
+  return lifted;
 }
 
 /** How long a finger holds the handle before the row lifts, and how far it may move before that. */
@@ -163,7 +201,7 @@ export interface Reorder {
   rows: unknown[];
   keys: string[];
   /** What the row element at shown place `at` takes: its key, its lift while dragged, Alt with an arrow. */
-  rowProps: (at: number) => { "data-reorder-key"?: string; className?: string; style?: CSSProperties; onKeyDown?: (event: KeyboardEvent<HTMLElement>) => void };
+  rowProps: (at: number) => { "data-reorder-key"?: string; className?: string; onKeyDown?: (event: KeyboardEvent<HTMLElement>) => void };
   /** The handle of the row at shown place `at`. */
   grip: (at: number) => ReactNode;
   /** The line where a dragged row lands, while one is dragged: absolutely placed in the list's box. */
@@ -194,7 +232,7 @@ export function useReorder({ rows, keys, spec, nameOf }: { rows: readonly unknow
   const saves = useSaves(spec?.method ?? null, (result, more) => {
     if (result.outcome !== "ok") setOrder(null);
     else if (!more) setOrder(old => (old ? { ...old } : old));
-    pressEnded(result, false, host, () => {});
+    toastEnded(result, more, host);
   });
 
   const known = new Set(keys);
@@ -267,7 +305,7 @@ export function useReorder({ rows, keys, spec, nameOf }: { rows: readonly unknow
     const grip = event.currentTarget, pointer = event.pointerId, touch = event.pointerType === "touch";
     const x0 = event.clientX, y0 = event.clientY;
     try { grip.setPointerCapture(pointer); } catch { /* an old browser: the moves still come while over the page */ }
-    let started: { from: number; spots: Spot[]; startY: number; lastY: number; scroller: HTMLElement | null; frame: number } | null = null;
+    let started: { from: number; spots: Spot[]; startY: number; lastY: number; scroller: HTMLElement | null; frame: number; copy: HTMLElement } | null = null;
     let pending = 0;
     const timer = touch ? setTimeout(() => begin(), LONG_PRESS_MS) : undefined;
     const begin = () => {
@@ -281,8 +319,9 @@ export function useReorder({ rows, keys, spec, nameOf }: { rows: readonly unknow
         return [{ key: at, top: rect.top - top, bottom: rect.bottom - top }];
       });
       const from = spots.findIndex(spot => spot.key === key);
-      if (from < 0) return;
-      started = { from, spots, startY: y0 - top, lastY: y0, scroller: scrollerOf(box), frame: 0 };
+      const row = [...list.children].find((element): element is HTMLElement => element instanceof HTMLElement && element.dataset.reorderKey === key);
+      if (from < 0 || !row) return;
+      started = { from, spots, startY: y0 - top, lastY: y0, scroller: scrollerOf(box), frame: 0, copy: liftedCopy(row, box) };
       document.documentElement.classList.add("dash-dragging");
       show();
       started.frame = requestAnimationFrame(edge);
@@ -302,11 +341,12 @@ export function useReorder({ rows, keys, spec, nameOf }: { rows: readonly unknow
       const box = frame.current;
       if (!started || !box) return;
       const { dy, to } = where(started, box);
+      started.copy.style.transform = `translateY(${dy}px)`;
       const others = started.spots.filter((_, at) => at !== started!.from);
       // The line's middle on the edge between two rows, kept inside the rows so the box's edge never cuts it.
       const edge = to < others.length ? others[to]!.top : others.at(-1)!.bottom;
       const line = Math.max(started.spots[0]!.top + 1, Math.min(started.spots.at(-1)!.bottom - 1, edge));
-      setDrag({ key, dy, to, line, left: box.scrollLeft, width: box.clientWidth });
+      setDrag({ key, to, line, left: box.scrollLeft, width: box.clientWidth });
     };
     /** Near the top or the bottom of what scrolls, it scrolls, so a row can be taken past what is on screen. */
     const edge = () => {
@@ -346,6 +386,7 @@ export function useReorder({ rows, keys, spec, nameOf }: { rows: readonly unknow
       started = null;
       if (!was) return;
       cancelAnimationFrame(was.frame);
+      was.copy.remove();
       document.documentElement.classList.remove("dash-dragging");
       const box = frame.current;
       setDrag(null);
@@ -375,8 +416,7 @@ export function useReorder({ rows, keys, spec, nameOf }: { rows: readonly unknow
       const lifted = drag?.key === key;
       return {
         "data-reorder-key": key,
-        className: lifted ? "is-lifted" : held?.key === key ? "is-held" : undefined,
-        style: lifted ? { transform: `translateY(${drag.dy}px)` } : undefined,
+        className: lifted ? "is-ghost" : held?.key === key ? "is-held" : undefined,
         onKeyDown: event => onKey(event, key, false),
       };
     },

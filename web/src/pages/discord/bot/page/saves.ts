@@ -1,6 +1,7 @@
 import { useRef } from "react";
-import { newCallId } from "./actions";
-import { usePageHost, type CallResult } from "./host";
+import { toast } from "sonner";
+import { doneToast, newCallId, problemOf } from "./actions";
+import { usePageHost, type CallResult, type PageHost } from "./host";
 
 /**
  * Kit 4: what a control that saves as it is pressed sends (a Switch, spec 3; a list dragged into a new order, spec 11).
@@ -71,4 +72,19 @@ export function useSaves(method: string | null, ended: (result: CallResult, more
     (result, more) => latest.current.ended(result, more),
   );
   return saves.current;
+}
+
+/**
+ * How a control that saves as it is pressed says how its save ended (a Switch, a list put in order), in the one place
+ * a Button's done words already show: the page's toast, bottom centre. The method's done words in the success look; the
+ * bot's no titled "{bot} says" with its words under it, so they never read as the app's own; anything else in our
+ * words. One press, one toast: a call with another coming after it (`more`) says nothing, the last one speaks.
+ */
+export function toastEnded(result: CallResult, more: boolean, host: Pick<PageHost, "t" | "isOwner" | "botName">) {
+  if (more) return;
+  if (result.outcome === "ok") { if (result.done) doneToast(result.done, host); return; }
+  const place = { position: "bottom-center" as const };
+  if (result.outcome === "refused") { toast.error(host.t("{bot} says", { bot: host.botName }), { description: result.words, ...place }); return; }
+  const problem = problemOf(result, host);
+  if (problem) toast.error(problem.words, { description: problem.details, ...place });
 }

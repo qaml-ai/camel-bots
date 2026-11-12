@@ -534,6 +534,10 @@ function fitTiles(grid: HTMLElement) {
   const tiles = [...grid.children].filter((el): el is HTMLElement => el instanceof HTMLElement && el.classList.contains("dash-stat"));
   const valueOf = (tile: HTMLElement) => tile.querySelector<HTMLElement>(":scope > .dash-stat-value");
   for (const tile of tiles) { tile.classList.remove("is-short", "is-wrapped"); valueOf(tile)?.style.removeProperty("font-size"); }
+  // Kit 4: every value is 6 characters or fewer ("812", "1,240"), unit and all: three such tiles fit across a phone.
+  const words = (tile: HTMLElement) => [...(valueOf(tile)?.querySelectorAll(":scope > .dash-stat-num:not(.is-short), :scope > .dash-stat-unit") ?? [])].map(part => part.textContent ?? "").join(" ").trim();
+  const short = tiles.length > 0 && !tiles.some(tile => tile.classList.contains("is-loading")) && tiles.every(tile => { const text = words(tile); return text.length > 0 && [...text].length <= 6; });
+  if (short !== ("short" in grid.dataset)) { if (short) grid.dataset.short = ""; else delete grid.dataset.short; }
   const measure = () => tiles.flatMap(tile => {
     const value = valueOf(tile);
     if (!value) return [];
@@ -698,7 +702,9 @@ function SectionBlock({ node, props, scope }: { node: PageNode; props: Record<st
   const cells = (parts: readonly PageNode[]) => parts.map(kid => (shown.has(kid) ? <NodeView key={kids.indexOf(kid)} node={kid} scope={scope} /> : null));
   // In a row's window: a titled Section is a heading over its parts, never a card in a card.
   if (place === "window") {
-    if (!title && !description) return <div className={cn("dash-win-stack", columns && `dash-cols dash-cols-${columns}`)}>{columns ? cells(rest) : <Blocks nodes={rest} scope={scope} across={columns} one={one} />}</div>;
+    // Kit 4: tiles alone in a columns Section are one row of tiles (TilesRow, by the window's width), not a cell each.
+    const cellsOf = columns && !(rest.length > 0 && rest.every(kid => kid.t === "Stat")) ? columns : undefined;
+    if (!title && !description) return <div className={cn("dash-win-stack", cellsOf && `dash-cols dash-cols-${cellsOf}`)}>{cellsOf ? cells(rest) : <Blocks nodes={rest} scope={scope} across={columns} one={one} />}</div>;
     return <section className="dash-win-section" aria-label={title}>
       <div className="dash-win-section-head">
         {title ? heading("dash-win-section-title") : null}
@@ -1072,19 +1078,21 @@ function TableRows({ node, props, rows, dim, controlled = false }: { node: PageN
   useRoom(room);
   useScrollMarks(room);
   const pin = (at: number) => (at === 0 ? "dash-pin dash-pin-end" : undefined);
-  return <div ref={element => { room.current = element; reorder.setFrame(element); }} className={cn("dash-table-wrap", dim && "is-stale", reorder.on && "has-grip")} aria-busy={dim || undefined} onScroll={event => markScrolled(event.currentTarget, true)}>
+  // Kit 4: an actions column of Switches or Buttons only is pinned to the right edge with room (index.css).
+  const pinRight = Boolean(node.row) && rowParts(node.row).length > 0 && rowParts(node.row).every(isControl);
+  return <div ref={element => { room.current = element; reorder.setFrame(element); }} className={cn("dash-table-wrap", dim && "is-stale", reorder.on && "has-grip", pinRight && "has-pin-right")} aria-busy={dim || undefined} onScroll={event => markScrolled(event.currentTarget, true)}>
     <table role="table" className={cn("dash-table", isPeople(columns, opens) && "is-people", opens && "is-opens")}>
       <thead role="rowgroup">
         <tr role="row">
           {reorder.on ? <th role="columnheader" scope="col" className="dash-grip-cell dash-pin"><span className="sr-only">{t("Move")}</span></th> : null}
           {numbered ? <th role="columnheader" scope="col" className="dash-rank dash-pin">#</th> : null}
-          {columns.map((column, at) => <th key={column.key} role="columnheader" scope="col" className={cn(pin(at), column.align === "end" && "dash-num", column.tag && "dash-tag-col", column.progress && "dash-progress-col") || undefined}>{column.label}</th>)}
-          {node.row ? <th role="columnheader" scope="col" className="dash-table-act"><span className="sr-only">{t("Actions")}</span></th>
+          {columns.map((column, at) => <th key={column.key} role="columnheader" scope="col" className={cn(pin(at), column.align === "end" && "dash-num", column.tag && "dash-tag-col", column.progress && "dash-progress-col", column.format === "markdown" && at > 0 && "dash-md-col") || undefined}>{column.label}</th>)}
+          {node.row ? <th role="columnheader" scope="col" className={cn("dash-table-act", pinRight && "dash-pin-right")}><span className="sr-only">{t("Actions")}</span></th>
             : opens ? <th role="columnheader" scope="col" className="dash-table-go"><span className="sr-only">{t("Open")}</span></th> : null}
         </tr>
       </thead>
       <tbody role="rowgroup" ref={reorder.setBody}>
-        {reorder.rows.map((row, index) => <RowIndexContext.Provider key={keys[index]} value={index}><TableRow node={node} row={row} index={index} columns={columns} numbered={numbered} opens={opens} locale={locale} reorder={reorder} /></RowIndexContext.Provider>)}
+        {reorder.rows.map((row, index) => <RowIndexContext.Provider key={keys[index]} value={index}><TableRow node={node} row={row} index={index} columns={columns} numbered={numbered} opens={opens} locale={locale} reorder={reorder} pinRight={pinRight} /></RowIndexContext.Provider>)}
       </tbody>
     </table>
     {/* Kit 4: where a dragged row lands, across what can be seen of the table. */}
@@ -1102,6 +1110,8 @@ const scrollTimers = new WeakMap<HTMLElement, ReturnType<typeof setTimeout>>();
  * at rest. The row's number is pinned with the first column: that column sits just after it (`--dash-pin-left`).
  */
 export function markScrolled(wrap: HTMLElement, scrolled = false) {
+  // Kit 4: as it is drawn or changes size (not as it scrolls), markdown columns give up width before the table scrolls.
+  if (!scrolled) fitMarkdownColumns(wrap);
   const at = Math.abs(wrap.scrollLeft);
   const mark = (name: "scrolled" | "more" | "scrolling", on: boolean) => {
     if (on === (name in wrap.dataset)) return;
@@ -1123,6 +1133,24 @@ export function markScrolled(wrap: HTMLElement, scrolled = false) {
   clearTimeout(scrollTimers.get(wrap));
   scrollTimers.set(wrap, setTimeout(() => mark("scrolling", false), 900));
 }
+/**
+ * Kit 4: a table's markdown columns (`format="markdown"`, not the pinned first) are 240px at most, and give up width,
+ * down to 160px, before the table has to scroll (`--dash-md-max`, index.css): a row's last column (its switch, its
+ * buttons) stays in sight in the chat's narrow window. Worked out again from 240px each time the table changes size.
+ */
+export function fitMarkdownColumns(wrap: HTMLElement) {
+  const count = wrap.querySelectorAll(":scope > table > thead th.dash-md-col").length;
+  if (!count) return;
+  const set = (most: number) => { if (most >= 240) wrap.style.removeProperty("--dash-md-max"); else wrap.style.setProperty("--dash-md-max", `${most}px`); };
+  set(240);
+  let over = wrap.scrollWidth - wrap.clientWidth;
+  if (over <= 0) return;
+  const most = Math.max(160, 240 - Math.ceil(over / count));
+  set(most);
+  over = wrap.scrollWidth - wrap.clientWidth;
+  if (over > 0 && most > 160) set(160);
+}
+
 /** The thumb dragged with a pointer scrolls the table, as a scrollbar's does. */
 function dragThumb(event: PointerEvent<HTMLElement>) {
   const thumb = event.currentTarget, wrap = thumb.closest<HTMLElement>(".dash-table-wrap");
@@ -1152,7 +1180,7 @@ function useScrollMarks(at: RefObject<HTMLElement | null>) {
     return () => { cancelAnimationFrame(frame); observer.disconnect(); };
   }, [at]);
 }
-function TableRow({ node, row, index, columns, numbered, opens, locale, reorder }: { node: PageNode; row: unknown; index: number; columns: Column[]; numbered: boolean; opens: string | null; locale: string; reorder: Reorder }) {
+function TableRow({ node, row, index, columns, numbered, opens, locale, reorder, pinRight }: { node: PageNode; row: unknown; index: number; columns: Column[]; numbered: boolean; opens: string | null; locale: string; reorder: Reorder; pinRight: boolean }) {
   const host = usePageHost();
   const { t } = host;
   const press = useRowPress(opens, row);
@@ -1172,9 +1200,9 @@ function TableRow({ node, row, index, columns, numbered, opens, locale, reorder 
           : <>{<Cell column={column} row={row} locale={locale} />}{opens && at === 0 ? <button type="button" className="dash-open sr-only">{t("Open")}</button> : null}</>}
       </td>;
     })}
-    {node.row && acts ? <td role="cell" className="dash-table-act"><PlaceContext.Provider value="row"><NodeView node={node.row} scope={{ row }} /></PlaceContext.Provider></td>
+    {node.row && acts ? <td role="cell" className={cn("dash-table-act", pinRight && "dash-pin-right")}><PlaceContext.Provider value="row"><NodeView node={node.row} scope={{ row }} /></PlaceContext.Provider></td>
       : go ? <td role="cell" className="dash-table-go" aria-hidden="true"><ChevronRight /></td>
-        : node.row ? <td role="cell" className="dash-table-act" /> : null}
+        : node.row ? <td role="cell" className={cn("dash-table-act", pinRight && "dash-pin-right")} /> : null}
   </tr>;
 }
 

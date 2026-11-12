@@ -1,9 +1,8 @@
 import { useId, useState, type ReactNode } from "react";
 import { cn } from "@/lib/utils";
-import { pressEnded } from "./actions";
 import { isSomething, plain } from "./format";
 import { usePageHost } from "./host";
-import { useSaves } from "./saves";
+import { toastEnded, useSaves } from "./saves";
 
 /**
  * Kit 4's Switch (spec 3): an on/off that saves when pressed. `<Switch label="Welcome new members" value={…}
@@ -42,8 +41,8 @@ export function SwitchView({ props, place }: { props: Record<string, unknown>; p
   const saves = useSaves(method, (result, more) => {
     if (result.outcome !== "ok") setWanted(null);
     else if (!more) setWanted(old => (old ? { ...old } : old));
-    // The words go in the toast, wherever the switch is: it has no note of its own (pressEnded's `here` false).
-    pressEnded(result, false, host, () => {});
+    // The words go in the toast, bottom centre, wherever the switch is: it has no note of its own.
+    toastEnded(result, more, host);
   });
   const on = wanted && (saves.busy || wanted.base === server) ? wanted.value : server;
   const press = () => {
