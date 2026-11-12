@@ -420,7 +420,7 @@ async function overview(_args: Args, who: PageCaller, ctx: Ctx, core: ModCore) {
   const [row] = await ctx.sql.query<{ open: number; removed: number; undone: number; people: number }>(
     `select coalesce(sum(status = 'open' and by_id = '' and kind in ('remove','unsure','urgent','safety') and at > ?), 0) as open,
        coalesce(sum(by_id = '' and at >= ? and kind in ('remove','urgent')), 0) as removed,
-       coalesce(sum(by_id = '' and at >= ? and status = 'undone'), 0) as undone,
+       coalesce(sum(by_id = '' and at >= ? and kind in ('remove','urgent') and status = 'undone'), 0) as undone,
        (select count(*) from (select user_id from moderation_cases where guild_id = ? and strikes > 0 and cleared = 0 and status not in ('undone','accepted') and at > ? group by user_id)) as people
      from moderation_cases where guild_id = ?`, now - LOOK_MS, since, since, guild, now - settings.strikesLast, guild);
   const raid = await latestRaid(ctx, guild), view = viewer(who);

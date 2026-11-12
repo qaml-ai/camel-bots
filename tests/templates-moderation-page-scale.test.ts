@@ -375,7 +375,7 @@ test("the overview counts all 10,000 cases: open as the open list's total, remov
     assert.equal(overview.open, countOf(rig, A, OPEN, lookSince()));
     assert.ok(overview.open < countOf(rig, A, OPEN_EVER), "open cases older than 30 days aren't counted");
     assert.equal(overview.removed, countOf(rig, A, "by_id = '' and kind in ('remove', 'urgent') and at >= ?", since));
-    assert.equal(overview.undone, countOf(rig, A, "by_id = '' and status = 'undone' and at >= ?", since));
+    assert.equal(overview.undone, countOf(rig, A, "by_id = '' and kind in ('remove', 'urgent') and status = 'undone' and at >= ?", since), "today's bot removals now undone");
     assert.equal(overview.people, peopleIn(rig, A).filter(person => person.strikes > 0).length);
     assert.equal(overview.raid.raid_id, "2");
     assert.equal(overview.raid.accounts, 500);

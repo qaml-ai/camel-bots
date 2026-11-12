@@ -1053,7 +1053,7 @@ purpose).
 
 The bot's web page has a Moderation dashboard (a bot's `ui/moderation.tsx`, from `lib/moderation/page.tsx`; its reads
 and actions are in `dashboard.ts` and listed in the module README's Dashboard section). Four tiles (Needs a look,
-Removed today, Undone today, People with strikes) and four tabs:
+Bot removals today, Undone of those: today's bot removals undone since, People with strikes) and four tabs:
 
 - **Needs a look**: the raid block while a raid runs, then the open flags of the last 30 days, urgent first, with the
   card's own answers (Right call, Undo, Remove it, It's fine, I'm on it, It was a joke, Delete it).

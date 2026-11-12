@@ -71,7 +71,7 @@ they have no group (`/setup`, `/warn`). Copy that names one uses `slash(core, "s
 ## Dashboard (`page.tsx`, `dashboard.ts`, words in `PAGE` in `copy.ts`)
 
 `page.tsx` is a bot's `ui/moderation.tsx`. Server managers open it (`access="guildAdmin"`, and every handler needs
-`manageServer`). From the top: four tiles (Needs a look, Bot removals today, Undone today, People with strikes), four
+`manageServer`). From the top: four tiles (Needs a look, Bot removals today, Undone of those, People with strikes), four
 tabs, and a foot line (`help_line`, which names the commands to change rules and settings in Discord).
 
 Who sees what: everyone with Manage Server in the server can open it and read the flagged messages, appeals and
