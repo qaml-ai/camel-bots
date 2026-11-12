@@ -353,12 +353,12 @@ export function pagePickerProblem(field: PagePickerField, value: unknown, target
 }
 
 /** Message paths keep their old array shape; formatted text only reads strings, never message object fields. */
-export type PageMentionPath = PagePath | { path: PagePath; format: "markdown" | "role" };
+export type PageMentionPath = PagePath | { path: PagePath; format: "markdown" | "role" | "channel" };
 
 const messagePaths = new WeakMap<readonly PageTree[], Map<string, PageMentionPath[]>>();
-const mentionTries = new WeakMap<readonly PageMentionPath[], PagePaths<"message" | "markdown" | "role">>();
+const mentionTries = new WeakMap<readonly PageMentionPath[], PagePaths<"message" | "markdown" | "role" | "channel">>();
 
-/** Only values drawn as messages, markdown or roles supply ids. Window rows are read from their opening lists. */
+/** Only values drawn as messages, markdown, roles or channels supply ids. Window rows come from opening lists. */
 export function pageMessagePaths(trees: readonly PageTree[], name: string): PageMentionPath[] {
   const cached = messagePaths.get(trees)?.get(name);
   if (cached) return cached;
@@ -376,7 +376,7 @@ export function pageMessagePaths(trees: readonly PageTree[], name: string): Page
       };
       const of = path(node.p?.of), format = literal(node.p?.format);
       if (node.t === "Message" && of) add(of);
-      if (node.t === "Text" && (format === "markdown" || format === "role")) {
+      if (node.t === "Text" && (format === "markdown" || format === "role" || format === "channel")) {
         for (const child of node.c ?? []) if (!isPageNode(child)) {
           const found = path(child);
           if (found) add({ path: found, format });
@@ -385,7 +385,7 @@ export function pageMessagePaths(trees: readonly PageTree[], name: string): Page
       const columns = literal(node.p?.columns);
       if (node.t === "Table" && of && Array.isArray(columns)) for (const column of columns) {
         const col = record(column);
-        if (typeof col.key === "string" && (col.format === "markdown" || col.format === "role")) add({ path: [...of, "*", ...col.key.split(".").map(key => /^\d+$/.test(key) ? Number(key) : key)], format: col.format });
+        if (typeof col.key === "string" && (col.format === "markdown" || col.format === "role" || col.format === "channel")) add({ path: [...of, "*", ...col.key.split(".").map(key => /^\d+$/.test(key) ? Number(key) : key)], format: col.format });
       }
       const opens = literal(node.p?.opens);
       if ((node.t === "List" || node.t === "Table") && of && typeof opens === "string" && !seen.has(opens)) openings.push({ id: opens, row: of, seen });
@@ -447,19 +447,23 @@ export function pageMentionIds(value: unknown, paths: readonly PageMentionPath[]
     }
     if (Array.isArray(message.layout)) for (const child of message.layout) { if (full()) break; layout(child); }
   };
+  const mention = (value: unknown, kind: "roles" | "channels", pattern: RegExp) => {
+    for (const entry of Array.isArray(value) ? value : [value]) {
+      if (ids[kind].size >= 50) break;
+      const words = typeof entry === "number" && Number.isSafeInteger(entry) ? String(entry) : typeof entry === "string" ? entry.trim() : "";
+      const match = pattern.exec(words);
+      const id = match?.[1] ?? match?.[2];
+      if (id) ids[kind].add(id);
+    }
+  };
   let trie = mentionTries.get(paths);
   if (!trie) {
-    trie = pagePaths<"message" | "markdown" | "role">(paths.map(path => "path" in path ? { path: path.path, value: path.format } : { path, value: "message" as const }));
+    trie = pagePaths<"message" | "markdown" | "role" | "channel">(paths.map(path => "path" in path ? { path: path.path, value: path.format } : { path, value: "message" as const }));
     mentionTries.set(paths, trie);
   }
   walkPagePaths(value, trie, (value, formats) => {
-    if (formats.has("role")) for (const entry of Array.isArray(value) ? value : [value]) {
-      if (ids.roles.size >= 50) break;
-      const words = typeof entry === "number" && Number.isSafeInteger(entry) ? String(entry) : typeof entry === "string" ? entry.trim() : "";
-      const match = /^(?:<@&(\d{15,21})>|(\d{15,21}))$/.exec(words);
-      const id = match?.[1] ?? match?.[2];
-      if (id) ids.roles.add(id);
-    }
+    if (formats.has("role")) mention(value, "roles", /^(?:<@&(\d{15,21})>|(\d{15,21}))$/);
+    if (formats.has("channel")) mention(value, "channels", /^(?:<#(\d{15,21})>|(\d{15,21}))$/);
     if (formats.has("message")) message(value);
     else if (formats.has("markdown")) text(value);
     return value;

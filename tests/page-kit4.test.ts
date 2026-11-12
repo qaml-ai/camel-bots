@@ -160,6 +160,57 @@ test("role names reach data answers for mentions and lists as well as bare ids",
   }
 });
 
+test("channel format names Text and Table ids and mentions according to the viewer's rights", async () => {
+  const privateChannel = String(BigInt(C) + 1n), unknown = String(BigInt(C) + 2n);
+  for (const rights of ["member", "manager", "owner"] as const) for (const table of [false, true]) {
+    for (const channel of [C, `<#${C}>`, [C], [`<#${C}>`], [C, `<#${privateChannel}>`, unknown]]) {
+      const { state, read } = serving();
+      state.rights = rights;
+      state.pages = [tree(table
+        ? { t: "Table", p: { of: { data: 0, path: ["rows"] }, columns: { lit: [{ key: "channel", label: "Channel", format: "channel" }] } } }
+        : { t: "Text", p: { format: { lit: "channel" } }, c: [{ data: 0, path: ["channel"] }] })];
+      state.result = table ? { rows: [{ channel }] } : { channel };
+      const answer = (await read())[0];
+      assert.ok(answer.ok);
+      assert.deepEqual(answer.mentions, { channels: { [C]: "general", ...(Array.isArray(channel) && channel.length === 3 ? { [privateChannel]: rights === "member" ? null : "staff", [unknown]: null } : {}) } });
+      assert.deepEqual(answer.value, state.result, "ids stay in the data answer");
+      assert.deepEqual(state.lists, [["channels", []]], "one cached list, without forcing a reread for unknown ids");
+      assert.deepEqual(state.people, []);
+    }
+  }
+});
+
+test("channel format uses preview visibility and leaves names null when Discord is unavailable", async () => {
+  const { state, read } = serving();
+  const privateChannel = String(BigInt(C) + 1n);
+  state.pages = [tree({ t: "Text", p: { format: { lit: "channel" } }, c: [{ data: 0, path: ["channels"] }] })];
+  state.result = { channels: [C, privateChannel, R] };
+  for (const as of ["member", "admin", "owner"]) {
+    const answer = (await read({}, { guild: null, preview: true, as }))[0];
+    assert.ok(answer.ok);
+    assert.deepEqual(answer.mentions?.channels, { [C]: "general", [privateChannel]: as === "member" ? null : "staff", [R]: null });
+  }
+  assert.deepEqual(state.lists, []);
+  state.fail = "channels";
+  const answer = (await read())[0];
+  assert.ok(answer.ok);
+  assert.deepEqual(answer.mentions?.channels, { [C]: null, [privateChannel]: null, [R]: null });
+});
+
+test("channel format and markdown share the data answer's 50-channel cap", async () => {
+  const { state, read } = serving();
+  state.pages = [tree(
+    { t: "Text", p: { format: { lit: "markdown" } }, c: [{ data: 0, path: ["words"] }] },
+    { t: "Table", p: { of: { data: 0, path: ["rows"] }, columns: { lit: [{ key: "channels", label: "Channels", format: "channel" }] } } },
+  )];
+  const channels = Array.from({ length: 60 }, (_, i) => String(BigInt(C) + BigInt(i)));
+  state.result = { words: `<#${C}>`, rows: channels.map(channel => ({ channels: [channel, `<#${channel}>`] })) };
+  const answer = (await read())[0];
+  assert.ok(answer.ok);
+  assert.deepEqual(Object.keys(answer.mentions!.channels!), channels.slice(0, 50));
+  assert.deepEqual(state.lists, [["channels", []]]);
+});
+
 test("emoji lists use the bot's app and share the 30-second copy and 5-second reread, including failures", async t => {
   let now = Date.now(), calls = 0, error: unknown;
   t.mock.method(Date, "now", () => now);

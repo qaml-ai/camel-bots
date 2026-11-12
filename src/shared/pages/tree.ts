@@ -68,8 +68,8 @@ export const PAGE_LIMITS = Object.freeze({
 export type PageAccess = "owner" | "guildAdmin" | "member";
 export type PageRefresh = "live" | "off";
 export type PageFormat = "number" | "percent" | "date" | "datetime" | "relative" | "duration" | "user" |
-  // Kit 4 (Text and Table columns only): Discord's markdown, and a role id drawn as its mention.
-  "markdown" | "role";
+  // Kit 4 (Text and Table columns only): Discord's markdown, and role or channel ids drawn as mentions.
+  "markdown" | "role" | "channel";
 
 /** JSON a page can carry: no `undefined`, no functions, no cycles. */
 export type PageLiteral = string | number | boolean | null | PageLiteral[] | { [key: string]: PageLiteral };

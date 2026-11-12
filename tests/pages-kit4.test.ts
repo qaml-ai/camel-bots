@@ -40,7 +40,7 @@ const fixture = (name: string) => {
 };
 
 test("kit 4 marks new features without upgrading old-only or fragment pages", () => {
-  for (const name of ["field-list", "chips", "show-if", "large-window", "switch", "button-submit", "live-message", "color-emoji-hint", "choices", "filter-choices", "empty-unit", "time-zone", "markdown-role", "tab-count-columns", "reorder", "window-fields"]) assert.equal(fixture(name).tree.kit, 4, name);
+  for (const name of ["field-list", "chips", "show-if", "large-window", "switch", "button-submit", "live-message", "color-emoji-hint", "choices", "filter-choices", "empty-unit", "time-zone", "markdown-role", "channel-format", "tab-count-columns", "reorder", "window-fields"]) assert.equal(fixture(name).tree.kit, 4, name);
   assert.equal(fixture("kit3-only").tree.kit, 3);
   assert.equal(fixture("form-when").tree.kit, 4);
   assert.equal(fixture("fragment-window").tree.kit, 2);
@@ -162,6 +162,24 @@ test("markdown, roles, counts, fragments and reorder retain the old shapes", () 
   for (const control of ['paged','search="Search"','filters={[{name:"kind",label:"Kind",choices:"kinds"}]}']) refused(`<List of={bot.data("items").rows} reorder={bot.method("move")} ${control}>{(row)=><Text>{row.name}</Text>}</List>`,"reorder_controls");
   refused('<Table of={bot.data("items")} reorderArgs={{group:1}} columns={[{key:"name",label:"Name"}]} />',"reorder_action");
   refused('<Table of={bot.data("items")} reorder={bot.method("move")} reorderArgs={{ids:[]}} columns={[{key:"name",label:"Name"}]} />',"reorder_ids");
+});
+
+test("channel format marks Text and Table columns as kit 4 and refuses incompatible props", () => {
+  for (const body of [
+    '<Text format="channel">{bot.data("info").channel}</Text>',
+    '<Table of={bot.data("rows")} columns={[{key:"channel",label:"Channel",format:"channel"}]} />',
+  ]) {
+    const { tree } = compiled(body);
+    assert.equal(tree.kit, 4);
+    assert.equal(tree.v, 1);
+  }
+  for (const format of ["role", "channel"]) {
+    for (const prop of ["quote", "title", "spoiler"]) refused(`<Text format="${format}" ${prop}>123456789012345678</Text>`, prop === "quote" ? "quote_format" : `${format}_style`);
+    refused(`<Button label="Details" action={bot.method("save")} confirm="Open details?"><Text title format="${format}">123456789012345678</Text></Button>`, `${format}_style`);
+    for (const part of ["Stat", "Progress"]) refused(`<${part} label="Value" value={1} format="${format}" />`, "format_value");
+    refused(`<Table of={bot.data("rows")} columns={[{key:"id",label:"Id",format:"${format}",unit:"XP"}]} />`, "unit_format");
+    for (const prop of ["avatar", "tag", "channel", "progress"]) refused(`<Table of={bot.data("rows")} columns={[{key:"id",label:"Id",format:"${format}",${prop}:"other"}]} />`, "column_format");
+  }
 });
 
 test("builder guesses and short confirmations say what to write", () => {

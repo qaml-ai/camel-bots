@@ -1032,7 +1032,7 @@ Picture upload and a staff level were left out.
 | `Message` | `live` | Inside a Form: re-reads its own data with the form's current values as args, about 500 ms after the last change, keeping the last answer up meanwhile. Beside the form from 720px of room, under it below. Old tab: nothing. |
 | `Button` | `label` as a value; `submit` | Words from the row or data; `submit` names the button in the window `confirm` opens (needs `confirm`). Old tab: the label resolves as before; `submit` is ignored. |
 | `List`, `Table` | `reorder`, `reorderArgs` | A drag handle on each row (pointer, long press on touch, keyboard). The method gets `{ ...reorderArgs, ids }` in the new order. Only on a whole list of rows: not with `paged`, `search`, `filters` or cards. Old tab: no handles. |
-| `Text`, Table column | `format`: `markdown`, `role` | Discord's markdown with mentions and `</command>` pills, and a role id as its coloured mention. Names and colours come from the server, never from the data. Old tab: the raw text. |
+| `Text`, Table column | `format`: `markdown`, `role`, `channel` | Discord's markdown with mentions and `</command>` pills, a role id as its coloured mention, or a channel id as its mention. Names and colours come from the server; channel names follow §10's member visibility rule. Old tab: the raw text. |
 | `Tab` | `count` | Discord's red count badge, from data or config; loads while the tab is hidden. Old tab: ignored, never fetched. |
 | `Section` | `columns={4}` | Four tiles from 880px of room, two below. Old tab: no columns. |
 | Table/List filter | `choices: "field"` | The filter's choices are that field of the list's answer (`of` ends in `.rows`). Old tab: no pick list. |

@@ -291,7 +291,7 @@ type Children = "content" | "text" | "fields" | "tabs" | "none" | "list" | "tabl
 const ACCESSES = ["owner", "guildAdmin", "member"] as const;
 const REFRESHES = ["live", "off"] as const;
 const FORMATS: readonly PageFormat[] = ["number", "percent", "date", "datetime", "relative", "duration", "user"];
-const TEXT_FORMATS: readonly PageFormat[] = [...FORMATS, "markdown", "role"];
+const TEXT_FORMATS: readonly PageFormat[] = [...FORMATS, "markdown", "role", "channel"];
 const TONES = ["default", "muted", "success", "warning", "danger"] as const;
 const SIZES = ["sm", "md", "lg"] as const;
 const ALIGNS = ["start", "end"] as const;
@@ -320,7 +320,7 @@ const ORDER: Check = value =>
 const UNIT_WORDS = 'unit is fixed words, 1 to 16 characters. Write unit="coins".';
 const UNIT: Check = value => typeof value === "string" && value.trim().length > 0 && value.length <= 16
   ? null : refusal("unit_words", UNIT_WORDS);
-const UNIT_FORMATS: readonly PageLiteral[] = ["duration", "date", "datetime", "relative", "user", "markdown", "role"];
+const UNIT_FORMATS: readonly PageLiteral[] = ["duration", "date", "datetime", "relative", "user", "markdown", "role", "channel"];
 const LIST_COLUMNS = 'A List has 2 or 3 columns. Write columns={2}, or leave columns out for one column.';
 
 /** A column's kit 2 keys. Each names another field of the row; beside each, an example of one for the messages. */
@@ -1316,10 +1316,12 @@ class Compiler {
       if (value && "data" in value && !value.path.length) this.fail(at.get(key)!, "value_field", `${key} reads a field, not a whole data answer. Write ${key}={bot.data("state").${key}}.`);
     }
     if (node.t === "Section" && this.literalProp(node, "columns") === 4) this.usesKit = 4;
-    if (node.t === "Text" && ["markdown", "role"].includes(String(this.literalProp(node, "format")))) {
+    const format = this.literalProp(node, "format");
+    if (node.t === "Text" && ["markdown", "role", "channel"].includes(String(format))) {
       this.usesKit = 4;
-      if (this.literalProp(node, "format") === "markdown" && ["quote", "title", "spoiler"].some(key => given.has(key))) {
-        this.fail(at.get("format")!, "markdown_style", 'markdown takes no quote, title or spoiler. Write <Text format="markdown">**Hello**</Text>.');
+      if (["quote", "title", "spoiler"].some(key => given.has(key))) {
+        const example = format === "markdown" ? "**Hello**" : "123456789012345678";
+        this.fail(at.get("format")!, `${format}_style`, `${format} takes no quote, title or spoiler. Write <Text format="${format}">${example}</Text>.`);
       }
     }
     if (node.t === "Tab" && props.count && !("data" in props.count || "config" in props.count)) {
@@ -2497,7 +2499,7 @@ class Compiler {
       if (!entry || typeof entry !== "object" || Array.isArray(entry)) continue;
       const column = entry as Record<string, PageLiteral>;
       if (column.unit !== undefined) this.usesKit = Math.max(this.usesKit, 3);
-      if (column.format === "markdown" || column.format === "role") this.usesKit = 4;
+      if (column.format === "markdown" || column.format === "role" || column.format === "channel") this.usesKit = 4;
       // A column's key, and the kit 2 keys beside it (avatar, tag, channel, message), each name a field of the row.
       for (const name of ["key", ...Object.keys(COLUMN_FIELDS)]) {
         const field = column[name];
