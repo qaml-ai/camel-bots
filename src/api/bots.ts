@@ -735,6 +735,9 @@ export function previewForm(
   };
 }
 
+export const PAGE_PREVIEW_BUILD_MS = 30_000;
+export const PAGE_PREVIEW_BUILDS = 8;
+
 /** Every bot operation of the web API and the builder's tools, always for the bot's owner. */
 export class Bots {
   private readonly deps: BotsDeps;
@@ -761,6 +764,9 @@ export class Bots {
   private readonly memberSearches = new Map<string, { at: number; value: Promise<ConfigMember[]> }>();
   /** Each bot's channel change under way (`bind`): the next waits for it, so none undoes another's. */
   private readonly binding = new Map<string, Promise<unknown>>();
+  /** Draft-only builds, including in-flight compilation. Config, rights and names are read for every request. */
+  private readonly pagePreviewBuilds = new Map<string, { expiresAt: number; build: ReturnType<Bots["bundle"]> }>();
+  private pagePreviewTimer?: ReturnType<typeof setTimeout>;
   constructor(deps: BotsDeps) {
     this.deps = deps;
     this.webhooks = deps.webhooks ?? new Webhooks(deps.db as import("pg").default.Pool, "https://bots.camelai.com");
@@ -954,6 +960,38 @@ export class Bots {
     this.deps.dispatcher.authorizePage = authorize;
   }
 
+  private expirePagePreviewBuilds() {
+    for (const [key, entry] of this.pagePreviewBuilds) if (entry.expiresAt <= Date.now()) this.pagePreviewBuilds.delete(key);
+  }
+  private schedulePagePreviewBuilds() {
+    if (this.pagePreviewTimer || !this.pagePreviewBuilds.size) return;
+    const expiresAt = Math.min(...[...this.pagePreviewBuilds.values()].map(entry => entry.expiresAt));
+    this.pagePreviewTimer = setTimeout(() => {
+      this.pagePreviewTimer = undefined;
+      this.expirePagePreviewBuilds();
+      this.schedulePagePreviewBuilds();
+    }, Math.max(1, expiresAt - Date.now()));
+    this.pagePreviewTimer.unref?.();
+  }
+  private pagePreviewBuild(bot: string, hash: string, generation: number, savedHash: string | null | undefined,
+    files: Record<string, string>, supplied?: Extract<Awaited<ReturnType<Bots["bundle"]>>, { ok: true }>) {
+    this.expirePagePreviewBuilds();
+    const key = JSON.stringify([bot, hash, generation, savedHash]);
+    const cached = this.pagePreviewBuilds.get(key);
+    if (cached) {
+      this.pagePreviewBuilds.delete(key); this.pagePreviewBuilds.set(key, cached);
+      return cached.build;
+    }
+    const build = supplied ? Promise.resolve(supplied) : this.bundle(bot, files);
+    const entry = { expiresAt: Date.now() + PAGE_PREVIEW_BUILD_MS, build };
+    this.pagePreviewBuilds.set(key, entry);
+    while (this.pagePreviewBuilds.size > PAGE_PREVIEW_BUILDS) this.pagePreviewBuilds.delete(this.pagePreviewBuilds.keys().next().value!);
+    const discard = () => { if (this.pagePreviewBuilds.get(key) === entry) this.pagePreviewBuilds.delete(key); };
+    void build.then(result => { if (!result.ok) discard(); }, discard);
+    this.schedulePagePreviewBuilds();
+    return build;
+  }
+
   /** Load a page build without allowing a preview to fall through to the release. */
   async pageBuild(user: string, bot: string, preview: boolean, guild: string | null, source?: { draft: Draft; build: Extract<Awaited<ReturnType<Bots["bundle"]>>, { ok: true }> }) {
     if (preview) {
@@ -969,10 +1007,11 @@ export class Bots {
           .catch(error => console.error(JSON.stringify({ type: "bot_page_made_failed", bot, error: (error as Error).message })));
       }
       if (draft.problems.length) throw badRequest("Fix the draft before opening its preview");
-      const build = source?.build ?? await this.bundle(bot, draft.files);
+      const hash = sourceHash(draft.files);
+      const build = await this.pagePreviewBuild(bot, hash, generation, revision?.savedHash, draft.files, source?.build);
       if (!build.ok) throw badRequest("Fix the draft before opening its preview");
       // Numeric on the wire for P5; include both draft content and reset generation.
-      const version = parseInt(createHash("sha256").update(`${generation}:${sourceHash(draft.files)}`).digest("hex").slice(0, 12), 16);
+      const version = parseInt(createHash("sha256").update(`${generation}:${hash}`).digest("hex").slice(0, 12), 16);
       const config = await new BotConfig(this.deps.db).snapshot(bot, previewConfigScope(generation), build.manifest.config, guild);
       return { ...build, version, config, guild: choices.guilds.find(choice => choice.id === guild)!, generation, savedHash: revision?.savedHash };
     }

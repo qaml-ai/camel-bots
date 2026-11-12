@@ -2,7 +2,10 @@ import { isPageNode, type PageNode, type PageProp, type PageTree, type PageValue
 
 export const PAGE_NAME_FIELDS = 64;
 export const PAGE_NAME_DEPTH = 16;
-export const PAGE_NAME_LIMIT = 'A page shows at most 64 people, roles, channels or mentions by name, 16 fields deep. Return the name from the data handler for the rest, like { name: "…" }.';
+export const PAGE_NAME_LIMIT = {
+  name_fields: 'A page shows at most 64 people, roles, channels or mentions by name. A Window counts once for each list that opens it. Return the name from the data handler for the rest, like { name: "…" }, or show the id without format.',
+  name_depth: 'A name can be read at most 16 fields deep. Return it nearer the top of the data, like { owner: { name: "…" } }.',
+};
 /** Strings, including "*" and "00", are literal fields. Only this marker expands an array. */
 export const PAGE_EACH = Symbol("page array item");
 export type PageNamePath = readonly (string | number | typeof PAGE_EACH)[];
@@ -27,7 +30,7 @@ const append = (binding: Binding, suffix: PageNamePath): Binding => ({ ...bindin
  * One flat budget for all formats and data names. Windows are read in their opener's position, once per opener.
  * Window templates are temporary flat reads, released after this pass. Stored trees cannot follow Window chains.
  */
-export function pageNameFields(tree: PageTree, refuse?: (code: string, node: PageNode) => void): PageNameField[] {
+export function pageNameFields(tree: PageTree, refuse?: (code: keyof typeof PAGE_NAME_LIMIT, node: PageNode) => void): PageNameField[] {
   const fields: PageNameField[] = [], windows = new Map<string, PageNode>();
   const findWindows = (node: PageNode) => {
     if (node.t === "Window") {
@@ -113,5 +116,12 @@ export function pageNameFields(tree: PageTree, refuse?: (code: string, node: Pag
 
 /** Called once when a version's viewer trees enter the view cache; at most ten pages × 64 short paths. */
 export function pageNames(trees: readonly PageTree[]): PageNameField[] {
-  return trees.slice(0, 10).flatMap(tree => pageNameFields(tree));
+  const seen = new Set<string>();
+  return trees.slice(0, 10).flatMap(tree => pageNameFields(tree)).filter(field => {
+    // Static labels keep their value identity for tree formatting. Only data reads are walked.
+    if (!field.name) return true;
+    const key = JSON.stringify([field.name, field.format, field.path.map(part => part === PAGE_EACH ? null : part)]);
+    if (seen.has(key)) return false;
+    seen.add(key); return true;
+  });
 }

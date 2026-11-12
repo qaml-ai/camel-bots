@@ -2,14 +2,15 @@ import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
 import { readFileSync, readdirSync } from "node:fs";
 import { setImmediate as tick } from "node:timers/promises";
-import { PAGE_EACH, PAGE_NAME_FIELDS, PAGE_NAME_DEPTH, PAGE_NAME_STEPS, pageNames, pageNameBudget, walkPagePaths, type PageNamePath } from "../src/api/page-paths.ts";
+import { PAGE_EACH, PAGE_NAME_FIELDS, PAGE_NAME_DEPTH, PAGE_NAME_STEPS, PAGE_NAME_POSITIONS, pageNames, pageNameBudget, walkPagePaths, type PageNamePath } from "../src/api/page-paths.ts";
 import { PAGE_NAME_LIMIT, pageNameFields } from "../src/shared/pages/name-paths.ts";
 import { compilePage } from "../src/shared/pages/compile.ts";
 import type { PageNode, PageTree } from "../src/shared/pages/tree.ts";
 import { compilePages } from "../src/api/pages.ts";
 import { offeredFields, pageBoundedArgs, pageFieldValues, pageMentionIds, pageMessagePaths, pageNormalizedArgs, pageVisibleArgs } from "../src/api/page-fields.ts";
 import { PAGE_ARGS_BYTES, PAGE_VIEW_BYTES, PAGE_VIEW_IDLE_MS, PageRoutes } from "../src/api/page-routes.ts";
-import { formatPageUsers, formatPageTreeUsers, pageUserPaths } from "../src/api/page-users.ts";
+import { formatPageUsers, formatPageTreeUsers, pageUserPaths, preparePageUsers } from "../src/api/page-users.ts";
+import { Bots, PAGE_PREVIEW_BUILDS, PAGE_PREVIEW_BUILD_MS } from "../src/api/bots.ts";
 import type { BotManifest } from "../src/types.ts";
 
 const U = "300000000000000001", V = "300000000000000002", W = "300000000000000003", G = "100000000000000001";
@@ -41,7 +42,7 @@ const refusal = (t: TestContext, label: string, body: string, code: string) => {
   if (result.ok) return;
   const problem = result.problems.find(problem => problem.code === code);
   assert.ok(problem, `${label}: ${JSON.stringify(result.problems)}`);
-  if (code.startsWith("name_")) assert.equal(problem.message, PAGE_NAME_LIMIT);
+  if (code === "name_fields" || code === "name_depth") assert.equal(problem.message, PAGE_NAME_LIMIT[code]);
   assert.ok(problem.part);
   t.diagnostic(`${label}: ${problem.code} (${problem.part}): ${problem.message}`);
 };
@@ -130,8 +131,8 @@ function routeHarness(pages: PageTree[], names = ["rows"], answer = (_name: stri
   const access = { memberGuilds: async () => [{ id: G }], pageRights: async () => ({ rights: "member", guild: { id: G, name: "Server" }, version: 1 }) };
   const routes = new PageRoutes(bots as any, access as any);
   const session = (id = U) => ({ id: `session-${id}`, user: { id, name: "Viewer", avatarUrl: null } });
-  const data = (id = U, preview = false) => routes.data(session(id), "bot", {
-    guild: G, preview, version: 1, fetches: range(30).map(i => ({ name: names[i % names.length]!, args: {} })),
+  const data = (id = U, preview = false, count = 30) => routes.data(session(id), "bot", {
+    guild: G, preview, version: 1, fetches: range(count).map(i => ({ name: names[i % names.length]!, args: {} })),
   });
   return { routes, bots, data, session, counts: () => ({ builds, runs }) };
 }
@@ -152,6 +153,10 @@ const leastCpu = async (make: () => { data(): Promise<unknown> }, times = 5) => 
 
 // Keep author refusals explicit: a high-cardinality page must never silently compile with fewer name fields.
 test("compiler refuses the review's large name shapes with a code, part and remedy", t => {
+  assert.deepEqual(PAGE_NAME_LIMIT, {
+    name_fields: 'A page shows at most 64 people, roles, channels or mentions by name. A Window counts once for each list that opens it. Return the name from the data handler for the rest, like { name: "…" }, or show the id without format.',
+    name_depth: 'A name can be read at most 16 fields deep. Return it nearer the top of the data, like { owner: { name: "…" } }.',
+  });
   const cols = (n: number, format = "markdown", key = (i: number) => `k${i}`) => range(n).map(i => `{key:"${key(i)}",label:"",format:"${format}"}`).join(",");
   refusal(t, "security 3, literal wildcard column", '<Table of={bot.data("rows")} columns={[{key:"*.0",label:"",format:"user"}]} />', "column_key");
   refusal(t, "security 4, wide columns", `<Table of={bot.data("rows").x} columns={[${cols(800)}]} />`, "name_fields");
@@ -284,13 +289,13 @@ test("random cuts across wildcard, numeric, star and 00 paths never add a name",
 });
 
 test("one shared budget bounds every walk, including repeated long markdown and role strings", () => {
-  const budget = pageNameBudget();
+  const budget = pageNameBudget(30);
   let visits = 0;
   const rows = Array(32_000).fill(U);
   for (let i = 0; i < 30; i++) walkPagePaths(rows, [PAGE_EACH], budget, () => visits++);
   assert.equal(budget.remaining, 0);
   assert.ok(visits < PAGE_NAME_STEPS);
-  const textBudget = pageNameBudget();
+  const textBudget = pageNameBudget(30);
   const ids = pageMentionIds({ words: "x".repeat(60_000) + `<@${U}>` }, range(64).map(() => ({ path: ["words"], format: "markdown" as const })), textBudget);
   assert.equal(textBudget.remaining, 0);
   assert.equal(ids.users.size, 0, "no mention outside the scanned prefix");
@@ -353,6 +358,101 @@ test("30 fetches with deep, dense user positions stay within 100 ms CPU for name
   assert.ok(namedMs - plainMs < 100);
 });
 
+const repeatedLists = () => compile([range(64).map(() => `<List of={bot.data("rows")${".a".repeat(15)}}>{(row) => <Text format="user">{row}</Text>}</List>`).join("")]);
+
+test("security 9: identical Lists walk once, overlapping places record once, and request budgets follow tokens", async () => {
+  assert.equal(pageNameBudget(1).remaining, 2_000);
+  assert.equal(pageNameBudget(2).remaining, 4_000);
+  assert.equal(pageNameBudget(30).remaining, PAGE_NAME_STEPS);
+  const pages = repeatedLists(), fields = pageNames(pages);
+  assert.equal(pageNameFields(pages[0]!).length, 64, "compiler counts each displayed field");
+  assert.equal(fields.length, 1, "runtime walks an identical data name, format and path once");
+  const raw = nested(Array<string>(15).fill("a"), Array(3000).fill(U));
+  for (const tokens of [1, 30]) {
+    const budget = pageNameBudget(tokens);
+    const prepared = preparePageUsers(fields, "rows", raw, new Map(), async () => "Name", budget);
+    assert.ok(prepared.positions.length > 1900 && prepared.positions.length <= PAGE_NAME_POSITIONS);
+    assert.equal(new Set(prepared.positions.map(position => JSON.stringify(position.path))).size, prepared.positions.length);
+    if (tokens === 30) assert.equal(prepared.positions.length, PAGE_NAME_POSITIONS, "positions also stop a large step budget");
+  }
+  const overlap = preparePageUsers([
+    { name: "rows", format: "user", path: [PAGE_EACH, "u"] },
+    { name: "rows", format: "user", path: [0, "u"] },
+    { name: "rows", format: "user", path: ["0", "u"] },
+  ], "rows", [{ u: U }], new Map(), async () => "Name", pageNameBudget());
+  assert.equal(overlap.positions.length, 1);
+  const harness = routeHarness(pages, ["rows"], () => raw);
+  let recorded = 0;
+  const finish = (harness.routes as any).finishNames.bind(harness.routes);
+  (harness.routes as any).finishNames = (answer: any) => { recorded += answer.naming?.prepared.positions.length ?? 0; return finish(answer); };
+  const answers = await harness.data(U, false, 1);
+  assert.ok(answers[0]!.ok);
+  assert.ok(recorded > 1900 && recorded <= PAGE_NAME_POSITIONS, `${recorded} positions in one fetch`);
+  recorded = 0;
+  await harness.data(V);
+  assert.equal(recorded, PAGE_NAME_POSITIONS, "all 30 fetches share the position cap");
+  assert.equal(JSON.stringify(raw).includes("@Name"), false, "the handler's answer stays unchanged");
+});
+
+test("security 9: 60 one-fetch requests waiting on one lookup hold under 60 MB and release their builds", async t => {
+  if (!globalThis.gc) { t.skip("Run with node --expose-gc to measure retained memory"); return; }
+  const pages = [...repeatedLists(), ...range(9).map(i => ({ ...stored([{ t: "Text", c: [{ lit: "x".repeat(55_000) }] }]), id: `filler${i}` }))];
+  const json = JSON.stringify(nested(Array<string>(15).fill("a"), Array(3000).fill(U)));
+  const harness = routeHarness(pages, ["rows"], () => JSON.parse(json));
+  const load = harness.bots.pageBuild, script = JSON.stringify("s".repeat(4 * 1024 * 1024));
+  const builds: WeakRef<object>[] = [];
+  harness.bots.pageBuild = async () => {
+    const build = { ...await load(), script: JSON.parse(script) };
+    builds.push(new WeakRef(build)); return build;
+  };
+  let release!: () => void, lookups = 0;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  harness.bots.pageMember = async () => { lookups++; await gate; return "Name"; };
+  await (harness.routes as any).load(harness.session(), "bot", { guild: G, preview: false });
+  builds.length = 0;
+  await tick(); globalThis.gc();
+  const memory = () => { const { heapUsed, external } = process.memoryUsage(); return heapUsed + external; };
+  const before = memory();
+  const pending = range(60).map(() => harness.data(U, false, 1));
+  try {
+    await tick(); await tick();
+    assert.equal(harness.counts().runs, 60);
+    assert.equal(lookups, 1, "all requests share one pending viewer lookup");
+    globalThis.gc();
+    const held = memory() - before;
+    t.diagnostic(`60 waiting one-fetch requests: ${(held / 1_000_000).toFixed(2)} MB heap + external after GC`);
+    assert.ok(held < 60_000_000, `held ${held} bytes`);
+    assert.equal(builds.length, 60);
+    assert.ok(builds.every(build => build.deref() === undefined), "every request's build is collectable during the lookup");
+  } finally { release(); }
+  assert.ok((await Promise.all(pending)).every(batch => batch.every(answer => answer.ok)));
+});
+
+test("security 9: run, tree and data-bound list titles release their builds while names wait", async t => {
+  if (!globalThis.gc) { t.skip("Run with node --expose-gc to check build collection"); return; }
+  for (const route of ["run", "tree", "list"] as const) {
+    const page = stored([text(["u"], "user"), { t: "Text", p: { format: { lit: "user" } }, c: [{ lit: U }] }]);
+    page.title = { data: 0, path: ["u"] };
+    const harness = routeHarness([page], ["rows"], () => ({ u: U }));
+    let buildRef: WeakRef<object> | undefined, started = false, release!: () => void;
+    const load = harness.bots.pageBuild;
+    harness.bots.pageBuild = async () => { const build = await load(); buildRef = new WeakRef(build); return build; };
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    harness.bots.pageMember = async () => { started = true; await gate; return "Name"; };
+    const scope = { guild: G, preview: false };
+    const pending = route === "tree" ? harness.routes.tree(harness.session(), "bot", "old", scope, 4)
+      : route === "list" ? harness.routes.list(harness.session(), "bot", scope)
+      : (harness.routes as any).run(harness.session(), "bot", scope, 1, "data", "rows", {}, "call-id");
+    try {
+      await tick(); await tick(); globalThis.gc();
+      assert.ok(started, route);
+      assert.ok(buildRef, route);
+      assert.equal(buildRef.deref(), undefined, `${route} must not keep its build`);
+    } finally { release(); }
+    await pending;
+  }
+});
+
 test("security 8: a waiting viewer retains under 20 MB, including completed fetches", async t => {
   if (!globalThis.gc) { t.skip("Run with node --expose-gc to measure retained heap"); return; }
   const names = range(30).map(i => `n${i}`);
@@ -390,13 +490,15 @@ test("security 8: a waiting viewer retains under 20 MB, including completed fetc
   }
 });
 
-test("view cache is LRU, bounded by tree JSON bytes, and drops idle entries", t => {
+test("view cache is LRU, counts tree and name-field heap, and drops idle entries", t => {
   t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: 1_000_000 });
   const routes: any = new PageRoutes({ setPageAuthorizer() {} } as any, {} as any);
   const build = (version: number) => ({ version, config: {}, manifest: {}, pages: range(10).map(i => ({ ...stored([
-    { t: "Text", c: [{ lit: "x".repeat(58_000) }] },
+    { t: "Text", c: [{ lit: "x".repeat(58_000) }] }, text(["u"], "user"),
   ]), id: `p${i}` })) });
   const firstBuild = build(0), first = routes.view("bot", false, firstBuild, "owner");
+  const trees = Buffer.byteLength(JSON.stringify({ all: first.all, pages: first.pages }));
+  assert.ok(first.bytes > 8 * trees, "name fields and keys are counted as well as eight times the tree JSON");
   const second = routes.view("bot", false, build(1), "owner");
   for (let i = 2; i < 30; i++) {
     t.mock.timers.tick(1);
@@ -412,7 +514,7 @@ test("view cache is LRU, bounded by tree JSON bytes, and drops idle entries", t 
   assert.equal(routes.viewBytes, 0);
 });
 
-test("preview data builds once per request and shares neither builds nor names across viewers", async () => {
+test("preview data loads once per batch and never shares names across viewers", async () => {
   const harness = routeHarness([stored([text(["u"], "user")])], ["rows"], () => ({ u: U }));
   harness.bots.pageMember = async (event: any) => event.call.user.id;
   const load = harness.bots.pageBuild;
@@ -429,8 +531,77 @@ test("preview data builds once per request and shares neither builds nor names a
   assert.ok(a.every(answer => answer.ok && answer.value.u === `@${U}`));
   assert.ok(b.every(answer => answer.ok && answer.value.u === `@${V}`));
   await harness.data(U, true);
-  assert.equal(harness.counts().builds, 3, "another request builds again even for the same viewer");
+  assert.equal(harness.counts().builds, 3, "each request calls pageBuild; Bots caches only draft compilation");
   assert.equal(compiles, 3);
+});
+
+test("security 9: preview routes reuse draft compilation for 30 seconds, with new saves, generations and LRU eviction", async t => {
+  t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: 1_000_000 });
+  let files = { "ui/index.tsx": page('<Text format="user">{bot.data("rows").u}</Text>') };
+  let generation = 1, savedHash = "saved1", compiles = 0;
+  const manifest = { ui: { data: { rows: { access: "member", input: { type: "object" } } }, methods: {} } } as BotManifest;
+  const bots = new Bots({ db: {}, dispatcher: {}, rest: {}, drafts: { read: async () => ({ files, problems: [], ignored: [] }) } } as any);
+  bots.worked = async (user, bot) => { assert.equal(user, U, "preview authorization still runs for every request"); return { bot, previewGeneration: generation, owner: U }; };
+  (bots as any).configGuildChoices = async () => ({ guilds: [{ id: G, name: "Preview" }] });
+  bots.pageRevision = async () => ({ generation, savedHash, version: null, pageMadeAt: new Date() });
+  bots.bundle = async (_bot, sources) => {
+    compiles++;
+    const compiled = compilePages(sources!, manifest);
+    assert.deepEqual(compiled.problems, []);
+    return { ok: true, script: "", manifest, handlers: [], pages: compiled.pages, warnings: [] };
+  };
+  bots.runPage = async () => ({ ok: true, result: { u: U } }) as any;
+  bots.pageMember = async () => "Owner";
+  const routes = new PageRoutes(bots, {} as any), session = routeHarness([]).session();
+  const scope = { guild: G, preview: true };
+  const first = await bots.pageBuild(U, "bot", true, G);
+  const input = { ...scope, version: first.version, fetches: [{ name: "rows", args: {} }] };
+  const [a, b, tree, list] = await Promise.all([
+    routes.data(session, "bot", input), routes.data(session, "bot", input),
+    routes.tree(session, "bot", "index", scope, 4), routes.list(session, "bot", scope),
+  ]);
+  assert.equal(compiles, 1);
+  assert.ok(a[0]!.ok && b[0]!.ok);
+  assert.equal(tree.version, first.version);
+  assert.ok(list.some(page => page.id === "index"));
+  await assert.rejects(bots.pageBuild(V, "bot", true, G));
+  assert.equal(compiles, 1, "a cached build never bypasses owner authorization");
+  files = { "ui/index.tsx": page('<Text format="user">{bot.data("rows").u}</Text><Text>Saved again</Text>') };
+  savedHash = "saved2";
+  const saved = await bots.pageBuild(U, "bot", true, G);
+  assert.equal(compiles, 2);
+  assert.notEqual(saved.version, first.version);
+  savedHash = "saved3";
+  await bots.pageBuild(U, "bot", true, G);
+  assert.equal(compiles, 3, "saving while the open draft stays the same changes the key too");
+  generation++;
+  const reset = await bots.pageBuild(U, "bot", true, G);
+  assert.equal(compiles, 4);
+  assert.notEqual(reset.version, saved.version);
+  t.mock.timers.tick(PAGE_PREVIEW_BUILD_MS - 1);
+  await bots.pageBuild(U, "bot", true, G);
+  assert.equal(compiles, 4);
+  t.mock.timers.tick(1);
+  assert.equal((bots as any).pagePreviewBuilds.size, 0, "the timer drops idle builds, even after a recent hit");
+  await bots.pageBuild(U, "bot", true, G);
+  assert.equal(compiles, 5);
+  for (let i = 1; i < PAGE_PREVIEW_BUILDS; i++) await bots.pageBuild(U, `bot${i}`, true, G);
+  await bots.pageBuild(U, "bot", true, G); // Touch the oldest before filling the cache again.
+  await bots.pageBuild(U, "new-bot", true, G);
+  assert.equal((bots as any).pagePreviewBuilds.size, PAGE_PREVIEW_BUILDS);
+  const before = compiles;
+  await bots.pageBuild(U, "bot", true, G);
+  assert.equal(compiles, before, "recently read build survives");
+  await bots.pageBuild(U, "bot1", true, G);
+  assert.equal(compiles, before + 1, "the least recently used build was evicted");
+  // A miss reserves its promise before compilation finishes, so simultaneous requests build once.
+  generation++;
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; }), bundle = bots.bundle.bind(bots);
+  bots.bundle = async (...args) => { await gate; return bundle(...args); };
+  const waiting = [bots.pageBuild(U, "bot", true, G), bots.pageBuild(U, "bot", true, G)];
+  release(); await Promise.all(waiting);
+  assert.equal(compiles, before + 2);
 });
 
 test("concurrent requests keep names scoped to each viewer", async () => {

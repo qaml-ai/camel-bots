@@ -1070,12 +1070,17 @@ with no kit.
   including its prefix. The compiler refuses more with a code, a part and words asking for names from the data handler.
   Older stored pages keep the first 64 short paths in tree order; the rest show ids. These flat paths are prepared once
   with the version's viewer trees: at most 10 × 64 for a bot. Tries, merges, the name-path cache and its node budgets
-  were removed. Direct walks share 50,000 steps (`PAGE_NAME_STEPS`) across every format and fetch in a data request.
+  were removed. Identical data-name, format and path fields walk once. Direct walks share 2,000 steps per charged
+  token, up to 50,000 (`PAGE_NAME_STEPS`), across every format and fetch in a request. Each concrete place is recorded
+  once, with at most 2,000 positions (`PAGE_NAME_POSITIONS`) across the request.
   Stored `"*"` and `"00"` fields stay literal; only the private wildcard visits array items. A cut walk finds fewer ids.
   During Discord lookups, keep serialized answers and the ids' concrete positions; copy names into those positions
-  afterward. Completed fetches also wait as JSON. The view cache keeps at most 16 MB of tree JSON and keys, evicts
-  least recently used entries and drops entries idle for ten minutes. A data request loads its build once, including
-  draft compilation for previews; no build is shared across requests or viewers. Name-budget sweeps run at most once
+  afterward. Completed fetches also wait as JSON. Builds and their preparation closures are released before that wait.
+  The view cache counts eight times the tree and name-field JSON bytes, plus keys, against its 16 MB cap. It evicts
+  least recently used entries and drops entries idle for ten minutes. A data request loads its build once. Preview
+  compilation is shared by bot, draft source hash, saved hash and preview generation, for at most 30 seconds and eight
+  builds per node, least recently used. Config and authorization are still read per request; names remain scoped to
+  the viewer. Name-budget sweeps run at most once
   a second. Names past any runtime budget stay ids; the fetch still succeeds.
 - **Live previews.** A handler used by a live Message gets the same field checks as its Form's method before it runs,
   including server membership, row checks and the 25-person budget. A bad fetch answers `field_invalid`.

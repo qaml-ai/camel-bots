@@ -162,9 +162,11 @@ test("Message names share the 100-id budget with user formatting across answers,
     message({ data: 0, path: ["message"] }),
   ] })];
   const routes = new PageRoutes(bots as any, access as any);
-  const read = () => routes.data(session, "bot", { guild: G, preview: false, version: 1, fetches: [{ name: "messages", args: {} }] });
+  const read = (count = 1) => routes.data(session, "bot", { guild: G, preview: false, version: 1,
+    fetches: Array.from({ length: count }, () => ({ name: "messages", args: {} })) });
   state.result = { people: ids.slice(0, 80).map(id => ({ id })), message: ids.slice(70).map(id => `<@${id}><@&${id}><#${id}>`).join(" ") };
-  const first = (await read())[0];
+  // Three charged fetches give the batch enough steps to reach each kind's cap in this long Message.
+  const first = (await read(3))[0];
   assert.ok(first.ok);
   assert.equal(Object.keys(first.mentions!.users!).length, 30);
   assert.equal(Object.keys(first.mentions!.channels!).length, 50);

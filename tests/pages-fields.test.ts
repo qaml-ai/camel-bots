@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { PAGE_EACH } from "../src/api/page-paths.ts";
+import { PAGE_EACH, pageNameBudget } from "../src/api/page-paths.ts";
 import { pageVisibleArgs, pageFieldValues, offeredFields, pageMessagePaths, pageMentionIds, pagePickerFields, pagePickerProblem, serverPicker, type PagePickerField } from "../src/api/page-fields.ts";
 import type { PageNode, PageTree } from "../src/shared/pages/tree.ts";
 import { PAGE_CUSTOM_EMOJI, pageCustomEmoji, showIfMatches } from "../src/shared/pages/field-values.ts";
@@ -137,8 +137,13 @@ test("mentions come from rendered message text, with 50 distinct ids of each kin
     arbitrary: "<@300000000000000099>", components: [{ label: "<@300000000000000098>" }], url: "<@300000000000000097>" };
   assert.deepEqual(pageMentionIds(value, [[]]).users, new Set(marks));
   const many = Array.from({ length: 70 }, (_, i) => String(BigInt(U) + BigInt(i))).map(id => `<@${id}><@!${id}><@&${id}><#${id}>`).join(" ");
-  const ids = pageMentionIds([many, "<@123><#1234567890123456789012>"], [[PAGE_EACH]]);
+  const ids = pageMentionIds([many, "<@123><#1234567890123456789012>"], [[PAGE_EACH]], pageNameBudget(30));
   for (const set of Object.values(ids)) assert.equal(set.size, 50);
+  const oneFetch = pageMentionIds([many], [[PAGE_EACH]], pageNameBudget(1));
+  for (const kind of ["users", "roles", "channels"] as const) {
+    assert.ok(oneFetch[kind].size > 0 && oneFetch[kind].size < 50, "one token stops before all 50 names");
+    for (const id of oneFetch[kind]) assert.ok(ids[kind].has(id));
+  }
   assert.equal(pageMentionIds("<@123><#1234567890123456789012>@everyone @here", [[]]).users.size, 0);
 });
 
@@ -310,7 +315,7 @@ test("channel paths include Text, columns, nested lists and every Window opener"
   ]);
   const pages = [page, structuredClone(page)];
   const paths = pageMessagePaths(pages, "messages");
-  assert.equal(paths.length, 10, "every place counts, including repeated paths and pages");
+  assert.equal(paths.length, 4, "identical data name, format and path fields walk once across pages");
   const channels = Array.from({ length: 4 }, (_, i) => String(BigInt(C) + BigInt(i)));
   const value = { channel: channels[0], rows: [{ channels: [`<#${channels[1]}>`], nested: [{ channel: channels[2] }], moreChannels: [channels[0], `<#${channels[3]}>`] }] };
   assert.deepEqual(pageMentionIds(value, paths), { users: new Set(), roles: new Set(), channels: new Set([channels[0], channels[1], channels[3], channels[2]]) });

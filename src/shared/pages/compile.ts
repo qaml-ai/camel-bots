@@ -974,7 +974,7 @@ class Compiler {
       access: access as PageAccess, refresh: refresh as PageRefresh,
       data: this.data, methods: this.methods, configKeys: this.configKeys, sourceHash: sourceHash(this.file.text), root: page,
     };
-    pageNameFields(tree, (code, node) => this.attempt(() => this.fail(this.where.get(node) ?? 0, code, PAGE_NAME_LIMIT)));
+    pageNameFields(tree, (code, node) => this.attempt(() => this.fail(this.where.get(node) ?? 0, code, PAGE_NAME_LIMIT[code])));
     this.shownUsers = shownPageUserPaths(tree);
     checkPageUserPaths(this.shownUsers, this, (sent, message) => this.attempt(() => this.fail(sent.source.start, "user_name_sent", message)));
     this.attempt(() => this.checkLimits(tree, page));

@@ -204,7 +204,7 @@ test("channel format and markdown share the data answer's 50-channel cap", async
     { t: "Table", p: { of: { data: 0, path: ["rows"] }, columns: { lit: [{ key: "channels", label: "Channels", format: "channel" }] } } },
   )];
   const channels = Array.from({ length: 60 }, (_, i) => String(BigInt(C) + BigInt(i)));
-  state.result = { words: `<#${C}>`, rows: channels.map(channel => ({ channels: [channel, `<#${channel}>`] })) };
+  state.result = { words: `<#${C}>`, rows: channels.map((channel, i) => ({ channels: [i % 2 ? `<#${channel}>` : channel] })) };
   const answer = (await read())[0];
   assert.ok(answer.ok);
   assert.deepEqual(Object.keys(answer.mentions!.channels!), channels.slice(0, 50));
