@@ -212,17 +212,34 @@ export async function undoStaff(ctx: Ctx, core: ModCore, server: Server, c: Case
   return { ok: true, text: `Undone. ${c.kind === "warn" ? "The strike is gone." : c.kind === "ban" ? unban ? "They're unbanned." : REPLY.banChanged(slash(core, "unban")) : timeoutLine}${timeout === true ? " Their timeout is lifted too." : timeout ? ` ${timeout}` : ""}${lifted === true ? " They're unbanned too." : lifted ? ` ${lifted}` : ""}` };
 }
 
+/**
+ * A timed ban's time is up: the bot unbans them and keeps the case, as /mod unban keeps one, so the ended ban no
+ * longer stands (Undo or Accept on it then lifts nothing) and History says it ended. One Discord refused is dropped.
+ */
+export async function banTimeUp(ctx: Ctx, server: Server, user: string, name: string): Promise<void> {
+  const caseId = await newCase(ctx, server.guild, { user_id: user, user_name: name, kind: "unban", reason: "The ban's time is up", status: "right" });
+  const refused = await removeMember(ctx, server, "unban", { id: user, name: name || "them" }, auditReason("The ban's time is up", null, caseId));
+  if (refused) await dropCase(ctx, server.guild, caseId);
+}
+
+/** Which of the module's cases a camel bot's audit entry can carry the mark of, by what it did. */
+const MARKED: Readonly<Record<string, readonly string[]>> = {
+  ban: ["ban"], kick: ["kick"], unban: ["ban", "unban"], timeout: ["timeout", "untimeout", "warn", "remove", "urgent"],
+};
+
 /** Staff's bans, kicks and timeouts in Discord itself (the audit log): a case each, so History is complete, and no card. */
 export async function recordStaffAction(event: AuditEvent, ctx: Ctx): Promise<void> {
   const { entry } = event;
-  // This bot's own: camel writes "camel bot <name> (<its id>)".
+  // This bot's own: camel writes "camel bot <name> (<its id>): " before every reason.
   if (!entry.target || entry.reason?.includes(`(${event.bot})`)) return;
   const timeout = entry.action === "memberUpdate" && entry.changes?.some(change => change.key === "communication_disabled_until");
   if (!["ban", "kick", "unban"].includes(entry.action) && !timeout) return;
-  // And its reasons end in the mark auditReason writes, " [case N]", of a case of this server's: only that one, so a
-  // moderator's own reason that says "[case 3]" somewhere still makes a case.
-  const mark = / \[case ([1-9]\d{0,9})\]$/.exec(entry.reason ?? "");
-  if (mark && (await getCase(ctx, event.guild, Number(mark[1])))) return;
+  // And another camel bot's on this database: camel's own start, then the mark auditReason writes at the end,
+  // " [case N]", of this member's case of what it did. A person's reason that cites a case ("see [case 12]") is a
+  // person's action, and makes a case.
+  const mark = /^camel bot .+ \(\d{15,21}\): .* \[case ([1-9]\d{0,9})\]$/s.exec(entry.reason ?? "");
+  const marked = mark ? await getCase(ctx, event.guild, Number(mark[1])) : null;
+  if (marked && marked.user_id === entry.target && MARKED[timeout ? "timeout" : entry.action]!.includes(marked.kind)) return;
   await newCase(ctx, event.guild, { user_id: entry.target, kind: `discord-${timeout ? "timeout" : entry.action}`, by_id: entry.user ?? "", reason: entry.reason ?? "", status: "right" });
 }
 
@@ -241,7 +258,7 @@ function historyLine(c: Case): string {
     const what = c.kind === "unsure" ? "Unsure about" : "Removed for";
     return `${head} · ${what} ${ruleNameOf(c)}${c.strikes ? ` · ${plural(c.strikes, "strike")}` : ""} · by the bot${undone}`;
   }
-  return `${head} · ${KIND_WORDS[c.kind] ?? c.kind} ${c.by_id ? userMention(c.by_id) : goneKinds.includes(c.kind) ? "the bot" : "someone"}${c.reason ? ` · '${fitText(c.reason, 80)}'` : ""}${undone}`;
+  return `${head} · ${KIND_WORDS[c.kind] ?? c.kind} ${c.by_id ? userMention(c.by_id) : goneKinds.includes(c.kind) || c.kind === "unban" ? "the bot" : "someone"}${c.reason ? ` · '${fitText(c.reason, 80)}'` : ""}${undone}`;
 }
 
 /** A member's record: active strikes and the next step, their account, and 10 cases a page, with what staff can do. */
