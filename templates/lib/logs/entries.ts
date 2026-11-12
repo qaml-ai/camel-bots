@@ -166,7 +166,8 @@ function pack(rows: ReadonlyArray<{ id: number; data: Data }>): Packed[] {
 export function targetOf(settings: LogsSettings, to: Group | undefined): { channel: string; purpose: string } | null {
   const channel = (to ? settings[GROUP_CHANNEL[to]] : null) ?? settings.logChannel;
   if (!channel) return null;
-  return { channel, purpose: channel === settings.logChannel ? "log" : `log-${to}` };
+  // Groups sharing a channel share its first group's purpose, so they pack and stop together.
+  return { channel, purpose: channel === settings.logChannel ? "log" : `log-${GROUPS.find(group => settings[GROUP_CHANNEL[group]] === channel)}` };
 }
 
 /** What a flush did: entries posted and dropped, whether Discord was busy, and each channel that refused (its purpose). */
