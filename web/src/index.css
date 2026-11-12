@@ -2900,6 +2900,8 @@
   .dash-window-body { container: dash-win / inline-size; }
   /* A columns Section in a window is a grid, as on the page (its holder's flex column drew it as one column). */
   .dash-window-body .dash-win-stack.dash-cols { display: grid; gap: 12px 16px; }
+  /* A tile that is a cell of its own (not in a row of tiles) has its own rows: kit 3's shared rows need the tiles' row. */
+  :not(.dash-stats) > .dash-stat { grid-template-rows: none; }
   @container dash-win (min-width: 336px) {
     .dash-window-body :is(.dash-cols-2, .dash-cols-4):not(:has(.dash-table-wrap, .dash-list, .dash-listbox, .dash-chart, .dash-donut, .dash-form, .dash-dcm, .dash-switches)) { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   }

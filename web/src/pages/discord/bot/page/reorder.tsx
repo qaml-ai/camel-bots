@@ -303,7 +303,9 @@ export function useReorder({ rows, keys, spec, nameOf }: { rows: readonly unknow
       if (!started || !box) return;
       const { dy, to } = where(started, box);
       const others = started.spots.filter((_, at) => at !== started!.from);
-      const line = to < others.length ? others[to]!.top : others.at(-1)!.bottom;
+      // The line's middle on the edge between two rows, kept inside the rows so the box's edge never cuts it.
+      const edge = to < others.length ? others[to]!.top : others.at(-1)!.bottom;
+      const line = Math.max(started.spots[0]!.top + 1, Math.min(started.spots.at(-1)!.bottom - 1, edge));
       setDrag({ key, dy, to, line, left: box.scrollLeft, width: box.clientWidth });
     };
     /** Near the top or the bottom of what scrolls, it scrolls, so a row can be taken past what is on screen. */
