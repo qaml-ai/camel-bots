@@ -1,13 +1,19 @@
 // Every word dice says, in one place: change the voice or translate here. Names and anything people typed come in
-// escaped already (index.ts's `echo`).
+// escaped already (index.ts's `echo`). PAGE is the dashboard's (page.tsx, dashboard.ts).
 import { formatNumber as n } from "../core/index.ts";
+
+const rolls = (count: number) => `${n(count)} ${count === 1 ? "roll" : "rolls"}`;
 
 export const COPY = {
   rolledOne: (name: string, shown: string, total: number) => `🎲 ${name} rolled a ${shown} and got **${n(total)}**.`,
   rolled: (name: string, shown: string, total: number, dice: string) => `🎲 ${name} rolled ${shown} and got **${n(total)}**${dice ? ` (${dice})` : ""}.`,
+  /** A saved roll by its name: "🎲 Rowan rolled **fireball** (8d6) and got **27** (3 + 5 + …)." */
+  rolledSaved: (name: string, saved: string, notation: string, total: number, dice: string) => `🎲 ${name} rolled **${saved}** (${notation}) and got **${n(total)}**${dice ? ` (${dice})` : ""}.`,
   natural20: " Natural 20!",
   natural1: " Ouch, a 1.",
   cantRoll: (text: string) => `I can't roll “${text}”. Try something like d20, 2d6 or 3d8+2.`,
+  /** The same, in a server that has saved rolls: where to find their names. */
+  cantRollSaved: (text: string, list: string) => `I can't roll “${text}”. Try something like d20, 2d6 or 3d8+2, or a saved roll from ${list}.`,
   tooMany: "That's too many dice. Roll up to 100 dice with up to 1,000 sides.",
   flipped: (name: string, heads: boolean) => `🪙 ${name} flipped a coin. **${heads ? "Heads" : "Tails"}.**`,
   picked: (option: string) => `🤔 I pick **${option}**.`,
@@ -17,4 +23,50 @@ export const COPY = {
   rollAgain: "Roll again",
   flipAgain: "Flip again",
   pickAgain: "Pick again",
+  /** /fun rolls: the server's saved rolls, in a list to pick from. */
+  savedList: (count: number) => `📜 **${count === 1 ? "1 saved roll" : `${count} saved rolls`}.** Pick one to roll it here for everyone to see.`,
+  pickSaved: "Pick a saved roll",
+  /** A saved roll's line in that list: its roll, then its note. */
+  savedLine: (notation: string, note: string) => (note ? `${notation} · ${note}` : notation),
+  noSaved: "There are no saved rolls here yet. Staff can add them on the bot's page at bots.camelai.com.",
+  savedGone: (list: string) => `That saved roll is gone. ${list} shows the ones there are now.`,
+};
+
+// ── The dashboard ──
+
+const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+
+export const PAGE = {
+  /** Recent rolls, one row each: what was rolled and what came up. `roll` reads as the reply says it ("a d20", "2d6+3"). */
+  rolled: (roll: string, total: number) => `Rolled ${roll} and got ${n(total)}.`,
+  rolledSaved: (saved: string, notation: string, total: number) => `Rolled ${saved} (${notation}) and got ${n(total)}.`,
+  flipped: (heads: boolean) => `Flipped a coin. ${heads ? "Heads" : "Tails"}.`,
+  natural20: "Natural 20",
+  natural1: "Natural 1",
+  /** Someone whose name wasn't kept. */
+  someone: "Member",
+  /** The Saved rolls tab's first line, with the commands as this bot has them. */
+  help: (roll: string, list: string) => `Players roll a saved roll by typing its name, like ${roll} fireball, or by picking it from ${list}.`,
+  /** The chart's days: "Nov 12". */
+  day: (month: number, day: number) => `${MONTHS[month]!.slice(0, 3)} ${day}`,
+
+  /** Saving the list. */
+  saved: (count: number) => (count ? `Saved ${rolls(count)}.` : "Saved. There are no saved rolls now."),
+  badName: (row: number) => `The name in row ${row} can only have letters, numbers, - and _, with no spaces. 24 characters at most.`,
+  nameIsDice: (name: string) => `“${name}” reads as dice, so it can't be a name. Pick another, like attack.`,
+  nameTwice: (name: string) => `“${name}” is in the list twice. Give each saved roll its own name.`,
+  badDice: (name: string) => `The bot can't read the roll for “${name}”. Write it like 8d6, 2d6+3, 4d6kh3 or adv.`,
+  bigDice: (name: string) => `The roll for “${name}” has too many dice. Use up to 100 dice with up to 1,000 sides.`,
+  longDice: (name: string) => `The roll for “${name}” is too long to save. Keep it to 40 characters.`,
+  tooManySaved: "A server can have 25 saved rolls at most. Remove one to add another.",
+
+  /** Try a roll: only the person who pressed sees it. `dice` is what came up, "" for a roll of too many to list. */
+  tried: (roll: string, total: number, dice: string, natural: string) => `You rolled ${roll} and got ${n(total)}${dice ? ` (${dice})` : ""}.${natural}`,
+  /** Dice a keep left out, after the ones that count: "4 + 5 + 6; the 2 doesn't count". */
+  notCounted: (kept: string, dropped: readonly number[]) => `${kept}; the ${dropped.length === 1 ? `${dropped[0]} doesn't` : `${dropped.slice(0, -1).join(", ")} and ${dropped.at(-1)} don't`} count`,
+  tryBad: "The bot can't read that roll. Write it like 8d6, 2d6+3, 4d6kh3 or adv.",
+  tryBig: COPY.tooMany,
+
+  cleared: "Roll history cleared. Saved rolls stay.",
+  reload: "That didn't work. Reload the page and try again.",
 };
