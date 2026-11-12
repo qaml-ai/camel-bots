@@ -2973,6 +2973,7 @@
   "Add an editor": "एडिटर जोड़ें",
   "Add to a server": "सर्वर में जोड़ें",
   "Anyone with this link can add {app} to a server they manage. It's safe to post anywhere.": "इस लिंक वाला कोई भी व्यक्ति {app} को अपने मैनेज किए सर्वर में जोड़ सकता है। इसे कहीं भी पोस्ट करना सुरक्षित है।",
+  "In servers you don't own, its pages stay hidden. It keeps one set of data for all its servers.": "जो सर्वर आपके नहीं हैं, उनमें इसके पेज छिपे रहते हैं। यह अपने सभी सर्वरों के लिए डेटा का एक ही सेट रखता है।",
   "Cancel the link for @{username}": "@{username} का लिंक रद्द करें",
   "Create link": "लिंक बनाएँ",
   "Each invite works once. Ask whoever sent it for a new one.": "हर न्योता सिर्फ़ एक बार काम करता है। जिसने भेजा था उससे नया माँगें।",

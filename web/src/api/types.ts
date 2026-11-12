@@ -583,6 +583,8 @@ export const botSchema = z.object({
   picture: z.string().nullable().optional().transform((picture) => picture ?? null),
   status: botStatusSchema,
   releasedVersion: z.number().nullable(),
+  /** Its released version has one database and a page others could see: in servers its owner doesn't own, those pages stay hidden. Absent from older servers. */
+  strangerPagesHidden: z.boolean().optional(),
   bindings: z.array(bindingSchema),
   updatedAt: time,
   /** The draft differs from the released version (true when nothing is released). */

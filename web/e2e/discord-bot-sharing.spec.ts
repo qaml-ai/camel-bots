@@ -73,6 +73,17 @@ test("\"Let people use it\" on an empty Editors tab goes to Share's \"Let people
   await expect(page.getByRole("heading", { name: "Let people use mochi" })).toBeFocused();
 });
 
+test("Share, on its own app with one database and pages: says they stay hidden in servers you don't own; not on Camel's app", async ({ page }) => {
+  const line = "In servers you don't own, its pages stay hidden. It keeps one set of data for all its servers.";
+  await page.goto("/bots/bot_nimbus?mock=problems&fast");
+  await page.getByRole("tab", { name: /^Share/ }).click();
+  await expect(page.getByRole("tabpanel").getByText(line)).toBeVisible();
+  await page.goto("/bots/bot_mochi?mock=seeded&fast");
+  await page.getByRole("tab", { name: /^Share/ }).click();
+  await expect(page.getByRole("tabpanel").getByText("Let people use mochi")).toBeVisible();
+  await expect(page.getByRole("tabpanel").getByText(line)).toHaveCount(0);
+});
+
 test("the join page: an invite for you can be accepted; one for someone else says so and keeps the bot's name private", async ({ page }) => {
   await page.goto("/join/abc?mock=seeded&fast&mockInvite=ok");
   await expect(page.getByText("invited you to help build")).toBeVisible();

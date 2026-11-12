@@ -7,6 +7,11 @@ import { PAGE_LIMITS, prunePage, type PageTree } from "../shared/pages/tree.ts";
 
 /** Field types the server checks before a method runs (src/api/page-fields.ts): pickers, dates and durations. */
 const CHECKED_FIELD_TYPES: ReadonlySet<string> = new Set(["channel", "role", "member", "date", "datetime", "duration"]);
+const pageAccess = (ui: BotUi | null | undefined) => ({
+  data: Object.fromEntries(Object.entries(ui?.data ?? {}).map(([key, spec]) => [key, spec.access])),
+  methods: Object.fromEntries(Object.entries(ui?.methods ?? {}).map(([key, spec]) => [key, spec.access])),
+});
+
 type PageAvailability = { member: boolean; manager: boolean };
 const releasedAvailability = new WeakMap<Db, Map<string, Promise<PageAvailability>>>();
 
@@ -37,8 +42,15 @@ export async function releasedPageAvailability(db: Db, bot: string, version: num
 export function hasPageAt(pages: PageTree[] | null, ui: BotUi | null | undefined, config: ConfigSchema | null | undefined, level: "owner" | "guildAdmin" | "member"): boolean {
   const serverSettings = Object.values(config ?? {}).some(isServerField);
   return pages?.length
-    ? pages.some(page => (!isGeneratedPage(page) || serverSettings) && prunePage(page, level, { data: Object.fromEntries(Object.entries(ui?.data ?? {}).map(([key, spec]) => [key, spec.access])), methods: Object.fromEntries(Object.entries(ui?.methods ?? {}).map(([key, spec]) => [key, spec.access])) }) !== null)
+    ? pages.some(page => (!isGeneratedPage(page) || serverSettings) && prunePage(page, level, pageAccess(ui)) !== null)
     : level !== "member" && serverSettings;
+}
+
+/** Whether a custom page survives for a server admin or member, with the release's handler access. */
+export function hasCustomPageForOthers(pages: PageTree[] | null, ui: BotUi | null | undefined): boolean {
+  const access = pageAccess(ui);
+  return pages?.some(page => !isGeneratedPage(page)
+    && (prunePage(page, "guildAdmin", access) !== null || prunePage(page, "member", access) !== null)) ?? false;
 }
 
 /** The page a bot with no `ui/` files gets: its settings, for its servers' admins. */

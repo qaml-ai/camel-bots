@@ -2635,6 +2635,8 @@ export interface components {
              */
             status: "draft" | "live" | "paused" | "error";
             releasedVersion: number | null;
+            /** @description Its own app's released bot has one database and custom pages a server admin or member could see: those pages stay hidden in servers its owner and editors don't own */
+            strangerPagesHidden?: boolean;
             /** @description The draft differs from the released version (true when nothing is released) */
             draftChanged: boolean;
             /** @description ISO 8601: when it was last used: its latest event that was a use (an event's `used`) */

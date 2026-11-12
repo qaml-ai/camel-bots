@@ -46,7 +46,7 @@ export const showUseRow = () => showRow(USE_ROW_ID);
  * (docs/design/public-add-link.md); where the server has none, a bot gets one by moving to its own app (`onSwitchApp`).
  * `onOpen`: its server link was followed here (not copied for someone else), so the picker watches for the app to join.
  */
-export function UseRow({ bot, app, onOpen, onAdd, addReady = true, adding = false, onSwitchApp, publicLink }: {
+export function UseRow({ bot, app, onOpen, onAdd, addReady = true, adding = false, oneDatabase = false, onSwitchApp, publicLink }: {
   bot: Pick<Bot, "name" | "app">;
   app: DiscordApp | undefined;
   onOpen?: (() => void) | undefined;
@@ -54,6 +54,8 @@ export function UseRow({ bot, app, onOpen, onAdd, addReady = true, adding = fals
   /** Whether Add to Discord can start yet: it needs a command or a release, as the header's button does. */
   addReady?: boolean;
   adding?: boolean;
+  /** The released version is one database with a page others could see: in servers its owner doesn't own, those pages stay hidden (Bot.strangerPagesHidden, docs/design/pages.md). */
+  oneDatabase?: boolean;
   /** Absent where people's own apps aren't offered: then there's nothing to move to. */
   onSwitchApp?: (() => void) | undefined;
   /**
@@ -101,6 +103,7 @@ export function UseRow({ bot, app, onOpen, onAdd, addReady = true, adding = fals
       <div className="grid gap-1.5">
         <LinkField url={app.installUrl} label={t("{app}'s link", { app: bot.app.name })} copyText={t("Copy link")} follow onOpen={onOpen} onCopied={() => toast.success(t("Link copied"))} />
         {onOpen ? <p className="text-[13px] text-muted-foreground">{t("After you add it, come back to this tab.")}</p> : null}
+        {oneDatabase ? <p className="text-[13px] text-muted-foreground">{t("In servers you don't own, its pages stay hidden. It keeps one set of data for all its servers.")}</p> : null}
       </div>
       {app.userInstallUrl ? (
         <Disclosure label={t("More ways to use it")}>

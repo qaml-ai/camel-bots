@@ -103,12 +103,15 @@ it("answers a public bot's dashboard as the server does, by who is looking", asy
   // A plain member of a server that added it through its link: a member page, still no bot id.
   expect(publicDashboardSchema.parse(await as("?mockPublicViewer=other-member").publicDashboard("demo")))
     .toEqual({ owner: false, botId: null, servers: [{ id: "900000000000000001", name: "Cozy Corner", iconUrl: null, rights: "member" }] });
-  expect(as("?mockPublicViewer=other-member").pagesAt("demo", "900000000000000001")).toEqual({ bot: "mochi-id", viewer: "member" });
+  expect(as("?mockPublicViewer=other-member").pagesAt("demo", "900000000000000001")).toEqual({ bot: "mochi-id", viewer: "member", closed: false });
+  // Its manager, where the bot has one database and the server isn't its maker's: the page is closed to everything but Settings.
+  expect(as("?mockPublicViewer=other-admin").pagesAt("demo", "900000000000000002")).toEqual({ bot: "mochi-id", viewer: "guildAdmin", closed: true });
+  expect(as("?mockPublicViewer=two").pagesAt("demo", "900000000000000002")).toMatchObject({ closed: false });
   expect(await as("?mockPublicViewer=none").publicDashboard("demo")).toEqual({ owner: false, botId: null, servers: [] });
   expect(await as("?mockPublicViewer=owner").publicDashboard("demo")).toEqual({ owner: true, botId: "mochi-id", servers: [] });
   // Its pages, by the code: in a server they share with it, with their rights there; any other server is refused.
-  expect(as("?mockPublicViewer=two").pagesAt("demo", "900000000000000002")).toEqual({ bot: "mochi-id", viewer: "guildAdmin" });
-  expect(as("?mockPublicViewer=two").pagesAt("demo", "900000000000000001")).toEqual({ bot: "mochi-id", viewer: "member" });
+  expect(as("?mockPublicViewer=two").pagesAt("demo", "900000000000000002")).toEqual({ bot: "mochi-id", viewer: "guildAdmin", closed: false });
+  expect(as("?mockPublicViewer=two").pagesAt("demo", "900000000000000001")).toEqual({ bot: "mochi-id", viewer: "member", closed: false });
   expect(refusal(() => as("").pagesAt("demo", "900000000000000001"))).toMatchObject({ status: 403, code: "page_forbidden" });
   expect(refusal(() => as("?mockPublicPages=off").pagesAt("demo", "900000000000000002"))).toMatchObject({ status: 404, code: "pages_off" });
 });

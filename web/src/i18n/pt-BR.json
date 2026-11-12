@@ -2973,6 +2973,7 @@
   "Add an editor": "Adicionar um editor",
   "Add to a server": "Adicionar a um servidor",
   "Anyone with this link can add {app} to a server they manage. It's safe to post anywhere.": "Qualquer pessoa com este link pode adicionar {app} a um servidor que administre. É seguro postar em qualquer lugar.",
+  "In servers you don't own, its pages stay hidden. It keeps one set of data for all its servers.": "Em servidores que não são seus, as páginas dele ficam ocultas. Ele guarda um único conjunto de dados para todos os seus servidores.",
   "Cancel the link for @{username}": "Cancelar o link de @{username}",
   "Create link": "Criar link",
   "Each invite works once. Ask whoever sent it for a new one.": "Cada convite funciona uma vez só. Peça um novo para quem enviou.",
