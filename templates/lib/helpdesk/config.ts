@@ -295,7 +295,8 @@ export const PAGE = {
     setup: "From the bot's setup.",
     tickets: "From the tickets FAQ.",
   },
-  flagged: "Didn't help",
+  /** The Notes table's mark on a note whose 👎 outnumber its 👍 by 3 or more (`faq notes` shows ⚠️). */
+  flagged: "Rated down",
   /** A note's row, as `faq notes` counts it. */
   stats: (uses: number, helpful: number, unhelpful: number) => `Used ${times(uses)} · 👍 ${helpful} · 👎 ${unhelpful}`,
   uses: (uses: number, recent: number, helpful: number, unhelpful: number) =>
@@ -304,6 +305,9 @@ export const PAGE = {
   comesBack: "It came from a synced channel, so it comes back if that message is edited or the channel is imported again.",
 
   // Questions.
+  someone: "Someone",
+  someoneInVoice: "Someone in a voice call",
+  them: "them",
   tag: {
     answered: "Answered", quoted: "Note as written", unknown: "Didn't know", unsure: "Not sure", handed: "Passed to staff",
     staffAnswered: "Staff answered", staff: "Only staff can do it", limited: "Over the daily limit", dismissed: "Dismissed",

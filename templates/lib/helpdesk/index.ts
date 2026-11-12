@@ -14,6 +14,7 @@ import { exportCommand, importCommand, importTimer, syncDeleted, syncEdited } fr
 import { panelLines, unansweredCard } from "./views.ts";
 import { helpdeskApi } from "./api.ts";
 import { TOOLS } from "./tools.ts";
+import { dashboardUi } from "./dashboard.ts";
 
 const STAFF = { requires: ["manageMessages" as const], ephemeral: true };
 const COMMANDS: Command[] = [
@@ -54,6 +55,7 @@ export default defineModule({
   description: "Answers members' questions from the staff's notes.",
   migrations: MIGRATIONS,
   settings: SETTINGS,
+  ui: dashboardUi,
   // Its staff buttons check core.isStaff (no flag needed); its weekly summary follows the server's time zone.
   staff: true,
   timezone: true,

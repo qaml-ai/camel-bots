@@ -14,7 +14,7 @@ export interface Piece { title: string; body: string; also: string }
 
 export type Imported =
   | { kind: "staff" }
-  | { kind: "unreadable" }
+  | { kind: "unreadable"; name: string }
   | { kind: "done"; name: string; existing: boolean; updated: number; added: number; removed: number; used: number;
       skipped: number; pictures: number; full: boolean; hidden: boolean; more: boolean };
 
@@ -160,7 +160,7 @@ export async function importChannel(ctx: Ctx, core: HelpdeskCore, guild: string,
   } catch (error) {
     if (isBusy(error)) throw error;
     console.warn(`[helpdesk] import of ${channel}: ${error}`);
-    return { kind: "unreadable" };
+    return { kind: "unreadable", name };
   }
   const before = (await ctx.kv.get<string[]>(trustKey(guild, channel))) ?? [];
   const people = new Set([...before, by.id, (await ctx.discord.getServer(guild)).owner]);
