@@ -440,7 +440,7 @@ create table if not exists giveaways_winners (
   the end (a `purge` timer), which closes the reroll window. Each purge also deletes any of that server's entries from
   giveaways ended more than 30 days ago (so a lost purge is repaired by the next), and that server's giveaways and
   winners ended more than 365 days ago. A cancelled giveaway's entries are deleted at once.
-- Size: an entry is about 100 bytes, so 100,000 entries is about 10 MB of the bot's 100 MB.
+- Size: an entry is about 100 bytes, so 100,000 entries is about 10 MB of the bot's 400 MiB.
 
 ## 8. Using the platform well
 

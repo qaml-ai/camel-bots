@@ -595,7 +595,7 @@ line: that is also how a member is forgotten when they ask. Reset everyone delet
 inventory and pending confirms, and writes one `reset_all` line.
 
 **Size.** About one day row per active member per day. A 50,000-member server with 2,000 active members a day holds
-about 70,000 day rows, 15,000 member rows and 50,000 log lines: around 20 MB of the bot's 100 MB, which all its
+about 70,000 day rows, 15,000 member rows and 50,000 log lines: around 20 MB of the bot's 400 MiB, which all its
 servers share. One log line for every chat payment instead would be over a million rows a month there, which is why
 routine earnings are day totals.
 
@@ -1022,7 +1022,7 @@ is recorded exactly once (routine earnings and casino games as day totals, every
 just deletes, and the balance rule is a test, not a production mechanism. Gone: `carried`, the fold,
 `ctx.sql.transaction`, and the "conditional statements only" rule (debits keep a `balance >= ?` guard as a cheap
 belt). Why not a log line for every change, as the lead suggested: chat pays up to about 70 times a member a day, which
-on a 50,000-member server is over a million rows a month, past the shared 100 MB. Day totals are the one aggregation
+on a 50,000-member server is over a million rows a month, past the then-shared 100 MB. Day totals are the one aggregation
 that pays for itself; they also feed history, the weekly board and the casino's 30-day stats. The table is now
 `economy_log`, not `economy_events`, so it isn't confused with bot events or the bus. The original also recorded a
 noted prize twice (day row and event), which broke its own rule; now a prize is one or the other.

@@ -159,3 +159,39 @@ test("S3 object store: prefixed keys, and a missing key reads as undefined", asy
   await store.delete("snapshots/a/1-1.sqlite.gz");
   assert.equal(await store.get("snapshots/a/1-1.sqlite.gz"), undefined);
 });
+
+
+test("the default database cap is 400 MiB; existing stores get a raised cap on restore and reopen", () => {
+  assert.equal(DEFAULT_LIMITS.maxBytes, 400 * 1024 * 1024);
+  // Scale the old and new caps down to keep this regression small.
+  const oldCap = 128 * 1024;
+  const path = join(tempDir(), "raised.sqlite");
+  const old = new LocalDatabase(path, { ...DEFAULT_LIMITS, maxBytes: oldCap });
+  old.restore({ rows: [] });
+  old.begin();
+  old.exec("create table t (id integer primary key, value blob)", []);
+  old.exec("insert into t values (1, ?)", [Buffer.alloc(64 * 1024, 1)]);
+  const first = old.prepareCommit()!;
+  old.finishCommit(first);
+  old.begin();
+  assert.throws(() => old.exec("insert into t values (2, ?)", [Buffer.alloc(oldCap, 2)]), /database is full/);
+  old.abort();
+  const snapshot = old.snapshot(0)!;
+  const idle = old.closeIdle();
+  for (const mode of ["reopen", "restore"] as const) {
+    const upgraded = new LocalDatabase(path, { ...DEFAULT_LIMITS, maxBytes: oldCap * 4 });
+    try {
+      if (mode === "reopen") assert.equal(upgraded.reopen(idle), true);
+      else upgraded.restore({ snapshot: { ...snapshot, key: "before-upgrade" }, rows: [] });
+      upgraded.begin();
+      upgraded.exec("insert into t values (2, ?)", [Buffer.alloc(oldCap, 2)]);
+      const next = upgraded.prepareCommit()!;
+      upgraded.finishCommit(next);
+      upgraded.begin();
+      assert.deepEqual(upgraded.query("select id, length(value) as bytes from t order by id", []), [
+        { id: 1, bytes: 64 * 1024 }, { id: 2, bytes: oldCap },
+      ]);
+      upgraded.abort();
+    } finally { upgraded.close(); }
+  }
+});

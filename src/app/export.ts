@@ -9,8 +9,8 @@ export interface ExportSource {
 }
 
 /**
- * The most a per-server export holds, all its databases together: 16 GiB, 160 servers each at the 100 MB a database may
- * be (a bot in 36 servers, the most today, is 3.6 GB at the very most). The archive is streamed with one database in
+ * The most a per-server export holds, all its databases together: 16 GiB, 40 servers each at the 400 MiB a database may
+ * be (a bot in 36 servers, the most today, is 14.4 GiB at the very most). The archive is streamed with one database in
  * memory at a time, so this bounds how long a download runs, not memory.
  */
 export const EXPORT_MAX_BYTES = 16 * 1024 ** 3;

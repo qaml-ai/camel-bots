@@ -129,8 +129,8 @@ test("exportBotData: one database is its file; several are streamed one at a tim
   await leaving.cancel();
   assert.deepEqual(calls, ["shared"]);
 
-  // Too much, by what the snapshots say: refused before any database is read. 36 servers of 100 MB are well within it.
-  assert.ok(EXPORT_MAX_BYTES >= 4 * 37 * 100 * 1024 * 1024);
+  // Too much, by what the snapshots say: refused before any database is read. 36 servers of 400 MiB are well within it.
+  assert.ok(EXPORT_MAX_BYTES >= 37 * 400 * 1024 * 1024);
   calls.length = 0;
   await assert.rejects(exportBotData(source(["a"]), db("server", EXPORT_MAX_BYTES + 1), "bot"), (error: Error) => error instanceof ExportTooLarge && /more than 16 GB, too much to download as one file/.test(error.message));
   assert.deepEqual(calls, []);

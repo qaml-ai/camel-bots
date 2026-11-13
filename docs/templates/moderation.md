@@ -1170,7 +1170,7 @@ Every table's key starts with `guild_id` (TEXT); bot-wide rows use `guild_id = '
 
 A 50,000-member server at 50,000 messages a day keeps about 18 MB of message cache at 24 hours, indexes included (an
 estimate: about 370 bytes a row). At 200,000 a day the row cap trims it to the last 18 hours or so. The bot's database
-holds 100 MB, shared by every module and server.
+holds 400 MiB, shared by every module and server.
 
 ---
 

@@ -672,7 +672,7 @@ one `reset` move (user `*`). A member reset does the same for one member, and fi
 the givers' copies back.
 
 **Size.** About one owned row per member per kind. A 50,000-member server with 3,000 players and 30 kinds holds about
-90,000 owned rows and 100,000 moves at a time: around 15 MB of the bot's 100 MB, which all its servers share. A reset
+90,000 owned rows and 100,000 moves at a time: around 15 MB of the bot's 400 MiB, which all its servers share. A reset
 there is one delete per table, well inside an event.
 
 ## 8. Using the platform well

@@ -21,7 +21,7 @@ export interface StorageLimits {
 }
 
 export const DEFAULT_LIMITS: StorageLimits = {
-  maxBytes: 100 * 1024 * 1024,
+  maxBytes: 400 * 1024 * 1024,
   statementMs: 1_000,
   maxRows: 10_000,
   maxResultBytes: 4 * 1024 * 1024,
