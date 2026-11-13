@@ -1,61 +1,124 @@
 import { waitForLanguageSave } from "@/i18n/preference-save";
-import { createAgentChat, type AgentChatOptions, type ChatSnapshot } from "@camelai/run/chat";
+import {
+  createAgentChat, projectMessages, readsFrom,
+  type AgentChatOptions, type ChatSnapshot, type ProjectInput, type ProjectMemo,
+} from "@camelai/run/chat";
 import type { BuilderChat, BuilderSnapshot } from "./contract";
 
-/** The watcher's reads of the conversation when its stream's snapshot comes: history, then (no turn running) state. */
-const READS = /\/v1\/agents\/[^/]+\/(history|state)(\?|$)/;
+type Minted = Parameters<typeof readsFrom>[0] & { token: string; expiresAt: number; agentId: string };
+type Message = ProjectInput["messages"][number];
+type HistoryPage = { entries: { index: number; message: Message }[]; next: number | null };
+type AgentState = { requests?: { method: string; state: string; began?: number }[] };
 
 /**
- * `createAgentChat` over `endpoint`, whose snapshot also says whether the conversation so far has been read
- * (`loaded`). The chat's own snapshot cannot tell an empty conversation from one still loading: it is `ready` with no
- * messages as soon as the stream opens, before the watcher reads the history. Its stream starts with a snapshot, which
- * the watcher takes in by reading the history (and the state, when no turn runs) and then publishes; so the
- * conversation is in once those reads are done, nothing else is being read, and the chat has published.
+ * Read history and state as soon as the browser token arrives so the conversation can render immediately.
+ * The stream reconciles that view when its history is loaded, keeping any older pages read in the meantime.
  */
 export function builderChat(options: AgentChatOptions): BuilderChat {
   const doFetch = options.fetch ?? globalThis.fetch.bind(globalThis);
+  const abort = new AbortController();
   const listeners = new Set<() => void>();
-  let loaded = false;
-  let reading = 0;
-  let read = false;
-  const settle = () => {
-    // After the watcher's next steps (another read, or taking in what it read and publishing it), all microtasks.
-    setTimeout(() => {
-      if (loaded || !read || reading) return;
-      loaded = true;
-      for (const listener of [...listeners]) listener();
+  const memo: ProjectMemo = new Map();
+  const pre = { messages: new Map<number, Message>(), next: null as number | null, running: false, read: false };
+  let version = 0;
+  let started = false;
+  let loadingOlder = false;
+  let readHistory: ((query: string) => Promise<HistoryPage>) | undefined;
+
+  function publish() {
+    version++;
+    for (const listener of [...listeners]) listener();
+  }
+
+  async function readFirst(minted: Minted) {
+    if (abort.signal.aborted) return;
+    const { url, fetch: readFetch = doFetch } = readsFrom(
+      minted, options.endpoint, options.thread, doFetch, options.headers, options.credentials,
+    );
+    const base = `${url}/v1/agents/${encodeURIComponent(minted.agentId)}`;
+    const get = (path: string) => readFetch(base + path, {
+      headers: { Authorization: `Bearer ${minted.token}` },
+      signal: abort.signal,
     });
+    readHistory = async (query) => {
+      const response = await get("/history?" + query);
+      if (response.status === 403) return { entries: [], next: null };
+      if (!response.ok) throw new Error(`History read failed: ${response.status}`);
+      return response.json();
+    };
+    const readState = async (): Promise<AgentState> => {
+      const response = await get("/state");
+      if (response.status === 403 || response.status === 404) return {};
+      if (!response.ok) throw new Error(`State read failed: ${response.status}`);
+      return response.json();
+    };
+    const [page, state] = await Promise.all([readHistory("limit=50&maxBytes=262144"), readState()]);
+    if (abort.signal.aborted) return;
+    for (const { index, message } of page.entries) pre.messages.set(index, message);
+    pre.next = page.next;
+    pre.running = !!state.requests?.some(({ method, state, began }) =>
+      state === "running" && !!began && ["prompt", "continue", "resume"].includes(method));
+    pre.read = true;
+    publish();
+  }
+
+  /** Whether a request of the SDK's is its token mint (`POST endpoint {action: "token"}`); never throws. */
+  const mintsToken = (input: RequestInfo | URL, init?: RequestInit) => {
+    if (input !== options.endpoint || init?.method !== "POST" || typeof init.body !== "string") return false;
+    try { return (JSON.parse(init.body) as { action?: unknown }).action === "token"; } catch { return false; }
   };
   const fetch: typeof globalThis.fetch = async (input, init) => {
-    const url = input instanceof Request ? input.url : String(input);
-    if (loaded || !READS.test(url)) return doFetch(input, init);
-    reading++;
-    try {
-      // Read whole here, so its end is known; these are small JSON answers.
-      const response = await doFetch(input, init);
-      const body = await response.arrayBuffer();
-      // A token that cannot read history (403) leaves the stream alone: what it shows is what there is.
-      read ||= response.ok || response.status === 403;
-      return new Response(body, { status: response.status, statusText: response.statusText, headers: response.headers });
-    } finally {
-      reading--;
-      settle();
+    const response = await doFetch(input, init);
+    if (!started && !abort.signal.aborted && response.ok && mintsToken(input, init)) {
+      started = true;
+      void response.clone().json().then(readFirst).catch((error: unknown) => {
+        // The SDK still reads history and state when its stream delivers a snapshot.
+        if (!abort.signal.aborted) console.warn("builder chat preload failed", error);
+      });
     }
+    return response;
   };
   // Workers' progress (work_on_bot's sub-agents) as `part.subagent`, for their lines in the chat.
   const chat = createAgentChat({ ...options, fetch, watch: { ...options.watch, subagents: true } });
 
-  let source: ChatSnapshot | null = null;
-  let snapshot: BuilderSnapshot | null = null;
+  let source: ChatSnapshot | undefined;
+  let snapshot: BuilderSnapshot;
+  let projectedVersion = -1;
+  let olderFromPre = false;
+
+  function getSnapshot(): BuilderSnapshot {
+    const base = chat.getSnapshot();
+    if (base === source && version === projectedVersion) return snapshot;
+
+    // The lowest history index the SDK's page holds: a user message carries its index; an assistant message (one per turn,
+    // the SDK's projectMessages) is `t:<index of its first message>`. The page may start with either (a page cut inside a
+    // turn), so both count; our own sends (`cm_…`, no index yet) do not.
+    const sdkLow = base.messages.reduce<number | undefined>((low, message) => {
+      const index = message.role === "user" ? message.index : Number(/^t:(\d+)$/.exec(message.id)?.[1]);
+      return index === undefined || Number.isNaN(index) ? low : low === undefined ? index : Math.min(low, index);
+    }, undefined);
+    const indexes = [...pre.messages.keys()]
+      .filter((index) => !base.loaded || (sdkLow !== undefined && index < sdkLow))
+      .sort((a, b) => a - b);
+    const prefix = projectMessages({
+      messages: indexes.map((index) => pre.messages.get(index)!),
+      indexes, partial: null, running: false,
+    }, memo);
+    olderFromPre = !base.loaded || indexes.length > 0;
+    snapshot = {
+      ...base,
+      loaded: base.loaded || pre.read,
+      messages: prefix.length ? [...prefix, ...base.messages] : base.messages,
+      hasOlder: olderFromPre ? pre.next !== null : base.hasOlder,
+      status: base.status === "connecting" && pre.read && pre.running ? "submitted" : base.status,
+    };
+    source = base;
+    projectedVersion = version;
+    return snapshot;
+  }
+
   return {
-    getSnapshot() {
-      const next = chat.getSnapshot();
-      if (next !== source || snapshot?.loaded !== loaded) {
-        source = next;
-        snapshot = { ...next, loaded };
-      }
-      return snapshot!;
-    },
+    getSnapshot,
     subscribe(listener) {
       listeners.add(listener);
       const unsubscribe = chat.subscribe(listener);
@@ -68,12 +131,30 @@ export function builderChat(options: AgentChatOptions): BuilderChat {
     answer: async (input, value) => { await waitForLanguageSave(); return chat.answer(input, value); },
     decline: async (input) => { await waitForLanguageSave(); return chat.decline(input); },
     retry: async (messageId) => { await waitForLanguageSave(); return chat.retry(messageId); },
-    loadOlder: () => chat.loadOlder(),
+    async loadOlder() {
+      getSnapshot();
+      if (!olderFromPre) return chat.loadOlder();
+      if (pre.next === null || !readHistory || loadingOlder || abort.signal.aborted) return false;
+      loadingOlder = true;
+      try {
+        const page = await readHistory(`limit=50&before=${pre.next}`);
+        if (abort.signal.aborted) return false;
+        for (const { index, message } of page.entries) pre.messages.set(index, message);
+        pre.next = page.next;
+        publish();
+        return true;
+      } catch {
+        return false;
+      } finally {
+        loadingOlder = false;
+      }
+    },
     // camelRun links files in the agent's own workspace (where the person's pictures are) through the chat's route.
     fileUrl: (path) => chat.fileUrl(path),
     stop: () => chat.stop(),
     destroy() {
       listeners.clear();
+      abort.abort();
       chat.destroy();
     },
   };

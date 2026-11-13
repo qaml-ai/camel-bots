@@ -96,7 +96,17 @@ export function ChatPage({ me, copyServer, onCopyServer }: {
   const bots = useBots();
   const list = useMemo(() => bots.data ?? [], [bots.data]);
   const builder = useBuilderState();
-  const { chat, snapshot, problem, retry } = useUserChat(list);
+  const { chat, snapshot, problem, retry } = useUserChat(list, me.id);
+  const loadingChat = !snapshot.loaded && !problem;
+  const [stillConnecting, setStillConnecting] = useState(false);
+  useEffect(() => {
+    if (!loadingChat) {
+      setStillConnecting(false);
+      return;
+    }
+    const timer = setTimeout(() => setStillConnecting(true), 5000);
+    return () => clearTimeout(timer);
+  }, [loadingChat]);
   const ui = useChatUi();
   const messages = snapshot.messages;
 
@@ -307,7 +317,7 @@ export function ChatPage({ me, copyServer, onCopyServer }: {
                 </p>
               </div>
             )}
-            {!snapshot.loaded && !problem ? (
+            {loadingChat ? (
               <div aria-busy="true" aria-label={t("Loading the chat")} className="grid gap-5 px-4 pt-6">
                 {[0, 1, 2].map((index) => (
                   <div key={index} className="flex gap-4">
@@ -318,6 +328,7 @@ export function ChatPage({ me, copyServer, onCopyServer }: {
                     </div>
                   </div>
                 ))}
+                {stillConnecting && <p aria-live="polite" className="text-sm text-muted-foreground"><T source={"Still connecting…"} /></p>}
               </div>
             ) : chat ? (
               <ChatLog messages={messages} chat={chat} bots={list} me={me} working={working} onMention={onMention} onOpenPage={onOpenPage} />
