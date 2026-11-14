@@ -901,7 +901,8 @@ test("two starting nodes reconcile empty shares once, run Builder's hooks and pr
     await until(() => scanned === 2, "both nodes scanning the same legacy share");
   } finally { stop.release(); }
   await until(async () => !(await api("ana", "GET", `/api/bots/${empty}/sharing`)).body.shared, "empty share removed");
-  assert.equal(mountOf(builders.ana.agent)?.mode, "rw");
+  // The share row commits before its asynchronous remount hook finishes; wait for that observed outcome too.
+  await until(() => mountOf(builders.ana.agent)?.mode === "rw" && !mountOf(brief.agentId), "owner writer restored after startup reconciliation");
   assert.equal((await api("ana", "GET", `/api/bots/${empty}/sharing`)).body.shared, false);
   assert.equal((await api("ana", "GET", `/api/bots/${active}/sharing`)).body.shared, true);
   assert.equal(camelRun.agent(brief.agentId)!.aborts ?? 0, 0);
