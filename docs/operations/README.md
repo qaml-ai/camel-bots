@@ -510,17 +510,14 @@ logs for detail they don't keep, or for anything older than their windows.
 
 ### Bot managers
 
-An unshared bot can be edited directly: `open_bot` restores a writable builder mount only when no manager briefs
-are queued/running and no legacy worker holds the bot. Before that mount is restored, the idle manager's draft
-mount is removed. Its history, saved code and brief records stay. Shared bots retain a single manager writer.
+Builders can open, edit, check, preview, save and apply templates directly on any bot they may work on,
+including shared bots and while manager briefs are queued or running. Managers remain available for background
+work. Both may change the same draft; the latest save wins. This is intentional: direct editing does not wait
+for a handoff or stop the manager. The agent instructions say to reread current files before editing.
 
-`work_on_bot` remains available for background work on unshared bots and is required for shared bots. Dispatch
-claims the brief before revoking the owner's builder write mount under the builder's mount lock, then mounts the
-manager's draft. An open already in flight finishes before that revocation; subsequent opens see the claimed
-brief and stay read-only. Direct saves and template copies hold that lock until complete too, so delegation
-cannot overtake their writes or snapshot save. Mount-reconciliation failures prevent dispatch from mounting or prompting a writer.
-Unsharing removes former collaborators and their work, preserving the owner's pending briefs and manager history.
-Startup and setup reconcile current access and writer state, so an old read-only mount does not strand an idle bot.
+Startup/setup/open reconcile existing read-only builder mounts to writable using current access. Revoked
+collaborators lose their mounts and briefs; unsharing preserves the owner's queue, draft and manager history.
+No existing brief or conversation is discarded to restore the direct tools.
 
 A run beyond its 900-second runtime limit plus a minute to settle is cancelled by request id. An uncertain abort
 keeps the brief claimed; only a completed request releases it and advances the queue. The timeout is reported as

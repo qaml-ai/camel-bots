@@ -14,7 +14,7 @@ import { V8Exec } from "../src/runtime/index.ts";
 import { MemoryObjectStore } from "../src/storage/index.ts";
 import { LocalTokenVault } from "../src/discord/index.ts";
 import { BotConfig } from "../src/app/bot-config.ts";
-import { Builder, BUILDER_INSTRUCTIONS, builderInstructions, resumeId, sharedCollaboratorNote, sharedOpenNote, sharedSave, sharedSent } from "../src/api/builder.ts";
+import { Builder, BUILDER_INSTRUCTIONS, builderInstructions, resumeId, sharedCollaboratorNote, sharedOpenNote, sharedSent } from "../src/api/builder.ts";
 import { Sharing } from "../src/api/sharing.ts";
 import { WORKER_TOOLS, workerKey } from "../src/api/bot-workers.ts";
 import { NEVER_TAKEN, managerBrief, managerInstructions, managerDefinitionKey, managerKey, personWords } from "../src/api/bot-managers.ts";
@@ -140,7 +140,7 @@ test("an ordinary bot edits directly, delegates safely, and resumes without losi
   assert.equal(builder.systemPrompt, builderInstructions(true, false, true));
   assert.equal(builderInstructions(true, false, true), BUILDER_INSTRUCTIONS.replace(/^- Twitch: .*\n/m, ""));
   assert.ok(BUILDER_INSTRUCTIONS.trim().length <= 18_500);
-  assert.match(builder.systemPrompt, /For one unshared bot, `open_bot` and edit/);
+  assert.match(builder.systemPrompt, /`open_bot` opens a writable draft/);
   // No camel-builder is given a prompt of its own.
   assert.equal(camelRun.calls.filter(entry => entry.method === "PATCH" && /\/configuration$/.test(entry.path) && entry.body?.systemPrompt !== undefined).length, 0);
   // Sharing stays off while work_on_bot hands the bot to its manager.
@@ -153,15 +153,15 @@ test("an ordinary bot edits directly, delegates safely, and resumes without losi
   assert.equal(handed.value.sentTo, "manager");
   assert.equal(handed.value.agentId, camelRun.agent(managerKey(publicUrl, solo))!.id);
   assert.equal(camelRun.agent(workerKey(publicUrl, solo)), undefined);
-  assert.match((await call("save", {}, builders.ana)).value, /manager agent is working on a brief/);
+  assert.equal((await call("save", {}, builders.ana)).error, false);
   assert.equal(opened.value.manager, undefined);
-  assert.equal(mountOf(builders.ana.agent)?.mode, "ro");
+  assert.equal(mountOf(builders.ana.agent)?.mode, "rw");
   assert.equal((await call("open_bot", { bot: solo }, builders.ana)).value.manager, sharedOpenNote("solo"));
-  assert.equal(mountOf(builders.ana.agent)?.mode, "ro");
+  assert.equal(mountOf(builders.ana.agent)?.mode, "rw");
   const rollback = await api("ana", "POST", `/api/bots/${solo}/versions/1/rollback`);
   assert.deepEqual([rollback.status, rollback.body.error.code], [409, "manager_busy"]);
   assert.match((await call("rollback_bot", { bot: solo, version: 1 }, builders.ana, { approved: true })).value, /manager agent is working on a brief/);
-  assert.match((await call("use_template", { bot: solo, templates: ["dice"] }, builders.ana)).value, /manager agent/);
+  assert.equal((await call("use_template", { bot: solo, templates: ["dice"] }, builders.ana)).error, false);
   const manager = { subject: USERS.ana.id, agent: handed.value.agentId, context: { builder: "manager", bot: solo } };
   assert.equal((await call("save", {}, manager, { run: handed.value.brief })).error, false);
   endBrief(handed.value.agentId, handed.value.brief, { summary: "Done", checks: "passed", saved: true, questions: [] });
@@ -169,26 +169,26 @@ test("an ordinary bot edits directly, delegates safely, and resumes without losi
   assert.equal((await api("ana", "GET", `/api/bots/${solo}`)).body.sharing, undefined);
   await call("open_bot", { bot: solo }, builders.ana);
   assert.equal(mountOf(builders.ana.agent)?.mode, "rw");
-  assert.equal(mountOf(handed.value.agentId), undefined);
+  assert.equal(mountOf(handed.value.agentId)?.mode, "rw");
   assert.equal((await call("save", {}, builders.ana)).error, false);
   assert.equal(camelRun.agent(handed.value.agentId)!.prompts.length, 1);
   // The same tools for everyone, shared bots or not.
   assert.ok((await listed(builders.ana)).includes("work_on_bot"));
 });
 
-test("sharing a bot: its owner's camel-builder has it read-only, save refuses, and open_bot says how to send it a change", async () => {
+test("sharing a bot keeps direct editing and saving available alongside its manager", async () => {
   const made = await call("create_bot", { description: "Rolls dice for the guild", name: "mochi" }, builders.ana);
   mochi = made.value.bot.id;
   assert.equal(mountOf(builders.ana.agent)?.mode, "rw");
   const shared = await api("ana", "PUT", `/api/bots/${mochi}/sharing`);
   assert.equal(shared.status, 200);
   assert.deepEqual([shared.body.shared, shared.body.role, shared.body.collaborators, shared.body.invites], [true, "owner", [], []]);
-  // The open draft went read-only at once.
-  assert.deepEqual([mountOf(builders.ana.agent)?.volumeId, mountOf(builders.ana.agent)?.mode], [await draftVolume(mochi), "ro"]);
-  assert.equal((await call("save", {}, builders.ana)).value, `Error: ${sharedSave("mochi")}`);
+  // Sharing does not take direct editing away.
+  assert.deepEqual([mountOf(builders.ana.agent)?.volumeId, mountOf(builders.ana.agent)?.mode], [await draftVolume(mochi), "rw"]);
+  assert.equal((await call("save", {}, builders.ana)).error, false);
   const opened = await call("open_bot", { bot: "mochi" }, builders.ana);
   assert.equal(opened.value.shared, sharedOpenNote("mochi"));
-  assert.equal(mountOf(builders.ana.agent)?.mode, "ro");
+  assert.equal(mountOf(builders.ana.agent)?.mode, "rw");
   assert.deepEqual((await call("list_bots", {}, builders.ana)).value.bots.find((entry: { id: string }) => entry.id === mochi).shared, { role: "owner" });
   assert.deepEqual((await api("ana", "GET", `/api/bots/${mochi}`)).body.sharing, { role: "owner", owner: USERS.ana.id, ownerName: "Ana" });
   // Sharing again changes nothing; nobody else sees it.
@@ -226,7 +226,7 @@ test("a named invite shares the bot only when its editor joins, and works once",
   // Two simultaneous accepts create one collaborator and consume the invite once.
   const joined = await Promise.all([api("bo", "POST", `/api/bot-invites/${token}/join`), api("bo", "POST", `/api/bot-invites/${token}/join`)]);
   for (const answer of joined) assert.deepEqual([answer.status, answer.body.role, answer.body.shared, answer.body.invites], [200, "collaborator", true, []]);
-  assert.equal(mountOf(builders.ana.agent)?.mode, "ro");
+  assert.equal(mountOf(builders.ana.agent)?.mode, "rw");
   const view = (await api("ana", "GET", `/api/bots/${mochi}/sharing`)).body;
   assert.deepEqual([view.collaborators.length, view.collaborators[0].username, view.invites], [1, "bo", []]);
   const consumed = (await db.query("select used_by, used_at, joined from bot_invites where id = $1", [made.invite.id])).rows[0];
@@ -378,11 +378,11 @@ test("briefs from the owner and from a collaborator go to the bot's one manager 
   // One manager agent for the bot, whoever asked; Bo's camel-builder can't write the draft either.
   assert.equal((await db.query("select count(*)::int as n from bot_managers where bot = $1", [mochi])).rows[0].n, 1);
   await call("open_bot", { bot: "mochi" }, builders.bo);
-  assert.equal(mountOf(builders.bo.agent)?.mode, "ro");
-  assert.equal((await call("save", {}, builders.bo)).value, `Error: ${sharedSave("mochi")}`);
+  assert.equal(mountOf(builders.bo.agent)?.mode, "rw");
+  assert.equal((await call("save", {}, builders.bo)).error, false);
   assert.equal((await call("open_bot", { bot: "mochi" }, builders.bo)).value.shared, `${sharedOpenNote("mochi")} ${sharedCollaboratorNote("Ana")}`);
   // While its manager agent works, nobody checks or previews it themselves.
-  assert.match((await call("check", { bot: "mochi" }, builders.bo)).value, /manager agent is working on a brief/);
+  assert.equal((await call("check", { bot: "mochi" }, builders.bo)).error, false);
 });
 
 test("each answer goes back to whoever asked, with their own questions; the activity list says who and how, never their words", async () => {
@@ -502,7 +502,7 @@ test("what only the owner may do is refused to a collaborator, in their camel-bu
   assert.equal((await api("cy", "GET", `/api/bots/${mochi}`)).status, 404);
 });
 
-test("unsharing revokes collaborators but preserves the owner manager and read-only builder", async () => {
+test("unsharing revokes collaborators but preserves the owner manager and writable builder", async () => {
   const token = (await namedInvite(mochi, "dee")).token;
   assert.equal((await api("dee", "POST", `/api/bot-invites/${token}/join`)).status, 200);
   await call("open_bot", { bot: "mochi" }, builders.dee);
@@ -522,7 +522,7 @@ test("unsharing revokes collaborators but preserves the owner manager and read-o
   endBrief(managerAgent, ownerBrief.brief, { summary: "Kept", checks: "passed", saved: false, questions: [] });
   await until(async () => (await briefOf(ownerBrief.brief)).state === "delivered", "owner work survives unsharing");
   assert.equal(mountOf(builders.dee.agent), undefined);
-  assert.deepEqual([mountOf(builders.ana.agent)?.volumeId, mountOf(builders.ana.agent)?.mode], [await draftVolume(mochi), "ro"]);
+  assert.deepEqual([mountOf(builders.ana.agent)?.volumeId, mountOf(builders.ana.agent)?.mode], [await draftVolume(mochi), "rw"]);
   assert.equal((await api("dee", "GET", `/api/bots/${mochi}`)).status, 404);
   assert.deepEqual((await api("dee", "GET", `/api/bot-invites/${token}`)).body, { status: "used" });
   // Leo's pending link is revoked; anyone else still hears only that it isn't theirs.
@@ -533,7 +533,7 @@ test("unsharing revokes collaborators but preserves the owner manager and read-o
   assert.equal((await call("open_bot", { bot: "mochi" }, builders.ana)).value.shared, undefined);
   assert.equal((await call("save", {}, builders.ana)).error, false);
   assert.equal(mountOf(builders.ana.agent)?.mode, "rw");
-  assert.equal(mountOf(managerAgent), undefined);
+  assert.equal(mountOf(managerAgent)?.mode, "rw");
   const handed = await call("work_on_bot", { bot: "mochi", task: "Tidy up" }, builders.ana);
   assert.equal(handed.value.agentId, managerAgent);
   endBrief(managerAgent, handed.value.brief, { summary: "Tidied", checks: "passed", saved: false, questions: [] });
@@ -582,7 +582,7 @@ test("a collaborator picks the test channel's server and gets the bot's hello; a
 test("review fixes: use_template refused, a manager's answer can't move apps, /bot never comes back to someone removed, unsharing retries and stops waiting briefs", async () => {
   // A shared bot's draft is its manager agent's to write: use_template too.
   await call("open_bot", { bot: "mochi" }, builders.bo);
-  assert.equal((await call("use_template", { bot: "mochi", templates: ["tickets"] }, builders.bo)).value, `Error: ${sharedSave("mochi")}`);
+  assert.equal((await call("use_template", { bot: "mochi", templates: ["tickets"] }, builders.bo)).error, false);
   // A run answering a manager agent's answer (its notice, or the run resuming it) can't change a Discord app unasked.
   const resumed = resumeId(`${anaBrief}_answer`);
   camelRun.agent(builders.ana.agent)!.requests.set(resumed, { id: resumed, state: "running", method: "resume", suspension: `${anaBrief}_answer` });
@@ -727,7 +727,7 @@ test("deleting a shared bot deletes its manager agent and closes it in everyone'
   const token = (await namedInvite(mochi, "bo")).token;
   await api("bo", "POST", `/api/bot-invites/${token}/join`);
   await call("open_bot", { bot: "mochi" }, builders.bo);
-  assert.equal(mountOf(builders.bo.agent)?.mode, "ro");
+  assert.equal(mountOf(builders.bo.agent)?.mode, "rw");
   assert.equal((await api("ana", "DELETE", `/api/bots/${mochi}`)).status, 204);
   assert.equal(camelRun.agent(managerAgent), undefined);
   assert.equal(mountOf(builders.bo.agent), undefined);
@@ -835,7 +835,7 @@ test("sharing retries remount from current access after a quick join, leave and 
     if (id === bot) finished.push(person);
   });
   const mounts = new RegExp(`/v1/agents/${builders.ana.agent}/mounts$`);
-  mountOf(builders.ana.agent)!.mode = "rw";
+  mountOf(builders.ana.agent)!.mode = "ro";
   camelRun.fail("PUT", mounts, 500);
   const first = await namedInvite(bot, "bo");
   await api("bo", "POST", `/api/bot-invites/${first.token}/join`);
@@ -848,7 +848,7 @@ test("sharing retries remount from current access after a quick join, leave and 
   await api("bo", "POST", `/api/bot-invites/${second.token}/join`);
   await call("open_bot", { bot }, builders.bo);
   retryGate = new Promise<void>(resolve => { releaseRetry = resolve; });
-  mountOf(builders.ana.agent)!.mode = "rw";
+  mountOf(builders.ana.agent)!.mode = "ro";
   camelRun.fail("PUT", mounts, 500);
   camelRun.fail("PUT", new RegExp(`/v1/agents/${builders.bo.agent}/mounts$`), 500);
   await api("bo", "DELETE", `/api/bots/${bot}/collaborators/${USERS.bo.id}`);
@@ -857,8 +857,8 @@ test("sharing retries remount from current access after a quick join, leave and 
   const afterRejoin = finished.length;
   releaseRetry();
   await until(() => finished.length >= afterRejoin + 2, "the stale unshare and removal retries");
-  assert.equal(mountOf(builders.ana.agent)?.mode, "ro");
-  assert.equal(mountOf(builders.bo.agent)?.mode, "ro");
+  assert.equal(mountOf(builders.ana.agent)?.mode, "rw");
+  assert.equal(mountOf(builders.bo.agent)?.mode, "rw");
   assert.equal((await db.query("select open_bot from builder_agents where owner = $1", [USERS.bo.id])).rows[0].open_bot, bot);
   await api("ana", "DELETE", `/api/bots/${bot}`);
 });
@@ -872,8 +872,8 @@ test("two starting nodes reconcile empty shares once, run Builder's hooks and pr
   const brief = (await call("work_on_bot", { bot: empty, task: "Add a roll command" }, builders.ana, { run: runOf("ana", "add a roll command") })).value;
   endBrief(brief.agentId, brief.brief, { summary: "Done", checks: "passed", saved: false, questions: [] });
   await until(async () => (await briefOf(brief.brief)).state === "delivered", "the legacy bot's final brief");
-  assert.equal(mountOf(builders.ana.agent)?.mode, "ro");
-  mountOf(builders.ana.agent)!.mode = "rw"; // A pre-deploy builder still has a writable mount.
+  assert.equal(mountOf(builders.ana.agent)?.mode, "rw");
+  mountOf(builders.ana.agent)!.mode = "ro"; // A pre-deploy builder still has the old read-only mount.
   const logs = t.mock.method(console, "log", () => {});
   const unshare = Sharing.prototype.unshare;
   let scanned = 0;
@@ -902,11 +902,11 @@ test("two starting nodes reconcile empty shares once, run Builder's hooks and pr
   } finally { stop.release(); }
   await until(async () => !(await api("ana", "GET", `/api/bots/${empty}/sharing`)).body.shared, "empty share removed");
   // The share row commits before its asynchronous remount hook finishes; wait for that observed outcome too.
-  await until(() => mountOf(builders.ana.agent)?.mode === "rw" && !mountOf(brief.agentId), "owner writer restored after startup reconciliation");
+  await until(() => mountOf(builders.ana.agent)?.mode === "rw", "owner writer restored after startup reconciliation");
   assert.equal((await api("ana", "GET", `/api/bots/${empty}/sharing`)).body.shared, false);
   assert.equal((await api("ana", "GET", `/api/bots/${active}/sharing`)).body.shared, true);
   assert.equal(camelRun.agent(brief.agentId)!.aborts ?? 0, 0);
-  assert.equal(mountOf(brief.agentId), undefined);
+  assert.equal(mountOf(brief.agentId)?.mode, "rw");
   assert.deepEqual((await db.query("select kind, detail from bot_changes where bot = $1 and kind = 'unshared'", [empty])).rows,
     [{ kind: "unshared", detail: { editors: 0, why: "no_editors" } }]);
   assert.equal(logs.mock.calls.map(call => JSON.parse(String(call.arguments[0]))).filter(line => line.type === "bot_unshared" && line.bot === empty && line.why === "no_editors").length, 1);
@@ -950,7 +950,7 @@ test("a compaction failure and a placeholder each notify the requester while a b
   const third = await send("Add roll history");
   assert.equal(third.queuedBehind, 2);
   assert.equal((await briefOf(third.brief)).state, "pending");
-  assert.equal(mountOf(builders.ana.agent)?.mode, "ro");
+  assert.equal(mountOf(builders.ana.agent)?.mode, "rw");
   camelRun.end(first.agentId, first.brief, { error: "Compaction failed: Summarization produced no text", usage: { costUsd: 0.03 } });
   await until(async () => (await briefOf(first.brief)).state === "delivered", "compaction failure delivered");
   assert.equal((await briefOf(first.brief)).status, "failed");
@@ -970,67 +970,38 @@ test("a compaction failure and a placeholder each notify the requester while a b
   }
   await call("open_bot", { bot }, builders.ana);
   assert.equal(mountOf(builders.ana.agent)?.mode, "rw");
-  assert.equal(mountOf(first.agentId), undefined);
+  assert.equal(mountOf(first.agentId)?.mode, "rw");
   assert.equal((await db.query("select count(*)::int as n from manager_briefs where bot = $1", [bot])).rows[0].n, 3);
   await api("ana", "DELETE", `/api/bots/${bot}`);
 });
 
-test("a concurrent open cannot restore direct writes during handoff, and both transitions preserve draft files", async () => {
-  const bot = (await call("create_bot", { name: "direct-handoff", description: "One draft writer" }, builders.ana)).value.bot.id;
+test("direct editing, checks, previews and saves remain callable while a manager prompt is in flight", async () => {
+  const bot = (await call("create_bot", { name: "direct-alongside", description: "Direct tools and background work" }, builders.ana)).value.bot.id;
   const volume = await draftVolume(bot);
-  const files = camelRun.volumes.get(volume)!;
-  files.files.set("/NOTES.md", { content: Buffer.from("Owner's direct edits must survive"), version: ++files.seq });
-  assert.equal(mountOf(builders.ana.agent)?.mode, "rw");
-  const revoke = camelRun.hold("PUT", new RegExp(`/v1/agents/${builders.ana.agent}/mounts$`));
-  const sending = call("work_on_bot", { bot, task: "Keep the direct changes and add a command" }, builders.ana, { run: runOf("ana", "add a command") });
-  await revoke.arrived;
-  const opening = call("open_bot", { bot }, builders.ana);
-  revoke.release();
-  const [sent, opened] = await Promise.all([sending, opening]);
-  assert.equal(sent.error, false, sent.value);
-  assert.equal(opened.error, false, opened.value);
-  const { agentId, brief } = sent.value;
-  assert.equal(mountOf(builders.ana.agent)?.mode, "ro");
-  assert.equal(mountOf(agentId)?.volumeId, volume);
-  assert.equal(files.files.get("/NOTES.md")!.content.toString(), "Owner's direct edits must survive");
-  files.files.set("/NOTES.md", { content: Buffer.from("Manager preserved the direct changes"), version: ++files.seq });
-  endBrief(agentId, brief, { summary: "Added a command", checks: "passed", saved: true, questions: [] });
-  await until(async () => (await briefOf(brief)).state === "delivered", "handoff completed");
-  await call("open_bot", { bot }, builders.ana);
-  assert.equal(mountOf(agentId), undefined);
-  assert.equal(mountOf(builders.ana.agent)?.mode, "rw");
-  assert.equal(files.files.get("/NOTES.md")!.content.toString(), "Manager preserved the direct changes");
-  const formerManager = { subject: USERS.ana.id, agent: agentId, context: { builder: "manager", bot } };
-  assert.match((await call("save", {}, formerManager, { run: brief })).value, /only in a brief's run/);
-  await api("ana", "DELETE", `/api/bots/${bot}`);
-});
-
-test("handoff waits for a direct template write already in flight", { timeout: 30_000 }, async t => {
-  const bot = (await call("create_bot", { name: "template-handoff", description: "Preserves an in-flight write" }, builders.ana)).value.bot.id;
-  const volume = await draftVolume(bot);
-  const prototype = Builder.prototype as unknown as { forOwner(owner: string, work: (sql: any) => Promise<unknown>): Promise<unknown> };
-  const forOwner = prototype.forOwner;
-  let locks = 0;
-  t.mock.method(prototype, "forOwner", function (this: Builder, owner: string, work: (sql: any) => Promise<unknown>) {
-    if (owner === USERS.ana.id) locks++;
-    return forOwner.call(this, owner, work);
-  });
-  const write = camelRun.hold("PUT", new RegExp(`^/v1/volumes/${volume}/files/bot\\.ts$`));
-  const copying = call("use_template", { bot, templates: ["dice"] }, builders.ana);
-  await write.arrived;
-  const sending = call("work_on_bot", { bot, task: "Extend the dice template after it is copied" }, builders.ana);
+  const held = camelRun.hold("POST", /\/v1\/agents\/[^/]+\/prompt$/);
+  const sending = call("work_on_bot", { bot, task: "Add a dice command" }, builders.ana);
+  await held.arrived;
+  const manager = (await db.query("select agent from manager_briefs where bot = $1 and state = 'sent'", [bot])).rows[0].agent;
+  // An unhealthy manager status endpoint must not gate the direct code tools.
+  camelRun.fail("GET", new RegExp(`^/v1/agents/${manager}$`), 503);
   try {
-    await until(() => locks >= 2, "handoff waiting for the direct mutation's lock");
-    assert.equal(camelRun.agent(managerKey(publicUrl, bot)), undefined);
-  } finally { write.release(); }
-  const [copied, sent] = await Promise.all([copying, sending]);
-  assert.equal(copied.error, false, copied.value);
-  assert.equal(sent.error, false, sent.value);
-  assert.match(camelRun.volumes.get(volume)!.files.get("/bot.ts")!.content.toString(), /compose/);
-  assert.ok(camelRun.volumes.get(volume)!.files.has("/lib/dice/index.ts"));
-  assert.equal(mountOf(builders.ana.agent)?.mode, "ro");
-  endBrief(sent.value.agentId, sent.value.brief, { summary: "Preserved the template", saved: false, checks: "passed", questions: [] });
-  await until(async () => (await briefOf(sent.value.brief)).state === "delivered", "template handoff answer");
+    assert.equal((await call("open_bot", { bot }, builders.ana)).error, false);
+    assert.equal(mountOf(builders.ana.agent)?.mode, "rw");
+    assert.equal((await call("check", { bot }, builders.ana)).error, false);
+    assert.equal((await call("preview", { bot, kind: "message", content: "hello" }, builders.ana)).error, false);
+    assert.equal((await call("save", {}, builders.ana)).error, false);
+    camelRun.volumes.get(volume)!.files.set("/NOTES.md", { content: Buffer.from("Direct changes while manager runs"), version: ++camelRun.volumes.get(volume)!.seq });
+  } finally { held.release(); }
+  const sent = (await sending).value;
+  assert.equal((await briefOf(sent.brief)).state, "sent");
+  assert.equal(mountOf(sent.agentId)?.volumeId, volume);
+  assert.equal(mountOf(builders.ana.agent)?.mode, "rw");
+  assert.equal((await call("save", {}, builders.ana)).error, false);
+  endBrief(sent.agentId, sent.brief, { summary: "Finished background work", saved: true, checks: "passed", questions: [] });
+  await until(async () => (await briefOf(sent.brief)).state === "delivered", "background answer");
+  assert.equal(mountOf(sent.agentId)?.mode, "rw");
+  const old = { subject: USERS.ana.id, agent: sent.agentId, context: { builder: "manager", bot } };
+  assert.match((await call("save", {}, old, { run: sent.brief })).value, /only in a brief's run/);
   await api("ana", "DELETE", `/api/bots/${bot}`);
 });
 

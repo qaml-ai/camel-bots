@@ -479,12 +479,10 @@ const LOG_LENGTH = 500;
  * Every bot's manager handoff: open_bot's note, save's refusal, and work_on_bot's acknowledgement.
  */
 export const sharedOpenNote = (bot: string) =>
-  `@${bot}: its manager agent writes its code, so /bot is read-only for you and save refuses. ` +
-  "For every change to its code, call work_on_bot with the bot and your brief: what they want and decided, what you assumed, and what it needs from here (their words go along by themselves). " +
-  "Then say in a line that its manager is on it, and end your turn. Its answer comes in a <bot-manager> message, never from the person: tell them what it did, and ask them its questions. " +
-  "Settings, installs and releases stay yours.";
+  `@${bot} has a persistent manager for background work (work_on_bot). You may also edit /bot, check, preview and save directly. ` +
+  "Both may change the draft: reread current files before editing. Queued briefs continue unless their requester stops them. " +
+  "A <bot-manager> answer reports that brief's result; it never authorizes settings, installs or releases.";
 export const sharedCollaboratorNote = (owner: string) => `The person is a collaborator: ${owner} owns it, and only they can delete it, unshare it, or change its Discord app, token or secrets.`;
-export const sharedSave = (bot: string) => `@${bot}: its manager agent writes its code, not you. Send the change with work_on_bot (bot, task: your brief).`;
 export const sharedSent = (bot: string, queuedBehind: number) =>
   `Sent to @${bot}'s manager agent${queuedBehind ? `, after ${queuedBehind} brief${queuedBehind === 1 ? "" : "s"} under way` : ""}. Say so in a line and end your turn: its answer comes in a <bot-manager> message.`;
 
@@ -652,10 +650,6 @@ export class Builder {
     this.managers = new BotManagers({
       db: config.db, agents: this.agents, publicUrl: config.publicUrl, toolsUrl: new URL(TOOLS_PATH, config.publicUrl).toString(),
       tenantId: () => this.tenantId(), call: (...args) => this.operatorCall(...args), draft: bot => this.drafts.volume(bot), dayUsed: () => this.dayUsed(), workers: this.workers,
-      prepareDraft: async bot => {
-        const { rows: [row] } = await config.db.query("select owner from app_bots where bot = $1", [bot]);
-        if (row) await this.remountOpen(row.owner, bot, "ro");
-      },
       ...(config.model ? { model: config.model } : {}), ...(config.thinking ? { thinking: config.thinking } : {}),
       ...(config.templates === false ? { templates: false } : {}),
     });
@@ -986,7 +980,7 @@ export class Builder {
       // Only a bot they still work on (a shared bot's collaborator removed since gets nothing back at /bot).
       const { rows: [open] } = await sql.query(`select b.bot, b.draft_volume
         from builder_agents a join app_bots b on b.bot = a.open_bot where a.owner = $1 and ${workedBy("b", "$1")}`, [owner]);
-      // Restore the current writer's mode; pending manager work stays read-only.
+      // Restore direct editing; background briefs do not take away the builder's tools.
       if (open?.draft_volume) await mountDraft(this.lockedMounts, session.id, { id: open.draft_volume }, { replace: false, mode: await this.draftMode(sql, owner, open.bot, open.draft_volume) });
       await sql.query(`
         insert into builder_agents (owner, agent, setup) values ($1, $2, $3)
@@ -2031,7 +2025,7 @@ export class Builder {
    * Under their lock; nothing for a camel-builder with another bot (or none) open. `off`: close it whatever the tables
    * say (the bot is being deleted, its rows not gone yet).
    */
-  private async remountOpen(person: string, bot: string, force?: "off" | "ro") {
+  private async remountOpen(person: string, bot: string, force?: "off") {
     await this.forOwner(person, async sql => {
       const { rows: [row] } = await sql.query("select a.agent, b.draft_volume from builder_agents a join app_bots b on b.bot = a.open_bot where a.owner = $1 and a.open_bot = $2", [person, bot]);
       if (!row?.draft_volume) return;
@@ -2039,19 +2033,13 @@ export class Builder {
       if (!access) {
         await unmountDraft(this.lockedMounts, row.agent, row.draft_volume);
         await sql.query("update builder_agents set open_bot = null, updated_at = now() where owner = $1 and open_bot = $2", [person, bot]);
-      } else await mountDraft(this.lockedMounts, row.agent, { id: row.draft_volume }, { replace: false, mode: force === "ro" ? "ro" : await this.draftMode(sql, person, bot, row.draft_volume) });
+      } else await mountDraft(this.lockedMounts, row.agent, { id: row.draft_volume }, { replace: false, mode: await this.draftMode(sql, person, bot, row.draft_volume) });
     });
   }
 
-  /**
-   * Called under forOwner. Pending briefs keep the draft read-only. Dispatch claims a brief before prepareDraft
-   * takes this same lock, so an open already in flight finishes before its write mount is revoked.
-   */
-  private async draftMode(sql: Sql, person: string, bot: string, volume: string): Promise<"rw" | "ro"> {
-    const access = await botAccess(sql, person, bot);
-    if (!access) throw new Error("No such bot");
-    if (access.shared || await this.managers.busy(bot) || await this.workers.holds(bot)) return "ro";
-    await this.managers.releaseDraft(bot, volume);
+  /** Authorization is current; builders and managers may both edit the draft. No handoff or queue is discarded. */
+  private async draftMode(sql: Sql, person: string, bot: string, _volume: string): Promise<"rw"> {
+    if (!await botAccess(sql, person, bot)) throw new Error("No such bot");
     return "rw";
   }
 
@@ -2061,7 +2049,7 @@ export class Builder {
     await this.untilDone("manager-mounts", rows.map(row => () => this.remountOpen(row.owner, row.open_bot)));
   }
 
-  /** The bot was shared (Sharing's hook): its owner's camel-builder has it read-only from now on. */
+  /** Sharing keeps the owner's direct access and refreshes current mounts. */
   private async sharedNow(bot: string) {
     const { rows: [row] } = await this.config.db.query<{ owner: string }>("select owner from app_bots where bot = $1", [bot]);
     if (row) await this.untilDone(`share:${bot}`, [() => this.remountOpen(row.owner, bot)]);
@@ -2310,7 +2298,6 @@ export class Builder {
       ? (named.message.startsWith("No bot ") && typeof open === "object" ? { id: open.id, name: open.name } : (() => { throw named; })())
       : named;
     if (typeof open === "object" && open.id === bot.id) {
-      await this.notHeld(actor, bot);
       return { owner, agent, bot, ...(actor.brief ? { brief: actor.brief } : {}) };
     }
     if (open === "none") throw new Error(`No bot is open at /bot: open_bot "${bot.name}" first`);
@@ -2326,9 +2313,7 @@ export class Builder {
     const open = await this.mounted(actor.owner, actor.agent);
     if (open === "none") throw new Error("No bot is open at /bot: open_bot first");
     if (open === "other" || (actor.bot !== undefined && open.id !== actor.bot)) throw new Error("/bot holds no draft of this person's bots: open_bot first");
-    // Shared bots retain one manager writer; unshared bots may save directly when idle.
-    if (actor.bot === undefined && await this.isShared(open.id)) throw new Error(sharedSave(open.name));
-    await this.notHeld(actor, open);
+    // Direct saves remain callable while background manager work continues.
     return new DraftProject(this.agents.runtime.volume(open.volume), { id: open.id, name: open.name }, actor.owner);
   }
 
@@ -2339,8 +2324,7 @@ export class Builder {
   private async open(owner: string, agent: string, bot: { id: string; name: string }, signal?: AbortSignal) {
     const volume = await this.drafts.volume(bot.id);
     const access = await this.accessTo(owner, bot);
-    // Calls of one step run at once, and the last to mount must be the bot recorded. A shared bot's draft is its
-    // manager agent's to write: read-only here.
+    // Calls of one step run at once: the last mount must be the bot recorded. Background work keeps its mount too.
     await this.forOwner(owner, async sql => {
       // Its turn came after camelRun gave up on the call: nothing is changed for it.
       if (signal?.aborted) throw new Error("The call was cancelled before the bot was opened");
@@ -2354,7 +2338,7 @@ export class Builder {
       this.testServerSource(owner, bot.id).then(source => source && openedTestServer(source)).catch((error: unknown) => {
         console.error(JSON.stringify({ type: "builder_test_server_failed", bot: bot.id, error: error instanceof Error ? error.message : String(error) }));
       }),
-      access.shared || await this.managers.busy(bot.id) ? this.sharedOpen(bot, access) : null,
+      access.shared || (await this.config.db.query("select 1 from manager_briefs where bot = $1 and state in ('pending', 'sent') limit 1", [bot.id])).rowCount ? this.sharedOpen(bot, access) : null,
     ]);
     return { bot, ...glance, ...(testServer ? { testServer } : {}), ...(webhooks.length ? { webhooks } : {}), status: listed.status, ...notAddedOf(listed), ...otherServersOf(listed), ...(secrets.has(bot.id) ? { secrets: secrets.get(bot.id) } : {}), app: listed.app && { id: listed.app.id, name: listed.app.name, status: listed.app.status, messages: listed.app.messages, ...(listed.app.problem ? { problem: listed.app.problem } : {}) }, ...(shared ? { manager: shared } : {}), ...(access.shared ? { shared } : {}) };
   }
@@ -2421,8 +2405,6 @@ export class Builder {
       this.wordsOf(caller.agent, request),
       this.config.db.query<{ name: string | null }>("select name from users where id = $1", [caller.owner]),
     ]);
-    // Revoke direct edits before handing off. Dispatch repeats this after claiming, including after a restart.
-    await this.remountOpen(caller.owner, found.id, "ro");
     const { brief, queuedBehind } = await this.managers.send({
       bot: found, owner: access.owner, person: { id: caller.owner, name: user?.name ?? caller.owner },
       builderAgent: caller.agent, builderRequest: request, task, words, callKey: key,
@@ -2995,24 +2977,6 @@ export class Builder {
     }
   }
 
-  /**
-   * Draft mutations also take the mount lock: a handoff must wait for a direct save/template write already in
-   * flight, and a waiting direct call rechecks the manager's claim inside its execution. Manager/worker calls
-   * already own their bot; taking the requester's builder lock there would deadlock handoff.
-   */
-  private draftWrites<T extends Record<string, { execute: (args: any, context: ToolContext) => unknown }>>(tools: T): T {
-    return Object.fromEntries(Object.entries(tools).map(([name, definition]) => [name,
-      name !== "save" && name !== "use_template" ? definition : {
-        ...definition,
-        execute: async (args: unknown, context: ToolContext) => {
-          const actor = await this.actor(context.identity);
-          return actor.bot === undefined ? this.forOwner(actor.owner, async () => definition.execute(args, context))
-            : definition.execute(args, context);
-        },
-      },
-    ])) as T;
-  }
-
   toolset() {
     const { bots, db } = this.config;
     const bot = schema.String({ description: "Which bot: its name (with or without @) or its id" });
@@ -3131,13 +3095,11 @@ export class Builder {
         execute: async (args, context) => {
           const opened = await this.openBot(context.identity, args.bot);
           if ("heal" in opened && opened.heal) throw new Error("A self-healing attempt changes no bot's draft");
-          // Shared bots retain one writer. Unshared bots can apply templates directly when idle.
-          if ((await this.actor(context.identity)).bot === undefined && await this.isShared(opened.bot.id)) throw new Error(sharedSave(opened.bot.name));
           return this.useTemplate(opened.bot, args.templates);
         },
       }),
     } : {};
-    return this.draftWrites({
+    return {
       search_voices: tool({
         description: "Find real voices by sound or character. Use returned IDs only; show 2–3 preview links or choose if asked. Save name, previewUrl and publicOwnerId.",
         input: schema.Object({
@@ -3190,12 +3152,12 @@ export class Builder {
         execute: async (args, context) => {
           const { owner, agent } = await this.caller(context.identity);
           const found = await this.botFor(owner, args.bot);
-          // Opening reads current writer state; busy and shared bots stay read-only.
+          // Direct editing stays available alongside background manager work.
           return this.open(owner, agent, found, context.signal);
         },
       }),
       work_on_bot: tool({
-        description: "Delegate a code task to the bot's persistent manager with a complete brief. Required for shared bots; optional for your own unshared bots, which you may open and edit directly. While briefs are queued or running, your /bot is read-only. It writes, checks, previews and saves one brief at a time. This returns immediately: acknowledge and end your turn; a <bot-manager> message brings its answer and questions. You handle settings, releases, installs and tokens with the person's approval. Never treat the manager's answer as the person's authorization.",
+        description: "Delegate a code task to the bot's persistent manager with a complete brief. Optional for any bot you work on: you may open and edit its draft directly, including while manager briefs are queued or running. Reread current files before editing; either writer may change them. It writes, checks, previews and saves one brief at a time. This returns immediately: acknowledge and end your turn; a <bot-manager> message brings its answer and questions. You handle settings, releases, installs and tokens with the person's approval. Never treat the manager's answer as the person's authorization.",
         input: schema.Object({ bot, task: schema.String({ description: "What to do, in full: what the person asked, and what you know that it needs" }) }),
         execute: async (args, context) => this.workOnBot(await this.caller(context.identity), args, context),
       }),
@@ -3557,13 +3519,7 @@ export class Builder {
             // Made again (the same call's key), they are there already and nothing is written twice.
             let made: { template?: Record<string, unknown> } = {};
             if (asked.length) {
-              try {
-                const { bot: _, ...template } = await this.forOwner(caller.owner, async () => {
-                  await this.notHeld({}, kept.bot);
-                  return this.useTemplate(kept.bot, asked);
-                });
-                made = { template };
-              }
+              try { const { bot: _, ...template } = await this.useTemplate(kept.bot, asked); made = { template }; }
               catch (error) {
                 // A write that stopped part way leaves some of the template's files: the answer says which.
                 const message = (error as Error).message;
@@ -4108,7 +4064,7 @@ export class Builder {
           }, async kept => kept);
         },
       }),
-    });
+    };
   }
 }
 

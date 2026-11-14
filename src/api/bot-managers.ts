@@ -5,7 +5,7 @@ import { BUILDER_BUCKET } from "../app/credits.ts";
 import { DATA_POLICY, type RequestRecord } from "../app/camelrun.ts";
 import { LEAD_BLOCK } from "../shared/lead-block.ts";
 import { MANAGER_BLOCK, managerAnswerBlock } from "../shared/manager-answer.ts";
-import { mountDraft, unmountDraft } from "./drafts.ts";
+import { mountDraft } from "./drafts.ts";
 import { guideDoc, withoutTemplates } from "./guides.ts";
 import type { BotWorkers, OperatorCall } from "./bot-workers.ts";
 import { WORKER_OUTPUT, WORKER_SECTIONS, guideSections } from "./worker-shapes.ts";
@@ -13,7 +13,7 @@ import { botAccess } from "./sharing.ts";
 
 /**
  * Bots' manager agents: every bot has one top-level camelRun agent, `bot-manager-<bot>`,
- * made on its first brief, the only writer of its draft. Every person working on the bot keeps their own camel-builder
+ * made on its first brief, writing its draft alongside direct builder edits. Every person working on the bot keeps their own camel-builder
  * chat; for a change to the bot's code their camel-builder writes a brief (work_on_bot), which camel-bots checks (the
  * person may work on the bot, as the tables say now) and prompts the manager agent with, as that person (`from`), with
  * their own words beside it. camelRun runs the manager agent's prompts one turn each, in order (its default queue), so a
@@ -153,8 +153,6 @@ export interface ManagersConfig {
   draft: (bot: string) => Promise<{ id: string }>;
   /** An owner's worker may still be finishing when the first editor joins. */
   workers: Pick<BotWorkers, "holds">;
-  /** Revoke builder write mounts before the manager gets its draft. A failure leaves the brief for reconciliation. */
-  prepareDraft?: (bot: string) => Promise<void>;
   /** How long a follow waits on a brief in this process before the sweep takes over. */
   followMs?: number;
 }
@@ -314,7 +312,6 @@ export class BotManagers {
   private async give(brief: any, resend = false): Promise<void> {
     const { db } = this.config;
     try {
-      await this.config.prepareDraft?.(brief.bot);
       await mountDraft(this.config.agents.runtime, brief.agent, await this.config.draft(brief.bot));
       const body = {
         text: brief.prompt, requestId: brief.request, from: { id: brief.person, name: await this.nameOf(db, brief.person) }, bucket: BUILDER_BUCKET, output: { schema: MANAGER_OUTPUT }, metadata: { brief: brief.id },
@@ -499,12 +496,6 @@ export class BotManagers {
       if ((error as { status?: number }).status === 404) return false;
       throw error;
     }
-  }
-
-  /** Remove an idle manager's draft before its owner opens it for direct editing. Never clears its history or queue. */
-  async releaseDraft(bot: string, volume: string): Promise<void> {
-    const agent = await this.agentOf(bot);
-    if (agent) await unmountDraft(this.config.agents.runtime, agent, volume);
   }
 
   /** The brief a manager agent's run is for (its tools' calls carry their run's id), or null. */
