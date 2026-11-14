@@ -176,7 +176,7 @@ test("the v2 call owns Discord audio, brokered WebRTC, webhook delivery and leav
     run.send({ type: "response.created", response: { id: "response_two" } });
     await sleep(30);
     for (let i = 0; i < 5; i++) {
-      run.outgoing.writeRtp(new RtpPacket(new RtpHeader({ payloadType: 96, ssrc: 9001, sequenceNumber: 100 + i, timestamp: (100 + i) * 960 }), secondEncoder.encode(pcm, 960)));
+      run.outgoing.writeRtp(new RtpPacket(new RtpHeader({ payloadType: 96, ssrc: 9001, sequenceNumber: 25 + i, timestamp: (25 + i) * 960 }), secondEncoder.encode(pcm, 960)));
       await sleep(20);
     }
     run.send({ type: "output_audio_buffer.stopped", response_id: "response_two" });
