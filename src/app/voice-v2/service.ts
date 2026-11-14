@@ -1,3 +1,4 @@
+import { deferred } from "./deferred.ts";
 import { randomUUID } from "node:crypto";
 import { Worker } from "node:worker_threads";
 import type pg from "pg";
@@ -36,7 +37,7 @@ export const localRecording = (id: string) => /^v2r_[a-f0-9-]{36}$/.test(id);
 
 class CallWorker {
   private readonly worker: Worker;
-  private readonly pending = new Map<number, ReturnType<typeof Promise.withResolvers<unknown>>>();
+  private readonly pending = new Map<number, ReturnType<typeof deferred<unknown>>>();
   private sequence = 0;
   private closed = false;
 
@@ -73,7 +74,7 @@ class CallWorker {
   async send<T>(command: Command, timeout = CALL_TIMEOUT): Promise<T> {
     if (this.closed) throw new HostError("The voice worker has ended");
     const id = ++this.sequence;
-    const pending = Promise.withResolvers<unknown>();
+    const pending = deferred<unknown>();
     this.pending.set(id, pending);
     const timer = setTimeout(() => pending.reject(new HostError(`Voice worker timed out during ${command.op}`)), timeout);
     try {
@@ -93,7 +94,7 @@ class CallWorker {
 }
 
 type Held = {
-  call: Call; link: Link; worker: CallWorker; ready: ReturnType<typeof Promise.withResolvers<void>>;
+  call: Call; link: Link; worker: CallWorker; ready: ReturnType<typeof deferred<void>>;
   credentials: Partial<VoiceCredentials>; people: string; guildState: Promise<void>; updates: Promise<void>;
   sent: boolean; active: boolean; ending?: Promise<{ left: boolean }>; recording?: string; recordingWork?: Promise<VoiceRecording>; endedSession?: string;
 };
@@ -106,7 +107,9 @@ export class VoiceService {
   private closing = false;
   readonly db: pg.Pool;
 
-  constructor(readonly deps: Dependencies) { this.db = deps.db; }
+  readonly deps: Dependencies;
+
+  constructor(deps: Dependencies) { this.deps = deps; this.db = deps.db; }
 
   async handles(bot: string) {
     const { rows: [row] } = await this.db.query("select voice_v2 from app_bots where bot = $1", [bot]);
@@ -204,7 +207,7 @@ export class VoiceService {
           return download.body;
         },
       });
-      held = { call, link, worker, ready: Promise.withResolvers<void>(), credentials: { guildId: guild, channelId: channel, userId: link.botUserId },
+      held = { call, link, worker, ready: deferred<void>(), credentials: { guildId: guild, channelId: channel, userId: link.botUserId },
         people: JSON.stringify(people), guildState: Promise.resolve(), updates: Promise.resolve(), sent: false, active: false };
       void held.ready.promise.catch(() => {});
       this.calls.set(key, held);

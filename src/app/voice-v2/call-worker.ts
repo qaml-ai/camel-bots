@@ -1,3 +1,4 @@
+import { deferred } from "./deferred.ts";
 import { parentPort, workerData } from "node:worker_threads";
 import { MediaSession } from "./media/media.ts";
 import { discordVoice } from "./media/discord.ts";
@@ -46,7 +47,7 @@ const port = parentPort!;
 const settings = workerData as Settings;
 const log = (type: string, fields: Record<string, unknown> = {}) => console.log(JSON.stringify({ type, ...fields }));
 let media: MediaSession | undefined;
-const opened = Promise.withResolvers<void>();
+const opened = deferred<void>();
 let closing = false;
 let response: { frames: Frames; playback: Playback } | undefined;
 let discardResponse = false;
@@ -65,7 +66,7 @@ let recordingTracks: RecordingTracks = "mixed";
 let recordTimer: ReturnType<typeof setTimeout> | undefined;
 let chunks: Uint8Array[] = [];
 let sourceId = 0;
-const sources = new Map<number, ReturnType<typeof Promise.withResolvers<Uint8Array>>>();
+const sources = new Map<number, ReturnType<typeof deferred<Uint8Array>>>();
 
 function lost(reason: string) { if (!closing) port.postMessage({ type: "lost", reason }); }
 
@@ -115,7 +116,7 @@ const jukebox = new Jukebox({
     if ("bytes" in source) bytes = source.bytes;
     else {
       const id = ++sourceId;
-      const pending = Promise.withResolvers<Uint8Array>();
+      const pending = deferred<Uint8Array>();
       sources.set(id, pending);
       const abort = () => pending.reject(signal.reason);
       signal.addEventListener("abort", abort, { once: true });

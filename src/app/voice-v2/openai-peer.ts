@@ -1,3 +1,4 @@
+import { deferred } from "./deferred.ts";
 import { randomInt } from "node:crypto";
 import { MediaStreamTrack, RTCPeerConnection, RtpHeader, RtpPacket, useOPUS } from "werift";
 import { Resampler } from "./media/audio-decode.ts";
@@ -16,14 +17,14 @@ export class OpenAIPeer {
   private readonly encoder = new Opus(48_000, 1, "voip");
   private readonly decoder = new Opus(48_000, 2, "voip");
   private readonly downsample = new Resampler(48_000);
-  private readonly connected = Promise.withResolvers<void>();
+  private readonly connected = deferred<void>();
   private readonly ssrc = randomInt(2 ** 32);
   private sequence = randomInt(2 ** 16);
   private timestamp = randomInt(2 ** 32);
   private previous = 0;
   private pending: Buffer = Buffer.alloc(0);
   private timer?: ReturnType<typeof setInterval>;
-  private readonly jitter: JitterBuffer<RtpPacket>;
+  private readonly jitter: JitterBuffer<Buffer>;
   private closed = false;
   private open = false;
 
@@ -31,7 +32,7 @@ export class OpenAIPeer {
     this.connection.addTransceiver(this.track, { direction: "sendrecv" });
     this.jitter = new JitterBuffer((_ssrc, packet) => {
       try {
-        const stereo = this.decoder.decode(packet.payload);
+        const stereo = this.decoder.decode(packet);
         const mono = new Float32Array(stereo.length / 4);
         for (let i = 0; i < mono.length; i++) mono[i] = (stereo.readInt16LE(i * 4) + stereo.readInt16LE(i * 4 + 2)) / 2;
         const down = this.downsample.push(mono);
@@ -41,7 +42,7 @@ export class OpenAIPeer {
       } catch { failed("OpenAI Opus decoding failed"); }
     });
     this.connection.onTrack.subscribe(track => track.onReceiveRtp.subscribe(packet => {
-      if (packet.payload.length) this.jitter.push(packet.header.ssrc, packet.header.sequenceNumber, packet);
+      if (packet.payload.length) this.jitter.push(packet.header.ssrc, packet.header.sequenceNumber, packet.payload);
     }));
     this.connection.connectionStateChange.subscribe(state => {
       if (!this.closed && (state === "failed" || state === "closed")) failed(`OpenAI WebRTC ${state}`);

@@ -6,7 +6,9 @@ import { decodeAudio } from "./media/audio-decode.ts";
 import { localRecording, recordingPrefix, type Join, type VoiceService } from "./service.ts";
 
 export class VoiceHost {
-  constructor(private readonly service: VoiceService) {}
+  private readonly service: VoiceService;
+
+  constructor(service: VoiceService) { this.service = service; }
 
   join(bot: string, channel: string, options: Parameters<VoiceCalls["join"]>[2], prepared: VoiceCalls["join"]) {
     return prepared(bot, channel, options);
