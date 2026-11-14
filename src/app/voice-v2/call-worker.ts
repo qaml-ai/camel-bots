@@ -80,6 +80,7 @@ function stopPlayback() {
   say?.stop();
   say = undefined;
   guard.clear();
+  media?.resume();
   jukebox.duck(false);
   return stopped;
 }
@@ -92,7 +93,7 @@ const guard = new BargeInGuard({}, {
 });
 
 const peer = new OpenAIPeer(frame => {
-  if (!settings.speak || !media || discardResponse) return;
+  if (!settings.speak || !media || discardResponse || say) return;
   if (!response) {
     const frames = new Frames();
     jukebox.duck(true);
@@ -184,6 +185,7 @@ let noteTimer: ReturnType<typeof setInterval> | undefined;
 
 function onEvent(event: PeerEvent) {
   const { type, item_id: item, transcript } = event;
+  if (type === "error") log("voice_openai_event_error", {});
   if (type === "response.created") {
     responseActive = true;
     response?.frames.end();
@@ -196,7 +198,10 @@ function onEvent(event: PeerEvent) {
   }
   if (type.startsWith("output_audio_buffer.")) {
     log(type, { response: event.response_id });
-    if (type === "output_audio_buffer.stopped" || type === "output_audio_buffer.cleared") response?.frames.end();
+    if (type === "output_audio_buffer.stopped" || type === "output_audio_buffer.cleared") {
+      discardResponse = true;
+      response?.frames.end();
+    }
   }
   if (type === "response.output_audio_transcript.delta") speaking += event.delta ?? "";
   if (type === "response.output_audio_transcript.done") {
