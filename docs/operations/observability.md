@@ -1431,3 +1431,21 @@ See [referrals](../referrals.md#operations) for the fields, retained history and
 `GET /ops/public-links?bot=<id>` reads links, servers and reports. `POST /ops/public-links/<id>/off`
 takes `{ "remove": true, "reason": "..." }`. The `public_reports:<bot>` finding opens at three reports in 24 hours
 and resolves below three. It is a product signal for the team to review, included in the digest.
+
+## Findings freshness investigation (2026-11-14)
+
+The production findings feed was reported to contain only rows last seen on November 3 despite newer raw errors.
+A fresh triage tick is a separate signal and does not establish watcher health. Do not use an empty findings query
+as evidence that an incident recovered while this discrepancy remains unresolved.
+
+`OpsWatcher.round` (`src/ops/watcher.ts`) acquires `ops:watcher`, then awaits the external refresh and `detect` before
+reconciling findings. `detect` uses `Promise.all`: one rejected check prevents reconciliation for every check.
+A failed round logs `ops_watcher_failed`; a successful round logs the `ops_watcher` metric. There is currently no
+exposed successful-round heartbeat. This code path is confirmed; the failing production query or lease has not yet
+been identified. Inspect `/ecs/camel-bots` for those events, their last success and exception, and the current
+`ops:watcher` lease/holder's node heartbeat before attributing the stale feed to a particular check.
+
+Follow-up: expose last successful/failed round and per-check failures, then isolate failed checks without resolving
+their existing findings as absent. Simply replacing `Promise.all` with swallowed errors and reconciling the partial
+result would falsely resolve incidents. Add a regression where one check fails while another refreshes, preserving
+the failed check's previous findings and making degraded freshness visible.
