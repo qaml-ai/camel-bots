@@ -2120,6 +2120,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/builder/briefs/{briefId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The requester's manager brief lifecycle, without a prompt, conversation or ledger. Other people and revoked collaborators get 404. This read needs no AI turn or credit. */
+        get: operations["getApiBuilderBriefsBy_briefId"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/builder/briefs/{briefId}/stop": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Stop the user's own manager brief. Pending work is cancelled before dispatch; a running request is aborted by id, keeping its writer until completion is confirmed. Other people's briefs stay queued. 404 otherwise. */
+        post: operations["postApiBuilderBriefsBy_briefIdStop"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/builder/secret-requests/{requestId}": {
         parameters: {
             query?: never;
@@ -4595,6 +4629,21 @@ export interface components {
             detail?: string;
             /** @enum {string} */
             page?: "about" | "terms" | "privacy";
+        };
+        ManagerBriefState: {
+            answer: {
+                summary?: string;
+                /** @enum {string} */
+                checks?: "passed" | "failed" | "not_run";
+                saved?: boolean;
+                questions?: string[];
+            } | null;
+            id: string;
+            /** @enum {string} */
+            status: "queued" | "running" | "done" | "failed" | "asked_back" | "stopped";
+            /** @enum {string} */
+            state: "pending" | "sent" | "ended" | "delivered" | "undelivered";
+            error: string | null;
         };
         PageDataInput: {
             guild: string | null;
@@ -9507,6 +9556,66 @@ export interface operations {
             header?: never;
             path: {
                 agentId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Done */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    getApiBuilderBriefsBy_briefId: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                briefId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ManagerBriefState"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    postApiBuilderBriefsBy_briefIdStop: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                briefId: string;
             };
             cookie?: never;
         };

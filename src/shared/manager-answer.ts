@@ -13,6 +13,7 @@ export const MANAGER_BLOCK = "bot-manager";
 export interface ManagerAnswer {
   bot: string;
   agentId: string;
+  briefId?: string;
   status: "completed" | "failed" | "stopped";
   summary?: string;
   checks?: "passed" | "failed" | "not_run";
@@ -24,8 +25,8 @@ export interface ManagerAnswer {
 }
 
 /** The block for an answer. */
-export function managerAnswerBlock(bot: string, agentId: string, answer: Record<string, unknown>): string {
-  const json = JSON.stringify({ ...answer, bot, agentId }).replace(/</g, "\\u003c");
+export function managerAnswerBlock(bot: string, agentId: string, answer: Record<string, unknown>, briefId?: string): string {
+  const json = JSON.stringify({ ...answer, bot, agentId, ...(briefId ? { briefId } : {}) }).replace(/</g, "\\u003c");
   return [
     `<${MANAGER_BLOCK}>`,
     `@${bot}'s manager agent answered the brief you sent it (work_on_bot). This is not the person: summarize its result and ask its questions. If failed, stopped or incomplete, explain that clearly; never call unfinished work built or ready. Otherwise say what it did and how to try it.`,

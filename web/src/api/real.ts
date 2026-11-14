@@ -1,3 +1,4 @@
+import { managerBriefStateSchema } from "./types";
 import { botConfigSchema, configChannelsSchema, configRolesSchema, configTargetsSchema, serverBotsSchema, serverEmojisSchema, serverMembersSchema } from "./types";
 import { botPageSummarySchema, botPageViewSchema, PAGE_KIT_QUERY, pageCallResponseSchema, pageDataResultSchema, viewedAs, type PageScope } from "./pages";
 import { waitForLanguageSave } from "@/i18n/preference-save";
@@ -292,6 +293,10 @@ export const realApi: Api = {
   secretRequest: (id) => json(secretRequestSchema, "GET", `/api/builder/secret-requests/${enc(id)}`),
   submitSecretRequest: (id, secret) => json(tokenRequestAnswerSchema, "POST", `/api/builder/secret-requests/${enc(id)}`, { secret }),
   workerToken: () => json(workerTokenSchema, "POST", "/api/builder/chat", { action: "token" }),
+  managerBrief: (briefId) => json(managerBriefStateSchema, "GET", `/api/builder/briefs/${enc(briefId)}`),
+  async stopManagerBrief(briefId) {
+    await request("POST", `/api/builder/briefs/${enc(briefId)}/stop`);
+  },
   async stopWorker(agentId) {
     await request("POST", `/api/builder/workers/${enc(agentId)}/stop`);
   },

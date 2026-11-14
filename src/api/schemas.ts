@@ -888,3 +888,10 @@ export const PublicBotText = z.object({ code: z.string(), ownApp: z.boolean(), b
 export const PutPublicText = z.object({ text: z.string().max(2 * PUBLIC_TEXT_MAX) }).meta({ id: "PutPublicText" });
 export const PublicBotReport = z.object({ reason: z.enum(["spam", "scam", "harmful", "impersonation", "other"]), detail: z.string().max(1000).optional(),
   page: z.enum(["about", "terms", "privacy"]).optional() }).meta({ id: "PublicBotReport" });
+
+/** A requester's manager task, without its prompt, conversation or billing ledger. */
+export const ManagerBriefState = z.object({
+  answer: z.object({ summary: z.string().optional(), checks: z.enum(["passed", "failed", "not_run"]).optional(), saved: z.boolean().optional(), questions: z.array(z.string()).optional() }).nullable(),
+  id: z.string(), status: z.enum(["queued", "running", "done", "failed", "asked_back", "stopped"]),
+  state: z.enum(["pending", "sent", "ended", "delivered", "undelivered"]), error: z.string().nullable(),
+}).meta({ id: "ManagerBriefState" });

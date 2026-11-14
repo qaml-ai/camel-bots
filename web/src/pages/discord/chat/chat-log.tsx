@@ -1,3 +1,4 @@
+import { useQuery } from "@tanstack/react-query";
 import { translate as translateText } from "@/i18n";
 import { useI18n as useMessageTranslation } from "@/i18n";
 import { TemplateStartCardBody } from "./template-start-card";
@@ -18,7 +19,7 @@ import { commandText } from "@/lib/commands";
 import { findMentions } from "@/lib/mentions";
 import { splitUserMessage, type TeamNote } from "@/lib/preview-news";
 import { liveLine, rowStepLabel, workLine } from "@/lib/steps";
-import { workerLine } from "@/lib/workers";
+import { managerBriefId, workerLine } from "@/lib/workers";
 import { discordTime } from "@/lib/time";
 import { cn } from "@/lib/utils";
 import { releaseAnchors } from "@/lib/release-cards";
@@ -218,23 +219,37 @@ function WorkerRow({ row, bots }: { row: Extract<Row, { kind: "worker" }>; bots:
   const words = { command: (name: string) => (bot ? commandText(bot, name) : `/${name}`) };
   const name = bot ? `${bot.avatarEmoji} ${bot.name}` : (row.bot ?? "a bot");
   const settled = workerLine(row.part, row.notice, name, words).state !== "live";
-  // A shared bot's manager agent isn't camel-builder's sub-agent: no stream of its own to watch, and no Stop here.
+  // A manager has no child stream. Its Stop targets this person's brief, not the shared agent.
+  const briefId = row.manager ? managerBriefId(row.part) : null;
+  // Reading lifecycle needs no AI turn or credit. A failed/undelivered notice must not leave "working" forever.
+  const brief = useQuery({
+    queryKey: ["manager-brief", briefId], queryFn: () => api.managerBrief(briefId!), enabled: !!briefId && !settled,
+    refetchInterval: query => query.state.data && !["queued", "running"].includes(query.state.data.status) ? false : 10_000,
+    retry: false,
+  });
+  const state = brief.data;
+  const resolvedNotice = row.notice ?? (state && !["queued", "running"].includes(state.status) ? { agent: {
+    kind: "notification" as const, agentId: row.agentId ?? "", name: `${row.bot}'s manager`, output: state.answer ?? undefined,
+    status: state.status === "stopped" ? "aborted" : state.status === "failed" ? "failed" : "completed",
+    ...(state.error ? { error: state.error } : {}),
+  } } : null);
   const watched = useWorkerMessages(row.manager ? null : row.agentId, !settled);
-  const line = workerLine(row.part, row.notice, name, words, watched);
+  const line = workerLine(row.part, resolvedNotice, name, words, watched);
   const live = line.state === "live";
   const stop = async () => {
-    if (!row.agentId) return;
+    if (row.manager ? !briefId : !row.agentId) return;
     setStopping(true);
     setStopError(null);
     try {
-      await api.stopWorker(row.agentId);
+      if (briefId) { await api.stopManagerBrief(briefId); await brief.refetch(); }
+      else if (row.agentId) await api.stopWorker(row.agentId);
     } catch (error) {
       setStopError(errorText(error));
       setStopping(false);
     }
   };
   const output = line.output;
-  const detail = output?.summary || output?.questions?.length || row.notice?.agent?.error;
+  const detail = output?.summary || output?.questions?.length || resolvedNotice?.agent?.error;
   return (
     <div className="mt-2 grid grid-cols-[72px_minmax(0,1fr)] py-[3px] pr-12 text-[15px] text-muted-foreground hover:bg-white/[0.025] max-md:pr-4 [&+&]:mt-0">
       <span aria-hidden className="grid h-[22px] w-6 place-items-center justify-self-center">
@@ -248,7 +263,7 @@ function WorkerRow({ row, bots }: { row: Extract<Row, { kind: "worker" }>; bots:
             <span className="min-w-0">{live && stopping ? translateMessage("Stopping {value1}…", { value1: name }) : line.text}</span>
             {live ? null : line.state === "done" ? <Check aria-hidden className="size-3.5 flex-none text-dc-green-text" /> : <X aria-hidden className="size-3.5 flex-none" />}
           </button>
-          {live && row.agentId && !row.manager && !stopping ? (
+          {live && (row.manager ? briefId : row.agentId) && !stopping ? (
             <button type="button" onClick={() => void stop()} aria-label={translateMessage("Stop working on {value1}", { value1: row.bot ?? "this bot" })} className="flex items-center gap-1 rounded-sm text-xs text-dc-link hover:underline focus-visible:outline-2 focus-visible:outline-ring">
               <Square aria-hidden className="size-3" />
                <T source={"Stop"} /></button>
@@ -265,7 +280,7 @@ function WorkerRow({ row, bots }: { row: Extract<Row, { kind: "worker" }>; bots:
                 ))}
               </ul>
             ) : null}
-            {row.notice?.agent?.error ? <p className="text-muted-foreground">{row.notice.agent.error}</p> : null}
+            {resolvedNotice?.agent?.error ? <p className="text-muted-foreground">{resolvedNotice.agent.error}</p> : null}
           </div>
         ) : null}
       </div>

@@ -1033,3 +1033,77 @@ test("handoff waits for a direct template write already in flight", { timeout: 3
   await until(async () => (await briefOf(sent.value.brief)).state === "delivered", "template handoff answer");
   await api("ana", "DELETE", `/api/bots/${bot}`);
 });
+
+test("a requester can stop only their own brief, preserving the shared manager's other queued work", async () => {
+  const bot = (await call("create_bot", { name: "stop-briefs", description: "Cancels one request only" }, builders.ana)).value.bot.id;
+  const invite = await namedInvite(bot, "bo");
+  await api("bo", "POST", `/api/bot-invites/${invite.token}/join`);
+  const first = (await call("work_on_bot", { bot, task: "Add a dice command" }, builders.ana)).value;
+  const second = (await call("work_on_bot", { bot, task: "Add a coin command" }, builders.bo)).value;
+  const third = (await call("work_on_bot", { bot, task: "Add a history command" }, builders.ana)).value;
+  const path = (id: string) => `/api/builder/briefs/${id}`;
+  assert.equal((await api("ana", "GET", path(first.brief))).status, 200);
+  assert.equal((await api("bo", "GET", path(first.brief))).status, 404);
+  assert.equal((await api("ana", "GET", path(second.brief))).status, 404);
+  assert.equal((await api("bo", "POST", `${path(first.brief)}/stop`)).status, 404);
+  assert.equal((await api("bo", "POST", `${path(second.brief)}/stop`)).status, 204);
+  await until(async () => (await briefOf(second.brief)).state === "delivered", "queued cancellation delivered");
+  assert.equal((await briefOf(second.brief)).status, "stopped");
+  assert.equal(camelRun.agent(first.agentId)!.prompts.some(prompt => prompt.requestId === second.brief), false);
+  assert.equal(readManagerAnswer(answersTo("bo").at(-1)!.text)?.briefId, second.brief);
+  assert.equal((await api("ana", "POST", `${path(first.brief)}/stop`)).status, 204);
+  assert.equal((await briefOf(first.brief)).state, "sent"); // the abort acknowledgement is not completion
+  assert.equal((await briefOf(third.brief)).state, "pending");
+  const abort = camelRun.calls.filter(entry => entry.method === "POST" && entry.path === `/v1/agents/${first.agentId}/abort`).at(-1)!;
+  assert.deepEqual(abort.body, { requestId: first.brief });
+  endBrief(first.agentId, first.brief, null);
+  await until(() => camelRun.agent(first.agentId)!.requests.has(third.brief), "uncancelled brief dispatched");
+  await until(async () => (await briefOf(first.brief)).state === "delivered", "running cancellation delivered");
+  assert.equal((await briefOf(first.brief)).status, "stopped");
+  endBrief(first.agentId, third.brief, { summary: "Added history", saved: true, checks: "passed", questions: [] });
+  await until(async () => (await briefOf(third.brief)).state === "delivered", "preserved work delivered");
+  const status = await api("ana", "GET", path(third.brief));
+  assert.deepEqual(Object.keys(status.body).sort(), ["answer", "error", "id", "state", "status"]);
+  assert.equal(status.body.status, "done");
+  assert.equal((await api("bo", "POST", `${path(second.brief)}/stop`)).status, 204);
+  await api("ana", "DELETE", `/api/bots/${bot}/collaborators/${USERS.bo.id}`);
+  assert.equal((await api("bo", "GET", path(second.brief))).status, 404);
+  assert.equal((await api("bo", "POST", `${path(second.brief)}/stop`)).status, 404);
+  await api("ana", "DELETE", `/api/bots/${bot}`);
+});
+
+test("a failed manager brief stays readable when no credit remains to deliver its AI notification", async () => {
+  const bot = (await call("create_bot", { name: "no-credit-status", description: "Failure visibility without another AI turn" }, builders.ana)).value.bot.id;
+  const sent = (await call("work_on_bot", { bot, task: "Add a dice command" }, builders.ana)).value;
+  const user = camelRun.endUser(USERS.ana.id)!;
+  const spent = user.spent.builder, balance = user.balance;
+  user.spent.builder = 1e12; user.balance = 0;
+  try {
+    camelRun.end(sent.agentId, sent.brief, { error: "Compaction failed: Summarization produced no text", usage: { costUsd: 0.02 } });
+    await until(async () => (await briefOf(sent.brief)).state === "undelivered", "credit refusal recorded");
+    const status = await api("ana", "GET", `/api/builder/briefs/${sent.brief}`);
+    assert.equal(status.status, 200);
+    assert.equal(status.body.status, "failed");
+    assert.equal(status.body.state, "undelivered");
+    assert.match(status.body.error, /Compaction failed/);
+  } finally { user.spent.builder = spent; user.balance = balance; }
+  await api("ana", "DELETE", `/api/bots/${bot}`);
+});
+
+test("a stop requested while the manager prompt is in flight is applied after it lands", async () => {
+  const bot = (await call("create_bot", { name: "stop-in-flight", description: "Durable cancellation intent" }, builders.ana)).value.bot.id;
+  const held = camelRun.hold("POST", /\/v1\/agents\/[^/]+\/prompt$/);
+  const sending = call("work_on_bot", { bot, task: "Add a dice command" }, builders.ana);
+  await held.arrived;
+  const row = (await db.query("select id, agent from manager_briefs where bot = $1 and state = 'sent'", [bot])).rows[0];
+  try { assert.equal((await api("ana", "POST", `/api/builder/briefs/${row.id}/stop`)).status, 204); }
+  finally { held.release(); }
+  const sent = await sending;
+  assert.equal(sent.error, false, sent.value);
+  assert.ok((camelRun.agent(row.agent)!.aborts ?? 0) >= 2);
+  assert.equal((await briefOf(row.id)).state, "sent");
+  endBrief(row.agent, row.id, null);
+  await until(async () => (await briefOf(row.id)).state === "delivered", "in-flight stop delivered");
+  assert.equal((await briefOf(row.id)).status, "stopped");
+  await api("ana", "DELETE", `/api/bots/${bot}`);
+});

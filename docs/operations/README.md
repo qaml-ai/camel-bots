@@ -527,3 +527,12 @@ keeps the brief claimed; only a completed request releases it and advances the q
 incomplete work with its cost, not a finished build. Clearly empty placeholder results also fail; informational
 no-change results and questions remain valid. Sweeps traverse all open briefs in batches rather than repeatedly
 checking only the oldest 200. These changes do not change the configured model.
+
+The chat's Stop now targets the requester's brief, not the shared manager agent. Pending briefs end without being
+sent; a stop while a prompt is in flight is recorded and applied after it lands. A running stop retains its writer
+until the runtime confirms completion. Other people's queued work is preserved.
+
+Answers carry a brief id so queued or out-of-order results cannot settle the wrong chat row. Old answers without an
+id settle the oldest matching row. The requester's authenticated lifecycle read requires no AI turn or credit, so a
+failed or undelivered notification cannot leave their row displaying working forever. It returns only their task's
+status and result, never prompts, conversation history, another requester's brief, or a billing ledger.

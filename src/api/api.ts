@@ -1768,6 +1768,16 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
     if (!await builder().workers.stop(signedIn(context).user.id, params.agent)) throw notFound("No such worker");
     return new Response(null, { status: 204 });
   });
+  route("GET", "/api/builder/briefs/:brief", async (_request, params, context) => {
+    const state = await builder().managers.state(signedIn(context).user.id, params.brief);
+    if (!state) throw notFound("No such brief");
+    return ok(S.ManagerBriefState, state);
+  });
+  // Managers are shared top-level agents: stop the requester's one brief, never the manager's whole queue.
+  route("POST", "/api/builder/briefs/:brief/stop", async (_request, params, context) => {
+    if (!await builder().managers.stop(signedIn(context).user.id, params.brief)) throw notFound("No such brief");
+    return new Response(null, { status: 204 });
+  });
   // A client secret camel-builder asked for (request_client_secret): its card or page sends it here, never to camelRun.
   route("GET", "/api/builder/secret-requests/:request", async (_request, params, context) => ok(S.SecretRequest, await builder().secretRequest(signedIn(context).user.id, params.request)));
   route("POST", "/api/builder/secret-requests/:request", async (request, params, context) => {
@@ -2134,6 +2144,8 @@ export const API_ROUTES: Array<{ method: string; path: string; summary: string; 
   },
   { method: "POST", path: "/api/builder/session", summary: "A browser token for the user's camel-builder agent (made now if need be), and the chat endpoint", response: S.BuilderSession },
   { method: "POST", path: "/api/builder/workers/{agentId}/stop", summary: "Stop one of camel-builder's workers (work_on_bot: the agent its call answered with): its task ends, and camel-builder hears so. The user's own only (404 otherwise)", status: 204 },
+  { method: "GET", path: "/api/builder/briefs/{briefId}", summary: "The requester's manager brief lifecycle, without a prompt, conversation or ledger. Other people and revoked collaborators get 404. This read needs no AI turn or credit.", response: S.ManagerBriefState },
+  { method: "POST", path: "/api/builder/briefs/{briefId}/stop", summary: "Stop the user's own manager brief. Pending work is cancelled before dispatch; a running request is aborted by id, keeping its writer until completion is confirmed. Other people's briefs stay queued. 404 otherwise.", status: 204 },
   { method: "GET", path: "/api/builder/secret-requests/{requestId}", summary: "A Discord app's client secret camel-builder asked the user for (request_client_secret: its url input's page is /client-secret/{requestId}). The user's own only", response: S.SecretRequest },
   { method: "POST", path: "/api/builder/secret-requests/{requestId}", summary: "Add the client secret camel-builder asked for: checked with Discord and sealed as the app's Settings do, and camel-builder's question answered as the user. 409 request_closed when done or expired; invalid_secret when Discord refuses it (the request stays open)", body: S.AppClientSecret, response: S.SecretAdded },
   { method: "GET", path: "/api/builder/token-requests/{requestId}", summary: "A bot token camel-builder asked the user for (request_bot_token: its url input's page is /connect/{requestId}): what it is for, and whether it is still open. The user's own only (404 otherwise)", response: S.TokenRequest },

@@ -2,7 +2,7 @@ import type { AssistantChatMessage, ToolPart, UserChatMessage } from "@camelai/r
 import { describe, expect, it } from "vitest";
 import { chatRows } from "./chat-rows";
 import { managerAnswerBlock } from "@shared/manager-answer";
-import { isManagerCall, managerNotice, stepOf, workerAgent, workerLine, workerOutput } from "./workers";
+import { isManagerCall, managerBriefId, managerNotice, stepOf, workerAgent, workerLine, workerOutput } from "./workers";
 
 const bots = [
   { id: "b1", name: "mochi" },
@@ -59,8 +59,8 @@ describe("workers in the chat", () => {
 });
 
 describe("a shared bot's manager agent in the chat", () => {
-  const brief = (id: string, bot: string, agentId: string) =>
-    tool(id, "bot__work_on_bot", { bot, task: "Add /roll" }, { result: { text: "", content: [], data: { bot: { id: "b1", name: bot }, sentTo: "manager", agentId, brief: "mb_1" } } });
+  const brief = (id: string, bot: string, agentId: string, briefId = "mb_1") =>
+    tool(id, "bot__work_on_bot", { bot, task: "Add /roll" }, { result: { text: "", content: [], data: { bot: { id: "b1", name: bot }, sentTo: "manager", agentId, brief: briefId } } });
   const answer = (id: string, agentId: string, value: Record<string, unknown>, when: number): UserChatMessage => ({
     id, role: "user", parts: [], text: managerAnswerBlock("mochi", agentId, value), createdAt: when, status: "sent", from: { id: "u1", name: "@mochi's manager" },
   });
@@ -76,6 +76,20 @@ describe("a shared bot's manager agent in the chat", () => {
     if (worker?.kind !== "worker") throw new Error("no line");
     expect(workerLine(worker.part, worker.notice, "mochi")).toMatchObject({ state: "done", text: "Updated mochi · checks passed · saved" });
     expect(workerOutput(worker.notice)?.questions).toEqual(["Which dice?"]);
+  });
+
+  it("matches queued and out-of-order manager answers to their brief, and old answers to the oldest row", () => {
+    const calls = builder("a1", [brief("t1", "mochi", "m1", "mb_first"), brief("t2", "mochi", "m1", "mb_second")], at);
+    expect(managerBriefId(calls.parts[0] as ToolPart)).toBe("mb_first");
+    expect(managerBriefId(handed("legacy", "mochi", "m1"))).toBeNull();
+    const stopped = answer("u1", "m1", { status: "stopped", briefId: "mb_second" }, at + 1);
+    const rows = chatRows([calls, stopped], bots).filter(row => row.kind === "worker");
+    expect(rows.map(row => [row.key, row.notice?.id])).toEqual([["t1", undefined], ["t2", "u1"]]);
+    const completed = answer("u2", "m1", { status: "completed", briefId: "mb_first" }, at + 2);
+    const both = chatRows([calls, stopped, completed], bots).filter(row => row.kind === "worker");
+    expect(both.map(row => [row.key, row.notice?.id])).toEqual([["t1", "u2"], ["t2", "u1"]]);
+    const legacy = chatRows([calls, answer("old", "m1", { status: "completed" }, at + 1)], bots).filter(row => row.kind === "worker");
+    expect(legacy.map(row => row.notice?.id)).toEqual(["old", undefined]);
   });
 
   it("says its manager is on it while it works, and how it stopped", () => {

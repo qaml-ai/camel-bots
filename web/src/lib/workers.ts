@@ -21,10 +21,16 @@ export function workerAgent(part: ToolPart): string | null {
 
 /**
  * Whether a work_on_bot call went to a shared bot's manager agent (src/api/bot-managers.ts), not a worker: its result
- * says so. It isn't camel-builder's sub-agent, so it has no stream to watch here and no Stop; its answer comes back as a
+ * says so. It isn't camel-builder's sub-agent, so it has no stream to watch here. Stop targets its brief only; its answer comes back as a
  * `<bot-manager>` message (managerNotice).
  */
 export const isManagerCall = (part: ToolPart) => (part.result?.data as { sentTo?: unknown } | undefined)?.sentTo === "manager";
+
+/** A shared manager must be stopped by brief id, never by its agent id (which also serves other people). */
+export function managerBriefId(part: ToolPart): string | null {
+  const brief = (part.result?.data as { brief?: unknown } | undefined)?.brief;
+  return isManagerCall(part) && typeof brief === "string" && brief.length > 0 ? brief : null;
+}
 
 /**
  * A shared bot's manager agent's answer (a `<bot-manager>` message, @shared/manager-answer) as a worker's notification
@@ -44,7 +50,7 @@ export interface WorkerOutput {
   saved?: boolean;
   questions?: string[];
 }
-export function workerOutput(notice: UserChatMessage | null): WorkerOutput | null {
+export function workerOutput(notice: Pick<UserChatMessage, "agent"> | null): WorkerOutput | null {
   const value = notice?.agent?.output;
   return value && typeof value === "object" && !Array.isArray(value) ? (value as WorkerOutput) : null;
 }
@@ -55,7 +61,7 @@ export type WorkerState = "live" | "done" | "failed" | "stopped";
  * A worker's line: what it's doing now (live), or how it ended; with what it answered, once it did. `watched`: the
  * worker's own messages, from its own stream (WorkerRow watches it, wherever it runs); else its sub-agent events'.
  */
-export function workerLine(part: ToolPart, notice: UserChatMessage | null, bot: string, words: StepWords = {}, watched?: readonly unknown[] | null): { state: WorkerState; text: string; output: WorkerOutput | null } {
+export function workerLine(part: ToolPart, notice: Pick<UserChatMessage, "agent"> | null, bot: string, words: StepWords = {}, watched?: readonly unknown[] | null): { state: WorkerState; text: string; output: WorkerOutput | null } {
   const output = workerOutput(notice);
   if (part.state === "error") return { state: "failed", text: translateText("Couldn't hand {value1} to its worker", { value1: String(bot) }), output };
   const status = notice?.agent?.status ?? part.subagent?.status;
