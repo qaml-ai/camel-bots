@@ -62,6 +62,8 @@ const ConfigEmojis = z.object({ emojis: z.array(ConfigEmoji) }).meta({ id: "Conf
 const PreviewConfigTargets = S.ConfigTargets.extend({ emojis: z.array(ConfigEmoji) }).meta({ id: "PreviewConfigTargets" });
 
 export interface ApiConfig {
+  /** The clock the per-minute client limits read (default Date.now): a test pins it, so a minute never rolls mid-test. */
+  now?: () => number;
   publicLinks?: PublicLinks;
   journey?: import("../journey/journey.ts").BotJourney;
   auth: Auth;
@@ -254,15 +256,16 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
 
   const team = new Set(config.ops?.team ?? []);
   /** Public invite lookups, per client per minute. */
-  const referralLookups = new ClientLimit(30);
+  const clock = config.now ?? Date.now;
+  const referralLookups = new ClientLimit(30, clock);
   /** Code attempts, per signed-in user per minute. */
-  const creatorApplications = new ClientLimit(10);
-  const creatorCodeChecks = new ClientLimit(30);
-  const testServerEvents = new ClientLimit(TEST_SERVER_EVENTS_PER_MINUTE);
-  const creatorVideos = new ClientLimit(10);
-  const rewardRedemptions = new ClientLimit(10);
+  const creatorApplications = new ClientLimit(10, clock);
+  const creatorCodeChecks = new ClientLimit(30, clock);
+  const testServerEvents = new ClientLimit(TEST_SERVER_EVENTS_PER_MINUTE, clock);
+  const creatorVideos = new ClientLimit(10, clock);
+  const rewardRedemptions = new ClientLimit(10, clock);
   /** POST /api/app-error, from one client: APP_ERROR_PER_CLIENT a minute (anyone can send one). */
-  const appErrors = new ClientLimit(APP_ERROR_PER_CLIENT);
+  const appErrors = new ClientLimit(APP_ERROR_PER_CLIENT, clock);
   const tools = config.ops ? opsTools(config.ops.db, config.ops.team, { triage: config.ops.triage, referrals: config.ops.referrals, rewards: config.ops.rewards, journey: { enabled: !!config.journey, exportConfigured: !!config.journey?.config.exportSecret } }) : [];
   /** The signed-in member of the team: anyone else, 403; signed out, 401. Checked on every request, as /ops/mcp does. */
   const teamMember = (context: Context): Session => {
@@ -310,7 +313,7 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
     const value = await publicLinks().publicBot(code);
     return publicLinkPreview(value.bot, config.publicUrl, kind ? publicTextTitle(kind) : undefined);
   };
-  const reportLimit = new ClientLimit(5);
+  const reportLimit = new ClientLimit(5, clock);
   route("GET", "/api/bots/:id/public-link", async (_request, params, context) => {
     const links = publicLinks();
     const { bot } = await worked(context, params);
@@ -373,7 +376,7 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
     const links = publicLinks(), input = await body(request, S.PublicBotReport);
     if (!reportLimit.take(clientIp(request))) {
       limitHit("public_reports", null, null, 5);
-      throw new ApiError(429, "public_report_limited", "Too many reports. Try again in a minute.", undefined, ClientLimit.retryAfter());
+      throw new ApiError(429, "public_report_limited", "Too many reports. Try again in a minute.", undefined, ClientLimit.retryAfter(clock()));
     }
     await links.report(params.code, input.reason, input.detail, clientIp(request), input.page);
     return new Response(null, { status: 204 });
@@ -1058,7 +1061,7 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
   };
 
   route("GET", "/api/referrals/invite/:code", async (request, params) => {
-    if (!referralLookups.take(clientIp(request))) throw new ApiError(429, "rate_limited", "Too many at once. Try again in a minute.", undefined, ClientLimit.retryAfter());
+    if (!referralLookups.take(clientIp(request))) throw new ApiError(429, "rate_limited", "Too many at once. Try again in a minute.", undefined, ClientLimit.retryAfter(clock()));
     const invite = await config.referrals?.lookup(params.code, { count: true });
     if (!invite) throw new ApiError(404, "not_found", "This invite link doesn't work any more. You can still sign up, free.");
     return ok(S.ReferralInvite, { referrer: { name: invite.referrer.name }, rewards: config.referrals!.covered(invite.referrer.id), creator: invite.creator });
@@ -1076,7 +1079,7 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
     const { user } = signedIn(context);
     if (!creatorCodeChecks.take(user.id)) {
       limitHit("creator_code_checks", null, user.id, 30);
-      throw new ApiError(429, "rate_limited", "Too many at once. Try again in a minute.", undefined, ClientLimit.retryAfter());
+      throw new ApiError(429, "rate_limited", "Too many at once. Try again in a minute.", undefined, ClientLimit.retryAfter(clock()));
     }
     if (!config.creators) throw new ApiError(403, "not_eligible", "Creator applications are not available.");
     return ok(S.CreatorCodeCheck, await config.creators.checkCode(user.id, new URL(request.url).searchParams.get("code") ?? ""));
@@ -1085,7 +1088,7 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
     const { user } = signedIn(context);
     if (!creatorApplications.take(user.id)) {
       limitHit("creator_applications", null, user.id, 10);
-      throw new ApiError(429, "rate_limited", "Too many at once. Try again in a minute.", undefined, ClientLimit.retryAfter());
+      throw new ApiError(429, "rate_limited", "Too many at once. Try again in a minute.", undefined, ClientLimit.retryAfter(clock()));
     }
     if (!config.creators) throw new ApiError(403, "not_eligible", "Creator applications are not available.");
     return ok(S.CreatorMe, await config.creators.apply(user.id, await body(request, S.ApplyCreator)));
@@ -1099,7 +1102,7 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
     const { user } = signedIn(context);
     if (!creatorVideos.take(user.id)) {
       limitHit("creator_videos", null, user.id, 10);
-      throw new ApiError(429, "rate_limited", "Too many at once. Try again in a minute.", undefined, ClientLimit.retryAfter());
+      throw new ApiError(429, "rate_limited", "Too many at once. Try again in a minute.", undefined, ClientLimit.retryAfter(clock()));
     }
     if (!config.creators) throw new ApiError(409, "creator_state", "You need an approved creator account to add videos.");
     const input = await body(request, S.AddCreatorVideo);
@@ -1123,7 +1126,7 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
   });
   route("POST", "/api/rewards/redeem", async (request, _params, context) => {
     const { user } = signedIn(context);
-    if (!rewardRedemptions.take(user.id)) throw new ApiError(429, "rate_limited", "Too many at once. Try again in a minute.", undefined, ClientLimit.retryAfter());
+    if (!rewardRedemptions.take(user.id)) throw new ApiError(429, "rate_limited", "Too many at once. Try again in a minute.", undefined, ClientLimit.retryAfter(clock()));
     const { code } = await body(request, S.RedeemCode);
     if (await config.referrals?.isCreatorCode(code)) return ok(S.RedeemedCode, await config.referrals!.redeemCreatorCode(user.id, code));
     if (!config.rewards?.covered(user.id)) throw new ApiError(404, "not_found", "Rewards are not available.");
@@ -1186,7 +1189,7 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
   });
   route("POST", "/api/app-error", async (request, _params, context) => {
     const report = await body(request, S.AppError);
-    if (!appErrors.take(clientIp(request))) throw new ApiError(429, "app_error_limited", "Too many at once. Try again in a minute.", undefined, ClientLimit.retryAfter());
+    if (!appErrors.take(clientIp(request))) throw new ApiError(429, "app_error_limited", "Too many at once. Try again in a minute.", undefined, ClientLimit.retryAfter(clock()));
     auth.appError(context.session?.user.id ?? null, report, request);
     return new Response(null, { status: 204 });
   });
@@ -1605,7 +1608,7 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
     const { kind } = await body(request, S.PreviewServerEvent);
     if (!testServerEvents.take(user.id)) {
       limitHit("test_server_events", bot, user.id, TEST_SERVER_EVENTS_PER_MINUTE);
-      throw new ApiError(429, "rate_limited", "Too many at once. Try again in a minute.", undefined, ClientLimit.retryAfter());
+      throw new ApiError(429, "rate_limited", "Too many at once. Try again in a minute.", undefined, ClientLimit.retryAfter(clock()));
     }
     config.testServers?.add(kind, { owner: user.id, bot, actor: "" });
     return new Response(null, { status: 204 });

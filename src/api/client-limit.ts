@@ -10,16 +10,19 @@ const CLIENTS_PER_MINUTE = 10_000;
  */
 export class ClientLimit {
   readonly #perClient: number;
+  readonly #now: () => number;
   readonly #key = randomBytes(32);
   #minute = 0;
   readonly #clients = new Map<string, number>();
 
-  constructor(perClient: number) {
+  /** `now`: the clock the minute is read from (the API's, so a test pins it). */
+  constructor(perClient: number, now: () => number = Date.now) {
     this.#perClient = perClient;
+    this.#now = now;
   }
 
   /** Count one from `client`: false once its minute's are used up (or the minute's clients are). */
-  take(client: string, now = Date.now()): boolean {
+  take(client: string, now = this.#now()): boolean {
     const minute = Math.floor(now / 60_000);
     if (minute !== this.#minute) {
       this.#minute = minute;

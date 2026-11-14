@@ -75,7 +75,7 @@ async function fixture(options: Partial<CreatorsOptions> = {}) {
     await db.query("insert into referrals(friend,referrer,code,claimed_at,state,friend_deferred) values($1,$2,$3,$4,$5,false)", [friend, user, changes.code ?? "SKY", changes.claimed ?? now, changes.state ?? "qualified"]);
     return friend;
   };
-  return { service, referrals, user, messages, applied, apply, approve, addApprovedVideo, maker, time: (value: Date) => { now = value; } };
+  return { service, referrals, user, messages, applied, apply, approve, addApprovedVideo, maker, time: (value: Date) => { now = value; }, clock: () => now.getTime() };
 }
 
 test("offer needs a published bot and three active days; coverage hides it", async () => {
@@ -474,7 +474,7 @@ function apiFor(f: Awaited<ReturnType<typeof fixture>>, auth = new Auth({ db, cr
   const handle = createApi({ auth: { session: async () => user ? { user: { id: user, name: "Miguel", avatarUrl: null } } : null,
     account: (id: string) => auth.account(id), start: auth.start.bind(auth), startCookie: auth.startCookie.bind(auth) },
     bots: {}, ideas: {}, directory: {}, creators: f.service, referrals: f.referrals, ops: { db, team: [f.user] },
-    publicUrl: "https://bots.example", discord: { clientId: "1", clientSecret: "test" },
+    publicUrl: "https://bots.example", discord: { clientId: "1", clientSecret: "test" }, now: f.clock,
   } as unknown as ApiConfig);
   return { auth, signIn: (id: string | null) => { user = id; }, call: async (path: string, input?: unknown, method = input === undefined ? "GET" : "POST") => (await handle(new Request(`https://bots.example${path}`, {
     method, headers: method === "GET" ? {} : { "x-requested-with": "fetch" }, ...(input === undefined ? {} : { body: JSON.stringify(input) }),
@@ -573,8 +573,11 @@ test("API contract: creator state is optional on me, application rate, team writ
   assert.equal((await api.call("/api/ops/creators")).status, 200);
   api.signIn(await person()); assert.equal((await api.call("/api/rewards/redeem", { code: "SKY" })).status, 200);
   api.signIn(f.user);
+  // The limit's minute is the API's clock (pinned here), not the wall clock, so these eleven share one minute.
   for (let i = 1; i < 10; i++) assert.equal((await api.call("/api/creators/apply", input)).status, 409);
   const limited = await api.call("/api/creators/apply", input); assert.equal(limited.status, 429); assert.ok(limited.headers.get("retry-after"));
+  f.time(new Date(f.clock() + 60_000));
+  assert.equal((await api.call("/api/creators/apply", input)).status, 409, "the next minute starts a new count");
   const signIn = new URL(await api.auth.start(undefined, { prompt: null, ref: "outside", referral: "SKY" }));
   assert.equal((await db.query("select idea_ref from oauth_states where state=$1", [signIn.searchParams.get("state")])).rows[0].idea_ref, "creator");
 });
