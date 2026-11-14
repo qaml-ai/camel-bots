@@ -155,4 +155,3 @@ test("silence is counted from the last loud packet: a client's trailing quiet pa
   assert.ok(after < 600, `cut ${after} ms after the last loud packet (silenceMs 400; it was 700 when timed from the last packet)`);
   assert.equal(cuts[0].cut.ended, "silence");
 });
-

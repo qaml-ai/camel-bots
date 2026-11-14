@@ -253,4 +253,3 @@ test("what a connection keeps per speaker is bounded, and goes when they leave o
   assert.deepEqual(connection.audio(), { streams: [bob], held: 0, heldSsrcs: 0 });
   await until(() => connection.audio().streams.length === 0, "every stream closed");
 });
-

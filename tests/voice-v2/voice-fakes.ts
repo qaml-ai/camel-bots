@@ -106,4 +106,3 @@ export function discordGrant(overrides: Partial<VoiceCredentials> = {}) {
     sessionId: `session${counter}`, endpoint: "c-test-1.discord.media:443", token: `token-${counter}`, ...overrides,
   };
 }
-

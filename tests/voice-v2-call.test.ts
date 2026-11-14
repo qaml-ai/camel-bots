@@ -4,10 +4,11 @@ import { createHmac } from "node:crypto";
 import { RtpHeader, RtpPacket } from "werift";
 import type { BotEvent } from "../src/types.ts";
 import { CamelRun } from "../src/app/camelrun.ts";
-import { VoiceCalls, realtimePersona, type Link, type VoiceOptions } from "../src/app/voice.ts";
+import { VoiceCalls, type Link, type VoiceOptions } from "../src/app/voice.ts";
 import { createVoiceV2 } from "../src/app/voice-v2/index.ts";
 import { Opus } from "../src/app/voice-v2/media/opus.ts";
 import { MemoryObjectStore } from "../src/storage/index.ts";
+import { Shard } from "../src/discord/gateway.ts";
 import { PgBotDirectory } from "../src/discord/pg-directory.ts";
 import { testDatabase } from "./storage-helpers.ts";
 import { fakeDiscordVoice } from "./voice-v2/fake-discord-voice.ts";
@@ -38,13 +39,18 @@ test("the v2 call owns Discord audio, brokered WebRTC, webhook delivery and leav
   await db.query("insert into app_bots (bot, owner) values ($1, 'owner')", [bot]);
   await db.query("insert into discord_bindings (bot, guild) values ($1, $2)", [bot, guild]);
   const rest: Link["rest"] = {
-    get: async <T>(path: string) => ({ id: ana, user: { id: ana, username: "ana", global_name: "Ana" } }) as T,
+    get: async <T>(path: string) => {
+      if (path === `/channels/${channel}`) return { id: channel, guild_id: guild, type: 2 } as T;
+      if (path === "/users/@me") throw new Error("Permission lookup unavailable in fixture");
+      return { id: ana, user: { id: ana, username: "ana", global_name: "Ana" } } as T;
+    },
     post: async <T>(_path: string, options?: { body?: unknown }) => { notices.push((options?.body as { content: string }).content); return {} as T; },
   };
   const opts: VoiceOptions = {
     db, node: "voice-v2-test", internalSecret: "internal", sharedAppId: app, directory: new PgBotDirectory(db),
     camelRun: run.config, restOf: async () => rest, webhookSecret: `whsec_${secret.toString("base64")}`,
     accept: async (_key, events) => { accepted.push(...events); return true; },
+    realtimeAgent: async () => ({ agent, instructions: null, abilities: [] }),
     released: async () => ({ handlers: ["speech", "recording"], manifest: { listen: true, speak: true, wakeWords: ["Hey Mochi"] } }),
   };
   const v2 = createVoiceV2({ ...opts, camelRun: new CamelRun(run.config), objects, outbound: { fetchBytes: async () => { throw new Error("No downloads in this test"); } } });
@@ -75,9 +81,11 @@ test("the v2 call owns Discord audio, brokered WebRTC, webhook delivery and leav
       return true;
     },
   };
-  await v2.joinGateway(link, { op: "join", v2: true, app, guild, bot, channel, name: "Mochi", subject: "owner", bucket: "bots", speak: true, records: true,
-    realtime: realtimePersona({ name: "Mochi", description: null, instructions: null, agent }), options: { language: "en" },
-  }, "Mochi is listening and transcribing speech.");
+  const shard = Object.create(Shard.prototype) as Shard;
+  Object.defineProperty(shard, "live", { value: true });
+  shard.command = link.command;
+  voice.attachShared({ gateway: () => ({ shards: [shard], shardFor: () => shard }), botUserId: async () => self, rest });
+  assert.deepEqual(await voice.join(bot, channel, { speak: true, records: true, options: { language: "en" } }), { guild, channel });
   const created = run.calls[0].body;
   assert.equal(created.agent, agent);
   assert.equal(created.provider, "openai");
@@ -131,12 +139,14 @@ test("the v2 call owns Discord audio, brokered WebRTC, webhook delivery and leav
   await until(() => run.calls.find(call => call.method === "PATCH" && call.body.speakers[ben] === "Ben"), "speaker names patched");
   await utterance(2, "two people", [ana, ben]);
   assert.ok(run.events.some(event => event.item?.content[0].text === "[Ana and Ben, at once]"));
+  await utterance(3, "nobody attributed", []);
   const speeches = accepted.filter(event => event.kind === "speech");
-  assert.equal(speeches.length, 2);
+  assert.equal(speeches.length, 3);
   assert.equal(speeches[0].user.id, ana);
   assert.equal(speeches[0].addressed, true);
   assert.deepEqual(speeches[1].user, { id: "unknown", name: "Unknown speaker" });
   assert.equal(speeches[1].addressed, false);
+  assert.deepEqual(speeches[2].user, { id: "unknown", name: "Unknown speaker" });
 
   const logged: string[] = [];
   const previousLog = console.log;
