@@ -1,0 +1,492 @@
+import { randomUUID } from "node:crypto";
+import { Worker } from "node:worker_threads";
+import type pg from "pg";
+import { transaction } from "../../db.ts";
+import { DiscordApiError, GatewayOp, HostError, isSnowflake, person, type RawMember, type RawUser } from "../../discord/index.ts";
+import { lockPublicBot } from "../../discord/public-consent.ts";
+import type { BotEvent, Snowflake, VoiceRecording } from "../../types.ts";
+import type { ObjectStore } from "../../storage/object-store.ts";
+import { callVoice } from "../../shared/voices.ts";
+import { creditRefused, noteCreditRefusal } from "../credits.ts";
+import { limitHit } from "../../ops/limit-hits.ts";
+import { INTERNAL_SECRET_HEADER } from "../dispatcher.ts";
+import { AUTO_JOIN, savedVoice, sharedAppBusy, type Link, type VoiceOptions, type VoiceRequest, recordingNotice } from "../voice.ts";
+import { addressNames, names, recordOptions, RECORDING, type VoiceJoinOptions } from "../voice-options.ts";
+import { AUDIO_LIMITS } from "./media/jukebox.ts";
+import type { CamelRun } from "../camelrun.ts";
+import type { Outbound } from "../outbound.ts";
+import type { Command, Recorded, Settings, Utterance } from "./call-worker.ts";
+import type { VoiceCredentials } from "./media/contracts.ts";
+import { safeError } from "./media/diagnostic.ts";
+
+export type Join = Extract<VoiceRequest, { op: "join" }>;
+export type Call = {
+  app: Snowflake; guild: Snowflake; bot: string; channel: Snowflake; node: string; state: "joining" | "live";
+  session: string; created_at: Date; speak: boolean; options: VoiceJoinOptions; recording: string | null;
+};
+export type Webhook = { id: string; type: string; created?: number; data: Record<string, any> };
+export type Dependencies = Pick<VoiceOptions, "db" | "node" | "internalSecret" | "directory" | "restOf" | "released" | "accept" | "fetch" | "joinTimeoutMs" | "publicUrl">
+  & { camelRun: CamelRun; objects: ObjectStore; outbound: Pick<Outbound, "fetchBytes"> };
+export type Rpc = { session: string; app: string; guild: string; command: Exclude<Command, { op: "recordStart" | "offer" | "answer" | "connect" | "update" | "people" }> | { op: "leave"; reason: string; ended?: boolean } | { op: "startRecording"; given: unknown } };
+const CALL_TIMEOUT = 15_000;
+const keyOf = (app: string, guild: string) => `${app}:${guild}`;
+const log = (type: string, fields: Record<string, unknown>) => console.log(JSON.stringify({ type, ...fields }));
+export const recordingPrefix = (id: string) => `voice-v2/${id}/`;
+export const localRecording = (id: string) => /^v2r_[a-f0-9-]{36}$/.test(id);
+
+class CallWorker {
+  private readonly worker: Worker;
+  private readonly pending = new Map<number, ReturnType<typeof Promise.withResolvers<unknown>>>();
+  private sequence = 0;
+  private closed = false;
+
+  constructor(settings: Settings, handlers: {
+    lost(reason: string): void; recording(value: Recorded): void; source(url: string): Promise<Uint8Array>;
+  }) {
+    this.worker = new Worker(new URL("./call-worker.ts", import.meta.url), { workerData: settings });
+    this.worker.on("error", error => this.failed(safeError(error), handlers.lost));
+    this.worker.on("exit", code => this.failed(`Voice worker exited (${code})`, handlers.lost));
+    this.worker.on("message", message => {
+      if (message.type === "lost") handlers.lost(message.reason);
+      if (message.type === "recording") handlers.recording(message.recording);
+      if (message.type === "result") {
+        const pending = this.pending.get(message.id);
+        if (message.error) pending?.reject(new HostError(message.detail ?? `Voice worker: ${message.error}`));
+        else pending?.resolve(message.result);
+      }
+      if (message.type === "source") {
+        void handlers.source(message.url).then(
+          bytes => { if (!this.closed) this.worker.postMessage({ source: message.id, bytes }); },
+          error => { if (!this.closed) this.worker.postMessage({ source: message.id, error: safeError(error) }); },
+        );
+      }
+    });
+  }
+
+  private failed(reason: string, lost: (reason: string) => void) {
+    if (this.closed) return;
+    this.closed = true;
+    for (const pending of this.pending.values()) pending.reject(new HostError(reason));
+    lost(reason);
+  }
+
+  async send<T>(command: Command, timeout = CALL_TIMEOUT): Promise<T> {
+    if (this.closed) throw new HostError("The voice worker has ended");
+    const id = ++this.sequence;
+    const pending = Promise.withResolvers<unknown>();
+    this.pending.set(id, pending);
+    const timer = setTimeout(() => pending.reject(new HostError(`Voice worker timed out during ${command.op}`)), timeout);
+    try {
+      this.worker.postMessage({ id, command });
+      return await pending.promise as T;
+    } finally {
+      clearTimeout(timer);
+      this.pending.delete(id);
+    }
+  }
+
+  async close() {
+    this.closed = true;
+    for (const pending of this.pending.values()) pending.reject(new HostError("The voice worker has ended"));
+    await this.worker.terminate();
+  }
+}
+
+type Held = {
+  call: Call; link: Link; worker: CallWorker; ready: ReturnType<typeof Promise.withResolvers<void>>;
+  credentials: Partial<VoiceCredentials>; people: string; guildState: Promise<void>; updates: Promise<void>;
+  sent: boolean; active: boolean; ending?: Promise<{ left: boolean }>; recording?: string; recordingWork?: Promise<VoiceRecording>; endedSession?: string;
+};
+type State = { guild_id?: string; channel_id?: string | null; user_id?: string; session_id?: string; member?: RawMember & { user?: RawUser } };
+type Seen = { channel: string; name: string; bot: boolean };
+
+export class VoiceService {
+  private readonly calls = new Map<string, Held>();
+  private readonly members = new Map<string, Map<string, Seen>>();
+  private closing = false;
+  readonly db: pg.Pool;
+
+  constructor(readonly deps: Dependencies) { this.db = deps.db; }
+
+  async handles(bot: string) {
+    const { rows: [row] } = await this.db.query("select voice_v2 from app_bots where bot = $1", [bot]);
+    return row?.voice_v2 === true;
+  }
+
+  async owns(bot: string, guild?: string | null) {
+    if (guild != null && !isSnowflake(guild)) return false;
+    const { rows } = await this.db.query("select v2 from voice_calls where bot = $1 and ($2::text is null or guild = $2)", [bot, guild ?? null]);
+    return rows.some(row => row.v2);
+  }
+
+  async find(bot: string, guild: string | null, leave = false): Promise<Call | undefined> {
+    if (guild !== null && !isSnowflake(guild)) throw new HostError("guild must be a server's id");
+    const { rows } = await this.db.query<Call & { v2: boolean }>(
+      "select * from voice_calls where bot = $1 and ($2::text is null or guild = $2) and ($3 or state = 'live')", [bot, guild, leave]);
+    if (rows.length > 1) throw new HostError("The bot is in voice in more than one server: pass the server's id");
+    if (rows[0] && !rows[0].v2) throw new HostError("This voice call just changed; try again");
+    return rows[0];
+  }
+
+  private people(guild: string, channel: string, given: string[] = []) {
+    const members = this.members.get(guild);
+    const speakers: Record<string, string> = {};
+    const ignore = new Set(given);
+    for (const [id, member] of members ?? []) {
+      if (member.bot) ignore.add(id);
+      else if (member.channel === channel && member.name && Object.keys(speakers).length < 50) speakers[id] = member.name;
+    }
+    return { speakers, ignore: [...ignore] };
+  }
+
+  private seen(guild: string, state: State) {
+    if (!state.user_id) return;
+    let members = this.members.get(guild);
+    if (!members) this.members.set(guild, members = new Map());
+    if (!state.channel_id) { members.delete(state.user_id); return; }
+    const before = members.get(state.user_id);
+    const raw = state.member?.user;
+    const name = raw ? person(raw, state.member, guild).name.replace(/[\[\]\r\n\t]+/g, " ").replace(/\s+/g, " ").trim().slice(0, 40) : before?.name ?? "";
+    members.set(state.user_id, { channel: state.channel_id, name, bot: raw?.bot ?? before?.bot ?? false });
+  }
+
+  async joinGateway(link: Link, request: Join, notice: string) {
+    if (this.closing) throw new HostError("This voice node is retiring; try again");
+    const { app, guild, bot, channel } = request;
+    const key = keyOf(app, guild);
+    const speak = request.speak === true;
+    const agent = request.realtime?.agent;
+    if (!agent) throw new HostError("Voice v2 needs an agent for this bot");
+    const options = request.options ?? {};
+    const voice = options.voice ?? request.realtime?.voiceCharacter ?? await savedVoice(this.db, bot);
+    if (typeof voice === "object" && voice.provider && voice.provider !== "openai") throw new HostError("Voice v2 currently supports OpenAI voices");
+    const selectedVoice = callVoice(typeof voice === "string" ? voice : voice.id);
+    const claimed = await transaction(this.db, async sql => {
+      await lockPublicBot(sql, bot);
+      const allowed = await sql.query(`select 1 from discord_bindings b where b.bot = $1 and b.guild = $2
+        and not exists (select 1 from bot_public_links l where l.bot = $1 and l.blocked_at is not null
+          and (exists (select 1 from bot_public_servers s where s.bot = l.bot and s.guild = $2)
+            or exists (select 1 from bot_public_blocks s where s.bot = l.bot and s.guild = $2 and s.blocked_by = 'team')))`, [bot, guild]);
+      if (!allowed.rowCount) throw new HostError("The bot can no longer join voice in that server");
+      return sql.query<Call>(`insert into voice_calls (app, guild, bot, channel, state, node, speak, realtime, agent_id, options, v2)
+        values ($1, $2, $3, $4, 'joining', $5, $6, true, $7, $8, true) on conflict (app, guild) do nothing returning *`,
+        [app, guild, bot, channel, this.deps.node, speak, agent, JSON.stringify({ ...options, voice: selectedVoice })]);
+    });
+    const call = claimed.rows[0];
+    if (!call) {
+      const { rows: [existing] } = await this.db.query("select * from voice_calls where app = $1 and guild = $2", [app, guild]);
+      if (existing && existing.bot !== bot) {
+        const other = await this.deps.directory.bot(existing.bot);
+        throw new HostError(sharedAppBusy(other?.name ?? null, request.name, this.deps.publicUrl));
+      }
+      if (existing?.state === "live" && existing.channel === channel) return { channel, guild };
+      throw new HostError("Leave the current call in this server before joining another channel");
+    }
+    let held: Held | undefined;
+    try {
+      const people = this.people(guild, channel, options.ignore);
+      const worker = new CallWorker({ speak, bargeIn: options.bargeIn !== false, ...people }, {
+        lost: reason => {
+          if (!held || held.ending) return;
+          log("voice_v2_lost", { bot, guild, reason });
+          if (!held.active) held.ready.reject(new HostError(reason));
+          else void this.end(held, "error").catch(error => this.failed("voice_v2_end_failed", call, error));
+        },
+        recording: value => {
+          if (held?.recording) {
+            held.recordingWork = this.storeRecording(held, value);
+            void held.recordingWork.catch(error => this.failed("voice_v2_recording_failed", call, error));
+          }
+        },
+        source: async url => {
+          const download = await this.deps.outbound.fetchBytes(bot, url, { maxBytes: AUDIO_LIMITS.fileBytes });
+          if (download.status < 200 || download.status >= 300) throw new HostError(`Audio URL answered ${download.status}`);
+          return download.body;
+        },
+      });
+      held = { call, link, worker, ready: Promise.withResolvers<void>(), credentials: { guildId: guild, channelId: channel, userId: link.botUserId },
+        people: JSON.stringify(people), guildState: Promise.resolve(), updates: Promise.resolve(), sent: false, active: false };
+      void held.ready.promise.catch(() => {});
+      this.calls.set(key, held);
+      const sdp = await worker.send<string>({ op: "offer" });
+      const created = await this.deps.camelRun.createVoiceCall({
+        agent, provider: "openai", sdp, subject: request.subject, bucket: request.bucket, context: { bot },
+        metadata: { botId: bot, app, guild }, speakers: people.speakers, instructions: request.realtime?.instructions, language: options.language, voice: selectedVoice,
+      });
+      call.session = created.id;
+      const live = await this.db.query("update voice_calls set session = $3 where app = $1 and guild = $2 and v2 and node = $4", [app, guild, call.session, this.deps.node]);
+      if (!live.rowCount || held.ending) throw new HostError("The voice call was cancelled");
+      await worker.send({ op: "answer", sdp: created.connect.sdpAnswer });
+      await link.rest.post(`/channels/${channel}/messages`, { body: { content: notice, allowed_mentions: { parse: [] } } });
+      held.sent = link.command(GatewayOp.VOICE_STATE_UPDATE, { guild_id: guild, channel_id: channel, self_mute: !speak, self_deaf: false });
+      if (!held.sent) throw new HostError("Discord's gateway is reconnecting; try again");
+      const timer = setTimeout(() => held!.ready.reject(new HostError("Discord did not answer the voice join")), this.deps.joinTimeoutMs ?? 10_000);
+      try { await held.ready.promise; }
+      finally { clearTimeout(timer); }
+      await worker.send({ op: "connect", credentials: held.credentials as VoiceCredentials });
+      if (held.ending) throw new HostError("The voice call was cancelled");
+      await this.db.query("update voice_calls set state = 'live', voice_session = $2, updated_at = now() where session = $1", [call.session, held.credentials.sessionId]);
+      held.active = true;
+      await this.updatePeople(held);
+      return { channel, guild };
+    } catch (error) {
+      if (creditRefused(error)) {
+        if (request.since !== undefined) await noteCreditRefusal(this.db, bot, request.since, error);
+        limitHit("ai_budget", bot, null);
+      }
+      if (held) await this.end(held, "error").catch(failure => this.failed("voice_v2_end_failed", call, failure));
+      else await this.db.query("delete from voice_calls where app = $1 and guild = $2 and node = $3 and v2 and session is null", [app, guild, this.deps.node]);
+      if (call.session && held?.ending && !held.endedSession) await this.deps.camelRun.endVoiceCall(call.session, "error").catch(failure => this.failed("voice_v2_end_failed", call, failure));
+      throw error instanceof HostError ? error : new HostError(`Could not start voice v2 (${safeError(error)}): ${(error as Error).message}`);
+    }
+  }
+
+  private failed(type: string, call: Call, error: unknown) {
+    log(type, { bot: call.bot, guild: call.guild, session: call.session, error: safeError(error) });
+  }
+
+  private updatePeople(held: Held) {
+    const { call } = held;
+    const current = this.people(call.guild, call.channel, call.options.ignore);
+    const serialized = JSON.stringify(current);
+    if (held.ending || !held.active) return Promise.resolve();
+    return held.updates = held.updates.catch(() => {}).then(async () => {
+      if (serialized === held.people || held.ending) return;
+      await held.worker.send({ op: "people", ...current });
+      await this.deps.camelRun.updateVoiceCall(call.session, { speakers: current.speakers });
+      held.people = serialized;
+    });
+  }
+
+  dispatch(app: string, type: string, raw: unknown): boolean {
+    if (type === "GUILD_CREATE") {
+      const guild = raw as { id?: string; unavailable?: boolean; voice_states?: State[] };
+      if (guild?.id && !guild.unavailable) {
+        this.members.set(guild.id, new Map());
+        for (const state of guild.voice_states ?? []) this.seen(guild.id, state);
+      }
+      return false;
+    }
+    if (type !== "VOICE_STATE_UPDATE" && type !== "VOICE_SERVER_UPDATE") return false;
+    const data = raw as State & { endpoint?: string | null; token?: string };
+    const guild = data?.guild_id;
+    if (!guild) return false;
+    if (type === "VOICE_STATE_UPDATE") this.seen(guild, data);
+    const held = this.calls.get(keyOf(app, guild));
+    if (!held) return false;
+    const { call } = held;
+    const work = async () => {
+      if (held.ending || !held.sent) return;
+      if (type === "VOICE_SERVER_UPDATE") {
+        if (typeof data.token !== "string") return;
+        held.credentials.endpoint = data.endpoint ?? null;
+        held.credentials.token = data.token;
+      } else if (data.user_id === held.link.botUserId) {
+        if (data.channel_id !== call.channel) {
+          if (held.active) await this.end(held, "kicked");
+          else held.ready.reject(new HostError("Discord moved the bot out of the voice channel"));
+          return;
+        }
+        if (data.session_id) held.credentials.sessionId = data.session_id;
+      } else {
+        await this.updatePeople(held);
+        return;
+      }
+      if (held.active) await held.worker.send({ op: "update", credentials: held.credentials as VoiceCredentials });
+      else if (held.credentials.sessionId && held.credentials.endpoint && held.credentials.token) held.ready.resolve();
+    };
+    held.guildState = held.guildState.then(work).catch(error => this.failed("voice_v2_dispatch_failed", call, error));
+    return true;
+  }
+
+  private end(held: Held, reason: string, ended = false) {
+    if (held.ending) return held.ending;
+    held.ending = this.finish(held, reason, ended).catch(error => { held.ending = undefined; throw error; });
+    return held.ending;
+  }
+
+  private async finish(held: Held, reason: string, ended: boolean) {
+    const { call, link, worker } = held;
+    held.ready.reject(new HostError("The voice call ended"));
+    const submitted = call.session;
+    const endCall = !ended && submitted ? this.deps.camelRun.endVoiceCall(call.session, reason) : Promise.resolve();
+    const closeWorker = (async () => {
+      try {
+        const recorded = await worker.send<Recorded | undefined>({ op: "close" }, 5_000);
+        if (recorded && held.recording) await this.storeRecording(held, recorded, true);
+        if (held.recordingWork) await held.recordingWork;
+      } catch (error) {
+        this.failed("voice_v2_worker_close_failed", call, error);
+        if (held.recording) await this.db.query("update voice_recordings set state = 'failed', ended_at = now() where id = $1", [held.recording]);
+      } finally { await worker.close(); }
+    })();
+    if (held.sent) {
+      if (!link.command(GatewayOp.VOICE_STATE_UPDATE, { guild_id: call.guild, channel_id: null, self_mute: true, self_deaf: false })) {
+        log("voice_v2_gateway_leave_failed", { bot: call.bot, guild: call.guild });
+      }
+      held.sent = false;
+    }
+    const [endedCall, closed] = await Promise.allSettled([endCall, closeWorker]);
+    if (endedCall.status === "rejected") throw endedCall.reason;
+    held.endedSession = submitted;
+    if (closed.status === "rejected") throw closed.reason;
+    await this.db.query("delete from voice_calls where app = $1 and guild = $2 and v2 and node = $3", [call.app, call.guild, this.deps.node]);
+    this.calls.delete(keyOf(call.app, call.guild));
+    return { left: true };
+  }
+
+  async close() {
+    this.closing = true;
+    await Promise.allSettled([...this.calls.values()].map(held => this.end(held, "error").catch(error => this.failed("voice_v2_end_failed", held.call, error))));
+  }
+
+  async command<T>(call: Call, command: Rpc["command"]): Promise<T> {
+    const request = { session: call.session, app: call.app, guild: call.guild, command };
+    if (call.node === this.deps.node || this.calls.has(keyOf(call.app, call.guild))) return await this.handle(request) as T;
+    const { rows: [node] } = await this.db.query("select a.url from app_nodes a join nodes n using (node) where a.node = $1 and n.expires_at > now()", [call.node]);
+    if (!node) {
+      if (command.op === "leave") {
+        if (!command.ended && call.session) await this.deps.camelRun.endVoiceCall(call.session, command.reason);
+        await this.db.query("delete from voice_calls where session = $1 and v2", [call.session]);
+        return { left: true } as T;
+      }
+      throw new HostError("The node holding this voice call is gone");
+    }
+    const response = await (this.deps.fetch ?? fetch)(new URL("/internal/voice-v2", node.url), {
+      method: "POST", headers: { "content-type": "application/json", [INTERNAL_SECRET_HEADER]: this.deps.internalSecret },
+      body: JSON.stringify(request, (_key, value) => value instanceof Uint8Array ? { voiceBytes: Buffer.from(value).toString("base64") } : value?.type === "Buffer" && Array.isArray(value.data) ? { voiceBytes: Buffer.from(value.data).toString("base64") } : value),
+      signal: AbortSignal.timeout(30_000),
+    });
+    const result = await response.json() as { result: T; error?: string };
+    if (!response.ok) throw new HostError(result.error ?? `Voice node answered ${response.status}`);
+    return result.result;
+  }
+
+  async handle(request: Rpc) {
+    const held = this.calls.get(keyOf(request.app, request.guild));
+    if (!held || held.call.session !== request.session) {
+      if (request.command.op === "attribution") return null;
+      if (request.command.op === "leave" && request.command.ended) return { left: false };
+      throw new HostError("The node is no longer holding this voice call");
+    }
+    if (request.command.op === "leave") return this.end(held, request.command.reason, request.command.ended);
+    if (held.ending) throw new HostError("The voice call is ending");
+    if (request.command.op === "startRecording") return this.startRecording(held, request.command.given);
+    if (request.command.op === "recordStop") {
+      if (held.recordingWork) return held.recordingWork;
+      if (!held.recording) throw new HostError("The bot isn't recording that call");
+      const work = held.worker.send<Recorded>({ op: "recordStop" }).then(recorded => this.storeRecording(held, recorded, false, false));
+      held.recordingWork = work;
+      try { return await work; }
+      finally { if (held.recordingWork === work) held.recordingWork = undefined; }
+    }
+    return held.worker.send(request.command);
+  }
+
+  async hold(call: Call) {
+    await this.db.query(`insert into voice_auto_join_holds (bot, guild, until, reason) values ($1, $2, now() + $3 * interval '1 second', 'left')
+      on conflict (bot, guild) do update set until = excluded.until, reason = excluded.reason`, [call.bot, call.guild, AUTO_JOIN.holdMs / 1000]);
+  }
+
+  async channelOf(bot: string, guild: string, user: string): Promise<string | null> {
+    if (!isSnowflake(guild)) throw new HostError("guild must be a server's id");
+    if (!isSnowflake(user)) throw new HostError("user must be a member's id");
+    if (!(await this.deps.directory.botGuilds(bot)).includes(guild)) throw new HostError(`server ${guild} isn't one of the bot's servers`);
+    try { return (await (await this.deps.restOf(bot)).get<{ channel_id?: string }>(`/guilds/${guild}/voice-states/${user}`))?.channel_id ?? null; }
+    catch (error) { if (error instanceof DiscordApiError && error.status === 404) return null; throw error; }
+  }
+
+  async list(bot: string) {
+    const { rows } = await this.db.query<Call>("select * from voice_calls where bot = $1 and state = 'live' order by created_at", [bot]);
+    return rows.map(call => ({ guild: call.guild, channel: call.channel, speaks: call.speak, since: new Date(call.created_at).getTime() }));
+  }
+
+  async webhook(event: Webhook): Promise<boolean> {
+    const data = event.data;
+    if (data?.provider !== "openai" || typeof data.session !== "string" || !data.session.startsWith("vc_")) return false;
+    const { rows: [call] } = await this.db.query<Call>("select * from voice_calls where session = $1 and v2", [data.session]);
+    if (!call || data.metadata?.botId !== call.bot) return true;
+    if (event.type === "voice.session.ended") {
+      await this.command(call, { op: "leave", reason: String(data.reason ?? "error"), ended: true });
+    } else if (event.type === "voice.agent.replied") {
+      log("voice_agent_replied", { bot: call.bot, session: call.session, outcome: data.outcome, ms: data.ms, late: data.late, replyChars: data.replyChars ?? data.reply?.length });
+    } else if (event.type === "voice.utterance" && typeof data.text === "string" && data.text.trim()) {
+      const released = await this.deps.released?.(call.bot);
+      if (released?.handlers?.includes("speech") === false) return true;
+      const attribution = await this.command<Utterance | null>(call, { op: "attribution", text: data.text.trim(), seq: data.seq });
+      const user = attribution?.user ? await this.speaker(call, attribution.user) : { id: "unknown", name: "Unknown speaker" };
+      if (call.options.only?.length && !call.options.only.includes(user.id)) return true;
+      await this.deps.accept(`voice:${event.id}`, [{
+        kind: "speech", bot: call.bot, guild: call.guild, channel: call.channel, user,
+        text: data.text, seconds: Number(data.seconds) || 0, language: call.options.language ?? null,
+        at: attribution?.at ?? ((event.created ?? 0) * 1000 || Date.now()), ...(attribution ? { startedAt: attribution.startedAt } : {}),
+        addressed: names(data.text, addressNames((await this.deps.directory.bot(call.bot))?.name ?? "", released?.manifest.wakeWords ?? [])),
+      }]);
+    }
+    return true;
+  }
+
+  private async speaker(call: Call, user: string) {
+    const rest = await this.deps.restOf(call.bot);
+    const member = await rest.get<RawMember & { user?: RawUser }>(`/guilds/${call.guild}/members/${user}`).catch(() => null);
+    return member?.user ? person(member.user, member, call.guild) : { id: user, name: this.members.get(call.guild)?.get(user)?.name || "Unknown speaker" };
+  }
+
+  async storeRecording(held: Held, recorded: Recorded, callEnded = false, notify = true): Promise<VoiceRecording> {
+    const id = held.recording!;
+    const view = await this.saveRecording(held.call, id, recorded, callEnded);
+    held.recording = undefined;
+    if (notify) await this.deps.accept(`voice:recording:${id}`, [{
+      kind: "recording", bot: held.call.bot, guild: view.guild, channel: view.channel, user: null,
+      at: Date.now(), recording: view,
+    }]);
+    return view;
+  }
+
+  async saveRecording(call: Call, id: string, recorded: Recorded, callEnded = false): Promise<VoiceRecording> {
+    const { rows: [row] } = await this.db.query("select * from voice_recordings where id = $1 and bot = $2", [id, call.bot]);
+    if (!row) throw new HostError("The recording row is gone");
+    const view: VoiceRecording = {
+      id, guild: call.guild, channel: call.channel, tracks: row.tracks, seconds: recorded.seconds,
+      endedBy: callEnded ? "callEnded" : recorded.reason === "max_duration" ? "maxMinutes" : recorded.reason === "max_size" ? "maxSize" : "stopped",
+      startedAt: new Date(row.started_at).getTime(), expiresAt: Date.now() + RECORDING.retentionDays * 86_400_000,
+      files: recorded.files.map(file => ({ name: file.name, contentType: "audio/ogg", size: file.bytes, seconds: file.seconds, ...(file.speakerId ? { speaker: file.speakerId } : {}) })),
+    };
+    for (const file of recorded.files) await this.deps.objects.put(recordingPrefix(id) + file.name, Uint8Array.from(file.data));
+    await this.deps.objects.put(recordingPrefix(id) + "manifest.json", Buffer.from(JSON.stringify(view)));
+    await transaction(this.db, async sql => {
+      await sql.query("update voice_recordings set state = 'ready', ended_by = $2, ended_at = now(), expires_at = $3 where id = $1", [id, view.endedBy, new Date(view.expiresAt)]);
+      await sql.query("update voice_calls set recording = null where session = $1 and recording = $2", [call.session, id]);
+    });
+    return view;
+  }
+
+  private async startRecording(held: Held, given: unknown) {
+    const { call, link, worker } = held;
+    const { tracks, maxMinutes } = recordOptions(given);
+    if (held.recording) throw new HostError("The bot is recording that call already");
+    const id = `v2r_${randomUUID()}`;
+    held.recording = id;
+    held.recordingWork = undefined;
+    try {
+      const name = (await this.deps.directory.bot(call.bot))?.name ?? "This bot";
+      await link.rest.post(`/channels/${call.channel}/messages`, { body: { content: recordingNotice(name, maxMinutes), allowed_mentions: { parse: [] } } });
+      if (held.ending) throw new HostError("The voice call is ending");
+      const startedAt = Date.now();
+      await transaction(this.db, async sql => {
+        await sql.query("insert into voice_recordings (id, bot, guild, channel, session, tracks, max_minutes, started_at) values ($1, $2, $3, $4, $5, $6, $7, $8)",
+          [id, call.bot, call.guild, call.channel, call.session, tracks, maxMinutes, new Date(startedAt)]);
+        await sql.query("update voice_calls set recording = $2 where session = $1", [call.session, id]);
+      });
+      await worker.send({ op: "recordStart", startedAt, tracks, maxMinutes, maxBytes: RECORDING.maxBytes });
+      return { id, guild: call.guild, channel: call.channel, tracks, maxMinutes };
+    } catch (error) {
+      held.recording = undefined;
+      await transaction(this.db, async sql => {
+        await sql.query("update voice_calls set recording = null where session = $1 and recording = $2", [call.session, id]);
+        await sql.query("delete from voice_recordings where id = $1", [id]);
+      });
+      throw error;
+    }
+  }
+}

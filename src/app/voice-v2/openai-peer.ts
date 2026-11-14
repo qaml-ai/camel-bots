@@ -1,0 +1,117 @@
+import { randomInt } from "node:crypto";
+import { MediaStreamTrack, RTCPeerConnection, RtpHeader, RtpPacket, useOPUS } from "werift";
+import { Resampler } from "./media/audio-decode.ts";
+import { Opus } from "./media/opus.ts";
+import { JitterBuffer } from "./media/jitter.ts";
+
+export type PeerEvent = {
+  type: string; item_id?: string; response_id?: string; audio_start_ms?: number; audio_end_ms?: number;
+  transcript?: string; delta?: string; response?: { id?: string; status?: string };
+};
+
+export class OpenAIPeer {
+  private readonly connection = new RTCPeerConnection({ codecs: { audio: [useOPUS()] }, bundlePolicy: "max-bundle", iceServers: [] });
+  private readonly track = new MediaStreamTrack({ kind: "audio" });
+  private readonly channel = this.connection.createDataChannel("oai-events");
+  private readonly encoder = new Opus(48_000, 1, "voip");
+  private readonly decoder = new Opus(48_000, 2, "voip");
+  private readonly downsample = new Resampler(48_000);
+  private readonly connected = Promise.withResolvers<void>();
+  private readonly ssrc = randomInt(2 ** 32);
+  private sequence = randomInt(2 ** 16);
+  private timestamp = randomInt(2 ** 32);
+  private previous = 0;
+  private pending: Buffer = Buffer.alloc(0);
+  private timer?: ReturnType<typeof setInterval>;
+  private readonly jitter: JitterBuffer<RtpPacket>;
+  private closed = false;
+  private open = false;
+
+  constructor(pcm: (frame: Uint8Array) => void, event: (event: PeerEvent) => void, failed: (reason: string) => void) {
+    this.connection.addTransceiver(this.track, { direction: "sendrecv" });
+    this.jitter = new JitterBuffer((_ssrc, packet) => {
+      try {
+        const stereo = this.decoder.decode(packet.payload);
+        const mono = new Float32Array(stereo.length / 4);
+        for (let i = 0; i < mono.length; i++) mono[i] = (stereo.readInt16LE(i * 4) + stereo.readInt16LE(i * 4 + 2)) / 2;
+        const down = this.downsample.push(mono);
+        const bytes = Buffer.alloc(down.length * 2);
+        for (let i = 0; i < down.length; i++) bytes.writeInt16LE(Math.max(-32768, Math.min(32767, Math.round(down[i]))), i * 2);
+        pcm(bytes);
+      } catch { failed("OpenAI Opus decoding failed"); }
+    });
+    this.connection.onTrack.subscribe(track => track.onReceiveRtp.subscribe(packet => {
+      if (packet.payload.length) this.jitter.push(packet.header.ssrc, packet.header.sequenceNumber, packet);
+    }));
+    this.connection.connectionStateChange.subscribe(state => {
+      if (!this.closed && (state === "failed" || state === "closed")) failed(`OpenAI WebRTC ${state}`);
+    });
+    this.channel.stateChange.subscribe(state => {
+      if (state === "open") {
+        this.open = true;
+        this.connected.resolve();
+        this.timer = setInterval(() => this.sendFrame(), 20);
+      }
+      if (state === "closed" && !this.closed) failed("OpenAI events channel closed");
+    });
+    this.channel.onMessage.subscribe(message => {
+      let decoded: PeerEvent;
+      try { decoded = JSON.parse(String(message)); }
+      catch { failed("OpenAI sent a malformed event"); return; }
+      if (typeof decoded?.type === "string") event(decoded);
+    });
+  }
+
+  async offer(): Promise<string> {
+    await this.connection.setLocalDescription(await this.connection.createOffer());
+    return this.connection.localDescription!.sdp;
+  }
+
+  async answer(sdp: string): Promise<void> {
+    await this.connection.setRemoteDescription({ type: "answer", sdp });
+    await this.connected.promise;
+  }
+
+  audio(pcm: Uint8Array) {
+    if (this.open && !this.closed) this.pending = Buffer.concat([this.pending, pcm]);
+  }
+
+  private sendFrame() {
+    const source = this.pending.length >= 960 ? this.pending.subarray(0, 960) : Buffer.alloc(960);
+    if (this.pending.length >= 960) this.pending = this.pending.subarray(960);
+    const up = Buffer.alloc(1920);
+    for (let i = 0; i < 480; i++) {
+      const value = source.readInt16LE(i * 2);
+      up.writeInt16LE(Math.round((this.previous + value) / 2), i * 4);
+      up.writeInt16LE(value, i * 4 + 2);
+      this.previous = value;
+    }
+    const payload = this.encoder.encode(up, 960);
+    const header = new RtpHeader({ payloadType: 96, sequenceNumber: this.sequence, timestamp: this.timestamp, ssrc: this.ssrc });
+    this.sequence = (this.sequence + 1) & 0xffff;
+    this.timestamp = (this.timestamp + 960) >>> 0;
+    this.track.writeRtp(new RtpPacket(header, payload));
+  }
+
+  send(event: Record<string, unknown>) {
+    if (!this.open || this.closed) throw new Error("OpenAI events channel is not open");
+    this.channel.send(JSON.stringify(event));
+  }
+
+  note(text: string) {
+    this.send({ type: "conversation.item.create", item: { type: "message", role: "user", content: [{ type: "input_text", text }] } });
+  }
+
+  cancel() { this.send({ type: "response.cancel" }); }
+
+  async close() {
+    if (this.closed) return;
+    this.closed = true;
+    clearInterval(this.timer);
+    this.jitter.close();
+    this.encoder.delete();
+    this.decoder.delete();
+    this.track.stop();
+    await this.connection.close();
+  }
+}

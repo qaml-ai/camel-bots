@@ -64,6 +64,8 @@ import { addressNames, names, recordOptions, RECORDING, transcriptionPrompt, typ
 import { botVoice, callVoice, DEFAULT_VOICE, OPENAI_VOICES, type VoiceCharacter } from "../shared/voices.ts";
 import { limitHit } from "../ops/limit-hits.ts";
 import { opsEvent } from "../ops/events.ts";
+import type { VoiceV2 } from "./voice-v2/index.ts";
+import { localRecording } from "./voice-v2/calls.ts";
 
 /** The bot's Voice setting (app_bots.voice; src/shared/voices.ts), else the default. */
 export async function savedVoice(db: Pick<pg.Pool, "query">, bot: string): Promise<string> {
@@ -85,10 +87,11 @@ const sessionVoice = (name: string | VoiceCharacter) => typeof name === "string"
 type Rest = Pick<DiscordRest, "get" | "post">;
 
 /** One Discord connection a call can go out on: the shared app's shard for the server, or an own app's. */
-interface Link { botUserId: Snowflake; rest: Rest; command(op: number, d: unknown): boolean }
+export interface Link { botUserId: Snowflake; rest: Rest; command(op: number, d: unknown): boolean }
 
 export interface VoiceOptions {
   db: pg.Pool;
+  v2?: VoiceV2;
   node: string;
   camelRun: CamelRunConfig;
   internalSecret: string;
@@ -135,6 +138,7 @@ interface Call {
   recording?: string | null;
   /** Started with a realtime brain: every call since realtime voice became the only voice (calls before it weren't). */
   realtime?: boolean;
+  v2?: boolean;
 }
 
 /** What ctx.voice.audio tells: the track playing (where it is), those waiting, the volume, whether it is paused. */
@@ -148,7 +152,7 @@ interface Pending { channel: Snowflake; sessionId?: string; server?: { endpoint:
 
 /** What /internal/voice takes. */
 export type VoiceRequest =
-  | { op: "join"; bot: string; app: Snowflake; guild: Snowflake; channel: Snowflake; name: string; subject: string; bucket?: string; since?: number; speak?: boolean; records?: boolean; options?: VoiceJoinOptions; prompt?: string; realtime?: RealtimeJoin }
+  | { op: "join"; v2?: boolean; bot: string; app: Snowflake; guild: Snowflake; channel: Snowflake; name: string; subject: string; bucket?: string; since?: number; speak?: boolean; records?: boolean; options?: VoiceJoinOptions; prompt?: string; realtime?: RealtimeJoin }
   | { op: "leave"; bot: string; app: Snowflake; guild: Snowflake }
   | { op: "refresh"; app: Snowflake; guild: Snowflake; session: string }
   | { op: "ended"; app: Snowflake; guild: Snowflake; session: string; voiceFailure?: boolean; dropped?: boolean };
@@ -233,6 +237,7 @@ const plainName = (name: string) => name.replace(/[@#<>*_~`|\\]/g, "").slice(0, 
 
 export class VoiceCalls {
   readonly #options: VoiceOptions;
+  private readonly v2?: VoiceV2;
   readonly #camelRun: CamelRun;
   readonly #pending = new Map<string, Pending>();
   /** Bots seen in each server's voice channels, from this node's gateways: never transcribed. */
@@ -246,6 +251,7 @@ export class VoiceCalls {
 
   constructor(options: VoiceOptions) {
     this.#options = options;
+    this.v2 = options.v2;
     this.#camelRun = new CamelRun(options.camelRun);
   }
 
@@ -270,7 +276,16 @@ export class VoiceCalls {
    * ctx.voice.join: be in `channel`, a voice channel in one of the bot's servers: talking with the people there through
    * a realtime brain with `speak`, else muted, transcribing.
    */
-  async join(bot: string, channel: Snowflake, { speak = false, options = {}, wakeWords = [], unasked = false, records = false }: { speak?: boolean; options?: CallOptions; wakeWords?: string[]; unasked?: boolean; records?: boolean } = {}): Promise<{ channel: Snowflake; guild: Snowflake }> {
+  async join(bot: string, channel: Snowflake, options?: { speak?: boolean; options?: CallOptions; wakeWords?: string[]; unasked?: boolean; records?: boolean }): Promise<{ channel: Snowflake; guild: Snowflake }> {
+    if (await this.#v2Owns(bot, undefined, true)) return this.v2!.join(bot, channel, options, (bot, channel, options) => this.#prepareJoin(bot, channel, options, true));
+    return this.#prepareJoin(bot, channel, options);
+  }
+
+  async #v2Owns(bot: string, guild?: Snowflake | null, joining = false): Promise<boolean> {
+    return Boolean(await (joining ? this.v2?.handles(bot) : this.v2?.owns(bot, guild)));
+  }
+
+  async #prepareJoin(bot: string, channel: Snowflake, { speak = false, options = {}, wakeWords = [], unasked = false, records = false }: { speak?: boolean; options?: CallOptions; wakeWords?: string[]; unasked?: boolean; records?: boolean } = {}, v2 = false): Promise<{ channel: Snowflake; guild: Snowflake }> {
     if (!isSnowflake(channel)) throw new HostError("channel must be a voice channel's id");
     const { db, directory } = this.#options;
     // Nobody used its last call there: no person asked for this one (a schedule's keep-alive), so it waits for one.
@@ -316,14 +331,14 @@ export class VoiceCalls {
       limitHit("ai_budget", bot, null);
       throw new HostError(LISTEN_CREDIT_USED);
     }
-    const realtime = speak ? await this.#realtime(bot, raw.guild_id, profile.name, options.style, wakeWords) : undefined;
+    const realtime = speak || v2 ? await this.#realtime(bot, raw.guild_id, profile.name, options.style, wakeWords) : undefined;
     if (realtime) {
       const { rows: [released] } = await this.#options.db.query<{ manifest: BotManifest }>(
         "select v.manifest from bot_versions v join bot_releases r on r.bot = v.bot and r.version = v.version where v.bot = $1", [bot]);
       realtime.voiceCharacter = released?.manifest.voiceCharacter;
     }
     const joined = await this.#toGateway(app, raw.guild_id, {
-      op: "join", bot, app, guild: raw.guild_id, channel, name: profile.name, subject: credit.subject, bucket: credit.bucket, since, ...(speak ? { speak } : {}), ...(records ? { records } : {}),
+      op: "join", ...(v2 ? { v2 } : {}), bot, app, guild: raw.guild_id, channel, name: profile.name, subject: credit.subject, bucket: credit.bucket, since, ...(speak ? { speak } : {}), ...(records ? { records } : {}),
       // Its names and the words it expects help the transcription hear them.
       options, prompt: transcriptionPrompt(profile.name, wakeWords, options.vocabulary), ...(realtime ? { realtime } : {}),
     }) as { channel: Snowflake; guild: Snowflake };
@@ -350,6 +365,7 @@ export class VoiceCalls {
    * own record (GET /guilds/{guild}/voice-states/{user}), as the bot's app sees it: for "join me".
    */
   async channelOf(bot: string, guild: Snowflake, user: Snowflake): Promise<Snowflake | null> {
+    if (await this.#v2Owns(bot, guild)) return this.v2!.channelOf(bot, guild, user);
     if (!isSnowflake(guild)) throw new HostError("guild must be a server's id");
     if (!isSnowflake(user)) throw new HostError("user must be a member's id");
     if (!(await this.#options.directory.botGuilds(bot)).includes(guild)) throw new HostError(`server ${guild} isn't one of the bot's servers`);
@@ -388,6 +404,7 @@ export class VoiceCalls {
 
   /** ctx.voice.list: the calls the bot is in now (one per server at most). */
   async list(bot: string): Promise<VoiceCallView[]> {
+    if (await this.#v2Owns(bot)) return this.v2!.list(bot);
     const { rows } = await this.#options.db.query<Call>("select * from voice_calls where bot = $1 and state = 'live' order by created_at", [bot]);
     return rows.map(call => ({ guild: call.guild, channel: call.channel, speaks: call.speak, since: new Date(call.created_at).getTime() }));
   }
@@ -397,6 +414,7 @@ export class VoiceCalls {
    * by the bot (`hold`), it doesn't join there by itself again for AUTO_JOIN.holdMs.
    */
   async leave(bot: string, guild: Snowflake | null, { hold = true }: { hold?: boolean } = {}): Promise<{ left: boolean }> {
+    if (await this.#v2Owns(bot, guild)) return this.v2!.leave(bot, guild, { hold });
     if (guild !== null && !isSnowflake(guild)) throw new HostError("guild must be a server's id");
     const { rows } = await this.#options.db.query<Call>("select * from voice_calls where bot = $1 and ($2::text is null or guild = $2)", [bot, guild]);
     if (!rows.length) return { left: false };
@@ -408,6 +426,7 @@ export class VoiceCalls {
 
   /** ctx.voice.stop: cut off what the bot is saying, in `guild` or its only call (its realtime brain goes on listening). */
   async stop(bot: string, guild: Snowflake | null): Promise<{ stopped: boolean }> {
+    if (await this.#v2Owns(bot, guild)) return this.v2!.stop(bot, guild);
     const call = await this.#botCall(bot, guild);
     if (!call.speak) return { stopped: false };
     return this.#camelRun.stopSpeaking(call.session!);
@@ -421,6 +440,7 @@ export class VoiceCalls {
    * recording people weren't told of never starts.
    */
   async recordStart(bot: string, guild: Snowflake | null, given: unknown): Promise<{ id: string; guild: Snowflake; channel: Snowflake; tracks: "mixed" | "speakers"; maxMinutes: number }> {
+    if (await this.#v2Owns(bot, guild)) return this.v2!.recordStart(bot, guild, given);
     const { tracks, maxMinutes } = recordOptions(given);
     const call = await this.#botCall(bot, guild);
     if (call.recording) throw new HostError("The bot is recording that call already: ctx.voice.record.stop() first");
@@ -460,6 +480,7 @@ export class VoiceCalls {
    * `recording` handler instead.
    */
   async recordStop(bot: string, guild: Snowflake | null): Promise<VoiceRecording> {
+    if (await this.#v2Owns(bot, guild)) return this.v2!.recordStop(bot, guild);
     const call = await this.#botCall(bot, guild);
     if (!call.recording) throw new HostError("The bot isn't recording there: ctx.voice.record.start() first");
     const { db } = this.#options;
@@ -484,6 +505,7 @@ export class VoiceCalls {
 
   /** ctx.voice.record.get: one of the bot's recordings again, while camelRun keeps it. */
   async recording(bot: string, id: string): Promise<VoiceRecording> {
+    if (this.v2 && localRecording(id)) return this.v2!.recording(bot, id);
     const row = await this.#recordingRow(bot, id);
     if (row.state === "recording") throw new HostError("That recording is still going: ctx.voice.record.stop() first");
     const view = await this.#camelRun.recording(id).catch(() => null);
@@ -493,6 +515,7 @@ export class VoiceCalls {
 
   /** ctx.voice.record.delete: delete one of the bot's recordings now, rather than when it expires. */
   async deleteRecording(bot: string, id: string): Promise<{ deleted: boolean }> {
+    if (this.v2 && localRecording(id)) return this.v2!.deleteRecording(bot, id);
     const { rows: [row] } = await this.#options.db.query<RecordingRow>("select * from voice_recordings where id = $1 and bot = $2", [id, bot]);
     if (!row) return { deleted: false };
     if (row.state === "recording") throw new HostError("That recording is still going: ctx.voice.record.stop() first");
@@ -504,6 +527,7 @@ export class VoiceCalls {
 
   /** One of a recording's files, for the event's files (`maxBytes`: what the event has room for). */
   async recordingFile(bot: string, id: string, name: string, maxBytes: number): Promise<Uint8Array> {
+    if (this.v2 && localRecording(id)) return this.v2!.recordingFile(bot, id, name, maxBytes);
     await this.#recordingRow(bot, id);
     return this.#camelRun.recordingFile(id, name, maxBytes);
   }
@@ -515,6 +539,11 @@ export class VoiceCalls {
   async forgetRecordings(bot: string): Promise<void> {
     const { rows } = await this.#options.db.query<RecordingRow>("select * from voice_recordings where bot = $1", [bot]);
     for (const row of rows) {
+      if (this.v2 && localRecording(row.id)) {
+        if (row.state === "recording") await this.leave(bot, row.guild, { hold: false });
+        await this.v2.deleteRecording(bot, row.id);
+        continue;
+      }
       try {
         if (row.state === "recording") await this.#camelRun.stopRecording(row.session).catch(() => {});
         await this.#camelRun.deleteRecording(row.id);
@@ -604,6 +633,7 @@ export class VoiceCalls {
    * budget as its speech is), after what it is saying (`interrupt`: at once), in `guild` or its only call.
    */
   async say(bot: string, guild: Snowflake | null, text: string, options: { interrupt?: boolean } = {}): Promise<{ queued: number }> {
+    if (await this.#v2Owns(bot, guild)) return this.v2!.say(bot, guild, text, options);
     const call = await this.#talkingCall(bot, guild);
     const { queued } = await this.#output(() => this.#camelRun.say(call.session!, { text, ...(options.interrupt ? { interrupt: true } : {}) }));
     log("voice_say", { bot, guild: call.guild, session: call.session, chars: text.length, interrupt: Boolean(options.interrupt) });
@@ -612,6 +642,7 @@ export class VoiceCalls {
 
   /** ctx.voice.prompt: the call's voice model speaks up on its own about `instructions`, in its own words. */
   async prompt(bot: string, guild: Snowflake | null, instructions: string, options: { interrupt?: boolean } = {}): Promise<{ queued: number }> {
+    if (await this.#v2Owns(bot, guild)) return this.v2!.prompt(bot, guild, instructions, options);
     const call = await this.#talkingCall(bot, guild);
     const { queued } = await this.#output(() => this.#camelRun.promptVoice(call.session!, { instructions, ...(options.interrupt ? { interrupt: true } : {}) }));
     log("voice_prompt", { bot, guild: call.guild, session: call.session, chars: instructions.length });
@@ -620,6 +651,7 @@ export class VoiceCalls {
 
   /** ctx.voice.play: queue audio in the call, by https URL (camelRun reads it as it plays) or as the file's bytes. */
   async play(bot: string, guild: Snowflake | null, source: { url: string } | { bytes: Uint8Array }, options: { title?: string; next?: boolean; volume?: number } = {}): Promise<{ track: string; position: number }> {
+    if (await this.#v2Owns(bot, guild)) return this.v2!.play(bot, guild, source, options);
     const call = await this.#talkingCall(bot, guild);
     const queued = await this.#output(() => this.#camelRun.playAudio(call.session!, source, options));
     log("voice_play", { bot, guild: call.guild, session: call.session, track: queued.track.id, source: queued.track.source });
@@ -628,6 +660,7 @@ export class VoiceCalls {
 
   /** ctx.voice.audio: what the call plays and has waiting, after `action` (pause, resume, skip, stop) and `volume`. */
   async audio(bot: string, guild: Snowflake | null, control?: { action?: "pause" | "resume" | "skip" | "stop"; volume?: number }): Promise<VoiceAudio> {
+    if (await this.#v2Owns(bot, guild)) return this.v2!.audio(bot, guild, control);
     const call = await this.#talkingCall(bot, guild);
     const state = await this.#output(() => this.#camelRun.audio(call.session!, control));
     const track = (entry: VoiceTrack) => ({ id: entry.id, title: entry.title });
@@ -818,6 +851,7 @@ export class VoiceCalls {
   }
 
   async #join(link: Link, request: Extract<VoiceRequest, { op: "join" }>): Promise<{ channel: Snowflake; guild: Snowflake }> {
+    if (this.v2 && request.v2) return this.v2.joinGateway(link, request, noticeText(request.name, request.speak === true, request.records === true));
     const { db } = this.#options;
     const { bot, app, guild, channel } = request;
     // Claim under the same lock as removal/blocking, so a delayed gateway request cannot join after removal.
@@ -837,6 +871,7 @@ export class VoiceCalls {
         const other = await this.#options.directory.bot(call.bot);
         throw new HostError(sharedAppBusy(other?.name ?? null, request.name, this.#options.publicUrl));
       }
+      if (call.v2) throw new HostError("Leave the current v2 call before changing its voice service");
       if (call.state === "joining") throw new HostError("The bot is joining voice in this server already");
       // Already in: a move. Discord answers with the bot's new channel, which is forwarded to camelRun (`#self`).
       if (call.channel !== channel && !link.command(GatewayOp.VOICE_STATE_UPDATE, joinOp(guild, channel, call.speak))) {
@@ -1015,6 +1050,7 @@ export class VoiceCalls {
    * state and voice server (a join's answers, or changes to forward), and bots in voice (to ignore).
    */
   dispatch(app: Snowflake, type: string, data: unknown): void {
+    if (this.v2?.dispatch(app, type, data)) return;
     if (type === "GUILD_CREATE") {
       const guild = data as { id?: Snowflake; unavailable?: boolean; voice_states?: Array<{ user_id: Snowflake; member?: { user?: RawUser } }> };
       for (const state of guild?.unavailable ? [] : guild?.voice_states ?? []) {
@@ -1218,6 +1254,12 @@ export class VoiceCalls {
     const body = await request.text();
     if (!verifyWebhook(body, request.headers, this.#options.webhookSecret)) return new Response("bad signature", { status: 400 });
     const event = JSON.parse(body) as { id: string; type: string; created?: number; data: Record<string, any> };
+    if (await this.v2?.webhook(event)) {
+      if (event.type === "voice.session.ended" && typeof event.data.metadata?.botId === "string") {
+        await this.#spentRest(event.data.metadata.botId, event.data.session, Number(event.data.costUsd));
+      }
+      return new Response(null, { status: 204 });
+    }
     const data = event.data ?? {};
     if (event.type === "voice.utterance") await this.#utterance(event.id, data);
     else if (event.type === "voice.session.error" && data.code === "credentials_needed") {
@@ -1455,8 +1497,11 @@ export class VoiceCalls {
       const speak = manifest.speak === true;
       // A version that doesn't record stops the recording (to its recording handler, if it has one).
       if (call.recording && manifest.recordVoice !== true) {
-        const view = await this.#camelRun.stopRecording(call.session!).catch(() => null);
-        if (view?.state === "ready") await this.#recordingWebhook(`released:${view.id}`, { recording: view });
+        if (this.v2 && call.v2) await this.v2.recordStop(bot, call.guild);
+        else {
+          const view = await this.#camelRun.stopRecording(call.session!).catch(() => null);
+          if (view?.state === "ready") await this.#recordingWebhook(`released:${view.id}`, { recording: view });
+        }
         await this.#botLog(bot, "info", `camel: stopped recording in voice channel ${call.channel}: its new version doesn't record`);
       }
       // As it is: listening still, and talking (realtime) or muted as its manifest says.
@@ -1502,7 +1547,7 @@ interface RecordingRow {
 }
 
 /** What camel tells a voice channel as a recording starts. */
-const recordingNotice = (name: string, maxMinutes: number) =>
+export const recordingNotice = (name: string, maxMinutes: number) =>
   `**${plainName(name)}** is recording this voice channel now: everyone's voice here is saved as audio (for up to ${maxMinutes} minutes), ` +
   "and the bot's owner decides what is done with it. Leave the channel if you don't want to be recorded.";
 

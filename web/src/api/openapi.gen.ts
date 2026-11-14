@@ -2681,6 +2681,8 @@ export interface components {
             app: components["schemas"]["BotApp"] | null;
             /** @description People can talk to it in their DMs with camelBot now, with no server: on the shared camel app, released with the manifest's dmChat (or carried over from before it), a message handler, and not paused. Always false under its own app */
             chatsInDms: boolean;
+            /** @description Use the v2 voice service for Discord calls */
+            voiceV2?: boolean;
             /** @description The voice it speaks in, in voice calls: one of rachel, aria, laura, alice, lily, roger, will, brian, george, charlie (rachel unless its owner picked another). Its code's ctx.voice.join({ voice }) wins */
             voice: string;
             /** @description The released manifest voice character, overriding the saved Voice setting */
@@ -2936,6 +2938,8 @@ export interface components {
             avatarColor?: string | null;
             /** @description Only a bot on the camel app (409 own_app): a picture shown in place of its emoji (a data: URI: PNG, JPEG or GIF, 700 KB at most); null: its emoji again */
             picture?: string | null;
+            /** @description Use the v2 voice service for Discord calls */
+            voiceV2?: boolean;
             /** @description The voice it speaks in, in voice calls */
             voice?: string;
         };

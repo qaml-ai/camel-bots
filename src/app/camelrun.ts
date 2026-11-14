@@ -468,6 +468,18 @@ export class CamelRun {
     return (await this.call<VoiceSessionCreated>("POST", "/v1/voice/sessions", { body, ...(signal ? { signal } : {}) }))!;
   }
 
+  async createVoiceCall(body: VoiceCallInput): Promise<{ id: string; connect: { sdpAnswer: string } }> {
+    return (await this.call<{ id: string; connect: { sdpAnswer: string } }>("POST", "/v1/voice/sessions", { body, signal: AbortSignal.timeout(12_000) }))!;
+  }
+
+  async endVoiceCall(id: string, reason: string): Promise<void> {
+    await this.call("POST", `/v1/voice/sessions/${encodeURIComponent(id)}/end`, { body: { reason }, ok404: true, signal: AbortSignal.timeout(12_000) });
+  }
+
+  async updateVoiceCall(id: string, body: { speakers?: Record<string, string>; metadata?: Record<string, unknown> }): Promise<void> {
+    await this.call("PATCH", `/v1/voice/sessions/${encodeURIComponent(id)}`, { body, signal: AbortSignal.timeout(12_000) });
+  }
+
   /** Forward what changed in Discord's answers (a new voice server, a move, a new session), or the bots to ignore. */
   async updateVoiceSession(id: string, body: { discord?: { channelId?: string; sessionId?: string; endpoint?: string | null; token?: string }; ignoreUserIds?: string[]; speakers?: Record<string, string> }): Promise<void> {
     await this.call("PATCH", `/v1/voice/sessions/${encodeURIComponent(id)}`, { body, ok404: true });
@@ -532,6 +544,12 @@ export interface CamelRunRecording {
  * POST /v1/speech's body, as camel-bots sends it (camelRun's docs/guides/voice.md, "Speech on its own"): no `speech`
  * (providers and their voices), so OpenAI's text to speech says it, in `voice`.
  */
+export interface VoiceCallInput {
+  agent: string; provider: "openai"; sdp: string; subject: string; bucket?: string;
+  context?: Record<string, unknown>; metadata?: Record<string, unknown>; speakers?: Record<string, string>;
+  maxMinutes?: number; instructions?: string; language?: string; voice?: string; model?: string;
+}
+
 export interface SpeechRequest {
   text: string; voice?: string; format?: "wav" | "pcm";
   subject?: string; bucket?: string; context?: Record<string, unknown>;

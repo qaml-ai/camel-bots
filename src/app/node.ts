@@ -57,7 +57,8 @@ import { Feeds } from "./feeds.ts";
 import { Scheduler, Schedules, reportAlarmRepair } from "./schedules.ts";
 import { BotSecrets } from "./bot-secrets.ts";
 import { Inbox } from "./inbox.ts";
-import { VoiceCalls } from "./voice.ts";
+import { VoiceCalls, type VoiceOptions } from "./voice.ts";
+import { createVoiceV2, voiceV2Rpc } from "./voice-v2/index.ts";
 import { PresenceReader } from "./presence.ts";
 import { registerGateway } from "./gateway-nodes.ts";
 import { Versions } from "./versions.ts";
@@ -578,7 +579,7 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
     }
     : undefined;
   // Listening in voice (VOICE=on): the inbox and REST clients it uses are made below, before anything can call it.
-  const voice: VoiceCalls | undefined = config.voice ? new VoiceCalls({
+  const voiceOptions: VoiceOptions | undefined = config.voice ? {
     db, node: config.node, camelRun: camelRunConfig, internalSecret: config.internalSecret, sharedAppId: config.discord.applicationId, directory,
     restOf: bot => restOf(bot), accept: (key, events): Promise<boolean> => inbox.accept(key, events),
     webhookSecret: config.voice.webhookSecret, ...(config.voice.joinTimeoutMs ? { joinTimeoutMs: config.voice.joinTimeoutMs } : {}),
@@ -589,7 +590,9 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
     },
     realtimeAgent: (bot, guild) => agents.voiceAgent(bot, guild),
     previewAgent: (bot, manifest, preview) => agents.previewVoiceAgent(bot, manifest, preview),
-  }) : undefined;
+  } : undefined;
+  const v2 = voiceOptions && createVoiceV2({ ...voiceOptions, camelRun: new CamelRun(camelRunConfig), objects: config.objects, outbound });
+  const voice = voiceOptions && new VoiceCalls({ ...voiceOptions, v2 });
   // Members' presences (src/discord/presences.ts): kept by the gateway node holding the connection (the shared app's
   // shard's, with SHARED_PRESENCE, or an own app's: AppGateways, made below), and read from any node.
   const presenceBudget = new PresenceBudget();
@@ -741,6 +744,7 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
     if (path === "/internal/preview-query") return json(await dispatcher.previewQueryAnswer({ store: String(body.store), sql: String(body.sql), params: body.params ?? [], ...(typeof body.deadline === "number" ? { deadline: body.deadline } : {}) }, Number(body.hops) || 0));
     if (path === "/internal/destroy") { await dispatcher.destroy(String(body.id), Number(body.hops) || 0); return new Response(null, { status: 204 }); }
     if (path === "/internal/presence") return json(await presenceReader.handle(body));
+    if (path === "/internal/voice-v2") return v2 ? json({ result: await v2.handle(voiceV2Rpc(body)) }) : new Response("not found", { status: 404 });
     if (path === "/internal/voice") return voice ? json(await voice.handle(body)) : new Response("not found", { status: 404 });
     if (path === "/internal/export") return new Response(await dispatcher.exportDatabase(String(body.bot), Number(body.hops) || 0), { headers: { "content-type": "application/vnd.sqlite3" } });
     // Local administration until the builder exists (scripts/release.ts).
@@ -1462,6 +1466,7 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
       // Leased: no longer chosen for any connection, and any take under way finished, before the handoff.
       await leases?.leave().catch(error => console.error(JSON.stringify({ type: "gateway_leave_failed", error: (error as Error).message })));
       await sharedTick;
+      await v2?.close();
       // Resumable, so the next node to start the shared app's shards resumes them and misses nothing. Each lease goes as
       // soon as its session is saved, for the other gateway nodes to take at their next tick; the messages still being
       // handled here finish after (below). Waiting for them first kept a node's every connection closed for 32 s behind
@@ -1525,6 +1530,7 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
       if (ownsPool) await db.end();
     },
     async crash() {
+      await v2?.close();
       clearTimeout(smokeTimer);
       stopTaking();
       await feeds.stop();
