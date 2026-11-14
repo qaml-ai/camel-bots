@@ -510,9 +510,19 @@ logs for detail they don't keep, or for anything older than their windows.
 
 ### Bot managers
 
-Every bot has a persistent manager, created on its first `work_on_bot` brief. The builder coordinates the person,
-settings and releases; its `/bot` mount is read-only and its save/use_template calls are refused. Managers write,
-check, preview and save draft code. Sharing controls who can send briefs, not whether a manager is used. Unsharing
-revokes former collaborators and their pending/running work while preserving the owner's manager and history.
-Existing builder mounts are reconciled read-only at startup and on setup/open/brief submission. Existing worker
-jobs may finish; manager dispatch waits for them. This is unconditional and does not change the configured model.
+An unshared bot can be edited directly: `open_bot` restores a writable builder mount only when no manager briefs
+are queued/running and no legacy worker holds the bot. Before that mount is restored, the idle manager's draft
+mount is removed. Its history, saved code and brief records stay. Shared bots retain a single manager writer.
+
+`work_on_bot` remains available for background work on unshared bots and is required for shared bots. Dispatch
+claims the brief before revoking the owner's builder write mount under the builder's mount lock, then mounts the
+manager's draft. An open already in flight finishes before that revocation; subsequent opens see the claimed
+brief and stay read-only. Mount-reconciliation failures prevent dispatch from mounting or prompting a writer.
+Unsharing removes former collaborators and their work, preserving the owner's pending briefs and manager history.
+Startup and setup reconcile current access and writer state, so an old read-only mount does not strand an idle bot.
+
+A run beyond its 900-second runtime limit plus a minute to settle is cancelled by request id. An uncertain abort
+keeps the brief claimed; only a completed request releases it and advances the queue. The timeout is reported as
+incomplete work with its cost, not a finished build. Clearly empty placeholder results also fail; informational
+no-change results and questions remain valid. Sweeps traverse all open briefs in batches rather than repeatedly
+checking only the oldest 200. These changes do not change the configured model.

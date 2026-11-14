@@ -378,7 +378,7 @@ test("the web API: sign-in, owners only, drafts, preview isolation, release and 
   const [draftVolume] = camelRun.volumes.keys();
   // The draft is a camelRun project, made once by its key (`bot-<id>`, with the environment's part off production).
   assert.equal(camelRun.calls.find(entry => entry.method === "POST" && entry.path === "/v1/volumes")!.body.key, draftKey(publicUrl, bot.id));
-  assert.deepEqual(agent.mounts, [{ volumeId: draftVolume, path: "/bot", mode: "ro" }, { volumeId: agent.mounts[1].volumeId, path: "/workspace", mode: "rw" }]);
+  assert.deepEqual(agent.mounts, [{ volumeId: draftVolume, path: "/bot", mode: "rw" }, { volumeId: agent.mounts[1].volumeId, path: "/workspace", mode: "rw" }]);
   const volume = camelRun.volumes.get(draftVolume)!;
   assert.deepEqual([...volume.files.keys()], ["/bot.ts"]);
   assert.equal(volume.files.get("/bot.ts")!.content.toString(), (await call(ana, "GET", `/api/bots/${bot.id}/files/bot.ts`)).body.content);

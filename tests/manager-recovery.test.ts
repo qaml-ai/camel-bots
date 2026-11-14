@@ -14,6 +14,10 @@ test("manager answers reject explicit placeholders while retaining informational
   }
   assert.equal(answerOf(record({ ...output, summary: "The existing /roll command already meets the requested behavior." })).status, "done");
   assert.equal(answerOf(record({ ...output, questions: ["Which server?"] })).status, "asked_back");
+  for (const malformed of [{}, { ...output, questions: null }, { ...output, saved: "true" }]) assert.equal(answerOf(record(malformed)).status, "failed");
+  const failedChecks = answerOf(record({ ...output, summary: "Checks found a type error", checks: "failed", status: "completed" }));
+  assert.equal(failedChecks.status, "failed");
+  assert.equal(failedChecks.answer.status, "failed");
   assert.equal(answerOf({ ...record(output), status: "failed", outcome: { error: "provider failed", result: { output } } }).status, "failed");
 });
 

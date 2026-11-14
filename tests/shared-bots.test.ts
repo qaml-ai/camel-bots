@@ -973,3 +973,33 @@ test("a compaction failure and a placeholder each notify the requester while a b
   assert.equal((await db.query("select count(*)::int as n from manager_briefs where bot = $1", [bot])).rows[0].n, 3);
   await api("ana", "DELETE", `/api/bots/${bot}`);
 });
+
+test("a concurrent open cannot restore direct writes during handoff, and both transitions preserve draft files", async () => {
+  const bot = (await call("create_bot", { name: "direct-handoff", description: "One draft writer" }, builders.ana)).value.bot.id;
+  const volume = await draftVolume(bot);
+  const files = camelRun.volumes.get(volume)!;
+  files.files.set("/NOTES.md", { content: Buffer.from("Owner's direct edits must survive"), version: ++files.seq });
+  assert.equal(mountOf(builders.ana.agent)?.mode, "rw");
+  const revoke = camelRun.hold("PUT", new RegExp(`/v1/agents/${builders.ana.agent}/mounts$`));
+  const sending = call("work_on_bot", { bot, task: "Keep the direct changes and add a command" }, builders.ana, { run: runOf("ana", "add a command") });
+  await revoke.arrived;
+  const opening = call("open_bot", { bot }, builders.ana);
+  revoke.release();
+  const [sent, opened] = await Promise.all([sending, opening]);
+  assert.equal(sent.error, false, sent.value);
+  assert.equal(opened.error, false, opened.value);
+  const { agentId, brief } = sent.value;
+  assert.equal(mountOf(builders.ana.agent)?.mode, "ro");
+  assert.equal(mountOf(agentId)?.volumeId, volume);
+  assert.equal(files.files.get("/NOTES.md")!.content.toString(), "Owner's direct edits must survive");
+  files.files.set("/NOTES.md", { content: Buffer.from("Manager preserved the direct changes"), version: ++files.seq });
+  endBrief(agentId, brief, { summary: "Added a command", checks: "passed", saved: true, questions: [] });
+  await until(async () => (await briefOf(brief)).state === "delivered", "handoff completed");
+  await call("open_bot", { bot }, builders.ana);
+  assert.equal(mountOf(agentId), undefined);
+  assert.equal(mountOf(builders.ana.agent)?.mode, "rw");
+  assert.equal(files.files.get("/NOTES.md")!.content.toString(), "Manager preserved the direct changes");
+  const formerManager = { subject: USERS.ana.id, agent: agentId, context: { builder: "manager", bot } };
+  assert.match((await call("save", {}, formerManager, { run: brief })).value, /only in a brief's run/);
+  await api("ana", "DELETE", `/api/bots/${bot}`);
+});

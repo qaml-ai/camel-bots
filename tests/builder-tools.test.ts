@@ -143,7 +143,7 @@ test("create_bot: on the camel app by name, or under the person's own app; opene
   const made = await tool("create_bot", { description: "Rolls dice", name: "Dice Roller", emoji: "🎲" }, { key: "call-1" });
   assert.equal(made.error, false, made.value);
   dice = made.value.bot.id;
-  assert.deepEqual({ ...made.value, bot: undefined }, { bot: undefined, created: true, emoji: "🎲", opened: true, files: ["bot.ts"], notes: null, status: "draft", app: null, testServer: MADE_UP, manager: made.value.manager });
+  assert.deepEqual({ ...made.value, bot: undefined }, { bot: undefined, created: true, emoji: "🎲", opened: true, files: ["bot.ts"], notes: null, status: "draft", app: null, testServer: MADE_UP });
   await new Promise(resolve => setTimeout(resolve, 100));
   assert.equal((await db.query("select count(*)::int as n from builder_calls where key = 'old:1'")).rows[0].n, 0);
   assert.equal(made.value.bot.name, "dice-roller");

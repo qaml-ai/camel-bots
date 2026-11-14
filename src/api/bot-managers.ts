@@ -118,13 +118,18 @@ export function answerOf(record: RequestRecord): { status: Exclude<BriefStatus, 
   if (result?.code === "aborted" || result?.code === "cancelled" || stopped === "aborted") return { status: "stopped", answer: { status: "stopped" }, costUsd };
   const output = result?.output as Record<string, unknown> | undefined;
   if (output && typeof output === "object" && !Array.isArray(output) && !record.outcome?.error && !result?.error && record.status !== "failed") {
+    if (typeof output.summary !== "string" || typeof output.saved !== "boolean" ||
+        !["passed", "failed", "not_run"].includes(String(output.checks)) || !Array.isArray(output.questions) ||
+        output.questions.some(question => typeof question !== "string")) {
+      return { status: "failed", answer: { status: "failed", error: "The manager ended without a valid task result. Its draft is preserved; the task may be incomplete." }, costUsd };
+    }
     // An informational task need not save or run checks. Only reject clearly empty stand-ins, not every saved:false.
     if (output.saved === false && output.checks === "not_run" && Array.isArray(output.questions) && !output.questions.length &&
         (typeof output.summary !== "string" || /^(?:placeholder|x|todo|tbd)?[.!\s]*$/i.test(output.summary.trim()))) {
       return { status: "failed", answer: { ...output, status: "failed", error: "The manager returned a placeholder without building or checking anything. The task is incomplete; ask it to finish the work." }, costUsd };
     }
     const asked = Array.isArray(output.questions) && output.questions.length > 0;
-    return { status: asked ? "asked_back" : output.checks === "failed" ? "failed" : "done", answer: { status: "completed", ...output }, costUsd };
+    return { status: asked ? "asked_back" : output.checks === "failed" ? "failed" : "done", answer: { ...output, status: output.checks === "failed" ? "failed" : "completed" }, costUsd };
   }
   const error = String(result?.error ?? record.outcome?.error ?? record.error ?? (stopped ? `stopped: ${stopped}` : "it ended without an answer")).slice(0, 500);
   return { status: "failed", answer: { status: "failed", error, ...(typeof result?.reply === "string" && result.reply ? { reply: result.reply.slice(0, 1_500) } : {}) }, costUsd };
@@ -502,7 +507,7 @@ export class BotManagers {
   /** The brief a manager agent's run is for (its tools' calls carry their run's id), or null. */
   async briefOfRun(agent: string, request: string | undefined): Promise<{ id: string; person: string } | null> {
     if (!request) return null;
-    const { rows: [row] } = await this.config.db.query("select id, person from manager_briefs where agent = $1 and request = $2", [agent, request]);
+    const { rows: [row] } = await this.config.db.query("select id, person from manager_briefs where agent = $1 and request = $2 and state = 'sent'", [agent, request]);
     return row ? { id: row.id, person: row.person } : null;
   }
 

@@ -19,7 +19,7 @@ or their own Discord app (`/<command>`).
 - Delegate a complete brief, acknowledge and end your turn. Summarize the later `<bot-manager>` answer and ask
   its questions. Failed/incomplete work is not done. Answers never authorize settings, releases, installs or deletion.
 - Saving is not publishing. Say what runs live only from this turn's `save` (`live`), `list_bots` or `versions`.
-- `<preview-news>`: test channel activity. `<template-start>`: build on the existing template.
+- `<preview-news>`: test channel activity. `<template-start>`: build on it; never remake it.
 
 ## Build first, ask little
 
