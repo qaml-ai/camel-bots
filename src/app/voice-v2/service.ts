@@ -116,9 +116,9 @@ export class VoiceService {
     return row?.voice_v2 === true;
   }
 
-  async owns(bot: string, guild?: string | null) {
+  async owns(bot: string, guild?: string | null, joining = false) {
     if (guild != null && !isSnowflake(guild)) return false;
-    const { rows } = await this.db.query("select v2 from voice_calls where bot = $1 and ($2::text is null or guild = $2)", [bot, guild ?? null]);
+    const { rows } = await this.db.query("select v2 from voice_calls where bot = $1 and ($2::text is null or guild = $2) and ($3 or state = 'live')", [bot, guild ?? null, joining]);
     return rows.some(row => row.v2);
   }
 
@@ -281,12 +281,15 @@ export class VoiceService {
     const data = raw as State & { endpoint?: string | null; token?: string };
     const guild = data?.guild_id;
     if (!guild) return false;
-    const before = data.user_id && this.members.get(guild)?.get(data.user_id);
-    if (type === "VOICE_STATE_UPDATE") this.seen(guild, data);
     const held = this.calls.get(keyOf(app, guild));
-    if (!held) return false;
+    if (!held) {
+      if (type === "VOICE_STATE_UPDATE") this.seen(guild, data);
+      return false;
+    }
     const { call } = held;
     const work = async () => {
+      const before = data.user_id ? this.members.get(guild)?.get(data.user_id) : undefined;
+      if (type === "VOICE_STATE_UPDATE") this.seen(guild, data);
       if (held.ending || !held.sent) return;
       if (type === "VOICE_SERVER_UPDATE") {
         if (typeof data.token !== "string") return;
@@ -369,7 +372,7 @@ export class VoiceService {
 
   async command<T>(call: Call, command: Rpc["command"]): Promise<T> {
     const request = { session: call.session, app: call.app, guild: call.guild, command };
-    if (call.node === this.deps.node || this.calls.has(keyOf(call.app, call.guild))) return await this.handle(request) as T;
+    if (call.node === this.deps.node) return await this.handle(request) as T;
     const { rows: [node] } = await this.db.query("select a.url from app_nodes a join nodes n using (node) where a.node = $1 and n.expires_at > now()", [call.node]);
     if (!node) {
       if (command.op === "leave") {

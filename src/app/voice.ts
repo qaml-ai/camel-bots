@@ -252,6 +252,7 @@ export class VoiceCalls {
   constructor(options: VoiceOptions) {
     this.#options = options;
     this.v2 = options.v2;
+    this.v2?.bindJoin((bot, channel, options) => this.#prepareJoin(bot, channel, options, true));
     this.#camelRun = new CamelRun(options.camelRun);
   }
 
@@ -277,12 +278,12 @@ export class VoiceCalls {
    * a realtime brain with `speak`, else muted, transcribing.
    */
   async join(bot: string, channel: Snowflake, options?: { speak?: boolean; options?: CallOptions; wakeWords?: string[]; unasked?: boolean; records?: boolean }): Promise<{ channel: Snowflake; guild: Snowflake }> {
-    if (await this.#v2Owns(bot, undefined, true)) return this.v2!.join(bot, channel, options, (bot, channel, options) => this.#prepareJoin(bot, channel, options, true));
+    if (await this.#v2Owns(bot, undefined, true)) return this.v2!.join(bot, channel, options);
     return this.#prepareJoin(bot, channel, options);
   }
 
-  async #v2Owns(bot: string, guild?: Snowflake | null, joining = false): Promise<boolean> {
-    return Boolean(await (joining ? this.v2?.handles(bot) : this.v2?.owns(bot, guild)));
+  async #v2Owns(bot: string, guild?: Snowflake | null, joining = false, includeJoining = false): Promise<boolean> {
+    return Boolean(await (joining ? this.v2?.handles(bot) : this.v2?.owns(bot, guild, includeJoining)));
   }
 
   async #prepareJoin(bot: string, channel: Snowflake, { speak = false, options = {}, wakeWords = [], unasked = false, records = false }: { speak?: boolean; options?: CallOptions; wakeWords?: string[]; unasked?: boolean; records?: boolean } = {}, v2 = false): Promise<{ channel: Snowflake; guild: Snowflake }> {
@@ -414,7 +415,7 @@ export class VoiceCalls {
    * by the bot (`hold`), it doesn't join there by itself again for AUTO_JOIN.holdMs.
    */
   async leave(bot: string, guild: Snowflake | null, { hold = true }: { hold?: boolean } = {}): Promise<{ left: boolean }> {
-    if (await this.#v2Owns(bot, guild)) return this.v2!.leave(bot, guild, { hold });
+    if (await this.#v2Owns(bot, guild, false, true)) return this.v2!.leave(bot, guild, { hold });
     if (guild !== null && !isSnowflake(guild)) throw new HostError("guild must be a server's id");
     const { rows } = await this.#options.db.query<Call>("select * from voice_calls where bot = $1 and ($2::text is null or guild = $2)", [bot, guild]);
     if (!rows.length) return { left: false };
@@ -1216,7 +1217,7 @@ export class VoiceCalls {
       return;
     }
     const call = await this.#call(app, guild);
-    if (!call?.session) return;
+    if (!call?.session || call.v2) return;
     if (!channel) {
       // Disconnected by someone, or the channel deleted: end the session (camelRun would, after waiting for new credentials).
       await this.#leave(null, app, guild, { bot: call.bot, reason: "kicked" });
@@ -1233,7 +1234,7 @@ export class VoiceCalls {
   /** Another bot came into a call's channel: camelRun stops counting or transcribing it. */
   async #ignoreBot(app: Snowflake, guild: Snowflake, channel: Snowflake, user: Snowflake): Promise<void> {
     const call = await this.#call(app, guild);
-    if (!call?.session || call.channel !== channel || call.ignore.includes(user) || call.ignore.length >= 50) return;
+    if (!call?.session || call.v2 || call.channel !== channel || call.ignore.includes(user) || call.ignore.length >= 50) return;
     const ignore = [...call.ignore, user];
     await this.#camelRun.updateVoiceSession(call.session, { ignoreUserIds: ignore });
     await this.#options.db.query("update voice_calls set ignore = $3 where app = $1 and guild = $2", [app, guild, JSON.stringify(ignore)]);

@@ -29,6 +29,7 @@ export class OpenAIPeer {
   private open = false;
 
   constructor(pcm: (frame: Uint8Array) => void, event: (event: PeerEvent) => void, failed: (reason: string) => void) {
+    void this.connected.promise.catch(() => {});
     this.connection.addTransceiver(this.track, { direction: "sendrecv" });
     this.jitter = new JitterBuffer((_ssrc, packet) => {
       try {
@@ -51,7 +52,10 @@ export class OpenAIPeer {
       if (state === "open") {
         this.open = true;
         this.connected.resolve();
-        this.timer = setInterval(() => this.sendFrame(), 20);
+        this.timer = setInterval(() => {
+          try { this.sendFrame(); }
+          catch { failed("OpenAI Opus encoding or RTP sending failed"); }
+        }, 20);
       }
       if (state === "closed" && !this.closed) failed("OpenAI events channel closed");
     });
@@ -108,6 +112,7 @@ export class OpenAIPeer {
   async close() {
     if (this.closed) return;
     this.closed = true;
+    this.connected.reject(new Error("OpenAI WebRTC closed before connecting"));
     clearInterval(this.timer);
     this.jitter.close();
     this.encoder.delete();

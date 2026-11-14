@@ -1,17 +1,23 @@
 import { HostError } from "../../discord/index.ts";
 import type { BotHost, VoiceRecording } from "../../types.ts";
 import type { Link, VoiceAudio, VoiceCalls } from "../voice.ts";
+import { EVENT_FILES } from "../../runtime/index.ts";
+import { botCreditNow } from "../credits.ts";
 import { joinOptions } from "../voice-options.ts";
 import { decodeAudio } from "./media/audio-decode.ts";
 import { recordingPrefix, type Join, type VoiceService } from "./service.ts";
 
 export class VoiceHost {
   private readonly service: VoiceService;
+  private joinCall?: VoiceCalls["join"];
 
   constructor(service: VoiceService) { this.service = service; }
 
-  join(bot: string, channel: string, options: Parameters<VoiceCalls["join"]>[2], prepared: VoiceCalls["join"]) {
-    return prepared(bot, channel, options);
+  bindJoin(join: VoiceCalls["join"]) { this.joinCall = join; }
+
+  join(bot: string, channel: string, options: Parameters<VoiceCalls["join"]>[2]) {
+    if (!this.joinCall) throw new HostError("The voice gateway is not attached");
+    return this.joinCall(bot, channel, options);
   }
   joinGateway(link: Link, request: Join, notice: string) { return this.service.joinGateway(link, request, notice); }
   channelOf(bot: string, guild: string, user: string) { return this.service.channelOf(bot, guild, user); }
@@ -108,11 +114,11 @@ export class VoiceHost {
     return bytes;
   }
 
-  voiceHost(app: string, bot: string, link: Link, join: VoiceCalls["join"], maxBytes: number): BotHost["voice"] {
+  voiceHost(_app: string, bot: string, _link: Link): BotHost["voice"] {
     return {
       join: (channel, options) => {
         if (!channel) throw new HostError("Choose a voice channel to join");
-        return this.join(bot, channel, { options: joinOptions(options) }, join);
+        return this.join(bot, channel, { options: joinOptions(options) });
       },
       channelOf: (user, guild) => {
         if (!guild) throw new HostError("Pass the server's id");
@@ -130,11 +136,8 @@ export class VoiceHost {
         stop: guild => this.recordStop(bot, guild),
         get: id => this.recording(bot, id),
         delete: id => this.deleteRecording(bot, id),
-        file: (id, name) => this.recordingFile(bot, id, name, maxBytes),
+        file: (id, name) => this.recordingFile(bot, id, name, EVENT_FILES.bytes),
       },
     };
   }
 }
-
-import { botCreditNow } from "../credits.ts";
-

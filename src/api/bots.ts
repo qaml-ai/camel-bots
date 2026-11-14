@@ -877,7 +877,7 @@ export class Bots {
       } : null,
       chatsInDms: row.chats_in_dms,
       // River and Daniel are the voices they sound the same as; one since dropped from the list is the default's.
-      voiceV2: row.voice_v2,
+      ...(row.voice_v2 ? { voiceV2: true } : {}),
       voice: (row.voice && botVoice(row.voice)?.id) || DEFAULT_VOICE,
       ...(row.released_manifest?.voiceCharacter ? { voiceCharacter: row.released_manifest.voiceCharacter } : {}),
       ...(row.safety_limits ? { safetyLimits: { ...safetyLimitsFrom(row.safety_limits), setBy: row.safety_set_by, setAt: iso(row.safety_set_at) } } : {}),
