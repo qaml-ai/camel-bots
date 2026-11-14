@@ -581,7 +581,8 @@ Never a token.
 
 ## The ops MCP connector (claude.ai dashboards)
 
-`https://bots.camelai.com/ops/mcp` is a read-only MCP server for the team. A claude.ai Dashboard artifact calls its
+`https://bots.camelai.com/ops/mcp` is an operations MCP server for the team. Most tools are read-only;
+`reward_code_new` creates redeemable credit codes for separately authorized operators. A claude.ai Dashboard artifact calls its
 tools live, on each viewer's own connection. To add it, once per person:
 
 1. claude.ai → Settings → Connectors → **Add custom connector**.
@@ -595,6 +596,30 @@ consent page and the endpoint; everyone else gets a 403. The list is checked on 
 ends their access at the next deploy. It signs in with the same OAuth server as `/mcp` (src/api/oauth.ts), but a grant
 is for one resource (`mcp_grants.resource`): a `/mcp` token is refused at `/ops/mcp` and an `/ops/mcp` token at `/mcp`.
 To cut off one connection now, delete its row in `mcp_grants` (which deletes its tokens).
+
+`reward_code_new` is **MCP only**, a financial write. It requires both team ops OAuth and membership
+in `OPS_MCP_CODE_USERS` (comma-separated Discord ids; defaults to Miguel alone,
+`770463394590490624`). An empty configured value disables code creation. Being in the write list
+alone grants no access: the account must also be in `OPS_MCP_USERS`. The allowlists are checked for
+every call using the authenticated identity, never a caller-supplied author. Dashboard read tokens,
+web sessions, public `/mcp` and the triage agent cannot reach it. Existing ops grants of authorized
+accounts gain this tool on deploy; the OAuth consent description now discloses the write.
+
+Call only for an explicit operator request. Supply `code`, `credits` per redemption, `uses` (total
+redemptions), `days` until expiry and a nonempty audit `reason`; optional `note` is an internal
+campaign note. There are no implicit grant defaults in the MCP. Codes accept 1–100 letters, digits,
+hyphens or underscores, with outer whitespace removed and letters uppercased. Credits, uses and days
+must be positive integers within the operator API's existing integer range. Text notes and reasons
+have known secrets removed. Each person can redeem a code once, under the existing redemption rules.
+
+It shares the implementation of `POST /ops/reward/code/new`: the cross-program code lock,
+reward/referral/creator namespace collision checks, and one transaction for the code and its
+`reward_code_created` audit event. The audit records the signed-in reader as `by`, `via: mcp`,
+the reason and exact grant terms. An audit failure rolls back creation. No credits are redeemed and
+no message is sent. It returns the normalized code, grant, maximum uses, expiry and creation times,
+note, and `maximum_credits` as a decimal string (credits × uses). Repeating a code returns an error
+and never adds another code. After an uncertain response, do not automatically choose a different
+code; inspect the operator code list first. Code disabling remains the operator API's command.
 
 `builder_transcript` and `manager_transcript` are **MCP only**: neither web sessions, dashboard
 read tokens, the public `/mcp` nor the triage agent receive these tools. The same team OAuth allowlist
@@ -631,8 +656,8 @@ removed conversations or guarantee that retained history covers the person's who
 
 Journey tools are passive SQL reads: they do not call the export endpoint, contact sales, acknowledge events or change consent. `journey` counts remain visible when collection is off. Its runtime flags describe the answering node; direct use without runtime configuration returns null, not false. Anonymous visitor counts include internal traffic because those records do not identify an account. `pending_local_consent` is not a Google-ready or delivered count: the export still checks sales consent, and an acknowledgement only records what the consumer told us. The funnel is tracked accounts by signup date, not all product signups or events per day; unavailable acquisition is not direct. The aggregate tools return no identities, campaigns, click IDs, raw touches or credentials. `journey_accounts` lists individual tracked accounts with signup time, consent, milestone times, outbox counts and scrubbed attribution snapshots. `journey_account` looks up one exact account or product user ID and adds its event IDs, event-time snapshots and timeline. These individual tools include names, account references and allowlisted UTMs; they omit browser visitor IDs and Google click/client/session IDs. Internal accounts require `include_internal=true` in the list, or an explicit exact lookup. Refused consent remains visible for diagnosis. Neither tool sends or acknowledges anything. Source and medium labels are untrusted data, with secrets removed.
 
-Every tool answers `{ rows: [...] }` (`health` and `bot_insights` add a `summary`; `blockers` adds `days` and `bots`;
-`triage` adds `summary` and `others`; `dms` and `front_door_daily` add `totals`; `test_servers` adds `totals` and `people`; `bio_test` adds `summary`; `triage_problem` answers one problem), and is annotated read-only:
+Every read tool answers `{ rows: [...] }` (`health` and `bot_insights` add a `summary`; `blockers` adds `days` and `bots`;
+`triage` adds `summary` and `others`; `dms` and `front_door_daily` add `totals`; `test_servers` adds `totals` and `people`; `bio_test` adds `summary`; `triage_problem` answers one problem), and is annotated read-only (the separate `reward_code_new` tool is a write):
 
 | tool | arguments | one row per |
 |---|---|---|

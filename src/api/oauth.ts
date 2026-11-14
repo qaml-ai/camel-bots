@@ -17,7 +17,7 @@ import { clientOfAgent, type OAuthClient, type OAuthCounts, type OAuthStep } fro
  * revocation (RFC 7009). People sign in with the web app's session (Discord), or with an email and password where an
  * operator gave their account one (src/api/passwords.ts), and consent on a page of ours. Access tokens are opaque and
  * act for that person at one resource only, until they expire or the grant is revoked: /mcp (scope bots), or the
- * team's read-only operations endpoint /ops/mcp (scope ops, src/ops/mcp.ts), which only `opsUsers` may consent to.
+ * team's operations endpoint /ops/mcp (scope ops, src/ops/mcp.ts), which only `opsUsers` may consent to.
  * The authorization request's `resource` (RFC 8707) picks it, or else its scope; a token of one is refused at the other.
  *
  * Clients have no rows: a client_id is its registration, signed, and a confidential client's secret is an HMAC of its id
@@ -551,7 +551,7 @@ export class OAuth {
     const terms = !agreed;
     const destination = escapeHtml(destinationOf(authorization.redirectUri));
     const asks = authorization.resource === "ops"
-      ? "is asking to read camelBots' production operations data: every account and bot, signups, event counts, findings and node health, bot code, and redacted builder and manager conversations for support (transcript reads are recorded; recognized credential patterns are redacted). It reads as this account until you revoke it."
+      ? "is asking to access camelBots' production operations data: every account and bot, signups, event counts, findings and node health, bot code, and redacted builder and manager conversations for support (transcript reads are recorded; recognized credential patterns are redacted). It can also create credit redemption codes if this account is authorized in OPS_MCP_CODE_USERS (Miguel by default); every creation is audited. It acts as this account until you revoke it."
       : "is asking to build and manage your Discord bots: create bots, talk to camel-builder for you, publish them and get their links to add them to Discord. It acts for this account until you revoke it.";
     return this.page(status, "Connect", `<h1>Connect an application?</h1>
 <p class="muted">Signed in to camelBots as <strong>${escapeHtml(user.name)}</strong></p>
