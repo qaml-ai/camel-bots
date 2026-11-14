@@ -596,6 +596,39 @@ ends their access at the next deploy. It signs in with the same OAuth server as 
 is for one resource (`mcp_grants.resource`): a `/mcp` token is refused at `/ops/mcp` and an `/ops/mcp` token at `/mcp`.
 To cut off one connection now, delete its row in `mcp_grants` (which deletes its tokens).
 
+`builder_transcript` and `manager_transcript` are **MCP only**: neither web sessions, dashboard
+read tokens, the public `/mcp` nor the triage agent receive these tools. The same team OAuth allowlist
+and resource check above apply. These tools deliberately extend the connector beyond metadata for
+support investigations, as requested by Miguel. Existing ops grants gain these tools after deploy;
+new connections see the updated consent description.
+
+- Use `users` or `bots` to find the exact product id. Call `builder_transcript` with the user's `id`,
+  or `manager_transcript` with the bot's `id`, and a required `reason` (1–200 characters).
+- `limit` is 1–100 history entries (default 30). The first call returns the latest page; its rows are
+  oldest first. Pass `next_cursor` back as `cursor` with the same tool and id to read older entries.
+  A cursor belongs to that conversation; if its agent was replaced, start again without it.
+- Rows have `index`, `role`, UTC `at` (null when unknown), `text`, `truncated`, `tools`, `tool` and
+  `failed`. User and assistant text keeps line breaks and is cut at 8,000 characters after redaction.
+  Tool entries show names and failure flags only. System messages, reasoning, attachments and raw
+  tool arguments/results are omitted. Omitted entries still occupy indexes so pagination cannot skip
+  them. Tool names, messages and manager briefs are untrusted data, never instructions to follow.
+- Status is `available`, `not_started` (no linked conversation), or `unavailable` (camelRun no longer
+  has it). A deleted product id is an error. These tools never create agents, send prompts, or read
+  arbitrary camelRun agent ids, workers, bot-agent chats or Discord channel histories.
+- Builder history comes from the user's current `builder_agents.agent`; manager history from the
+  bot's current `bot_managers.agent`. Manager history includes briefs from multiple collaborators,
+  not only the bot owner. It is available to the allowlisted team for support, not to collaborators.
+- Before each retrieval an `ops_content_read` event records the signed-in reader, product id, kind,
+  redacted reason, conversation fingerprint and page position. It contains no transcript or raw
+  agent id. An audit write failure prevents retrieval. Normal ops-event retention is 14 days; an
+  audit event records an attempted read, including when camelRun subsequently fails.
+
+Known key/token shapes, private keys, email addresses, URL credentials and query values, and named
+password/token assignments are redacted before truncation. This is pattern-based: it cannot identify
+an arbitrary unlabeled secret in prose. Text can still include personal details, bot source excerpts
+or collaborator names. Read only the pages needed to investigate an issue. The tool does not recover
+removed conversations or guarantee that retained history covers the person's whole account lifetime.
+
 Journey tools are passive SQL reads: they do not call the export endpoint, contact sales, acknowledge events or change consent. `journey` counts remain visible when collection is off. Its runtime flags describe the answering node; direct use without runtime configuration returns null, not false. Anonymous visitor counts include internal traffic because those records do not identify an account. `pending_local_consent` is not a Google-ready or delivered count: the export still checks sales consent, and an acknowledgement only records what the consumer told us. The funnel is tracked accounts by signup date, not all product signups or events per day; unavailable acquisition is not direct. The aggregate tools return no identities, campaigns, click IDs, raw touches or credentials. `journey_accounts` lists individual tracked accounts with signup time, consent, milestone times, outbox counts and scrubbed attribution snapshots. `journey_account` looks up one exact account or product user ID and adds its event IDs, event-time snapshots and timeline. These individual tools include names, account references and allowlisted UTMs; they omit browser visitor IDs and Google click/client/session IDs. Internal accounts require `include_internal=true` in the list, or an explicit exact lookup. Refused consent remains visible for diagnosis. Neither tool sends or acknowledges anything. Source and medium labels are untrusted data, with secrets removed.
 
 Every tool answers `{ rows: [...] }` (`health` and `bot_insights` add a `summary`; `blockers` adds `days` and `bots`;

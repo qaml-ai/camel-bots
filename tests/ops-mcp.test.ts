@@ -1,7 +1,7 @@
 // The team's operations MCP endpoint (/ops/mcp, src/ops/mcp.ts) on a real node: Postgres, Discord faked at its REST
 // boundary, camelRun at its HTTP API. Only OPS_MCP_USERS may connect (everyone else gets a 403, at consent and at the
 // endpoint); its tokens are for /ops/mcp only and /mcp's for /mcp only; every tool is read-only and answers rows, and
-// none of them answers message text, tokens, secrets or sessions. The triage agent is on here, live (its GitHub faked,
+// dashboard tools never answer messages; MCP-only transcripts are scoped and redacted. No tokens, secrets or sessions. The triage agent is on here, live (its GitHub faked,
 // though its tools read no GitHub), so `triage` and `triage_problem` read its record.
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
@@ -314,7 +314,7 @@ test("the tools: read-only, their schemas, and rows a dashboard charts", async (
   const init = JSON.parse((await rpc("/ops/mcp", access_token, "initialize", { protocolVersion: "2025-06-18" })).text).result;
   assert.equal(init.serverInfo.name, "camelbots-ops");
   const { tools } = JSON.parse((await rpc("/ops/mcp", access_token, "tools/list")).text).result;
-  assert.deepEqual(tools.map((tool: any) => tool.name), [...OPS_TOOL_NAMES, "bot_code", "bot_changes"]);
+  assert.deepEqual(tools.map((tool: any) => tool.name), [...OPS_TOOL_NAMES, "bot_code", "bot_changes", "builder_transcript", "manager_transcript"]);
   for (const tool of tools) {
     assert.deepEqual([tool.annotations.readOnlyHint, tool.annotations.destructiveHint, tool.annotations.openWorldHint], [true, false, false], tool.name);
     assert.equal(tool.inputSchema.type, "object", tool.name);
@@ -1142,4 +1142,35 @@ test("test_servers: its schema, every kind, daily counts, distinct people and th
   assert.deepEqual(today.totals.run_copy_auto, count(1, 1, 0));
   assert.equal((await call(access_token, "test_servers", { days: 60 })).structuredContent.totals.run_failed.n, 7);
   for (const days of [0, 366]) assert.equal((await call(access_token, "test_servers", { days })).isError, true);
+});
+
+test("transcripts use product links, audit the OAuth reader, and stay outside web/read-token tools", async () => {
+  const { access_token } = (await connect(miguel, "/ops/mcp")).tokens;
+  const existing = camelRun.agent(userAgentKey(publicUrl, EVE.id))!;
+  assert.ok(existing);
+  const original = existing.history;
+  existing.history = [
+    { role: "user", timestamp: 1700000000000, content: "Please fix my bot; email user@example.com" },
+    { role: "assistant", timestamp: 1700000001000, content: [{ type: "text", text: "I found the issue" }, { type: "thinking", thinking: "HIDDEN REASONING" }] },
+    { role: "toolResult", toolName: "check_bot", isError: true, content: "HIDDEN TOOL RESULT" },
+  ];
+  await db.query("insert into bot_managers (bot, agent) values ('b00000000000000e1', $1) on conflict (bot) do update set agent = excluded.agent", [existing.id]);
+  try {
+    for (const [name, id] of [["builder_transcript", EVE.id], ["manager_transcript", "b00000000000000e1"]]) {
+      const page = await call(access_token, name, { id, reason: "support regression", limit: 2 });
+      assert.equal(page.isError, undefined, JSON.stringify(page));
+      assert.deepEqual(page.structuredContent.rows.map((row: any) => row.index), [1, 2]);
+      assert.ok(!JSON.stringify(page).includes("HIDDEN"));
+      const older = await call(access_token, name, { id, reason: "support regression", cursor: page.structuredContent.next_cursor, limit: 2 });
+      assert.equal(older.structuredContent.rows[0].text, "Please fix my bot; email [email removed]");
+      assert.equal(older.structuredContent.next_cursor, null);
+      assert.equal((await call(access_token, name, { id })).isError, true);
+      assert.equal((await fetch(`${base}/api/ops/${name}`, { headers: { cookie: miguel } })).status, 404);
+    }
+    const { rows } = await db.query("select detail from ops_events where kind = 'ops_content_read' and detail->>'reason' = 'support regression'");
+    assert.equal(rows.length, 4);
+    assert.ok(rows.every(row => row.detail.by === MIGUEL.id && row.detail.via === "mcp"));
+    assert.ok(!JSON.stringify(rows).includes("Please fix"));
+    assert.equal((await call(access_token, "manager_transcript", { id: existing.id, reason: "test" })).isError, true);
+  } finally { existing.history = original; await db.query("delete from bot_managers where bot = 'b00000000000000e1'"); }
 });
