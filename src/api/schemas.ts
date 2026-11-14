@@ -249,6 +249,7 @@ export const Bot = z.object({
   })).describe("Channels its live handlers tried to use in the last day though it isn't added there (those events failed), most recent first, 5 at most: add it there, or change its code"),
   app: BotApp.nullable().describe("The bot's own Discord app, or null under the shared camel app"),
   chatsInDms: z.boolean().describe("People can talk to it in their DMs with camelBot now, with no server: on the shared camel app, released with the manifest's dmChat (or carried over from before it), a message handler, and not paused. Always false under its own app"),
+  voiceV2: z.boolean().optional().describe("Use the v2 voice service for Discord calls"),
   voice: z.string().describe(`The voice it speaks in, in voice calls: one of ${VOICE_LIST} (${DEFAULT_VOICE} unless its owner picked another). Its code's ctx.voice.join({ voice }) wins`),
   voiceCharacter: VoiceCharacterSchema.optional().describe("The released manifest voice character, overriding the saved Voice setting"),
   madeWith: MadeWith.optional().describe("Its \"Made with camelAI\" line, while paid credits are on: in one bot's answers (GET /api/bots/{id}, and what changes to it answer with), not the list"),
@@ -360,6 +361,7 @@ export const UpdateBot = z.object({
   resumeSchedule: z.string().min(1).max(64).optional().describe("Resume this automatically paused schedule; its other schedules and events keep running"),
   avatarColor: avatarColor.nullable().optional().describe("The colour behind its emoji; null: its emoji's own"),
   picture: botPicture.nullable().optional().describe("Only a bot on the camel app (409 own_app): a picture shown in place of its emoji (a data: URI: PNG, JPEG or GIF, 700 KB at most); null: its emoji again"),
+  voiceV2: z.boolean().optional().describe("Use the v2 voice service for Discord calls"),
   voice: botVoice.optional().describe("The voice it speaks in, in voice calls"),
 }).meta({ id: "UpdateBot" });
 
