@@ -255,8 +255,10 @@ export class CamelRun {
    * `expiresAt` (a lot that expires: a Plus month), a debit's `lot` (the grant whose lot it takes first), a `spend`.
    * Idempotent by `key`, as the SDK's.
    */
-  async endUserEntry(id: string, body: { kind: "grant" | "refund" | "adjustment" | "spend"; amount: number; key: string; reference?: string; description?: string; metadata?: Record<string, unknown>; expiresAt?: number; lot?: string }): Promise<{ entry: EndUserLedgerEntry; replayed: boolean }> {
-    return (await this.call<{ entry: EndUserLedgerEntry; replayed: boolean }>("POST", `/v1/end-users/${encodeURIComponent(id)}/entries`, { body }))!;
+  async endUserEntry(id: string, body: { kind: "grant" | "refund" | "adjustment" | "spend"; amount: number; key: string; reference?: string; description?: string; metadata?: Record<string, unknown>; expiresAt?: number | Date; lot?: string }): Promise<{ entry: EndUserLedgerEntry; replayed: boolean }> {
+    // The SDK's EndUserEntryInput (0.23) takes `expiresAt` as epoch ms or a Date; the API is posted epoch ms.
+    const expiresAt = body.expiresAt instanceof Date ? body.expiresAt.getTime() : body.expiresAt;
+    return (await this.call<{ entry: EndUserLedgerEntry; replayed: boolean }>("POST", `/v1/end-users/${encodeURIComponent(id)}/entries`, { body: { ...body, ...(expiresAt === undefined ? {} : { expiresAt }) } }))!;
   }
 
   /** Mark part of an end user's credit that never expires as a lot that does (POST /v1/end-users/:id/lots): no balance moves; once per key. */
