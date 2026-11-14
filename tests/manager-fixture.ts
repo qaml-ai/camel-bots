@@ -10,9 +10,10 @@ export async function managerFixture(db: Db, run: Awaited<ReturnType<typeof fake
   const { session } = await runtime.upsertAgent(`test-manager-${bot}`, { subject: builder.subject, context, name: "test-manager" });
   await runtime.setMounts(session.id, [{ path: "/bot", volumeId: row.draft_volume, mode: "rw" }]);
   await db.query("insert into bot_managers (bot, agent) values ($1, $2) on conflict (bot) do update set agent = excluded.agent", [bot, session.id]);
+  // Each helper call represents tools in a fresh active run, even when the preceding helper settled its fixture.
   const request = `test-brief-${bot}`;
   await db.query(`insert into manager_briefs (id, bot, agent, person, builder_agent, request, notice, task, prompt, state)
-    values ($1,$2,$3,$4,$5,$1,$1 || '-answer','Test draft tools','Test draft tools','sent') on conflict (id) do nothing`,
+    values ($1,$2,$3,$4,$5,$1,$1 || '-answer','Test draft tools','Test draft tools','sent') on conflict (id) do update set state = 'sent', status = 'running'`,
     [request, bot, session.id, builder.subject, builder.agent]);
   return { identity: { subject: builder.subject, agent: session.id, context }, request };
 }
