@@ -167,6 +167,31 @@ test("the v2 call owns Discord audio, brokered WebRTC, webhook delivery and leav
   assert.equal(Buffer.from(audio).subarray(0, 4).toString(), "OggS");
   assert.deepEqual(await voice.deleteRecording(bot, view.id), { deleted: true });
 
+  // The canary's latency line: Ana's last packet (the recording above) to the first frame of the next answer that plays.
+  const latencyLogged: string[] = [];
+  const beforeLatency = console.log;
+  console.log = (...args) => { latencyLogged.push(String(args[0])); beforeLatency(...args); };
+  const secondEncoder = new Opus(48_000, 1, "voip");
+  try {
+    run.send({ type: "response.created", response: { id: "response_two" } });
+    await sleep(30);
+    for (let i = 0; i < 5; i++) {
+      run.outgoing.writeRtp(new RtpPacket(new RtpHeader({ payloadType: 96, ssrc: 9001, sequenceNumber: 100 + i, timestamp: (100 + i) * 960 }), secondEncoder.encode(pcm, 960)));
+      await sleep(20);
+    }
+    run.send({ type: "output_audio_buffer.stopped", response_id: "response_two" });
+    run.send({ type: "response.done", response: { id: "response_two", status: "completed" } });
+    await until(() => latencyLogged.some(line => line.includes("voice_v2_first_audio_ms")), "the first-audio line");
+  } finally { console.log = beforeLatency; secondEncoder.delete(); }
+  const latency = latencyLogged.map(line => JSON.parse(line)).filter(line => line.type === "voice_v2_first_audio_ms");
+  assert.equal(latency.length, 1);
+  assert.equal(latency[0].call, "vc_fixture");
+  assert.equal(latency[0].provider, "openai");
+  assert.equal(latency[0].response, "response_two");
+  assert.ok(latency[0].ms >= 0 && latency[0].ms <= 60_000, `ms ${latency[0].ms}`);
+  assert.ok(!latencyLogged.some(line => line.includes("Hey Mochi") || line.includes("Say this now")), "no transcript text in log lines");
+  assert.deepEqual(await v2.handle({ app, guild, session: "vc_fixture", command: { op: "metrics" } }), { firstAudioMs: [latency[0].ms] });
+
   await db.query("update app_bots set voice_v2 = false where bot = $1", [bot]);
   assert.equal(await v2.handles(bot), false);
   assert.deepEqual(await voice.leave(bot, guild), { left: true });

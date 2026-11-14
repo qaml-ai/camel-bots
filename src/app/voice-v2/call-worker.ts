@@ -13,7 +13,7 @@ import { OpenAIPeer } from "./openai-peer.ts";
 import { ElevenLabsPeer, type ElevenLabsConnection } from "./elevenlabs-peer.ts";
 import type { Peer, PeerEvent } from "./peer.ts";
 
-export type Settings = { speak: boolean; bargeIn: boolean; speakers: Record<string, string>; ignore: string[] };
+export type Settings = { speak: boolean; bargeIn: boolean; speakers: Record<string, string>; ignore: string[]; session?: string; provider?: "openai" | "elevenlabs" };
 export type Utterance = { text: string; user: string | null; at: number; startedAt: number };
 export type Command =
   | { op: "offer" }
@@ -28,7 +28,9 @@ export type Command =
   | { op: "play"; source: AudioSource; options: Parameters<Jukebox["add"]>[1] }
   | { op: "audio"; action?: "pause" | "resume" | "skip" | "stop"; volume?: number }
   | { op: "recordStart"; startedAt: number; tracks: RecordingTracks; maxMinutes: number; maxBytes: number }
-  | { op: "attribution"; text: string; seq: number };
+  | { op: "attribution"; text: string; seq: number }
+  | { op: "identify"; session: string; provider: "openai" | "elevenlabs" }
+  | { op: "metrics" };
 export type Recorded = ReturnType<typeof assemble> & { reason: "stopped" | "max_duration" | "max_size" };
 
 class Frames implements AsyncIterable<Uint8Array> {
@@ -101,6 +103,15 @@ let openai: OpenAIPeer | undefined;
 
 function playFrame(frame: Uint8Array) {
   if (!settings.speak || !media || discardResponse || say) return;
+  // The canary's latency: from the last speaker's last packet to the first frame of the model's answer that plays.
+  if (firstAudioPending && lastSpeechEnd !== undefined) {
+    firstAudioPending = false;
+    const ms = Date.now() - lastSpeechEnd;
+    if (ms >= 0 && ms <= 60_000) {
+      firstAudioMs.push(ms);
+      log("voice_v2_first_audio_ms", { call: settings.session, provider: settings.provider, ms, ...(currentResponse ? { response: currentResponse } : {}) });
+    }
+  }
   if (!response) {
     const frames = new Frames();
     jukebox.duck(true);
@@ -175,7 +186,11 @@ function heardSpeaker(user: string) {
 
 function speakingNote() {
   const now = Date.now();
-  for (const [user, span] of active) if (now - span.last > 100) active.delete(user);
+  for (const [user, span] of active) if (now - span.last > 100) {
+    active.delete(user);
+    lastSpeechEnd = span.last;
+    firstAudioPending = true;
+  }
   const speakers = [...active.keys()].sort();
   const key = speakers.join(",");
   if (key === lastSpeakers) return;
@@ -188,6 +203,10 @@ function speakingNote() {
   peer?.note(`[${names.join(" and ")}${names.length > 1 ? ", at once" : ""}]`);
 }
 let lastSpeakers = "";
+let lastSpeechEnd: number | undefined;
+let firstAudioPending = false;
+let currentResponse: string | undefined;
+const firstAudioMs: number[] = [];
 let noteTimer: ReturnType<typeof setInterval> | undefined;
 
 function onEvent(event: PeerEvent) {
@@ -201,6 +220,7 @@ function onEvent(event: PeerEvent) {
   }
   if (type === "response.created") {
     responseActive = true;
+    currentResponse = event.response?.id;
     response?.frames.end();
     discardResponse = !settings.speak;
     speaking = "";
@@ -334,6 +354,8 @@ async function execute(command: Command) {
       return elevenlabs.connect();
     }
     case "note": peer?.note(command.text); return;
+    case "identify": settings.session = command.session; settings.provider = command.provider; return;
+    case "metrics": return { firstAudioMs: [...firstAudioMs] };
     case "connect": return connect(command.credentials);
     case "update": media?.update(command.credentials); return;
     case "people":

@@ -31,6 +31,21 @@ export type Dependencies = Pick<VoiceOptions, "db" | "node" | "internalSecret" |
   & { camelRun: CamelRun; objects: ObjectStore; outbound: Pick<Outbound, "fetchBytes"> };
 export type Rpc = { session: string; app: string; guild: string; command: Exclude<Command, { op: "recordStart" | "offer" | "answer" | "connect_signed_url" | "connect" | "update" | "people" }> | { op: "leave"; reason: string; ended?: boolean } | { op: "startRecording"; given: unknown } };
 const CALL_TIMEOUT = 15_000;
+
+/** The one line a call leaves behind for the canary: ids and numbers only, camelRun's money figures passed through. */
+export function callEndedLine(call: Pick<Call, "session" | "bot" | "guild" | "options">, provider: "openai" | "elevenlabs", data: Record<string, any>, firstAudioMs: number[]) {
+  const number = (value: unknown) => typeof value === "number" && Number.isFinite(value) ? value : null;
+  const startedAt = number(data.startedAt), endedAt = number(data.endedAt), costUsd = number(data.costUsd);
+  const minutes = startedAt !== null && endedAt !== null && endedAt >= startedAt ? Math.round((endedAt - startedAt) / 6_000) / 10 : null;
+  const sorted = [...firstAudioMs].sort((a, b) => a - b);
+  return {
+    call: call.session, provider, bot: call.bot, guild: call.guild, reason: String(data.reason ?? "error"), minutes,
+    turns: number(data.turns), asks: number(data.asks), audioSeconds: number(data.audioSeconds), costUsd,
+    costPerMinute: costUsd !== null && minutes ? Math.round(costUsd / minutes * 1000) / 1000 : null,
+    firstAudioP50Ms: sorted.length ? sorted[Math.floor((sorted.length - 1) / 2)] : null, responses: sorted.length,
+    rejoined: call.options.rejoined === true,
+  };
+}
 const keyOf = (app: string, guild: string) => `${app}:${guild}`;
 const log = (type: string, fields: Record<string, unknown>) => console.log(JSON.stringify({ type, ...fields }));
 export const recordingPrefix = (id: string) => `voice-v2/${id}/`;
@@ -240,6 +255,7 @@ export class VoiceService {
         ? await this.deps.camelRun.createVoiceCall({ ...body, provider, maxMinutes: 30 })
         : await this.deps.camelRun.createVoiceCall({ ...body, provider, sdp: await worker.send<string>({ op: "offer" }) });
       call.session = created.id;
+      await worker.send({ op: "identify", session: created.id, provider });
       const live = await this.db.query("update voice_calls set session = $3 where app = $1 and guild = $2 and v2 and node = $4", [app, guild, call.session, this.deps.node]);
       if (!live.rowCount || held.ending) throw new HostError("The voice call was cancelled");
       if (provider === "elevenlabs") {
@@ -494,6 +510,8 @@ export class VoiceService {
     const voice = call.options.voice;
     if (elevenlabs !== (typeof voice === "object" && voice.provider === "elevenlabs")) return true;
     if (event.type === "voice.session.ended") {
+      const metrics = await this.command<{ firstAudioMs: number[] }>(call, { op: "metrics" }).catch(() => null);
+      log("voice_v2_call_ended", callEndedLine(call, elevenlabs ? "elevenlabs" : "openai", data, metrics?.firstAudioMs ?? []));
       await this.command(call, { op: "leave", reason: String(data.reason ?? "error"), ended: true });
     } else if (event.type === "voice.agent.replied") {
       if (elevenlabs && data.late === true && typeof data.reply === "string" && data.reply.trim()) {
