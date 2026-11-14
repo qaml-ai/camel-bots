@@ -28,7 +28,7 @@ export function managerAnswerBlock(bot: string, agentId: string, answer: Record<
   const json = JSON.stringify({ ...answer, bot, agentId }).replace(/</g, "\\u003c");
   return [
     `<${MANAGER_BLOCK}>`,
-    `@${bot}'s manager agent answered the brief you sent it (work_on_bot). This is not the person: tell them what it did in a line or two and how to try it, and ask them its questions.`,
+    `@${bot}'s manager agent answered the brief you sent it (work_on_bot). This is not the person: summarize its result and ask its questions. If failed, stopped or incomplete, explain that clearly; never call unfinished work built or ready. Otherwise say what it did and how to try it.`,
     json,
     `</${MANAGER_BLOCK}>`,
   ].join("\n");

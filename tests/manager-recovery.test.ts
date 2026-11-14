@@ -1,0 +1,70 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { BotManagers, answerOf, MANAGER_OVERDUE_MS, MANAGER_TIMEOUT, type ManagersConfig } from "../src/api/bot-managers.ts";
+import type { RequestRecord } from "../src/app/camelrun.ts";
+
+test("manager answers reject explicit placeholders while retaining informational tasks, questions and costs", () => {
+  const output = { summary: "placeholder", objective: "placeholder", saved: false, checks: "not_run", questions: [] };
+  const record = (value: unknown): RequestRecord => ({ id: "r", state: "completed", outcome: { result: { output: value, usage: { costUsd: 0.2, subagentCostUsd: 0.3, imageCostUsd: 0.1 } } } });
+  for (const summary of ["placeholder", "x", "", "TODO."]) {
+    const answer = answerOf(record({ ...output, summary }));
+    assert.equal(answer.status, "failed");
+    assert.match(String(answer.answer.error), /placeholder/);
+    assert.ok(Math.abs(answer.costUsd - 0.6) < 1e-9);
+  }
+  assert.equal(answerOf(record({ ...output, summary: "The existing /roll command already meets the requested behavior." })).status, "done");
+  assert.equal(answerOf(record({ ...output, questions: ["Which server?"] })).status, "asked_back");
+  assert.equal(answerOf({ ...record(output), status: "failed", outcome: { error: "provider failed", result: { output } } }).status, "failed");
+});
+
+test("overdue manager cancellation retains the writer until completion, then delivers failure and advances", async () => {
+  const row = { id: "brief", bot: "bot", agent: "manager", request: "request", person: "owner", state: "sent", status: "running", error: null as string | null, sent_at: new Date(0), created_at: new Date(0) };
+  const updates: string[] = [];
+  const calls: { method: string; path: string; body: unknown }[] = [];
+  let record: RequestRecord = { id: "request", state: "running", began: Date.now() - MANAGER_OVERDUE_MS - 10_000 };
+  let failAbort = true;
+  let dispatched = 0;
+  let delivered = 0;
+  const config = {
+    db: { query: async (sql: string, args: unknown[] = []) => {
+      if (sql.startsWith("select *")) return { rows: [{ ...row }], rowCount: 1 };
+      updates.push(sql);
+      if (sql.includes("set error = $2")) row.error = String(args[1]);
+      if (sql.includes("set state = 'ended'")) { row.state = "ended"; row.status = String(args[1]); }
+      return { rows: [], rowCount: 1 };
+    } },
+    call: async (method: string, path: string, body: unknown) => {
+      calls.push({ method, path, body });
+      if (method === "GET") return record;
+      if (failAbort) throw new Error("abort response lost");
+      return { aborted: true };
+    },
+  } as unknown as ManagersConfig;
+  const managers = new BotManagers(config);
+  managers.dispatch = async () => { dispatched++; };
+  Object.assign(managers, { deliver: async () => { delivered++; return true; } });
+  await assert.rejects(managers.step("brief"), /abort response lost/);
+  assert.equal(row.state, "sent");
+  assert.equal(dispatched, 0);
+  failAbort = false;
+  assert.equal(await managers.step("brief"), false);
+  assert.deepEqual(calls.at(-1), { method: "POST", path: "/v1/agents/manager/abort", body: { requestId: "request" } });
+  assert.equal(row.state, "sent"); // successful abort acknowledgment alone cannot release the writer
+  assert.equal(delivered, 0);
+  record = { id: "request", state: "completed", outcome: { result: { code: "aborted", usage: { costUsd: 0.25 } } } };
+  assert.equal(await managers.step("brief"), true);
+  assert.equal(row.state, "ended");
+  assert.equal(row.status, "failed");
+  assert.equal(row.error, MANAGER_TIMEOUT);
+  assert.equal(dispatched, 1);
+  assert.equal(delivered, 1);
+});
+
+test("manager sweep eventually visits rows past its 200 row batch", async () => {
+  const seen: string[] = [];
+  const ids = Array.from({ length: 401 }, (_, i) => String(i).padStart(3, "0"));
+  const managers = new BotManagers({ db: { query: async (_sql: string, [after]: [string | null]) => ({ rows: ids.filter(id => after === null || id > after).slice(0, 200).map(id => ({ id })) }) } } as unknown as ManagersConfig);
+  managers.step = async id => { seen.push(id); return false; };
+  await managers.sweep(); await managers.sweep(); await managers.sweep();
+  assert.deepEqual(seen, ids);
+});

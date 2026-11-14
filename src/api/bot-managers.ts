@@ -5,7 +5,7 @@ import { BUILDER_BUCKET } from "../app/credits.ts";
 import { DATA_POLICY, type RequestRecord } from "../app/camelrun.ts";
 import { LEAD_BLOCK } from "../shared/lead-block.ts";
 import { MANAGER_BLOCK, managerAnswerBlock } from "../shared/manager-answer.ts";
-import { mountDraft } from "./drafts.ts";
+import { mountDraft, unmountDraft } from "./drafts.ts";
 import { guideDoc, withoutTemplates } from "./guides.ts";
 import type { BotWorkers, OperatorCall } from "./bot-workers.ts";
 import { WORKER_OUTPUT, WORKER_SECTIONS, guideSections } from "./worker-shapes.ts";
@@ -117,7 +117,12 @@ export function answerOf(record: RequestRecord): { status: Exclude<BriefStatus, 
   const stopped = result?.stopped ?? record.stopped;
   if (result?.code === "aborted" || result?.code === "cancelled" || stopped === "aborted") return { status: "stopped", answer: { status: "stopped" }, costUsd };
   const output = result?.output as Record<string, unknown> | undefined;
-  if (output && typeof output === "object" && !record.outcome?.error) {
+  if (output && typeof output === "object" && !Array.isArray(output) && !record.outcome?.error && !result?.error && record.status !== "failed") {
+    // An informational task need not save or run checks. Only reject clearly empty stand-ins, not every saved:false.
+    if (output.saved === false && output.checks === "not_run" && Array.isArray(output.questions) && !output.questions.length &&
+        (typeof output.summary !== "string" || /^(?:placeholder|x|todo|tbd)?[.!\s]*$/i.test(output.summary.trim()))) {
+      return { status: "failed", answer: { ...output, status: "failed", error: "The manager returned a placeholder without building or checking anything. The task is incomplete; ask it to finish the work." }, costUsd };
+    }
     const asked = Array.isArray(output.questions) && output.questions.length > 0;
     return { status: asked ? "asked_back" : output.checks === "failed" ? "failed" : "done", answer: { status: "completed", ...output }, costUsd };
   }
@@ -143,11 +148,16 @@ export interface ManagersConfig {
   draft: (bot: string) => Promise<{ id: string }>;
   /** An owner's worker may still be finishing when the first editor joins. */
   workers: Pick<BotWorkers, "holds">;
+  /** Revoke builder write mounts before the manager gets its draft. A failure leaves the brief for reconciliation. */
+  prepareDraft?: (bot: string) => Promise<void>;
   /** How long a follow waits on a brief in this process before the sweep takes over. */
   followMs?: number;
 }
 
 const CALL_MS = 10_000;
+/** Runtime's 15 minute limit plus a minute to settle. Never free the writer until the request confirms completion. */
+export const MANAGER_OVERDUE_MS = (MANAGER_LIMITS.maxSeconds + 60) * 1000;
+export const MANAGER_TIMEOUT = "The manager exceeded its 15 minute run limit and was stopped. Its draft is preserved; the task may be incomplete.";
 /** How long an answer is tried to be delivered before it is given up on (undelivered). */
 const DELIVER_FOR = "24 hours";
 /** A brief camelRun never shows: sent again every resendMs, `resends` times, then failed. */
@@ -164,6 +174,7 @@ export class BotManagers {
   readonly config: ManagersConfig;
   private definition?: Promise<string>;
   private readonly following = new Set<string>();
+  private sweepAfter: string | null = null;
 
   constructor(config: ManagersConfig) {
     this.config = config;
@@ -297,6 +308,7 @@ export class BotManagers {
   private async give(brief: any, resend = false): Promise<void> {
     const { db } = this.config;
     try {
+      await this.config.prepareDraft?.(brief.bot);
       await mountDraft(this.config.agents.runtime, brief.agent, await this.config.draft(brief.bot));
       const body = {
         text: brief.prompt, requestId: brief.request, from: { id: brief.person, name: await this.nameOf(db, brief.person) }, bucket: BUILDER_BUCKET, output: { schema: MANAGER_OUTPUT }, metadata: { brief: brief.id },
@@ -395,10 +407,22 @@ export class BotManagers {
         await db.query("update manager_briefs set status = 'failed', state = 'ended', error = $2, output = $3, ended_at = now() where id = $1 and state = 'sent'",
           [id, NEVER_TAKEN.error, JSON.stringify({ status: "failed", error: NEVER_TAKEN.error })]);
       } else if (record.state !== "completed") {
+        // A live-looking record used to hold this bot's queue forever, even after follow() gave up. Cancel only
+        // this request, then keep the lock/brief until a later read confirms its end. A failed/uncertain abort
+        // must never admit another writer. sent_at is the fallback for old records with no runtime timestamps.
+        const began = record.began ?? record.startedAt ?? new Date(row.sent_at ?? row.created_at).getTime();
+        if (Number.isFinite(began) && Date.now() - began > MANAGER_OVERDUE_MS) {
+          await db.query("update manager_briefs set error = $2 where id = $1 and state = 'sent'", [id, MANAGER_TIMEOUT]);
+          await this.config.call("POST", `/v1/agents/${encodeURIComponent(row.agent)}/abort`, { requestId: row.request }, CALL_MS, "stop an overdue manager brief");
+        }
         if (row.status === "queued" && (record.began !== undefined || record.startedAt !== undefined)) await db.query("update manager_briefs set status = 'running' where id = $1 and status = 'queued'", [id]);
         return false;
       } else {
-        const { status, answer, costUsd } = answerOf(record);
+        const settled = answerOf(record);
+        const { costUsd } = settled;
+        const timedOut = row.error === MANAGER_TIMEOUT && settled.status === "stopped";
+        const status = timedOut ? "failed" : settled.status;
+        const answer = timedOut ? { ...settled.answer, status: "failed", error: MANAGER_TIMEOUT } : settled.answer;
         await db.query(`update manager_briefs set state = 'ended', status = $2, output = $3, error = $4, cost_usd = $5, ended_at = now(),
             saved_hash = case when ($3::jsonb ->> 'saved')::boolean then (select saved_hash from app_bots where bot = manager_briefs.bot) end
           where id = $1 and state = 'sent'`, [id, status, JSON.stringify(answer), typeof answer.error === "string" ? answer.error : null, costUsd]);
@@ -445,7 +469,8 @@ export class BotManagers {
 
   /** Every open brief this process doesn't follow, looked at once (a node's timer): what a lost node left goes on. */
   async sweep(): Promise<void> {
-    const { rows } = await this.config.db.query("select id from manager_briefs where state in ('pending', 'sent', 'ended') order by created_at limit 200");
+    const { rows } = await this.config.db.query(`select id from manager_briefs where state in ('pending', 'sent', 'ended') and ($1::text is null or id > $1) order by id limit 200`, [this.sweepAfter]);
+    this.sweepAfter = rows.length === 200 ? rows[rows.length - 1]!.id : null;
     for (const { id } of rows) {
       if (this.following.has(id)) continue;
       try { await this.step(id); }
@@ -466,6 +491,12 @@ export class BotManagers {
       if ((error as { status?: number }).status === 404) return false;
       throw error;
     }
+  }
+
+  /** Remove an idle manager's draft before its owner opens it for direct editing. Never clears its history or queue. */
+  async releaseDraft(bot: string, volume: string): Promise<void> {
+    const agent = await this.agentOf(bot);
+    if (agent) await unmountDraft(this.config.agents.runtime, agent, volume);
   }
 
   /** The brief a manager agent's run is for (its tools' calls carry their run's id), or null. */

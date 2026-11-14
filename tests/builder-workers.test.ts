@@ -130,7 +130,7 @@ test("a legacy worker blocks draft checks while the builder remains read-only", 
   for (const [name, args] of [["check", { bot: "dice" }], ["preview", { bot: "dice", kind: "message", content: "hi" }]] as const) {
     assert.match((await tool(name, args)).value, /A worker is working on dice/);
   }
-  assert.match((await tool("save", {})).value, /manager agent writes its code/);
+  assert.match((await tool("save", {})).value, /A worker is working on dice/);
   await setBusy(diceWorker, false);
 });
 
