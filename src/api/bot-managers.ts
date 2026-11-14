@@ -13,7 +13,7 @@ import { botAccess } from "./sharing.ts";
 
 /**
  * Bots' manager agents: every bot has one top-level camelRun agent, `bot-manager-<bot>`,
- * made on its first brief, the only writer of its draft. Every person working on the bot keeps their own camel-builder
+ * made on its first brief, writing its draft alongside direct builder edits. Every person working on the bot keeps their own camel-builder
  * chat; for a change to the bot's code their camel-builder writes a brief (work_on_bot), which camel-bots checks (the
  * person may work on the bot, as the tables say now) and prompts the manager agent with, as that person (`from`), with
  * their own words beside it. camelRun runs the manager agent's prompts one turn each, in order (its default queue), so a
@@ -117,9 +117,19 @@ export function answerOf(record: RequestRecord): { status: Exclude<BriefStatus, 
   const stopped = result?.stopped ?? record.stopped;
   if (result?.code === "aborted" || result?.code === "cancelled" || stopped === "aborted") return { status: "stopped", answer: { status: "stopped" }, costUsd };
   const output = result?.output as Record<string, unknown> | undefined;
-  if (output && typeof output === "object" && !record.outcome?.error) {
+  if (output && typeof output === "object" && !Array.isArray(output) && !record.outcome?.error && !result?.error && record.status !== "failed") {
+    if (typeof output.summary !== "string" || typeof output.saved !== "boolean" ||
+        !["passed", "failed", "not_run"].includes(String(output.checks)) || !Array.isArray(output.questions) ||
+        output.questions.some(question => typeof question !== "string")) {
+      return { status: "failed", answer: { status: "failed", error: "The manager ended without a valid task result. Its draft is preserved; the task may be incomplete." }, costUsd };
+    }
+    // An informational task need not save or run checks. Only reject clearly empty stand-ins, not every saved:false.
+    if (output.saved === false && output.checks === "not_run" && Array.isArray(output.questions) && !output.questions.length &&
+        (typeof output.summary !== "string" || /^(?:placeholder|x|todo|tbd)?[.!\s]*$/i.test(output.summary.trim()))) {
+      return { status: "failed", answer: { ...output, status: "failed", error: "The manager returned a placeholder without building or checking anything. The task is incomplete; ask it to finish the work." }, costUsd };
+    }
     const asked = Array.isArray(output.questions) && output.questions.length > 0;
-    return { status: asked ? "asked_back" : output.checks === "failed" ? "failed" : "done", answer: { status: "completed", ...output }, costUsd };
+    return { status: asked ? "asked_back" : output.checks === "failed" ? "failed" : "done", answer: { ...output, status: output.checks === "failed" ? "failed" : "completed" }, costUsd };
   }
   const error = String(result?.error ?? record.outcome?.error ?? record.error ?? (stopped ? `stopped: ${stopped}` : "it ended without an answer")).slice(0, 500);
   return { status: "failed", answer: { status: "failed", error, ...(typeof result?.reply === "string" && result.reply ? { reply: result.reply.slice(0, 1_500) } : {}) }, costUsd };
@@ -148,6 +158,10 @@ export interface ManagersConfig {
 }
 
 const CALL_MS = 10_000;
+/** Runtime's 15 minute limit plus a minute to settle. Never free the writer until the request confirms completion. */
+export const MANAGER_OVERDUE_MS = (MANAGER_LIMITS.maxSeconds + 60) * 1000;
+export const MANAGER_STOP_REQUESTED = "Stopped by the person who sent this brief.";
+export const MANAGER_TIMEOUT = "The manager exceeded its 15 minute run limit and was stopped. Its draft is preserved; the task may be incomplete.";
 /** How long an answer is tried to be delivered before it is given up on (undelivered). */
 const DELIVER_FOR = "24 hours";
 /** A brief camelRun never shows: sent again every resendMs, `resends` times, then failed. */
@@ -164,6 +178,7 @@ export class BotManagers {
   readonly config: ManagersConfig;
   private definition?: Promise<string>;
   private readonly following = new Set<string>();
+  private sweepAfter: string | null = null;
 
   constructor(config: ManagersConfig) {
     this.config = config;
@@ -326,11 +341,13 @@ export class BotManagers {
     }
     // Access revoked while it was being given: stop that run.
     const allowed = await this.allowed(db, brief.bot, brief.person);
-    if (allowed !== "ok") await this.undo(brief, allowed);
+    const { rows: [current] } = await db.query("select error from manager_briefs where id = $1", [brief.id]);
+    if (current?.error === MANAGER_STOP_REQUESTED) await this.undo(brief, "requested");
+    else if (allowed !== "ok") await this.undo(brief, allowed);
   }
 
   /** A brief given after its sender lost access: stop its run, including file-tool writes. */
-  private async undo(brief: { id: string; bot: string; agent: string; request: string }, why: "removed") {
+  private async undo(brief: { id: string; bot: string; agent: string; request: string }, why: "removed" | "requested") {
     try { await this.config.call("POST", `/v1/agents/${encodeURIComponent(brief.agent)}/abort`, { requestId: brief.request }, CALL_MS, "stop the manager agent's brief"); }
     catch (error) { if ((error as { status?: number }).status !== 404) throw error; }
     console.log(JSON.stringify({ type: "manager_brief_stopped", brief: brief.id, bot: brief.bot, why }));
@@ -395,10 +412,22 @@ export class BotManagers {
         await db.query("update manager_briefs set status = 'failed', state = 'ended', error = $2, output = $3, ended_at = now() where id = $1 and state = 'sent'",
           [id, NEVER_TAKEN.error, JSON.stringify({ status: "failed", error: NEVER_TAKEN.error })]);
       } else if (record.state !== "completed") {
+        // A live-looking record used to hold this bot's queue forever, even after follow() gave up. Cancel only
+        // this request, then keep the lock/brief until a later read confirms its end. A failed/uncertain abort
+        // must never admit another writer. sent_at is the fallback for old records with no runtime timestamps.
+        const began = record.began ?? record.startedAt ?? new Date(row.sent_at ?? row.created_at).getTime();
+        if (row.error === MANAGER_STOP_REQUESTED || (Number.isFinite(began) && Date.now() - began > MANAGER_OVERDUE_MS)) {
+          if (row.error !== MANAGER_STOP_REQUESTED) await db.query("update manager_briefs set error = $2 where id = $1 and state = 'sent'", [id, MANAGER_TIMEOUT]);
+          await this.config.call("POST", `/v1/agents/${encodeURIComponent(row.agent)}/abort`, { requestId: row.request }, CALL_MS, row.error === MANAGER_STOP_REQUESTED ? "stop the requested manager brief" : "stop an overdue manager brief");
+        }
         if (row.status === "queued" && (record.began !== undefined || record.startedAt !== undefined)) await db.query("update manager_briefs set status = 'running' where id = $1 and status = 'queued'", [id]);
         return false;
       } else {
-        const { status, answer, costUsd } = answerOf(record);
+        const settled = answerOf(record);
+        const { costUsd } = settled;
+        const timedOut = row.error === MANAGER_TIMEOUT && settled.status === "stopped";
+        const status = timedOut ? "failed" : settled.status;
+        const answer = timedOut ? { ...settled.answer, status: "failed", error: MANAGER_TIMEOUT } : row.error === MANAGER_STOP_REQUESTED && settled.status === "stopped" ? { ...settled.answer, note: MANAGER_STOP_REQUESTED } : settled.answer;
         await db.query(`update manager_briefs set state = 'ended', status = $2, output = $3, error = $4, cost_usd = $5, ended_at = now(),
             saved_hash = case when ($3::jsonb ->> 'saved')::boolean then (select saved_hash from app_bots where bot = manager_briefs.bot) end
           where id = $1 and state = 'sent'`, [id, status, JSON.stringify(answer), typeof answer.error === "string" ? answer.error : null, costUsd]);
@@ -427,7 +456,7 @@ export class BotManagers {
     const builder = (row.current_agent as string | null) ?? row.builder_agent;
     try {
       await this.config.call("POST", `/v1/agents/${encodeURIComponent(builder)}/prompt`, {
-        text: managerAnswerBlock(row.name ?? row.bot, row.agent, answer), requestId: row.notice,
+        text: managerAnswerBlock(row.name ?? row.bot, row.agent, answer, row.id), requestId: row.notice,
         from: { id: row.person, name: `@${row.name ?? row.bot}'s manager` }, metadata: { brief: id },
       }, CALL_MS, "give camel-builder the manager agent's answer");
     } catch (error) {
@@ -445,7 +474,8 @@ export class BotManagers {
 
   /** Every open brief this process doesn't follow, looked at once (a node's timer): what a lost node left goes on. */
   async sweep(): Promise<void> {
-    const { rows } = await this.config.db.query("select id from manager_briefs where state in ('pending', 'sent', 'ended') order by created_at limit 200");
+    const { rows } = await this.config.db.query(`select id from manager_briefs where state in ('pending', 'sent', 'ended') and ($1::text is null or id > $1) order by id limit 200`, [this.sweepAfter]);
+    this.sweepAfter = rows.length === 200 ? rows[rows.length - 1]!.id : null;
     for (const { id } of rows) {
       if (this.following.has(id)) continue;
       try { await this.step(id); }
@@ -471,7 +501,7 @@ export class BotManagers {
   /** The brief a manager agent's run is for (its tools' calls carry their run's id), or null. */
   async briefOfRun(agent: string, request: string | undefined): Promise<{ id: string; person: string } | null> {
     if (!request) return null;
-    const { rows: [row] } = await this.config.db.query("select id, person from manager_briefs where agent = $1 and request = $2", [agent, request]);
+    const { rows: [row] } = await this.config.db.query("select id, person from manager_briefs where agent = $1 and request = $2 and state = 'sent'", [agent, request]);
     return row ? { id: row.id, person: row.person } : null;
   }
 
@@ -512,6 +542,45 @@ export class BotManagers {
         createdAt: row.created_at.toISOString(), endedAt: row.ended_at?.toISOString() ?? null,
       })),
     };
+  }
+
+  /** Lifecycle only, for the requester's chat when an AI answer cannot be delivered (for example, no credit). */
+  async state(person: string, id: string) {
+    const { rows: [row] } = await this.config.db.query("select id, bot, status, state, error, output from manager_briefs where id = $1 and person = $2", [id, person]);
+    if (!row || !await botAccess(this.config.db, person, row.bot)) return null;
+    const output = row.output as Record<string, unknown> | null;
+    const answer = output ? {
+      ...(typeof output.summary === "string" ? { summary: output.summary } : {}),
+      ...(["passed", "failed", "not_run"].includes(String(output.checks)) ? { checks: output.checks } : {}),
+      ...(typeof output.saved === "boolean" ? { saved: output.saved } : {}),
+      ...(Array.isArray(output.questions) ? { questions: output.questions.filter(question => typeof question === "string") } : {}),
+    } : null;
+    return { id: row.id, status: row.status, state: row.state, error: row.error, answer };
+  }
+
+  /** Stop only the requester's own brief. Pending work never runs; a sent brief retains the writer until settled. */
+  async stop(person: string, id: string): Promise<boolean> {
+    const { db } = this.config;
+    const { rows: [found] } = await db.query("select bot from manager_briefs where id = $1 and person = $2", [id, person]);
+    if (!found) return false;
+    const stopped = await this.locked(found.bot, async sql => {
+      const { rows: [row] } = await sql.query("select * from manager_briefs where id = $1 and person = $2", [id, person]);
+      if (!row || await this.allowed(sql, row.bot, person) !== "ok") return null;
+      if (row.state === "pending") {
+        await sql.query("update manager_briefs set state = 'ended', status = 'stopped', error = null, output = $2, ended_at = now() where id = $1 and state = 'pending'",
+          [id, JSON.stringify({ status: "stopped", note: MANAGER_STOP_REQUESTED })]);
+      } else if (row.state === "sent") {
+        // Durable intent: a prompt still on its way is stopped by give() after it lands; a lost response is
+        // reconciled by step(). An abort acknowledgement never releases the draft by itself.
+        await sql.query("update manager_briefs set error = $2 where id = $1 and state = 'sent'", [id, MANAGER_STOP_REQUESTED]);
+      }
+      return row;
+    });
+    if (!stopped) return false;
+    if (stopped.state === "sent") await this.undo(stopped, "requested");
+    this.follow(id);
+    if (stopped.state === "pending") await this.dispatch(stopped.bot);
+    return true;
   }
 
   /**

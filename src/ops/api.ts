@@ -1,7 +1,8 @@
+import { createRewardCode } from "./reward-codes.ts";
 import { FREE_TIER } from "../shared/free-tier.ts";
 import { publicLinksReport, type PublicLinks } from "../api/public-links.ts";
 import { creatorsReport } from "./creators-report.ts";
-import { creatorAction, creatorCodeTaken, lockCreditCodes, type Creators } from "../app/creators.ts";
+import { creatorAction, lockCreditCodes, type Creators } from "../app/creators.ts";
 import { dailyAllowanceSql } from "../app/creator-sql.ts";
 import { OpsCreator } from "../api/schemas.ts";
 import { createHash, timingSafeEqual } from "node:crypto";
@@ -19,7 +20,7 @@ import { healAttempt, healAttempts, healCandidates } from "./heal.ts";
 import type { OwnerNotices } from "./owner-notices.ts";
 import type { TemplateUpdates } from "../templates/update.ts";
 import { rewardsReport } from "./rewards-report.ts";
-import { REWARDS, type RewardsSettings } from "../shared/rewards.ts";
+import { type RewardsSettings } from "../shared/rewards.ts";
 import { referralsReport, type ReferralSettings } from "./referrals-report.ts";
 import * as Q from "./queries.ts";
 import { recentReports, sendTeamMessage } from "../api/team-messages.ts";
@@ -34,7 +35,8 @@ import type { Triage } from "./triage.ts";
  * /ops/reply`, which stores a reply from the team for a user (src/api/team-messages.ts): no turn, no AI, nothing sent;
  * and `POST /ops/budget`, which sets a person's own daily AI budget for their bots (users.ai_daily_usd); and `POST
  * /ops/definitions`, which deletes the camelRun definitions nothing uses (GET lists them); referral voids and
- * reward block/unblock, code new/disable and creator decisions are operator-only credit controls. Public links can be
+ * reward block/unblock, code disable and creator decisions are operator-only credit controls. Code creation also
+ * has a separately allowlisted MCP tool, sharing the audited transaction (src/ops/reward-codes.ts). Public links can be
  * turned off with POST /ops/public-links/:bot/off, optionally removing and blocking their other servers.
  */
 export interface OpsApiConfig {
@@ -135,21 +137,18 @@ export function opsHandler(config: OpsApiConfig): (request: Request) => Promise<
         const body = await request.json().catch(() => null);
         if (!body || typeof body.code !== "string" || !body.code.trim()) return json({ error: "code required" }, 400);
         const code = body.code.trim().toUpperCase();
-        const credits = body.credits ?? REWARDS.code.credits, uses = body.uses ?? REWARDS.code.uses, days = body.days ?? REWARDS.code.days;
-        if (rest[1] === "new" && (![credits, uses, days].every(n => Number.isSafeInteger(n) && n > 0 && n <= 2147483647)
-          || !Number.isFinite(new Date(Date.now() + days * 86_400_000).getTime())
-          || (body.note !== undefined && typeof body.note !== "string"))) return json({ error: "positive integer credits, uses and days, and optional note required" }, 400);
+        if (rest[1] === "new") {
+          try { return json(await createRewardCode(db, body, { by: "operator", via: "operator", node: config.node })); }
+          catch (error) {
+            if (error instanceof ApiError) return json({ error: error.message }, error.status);
+            throw error;
+          }
+        }
         return transaction(db, async sql => {
           await lockCreditCodes(sql);
-          if (rest[1] === "new" && await creatorCodeTaken(sql, code)) return json({ error: "code already exists" }, 409);
-          const result = rest[1] === "new"
-            ? await sql.query(`insert into reward_codes(code,credits,max_uses,expires_at,note) values($1,$2,$3,$4,$5)
-                on conflict do nothing returning *`, [code, credits, uses, new Date(Date.now() + days * 86_400_000), body.note ?? null])
-            : await sql.query("update reward_codes set disabled_at=coalesce(disabled_at,now()) where code=$1 returning *", [code]);
-          if (!result.rowCount) return json({ error: rest[1] === "new" ? "code already exists" : "code not found" }, rest[1] === "new" ? 409 : 404);
-          await sql.query("insert into ops_events(kind,subject,detail,node) values($1,$2,$3,$4)",
-            [rest[1] === "new" ? "reward_code_created" : "reward_code_disabled", code,
-              rest[1] === "new" ? { credits, uses, days, note: body.note ?? null } : {}, config.node ?? null]);
+          const result = await sql.query("update reward_codes set disabled_at=coalesce(disabled_at,now()) where code=$1 returning *", [code]);
+          if (!result.rowCount) return json({ error: "code not found" }, 404);
+          await sql.query("insert into ops_events(kind,subject,detail,node) values('reward_code_disabled',$1,$2,$3)", [code, {}, config.node ?? null]);
           return json(result.rows[0]);
         });
       }

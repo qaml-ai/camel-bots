@@ -1253,6 +1253,13 @@ export const mockApi: Api = {
     const fraction = new URLSearchParams(window.location.search).get("mockBudget");
     return fraction === null ? mockBuilderBudget(window.location.search) ?? mockRuns.budget() : { dailyUsd: FREE_TIER.builderDailyUsd, spentUsd: (Number(fraction) || 0) * FREE_TIER.builderDailyUsd, previewsUsd: 0 };
   },
+  async managerBrief(briefId) {
+    await latency();
+    return { id: briefId, status: "running", state: "sent", error: null, answer: null };
+  },
+  async stopManagerBrief() {
+    await latency();
+  },
   async stopWorker() {
     await latency();
   },

@@ -510,9 +510,26 @@ logs for detail they don't keep, or for anything older than their windows.
 
 ### Bot managers
 
-Every bot has a persistent manager, created on its first `work_on_bot` brief. The builder coordinates the person,
-settings and releases; its `/bot` mount is read-only and its save/use_template calls are refused. Managers write,
-check, preview and save draft code. Sharing controls who can send briefs, not whether a manager is used. Unsharing
-revokes former collaborators and their pending/running work while preserving the owner's manager and history.
-Existing builder mounts are reconciled read-only at startup and on setup/open/brief submission. Existing worker
-jobs may finish; manager dispatch waits for them. This is unconditional and does not change the configured model.
+Builders can open, edit, check, preview, save and apply templates directly on any bot they may work on,
+including shared bots and while manager briefs are queued or running. Managers remain available for background
+work. Both may change the same draft; the latest save wins. This is intentional: direct editing does not wait
+for a handoff or stop the manager. The agent instructions say to reread current files before editing.
+
+Startup/setup/open reconcile existing read-only builder mounts to writable using current access. Revoked
+collaborators lose their mounts and briefs; unsharing preserves the owner's queue, draft and manager history.
+No existing brief or conversation is discarded to restore the direct tools.
+
+A run beyond its 900-second runtime limit plus a minute to settle is cancelled by request id. An uncertain abort
+keeps the brief claimed; only a completed request releases it and advances the queue. The timeout is reported as
+incomplete work with its cost, not a finished build. Clearly empty placeholder results also fail; informational
+no-change results and questions remain valid. Sweeps traverse all open briefs in batches rather than repeatedly
+checking only the oldest 200. These changes do not change the configured model.
+
+The chat's Stop now targets the requester's brief, not the shared manager agent. Pending briefs end without being
+sent; a stop while a prompt is in flight is recorded and applied after it lands. A running stop retains its writer
+until the runtime confirms completion. Other people's queued work is preserved.
+
+Answers carry a brief id so queued or out-of-order results cannot settle the wrong chat row. Old answers without an
+id settle the oldest matching row. The requester's authenticated lifecycle read requires no AI turn or credit, so a
+failed or undelivered notification cannot leave their row displaying working forever. It returns only their task's
+status and result, never prompts, conversation history, another requester's brief, or a billing ledger.

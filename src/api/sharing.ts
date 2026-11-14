@@ -7,11 +7,11 @@ import { recordChange } from "./bot-changes.ts";
 /**
  * Shared bots: an owner invites editors by Discord username. Each link works once, for that signed-in username;
  * the first join shares the bot. Editors are collaborators in the code. A shared bot has one manager agent
- * (src/api/bot-managers.ts), the only writer of its draft: each person's camel-builder sends it their changes as briefs.
+ * (src/api/bot-managers.ts) for background briefs. Authorized camel-builders may also edit its draft directly.
  * An unshared bot has the same manager, with only its owner able to send briefs.
  *
  * Who may do what (botAccess, read from the tables as they are now on every check):
- * - the owner and collaborators: ask for changes (briefs), preview, release and roll back, change the bot's settings,
+ * - the owner and collaborators: edit directly or ask for changes (briefs), preview, release and roll back, change the bot's settings,
  *   add it to servers and channels, read its code, versions, logs and test channel;
  * - the owner only (OWNER_ONLY): unshare it, make or cancel named invites, remove collaborators, delete the bot, and
  *   change its Discord app, its token or its secrets (and their names are never shown to collaborators);

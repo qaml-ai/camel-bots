@@ -7,7 +7,7 @@ import type { Announcement, AnnouncementAction } from "@shared/announcements";
 import type { AppPage } from "@shared/app-start";
 import type { FrontDoorEvent, FrontDoorSource } from "@shared/front-door";
 import type {
-  TemplateStart, TemplateStarted, StartTemplate, AppErrorReport,
+  ManagerBriefState, TemplateStart, TemplateStarted, StartTemplate, AppErrorReport,
   HelloAction, HelloDraft,
   OpsActiveDay, OpsBlockerDay, OpsBlockers, OpsBot, OpsBotCohort, OpsBotInsights, OpsCohort, OpsDay, OpsFinding, OpsHealth, OpsHour, OpsRange, OpsReport, OpsServer, OpsMoney, OpsSignup, OpsSpend, OpsTriage, OpsTriageProblem, OpsUser,
   AppCheck, Dictation, BotChanges, BuilderFile, BotReach, NextSteps, SecretRequest, AppGuild, AppPatch, Bot, BuilderBudget, BuilderState, DiscordApp, BotFile, BotPatch, CheckResult, SafetyLimits, Channel, CommunityCardAction, EmailCodeSent, EventPage, Guild, HelpRequest, HelpSent, Idea, IdeaStarted, LiveMessage, LogLine, Me, NewBot, Page, PreviewFile, PreviewQueryResult, PreviewRequest, PreviewRun, PreviewRuns, PreviewSchedule, PreviewServer, VoiceTest, VoiceTestOptions, PreviewTables, ProfilePatch, ServerBots, ServerProfile, ConfigChannel, ConfigRole, ConfigTargets, ServerEmoji, ServerMember, BotSecret, BotSecrets, TokenRequest, TokenRequestAnswer, StartIdea, Version, WorkerToken, CamelBotProfile,
@@ -296,6 +296,9 @@ export interface Api {
   submitSecretRequest(id: string, secret: string): Promise<TokenRequestAnswer>;
   /** Stops one of camel-builder's workers (work_on_bot's agent): its task ends; camel-builder hears so and goes on. */
   stopWorker(agentId: string): Promise<void>;
+  /** Stop only a manager brief sent by this user, preserving other people's queued work. */
+  stopManagerBrief(briefId: string): Promise<void>;
+  managerBrief(briefId: string): Promise<ManagerBriefState>;
   /** A browser token to watch camel-builder's workers' own streams (their steps, live wherever they run). */
   workerToken(): Promise<WorkerToken>;
 

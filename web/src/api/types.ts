@@ -1609,3 +1609,10 @@ export type OpsCreatorRow = OpsCreators["creators"][number];
 export type OpsCreatorVideo = OpsCreators["recent_videos"][number];
 export type OpsCreatorWaitingVideo = OpsCreators["waiting_videos"][number];
 export type OpsCreatorDeclined = OpsCreators["declined"][number];
+
+export const managerBriefStateSchema = z.object({
+  answer: z.object({ summary: z.string().optional(), checks: z.enum(["passed", "failed", "not_run"]).optional(), saved: z.boolean().optional(), questions: z.array(z.string()).optional() }).nullable(),
+  id: z.string(), status: z.enum(["queued", "running", "done", "failed", "asked_back", "stopped"]),
+  state: z.enum(["pending", "sent", "ended", "delivered", "undelivered"]), error: z.string().nullable(),
+});
+export type ManagerBriefState = z.infer<typeof managerBriefStateSchema>;

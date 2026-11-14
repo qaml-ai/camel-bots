@@ -6215,6 +6215,75 @@
         }
       }
     },
+    "/api/builder/briefs/{briefId}": {
+      "get": {
+        "summary": "The requester's manager brief lifecycle, without a prompt, conversation or ledger. Other people and revoked collaborators get 404. This read needs no AI turn or credit.",
+        "operationId": "getApiBuilderBriefsBy_briefId",
+        "parameters": [
+          {
+            "name": "briefId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ManagerBriefState"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/builder/briefs/{briefId}/stop": {
+      "post": {
+        "summary": "Stop the user's own manager brief. Pending work is cancelled before dispatch; a running request is aborted by id, keeping its writer until completion is confirmed. Other people's briefs stay queued. 404 otherwise.",
+        "operationId": "postApiBuilderBriefsBy_briefIdStop",
+        "parameters": [
+          {
+            "name": "briefId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Done"
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/builder/secret-requests/{requestId}": {
       "get": {
         "summary": "A Discord app's client secret camel-builder asked the user for (request_client_secret: its url input's page is /client-secret/{requestId}). The user's own only",
@@ -15638,6 +15707,72 @@
         },
         "required": [
           "reason"
+        ]
+      },
+      "ManagerBriefState": {
+        "type": "object",
+        "properties": {
+          "answer": {
+            "nullable": true,
+            "type": "object",
+            "properties": {
+              "summary": {
+                "type": "string"
+              },
+              "checks": {
+                "type": "string",
+                "enum": [
+                  "passed",
+                  "failed",
+                  "not_run"
+                ]
+              },
+              "saved": {
+                "type": "boolean"
+              },
+              "questions": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "id": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "queued",
+              "running",
+              "done",
+              "failed",
+              "asked_back",
+              "stopped"
+            ]
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "pending",
+              "sent",
+              "ended",
+              "delivered",
+              "undelivered"
+            ]
+          },
+          "error": {
+            "nullable": true,
+            "type": "string"
+          }
+        },
+        "required": [
+          "answer",
+          "id",
+          "status",
+          "state",
+          "error"
         ]
       },
       "PageDataInput": {

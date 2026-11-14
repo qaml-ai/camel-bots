@@ -4,7 +4,7 @@ import { type BotRef, partBot } from "./current-bot";
 import { NO_ANSWER_MESSAGE, REFUSAL_MESSAGE, providerRefusal } from "./refusal";
 import { shownReply } from "./reply-text";
 import { toolName } from "./steps";
-import { isManagerCall, isWorkerCall, managerNotice, workerAgent } from "./workers";
+import { isManagerCall, isWorkerCall, managerBriefId, managerNotice, workerAgent } from "./workers";
 
 /**
  * camel-builder's chat laid out as Discord does (docs/discord-ui.md): messages from one author a few minutes apart
@@ -182,7 +182,10 @@ export function chatRows(messages: readonly ChatMessage[], bots: readonly BotRef
     // A shared bot's manager agent's answer (camel-bots', not the person's) ends its brief's row, as a notification would.
     const managed = message.role === "user" && !message.agent ? managerNotice(message) : null;
     if (managed) {
-      const row = rows.findLast((entry): entry is Extract<Row, { kind: "worker" }> => entry.kind === "worker" && entry.agentId === managed.agent!.agentId && !entry.notice);
+      const briefId = (managed.agent?.output as { briefId?: string } | undefined)?.briefId;
+      // Explicit ids also cover a queued brief cancelled before the running one ends. Old answers without ids
+      // belong to the oldest waiting row, never the newest queued one.
+      const row = rows.find((entry): entry is Extract<Row, { kind: "worker" }> => entry.kind === "worker" && !!entry.manager && entry.agentId === managed.agent!.agentId && !entry.notice && (!briefId || managerBriefId(entry.part) === briefId));
       if (row) row.notice = managed;
       else rows.push({ kind: "notice", key: message.id, at, message: managed });
       continue;

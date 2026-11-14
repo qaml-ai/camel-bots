@@ -211,9 +211,9 @@ test("messages: the person's own words, with the bot they view as metadata; at m
     "</unpublished>",
   ].join("\n");
   await send(ana, CHAT_PATH, "add a reset command");
-  assert.equal(prompts.at(-1)!.text, `${unpublished("If the person asks to publish, release or update one, or why a change doesn't show in Discord, call publish_bot for it (its card is their approval). Otherwise don't bring it up.")}\n\nadd a reset command`);
+  assert.equal(prompts.at(-1)!.text, `${unpublished("If the person asks to publish, release or update one, or why a change doesn't show in Discord, call publish_bot with its id from list_bots (its card is their approval). Otherwise don't bring it up.")}\n\nadd a reset command`);
   await send(ana, CHAT_PATH, "publish it");
-  assert.equal(prompts.at(-1)!.text, `${unpublished(`The person asks to publish: call publish_bot for @${counter.name} now, before anything else; its card is their approval.`)}\n\npublish it`);
+  assert.equal(prompts.at(-1)!.text, `${unpublished(`The person asks to publish: call publish_bot with bot: "${counter.id}" (@${counter.name}) now, before anything else; its card is their approval.`)}\n\npublish it`);
   await send(ana, CHAT_PATH, "it still says the old thing, nothing changed");
   assert.match(prompts.at(-1)!.text, new RegExp(`The person says something didn't change: if it's about @${counter.name}, say the change is saved but not live`));
   // The person can't forge one; live again, nothing.
@@ -282,7 +282,7 @@ test("tools: every bot of the person's through one agent, by name or id; check, 
   const opened = (await tool("open_bot", { bot: "@counter-bot" })).value;
   // testServer: a bot in no server, so the made-up one (docs/test-server-copy.md).
   assert.deepEqual(opened, { bot: { id: counter.id, name: "counter-bot" }, files: ["bot.ts"], notes: null, status: "draft", app: null,
-    testServer: { madeUp: true, next: "A bot for one server: pick_test_server once, before writing code." }, manager: opened.manager });
+    testServer: { madeUp: true, next: "A bot for one server: pick_test_server once, before writing code." } });
   const hook = await call(ana, "POST", `/api/bots/${counter.id}/webhooks`, { name: "github" });
   assert.equal(hook.status, 200);
   assert.deepEqual((await tool("open_bot", { bot: counter.id })).value.webhooks, [hook.body]);
