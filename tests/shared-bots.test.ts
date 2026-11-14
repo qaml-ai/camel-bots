@@ -1003,3 +1003,32 @@ test("a concurrent open cannot restore direct writes during handoff, and both tr
   assert.match((await call("save", {}, formerManager, { run: brief })).value, /only in a brief's run/);
   await api("ana", "DELETE", `/api/bots/${bot}`);
 });
+
+test("handoff waits for a direct template write already in flight", { timeout: 30_000 }, async t => {
+  const bot = (await call("create_bot", { name: "template-handoff", description: "Preserves an in-flight write" }, builders.ana)).value.bot.id;
+  const volume = await draftVolume(bot);
+  const prototype = Builder.prototype as unknown as { forOwner(owner: string, work: (sql: any) => Promise<unknown>): Promise<unknown> };
+  const forOwner = prototype.forOwner;
+  let locks = 0;
+  t.mock.method(prototype, "forOwner", function (this: Builder, owner: string, work: (sql: any) => Promise<unknown>) {
+    if (owner === USERS.ana.id) locks++;
+    return forOwner.call(this, owner, work);
+  });
+  const write = camelRun.hold("PUT", new RegExp(`^/v1/volumes/${volume}/files/bot\\.ts$`));
+  const copying = call("use_template", { bot, templates: ["dice"] }, builders.ana);
+  await write.arrived;
+  const sending = call("work_on_bot", { bot, task: "Extend the dice template after it is copied" }, builders.ana);
+  try {
+    await until(() => locks >= 2, "handoff waiting for the direct mutation's lock");
+    assert.equal(camelRun.agent(managerKey(publicUrl, bot)), undefined);
+  } finally { write.release(); }
+  const [copied, sent] = await Promise.all([copying, sending]);
+  assert.equal(copied.error, false, copied.value);
+  assert.equal(sent.error, false, sent.value);
+  assert.match(camelRun.volumes.get(volume)!.files.get("/bot.ts")!.content.toString(), /compose/);
+  assert.ok(camelRun.volumes.get(volume)!.files.has("/lib/dice/index.ts"));
+  assert.equal(mountOf(builders.ana.agent)?.mode, "ro");
+  endBrief(sent.value.agentId, sent.value.brief, { summary: "Preserved the template", saved: false, checks: "passed", questions: [] });
+  await until(async () => (await briefOf(sent.value.brief)).state === "delivered", "template handoff answer");
+  await api("ana", "DELETE", `/api/bots/${bot}`);
+});

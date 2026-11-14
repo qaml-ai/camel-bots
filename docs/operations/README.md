@@ -517,7 +517,8 @@ mount is removed. Its history, saved code and brief records stay. Shared bots re
 `work_on_bot` remains available for background work on unshared bots and is required for shared bots. Dispatch
 claims the brief before revoking the owner's builder write mount under the builder's mount lock, then mounts the
 manager's draft. An open already in flight finishes before that revocation; subsequent opens see the claimed
-brief and stay read-only. Mount-reconciliation failures prevent dispatch from mounting or prompting a writer.
+brief and stay read-only. Direct saves and template copies hold that lock until complete too, so delegation
+cannot overtake their writes or snapshot save. Mount-reconciliation failures prevent dispatch from mounting or prompting a writer.
 Unsharing removes former collaborators and their work, preserving the owner's pending briefs and manager history.
 Startup and setup reconcile current access and writer state, so an old read-only mount does not strand an idle bot.
 

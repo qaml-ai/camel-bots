@@ -2995,6 +2995,24 @@ export class Builder {
     }
   }
 
+  /**
+   * Draft mutations also take the mount lock: a handoff must wait for a direct save/template write already in
+   * flight, and a waiting direct call rechecks the manager's claim inside its execution. Manager/worker calls
+   * already own their bot; taking the requester's builder lock there would deadlock handoff.
+   */
+  private draftWrites<T extends Record<string, { execute: (args: any, context: ToolContext) => unknown }>>(tools: T): T {
+    return Object.fromEntries(Object.entries(tools).map(([name, definition]) => [name,
+      name !== "save" && name !== "use_template" ? definition : {
+        ...definition,
+        execute: async (args: unknown, context: ToolContext) => {
+          const actor = await this.actor(context.identity);
+          return actor.bot === undefined ? this.forOwner(actor.owner, async () => definition.execute(args, context))
+            : definition.execute(args, context);
+        },
+      },
+    ])) as T;
+  }
+
   toolset() {
     const { bots, db } = this.config;
     const bot = schema.String({ description: "Which bot: its name (with or without @) or its id" });
@@ -3119,7 +3137,7 @@ export class Builder {
         },
       }),
     } : {};
-    return {
+    return this.draftWrites({
       search_voices: tool({
         description: "Find real voices by sound or character. Use returned IDs only; show 2–3 preview links or choose if asked. Save name, previewUrl and publicOwnerId.",
         input: schema.Object({
@@ -3539,7 +3557,13 @@ export class Builder {
             // Made again (the same call's key), they are there already and nothing is written twice.
             let made: { template?: Record<string, unknown> } = {};
             if (asked.length) {
-              try { const { bot: _, ...template } = await this.useTemplate(kept.bot, asked); made = { template }; }
+              try {
+                const { bot: _, ...template } = await this.forOwner(caller.owner, async () => {
+                  await this.notHeld({}, kept.bot);
+                  return this.useTemplate(kept.bot, asked);
+                });
+                made = { template };
+              }
               catch (error) {
                 // A write that stopped part way leaves some of the template's files: the answer says which.
                 const message = (error as Error).message;
@@ -4084,7 +4108,7 @@ export class Builder {
           }, async kept => kept);
         },
       }),
-    };
+    });
   }
 }
 
