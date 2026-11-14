@@ -188,8 +188,8 @@ function speakingNote() {
   const now = Date.now();
   for (const [user, span] of active) if (now - span.last > 100) {
     active.delete(user);
-    lastSpeechEnd = span.last;
-    firstAudioPending = true;
+    // Speech that ends while the bot answers is barge-in, not the question the next answer measures from.
+    if (!responseActive && !response) { lastSpeechEnd = span.last; firstAudioPending = true; }
   }
   const speakers = [...active.keys()].sort();
   const key = speakers.join(",");

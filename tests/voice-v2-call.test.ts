@@ -168,9 +168,13 @@ test("the v2 call owns Discord audio, brokered WebRTC, webhook delivery and leav
   assert.deepEqual(await voice.deleteRecording(bot, view.id), { deleted: true });
 
   // The canary's latency line: Ana's last packet (the recording above) to the first frame of the next answer that plays.
+  // The worker thread's console.log reaches this process's stdout stream, not its console: hook the stream.
   const latencyLogged: string[] = [];
-  const beforeLatency = console.log;
-  console.log = (...args) => { latencyLogged.push(String(args[0])); beforeLatency(...args); };
+  const beforeLatency = process.stdout.write.bind(process.stdout);
+  process.stdout.write = ((chunk: string | Uint8Array, ...rest: unknown[]) => {
+    latencyLogged.push(typeof chunk === "string" ? chunk : Buffer.from(chunk).toString("utf8"));
+    return (beforeLatency as (...args: unknown[]) => boolean)(chunk, ...rest);
+  }) as typeof process.stdout.write;
   const secondEncoder = new Opus(48_000, 1, "voip");
   try {
     run.send({ type: "response.created", response: { id: "response_two" } });
@@ -182,8 +186,8 @@ test("the v2 call owns Discord audio, brokered WebRTC, webhook delivery and leav
     run.send({ type: "output_audio_buffer.stopped", response_id: "response_two" });
     run.send({ type: "response.done", response: { id: "response_two", status: "completed" } });
     await until(() => latencyLogged.some(line => line.includes("voice_v2_first_audio_ms")), "the first-audio line");
-  } finally { console.log = beforeLatency; secondEncoder.delete(); }
-  const latency = latencyLogged.map(line => JSON.parse(line)).filter(line => line.type === "voice_v2_first_audio_ms");
+  } finally { process.stdout.write = beforeLatency; secondEncoder.delete(); }
+  const latency = latencyLogged.flatMap(chunk => chunk.split("\n")).filter(line => line.includes("voice_v2_first_audio_ms")).map(line => JSON.parse(line.slice(line.indexOf("{"))));
   assert.equal(latency.length, 1);
   assert.equal(latency[0].call, "vc_fixture");
   assert.equal(latency[0].provider, "openai");
