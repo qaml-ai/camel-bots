@@ -468,8 +468,14 @@ export class CamelRun {
     return (await this.call<VoiceSessionCreated>("POST", "/v1/voice/sessions", { body, ...(signal ? { signal } : {}) }))!;
   }
 
-  async createVoiceCall(body: VoiceCallInput): Promise<{ id: string; connect: { sdpAnswer: string } }> {
-    return (await this.call<{ id: string; connect: { sdpAnswer: string } }>("POST", "/v1/voice/sessions", { body, signal: AbortSignal.timeout(12_000) }))!;
+  async createVoiceCall(body: VoiceCallInput) {
+    return (await this.call<{ id: string; connect: { sdpAnswer: string } | { signedUrl: string; conversationId: string } }>(
+      "POST", "/v1/voice/sessions", { body, signal: AbortSignal.timeout(12_000) }))!;
+  }
+
+  async voiceTranscript(id: string, body: { speaker: string; text: string; seconds?: number; startedAt?: number; endedAt?: number }): Promise<{ seq: number }> {
+    return (await this.call<{ seq: number }>("POST", `/v1/voice/sessions/${encodeURIComponent(id)}/transcript`,
+      { body, signal: AbortSignal.timeout(12_000) }))!;
   }
 
   async endVoiceCall(id: string, reason: string): Promise<void> {
@@ -544,11 +550,11 @@ export interface CamelRunRecording {
  * POST /v1/speech's body, as camel-bots sends it (camelRun's docs/guides/voice.md, "Speech on its own"): no `speech`
  * (providers and their voices), so OpenAI's text to speech says it, in `voice`.
  */
-export interface VoiceCallInput {
-  agent: string; provider: "openai"; sdp: string; subject: string; bucket?: string;
+export type VoiceCallInput = ({ provider: "openai"; sdp: string } | { provider: "elevenlabs"; sdp?: never }) & {
+  agent: string; subject: string; bucket?: string;
   context?: Record<string, unknown>; metadata?: Record<string, unknown>; speakers?: Record<string, string>;
   maxMinutes?: number; instructions?: string; language?: string; voice?: string; model?: string;
-}
+};
 
 export interface SpeechRequest {
   text: string; voice?: string; format?: "wav" | "pcm";

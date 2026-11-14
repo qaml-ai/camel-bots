@@ -11,24 +11,25 @@ import { callVoice } from "../../shared/voices.ts";
 import { creditRefused, noteCreditRefusal } from "../credits.ts";
 import { limitHit } from "../../ops/limit-hits.ts";
 import { INTERNAL_SECRET_HEADER } from "../dispatcher.ts";
-import { AUTO_JOIN, savedVoice, sharedAppBusy, type Link, type VoiceOptions, type VoiceRequest, recordingNotice } from "../voice.ts";
+import { AUTO_JOIN, savedVoice, sharedAppBusy, type VoiceCalls, type Link, type VoiceOptions, type VoiceRequest, recordingNotice } from "../voice.ts";
 import { addressNames, names, recordOptions, RECORDING, type VoiceJoinOptions } from "../voice-options.ts";
 import { AUDIO_LIMITS } from "./media/jukebox.ts";
-import type { CamelRun } from "../camelrun.ts";
+import { CamelRunError, type CamelRun } from "../camelrun.ts";
 import type { Outbound } from "../outbound.ts";
 import type { Command, Recorded, Settings, Utterance } from "./call-worker.ts";
 import type { VoiceCredentials } from "./media/contracts.ts";
 import { safeError } from "./media/diagnostic.ts";
 
 export type Join = Extract<VoiceRequest, { op: "join" }>;
+type CallOptions = VoiceJoinOptions & { rejoined?: boolean };
 export type Call = {
   app: Snowflake; guild: Snowflake; bot: string; channel: Snowflake; node: string; state: "joining" | "live";
-  session: string; created_at: Date; speak: boolean; options: VoiceJoinOptions; recording: string | null;
+  session: string; created_at: Date; speak: boolean; options: CallOptions; recording: string | null;
 };
 export type Webhook = { id: string; type: string; created?: number; data: Record<string, any> };
 export type Dependencies = Pick<VoiceOptions, "db" | "node" | "internalSecret" | "directory" | "restOf" | "released" | "accept" | "fetch" | "joinTimeoutMs" | "publicUrl">
   & { camelRun: CamelRun; objects: ObjectStore; outbound: Pick<Outbound, "fetchBytes"> };
-export type Rpc = { session: string; app: string; guild: string; command: Exclude<Command, { op: "recordStart" | "offer" | "answer" | "connect" | "update" | "people" }> | { op: "leave"; reason: string; ended?: boolean } | { op: "startRecording"; given: unknown } };
+export type Rpc = { session: string; app: string; guild: string; command: Exclude<Command, { op: "recordStart" | "offer" | "answer" | "connect_signed_url" | "connect" | "update" | "people" }> | { op: "leave"; reason: string; ended?: boolean } | { op: "startRecording"; given: unknown } };
 const CALL_TIMEOUT = 15_000;
 const keyOf = (app: string, guild: string) => `${app}:${guild}`;
 const log = (type: string, fields: Record<string, unknown>) => console.log(JSON.stringify({ type, ...fields }));
@@ -42,13 +43,14 @@ class CallWorker {
   private closed = false;
 
   constructor(settings: Settings, handlers: {
-    lost(reason: string): void; recording(value: Recorded): void; source(url: string): Promise<Uint8Array>;
+    lost(reason: string): void; transcript(value: Utterance): void; recording(value: Recorded): void; source(url: string): Promise<Uint8Array>;
   }) {
     this.worker = new Worker(new URL("./call-worker.ts", import.meta.url), { workerData: settings });
     this.worker.on("error", error => this.failed(safeError(error), handlers.lost));
     this.worker.on("exit", code => this.failed(`Voice worker exited (${code})`, handlers.lost));
     this.worker.on("message", message => {
       if (message.type === "lost") handlers.lost(message.reason);
+      if (message.type === "transcript") handlers.transcript(message.utterance);
       if (message.type === "recording") handlers.recording(message.recording);
       if (message.type === "result") {
         const pending = this.pending.get(message.id);
@@ -96,7 +98,7 @@ class CallWorker {
 type Held = {
   call: Call; link: Link; worker: CallWorker; ready: ReturnType<typeof deferred<void>>;
   credentials: Partial<VoiceCredentials>; people: string; guildState: Promise<void>; updates: Promise<void>;
-  sent: boolean; active: boolean; ending?: Promise<{ left: boolean }>; recording?: string; recordingWork?: Promise<VoiceRecording>; endedSession?: string; recordingNoticeAt?: number;
+  sent: boolean; active: boolean; endedReason?: string; transcripts: Promise<void>; ending?: Promise<{ left: boolean }>; recording?: string; recordingWork?: Promise<VoiceRecording>; endedSession?: string; recordingNoticeAt?: number;
 };
 type State = { guild_id?: string; channel_id?: string | null; user_id?: string; session_id?: string; member?: RawMember & { user?: RawUser } };
 type Seen = { channel: string; name: string; bot: boolean };
@@ -105,6 +107,7 @@ export class VoiceService {
   private readonly calls = new Map<string, Held>();
   private readonly members = new Map<string, Map<string, Seen>>();
   private closing = false;
+  joinCall?: VoiceCalls["join"];
   readonly db: pg.Pool;
 
   readonly deps: Dependencies;
@@ -162,8 +165,9 @@ export class VoiceService {
     if (!agent) throw new HostError("Voice v2 needs an agent for this bot");
     const options = request.options ?? {};
     const voice = options.voice ?? request.realtime?.voiceCharacter ?? await savedVoice(this.db, bot);
-    if (typeof voice === "object" && voice.provider && voice.provider !== "openai") throw new HostError("Voice v2 currently supports OpenAI voices");
-    const selectedVoice = callVoice(typeof voice === "string" ? voice : voice.id);
+    const provider = (typeof voice === "object" ? voice.provider : undefined) ?? "openai";
+    if (provider !== "openai" && provider !== "elevenlabs") throw new HostError("Voice v2 currently supports OpenAI and ElevenLabs voices");
+    const selectedVoice = provider === "elevenlabs" && typeof voice === "object" ? voice.id : callVoice(typeof voice === "string" ? voice : voice.id);
     const claimed = await transaction(this.db, async sql => {
       await lockPublicBot(sql, bot);
       const allowed = await sql.query(`select 1 from discord_bindings b where b.bot = $1 and b.guild = $2
@@ -176,7 +180,7 @@ export class VoiceService {
         and not exists (select 1 from nodes n where n.node = c.node and n.expires_at > now())`, [app, guild]);
       return sql.query<Call>(`insert into voice_calls (app, guild, bot, channel, state, node, speak, realtime, agent_id, options, v2)
         values ($1, $2, $3, $4, 'joining', $5, $6, true, $7, $8, true) on conflict (app, guild) do nothing returning *`,
-        [app, guild, bot, channel, this.deps.node, speak, agent, JSON.stringify({ ...options, voice: selectedVoice })]);
+        [app, guild, bot, channel, this.deps.node, speak, agent, JSON.stringify({ ...options, voice: provider === "elevenlabs" ? voice : selectedVoice })]);
     });
     const call = claimed.rows[0];
     if (!call) {
@@ -195,8 +199,22 @@ export class VoiceService {
         lost: reason => {
           if (!held || held.ending) return;
           log("voice_v2_lost", { bot, guild, reason });
-          if (!held.active) held.ready.reject(new HostError(reason));
+          if (!held.active) {
+            held.endedReason = reason;
+            held.ready.reject(new HostError(reason));
+          }
+          else if (reason === "max_duration") void this.maxDuration(held).catch(error => this.failed("voice_v2_end_failed", call, error));
           else void this.end(held, "error").catch(error => this.failed("voice_v2_end_failed", call, error));
+        },
+        transcript: utterance => {
+          if (!held || held.ending) return;
+          held.transcripts = held.transcripts.then(async () => {
+            await this.deps.camelRun.voiceTranscript(call.session, {
+              speaker: utterance.user ?? "unknown", text: utterance.text.slice(0, 4_000),
+              startedAt: utterance.startedAt, endedAt: utterance.at,
+            });
+          }).catch(error => log("voice_v2_transcript_failed", { bot, guild, session: call.session,
+            status: error instanceof CamelRunError ? error.status : undefined }));
         },
         recording: value => {
           if (held?.recording) {
@@ -211,18 +229,30 @@ export class VoiceService {
         },
       });
       held = { call, link, worker, ready: deferred<void>(), credentials: { guildId: guild, channelId: channel, userId: link.botUserId },
-        people: JSON.stringify(people), guildState: Promise.resolve(), updates: Promise.resolve(), sent: false, active: false };
+        people: JSON.stringify(people), guildState: Promise.resolve(), updates: Promise.resolve(), sent: false, active: false, transcripts: Promise.resolve() };
       void held.ready.promise.catch(() => {});
       this.calls.set(key, held);
-      const sdp = await worker.send<string>({ op: "offer" });
-      const created = await this.deps.camelRun.createVoiceCall({
-        agent, provider: "openai", sdp, subject: request.subject, bucket: request.bucket, context: { bot },
+      const body = {
+        agent, subject: request.subject, bucket: request.bucket, context: { bot },
         metadata: { botId: bot, app, guild }, speakers: people.speakers, instructions: request.realtime?.instructions, language: options.language, voice: selectedVoice,
-      });
+      };
+      const created = provider === "elevenlabs"
+        ? await this.deps.camelRun.createVoiceCall({ ...body, provider, maxMinutes: 30 })
+        : await this.deps.camelRun.createVoiceCall({ ...body, provider, sdp: await worker.send<string>({ op: "offer" }) });
       call.session = created.id;
       const live = await this.db.query("update voice_calls set session = $3 where app = $1 and guild = $2 and v2 and node = $4", [app, guild, call.session, this.deps.node]);
       if (!live.rowCount || held.ending) throw new HostError("The voice call was cancelled");
-      await worker.send({ op: "answer", sdp: created.connect.sdpAnswer });
+      if (provider === "elevenlabs") {
+        if (!created.connect || !("signedUrl" in created.connect) || typeof created.connect.signedUrl !== "string") {
+          throw new HostError("camelRun did not return an ElevenLabs signed URL");
+        }
+        const baseLanguage = options.language?.split("-")[0].toLowerCase();
+        const language = baseLanguage === "tl" ? "fil" : baseLanguage;
+        await worker.send({ op: "connect_signed_url", signedUrl: created.connect.signedUrl, voiceId: selectedVoice, language });
+      } else {
+        if (!created.connect || !("sdpAnswer" in created.connect)) throw new HostError("camelRun did not return an OpenAI answer");
+        await worker.send({ op: "answer", sdp: created.connect.sdpAnswer });
+      }
       await link.rest.post(`/channels/${channel}/messages`, { body: { content: notice, allowed_mentions: { parse: [] } } });
       held.sent = link.command(GatewayOp.VOICE_STATE_UPDATE, { guild_id: guild, channel_id: channel, self_mute: !speak, self_deaf: false });
       if (!held.sent) throw new HostError("Discord's gateway is reconnecting; try again");
@@ -230,8 +260,9 @@ export class VoiceService {
       try { await held.ready.promise; }
       finally { clearTimeout(timer); }
       await worker.send({ op: "connect", credentials: held.credentials as VoiceCredentials });
-      if (held.ending) throw new HostError("The voice call was cancelled");
+      if (held.ending || held.endedReason) throw new HostError("The voice call was cancelled");
       await this.db.query("update voice_calls set state = 'live', voice_session = $2, updated_at = now() where session = $1", [call.session, held.credentials.sessionId]);
+      if (held.ending || held.endedReason) throw new HostError("The voice call was cancelled");
       held.active = true;
       await this.updatePeople(held);
       return { channel, guild };
@@ -240,7 +271,7 @@ export class VoiceService {
         if (request.since !== undefined) await noteCreditRefusal(this.db, bot, request.since, error);
         limitHit("ai_budget", bot, null);
       }
-      if (held) await this.end(held, "error").catch(failure => this.failed("voice_v2_end_failed", call, failure));
+      if (held) await this.end(held, held.endedReason === "max_duration" ? "max_duration" : "error").catch(failure => this.failed("voice_v2_end_failed", call, failure));
       else await this.db.query("delete from voice_calls where app = $1 and guild = $2 and node = $3 and v2 and session is null", [app, guild, this.deps.node]);
       if (call.session && held?.ending && !held.endedSession) await this.deps.camelRun.endVoiceCall(call.session, "error").catch(failure => this.failed("voice_v2_end_failed", call, failure));
       throw error instanceof HostError ? error : new HostError(`Could not start voice v2 (${safeError(error)}): ${(error as Error).message}`);
@@ -321,6 +352,24 @@ export class VoiceService {
     return true;
   }
 
+  private async maxDuration(held: Held, ended = false) {
+    if (held.ending) return held.ending;
+    const { call } = held;
+    const left = await this.end(held, "max_duration", ended);
+    const options = { ...call.options, rejoined: true };
+    if (!this.closing && !call.options.rejoined && this.joinCall
+      && [...this.members.get(call.guild)?.entries() ?? []].some(([id, member]) => id !== held.link.botUserId && !member.bot && member.channel === call.channel)
+      && await this.handles(call.bot)) {
+      try {
+        const { manifest } = await this.deps.released?.(call.bot) ?? {};
+        await this.joinCall(call.bot, call.channel, {
+          options, speak: call.speak, wakeWords: manifest?.wakeWords, records: manifest?.recordVoice === true,
+        });
+      } catch (error) { this.failed("voice_v2_rejoin_failed", call, error); }
+    }
+    return left;
+  }
+
   private end(held: Held, reason: string, ended = false) {
     if (held.ending) return held.ending;
     held.ending = this.finish(held, reason, ended).catch(error => { held.ending = undefined; throw error; });
@@ -399,7 +448,12 @@ export class VoiceService {
       if (request.command.op === "leave" && request.command.ended) return { left: false };
       throw new HostError("The node is no longer holding this voice call");
     }
-    if (request.command.op === "leave") return this.end(held, request.command.reason, request.command.ended);
+    if (request.command.op === "leave") {
+      if (request.command.reason === "max_duration" && typeof held.call.options.voice === "object" && held.call.options.voice.provider === "elevenlabs") {
+        return this.maxDuration(held, request.command.ended);
+      }
+      return this.end(held, request.command.reason, request.command.ended);
+    }
     if (held.ending) throw new HostError("The voice call is ending");
     if (request.command.op === "startRecording") return this.startRecording(held, request.command.given);
     if (request.command.op === "recordStop") {
@@ -433,17 +487,28 @@ export class VoiceService {
 
   async webhook(event: Webhook): Promise<boolean> {
     const data = event.data;
-    if (data?.provider !== "openai" || typeof data.session !== "string" || !data.session.startsWith("vc_")) return false;
+    const elevenlabs = data?.provider === "elevenlabs";
+    if ((!elevenlabs && data?.provider !== "openai") || typeof data.session !== "string" || !data.session.startsWith("vc_")) return false;
     const { rows: [call] } = await this.db.query<Call>("select * from voice_calls where session = $1 and v2", [data.session]);
     if (!call || data.metadata?.botId !== call.bot) return true;
+    const voice = call.options.voice;
+    if (elevenlabs !== (typeof voice === "object" && voice.provider === "elevenlabs")) return true;
     if (event.type === "voice.session.ended") {
       await this.command(call, { op: "leave", reason: String(data.reason ?? "error"), ended: true });
     } else if (event.type === "voice.agent.replied") {
+      if (elevenlabs && data.late === true && typeof data.reply === "string" && data.reply.trim()) {
+        await this.command(call, { op: "note", text: "[The agent's late reply] " + data.reply });
+      }
       log("voice_agent_replied", { bot: call.bot, session: call.session, outcome: data.outcome, ms: data.ms, late: data.late, replyChars: data.replyChars ?? data.reply?.length });
     } else if (event.type === "voice.utterance" && typeof data.text === "string" && data.text.trim()) {
       const released = await this.deps.released?.(call.bot);
       if (released?.handlers?.includes("speech") === false) return true;
-      const attribution = await this.command<Utterance | null>(call, { op: "attribution", text: data.text.trim(), seq: data.seq });
+      if (elevenlabs && data.reported !== "client") return true;
+      const attribution = elevenlabs ? {
+        user: isSnowflake(data.speakerId) ? data.speakerId : null,
+        at: typeof data.endedAt === "number" ? data.endedAt : ((event.created ?? 0) * 1000 || Date.now()),
+        startedAt: typeof data.startedAt === "number" ? data.startedAt : undefined,
+      } : await this.command<Utterance | null>(call, { op: "attribution", text: data.text.trim(), seq: data.seq });
       const { user, roles } = attribution?.user ? await this.speaker(call, attribution.user) : { user: { id: "unknown", name: "Unknown speaker" }, roles: [] };
       if (call.options.only?.length && !call.options.only.includes(user.id) && !roles.some(role => call.options.only!.includes(role))) return true;
       await this.deps.accept(`voice:${event.id}`, [{

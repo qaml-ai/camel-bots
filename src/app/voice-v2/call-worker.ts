@@ -9,13 +9,17 @@ import { assemble, Recorder, type RecordingTracks } from "./media/recorder.ts";
 import { safeError } from "./media/diagnostic.ts";
 import type { Playback, VoiceCredentials, VoiceTransport } from "./media/contracts.ts";
 import type { Cut } from "./media/audio.ts";
-import { OpenAIPeer, type PeerEvent } from "./openai-peer.ts";
+import { OpenAIPeer } from "./openai-peer.ts";
+import { ElevenLabsPeer, type ElevenLabsConnection } from "./elevenlabs-peer.ts";
+import type { Peer, PeerEvent } from "./peer.ts";
 
 export type Settings = { speak: boolean; bargeIn: boolean; speakers: Record<string, string>; ignore: string[] };
 export type Utterance = { text: string; user: string | null; at: number; startedAt: number };
 export type Command =
   | { op: "offer" }
   | { op: "answer"; sdp: string }
+  | ({ op: "connect_signed_url" } & ElevenLabsConnection)
+  | { op: "note"; text: string }
   | { op: "connect" | "update"; credentials: VoiceCredentials }
   | { op: "people"; speakers: Settings["speakers"]; ignore: string[] }
   | { op: "say"; pcm: Uint8Array; text: string; interrupt?: boolean }
@@ -92,7 +96,10 @@ const guard = new BargeInGuard({}, {
   resume: () => { media?.resume(); if (!guard.pausing) { response?.playback.resume?.(); say?.resume?.(); } },
 });
 
-const peer = new OpenAIPeer(frame => {
+let peer: Peer | undefined;
+let openai: OpenAIPeer | undefined;
+
+function playFrame(frame: Uint8Array) {
   if (!settings.speak || !media || discardResponse || say) return;
   if (!response) {
     const frames = new Frames();
@@ -107,9 +114,9 @@ const peer = new OpenAIPeer(frame => {
     });
   }
   response.frames.push(frame);
-}, onEvent, lost);
+}
 
-const mixer = new Mixer(pcm => peer.audio(pcm));
+const mixer = new Mixer(pcm => peer?.sendAudio(pcm));
 const jukebox = new Jukebox({
   player: () => media,
   async open(source, signal) {
@@ -143,7 +150,7 @@ function sayNext() {
   void playback.done.then(result => {
     if (result === "error") lost("Discord speech playback failed");
     if (result === "done") {
-      peer.note("[You said this aloud just now, as the bot's code had you say it] " + next.text);
+      peer?.note("[You said this aloud just now, as the bot's code had you say it] " + next.text);
       spoken = [next.text];
     }
     if (say === playback) {
@@ -152,7 +159,7 @@ function sayNext() {
       jukebox.duck(false);
       sayNext();
     }
-  }).catch(() => lost("OpenAI could not receive the speech note"));
+  }).catch(() => lost("The voice peer could not receive the speech note"));
 }
 
 function heardSpeaker(user: string) {
@@ -178,7 +185,7 @@ function speakingNote() {
     if (!numbered.has(user)) numbered.set(user, numbered.size + 1);
     return settings.speakers[user] || `Speaker ${numbered.get(user)}`;
   });
-  peer.note(`[${names.join(" and ")}${names.length > 1 ? ", at once" : ""}]`);
+  peer?.note(`[${names.join(" and ")}${names.length > 1 ? ", at once" : ""}]`);
 }
 let lastSpeakers = "";
 let noteTimer: ReturnType<typeof setInterval> | undefined;
@@ -186,6 +193,12 @@ let noteTimer: ReturnType<typeof setInterval> | undefined;
 function onEvent(event: PeerEvent) {
   const { type, item_id: item, transcript } = event;
   if (type === "error") log("voice_openai_event_error", {});
+  if (type === "tool_text_written") log("voice_elevenlabs_tool_text_written");
+  if (type === "audio.complete") response?.frames.end();
+  if (type === "interruption") {
+    responseActive = false;
+    stopPlayback();
+  }
   if (type === "response.created") {
     responseActive = true;
     response?.frames.end();
@@ -215,22 +228,32 @@ function onEvent(event: PeerEvent) {
     const window = windows.get(item);
     if (window) window.end = Date.now();
   }
-  if (type === "conversation.item.input_audio_transcription.completed" && transcript?.trim()) {
-    const at = Date.now();
-    const window = item && windows.get(item);
-    if (item) windows.delete(item);
-    const users = window ? [...new Set(activity.filter(span => span.start <= (window.end ?? at) && span.last >= window.start).map(span => span.user))] : [];
-    const user = users.length === 1 ? users[0] : null;
-    utterances.push({ text: transcript.trim(), user, at: window ? window.end ?? at : at, startedAt: window ? window.start : at });
-    if (guard.pausing) {
-      for (const speaker of users) guard.heard(speaker, transcript, true);
-    } else if (users.length && settings.bargeIn && response) {
-      // A transcript can arrive before the local pause threshold on very short speech.
-      for (const speaker of users) { guard.candidate(speaker, 0); guard.heard(speaker, transcript, true); }
-    }
-    const oldest = Math.min(...[...windows.values()].map(window => window.start), at - 100);
-    while (activity[0] && activity[0].last < oldest) activity.shift();
+  if (type === "user_transcript" && transcript?.trim()) {
+    const window = event.startedAt === undefined ? undefined : { start: event.startedAt, end: event.endedAt };
+    const utterance = attribute(transcript, window);
+    port.postMessage({ type: "transcript", utterance });
   }
+  if (type === "conversation.item.input_audio_transcription.completed" && transcript?.trim()) {
+    const window = item ? windows.get(item) : undefined;
+    if (item) windows.delete(item);
+    utterances.push(attribute(transcript, window));
+  }
+}
+
+function attribute(transcript: string, window?: { start: number; end?: number }): Utterance {
+  const now = Date.now();
+  const at = window?.end ?? now;
+  const users = window ? [...new Set(activity.filter(span => span.start <= at && span.last >= window.start).map(span => span.user))] : [];
+  const user = users.length === 1 ? users[0] : null;
+  if (guard.pausing) {
+    for (const speaker of users) guard.heard(speaker, transcript, true);
+  } else if (users.length && settings.bargeIn && response) {
+    // A transcript can arrive before the local pause threshold on very short speech.
+    for (const speaker of users) { guard.candidate(speaker, 0); guard.heard(speaker, transcript, true); }
+  }
+  const oldest = Math.min(...[...windows.values()].map(window => window.start), now - 100);
+  while (activity[0] && activity[0].last < oldest) activity.shift();
+  return { text: transcript.trim(), user, at, startedAt: window?.start ?? at };
 }
 
 function finishRecording(reason: Recorded["reason"]): Recorded {
@@ -255,10 +278,20 @@ function connect(credentials: VoiceCredentials) {
   const discord = discordVoice();
   const transport: VoiceTransport = {
     connect(grant, handlers) {
-      return discord.connect(grant, { ...handlers, packet(user, packet, gap) {
-        if (user !== credentials.userId && !settings.ignore.includes(user)) heardSpeaker(user);
-        handlers.packet(user, packet, gap);
-      } });
+      const eligible = (user: string) => user !== credentials.userId && !settings.ignore.includes(user);
+      return discord.connect(grant, {
+        ...handlers,
+        speaking(user) {
+          if (!(peer instanceof ElevenLabsPeer) || !eligible(user)) return;
+          // Announce the speaker as soon as Discord maps the SSRC, before its first audio reaches the mixer.
+          heardSpeaker(user);
+          speakingNote();
+        },
+        packet(user, packet, gap) {
+          if (eligible(user)) heardSpeaker(user);
+          handlers.packet(user, packet, gap);
+        },
+      });
     },
   };
   media = new MediaSession(transport, credentials, {
@@ -284,15 +317,23 @@ function connect(credentials: VoiceCredentials) {
     },
   });
   noteTimer = setInterval(() => {
-    try { speakingNote(); } catch { lost("OpenAI could not receive a speaker note"); }
+    try { speakingNote(); } catch { lost("The voice peer could not receive a speaker note"); }
   }, 20);
   return opened.promise;
 }
 
 async function execute(command: Command) {
   switch (command.op) {
-    case "offer": return peer.offer();
-    case "answer": return peer.answer(command.sdp);
+    case "offer":
+      peer = openai = new OpenAIPeer(playFrame, onEvent, lost);
+      return openai.offer();
+    case "answer": return openai!.answer(command.sdp);
+    case "connect_signed_url": {
+      const elevenlabs = new ElevenLabsPeer(command, playFrame, onEvent, lost);
+      peer = elevenlabs;
+      return elevenlabs.connect();
+    }
+    case "note": peer?.note(command.text); return;
     case "connect": return connect(command.credentials);
     case "update": media?.update(command.credentials); return;
     case "people":
@@ -305,19 +346,18 @@ async function execute(command: Command) {
       return indexed?.text === command.text ? indexed : null;
     }
     case "stop": {
-      if (responseActive) peer.cancel();
+      if (responseActive) peer?.cancel?.();
       const stopped = stopPlayback();
       return { stopped: stopped || responseActive };
     }
     case "say":
-      if (command.interrupt) { if (responseActive) peer.cancel(); stopPlayback(); }
+      if (command.interrupt) { if (responseActive) peer?.cancel?.(); stopPlayback(); }
       speechQueue.push(command);
       sayNext();
       return { queued: speechQueue.length + (say ? 1 : 0) };
     case "prompt":
-      if (command.interrupt) { if (responseActive) peer.cancel(); stopPlayback(); }
-      peer.note(command.instructions);
-      peer.send({ type: "response.create", response: { instructions: command.instructions } });
+      if (command.interrupt) { if (responseActive) peer?.cancel?.(); stopPlayback(); }
+      peer?.prompt(command.instructions);
       return { queued: 1 };
     case "play": {
       const { track, position } = jukebox.add(command.source, command.options);
@@ -342,7 +382,7 @@ async function execute(command: Command) {
       jukebox.close();
       mixer.close();
       guard.close();
-      await Promise.all([peer.close(), media?.close("end")]);
+      await Promise.all([peer?.close(), media?.close("end")]);
       return recording;
   }
 }

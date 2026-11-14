@@ -9,6 +9,8 @@ export type VoiceCredentials = {
 export interface VoiceHandlers {
   /** Connected and receiving (again, after a reconnect). */
   ready(): void;
+  /** Discord announced a speaker through its voice gateway. */
+  speaking?(speaker: string): void;
   /**
    * One Opus packet of `speaker`'s audio, in order. `lost`: packets missing just before it (the transport's jitter
    * buffer gave up on them), which the segmenter conceals.

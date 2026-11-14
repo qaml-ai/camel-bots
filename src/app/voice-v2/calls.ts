@@ -1,6 +1,7 @@
 import { HostError } from "../../discord/index.ts";
 import type { BotHost, VoiceRecording } from "../../types.ts";
-import type { Link, VoiceAudio, VoiceCalls } from "../voice.ts";
+import { savedVoice, type Link, type VoiceAudio, type VoiceCalls } from "../voice.ts";
+import { callVoice } from "../../shared/voices.ts";
 import { EVENT_FILES } from "../../runtime/index.ts";
 import { botCreditNow } from "../credits.ts";
 import { joinOptions } from "../voice-options.ts";
@@ -9,15 +10,14 @@ import { recordingPrefix, type Join, type VoiceService } from "./service.ts";
 
 export class VoiceHost {
   private readonly service: VoiceService;
-  private joinCall?: VoiceCalls["join"];
 
   constructor(service: VoiceService) { this.service = service; }
 
-  bindJoin(join: VoiceCalls["join"]) { this.joinCall = join; }
+  bindJoin(join: VoiceCalls["join"]) { this.service.joinCall = join; }
 
   join(bot: string, channel: string, options: Parameters<VoiceCalls["join"]>[2]) {
-    if (!this.joinCall) throw new HostError("The voice gateway is not attached");
-    return this.joinCall(bot, channel, options);
+    if (!this.service.joinCall) throw new HostError("The voice gateway is not attached");
+    return this.service.joinCall(bot, channel, options);
   }
   joinGateway(link: Link, request: Join, notice: string) { return this.service.joinGateway(link, request, notice); }
   channelOf(bot: string, guild: string, user: string) { return this.service.channelOf(bot, guild, user); }
@@ -50,7 +50,7 @@ export class VoiceHost {
   async say(bot: string, guild: string | null, text: string, options: { interrupt?: boolean } = {}): Promise<{ queued: number }> {
     const call = await this.live(bot, guild, true);
     const { subject, bucket } = (await botCreditNow(this.service.db, bot)).credit;
-    const { audio } = await this.service.deps.camelRun.speech({ text, voice: typeof call.options.voice === "string" ? call.options.voice : undefined, subject, bucket, context: { bot } });
+    const { audio } = await this.service.deps.camelRun.speech({ text, voice: typeof call.options.voice === "object" ? callVoice(await savedVoice(this.service.db, bot)) : call.options.voice, subject, bucket, context: { bot } });
     const frames: Uint8Array[] = [];
     for await (const chunk of decodeAudio(audio)) frames.push(chunk);
     return this.service.command(call, { op: "say", pcm: Uint8Array.from(Buffer.concat(frames)), text, ...options });

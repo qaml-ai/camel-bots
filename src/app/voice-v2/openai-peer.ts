@@ -5,12 +5,9 @@ import { Resampler } from "./media/audio-decode.ts";
 import { Opus } from "./media/opus.ts";
 import { JitterBuffer } from "./media/jitter.ts";
 
-export type PeerEvent = {
-  type: string; item_id?: string; response_id?: string; audio_start_ms?: number; audio_end_ms?: number;
-  transcript?: string; delta?: string; response?: { id?: string; status?: string };
-};
+import type { Peer, PeerEvent } from "./peer.ts";
 
-export class OpenAIPeer {
+export class OpenAIPeer implements Peer {
   private readonly connection = new RTCPeerConnection({ codecs: { audio: [useOPUS()] }, bundlePolicy: "max-bundle", iceServers: [] });
   private readonly track = new MediaStreamTrack({ kind: "audio" });
   private readonly channel = this.connection.createDataChannel("oai-events");
@@ -77,7 +74,7 @@ export class OpenAIPeer {
     await this.connected.promise;
   }
 
-  audio(pcm: Uint8Array) {
+  sendAudio(pcm: Uint8Array) {
     if (this.open && !this.closed) this.pending = Buffer.concat([this.pending, pcm]);
   }
 
@@ -98,13 +95,18 @@ export class OpenAIPeer {
     this.track.writeRtp(new RtpPacket(header, payload));
   }
 
-  send(event: Record<string, unknown>) {
+  private send(event: Record<string, unknown>) {
     if (!this.open || this.closed) throw new Error("OpenAI events channel is not open");
     this.channel.send(JSON.stringify(event));
   }
 
   note(text: string) {
     this.send({ type: "conversation.item.create", item: { type: "message", role: "user", content: [{ type: "input_text", text }] } });
+  }
+
+  prompt(instructions: string) {
+    this.note(instructions);
+    this.send({ type: "response.create", response: { instructions } });
   }
 
   cancel() { this.send({ type: "response.cancel" }); }

@@ -236,7 +236,10 @@ export class DiscordVoice implements VoiceConnection {
       this.receive(message);
     });
     receiver.onUdpMessage = message => this.udp(message);
-    receiver.ssrcMap.on("create", ({ audioSSRC }) => this.mapped(audioSSRC));
+    receiver.ssrcMap.on("create", ({ userId, audioSSRC }) => {
+      handlers.speaking?.(userId);
+      this.mapped(audioSSRC);
+    });
     receiver.ssrcMap.on("delete", ({ userId, audioSSRC }) => this.left(userId, audioSSRC));
   }
 
