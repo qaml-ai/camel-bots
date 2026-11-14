@@ -11,6 +11,7 @@ export function createVoiceV2(deps: Dependencies) {
     dispatch: service.dispatch.bind(service),
     handle: service.handle.bind(service),
     close: service.close.bind(service),
+    sweepRecordings: service.sweepRecordings.bind(service),
   });
 }
 

@@ -34,6 +34,7 @@ test("the v2 call owns Discord audio, brokered WebRTC, webhook delivery and leav
   const ops: Array<{ op: number; d: any }> = [];
   const notices: string[] = [];
   await db.query("insert into discord_bots (bot, name) values ($1, 'Mochi')", [bot]);
+  await db.query("insert into users (id, name) values ('owner', 'Owner')");
   await db.query("insert into app_bots (bot, owner) values ($1, 'owner')", [bot]);
   await db.query("insert into discord_bindings (bot, guild) values ($1, $2)", [bot, guild]);
   const rest: Link["rest"] = {

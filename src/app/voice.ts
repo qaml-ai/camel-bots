@@ -65,7 +65,7 @@ import { botVoice, callVoice, DEFAULT_VOICE, OPENAI_VOICES, type VoiceCharacter 
 import { limitHit } from "../ops/limit-hits.ts";
 import { opsEvent } from "../ops/events.ts";
 import type { VoiceV2 } from "./voice-v2/index.ts";
-import { localRecording } from "./voice-v2/calls.ts";
+import { localRecording } from "./voice-v2/service.ts";
 
 /** The bot's Voice setting (app_bots.voice; src/shared/voices.ts), else the default. */
 export async function savedVoice(db: Pick<pg.Pool, "query">, bot: string): Promise<string> {
@@ -851,7 +851,10 @@ export class VoiceCalls {
   }
 
   async #join(link: Link, request: Extract<VoiceRequest, { op: "join" }>): Promise<{ channel: Snowflake; guild: Snowflake }> {
-    if (this.v2 && request.v2) return this.v2.joinGateway(link, request, noticeText(request.name, request.speak === true, request.records === true));
+    if (request.v2) {
+      if (!this.v2) throw new HostError("This gateway node does not support voice v2");
+      return this.v2.joinGateway(link, request, noticeText(request.name, request.speak === true, request.records === true));
+    }
     const { db } = this.#options;
     const { bot, app, guild, channel } = request;
     // Claim under the same lock as removal/blocking, so a delayed gateway request cannot join after removal.
@@ -860,7 +863,7 @@ export class VoiceCalls {
       await lockPublicBot(sql, bot);
       await this.#checkPublicBlock(bot, guild, sql);
       if (!(await sql.query("select 1 from discord_bindings where bot = $1 and guild = $2", [bot, guild])).rowCount) throw new HostError("The bot is no longer in that server");
-      await sql.query("delete from voice_calls where app = $1 and guild = $2 and state = 'joining' and updated_at < now() - interval '1 minute'", [app, guild]);
+      await sql.query("delete from voice_calls where app = $1 and guild = $2 and not v2 and state = 'joining' and updated_at < now() - interval '1 minute'", [app, guild]);
       return sql.query("insert into voice_calls (app, guild, bot, channel, state, node, speak, agent_id) values ($1, $2, $3, $4, 'joining', $5, $6, $7) on conflict (app, guild) do nothing",
         [app, guild, bot, channel, this.#options.node, speak, request.realtime?.agent ?? null]);
     });
@@ -1071,7 +1074,7 @@ export class VoiceCalls {
           return;
         }
         const call = await this.#call(app, guild);
-        if (call?.session) {
+        if (call?.session && !call.v2) {
           await this.#camelRun.updateVoiceSession(call.session, { discord: { endpoint: endpoint ?? null, token } });
           log("voice_server_forwarded", { bot: call.bot, app, guild, session: call.session, moving: endpoint === null || endpoint === undefined });
         }
@@ -1180,7 +1183,7 @@ export class VoiceCalls {
   /** A realtime call in `channel` (on this node's connection): camelRun gets who is in it now, by name. */
   async #renameSpeakers(app: Snowflake, guild: Snowflake, channel: Snowflake): Promise<void> {
     const call = await this.#call(app, guild);
-    if (!call?.session || !call.realtime || call.channel !== channel || call.state !== "live") return;
+    if (!call?.session || call.v2 || !call.realtime || call.channel !== channel || call.state !== "live") return;
     await this.#camelRun.updateVoiceSession(call.session, { speakers: this.#speakers(guild, channel) });
   }
 
@@ -1189,6 +1192,7 @@ export class VoiceCalls {
     this.#track((async () => {
       const { rows } = await this.#options.db.query<Call>("select * from voice_calls where app = $1 and state = 'live'", [app]);
       for (const call of rows.filter(row => !guilds || guilds(row.guild))) {
+        if (call.v2) { await this.v2?.gatewayReset(call.bot, call.guild); continue; }
         const link = await this.#link(app, call.guild);
         const sent = link?.command(GatewayOp.VOICE_STATE_UPDATE, joinOp(call.guild, call.channel, call.speak));
         log("voice_rejoin", { bot: call.bot, app, guild: call.guild, session: call.session, sent: Boolean(sent) });
@@ -1447,7 +1451,7 @@ export class VoiceCalls {
         .then(() => this.#options.db.query("delete from voice_idle_holds where at < now() - interval '30 days'"))
         // A recording whose end camel never heard of is long over: its files go when camelRun's do.
         .then(() => this.#options.db.query("update voice_recordings set state = 'ended', expires_at = started_at + interval '31 days' where state = 'recording' and started_at < now() - interval '1 day'"))
-        .then(() => this.#options.db.query("delete from voice_recordings where expires_at < now()"))
+        .then(() => this.#options.db.query("delete from voice_recordings where not starts_with(id, 'v2r_') and expires_at < now()"))
         .catch(error => console.error(JSON.stringify({ type: "voice_session_record_failed", bot, error: (error as Error).message })));
       // The rest of its cost on the bot's day: a failure fails the webhook, and camelRun's retry adds it (once).
       await this.#spentRest(bot, data.session, Number(data.costUsd) || 0);

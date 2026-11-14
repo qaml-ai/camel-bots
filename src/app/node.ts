@@ -58,6 +58,7 @@ import { Scheduler, Schedules, reportAlarmRepair } from "./schedules.ts";
 import { BotSecrets } from "./bot-secrets.ts";
 import { Inbox } from "./inbox.ts";
 import { VoiceCalls, type VoiceOptions } from "./voice.ts";
+import { AUDIO_LIMITS } from "./voice-v2/media/jukebox.ts";
 import { createVoiceV2, voiceV2Rpc } from "./voice-v2/index.ts";
 import { PresenceReader } from "./presence.ts";
 import { registerGateway } from "./gateway-nodes.ts";
@@ -1068,9 +1069,10 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
   // A forwarded preview includes the bundle: JSON can use six bytes per script byte (\u0000),
   // plus the usual megabyte for its event, manifest and server copy. Check its secret before buffering
   // more than a megabyte. The public preview takes only an event.
+  const voiceForwardBytes = Math.ceil(AUDIO_LIMITS.uploadBytes / 3) * 4 + 65_536;
   const previewForwardBytes = 6 * BUNDLE_LIMITS.scriptBytes + (1 << 20);
   // A test channel's file uploads take up to a file's limit, a dictation its recording, a webhook its body's; other routes a megabyte.
-  const server: Server = createServer(nodeListener(handler, { maxBodyBytes: (url, headers) => url === "/internal/preview" && sameSecret(headers.get(INTERNAL_SECRET_HEADER), config.internalSecret) ? previewForwardBytes : PREVIEW_UPLOAD.test(url) ? PREVIEW_FILE_LIMITS.bytes + 65_536 : url === "/api/dictation" ? DICTATION_LIMITS.bytes : url.startsWith("/hooks/") ? WEBHOOK_LIMITS.bodyBytes : 1 << 20, closing: () => !accepting }));
+  const server: Server = createServer(nodeListener(handler, { maxBodyBytes: (url, headers) => url === "/internal/preview" && sameSecret(headers.get(INTERNAL_SECRET_HEADER), config.internalSecret) ? previewForwardBytes : url === "/internal/voice-v2" && sameSecret(headers.get(INTERNAL_SECRET_HEADER), config.internalSecret) ? voiceForwardBytes : PREVIEW_UPLOAD.test(url) ? PREVIEW_FILE_LIMITS.bytes + 65_536 : url === "/api/dictation" ? DICTATION_LIMITS.bytes : url.startsWith("/hooks/") ? WEBHOOK_LIMITS.bodyBytes : 1 << 20, closing: () => !accepting }));
   // Idle keep-alive sockets outlive the load balancer's (its idle timeout is 120 s): it closes them, never this node
   // under a request it just sent (an ELB 502). Headers' timeout past it, as Node requires.
   server.keepAliveTimeout = HTTP_KEEP_ALIVE_MS;
@@ -1377,6 +1379,7 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
     void db.query("delete from webhook_budgets where day < current_date - 1").catch(() => {});
     void inbox.prune(23 * 3600_000)
       .catch(error => console.error(JSON.stringify({ type: "prune_inbox_failed", error: (error as Error).message })));
+    void v2?.sweepRecordings().catch(error => console.error(JSON.stringify({ type: "voice_v2_recording_sweep_failed", error: (error as Error).name })));
     void gatewayState.prune(24 * 3600_000)
       .catch(error => console.error(JSON.stringify({ type: "prune_gateway_events_failed", error: (error as Error).message })));
     // Authorizations unused for 30 days, or given to an app the bot has left (src/discord/authorizations.ts).

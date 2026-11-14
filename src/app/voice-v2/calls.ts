@@ -3,7 +3,7 @@ import type { BotHost, VoiceRecording } from "../../types.ts";
 import type { Link, VoiceAudio, VoiceCalls } from "../voice.ts";
 import { joinOptions } from "../voice-options.ts";
 import { decodeAudio } from "./media/audio-decode.ts";
-import { localRecording, recordingPrefix, type Join, type VoiceService } from "./service.ts";
+import { recordingPrefix, type Join, type VoiceService } from "./service.ts";
 
 export class VoiceHost {
   private readonly service: VoiceService;
@@ -22,6 +22,11 @@ export class VoiceHost {
     if (!call) return { left: false };
     if (hold) await this.service.hold(call);
     return this.service.command(call, { op: "leave", reason: "requested" });
+  }
+
+  async gatewayReset(bot: string, guild: string) {
+    const call = await this.service.find(bot, guild);
+    if (call) await this.service.command(call, { op: "leave", reason: "credentials" });
   }
 
   private async live(bot: string, guild: string | null, speak = false) {
@@ -132,4 +137,4 @@ export class VoiceHost {
 }
 
 import { botCreditNow } from "../credits.ts";
-export { localRecording };
+

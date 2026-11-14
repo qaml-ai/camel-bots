@@ -96,7 +96,7 @@ class CallWorker {
 type Held = {
   call: Call; link: Link; worker: CallWorker; ready: ReturnType<typeof deferred<void>>;
   credentials: Partial<VoiceCredentials>; people: string; guildState: Promise<void>; updates: Promise<void>;
-  sent: boolean; active: boolean; ending?: Promise<{ left: boolean }>; recording?: string; recordingWork?: Promise<VoiceRecording>; endedSession?: string;
+  sent: boolean; active: boolean; ending?: Promise<{ left: boolean }>; recording?: string; recordingWork?: Promise<VoiceRecording>; endedSession?: string; recordingNoticeAt?: number;
 };
 type State = { guild_id?: string; channel_id?: string | null; user_id?: string; session_id?: string; member?: RawMember & { user?: RawUser } };
 type Seen = { channel: string; name: string; bot: boolean };
@@ -171,6 +171,9 @@ export class VoiceService {
           and (exists (select 1 from bot_public_servers s where s.bot = l.bot and s.guild = $2)
             or exists (select 1 from bot_public_blocks s where s.bot = l.bot and s.guild = $2 and s.blocked_by = 'team')))`, [bot, guild]);
       if (!allowed.rowCount) throw new HostError("The bot can no longer join voice in that server");
+      await sql.query(`delete from voice_calls c where c.app = $1 and c.guild = $2 and c.v2 and c.session is null
+        and c.updated_at < now() - interval '1 minute'
+        and not exists (select 1 from nodes n where n.node = c.node and n.expires_at > now())`, [app, guild]);
       return sql.query<Call>(`insert into voice_calls (app, guild, bot, channel, state, node, speak, realtime, agent_id, options, v2)
         values ($1, $2, $3, $4, 'joining', $5, $6, true, $7, $8, true) on conflict (app, guild) do nothing returning *`,
         [app, guild, bot, channel, this.deps.node, speak, agent, JSON.stringify({ ...options, voice: selectedVoice })]);
@@ -270,10 +273,15 @@ export class VoiceService {
       }
       return false;
     }
+    if (type === "GUILD_DELETE") {
+      const guild = (raw as { id?: string })?.id;
+      if (guild) this.members.delete(guild);
+    }
     if (type !== "VOICE_STATE_UPDATE" && type !== "VOICE_SERVER_UPDATE") return false;
     const data = raw as State & { endpoint?: string | null; token?: string };
     const guild = data?.guild_id;
     if (!guild) return false;
+    const before = data.user_id && this.members.get(guild)?.get(data.user_id);
     if (type === "VOICE_STATE_UPDATE") this.seen(guild, data);
     const held = this.calls.get(keyOf(app, guild));
     if (!held) return false;
@@ -292,6 +300,14 @@ export class VoiceService {
         }
         if (data.session_id) held.credentials.sessionId = data.session_id;
       } else {
+        if (held.recording && data.channel_id === call.channel && (!before || before.channel !== call.channel) && !data.member?.user?.bot
+          && Date.now() - (held.recordingNoticeAt ?? 0) >= RECORDING.reminderMs) {
+          held.recordingNoticeAt = Date.now();
+          await held.link.rest.post(`/channels/${call.channel}/messages`, { body: {
+            content: "This call is being recorded. Everyone's voice here is saved as audio. Leave the channel if you don't want to be recorded.",
+            allowed_mentions: { parse: [] },
+          } });
+        }
         await this.updatePeople(held);
         return;
       }
@@ -336,6 +352,14 @@ export class VoiceService {
     await this.db.query("delete from voice_calls where app = $1 and guild = $2 and v2 and node = $3", [call.app, call.guild, this.deps.node]);
     this.calls.delete(keyOf(call.app, call.guild));
     return { left: true };
+  }
+
+  async sweepRecordings() {
+    const { rows } = await this.db.query<{ id: string }>("select id from voice_recordings where starts_with(id, 'v2r_') and expires_at < now()");
+    for (const { id } of rows) {
+      for await (const { key } of this.deps.objects.list(recordingPrefix(id))) await this.deps.objects.delete(key);
+      await this.db.query("delete from voice_recordings where id = $1 and expires_at < now()", [id]);
+    }
   }
 
   async close() {
@@ -417,8 +441,8 @@ export class VoiceService {
       const released = await this.deps.released?.(call.bot);
       if (released?.handlers?.includes("speech") === false) return true;
       const attribution = await this.command<Utterance | null>(call, { op: "attribution", text: data.text.trim(), seq: data.seq });
-      const user = attribution?.user ? await this.speaker(call, attribution.user) : { id: "unknown", name: "Unknown speaker" };
-      if (call.options.only?.length && !call.options.only.includes(user.id)) return true;
+      const { user, roles } = attribution?.user ? await this.speaker(call, attribution.user) : { user: { id: "unknown", name: "Unknown speaker" }, roles: [] };
+      if (call.options.only?.length && !call.options.only.includes(user.id) && !roles.some(role => call.options.only!.includes(role))) return true;
       await this.deps.accept(`voice:${event.id}`, [{
         kind: "speech", bot: call.bot, guild: call.guild, channel: call.channel, user,
         text: data.text, seconds: Number(data.seconds) || 0, language: call.options.language ?? null,
@@ -432,7 +456,9 @@ export class VoiceService {
   private async speaker(call: Call, user: string) {
     const rest = await this.deps.restOf(call.bot);
     const member = await rest.get<RawMember & { user?: RawUser }>(`/guilds/${call.guild}/members/${user}`).catch(() => null);
-    return member?.user ? person(member.user, member, call.guild) : { id: user, name: this.members.get(call.guild)?.get(user)?.name || "Unknown speaker" };
+    return member?.user?.id === user
+      ? { user: person(member.user, member, call.guild), roles: (member as { roles?: string[] }).roles ?? [] }
+      : { user: { id: user, name: this.members.get(call.guild)?.get(user)?.name || "Unknown speaker" }, roles: [] };
   }
 
   async storeRecording(held: Held, recorded: Recorded, callEnded = false, notify = true): Promise<VoiceRecording> {
