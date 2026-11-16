@@ -53,7 +53,6 @@ export const SDK_CHANGES: readonly SdkChange[] = [
   { date: "2026-10-21", what: "own apps: `ctx.discord.authorizeLink`, `addToServer`, the `authorized` event (`read_guide` join-servers)" },
   { date: "2026-10-21", what: "`userInstall: true`: commands from \"Add to my apps\", `event.context` \"user\" (`read_guide` module)" },
   { date: "2026-10-19", what: "`voiceCharacter`: a provider's own voice (ElevenLabs, Gemini, Grok), `search_voices` (`read_guide` voice-character)" },
-  { date: "2026-10-16", what: "voice: `listen`, `speak`, `autoJoin`, `ctx.voice` (join, leave, list, stop, channelOf), `speech` events (`read_guide` voice)" },
 ];
 /** How old an entry of SDK_CHANGES may be. */
 export const SDK_CHANGE_DAYS = 30;
