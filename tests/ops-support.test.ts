@@ -290,3 +290,54 @@ test("purchase work completes with a one-connection pool, including creditResume
     try { assert.ok(await fresh.run()); } finally { rest.handler = previousHandler; }
   } finally { ownership.stop(); await single.end(); }
 });
+
+test("current PURCHASE plan entitlements and legacy/test plans retain verified period keys, expiry and duplicate protection", async () => {
+  const start = new Date(Date.now()-86400000), end = new Date(Date.now()+86400000);
+  for (const type of [1,4,8]) {
+    const person = `30000000000000008${type}`;
+    const { subscription, entitlement } = store.subscribe(ids.plan,person,start,end,{ type });
+    const input = { user: person, entitlement: entitlement.id, reason: "isolated entitlement-type regression" };
+    const before = camel.endUser(person).balance;
+    good(await rpc("purchase_reconcile",input));
+    good(await rpc("purchase_reconcile",input));
+    await purchases.entitlement(entitlement);
+    await purchases.subscription(subscription);
+    const entries = camel.endUser(person).ledger.filter(e => e.key === `discord-plan:${subscription.id}:${start.toISOString()}`);
+    assert.equal(entries.length,1);
+    assert.equal(camel.endUser(person).balance-before,1250*CREDIT_MICRO_USD);
+    assert.equal(camel.endUser(person).lots.find(l => l.key === entries[0]!.key)?.expiresAt,end.getTime());
+    const { rows: [row] } = await db.query("select type,test,subscription from credit_purchases where entitlement=$1",[entitlement.id]);
+    assert.equal(row.type,type);
+    assert.equal(row.test,type === 4);
+    assert.equal(row.subscription,subscription.id);
+  }
+});
+
+test("PURCHASE plan type does not bypass ownership, application, SKU, subscription, period or revocation checks", async () => {
+  const person = "300000000000000079";
+  const start = new Date(Date.now()-86400000), end = new Date(Date.now()+86400000);
+  const { subscription, entitlement } = store.subscribe(ids.plan,person,start,end,{ type: 1 });
+  const input = { user: person, entitlement: entitlement.id, reason: "isolated safety regression" };
+  const original = { ...entitlement };
+  for (const fields of [{ user_id: reader },{ application_id: "500000000000000002" },{ sku_id: "600000000000000009" },{ deleted: true },{ ends_at: new Date(Date.now()-1000).toISOString() }]) {
+    Object.assign(entitlement,original,fields);
+    bad(await rpc("purchase_reconcile",input));
+    assert.equal(camel.endUser(person).balance,0);
+  }
+  Object.assign(entitlement,original);
+  for (const fields of [{ user_id: reader },{ sku_ids: [ids.pack500] },{ entitlement_ids: [] },{ status: 1 },{ current_period_start: new Date(Date.now()+60000).toISOString() },{ current_period_end: new Date(Date.now()-1000).toISOString() }]) {
+    const saved = { ...subscription };
+    Object.assign(subscription,fields);
+    bad(await rpc("purchase_reconcile",input));
+    assert.equal(camel.endUser(person).balance,0);
+    Object.assign(subscription,saved);
+  }
+  for (const type of [0,2,3,5,6,7,9]) {
+    entitlement.type = type;
+    bad(await rpc("purchase_reconcile",input));
+    assert.equal(camel.endUser(person).balance,0);
+  }
+  entitlement.type = 1;
+  good(await rpc("purchase_reconcile",input));
+  assert.equal(camel.endUser(person).balance,1250*CREDIT_MICRO_USD);
+});

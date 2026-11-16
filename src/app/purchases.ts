@@ -580,7 +580,10 @@ export class Purchases implements PaidCredits {
     const e = await this.options.rest.get<Entitlement>(`/applications/${this.applicationId}/entitlements/${id}`);
     const product = this.skus.product.get(e.sku_id);
     if (e.id !== id || e.user_id !== owner || e.application_id !== this.applicationId || !product || ![1, 4, 8].includes(e.type)) fail("Entitlement does not match this user, application or purchase SKU");
-    if ((product === "plan" ? ![4, 8].includes(e.type) : ![1, 4].includes(e.type))) fail("Entitlement type does not match the product");
+    // Discord migrated subscription entitlements from APPLICATION_SUBSCRIPTION (8) to PURCHASE (1) in 2024.
+    // SKU type and the matching live subscription below decide plan eligibility, not entitlement type alone.
+    // https://docs.discord.com/developers/change-log#premium-apps-entitlement-migration-and-new-subscription-api
+    if ((product === "plan" ? ![1, 4, 8].includes(e.type) : ![1, 4].includes(e.type))) fail("Entitlement type does not match the product");
     if (e.deleted || (e.ends_at && (!Number.isFinite(Date.parse(e.ends_at)) || Date.parse(e.ends_at) <= Date.now()))
       || (e.starts_at && (!Number.isFinite(Date.parse(e.starts_at)) || Date.parse(e.starts_at) > Date.now()))) fail("Entitlement is revoked, expired or not started");
     const { rows: [known] } = await this.options.db.query("select * from credit_purchases where entitlement = $1", [id]);
