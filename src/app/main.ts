@@ -209,6 +209,7 @@ const node = await createNode({
     ...(env.OPS_TOKEN ? { token: env.OPS_TOKEN } : {}), ...(env.OPS_ALERT_TO ? { alertTo: env.OPS_ALERT_TO } : {}),
     ...(env.OPS_MCP_USERS ? { mcpUsers: opsTeam } : {}),
     ...(env.OPS_MCP_CODE_USERS !== undefined ? { mcpCodeUsers: env.OPS_MCP_CODE_USERS.split(",").map(id => id.trim()).filter(Boolean) } : {}),
+    ...(env.OPS_MCP_SUPPORT_USERS !== undefined ? { mcpSupportUsers: env.OPS_MCP_SUPPORT_USERS.split(",").map(id => id.trim()).filter(Boolean) } : {}),
     ...(env.OPS_READ_TOKEN ? { readTokens: env.OPS_READ_TOKEN.split(",").map(token => token.trim()).filter(Boolean) } : {}),
     ...(env.CAMELRUN_MONTHLY_CAP_USD ? { camelRunCapUsd: Number(env.CAMELRUN_MONTHLY_CAP_USD) } : {}),
     ...(env.CAMELRUN_DEFINITIONS_LIMIT ? { camelRunDefinitionsLimit: Number(env.CAMELRUN_DEFINITIONS_LIMIT) } : {}),

@@ -39,7 +39,7 @@ export const isHelpId = (id: string) => HELP_ID.test(id);
  * Who `to` names: a report's id (its sender; a help request's in any case), else a user's id or name. Throws, with why,
  * when it names no one.
  */
-export async function recipient(db: Db, to: string): Promise<{ user: { id: string; name: string }; report: { id: string; summary: string } | null }> {
+export async function recipient(db: Pick<Db, "query">, to: string): Promise<{ user: { id: string; name: string }; report: { id: string; summary: string } | null }> {
   if (isHelpId(to)) to = to.toUpperCase();
   const { rows: [report] } = await db.query("select r.id, r.summary, r.owner, u.name from issue_reports r left join users u on u.id = r.owner where r.id = $1", [to]);
   if (report) {
@@ -53,7 +53,7 @@ export async function recipient(db: Db, to: string): Promise<{ user: { id: strin
 }
 
 /** Store a reply from the team for `to` (a report id, or a user). Sends nothing and runs no turn. */
-export async function sendTeamMessage(db: Db, input: { to: string; text: string; author: string }) {
+export async function sendTeamMessage(db: Pick<Db, "query">, input: { to: string; text: string; author: string }) {
   const text = input.text.trim();
   if (!text) throw Object.assign(new Error("text: what to tell them"), { status: 400 });
   if (text.length > MAX_TEAM_MESSAGE) throw Object.assign(new Error(`text: at most ${MAX_TEAM_MESSAGE} characters`), { status: 400 });

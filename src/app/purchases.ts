@@ -26,6 +26,7 @@
  */
 import { createHash } from "node:crypto";
 import { CREDIT_OFFERS } from "../shared/paywall.ts";
+import pg from "pg";
 import type { Db } from "../db.ts";
 import { DiscordApiError, type DiscordRest } from "../discord/rest.ts";
 import type { Claim, Ownership } from "../storage/ownership.ts";
@@ -182,6 +183,28 @@ export class Purchases implements PaidCredits {
     }).finally(() => { this.running = undefined; });
   }
 
+  /** Support repair and the background round must not race a grant against a refund on another node.
+   * Try rather than wait: a waiting lock must not exhaust the pool whose queries the active round needs.
+   */
+  private async exclusive<T>(work: () => Promise<T>): Promise<T | undefined> {
+    // Separate from the work's pool: credits.grant and ownership also use that pool, which may have size 1.
+    // Only reuse the already-configured connection options; no credential lookup or values logged here.
+    const lockClient = new pg.Client(this.options.db.options);
+    lockClient.on("error", () => {}); // A failed idle connection is surfaced by the next query/commit.
+    try {
+      await lockClient.connect();
+      await lockClient.query("begin");
+      const { rows: [lock] } = await lockClient.query("select pg_try_advisory_xact_lock(hashtextextended(current_schema() || ':camel-bots:purchases',0)) as acquired");
+      if (!lock.acquired) return undefined;
+      const result = await work();
+      await lockClient.query("commit");
+      return result;
+    } finally {
+      // Closing releases the transaction lock on busy, failure and success, without returning it to a pool.
+      await lockClient.end();
+    }
+  }
+
   private async round(): Promise<{ events: number } | undefined> {
     const { ownership } = this.options;
     if (!this.claim || !ownership.holds(this.claim)) {
@@ -193,6 +216,11 @@ export class Purchases implements PaidCredits {
       // A node newly holding it reconciles at once: the one before may have died part way.
       this.reconciledAt = 0;
     }
+    return this.exclusive(() => this.processRound());
+  }
+
+  /** Only the lease holder opens a lock connection for background work. */
+  private async processRound(): Promise<{ events: number }> {
     const reconcile = Date.now() - this.reconciledAt >= (this.options.reconcileMs ?? 5 * 60_000);
     if (this.confirmed.size < CREDIT_PRODUCTS.length && (reconcile || this.reconciledAt === 0)) await this.checkSkus();
     const events = await this.handleEvents();
@@ -209,20 +237,21 @@ export class Purchases implements PaidCredits {
    * Which products' SKU ids Discord lists with their type (SKU_TYPE): those are handled; any other is held and said
    * loudly. Asked until every product is confirmed: a failed read leaves them held until it answers.
    */
-  async checkSkus(): Promise<void> {
+  async checkSkus(requireFresh = false): Promise<void> {
     const { rest, db, node } = this.options;
     let listed: Array<{ id: string; type: number; name?: string }>;
     try {
       listed = await rest.get(`/applications/${this.applicationId}/skus`);
     } catch (error) {
       console.error(JSON.stringify({ type: "credit_skus_unread", error: clip(error) }));
+      if (requireFresh) throw error;
       return;
     }
     const wrong: Array<{ product: CreditProduct; sku: string; type: number | null; want: number }> = [];
     for (const product of CREDIT_PRODUCTS) {
       const sku = listed.find(entry => entry.id === this.skus.sku[product]);
       if (sku?.type === SKU_TYPE[product]) this.confirmed.add(product);
-      else wrong.push({ product, sku: this.skus.sku[product], type: sku?.type ?? null, want: SKU_TYPE[product] });
+      else { this.confirmed.delete(product); wrong.push({ product, sku: this.skus.sku[product], type: sku?.type ?? null, want: SKU_TYPE[product] }); }
     }
     if (!wrong.length) return void console.log(JSON.stringify({ type: "credit_skus_checked", skus: this.skus.sku }));
     console.error(JSON.stringify({ type: "credit_skus_wrong", wrong, held: wrong.map(entry => entry.product),
@@ -375,13 +404,8 @@ export class Purchases implements PaidCredits {
     if (!s?.id || !s.user_id || !Array.isArray(s.sku_ids) || !s.sku_ids.includes(this.skus.sku.plan)) return;
     this.hold("plan");
     const { db } = this.options;
-    await db.query(`
-      insert into credit_subscriptions (subscription, owner, status, period_end) values ($1, $2, $3, $4)
-      on conflict (subscription) do update set owner = excluded.owner, status = coalesce(excluded.status, credit_subscriptions.status),
-        period_end = coalesce(excluded.period_end, credit_subscriptions.period_end), updated_at = now()`,
-    [s.id, s.user_id, Number.isInteger(s.status) ? s.status : null, iso(s.current_period_end)]);
+    await this.recordSubscription(s);
     const ids = Array.isArray(s.entitlement_ids) ? s.entitlement_ids.map(String) : [];
-    if (ids.length) await db.query("update credit_purchases set subscription = $1 where entitlement = any($2) and subscription is null", [s.id, ids]);
     const start = iso(s.current_period_start);
     if (s.status === INACTIVE || !start) return;
     const { rows } = await db.query("select * from credit_purchases where product = 'plan' and (entitlement = any($1) or subscription = $2)", [ids, s.id]);
@@ -397,6 +421,18 @@ export class Purchases implements PaidCredits {
     const entitlement = known.find(row => live(row));
     if (!entitlement) return;
     await this.grantMonth(s, entitlement, start, iso(s.current_period_end));
+  }
+
+  /** Shared status and entitlement links: support repairs must give the wallet the same state as events. */
+  private async recordSubscription(s: Subscription): Promise<void> {
+    const { db } = this.options;
+    await db.query(`
+      insert into credit_subscriptions (subscription, owner, status, period_end) values ($1, $2, $3, $4)
+      on conflict (subscription) do update set owner = excluded.owner, status = coalesce(excluded.status, credit_subscriptions.status),
+        period_end = coalesce(excluded.period_end, credit_subscriptions.period_end), updated_at = now()`,
+    [s.id, s.user_id, Number.isInteger(s.status) ? s.status : null, iso(s.current_period_end)]);
+    const ids = Array.isArray(s.entitlement_ids) ? s.entitlement_ids.map(String) : [];
+    if (ids.length) await db.query("update credit_purchases set subscription = $1 where entitlement = any($2) and subscription is null", [s.id, ids]);
   }
 
   /**
@@ -517,6 +553,65 @@ export class Purchases implements PaidCredits {
     if (owed > 0) console.error(JSON.stringify({ ...line, reason: "the balance had less than was granted: the rest was spent, and is owed (the balance is below zero until a purchase repays it)" }));
     else console.log(JSON.stringify(line));
     if (row.product === "plan") this.onPlan?.(row.owner);
+  }
+
+  /** One bounded, read-only Discord entitlement page for support; no event processing or grants. */
+  async customerEntitlements(owner: string, limit: number): Promise<Entitlement[]> {
+    if (!/^[0-9]{17,20}$/.test(owner) || !Number.isInteger(limit) || limit < 1 || limit > 100) throw new Error("Exact Discord user id and limit 1–100 required");
+    const rows = await this.options.rest.get<Entitlement[]>(`/applications/${this.applicationId}/entitlements`, {
+      query: { user_id: owner, sku_ids: [...this.skus.product.keys()].join(","), exclude_deleted: false, limit },
+    });
+    return rows.filter(e => e.user_id === owner && e.application_id === this.applicationId && this.skus.product.has(e.sku_id)).slice(0, limit).map(e => ({
+      id: e.id, sku_id: e.sku_id, type: e.type, deleted: e.deleted === true, consumed: e.consumed === true,
+      starts_at: e.starts_at ?? null, ends_at: e.ends_at ?? null,
+    }));
+  }
+
+  /** Support repair of one verified purchase. Never accepts an amount, period or caller-supplied entitlement. */
+  async reconcilePurchase(owner: string, id: string): Promise<{ entitlement: string; product: CreditProduct }> {
+    const result = await this.exclusive(() => this.repairPurchase(owner, id));
+    if (!result) throw new Error("Purchases are busy on another request or background round; retry the same entitlement");
+    return result;
+  }
+
+  private async repairPurchase(owner: string, id: string): Promise<{ entitlement: string; product: CreditProduct }> {
+    const fail = (message: string): never => { throw new Error(message); };
+    if (!/^[0-9]{17,20}$/.test(owner) || !/^[0-9]{17,20}$/.test(id)) fail("Exact Discord user and entitlement ids required");
+    const e = await this.options.rest.get<Entitlement>(`/applications/${this.applicationId}/entitlements/${id}`);
+    const product = this.skus.product.get(e.sku_id);
+    if (e.id !== id || e.user_id !== owner || e.application_id !== this.applicationId || !product || ![1, 4, 8].includes(e.type)) fail("Entitlement does not match this user, application or purchase SKU");
+    if ((product === "plan" ? ![4, 8].includes(e.type) : ![1, 4].includes(e.type))) fail("Entitlement type does not match the product");
+    if (e.deleted || (e.ends_at && (!Number.isFinite(Date.parse(e.ends_at)) || Date.parse(e.ends_at) <= Date.now()))
+      || (e.starts_at && (!Number.isFinite(Date.parse(e.starts_at)) || Date.parse(e.starts_at) > Date.now()))) fail("Entitlement is revoked, expired or not started");
+    const { rows: [known] } = await this.options.db.query("select * from credit_purchases where entitlement = $1", [id]);
+    if (known && (known.owner !== owner || known.sku !== e.sku_id || known.product !== product || known.type !== e.type || known.deleted || known.clawed_back_at || known.ended_at)) fail("Recorded entitlement is mismatched, revoked or ended");
+    if (e.consumed && !known?.granted_at && product !== "plan") fail("Consumed entitlement has no confirmed local grant; manual investigation required");
+    let subscription: Subscription | undefined;
+    if (product === "plan") {
+      const matching = (await this.subscriptions(owner)).filter(s => s.entitlement_ids?.includes(id) && (!e.subscription_id || s.id === e.subscription_id));
+      if (matching.length !== 1) fail("Plan must match exactly one live Discord subscription");
+      subscription = matching[0]!;
+      const end = subscription.current_period_end ? Date.parse(subscription.current_period_end) : NaN;
+      const start = Date.parse(subscription.current_period_start);
+      if (!/^[0-9]{17,20}$/.test(subscription.id) || subscription.user_id !== owner || !subscription.sku_ids.includes(e.sku_id)
+        || !subscription.entitlement_ids?.includes(id) || ![0, 2].includes(subscription.status)
+        || !Number.isFinite(start) || start > Date.now() || !(end > Date.now() + 60_000) || end <= start
+        || (e.ends_at && end > Date.parse(e.ends_at))) fail("Subscription is mismatched, inactive or its period has expired");
+      const { rows: periods } = await this.options.db.query("select owner, expired_at, clawed_back from credit_plan_months where subscription = $1 and period_start = $2", [subscription.id, new Date(start)]);
+      if (periods.some(row => row.owner !== owner || row.expired_at || row.clawed_back)) fail("Recorded period is mismatched, expired or revoked");
+      const { rows: subscriptions } = await this.options.db.query("select owner from credit_subscriptions where subscription = $1", [subscription.id]);
+      if (subscriptions.some(row => row.owner !== owner) || (known?.subscription && known.subscription !== subscription.id)) fail("Recorded subscription does not match");
+    }
+    await this.checkSkus(true);
+    this.hold(product!);
+    const row = await this.record(e, product!);
+    if (row.deleted || row.clawed_back_at || row.ended_at || row.owner !== owner || row.sku !== e.sku_id) fail("Recorded entitlement changed or was revoked during verification");
+    if (subscription) {
+      await this.recordSubscription({ ...subscription, entitlement_ids: [id] });
+      await this.grantMonth(subscription, row, new Date(subscription.current_period_start).toISOString(), new Date(subscription.current_period_end!).toISOString());
+    }
+    else { await this.grantPack(row); await this.consume(row); }
+    return { entitlement: id, product: product! };
   }
 
   /**

@@ -314,9 +314,9 @@ test("the tools: read/write annotations, their schemas, and rows a dashboard cha
   const init = JSON.parse((await rpc("/ops/mcp", access_token, "initialize", { protocolVersion: "2025-06-18" })).text).result;
   assert.equal(init.serverInfo.name, "camelbots-ops");
   const { tools } = JSON.parse((await rpc("/ops/mcp", access_token, "tools/list")).text).result;
-  assert.deepEqual(tools.map((tool: any) => tool.name), [...OPS_TOOL_NAMES, "bot_code", "bot_changes", "builder_transcript", "manager_transcript", "reward_code_new"]);
+  assert.deepEqual(tools.map((tool: any) => tool.name), [...OPS_TOOL_NAMES, "bot_code", "bot_changes", "builder_transcript", "manager_transcript", "reward_code_new", "customer_purchases", "customer_credit_ledger", "report_reply"]);
   for (const tool of tools) {
-    assert.deepEqual([tool.annotations.readOnlyHint, tool.annotations.destructiveHint, tool.annotations.openWorldHint], [tool.name !== "reward_code_new", false, false], tool.name);
+    assert.deepEqual([tool.annotations.readOnlyHint, tool.annotations.destructiveHint, tool.annotations.openWorldHint], [!["reward_code_new", "report_reply"].includes(tool.name), false, false], tool.name);
     assert.equal(tool.annotations.idempotentHint, tool.name !== "reward_code_new", tool.name);
     assert.equal(tool.inputSchema.type, "object", tool.name);
   }

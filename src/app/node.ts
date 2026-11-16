@@ -224,10 +224,11 @@ export interface NodeConfig {
    * `watch: false` turns the watcher off (tests run it by hand). With `web`, the team's operations MCP endpoint at
    * /ops/mcp (src/ops/mcp.ts), for the Discord user ids `mcpUsers` (OPS_MCP_USERS; Miguel, Illiana and lettucee by default).
    * `mcpCodeUsers` (OPS_MCP_CODE_USERS) separately allows credit-code creation: Miguel only by default, [] disables it.
+   * `mcpSupportUsers` (OPS_MCP_SUPPORT_USERS) allows support replies and verified purchase repair: off by default.
    * `readTokens` (OPS_READ_TOKEN) open GET /api/ops/:tool, and only that, to a bearer, `readTokensPerMinute` (60) a minute
    * each (src/ops/read-tokens.ts).
    */
-  ops?: { token?: string; alertTo?: string; watch?: boolean; intervalMs?: number; camelRunCapUsd?: number; camelRunDefinitionsLimit?: number; mcpUsers?: string[]; mcpCodeUsers?: string[]; readTokens?: string[]; readTokensPerMinute?: number };
+  ops?: { token?: string; alertTo?: string; watch?: boolean; intervalMs?: number; camelRunCapUsd?: number; camelRunDefinitionsLimit?: number; mcpUsers?: string[]; mcpCodeUsers?: string[]; mcpSupportUsers?: string[]; readTokens?: string[]; readTokensPerMinute?: number };
   /**
    * The post-deploy smoke (src/ops/smoke.ts): once per `release` (the image's tag and task definition revision; the
    * tag without one), `delayMs` (10 s) after the first node
@@ -922,7 +923,7 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
     const team = config.ops?.mcpUsers ?? OPS_MCP_USERS;
     const oauth = new OAuth({ db, auth, publicUrl, ...(config.web.publicAliases ? { publicAliases: config.web.publicAliases } : {}), secret: config.web.sessionSecret, opsUsers: new Set(team), counts: oauthCounts });
     botFiles = bots;
-    opsMcp = createOpsMcp({ db, oauth, team, code: bots, transcripts: builderCamelRun, codeUsers: config.ops?.mcpCodeUsers, node: config.node, triage: triageReader, journey: { enabled: !!journey, exportConfigured: !!journey?.config.exportSecret }, referrals: referrals.options, rewards: rewards.options });
+    opsMcp = createOpsMcp({ db, oauth, team, code: bots, transcripts: builderCamelRun, codeUsers: config.ops?.mcpCodeUsers, supportUsers: config.ops?.mcpSupportUsers, support: { credits, purchases }, node: config.node, triage: triageReader, journey: { enabled: !!journey, exportConfigured: !!journey?.config.exportSecret }, referrals: referrals.options, rewards: rewards.options });
     const mcp = { db, oauth, camelRun: builderCamelRun, ...(config.web.mcpTurnWaitMs ? { turnWaitMs: config.web.mcpTurnWaitMs } : {}) };
     // Get help, and emails people add themselves, sent through the issue reports' mailer and sender.
     const mail = { ...(config.issueReports?.mailer ? { mailer: config.issueReports.mailer } : {}), ...(config.issueReports?.from ? { from: config.issueReports.from } : {}) };
