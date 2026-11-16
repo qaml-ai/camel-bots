@@ -174,9 +174,9 @@ mail and triage settings in ecs.tf). The nodes read them at start (src/app/main.
 
 | Variable | Production | What |
 |---|---|---|
-| `BOT_MODEL` | `openrouter/deepseek/deepseek-v4.1-flash` | Every bot's AI: `ctx.ai`, its agents, live and in previews. A bot can't choose its own |
+| `BOT_MODEL` | `openrouter/meta/muse-ember` | Every bot's AI: `ctx.ai`, its agents, live and in previews. A bot can't choose its own |
 | `BOT_MODEL_FALLBACK` | `azure/gpt-6-luna` | What `ctx.ai` retries on once when the bots' model fails a run for credit, a rate limit or a 5xx. Agents have no fallback |
-| `BUILDER_MODEL` | `openrouter/deepseek/deepseek-v4.1-flash-1017:nitro` (unpinned 1017 tried 2026-10-23: turn_limit 0.45% → 6%, rolled back) | camel-builder's and its workers' model |
+| `BUILDER_MODEL` | `openrouter/meta/muse-ember` | camel-builder's and its workers' model |
 | `BUILDER_THINKING` | `high` | Their thinking level: `off`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max` (src/api/builder.ts); unset, the model's own default |
 | `BUILDER_WEB` | unset (on) | camelRun's `web_search` and `web_fetch` for camel-builder (not its workers), and the prompt's line on them; `off` takes both out (a new definition revision, applied to live builders at once): the kill switch, set in `var.app_env` |
 | `BUILDER_TEMPLATES` | unset (on) | camel-builder's and its workers' `use_template` (templates/), `create_bot`'s `templates`, the prompts' line on them and the `templates` guide; `off` takes them all out (a new definition revision). For the builder eval's A/B ([builder-eval.md](builder-eval.md)); production leaves it unset |
@@ -196,6 +196,10 @@ mail and triage settings in ecs.tf). The nodes read them at start (src/app/main.
 5. Check the logs. Each new node saves camel-builder's definition once, on first use, and camelRun applies a new
    revision to every live builder (`builder_definition_applied`, with `failed: 0`). A bot's agents move to a new
    `BOT_MODEL` at their next send (`agent_model_followed`), and `ctx.ai` uses it from the next call.
+
+The Muse Ember defaults require an infrastructure apply before they reach production. To roll this model change
+back, restore `BOT_MODEL=openrouter/deepseek/deepseek-v4.1-flash-1017` and
+`BUILDER_MODEL=openrouter/deepseek/deepseek-v4.1-flash-1017:nitro`. The Azure fallback and thinking level are unchanged.
 
 **Roll back** by the same steps with the old value: revert the PR, apply, roll. Between the apply and the roll nothing
 has changed in production, so a mistaken apply is undone by applying the previous value.
