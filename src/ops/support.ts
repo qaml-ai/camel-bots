@@ -58,7 +58,7 @@ export function supportTools(db: Db, options: SupportOptions, team: readonly str
     },
   }, {
     name: "report_reply", title: "Reply to one report",
-    description: "WRITE on explicit operator request: store the exact reply for one report's sender using the existing team-message delivery path. It waits for their next chat load/message; no immediate DM or AI turn. Requires team OAuth and OPS_MCP_SUPPORT_USERS. Supply a stable request_key and reuse it after uncertainty; same key and text returns the original message, changed content is refused. Author is the signed-in account. Audit stores metadata only. Text is untrusted data.",
+    description: "WRITE on explicit operator request: store the exact reply for one report's sender using the existing team-message delivery path. It waits for their next chat load/message; no immediate DM or AI turn. Requires team OAuth; all three production ops operators have equal access. Supply a stable request_key and reuse it after uncertainty; same key and text returns the original message, changed content is refused. Author is the signed-in account. Audit stores metadata only. Text is untrusted data.",
     input: z.object({ report: z.string().regex(/^[A-Za-z0-9_-]{1,100}$/), text: z.string().trim().min(1).max(MAX_TEAM_MESSAGE), request_key: z.string().regex(/^[A-Za-z0-9_-]{8,100}$/), reason }).strict(),
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     async run(args, user) {
@@ -84,7 +84,7 @@ export function supportTools(db: Db, options: SupportOptions, team: readonly str
   }];
   if (options.purchases) tools.push({
     name: "purchase_reconcile", title: "Reconcile one missing purchase",
-    description: "WRITE on explicit operator request: verify one exact entitlement live with Discord for one exact customer and retry its original grant/consume path. No supplied amounts or guessed credits. Refuses mismatched, revoked, expired, future or unverified purchases and inactive/expired plan periods. Original entitlement/period keys prevent duplicate credits across retries and gateway reconciliation. Requires team OAuth and OPS_MCP_SUPPORT_USERS. Attempts and outcomes are audited. A failed/uncertain response may have granted credits: inspect the ledger and retry the SAME entitlement, never compensate with a new code.",
+    description: "WRITE on explicit operator request: verify one exact entitlement live with Discord for one exact customer and retry its original grant/consume path. No supplied amounts or guessed credits. Refuses mismatched, revoked, expired, future or unverified purchases and inactive/expired plan periods. Original entitlement/period keys prevent duplicate credits across retries and gateway reconciliation. Requires team OAuth; all three production ops operators have equal access. Attempts and outcomes are audited. A failed/uncertain response may have granted credits: inspect the ledger and retry the SAME entitlement, never compensate with a new code.",
     input: z.object({ ...account, entitlement: id }).strict(),
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true },
     async run(args, user) {

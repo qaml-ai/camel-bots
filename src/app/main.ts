@@ -19,7 +19,7 @@ import { promptCategoriesFromEnv } from "../ops/prompt-categories.ts";
 import { ownerNoticesFromEnv } from "../ops/owner-notices.ts";
 import { autoUpdatesFromEnv, autoUpdatesBatchFromEnv } from "../templates/update.ts";
 import { healMode } from "../ops/heal-verdict.ts";
-import { OPS_MCP_USERS } from "../ops/mcp.ts";
+import { productionOpsAccess } from "../ops/mcp.ts";
 import { databaseUrl } from "../db.ts";
 import { createNode } from "./node.ts";
 import { parseCreditSkus } from "./credit-skus.ts";
@@ -125,7 +125,8 @@ const builderPrompt = promptMode(env.BUILDER_PROMPT);
 // longer turns anything off. The rollback is camelRun's (docs/operations/staged-rollouts.md).
 if (env.END_USER_CREDITS && env.END_USER_CREDITS !== "on") throw new Error(`END_USER_CREDITS=${JSON.stringify(env.END_USER_CREDITS)} does nothing now: end-user credits are always on. To turn camelRun's metering off, see docs/operations/staged-rollouts.md ("Rolling back credits"); else unset it`);
 if (env.END_USER_CREDITS_OWNERS) throw new Error("END_USER_CREDITS_OWNERS does nothing now: end-user credits are on for everyone. Unset it");
-const opsTeam = env.OPS_MCP_USERS ? env.OPS_MCP_USERS.split(",").map(id => id.trim()).filter(Boolean) : OPS_MCP_USERS;
+const opsAccess = productionOpsAccess();
+const opsTeam = opsAccess.mcpUsers;
 // VOICE: `on`, bots with `listen` join voice channels and hear speech (src/app/voice.ts), with camelRun's voice.* webhooks
 // signed with CAMELRUN_WEBHOOK_SECRET (required then). Off unless `on`.
 if (env.VOICE && env.VOICE !== "on" && env.VOICE !== "off") throw new Error(`VOICE is "on", "off" or unset, not ${JSON.stringify(env.VOICE)}`);
@@ -203,13 +204,12 @@ const node = await createNode({
   help: { ...(env.HELP_TO ? { to: env.HELP_TO } : {}) },
   // Operations (docs/operations/observability.md): the operator API with OPS_TOKEN; the watcher's alerts to OPS_ALERT_TO.
   // CAMELRUN_MONTHLY_CAP_USD: the camelRun tenant's monthly cap (its maxMonthlyCost), which the watcher compares spend with.
-  // OPS_MCP_USERS: the Discord user ids (comma separated) who may use /ops/mcp; Miguel, Illiana and lettucee by default.
+  // Production ops: Miguel, Illiana and lettucee only, with equal access to every tool.
+  // Legacy OPS_MCP_*_USERS environment overrides are ignored.
   // OPS_READ_TOKEN: read-only bearer tokens (comma separated, to rotate) for GET /api/ops/:tool only (src/ops/read-tokens.ts).
   ops: {
     ...(env.OPS_TOKEN ? { token: env.OPS_TOKEN } : {}), ...(env.OPS_ALERT_TO ? { alertTo: env.OPS_ALERT_TO } : {}),
-    ...(env.OPS_MCP_USERS ? { mcpUsers: opsTeam } : {}),
-    ...(env.OPS_MCP_CODE_USERS !== undefined ? { mcpCodeUsers: env.OPS_MCP_CODE_USERS.split(",").map(id => id.trim()).filter(Boolean) } : {}),
-    ...(env.OPS_MCP_SUPPORT_USERS !== undefined ? { mcpSupportUsers: env.OPS_MCP_SUPPORT_USERS.split(",").map(id => id.trim()).filter(Boolean) } : {}),
+    ...opsAccess,
     ...(env.OPS_READ_TOKEN ? { readTokens: env.OPS_READ_TOKEN.split(",").map(token => token.trim()).filter(Boolean) } : {}),
     ...(env.CAMELRUN_MONTHLY_CAP_USD ? { camelRunCapUsd: Number(env.CAMELRUN_MONTHLY_CAP_USD) } : {}),
     ...(env.CAMELRUN_DEFINITIONS_LIMIT ? { camelRunDefinitionsLimit: Number(env.CAMELRUN_DEFINITIONS_LIMIT) } : {}),
