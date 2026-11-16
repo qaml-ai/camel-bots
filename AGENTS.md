@@ -104,9 +104,8 @@ npm test                    # every tests/*.test.ts, four files at a time; prefe
 - **Never print a secret**: no tokens, keys or `.env` values in output, logs, tests, commits, issues or PR text. Don't go
   looking for credentials (Secrets Manager, `~/.config/camel-bots/`, shell history). If a command needs one, stop and
   ask the human to run it or to give you access.
-- **Production changes go through a human**: Terraform only via `infra/apply.sh` (guarded plan, typed confirmation),
-  run by the operator. A merge to main deploys by itself once CI passes ([docs/ci.md](docs/ci.md)), so main is
-  production: test before merging.
+- **Production changes**: use `infra/apply.sh` for Terraform changes (guarded plan and confirmation).
+  A merge to main deploys by itself once CI passes ([docs/ci.md](docs/ci.md)), so main is production: test before merging.
 - **The ops CLI is read-only except sixteen commands**: `scripts/ops.ts reply` (reaches a user), `budget <user> <usd>`
   (changes their spend), `referral void <friend> [reason...]` (removes referral credits), `reward block <user> [reason...]`
   and `reward unblock <user>` (stop/resume earned credits), `reward code new <CODE> [options]` (creates free-credit codes),
