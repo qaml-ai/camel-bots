@@ -177,9 +177,9 @@ variable "app_env" {
   type        = map(string)
   default = {
     CAMELRUN_URL       = "https://run.camelai.com"
-    BOT_MODEL          = "openrouter/deepseek/deepseek-v4.1-flash-1017"
+    BOT_MODEL          = "openrouter/meta/muse-ember"
     BOT_MODEL_FALLBACK = "azure/gpt-6-luna"
-    BUILDER_MODEL      = "openrouter/deepseek/deepseek-v4.1-flash-1017:nitro"
+    BUILDER_MODEL      = "openrouter/meta/muse-ember"
     BUILDER_THINKING   = "high"
     VOICE              = "on"
     HEAL_MODE          = "on"

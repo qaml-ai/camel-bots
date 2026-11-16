@@ -221,7 +221,7 @@ unset op
   releasing. Raising the cap lets it resume.
 - **Each bot's own daily AI budget**: 45 credits per bot per UTC day, from `src/shared/free-tier.ts`, metered by camelRun. Builder gets 60, or 100 on the first two UTC days; creators get 5 times the free AI. The amounts deploy with code; no infra apply needed.
   One person's bots can have their own instead: `scripts/ops.ts budget <user> <usd>` (`users.ai_daily_usd`).
-- **The bots' model**: `BOT_MODEL` (set in `var.app_env`'s default: `openrouter/deepseek/deepseek-v4.1-flash`, with `BOT_MODEL_FALLBACK` `azure/gpt-6-luna`), a camelRun model id: what
+- **The bots' model**: `BOT_MODEL` (set in `var.app_env`'s default: `openrouter/meta/muse-ember`, with `BOT_MODEL_FALLBACK` `azure/gpt-6-luna`), a camelRun model id: what
   every bot's `ctx.ai` and agents run on, live and in previews. Bots can't choose one, and camel-builder isn't told
   it. Unset, camelRun's default. To change it: a PR to `app_env`'s default, then `infra/apply.sh` (which rolls it out)
   (docs/operations/README.md, "Model settings"); a merge alone ships the old value. Then `ctx.ai` uses it at once, and
@@ -231,11 +231,10 @@ unset op
   used, from the same budget), logged as `ai_model_fallback`. Agents have no fallback: their turns fail on `BOT_MODEL`.
   Unset, a failed run fails the call. Bots that still pass `ctx.ai({ model })` or a manifest agent `model` release fine:
   check, save and publish warn that it's ignored, and nodes log `ai_model_ignored` once per bot and place.
-- **camel-builder's model**: `BUILDER_MODEL` (set in `var.app_env`'s default: `openrouter/deepseek/deepseek-v4.1-flash`),
+- **camel-builder's model**: `BUILDER_MODEL` (set in `var.app_env`'s default: `openrouter/meta/muse-ember`),
   a camelRun model id for camel-builder and its workers; unset, camelRun's default. `BUILDER_THINKING` (set in
   `var.app_env`'s default: `high`): how hard that model thinks, one of `off`, `minimal`, `low`, `medium`, `high`,
-  `xhigh`, `max` (anything else stops the node at start; DeepSeek V4.1 Flash's camelRun catalog entry lists `off`, `low`,
-  `high` and `max`). Unset, no level is sent and the model's own default
+  `xhigh`, `max` (anything else stops the node at start; the selected model must support the requested level). Unset, no level is sent and the model's own default
   applies. Either changes like `BOT_MODEL` (a PR, then an apply, which rolls it out): the first node up makes a new
   revision of the builder's definition, which camelRun applies to everyone's live builder at once.
 - **Other per-tenant limits** (busy agents, storage, rate limits, run caps, `js_exec` limits) are fields of the

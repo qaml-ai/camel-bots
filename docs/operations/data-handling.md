@@ -99,12 +99,13 @@ it, is the bot owner's responsibility: the publish card says so.
   (`DATA_POLICY`, src/app/camelrun.ts; camelRun's opt-in, qaml-ai/run#228): bots, their agents and previews,
   camel-builder and its workers, the picture describer, the profiler and triage. camelRun then asks OpenRouter for hosts
   that don't collect the data (`provider.data_collection: "deny"`), so OpenRouter skips the providers whose data policy it
-  lists as "may train" (for DeepSeek V4.1 Flash 1017, DeepSeek's own endpoint). It does not exclude providers that retain
+  lists as "may train". It does not exclude providers that retain
   prompts for a time (abuse monitoring, say): that is each provider's policy, shown on OpenRouter's
   [provider data policies](https://openrouter.ai/docs/features/privacy-and-logging), and OpenRouter calls its tags its
-  best knowledge, not a definitive source. DeepSeek V4.1 Flash 1017 (the bots' and camel-builder's model) has no host
-  list since 2026-10-23: OpenRouter routes it among all its hosts that pass that filter. A model camelRun lists hosts
-  for is limited to them (`provider.only`, its OPENROUTER_HOSTS).
+  best knowledge, not a definitive source. The bots' and camel-builder's configured model is Muse Ember
+  (`openrouter/meta/muse-ember`). OpenRouter routes among hosts that pass that filter; a model camelRun lists hosts
+  for is limited to them (`provider.only`, its OPENROUTER_HOSTS). Verify that a permitted host serves the model before
+  applying a model change.
 - **OpenAI** (through camelRun, its `gpt-transcribe`, on the platform's key or Azure OpenAI deployment), for the audio of `ctx.transcribe`, agents' audio and the web app's dictation, under its API data policy (not used for training).
 - **The decision model provider**, only when a bot uses `ctx.decide`: TypeSafe's Jev (`typesafe/jev-1.14`), through
 - **The decision model provider**, when a bot uses `ctx.decide`, and for the category graph's job: TypeSafe's Jev
