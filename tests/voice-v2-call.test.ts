@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createHmac } from "node:crypto";
+import { readFileSync } from "node:fs";
 import { RtpHeader, RtpPacket } from "werift";
 import type { BotEvent } from "../src/types.ts";
 import { CamelRun } from "../src/app/camelrun.ts";
@@ -102,21 +103,46 @@ test("the v2 call owns Discord audio, brokered WebRTC, webhook delivery and leav
   try { assert.equal(decode.decode(run.rtp[0].payload).byteLength, 1920); }
   finally { decode.delete(); }
 
-  // Send a response over SRTP and verify that it goes out through the Discord player.
-  run.send({ type: "response.created", response: { id: "response_test" } });
-  await sleep(30);
   const encoder = new Opus(48_000, 1, "voip");
-  const pcm = Buffer.alloc(1920);
-  for (let i = 0; i < 960; i++) pcm.writeInt16LE(Math.trunc(Math.sin(i * Math.PI / 80) * 10000), i * 2);
-  try {
-    for (let i = 0; i < 25; i++) {
-      run.outgoing.writeRtp(new RtpPacket(new RtpHeader({ payloadType: 96, ssrc: 9001, sequenceNumber: i, timestamp: i * 960 }), encoder.encode(pcm, 960)));
+  t.after(() => encoder.delete());
+  let sequence = 0;
+  async function providerFrames(pcm: Buffer, frames: number) {
+    for (let i = 0; i < frames; i++) {
+      const header = new RtpHeader({ payloadType: 96, ssrc: 9001, sequenceNumber: sequence, timestamp: sequence * 960 });
+      sequence++;
+      run.outgoing.writeRtp(new RtpPacket(header, encoder.encode(pcm, 960)));
       await sleep(20);
     }
-  } finally { encoder.delete(); }
-  run.send({ type: "output_audio_buffer.stopped", response_id: "response_test" });
+  }
+  const silence = Buffer.alloc(1920);
+  await providerFrames(silence, 55);
+  assert.equal(discord.spoken().length, 0, "idle OpenAI RTP should not start Discord speech");
+
+  // A tool response may be active without opening an audio buffer. The uploaded track still plays.
+  run.send({ type: "response.created", response: { id: "tool_only" } });
+  const idle = providerFrames(silence, 60);
+  await voice.play(bot, guild, { bytes: readFileSync(new URL("./voice-v2/fixtures/audio/tone.wav", import.meta.url)) });
+  await until(() => discord.spoken().length > 5, "the uploaded track played into Discord during a silent response");
+  await until(async () => !(await voice.audio(bot, guild)).playing, "the uploaded track finished");
+  await idle;
+  run.send({ type: "response.done", response: { id: "tool_only", status: "completed" } });
+
+  // The audio buffer continues after generation ends and closes when it drains.
+  const beforeSpeech = discord.spoken().length;
+  run.send({ type: "response.created", response: { id: "response_test" } });
+  run.send({ type: "output_audio_buffer.started", response_id: "response_test" });
+  await sleep(30);
+  const pcm = Buffer.alloc(1920);
+  for (let i = 0; i < 960; i++) pcm.writeInt16LE(Math.trunc(Math.sin(i * Math.PI / 80) * 10000), i * 2);
+  await providerFrames(pcm, 12);
   run.send({ type: "response.done", response: { id: "response_test", status: "completed" } });
-  await until(() => discord.spoken().length > 5, "OpenAI audio played into Discord");
+  await providerFrames(pcm, 25);
+  run.send({ type: "output_audio_buffer.stopped", response_id: "response_test" });
+  await until(() => discord.spoken().length - beforeSpeech >= 30, "OpenAI audio including the response tail played into Discord");
+  await until(() => discord.speakingStates.at(-1) === 0, "Discord speech stopped after the output buffer drained");
+  const afterSpeech = discord.spoken().length;
+  await providerFrames(silence, 55);
+  assert.equal(discord.spoken().length, afterSpeech, "idle RTP after playback should stay quiet");
 
   async function utterance(seq: number, text: string, speakers: string[]) {
     const item_id = `item_${seq}`;
@@ -175,18 +201,21 @@ test("the v2 call owns Discord audio, brokered WebRTC, webhook delivery and leav
     latencyLogged.push(typeof chunk === "string" ? chunk : Buffer.from(chunk).toString("utf8"));
     return (beforeLatency as (...args: unknown[]) => boolean)(chunk, ...rest);
   }) as typeof process.stdout.write;
-  const secondEncoder = new Opus(48_000, 1, "voip");
   try {
+    const beforeReply = discord.spoken().length;
     run.send({ type: "response.created", response: { id: "response_two" } });
+    run.send({ type: "output_audio_buffer.started", response_id: "response_two" });
     await sleep(30);
-    for (let i = 0; i < 5; i++) {
-      run.outgoing.writeRtp(new RtpPacket(new RtpHeader({ payloadType: 96, ssrc: 9001, sequenceNumber: 25 + i, timestamp: (25 + i) * 960 }), secondEncoder.encode(pcm, 960)));
-      await sleep(20);
-    }
-    run.send({ type: "output_audio_buffer.stopped", response_id: "response_two" });
-    run.send({ type: "response.done", response: { id: "response_two", status: "completed" } });
+    await providerFrames(pcm, 5);
+    run.send({ type: "response.done", response: { id: "response_two", status: "cancelled" } });
+    run.send({ type: "output_audio_buffer.cleared", response_id: "response_two" });
     await until(() => latencyLogged.some(line => line.includes("voice_v2_first_audio_ms")), "the first-audio line");
-  } finally { process.stdout.write = beforeLatency; secondEncoder.delete(); }
+    await until(() => discord.spoken().length - beforeReply >= 5, "the next response played into Discord");
+    await until(() => discord.speakingStates.at(-1) === 0, "Discord speech stopped after the output buffer cleared");
+    const afterClear = discord.spoken().length;
+    await providerFrames(silence, 55);
+    assert.equal(discord.spoken().length, afterClear, "idle RTP after clearing should stay quiet");
+  } finally { process.stdout.write = beforeLatency; }
   const latency = latencyLogged.flatMap(chunk => chunk.split("\n")).filter(line => line.includes("voice_v2_first_audio_ms")).map(line => JSON.parse(line.slice(line.indexOf("{"))));
   assert.equal(latency.length, 1);
   assert.equal(latency[0].call, "vc_fixture");

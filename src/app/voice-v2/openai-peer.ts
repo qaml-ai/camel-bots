@@ -24,6 +24,7 @@ export class OpenAIPeer implements Peer {
   private readonly jitter: JitterBuffer<Buffer>;
   private closed = false;
   private open = false;
+  private outputAudioPlaying = false;
 
   constructor(pcm: (frame: Uint8Array) => void, event: (event: PeerEvent) => void, failed: (reason: string) => void) {
     void this.connected.promise.catch(() => {});
@@ -36,7 +37,7 @@ export class OpenAIPeer implements Peer {
         const down = this.downsample.push(mono);
         const bytes = Buffer.alloc(down.length * 2);
         for (let i = 0; i < down.length; i++) bytes.writeInt16LE(Math.max(-32768, Math.min(32767, Math.round(down[i]))), i * 2);
-        pcm(bytes);
+        if (this.outputAudioPlaying) pcm(bytes);
       } catch { failed("OpenAI Opus decoding failed"); }
     });
     this.connection.onTrack.subscribe(track => track.onReceiveRtp.subscribe(packet => {
@@ -60,7 +61,13 @@ export class OpenAIPeer implements Peer {
       let decoded: PeerEvent;
       try { decoded = JSON.parse(String(message)); }
       catch { failed("OpenAI sent a malformed event"); return; }
-      if (typeof decoded?.type === "string") event(decoded);
+      if (typeof decoded?.type !== "string") return;
+      // The WebRTC track keeps sending idle audio between spoken responses.
+      // Stream only while OpenAI is playing out its output buffer, which can outlast response.done.
+      if (decoded.type === "output_audio_buffer.started") this.outputAudioPlaying = true;
+      if (decoded.type === "output_audio_buffer.stopped" || decoded.type === "output_audio_buffer.cleared")
+        this.outputAudioPlaying = false;
+      event(decoded);
     });
   }
 
