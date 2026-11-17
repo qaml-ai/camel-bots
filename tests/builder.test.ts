@@ -277,14 +277,14 @@ test("the builder never asks for a token or secret in the chat, warns at once wh
   // BYOB apps had their tokens reset minutes after connecting: a token posted where Discord scans gets reset.
   const prompt = BUILDER_INSTRUCTIONS.replace(/\s+/g, " ");
   assert.match(prompt, /Never ask for a bot token or client secret in the chat: always send its card \(`request_bot_token`, `request_client_secret`\)/);
-  assert.match(prompt, /A token pasted anyway.*never repeat it; say at once Discord will likely reset it, have them reset it on the app's Bot page, and send the card/);
+  assert.match(prompt, /A token pasted anyway.*never repeat it; say at once Discord will likely reset it, have them reset it on the app's Bot page, then send the card/);
   assert.match(prompt, /An app that `needs_token`: say the likely reason \(its token was posted where Discord scans.*\), then send the card/);
 });
 
 test("the builder offers their own Discord app for a separate @name, \"Add to my apps\" or a second chatty bot, through the guided setup", () => {
   const prompt = BUILDER_INSTRUCTIONS.replace(/\s+/g, " ");
-  assert.match(prompt, /Offer their own Discord app for a bot with its own @name, "Add to my apps" \(`userInstall`\), a second bot where one of theirs chats, or past Camel's limits \(welcome\/bulk DMs, mass kicks\): `request_bot_token`; in a DM, link `https:\/\/bots\.camelai\.com\/apps\/new`\./);
-  assert.match(prompt, /`request_bot_token` without `app` connects one of their apps \(`bot` when it's for one\) by a guided setup/);
+  assert.match(prompt, /Offer their own Discord app for an existing shared bot with its own @name, "Add to my apps" \(`userInstall`\), a second bot where one of theirs chats, or past Camel's limits \(welcome\/bulk DMs, mass kicks\): `request_bot_token`\./);
+  assert.match(prompt, /`request_bot_token` without `app` connects one of their apps \(`bot` when for one\)/);
 });
 
 test("the builder is told to check a bot's channels when messages don't arrive, and to offer adding the channel", () => {
@@ -307,4 +307,13 @@ test("save says what a bot's servers must give it: the publish card's permission
   assert.match(tickets, /Discord's role order doesn't matter for it.*Don't ask to move its role\./);
   // Nothing beyond the basics: nothing to grant, and nothing said of roles.
   assert.equal(serverSetup({}, { "bot.ts": "" }), "Publishing asks its servers for no permission beyond reading and sending messages: don't tell the person to grant any.");
+});
+
+
+test("new bots require secure own-app setup before publishing, without losing their draft", () => {
+  const prompt = BUILDER_INSTRUCTIONS.replace(/\s+/g, " ");
+  assert.match(prompt, /New bots.*own Discord app/);
+  assert.match(prompt, /request_bot_token/);
+  assert.match(prompt, /before publish\/install/);
+  assert.match(prompt, /If postponed, keep the draft; never offer shared credentials/);
 });

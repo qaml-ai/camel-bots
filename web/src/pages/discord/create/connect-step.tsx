@@ -36,12 +36,12 @@ export interface FoundApp {
 }
 
 /**
- * Step 3 on your own app, "Connect your Discord app" (docs/discord-ui.md). You make the app in Discord and paste its bot
+ * Required step 3, "Connect your Discord app" (docs/discord-ui.md). You make the app in Discord and paste its bot
  * token into the private token field: it's checked as it's pasted (`POST /api/apps/check`) and connected (`POST
  * /api/apps`), and Camel sets up the rest itself. The token is never kept in the page. Or pick an app you connected
  * before that runs no bot; at the limit of MAX_APPS apps, only those work.
  */
-export function ConnectStep({ appName, found, apps, appsOff, reads, onFound, onClear, onCamel }: {
+export function ConnectStep({ appName, found, apps, appsOff, reads, onFound, onClear }: {
   /** What to name the app in Discord: the suggested name, capitalized. */
   appName: string;
   found: FoundApp | null;
@@ -53,7 +53,6 @@ export function ConnectStep({ appName, found, apps, appsOff, reads, onFound, onC
   reads: boolean;
   onFound: (found: FoundApp) => void;
   onClear: () => void;
-  onCamel: () => void;
 }) {
   const { t: translateMessage } = useMessageTranslation();
   const { t } = useI18n();
@@ -83,7 +82,7 @@ export function ConnectStep({ appName, found, apps, appsOff, reads, onFound, onC
     const mine = ++round.current;
     const check = await api.checkAppToken(token).catch(setupFailed);
     if (mine !== round.current) return;
-    const runsABot = translateText("{value1} already runs one of your bots, and one app runs one bot. Use another app, or Camel's app.", { value1: String(check.name) });
+    const runsABot = translateText("{value1} already runs one of your bots, and one app runs one bot. Use another Discord application.", { value1: String(check.name) });
     if (apps?.some((candidate) => candidate.id === check.id && candidate.botId)) throw new Error(runsABot);
     if (check.endpointElsewhere && !(elsewhere?.id === check.id && elsewhere.confirmed)) {
       setElsewhere({ id: check.id, name: check.name, url: check.endpointElsewhere, confirmed: false });
@@ -108,7 +107,7 @@ export function ConnectStep({ appName, found, apps, appsOff, reads, onFound, onC
       <>
         <StepHead title={t("Connect your Discord app")} focus>
            <T source={"Using your own Discord app isn't switched on here yet."} /></StepHead>
-        <CamelInstead onCamel={onCamel} />
+        <p className="text-sm text-muted-foreground"><T source={"Your description is saved in this tab. Try again later, or use Get help."} /></p>
       </>
     );
   return (
@@ -118,7 +117,7 @@ export function ConnectStep({ appName, found, apps, appsOff, reads, onFound, onC
       </StepHead>
       {full && !found ? (
         <Notice tone="warn">
-           <T source={"You've connected"} /> {MAX_APPS}  <T source={"Discord apps, the most one account can have."} /> {free.length ? translateMessage("Use one you connected before, or") : translateMessage("Use")}  <T source={"Camel's app instead. A new token for one of yours that needs it works too. To free one up, open a bot's Settings and click Change next to its Discord app."} /></Notice>
+          <T source={"You have reached the connected-app limit. Use an available app below, or remove an unused app in Settings before connecting another."} /></Notice>
       ) : null}
       {!found && free.length > 0 ? (
         <div role="group" aria-label={t("Apps you connected before")} className="flex flex-wrap items-center gap-2 text-sm">
@@ -183,16 +182,9 @@ export function ConnectStep({ appName, found, apps, appsOff, reads, onFound, onC
           </SetupStep>
         </ol>
       )}
-      <CamelInstead onCamel={onCamel} />
     </>
   );
 }
-
-/** Padding with a matching negative margin: room for the focus ring, while the words stay where they were. */
-const CamelInstead = ({ onCamel }: { onCamel: () => void }) => (
-  <Button variant="text-link" className="mt-1 -mx-1.5 h-auto justify-self-start px-1.5 py-0 text-sm text-dc-link" onClick={onCamel}>
-     <T source={"Use Camel's app instead"} /></Button>
-);
 
 /** The app that was found: its picture and name, and only what applies (Code Grant, Message Content). */
 function Found({ found, reads, onClear }: { found: FoundApp; reads: boolean; onClear: () => void }) {

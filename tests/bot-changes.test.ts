@@ -116,6 +116,7 @@ async function invite(bot: string, username: string) {
 
 test("the web app's changes: who made each, how, and short old and new values", { skip }, async () => {
   const dice = (await api("ana", "POST", "/api/bots", { name: "dice", description: "Rolls dice" })).body.id as string;
+  await db.query("update app_bots set own_app_required = false where bot = $1", [dice]); // Legacy shared-bot fixture.
   const { rows: [before] } = await db.query("select avatar_emoji from app_bots where bot = $1", [dice]);
   assert.equal((await api("ana", "PATCH", `/api/bots/${dice}`, { name: "dice-two", avatarEmoji: "🎲", voice: "aria", paused: true })).status, 200);
   // The same values again change nothing; a new description is recorded without its text.
@@ -175,6 +176,7 @@ test("the web app's changes: who made each, how, and short old and new values", 
 
 test("sharing: who invited whom, joined, changed the bot, removed someone and left; never an invite's token", async () => {
   const mochi = (await api("ana", "POST", "/api/bots", { name: "mochi", description: "Says hi" })).body.id as string;
+  await db.query("update app_bots set own_app_required = false where bot = $1", [mochi]); // Legacy shared-bot fixture.
   const forBo = await invite(mochi, "bo");
   const forCy = await invite(mochi, "cy");
   assert.equal((await api("ana", "DELETE", `/api/bots/${mochi}/invites/${forCy.id}`)).status, 200);
@@ -214,6 +216,7 @@ test("sharing: who invited whom, joined, changed the bot, removed someone and le
 
 test("history: owners and editors see who changed what, newest first, by name and never by id; nobody else sees it", async () => {
   const quiz = (await api("ana", "POST", "/api/bots", { name: "quiz", description: "Asks questions" })).body.id as string;
+  await db.query("update app_bots set own_app_required = false where bot = $1", [quiz]); // Legacy shared-bot fixture.
   assert.equal((await api("ana", "PATCH", `/api/bots/${quiz}`, { name: "quiz-two" })).status, 200);
   assert.equal((await api("ana", "PUT", `/api/bots/${quiz}/secrets/QUIZ_KEY`, { value: "not-a-real-key", hosts: ["api.example.com"] })).status, 200);
   assert.equal((await api("ana", "POST", `/api/bots/${quiz}/bindings`, { guildId: GUILD, channelId: GENERAL })).status, 201);
@@ -285,6 +288,7 @@ test("history: owners and editors see who changed what, newest first, by name an
 
 test("history: 50 a page, newest first, each page older than the last", async () => {
   const busy = (await api("ana", "POST", "/api/bots", { name: "busy", description: "Changes a lot" })).body.id as string;
+  await db.query("update app_bots set own_app_required = false where bot = $1", [busy]); // Legacy shared-bot fixture.
   for (let n = 0; n < 60; n++) await recordChange(db, busy, USERS.ana.id, n % 2 ? "paused" : "resumed");
   const first = (await api("ana", "GET", `/api/bots/${busy}/history`)).body;
   assert.equal(first.items.length, 50);
@@ -301,6 +305,7 @@ test("history: 50 a page, newest first, each page older than the last", async ()
 
 test("history: a server's settings by the live version's labels", { skip }, async () => {
   const shop = (await api("ana", "POST", "/api/bots", { name: "shop", description: "Sells things" })).body.id as string;
+  await db.query("update app_bots set own_app_required = false where bot = $1", [shop]); // Legacy shared-bot fixture.
   assert.equal((await api("ana", "POST", `/api/bots/${shop}/release`, {})).status, 200);
   await db.query(`update bot_versions set manifest = jsonb_set(manifest, '{config}', $2::jsonb) where bot = $1`,
     [shop, JSON.stringify({ welcome: { type: "text", label: "Welcome message", default: "" } })]);

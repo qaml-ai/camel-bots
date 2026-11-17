@@ -1,4 +1,5 @@
 import { AppDmStops } from "../discord/dm-stops.ts";
+import { assertOwnAppConnected, requiresOwnApp, ownAppRequiredError } from "./own-app-required.ts";
 import { FREE_TIER } from "../shared/free-tier.ts";
 import { FreeTierAllowances } from "./free-tier.ts";
 import { PublicLinks } from "../api/public-links.ts";
@@ -188,6 +189,8 @@ export interface NodeConfig {
     publicAliases?: string[];
     journey?: { salesUrl: string; salesSecret: string; exportSecret?: string; internalUsers: string[] };
     clientSecret: string;
+    /** Website OAuth only; shared bot installs keep their original credentials. */
+    signin?: { clientId: string; clientSecret: string };
     sessionSecret: string;
     /** Discord's site, for the authorize page (tests use a fake). */
     oauthBase?: string;
@@ -649,7 +652,10 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
   // A bot's Discord REST client for its agents' streams: its own app's, or the shared app's.
   const restOf = async (bot: string) => {
     const app = (await directory.bot(bot))?.app;
-    if (!app) return rest;
+    if (!app) {
+      if (await requiresOwnApp(db, bot)) throw ownAppRequiredError();
+      return rest;
+    }
     if (!apps) throw new Error("bring-your-own Discord apps are not configured on this server");
     return (await apps.client(app)).rest;
   };
@@ -672,6 +678,7 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
   });
 
   const release = async (bot: string, version: number, healBase?: number) => {
+    await assertOwnAppConnected(db, bot);
     const stored = await versions.get(bot, version);
     if (!stored) throw new Error(`Bot ${bot} has no version ${version}`);
     // Refused before anything changes when Discord could not take its commands.
@@ -792,7 +799,7 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
       .catch(error => console.error(JSON.stringify({ type: "web_assets_publish_failed", error: (error as Error).message })));
     if (!(directory instanceof PgBotDirectory)) throw new Error("The web API needs the Postgres directory");
     journey = config.web.journey ? new BotJourney({ db, publicUrl: config.web.publicUrl, ...config.web.journey, internalUsers: [...new Set([...(config.ops?.mcpUsers ?? OPS_MCP_USERS), ...config.web.journey.internalUsers])] }) : undefined;
-    const auth: Auth = new Auth({ db, journey, referrals, creators, credits, team: config.ops?.mcpUsers ?? OPS_MCP_USERS, publicUrl: config.web.publicUrl, clientId: config.discord.applicationId, clientSecret: config.web.clientSecret, sessionSecret: config.web.sessionSecret, ...(config.web.oauthBase ? { oauthBase: config.web.oauthBase } : {}), ...(config.discord.apiBase ? { apiBase: config.discord.apiBase } : {}) });
+    const auth: Auth = new Auth({ db, journey, referrals, creators, credits, team: config.ops?.mcpUsers ?? OPS_MCP_USERS, publicUrl: config.web.publicUrl, clientId: config.web.signin?.clientId ?? config.discord.applicationId, clientSecret: config.web.signin?.clientSecret ?? config.web.clientSecret, ...(config.web.signin ? { legacyClient: { clientId: config.discord.applicationId, clientSecret: config.web.clientSecret } } : {}), sessionSecret: config.web.sessionSecret, ...(config.web.oauthBase ? { oauthBase: config.web.oauthBase } : {}), ...(config.discord.apiBase ? { apiBase: config.discord.apiBase } : {}) });
     signedInUser = async request => (await auth.session(request))?.user.id ?? null;
     let builder: Builder | undefined;
     reports = new IssueReports({ db, node: config.node, ...config.issueReports });

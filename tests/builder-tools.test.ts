@@ -143,6 +143,7 @@ test("create_bot: on the camel app by name, or under the person's own app; opene
   const made = await tool("create_bot", { description: "Rolls dice", name: "Dice Roller", emoji: "🎲" }, { key: "call-1" });
   assert.equal(made.error, false, made.value);
   dice = made.value.bot.id;
+  await db.query("update app_bots set own_app_required = false where bot = $1", [dice]); // Legacy shared-bot fixture.
   assert.deepEqual({ ...made.value, bot: undefined }, { bot: undefined, created: true, emoji: "🎲", opened: true, files: ["bot.ts"], notes: null, status: "draft", app: null, testServer: MADE_UP });
   await new Promise(resolve => setTimeout(resolve, 100));
   assert.equal((await db.query("select count(*)::int as n from builder_calls where key = 'old:1'")).rows[0].n, 0);
@@ -546,6 +547,7 @@ test("an app deleted on Discord: list_apps marks it and doesn't count it; remove
   const made = await api(ana, "POST", "/api/bots", { description: "Pings", appId: gone.id });
   assert.equal(made.status, 201, JSON.stringify(made.body));
   const bot = made.body.id as string;
+  await db.query("update app_bots set own_app_required = false where bot = $1", [bot]); // Legacy shared-bot fixture.
   const files = (await api(ana, "GET", `/api/bots/${bot}/files`)).body;
   // Deleted in the portal; its gateway's token check found the token refused, and the lookup that it's gone.
   apps.deleteApp(gone);
@@ -596,6 +598,7 @@ test("a known name a bot has already (its app's, Automod): update_bot keeps it w
   const made = await api(ana, "POST", "/api/bots", { description: "Keeps the peace", appId: automod.id });
   assert.deepEqual([made.status, made.body.name], [201, "automod"]);
   const bot = made.body.id as string;
+  await db.query("update app_bots set own_app_required = false where bot = $1", [bot]); // Legacy shared-bot fixture.
   // Its name sent again, as camel-builder writes it, with another change: the same name, so both go through.
   const kept = await tool("update_bot", { bot, name: "automod", description: "Keeps the peace in voice chat" });
   assert.equal(kept.error, false, kept.value);
@@ -619,6 +622,7 @@ test("a camel-looking name from its own app: back to Camel's app with its link o
   const made = await api(ana, "POST", "/api/bots", { description: "Rolls dice for the table", appId: own.id });
   assert.deepEqual([made.status, made.body.name], [201, "camelai-official"]);
   const bot = made.body.id as string;
+  await db.query("update app_bots set own_app_required = false where bot = $1", [bot]); // Legacy shared-bot fixture.
   // Its link was on from before the move: on Camel's app that name would be its page's.
   await db.query(`insert into bot_public_links (bot, code, made_by, "on") values ($1, 'camelmoveaa', $2, true)`, [bot, USERS.ana.id]);
   const back = await api(ana, "PUT", `/api/bots/${bot}/app`, { appId: null });

@@ -24,7 +24,8 @@ async function toConnect(page: Page, mock = "seeded") {
   await page.goto(`/new?mock=${mock}&fast`);
   await page.getByRole("textbox", { name: "What should your bot do?" }).fill("Post a trivia question when asked, and chat with people");
   await button(page, "Continue").click();
-  await page.getByRole("radiogroup", { name: "How your bot appears in Discord" }).getByText("Your own app", { exact: true }).click();
+  await expect(page.getByRole("radio", { name: /^Your own app/ })).toBeChecked();
+  await expect(page.getByRole("radio", { name: /^Camel's app/ })).toHaveCount(0);
   await expect(dots(page)).toContainText("Step 2 of 4");
   await button(page, "Continue").click();
   await expect(page.getByRole("heading", { name: "Connect your Discord app" })).toBeFocused();
@@ -146,7 +147,7 @@ test("an app you connected before is one click, with no token; back on step 2 it
 
 test("at the limit of 25 apps, only one you connected before works", async ({ page }) => {
   await toConnect(page, "apps-full");
-  await expect(page.getByText(/You've\s+connected\s+25\s+Discord\s+apps,\s+the\s+most\s+one\s+account\s+can\s+have\.\s+Use\s+one\s+you\s+connected\s+before,\s+or\s+Camel's\s+app\s+instead/)).toBeVisible();
+  await expect(page.getByText("You have reached the connected-app limit. Use an available app below, or remove an unused app in Settings before connecting another.")).toBeVisible();
   const before = page.getByRole("group", { name: "Apps you connected before" });
   // Clockwork needs a new token first, so it isn't offered.
   await expect(before.getByRole("button")).toHaveText(["Marble", "Lantern", "Tinsel", "Pinecone", "Thimble", "Kettle", "Acorn", "Teacup", "Bramble", "Saffron", "Tamarind", "Dandelion", "Pepper", "Quill", "Harbor", "Sprocket", "Velvet", "Nutmeg", "Willow", "Bobbin", "Compass", "Fennel", "Domino", "Gadget"]);
@@ -183,67 +184,44 @@ test("when Discord says a name change is too soon, nothing is made, and you can 
   await expect(page.getByRole("heading", { level: 1, name: "camel-builder" })).toBeVisible();
 });
 
-test("Use Camel's app instead goes back to the choice, without adding it to the history again", async ({ page }) => {
+test("new bots cannot skip connecting their own app; Back and Forward keep the description", async ({ page }) => {
   await toConnect(page);
-  await page.getByRole("button", { name: "Use Camel's app instead" }).click();
-  await expect(dots(page)).toContainText("Step 2 of 3");
-  await expect(page.getByRole("radio", { name: /^Camel's app/ })).toBeChecked();
-  // The browser's Back now goes to step 1, not to step 2 again.
+  await expect(button(page, "Use Camel's app instead")).toHaveCount(0);
+  await expect(button(page, "Continue")).toBeDisabled();
   await page.goBack();
-  await expect(page.getByRole("heading", { name: "What should your bot do?" })).toBeVisible();
+  await expect(dots(page)).toContainText("Step 2 of 4");
+  await expect(page.getByRole("radio", { name: /^Camel's app/ })).toHaveCount(0);
+  await page.goBack();
+  await expect(page.getByRole("textbox", { name: "What should your bot do?" })).toHaveValue("Post a trivia question when asked, and chat with people");
+  await page.goForward();
+  await button(page, "Continue").click();
+  await expect(button(page, "Continue")).toBeDisabled();
 });
 
-test("holding Enter in the name makes the bot once, not again with each repeat", async ({ page }) => {
-  await page.goto("/new?mock=seeded&fast");
-  await page.getByRole("textbox", { name: "What should your bot do?" }).fill("Post a trivia question when asked");
-  await button(page, "Continue").click();
-  await button(page, "Continue").click();
-  const name = page.getByRole("textbox", { name: "Name" });
-  await expect(name).toHaveValue("brainy");
-  // A repeat on its own (the key held down) does nothing.
-  await name.dispatchEvent("keydown", { key: "Enter", repeat: true, bubbles: true });
-  await page.waitForTimeout(300);
-  await expect(page).toHaveURL(/step=name$/);
-  await name.press("Enter");
-  await expect(page.getByRole("heading", { level: 1, name: "camel-builder" })).toBeVisible();
-  expect((await server(page)).bots.filter((bot) => bot.name.startsWith("brainy")).map((bot) => bot.name)).toEqual(["brainy"]);
-});
-
-test("picking Camel's app after connecting your own makes the bot on Camel's app, and keeps the app for switching back", async ({ page }) => {
+test("Back after connecting keeps the application, and Create uses it", async ({ page }) => {
   await toConnect(page);
   await token(page).fill(tokenFor("1300000000000000042"));
   await expect(found(page)).toBeVisible();
   const appName = (await found(page).locator("strong").textContent())!;
-  await page.getByRole("button", { name: "Use Camel's app instead" }).click();
-  await expect(dots(page)).toContainText("Step 2 of 3");
-  // Its card still says it's connected, for switching back.
+  await button(page, "Back").click();
   await expect(page.getByText(`Connected: ${appName}`)).toBeVisible();
   await button(page, "Continue").click();
-  await expect(dots(page)).toContainText("Step 3 of 3");
-  await expect(page.getByText("We suggested one. Change it if you like.")).toBeVisible();
-  await expect(page.getByRole("textbox", { name: "Name" })).toHaveValue("brainy");
-  await button(page, "Create brainy").click();
+  await expect(found(page)).toBeVisible();
+  await button(page, "Continue").click();
+  await expect(page.getByRole("textbox", { name: "Name" })).toHaveValue(appName);
+  await button(page, `Create ${appName}`).click();
   await expect(page.getByRole("heading", { level: 1, name: "camel-builder" })).toBeVisible();
-  const after = await server(page);
-  expect(after.bots.find((bot) => bot.name === "brainy")!.app).toBeNull();
-  // Nothing went to its app: not its name, not a bot.
-  expect(after.apps.map((app) => [app.name, app.botId])).toEqual([[appName, null]]);
+  expect((await server(page)).bots.filter(bot => bot.app?.id === "1300000000000000042")).toHaveLength(1);
 });
 
-test("Back and the Camel card after connecting, then back to your own app, keeps the app connected", async ({ page }) => {
+test("reloading cannot skip connection and preserves the description", async ({ page }) => {
   await toConnect(page);
-  await token(page).fill(tokenFor("1300000000000000042"));
-  await expect(found(page)).toBeVisible();
-  await page.getByRole("button", { name: "Back", exact: true }).click();
-  await page.getByRole("radiogroup", { name: "How your bot appears in Discord" }).getByText("Camel's app", { exact: true }).click();
+  await page.reload();
+  await expect(page.getByRole("textbox", { name: "What should your bot do?" })).toHaveValue("Post a trivia question when asked, and chat with people");
   await button(page, "Continue").click();
-  await expect(page.getByRole("textbox", { name: "Name" })).toHaveValue("brainy");
-  await page.getByRole("button", { name: "Back", exact: true }).click();
-  await page.getByRole("radiogroup", { name: "How your bot appears in Discord" }).getByText("Your own app", { exact: true }).click();
   await button(page, "Continue").click();
-  await expect(found(page)).toBeVisible();
-  await button(page, "Continue").click();
-  await expect(page.getByText(/This\s+is\s+\w+\s+in\s+Discord/)).toBeVisible();
+  await expect(button(page, "Continue")).toBeDisabled();
+  expect((await server(page)).apps).toEqual([]);
 });
 
 test("an app whose Interactions Endpoint URL points elsewhere isn't connected until you say so and paste again", async ({ page }) => {

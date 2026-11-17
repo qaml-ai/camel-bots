@@ -117,6 +117,8 @@ test("ChatGPT app installs: the return page picks the channel, add_to_channel, a
   const creating = call("create_bot", { description, name: "greeter" });
   await playTurn(/greeter is a new bot/, "Built @greeter.");
   const greeter = (await creating).structuredContent.bot;
+  // Shared-app installation remains supported for pre-rollout bots.
+  await db.query("update app_bots set own_app_required = false where bot = $1", [greeter.id]);
   assert.equal(logged("mcp_bot_created")[0]!.descriptionChars, description.length);
   const created = logged("mcp_call", { tool: "create_bot" })[0]!;
   assert.deepEqual([created.outcome, created.client, created.status, typeof created.ms], ["ok", "ChatGPT", "done", "number"]);
@@ -167,7 +169,8 @@ test("ChatGPT app installs: the return page picks the channel, add_to_channel, a
   // A second bot goes in that server without Discord's screen: add_to_channel lists the server, then its channels.
   const making = call("create_bot", { description: "Rolls dice", name: "dice" });
   await playTurn(/dice is a new bot/, "Built @dice.");
-  await making;
+  const dice = (await making).structuredContent.bot;
+  await db.query("update app_bots set own_app_required = false where bot = $1", [dice.id]);
   const listed = (await call("add_to_channel", { bot: "dice" })).structuredContent;
   assert.deepEqual(listed.servers.map((server: { id: string }) => server.id), [GUILD]);
   assert.match(listed.next, /Ask the person which server/);

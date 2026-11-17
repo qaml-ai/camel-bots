@@ -348,7 +348,7 @@ test("the web API: sign-in, owners only, drafts, preview isolation, release and 
   const bot = created.body;
   assert.equal((await db.query("select server_storage_required from app_bots where bot = $1", [bot.id])).rows[0].server_storage_required, true);
   // The long lifecycle below exercises a legacy one-database bot.
-  await db.query("update app_bots set server_storage_required = false where bot = $1", [bot.id]);
+  await db.query("update app_bots set server_storage_required = false, own_app_required = false where bot = $1", [bot.id]);
   assert.deepEqual({ ...bot, id: undefined, updatedAt: undefined }, { id: undefined, name: "counter-bot", description: "Counts things", avatarEmoji: "🤖", avatarColor: null, picture: null, status: "draft", releasedVersion: null, draftChanged: true, lastActivityAt: null, usesLast24h: 0, bindings: [], notAddedChannels: [], pausedSchedules: [], app: null, chatsInDms: false, voice: "rachel", updatedAt: undefined });
   assert.equal(camelRun.agents.size, 0);
   const definition = camelRun.calls.find(entry => entry.path === "/v1/definitions")!.body;
@@ -1402,7 +1402,7 @@ async function appsNode(t: { after(fn: () => Promise<void>): void }, options: { 
   };
   const create = async (cookie: string, name: string) => {
     const created = await call(cookie, "POST", "/api/bots", { name, description: "Does things" });
-    await pool().query("update app_bots set server_storage_required = false where bot = $1", [created.body.id]);
+    await pool().query("update app_bots set server_storage_required = false, own_app_required = false where bot = $1", [created.body.id]);
     assert.equal(created.status, 201, JSON.stringify(created.body));
     return created.body.id as string;
   };
@@ -2817,4 +2817,48 @@ test("channel and role settings: listing for the server's managers and its owner
   assert.ok(discord.requests.filter(request => request.path === `/guilds/${GUILD}/channels`).length - listings <= 1, "kept briefly per app and server");
   bo = null;
   assert.deepEqual(code(await call(boCookie, "GET", `${base}/channels`)), [403, "not_a_manager"], "a kept listing grants nothing");
+});
+
+
+test("new bots require an own app; removal preserves the bot but cannot run on shared credentials", { skip, timeout: 60_000 }, async t => {
+  const { node, apps, db, call, ana } = await appsNode(t);
+  const created = await call(ana, "POST", "/api/bots", { name: "new-own-required", description: "Counts things" });
+  assert.equal(created.status, 201);
+  const bot = created.body.id;
+  assert.equal((await db.query("select own_app_required from app_bots where bot = $1", [bot])).rows[0].own_app_required, true);
+  const blocked = async (method: string, path: string, body?: unknown) => {
+    assert.deepEqual(code(await call(ana, method, path, body)), [409, "own_app_required"]);
+  };
+  assert.equal((await call(ana, "PATCH", `/api/bots/${bot}`, { description: "Counts more things" })).status, 200);
+  assert.equal((await db.query("select paused from app_bots where bot = $1", [bot])).rows[0].paused, false, "editing an unconnected draft must not pause it");
+  await blocked("PATCH", `/api/bots/${bot}`, { paused: false });
+  await blocked("POST", `/api/bots/${bot}/release`, {});
+  await blocked("PUT", `/api/bots/${bot}/app`, { appId: null });
+  await blocked("POST", `/api/bots/${bot}/bindings`, { guildId: GUILD, channelId: CHANNEL });
+  await blocked("GET", `/api/bots/${bot}/install`);
+  await assert.rejects(node.release(bot, 1), { code: "own_app_required" });
+  const own = apps.add({ owner: USERS.ana.id, username: "My own app", guilds: [{ id: GUILD, name: "Test server" }] });
+  assert.equal((await call(ana, "POST", "/api/apps", { token: own.token })).status, 200);
+  assert.equal((await call(ana, "PUT", `/api/bots/${bot}/app`, { appId: own.id })).status, 200);
+  assert.equal((await call(ana, "PATCH", `/api/bots/${bot}`, { paused: false })).status, 200);
+  const published = await call(ana, "POST", `/api/bots/${bot}/release`, {});
+  assert.equal(published.status, 200, JSON.stringify(published.body));
+  const version = published.body;
+  const installed = await call(ana, "POST", `/api/bots/${bot}/bindings`, { guildId: GUILD, channelId: CHANNEL });
+  assert.equal(installed.status, 201, JSON.stringify(installed.body));
+  const used = await node.dispatcher.dispatch({ kind: "command", bot, guild: GUILD, channel: CHANNEL,
+    user: { id: USERS.ana.id, name: "Ana" }, at: Date.now(), name: "hello", options: {},
+    interaction: { id: snowflake(), token: "test-interaction" } });
+  assert.equal(used.ran, true, JSON.stringify(used));
+  await blocked("PUT", `/api/bots/${bot}/app`, { appId: null });
+  assert.equal((await call(ana, "DELETE", `/api/apps/${own.id}`)).status, 204);
+  const disconnected = await call(ana, "GET", `/api/bots/${bot}`);
+  assert.equal(disconnected.status, 200);
+  assert.equal(disconnected.body.app, null);
+  assert.equal(disconnected.body.releasedVersion, version.version);
+  await assert.rejects(node.release(bot, version.version), { code: "own_app_required" });
+  assert.equal((await db.query("select paused from app_bots where bot = $1", [bot])).rows[0].paused, true);
+  await blocked("PATCH", `/api/bots/${bot}`, { paused: false });
+  await blocked("POST", `/api/bots/${bot}/release`, {});
+  await blocked("POST", `/api/bots/${bot}/bindings`, { guildId: GUILD, channelId: CHANNEL });
 });

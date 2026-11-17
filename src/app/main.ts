@@ -1,3 +1,4 @@
+import { signinClientFromEnv } from "../api/discord-signin.ts";
 import { FREE_TIER } from "../shared/free-tier.ts";
 import { DEFAULT_CREATORS_MODE } from "../shared/creators.ts";
 // A camel-bots node from its environment (README, "Run locally"). SIGTERM or SIGINT drains it: no new work, running
@@ -185,7 +186,7 @@ const node = await createNode({
   },
   camelRun: { url: env.CAMELRUN_URL ?? "https://run.camelai.com", apiKey: required("CAMELRUN_API_KEY"), dailyUsd: FREE_TIER.botDailyUsd, decideDailyUsd: Number(env.DECIDE_DAILY_USD ?? 0.25), ...(env.BOT_MODEL ? { botModel: env.BOT_MODEL } : {}), ...(env.BOT_MODEL_FALLBACK ? { botModelFallback: env.BOT_MODEL_FALLBACK } : {}), ...(env.BUILDER_MODEL ? { builderModel: env.BUILDER_MODEL } : {}), ...(env.BUILDER_VISION_MODEL ? { builderVisionModel: env.BUILDER_VISION_MODEL } : {}), ...(builderThinking ? { builderThinking } : {}), builderPrompt, builderWeb: builderWeb(env.BUILDER_WEB), builderTemplates: builderTemplates(env.BUILDER_TEMPLATES), builderLimits: { dailyUsd: FREE_TIER.builderDailyUsd } },
   // The web app's API, when PUBLIC_URL is set.
-  ...(env.PUBLIC_URL ? { web: { publicUrl: env.PUBLIC_URL, publicAliases: (env.PUBLIC_ALIASES ?? "").split(",").map(url => url.trim()).filter(Boolean), clientSecret: required("DISCORD_CLIENT_SECRET"), sessionSecret: required("SESSION_SECRET"),
+  ...(env.PUBLIC_URL ? { web: { publicUrl: env.PUBLIC_URL, publicAliases: (env.PUBLIC_ALIASES ?? "").split(",").map(url => url.trim()).filter(Boolean), clientSecret: required("DISCORD_CLIENT_SECRET"), signin: signinClientFromEnv(env), sessionSecret: required("SESSION_SECRET"),
     ...(env.BOT_JOURNEY_ENABLED === "true" ? { journey: {
       salesUrl: env.BOT_JOURNEY_SALES_URL ?? "https://camelai.com",
       salesSecret: required("BOT_JOURNEY_SALES_SECRET"),

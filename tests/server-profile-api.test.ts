@@ -89,7 +89,9 @@ test("a bot's server profile: owners only, checked images, a public picture, whi
 
   await db.query("insert into discord_guilds (guild, name, installed) values ($1, 'Test server', true)", [GUILD]);
   const dice = (await api(ana, "POST", "/api/bots", { name: "dice", description: "Rolls dice", avatarEmoji: "🎲" })).body.id as string;
+  await db.query("update app_bots set own_app_required = false where bot = $1", [dice]); // Legacy shared-bot fixture.
   const quiz = (await api(bo, "POST", "/api/bots", { name: "quiz", description: "Asks questions", avatarEmoji: "❓" })).body.id as string;
+  await db.query("update app_bots set own_app_required = false where bot = $1", [quiz]); // Legacy shared-bot fixture.
 
   // No profile yet, in no server.
   assert.deepEqual((await api(ana, "GET", `/api/bots/${dice}/profile`)).body, { profile: null, servers: [] });

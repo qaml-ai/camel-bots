@@ -98,6 +98,7 @@ test("secrets: added on the bot's page, sealed, names only; camel-builder asks w
   };
 
   const bot = (await api(ana, "POST", "/api/bots", { name: "payments", description: "Takes payments" })).body.id as string;
+  await pool().query("update app_bots set own_app_required = false where bot = $1", [bot]); // Legacy shared-bot fixture.
   assert.deepEqual((await api(ana, "GET", `/api/bots/${bot}/secrets`)).body, { secrets: [], max: 25, available: true });
 
   // Added on its page: checked, sealed, and only its name comes back.

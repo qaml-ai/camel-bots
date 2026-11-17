@@ -179,6 +179,7 @@ test("replace: a new token for an app the person owns; its bot keeps its channel
   const pebble = newApp({ username: "Pebble", guilds: [{ id: GUILD, name: "Test server" }] });
   assert.equal((await api(ana, "POST", "/api/apps", { token: pebble.token })).status, 200);
   const rock = (await api(ana, "POST", "/api/bots", { name: "rock", description: "A rock" })).body.id as string;
+  await db.query("update app_bots set own_app_required = false where bot = $1", [rock]); // Legacy shared-bot fixture.
   await db.query("insert into discord_guilds (guild, name, installed) values ($1, 'Test server', true) on conflict (guild) do update set installed = true", [GUILD]);
   assert.equal((await api(ana, "POST", `/api/bots/${rock}/bindings`, { guildId: GUILD, channelId: CHANNEL })).status, 201);
   assert.equal((await api(ana, "PUT", `/api/bots/${rock}/app`, { appId: pebble.id })).status, 200);

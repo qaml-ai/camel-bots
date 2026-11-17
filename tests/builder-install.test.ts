@@ -84,6 +84,7 @@ test("request_install, list_installs, GET /bots/:id/add and the changes to publi
     return { status: response.status, body: response.status === 204 ? null : await response.json() };
   };
   const bot = (await api(ana, "POST", "/api/bots", { name: "dice", description: "Rolls dice" })).body.id as string;
+  await db.query("update app_bots set own_app_required = false where bot = $1", [bot]); // Legacy shared-bot fixture.
 
   // What publishing would release: everything, as nothing is live; after a release, nothing.
   assert.deepEqual((await api(ana, "GET", `/api/bots/${bot}/changes`)).body, {

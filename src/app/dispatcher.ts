@@ -1,5 +1,6 @@
 import { AppDmStops } from "../discord/dm-stops.ts";
 import { choseForDm } from "../discord/camel-app-rules.ts";
+import { requiresOwnApp, ownAppRequiredError } from "./own-app-required.ts";
 import { publicServers, type PublicConsent } from "../discord/public-consent.ts";
 import { StorageTurns } from "./storage-turns.ts";
 import { EventStores, MigrationError } from "./event-stores.ts";
@@ -480,7 +481,7 @@ export class Dispatcher {
       return { ran: false, reason: "the bot has no message handler", skipped: true };
     }
     const { rows } = await db.query(`
-      select b.paused, d.bot is not null and d.app is null as shared_app, a.status as app_status,
+      select b.paused, d.bot is not null and d.app is null as shared_app, a.status as app_status, (b.own_app_required and d.app is null) as own_app_missing,
         exists (select 1 from bot_public_links l where l.bot = b.bot and l.blocked_at is not null and (
           exists (select 1 from bot_public_servers s where s.bot = b.bot and s.guild = $2)
           or exists (select 1 from bot_public_blocks s where s.bot = b.bot and s.guild = $2 and s.blocked_by = 'team')
@@ -488,6 +489,7 @@ export class Dispatcher {
             and not exists (select 1 from bot_collaborators c where c.bot = b.bot and c.person = $3)))) as public_blocked
       from (select $1::text as bot) wanted left join app_bots b using (bot) left join discord_bots d using (bot)
       left join discord_apps a on a.application_id = d.app`, [event.bot, event.guild, "user" in event ? event.user?.id ?? null : null]);
+    if (rows[0]?.own_app_missing) return { ran: false, reason: "the bot needs its own Discord app" };
     if (rows[0]?.public_blocked) return { ran: false, reason: "the team blocked this bot in other servers", skipped: true };
     if (event.kind === "schedule" && !event.once && (await db.query("select 1 from bot_schedule_pauses where bot = $1 and name = $2 and guild is not distinct from $3 and resumed_at is null", [event.bot, event.name, event.guild])).rowCount) {
       return { ran: false, reason: "the schedule is paused", skipped: true };
@@ -756,6 +758,8 @@ export class Dispatcher {
     // asked so the event could go on (as warnings).
     const log = (message: string, level: "info" | "warn" = "info") => { logs.push({ level, message: `camel: ${message}`, at: Date.now() }); };
     if (!app) {
+      // The app may have been removed after dispatch checked its pause state. Never fall through to shared credentials.
+      if (await requiresOwnApp(this.options.db, event.bot)) throw ownAppRequiredError();
       // On the shared app, its DM messages start with its name line, have its button, and are counted.
       const inDms = { ...(profile ? this.inDms(profile) : {}), ...(this.options.dms ? { dms: this.options.dms } : {}) };
       return { host: new DiscordBotHost({ ...this.options.discord, publicLinkOn, publicConsent: consent ?? (hasOtherServers ? await publicServers(this.options.db, event.bot, this.options.publicUrl ?? "https://bots.camelai.com") : undefined), event, capabilities, modals, log, deadline, ...(rateWaitMs ? { rateWaitMs } : {}), ...(moderationWaitMs ? { moderationWaitMs } : {}), ...(share ? { share } : {}), ...inDms }), shared: true };

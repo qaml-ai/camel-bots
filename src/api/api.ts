@@ -242,6 +242,7 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
    */
   const installLink = async (user: string, bot: string, guild: string | undefined, request: string | undefined, all: boolean, via: InstallVia) => {
     const app = (await bots.get(user, bot)).app;
+    await bots.assertAppConnected(bot);
     if (app && !app.oneScreenInstall) throw new ApiError(409, "needs_client_secret", "Add the app's client secret first (Settings), or pick the channel here");
     if (app && config.apps && !(await config.apps.hasRedirect(app.id, installRedirect))) {
       throw new ApiError(409, "needs_redirect", `Add ${installRedirect} under Redirects on ${app.name}'s OAuth2 page in Discord's developer portal (https://discord.com/developers/applications/${app.id}/oauth2) and save, or pick the channel here`);

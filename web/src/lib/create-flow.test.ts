@@ -5,8 +5,8 @@ import {
 } from "./create-flow";
 
 describe("the steps", () => {
-  it("are 3 on Camel's app and 4 on your own app", () => {
-    expect(flowSteps("camel")).toEqual(["describe", "app", "name"]);
+  it("always require connecting an app, including a stale shared-app draft", () => {
+    expect(flowSteps("camel")).toEqual(["describe", "app", "connect", "name"]);
     expect(flowSteps("own")).toEqual(["describe", "app", "connect", "name"]);
   });
 
@@ -17,9 +17,9 @@ describe("the steps", () => {
     expect(reachableStep("name", empty)).toBe("describe");
     expect(reachableStep("app", { ...empty, words: "   " })).toBe("describe");
     expect(reachableStep("app", described)).toBe("app");
-    expect(reachableStep("name", described)).toBe("name");
-    // Camel's app has no connect step: back to the choice.
-    expect(reachableStep("connect", described)).toBe("app");
+    expect(reachableStep("name", described)).toBe("connect");
+    // A stale shared-app draft cannot skip the required connection.
+    expect(reachableStep("connect", described)).toBe("connect");
     // Your own app: naming waits for a connected app.
     expect(reachableStep("connect", { ...described, app: "own" })).toBe("connect");
     expect(reachableStep("name", { ...described, app: "own" })).toBe("connect");
@@ -30,7 +30,8 @@ describe("the steps", () => {
     const prefilled = { words: "Give moderators /warn and /ban commands.", app: "camel", described: false } as const;
     expect(reachableStep("app", prefilled)).toBe("describe");
     expect(reachableStep("name", prefilled)).toBe("describe");
-    expect(reachableStep("name", { ...prefilled, described: true })).toBe("name");
+    expect(reachableStep("name", { ...prefilled, described: true })).toBe("connect");
+    expect(reachableStep("name", { ...prefilled, described: true }, true)).toBe("name");
   });
 
   it("keep step 1's words in the tab for a reload, for the screen they were written on, until the bot is made", () => {

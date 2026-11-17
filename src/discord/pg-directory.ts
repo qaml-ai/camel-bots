@@ -1,4 +1,5 @@
 import { CAMEL_APP_RULES, countRefusal, type CamelRule } from "./camel-app-rules.ts";
+import { assertOwnAppConnected } from "../app/own-app-required.ts";
 import { publicRename } from "./public-names.ts";
 import { PUBLIC_CAPABILITIES } from "./public-consent.ts";
 /**
@@ -81,6 +82,7 @@ export async function bindChannels(sql: Sql, bot: string, guild: Snowflake, chan
   const all = channels === ALL_CHANNELS;
   let unique = all ? [] : validateChannels(channels);
   await lockBot(sql, bot);
+  await assertOwnAppConnected(sql, bot);
   await lockGuilds(sql, [guild]);
   if (merge) {
     const { rows: [current] } = await sql.query("select channels, all_channels, all_auto, all_joined from discord_bindings where bot = $1 and guild = $2", [bot, guild]);

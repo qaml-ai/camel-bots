@@ -69,6 +69,7 @@ test("a bot's voice: its setting, and previews: its owner's, a short line, in th
   const made = await api(ana, "POST", "/api/bots", { name: "mochi-bot", description: "Talks" });
   assert.equal(made.status, 201, JSON.stringify(made.body));
   const bot = made.body.id as string;
+  await db.query("update app_bots set own_app_required = false where bot = $1", [bot]); // Legacy shared-bot fixture.
   assert.equal(made.body.voice, DEFAULT_VOICE);
   const picked = await api(ana, "PATCH", `/api/bots/${bot}`, { voice: "george" });
   assert.equal(picked.status, 200, JSON.stringify(picked.body));
@@ -141,6 +142,7 @@ test("a bot's voice: its setting, and previews: its owner's, a short line, in th
   assert.ok(refusal.error.retryAfter > 3_000 && refusal.error.retryAfter <= 3_600, String(refusal.error.retryAfter));
   // Bo's own previews aren't Ana's; an hour on, Ana's come back.
   const bobs = (await api(bo, "POST", "/api/bots", { name: "bobot", description: "Bo's" })).body.id;
+  await db.query("update app_bots set own_app_required = false where bot = $1", [bobs]); // Legacy shared-bot fixture.
   assert.equal((await send(bo, "POST", `/api/bots/${bobs}/voice/preview`, { voice: "rachel" })).status, 200);
   await db.query("update voice_previews set at = at - interval '61 minutes' where owner = $1", [USERS.ana.id]);
   assert.equal((await send(ana, "POST", `/api/bots/${bot}/voice/preview`, { voice: "lily" })).status, 200);

@@ -111,6 +111,7 @@ test("uninstall waits for the owner's approval; request_client_secret takes the 
   // uninstall: a bot in two channels of a server the camel app is in.
   await pool().query("insert into discord_guilds (guild, name, installed) values ($1, 'Test server', true)", [GUILD]);
   const bot = (await api(ana, "POST", "/api/bots", { name: "dice", description: "Rolls dice" })).body.id as string;
+  await pool().query("update app_bots set own_app_required = false where bot = $1", [bot]); // Legacy shared-bot fixture.
   assert.equal((await api(ana, "POST", `/api/bots/${bot}/release`, {})).status, 200);
   for (const channel of [GENERAL, PLAYGROUND]) assert.equal((await api(ana, "POST", `/api/bots/${bot}/bindings`, { guildId: GUILD, channelId: channel })).status, 201);
   // It asks first; someone else's approval, or none, isn't the owner's.

@@ -206,6 +206,7 @@ test("the tips: the day-3 follow-up and the first user besides the owner, their 
   /** A bot of `name`'s, live in #general: its first go-live, `days` ago. */
   const goLive = async (name: Name, bot: string, days = 0) => {
     const id = (await api(name, "POST", "/api/bots", { name: bot, description: "Rolls dice for our group" })).body.id as string;
+  await db.query("update app_bots set own_app_required = false where bot = $1", [id]); // Legacy shared-bot fixture.
     assert.equal((await api(name, "POST", `/api/bots/${id}/release`, {})).status, 200);
     assert.equal((await api(name, "POST", `/api/bots/${id}/bindings`, { guildId: GUILD, channelId: GENERAL })).status, 201);
     await db.query("update bot_go_lives set live_at = live_at - make_interval(secs => $2) where bot = $1", [id, days * 86_400]);

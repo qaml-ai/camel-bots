@@ -1,6 +1,6 @@
 import { translate as translateText } from "@/i18n";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { Link, useNavigate, useRouter, useSearch } from "@tanstack/react-router";
+import { Link, useNavigate, useSearch } from "@tanstack/react-router";
 import { CircleHelp, Loader2, X } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode, type RefObject } from "react";
 import { toast } from "sonner";
@@ -52,7 +52,7 @@ import { LanguagePicker, T, useI18n } from "@/i18n";
 
 /**
  * Making a bot in the Discord-style UI (docs/discord-ui.md): one stepped flow for brand-new users and for +, with
- * progress dots. 3 steps on Camel's app, 4 on your own app. The step is in the address (`/new?step=`), every choice is
+ * progress dots. 4 steps, including connecting your own Discord application. The step is in the address (`/new?step=`), every choice is
  * kept going back and forth, and nothing is built until "Create <name>". `/new?for=<slug>` opens it on a start screen
  * (lib/start-screens.ts), which stays in the address from step to step; `&add=<id>,<id>` starts it with those add-ons
  * on, and goes once step 1 is left. A reload, or a link, past step 1 starts on step 1: with the words Continue last
@@ -79,7 +79,7 @@ export function CreateFlow({ me }: { me: Me }) {
   }, [search.for, t]);
   const [draft, setDraft] = useState<FlowDraft>(() => {
     const kept = search.step ? keptWords(sessionStore(), screen.slug) : null;
-    return { words: kept ?? startWords(screen, search.add), described: false, app: "camel" };
+    return { words: kept ?? startWords(screen, search.add), described: false, app: "own" };
   });
   const patch = (change: Partial<FlowDraft>) => setDraft((current) => ({ ...current, ...change }));
 
@@ -88,8 +88,7 @@ export function CreateFlow({ me }: { me: Me }) {
   const apps = useApps(draft.app === "own");
   const appsOff = apps.error instanceof ApiError && apps.error.code === "apps_unavailable";
   const [connected, setConnected] = useState<DiscordApp | null>(null);
-  // The app connected on step 3 stays in the draft when Camel's app is picked instead (for switching back), but only
-  // your own app's path uses it.
+  // The app connected on step 3 stays selected when going Back and Continue.
   const appConnected = draft.appId ? (apps.data?.find((candidate) => candidate.id === draft.appId) ?? (connected?.id === draft.appId ? connected : undefined)) : undefined;
   const ownApp = draft.app === "own" ? appConnected : undefined;
   const found: FoundApp | null = appConnected ? { app: appConnected, before: !!draft.appBefore, codeGrant: !!draft.codeGrant } : null;
@@ -178,11 +177,8 @@ export function CreateFlow({ me }: { me: Me }) {
     action();
   };
 
-  // Where Continue came from, so "Use Camel's app instead" can go back to the choice rather than add it again.
-  const arrived = useRef<{ to: FlowStep; from: FlowStep } | null>(null);
   const next = () => {
     if (at >= steps.length - 1) return;
-    arrived.current = { to: steps[at + 1], from: step };
     // Step 1 is done: its words are the person's now, and a reload past it brings them back.
     if (step === "describe") {
       patch({ described: true });
@@ -190,7 +186,6 @@ export function CreateFlow({ me }: { me: Me }) {
     }
     go(steps[at + 1]);
   };
-  const router = useRouter();
   let primary: { label: ReactNode; disabled?: boolean; go: () => void };
   if (step === "describe") primary = { label: t("Continue"), disabled: !draft.words.trim(), go: next };
   else if (step === "app") primary = { label: t("Continue"), go: next };
@@ -225,8 +220,8 @@ export function CreateFlow({ me }: { me: Me }) {
       ) : (
         <span className="truncate">{t("Create {name}", { name: (isKnownName(name) ? "" : name) || t("your bot") })}</span>
       ),
-      disabled: !!problem || create.isPending,
-      go: () => create.mutate({ name, emoji, color, picture: draft.picture, words: draft.words.trim(), look: draft.discordLook ?? true, banner: draft.banner, about: draft.about }),
+      disabled: true,
+      go: () => go("connect"),
     };
   const back = at > 0 ? () => go(steps[at - 1]) : null;
 
@@ -315,7 +310,7 @@ export function CreateFlow({ me }: { me: Me }) {
             />
           ) : null}
           {step === "app" ? (
-            <AppStep app={draft.app} onApp={(app) => patch({ app })} name={command} appName={ownName} look={ownLook} emoji={emoji} connected={!!appConnected} kind={kind} me={me} nav={nav} />
+            <AppStep name={command} appName={ownName} look={ownLook} emoji={emoji} connected={!!appConnected} kind={kind} me={me} nav={nav} />
           ) : null}
           {step === "connect" ? (
             <ConnectStep
@@ -332,14 +327,6 @@ export function CreateFlow({ me }: { me: Me }) {
               onClear={() => {
                 create.clearTooSoon();
                 patch(clearApp);
-              }}
-              onCamel={() => {
-                patch({ app: "camel" });
-                // Back to the choice it came from, rather than the choice again on top of it.
-                if (arrived.current?.to === "connect" && arrived.current.from === "app") {
-                  arrived.current = null;
-                  router.history.back();
-                } else go("app", true);
               }}
             />
           ) : null}
