@@ -2132,6 +2132,21 @@ test("a refused builder stream ends without a fallback, and a refused input card
   }
 });
 
+test("a banned account's DM ends quietly while Camel's app cannot send the ban notice", async () => {
+  const user = { id: snowflake(), username: "banned" };
+  const channel = snowflake();
+  await db.query("insert into bans (kind, target, action, by, via) values ('user', $1, 'ban', 'operator', 'ops-api')", [user.id]);
+  await db.query("insert into app_dm_stops (app, code, until) values ('camel', 340002, now() + interval '1 hour')");
+  try {
+    await node.builderDm!.message({ id: snowflake(), channel_id: channel, author: user, content: "hello" });
+    assert.equal(rest.find("POST", `/channels/${channel}/messages`).length, 0);
+    assert.equal((await db.query("select 1 from users where id = $1", [user.id])).rowCount, 0);
+    assert.equal((await db.query("select 1 from builder_dm_turns where owner = $1", [user.id])).rowCount, 0);
+  } finally {
+    await db.query("delete from app_dm_stops where app = 'camel'");
+  }
+});
+
 test("a turn whose node died goes on from its row on another node", async () => {
   const other = await start("dm-b", false);
   dm("di", "build a quiz bot");

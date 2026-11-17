@@ -3,6 +3,7 @@ import { transaction, type Db, type Sql } from "../db.ts";
 import { ApiError, notFound } from "./http.ts";
 import { pictureUrl } from "../discord/server-profiles.ts";
 import { recordChange } from "./bot-changes.ts";
+import { accountBanned, accountBannedError, assertBotNotBanned } from "../app/bans.ts";
 
 /**
  * Shared bots: an owner invites editors by Discord username. Each link works once, for that signed-in username;
@@ -154,6 +155,7 @@ export class Sharing {
   async share(person: string, bot: string): Promise<SharingView> {
     const made = await transaction(this.db, async sql => {
       await this.owner(person, bot, "share it", sql);
+      await assertBotNotBanned(sql, bot);
       return !!(await sql.query("insert into bot_shares (bot) values ($1) on conflict do nothing", [bot])).rowCount;
     });
     if (made) {
@@ -209,6 +211,7 @@ export class Sharing {
     const token = randomBytes(32).toString("base64url");
     const invite = await transaction(this.db, async sql => {
       await this.owner(person, bot, "add editors", sql);
+      await assertBotNotBanned(sql, bot);
       const username = input.username.trim().replace(/^@/, "").toLowerCase();
       if (!/^(?!.*\.\.)[a-z0-9_.]{2,32}$/.test(username)) throw new ApiError(400, "invalid_username", "That doesn't look like a Discord username. It's the @name on their profile, with no spaces.");
       if (!Number.isInteger(days) || days < 1 || days > INVITE_DAYS.max) throw new ApiError(400, "invalid_request", `days: 1 to ${INVITE_DAYS.max}`);
@@ -287,12 +290,15 @@ export class Sharing {
   /** Join once, as the named username. The first join shares the bot; its owner and current editors change nothing. */
   async join(person: string, token: string): Promise<SharingView> {
     const { bot, owner, invite, joined, made } = await transaction(this.db, async sql => {
+      // Neither a banned person nor a banned bot (src/app/bans.ts).
+      if (await accountBanned(sql, person)) throw accountBannedError();
       const found = await this.live(token, sql);
       if (!found) throw ended();
       // Use the same lock order as the owner's mutations, then lock and re-read the invite before consuming it.
       await sql.query("select bot from app_bots where bot = $1 for update", [found.bot]);
       const row = await this.live(token, sql, true);
       if (!row?.for_username) throw ended();
+      await assertBotNotBanned(sql, row.bot);
       const result = { bot: row.bot, owner: row.owner, invite: row.id, joined: false, made: false };
       if (await botAccess(sql, person, row.bot)) return result;
       const you = await this.username(person, sql);
@@ -333,12 +339,34 @@ export class Sharing {
       const unshared = !left && !!(await sql.query("delete from bot_shares where bot = $1", [bot])).rowCount;
       return { owner: access.owner, unshared };
     });
-    console.log(JSON.stringify({ type: "bot_collaborator_removed", bot, person: who, by: person }));
-    await recordChange(this.db, bot, person, who === person ? "editor_left" : "editor_removed", who === person ? null : { editor: who });
+    await this.afterRemove(bot, owner, who, person, who === person ? "editor_left" : "editor_removed", who === person ? null : { editor: who }, unshared);
+  }
+
+  /**
+   * Take a person off a bot as the camelBots team (src/app/bans.ts, when their account is banned), as remove does: the
+   * last editor leaving unshares it. Nothing changes when they aren't on it.
+   */
+  async removeByTeam(bot: string, person: string): Promise<void> {
+    const done = await transaction(this.db, async sql => {
+      const { rows: [row] } = await sql.query<{ owner: string }>("select owner from app_bots where bot = $1 for update", [bot]);
+      if (!row) return null;
+      const { rowCount } = await sql.query("delete from bot_collaborators where bot = $1 and person = $2", [bot, person]);
+      if (!rowCount) return null;
+      const { rowCount: left } = await sql.query("select 1 from bot_collaborators where bot = $1 limit 1", [bot]);
+      const unshared = !left && !!(await sql.query("delete from bot_shares where bot = $1", [bot])).rowCount;
+      return { owner: row.owner, unshared };
+    });
+    if (done) await this.afterRemove(bot, done.owner, person, null, "editor_removed", { editor: person, byTeam: true }, done.unshared);
+  }
+
+  /** After a person left a bot (committed): its change rows (`by`: who removed them, null for the team) and the hooks. */
+  private async afterRemove(bot: string, owner: string, who: string, by: string | null, kind: "editor_left" | "editor_removed", detail: Record<string, unknown> | null, unshared: boolean) {
+    console.log(JSON.stringify({ type: "bot_collaborator_removed", bot, person: who, by: by ?? "team" }));
+    await recordChange(this.db, bot, by, kind, detail);
     await this.hooks.removed?.(bot, who).catch(error => console.error(JSON.stringify({ type: "bot_removed_hook_failed", bot, error: (error as Error).message })));
     if (unshared) {
       console.log(JSON.stringify({ type: "bot_unshared", bot, owner, collaborators: 0, why: "last_editor_left" }));
-      await recordChange(this.db, bot, person, "unshared", { lastEditorLeft: true });
+      await recordChange(this.db, bot, by, "unshared", { lastEditorLeft: true });
       await this.hooks.unshared?.(bot, owner, []).catch(error => console.error(JSON.stringify({ type: "bot_unshared_hook_failed", bot, error: (error as Error).message })));
     }
   }

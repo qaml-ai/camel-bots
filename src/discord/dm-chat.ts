@@ -520,7 +520,6 @@ export class DmChat {
       await this.#say(interaction, content);
     };
     try {
-      await directory.requireUnblocked(bot.id);
       let dm = channel;
       if (guild) {
         try {

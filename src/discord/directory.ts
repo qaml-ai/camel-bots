@@ -303,7 +303,6 @@ export interface ModerationAction {
 
 /** The moderation and role actions bots take (migrations/039_discord_moderation.sql): once per key, and their record. */
 export interface ModerationActions {
-  requireUnblocked(bot: string): Promise<void>;
   recordChoice(bot: string, user: string, at: number): Promise<void>;
   dmRecipient(bot: string, user: string, guild: string | null): Promise<{ owner: boolean; chosen: boolean; serverOwner: boolean }>;
   recordCamelHit(bot: string, rule: CamelRule): Promise<void>;
@@ -741,8 +740,6 @@ export class MemoryBotDirectory implements BotDirectory {
 
   readonly owners = new Map<string, string>();
   readonly choices = new Map<string, number>();
-
-  async requireUnblocked(_bot: string) {}
 
   async recordChoice(bot: string, user: string, at: number) {
     this.choices.set(bot + ":" + user, Math.max(at, this.choices.get(bot + ":" + user) ?? 0));

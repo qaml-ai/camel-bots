@@ -1,5 +1,4 @@
 import { AppDmStops } from "../discord/dm-stops.ts";
-import { teamBlockMessage } from "./team-block.ts";
 import { eventChosen } from "../discord/camel-app-rules.ts";
 import { publicServers, type PublicConsent } from "../discord/public-consent.ts";
 import { StorageTurns } from "./storage-turns.ts";
@@ -475,7 +474,7 @@ export class Dispatcher {
       return { ran: false, reason: "the bot has no message handler", skipped: true };
     }
     const { rows } = await db.query(`
-      select b.paused, b.team_block_reason, d.bot is not null and d.app is null as shared_app, a.status as app_status,
+      select b.paused, d.bot is not null and d.app is null as shared_app, a.status as app_status,
         exists (select 1 from bot_public_links l where l.bot = b.bot and l.blocked_at is not null and (
           exists (select 1 from bot_public_servers s where s.bot = b.bot and s.guild = $2)
           or exists (select 1 from bot_public_blocks s where s.bot = b.bot and s.guild = $2 and s.blocked_by = 'team')
@@ -483,7 +482,6 @@ export class Dispatcher {
             and not exists (select 1 from bot_collaborators c where c.bot = b.bot and c.person = $3)))) as public_blocked
       from (select $1::text as bot) wanted left join app_bots b using (bot) left join discord_bots d using (bot)
       left join discord_apps a on a.application_id = d.app`, [event.bot, event.guild, "user" in event ? event.user?.id ?? null : null]);
-    if (rows[0]?.team_block_reason) return { ran: false, reason: teamBlockMessage(rows[0].team_block_reason), skipped: true };
     if (rows[0]?.public_blocked) return { ran: false, reason: "the team blocked this bot in other servers", skipped: true };
     if (event.kind === "schedule" && !event.once && (await db.query("select 1 from bot_schedule_pauses where bot = $1 and name = $2 and guild is not distinct from $3 and resumed_at is null", [event.bot, event.name, event.guild])).rowCount) {
       return { ran: false, reason: "the schedule is paused", skipped: true };
@@ -1011,14 +1009,6 @@ export class Dispatcher {
     }
     try {
       // Events may have waited in the queue since the route check. A team block wins before their handler starts.
-      const blocked = await this.options.db.query("select team_block_reason from app_bots where bot = $1 and team_block_reason is not null", [event.bot]).catch(error => {
-        if (!queue) database.abortEvent();
-        throw error;
-      });
-      if (blocked.rows.length) {
-        if (!queue) database.abortEvent();
-        return { ran: false, reason: teamBlockMessage(blocked.rows[0].team_block_reason), skipped: true };
-      }
       if ((metadata.hasOtherServers || metadata.publicBlocked) && (await this.options.db.query(`select 1 from bot_public_links l where l.bot = $1 and l.blocked_at is not null
         and (exists (select 1 from bot_public_servers s where s.bot = $1 and s.guild = $2)
           or exists (select 1 from bot_public_blocks s where s.bot = $1 and s.guild = $2 and s.blocked_by = 'team')

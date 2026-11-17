@@ -1,4 +1,3 @@
-import { requireUnblocked } from "./team-block.ts";
 import { lockPublicBot, publicStorageProblem } from "../discord/public-consent.ts";
 import type pg from "pg";
 import { transaction } from "../db.ts";
@@ -155,7 +154,6 @@ export class Versions {
   async release(bot: string, version: number, client: pg.Pool | pg.PoolClient = this.db, healBase?: number): Promise<BotVersion> {
     if (client === this.db) return transaction(this.db, sql => this.release(bot, version, sql, healBase));
     await lockPublicBot(client, bot);
-    await requireUnblocked(client, bot);
     const found = await this.get(bot, version, client);
     if (!found) throw new Error(`Bot ${bot} has no version ${version}`);
     const problem = await publicStorageProblem(client, bot, found.manifest);

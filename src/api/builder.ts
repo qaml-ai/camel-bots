@@ -35,6 +35,7 @@ import type { TemplateUpdates } from "../templates/update.ts";
 import { planTemplate, templateAnswer, templateIds, templateToolDescription } from "../templates/draft.ts";
 import { DraftProject, DraftWriteError, Drafts, draftOf, type Draft, mountDraft, mountedDraft, unmountDraft, type MountsApi } from "./drafts.ts";
 import { ApiError, notFound } from "./http.ts";
+import { ACCOUNT_BANNED, accountBanned, assertAccountNotBanned } from "../app/bans.ts";
 import { recentTools, type IssueReports } from "./issue-reports.ts";
 import { TemplateStarts } from "./template-starts.ts";
 import { claimTeamMessages, ownWords, pendingTeamMessages, teamMessageBlock, type TeamMessage } from "./team-messages.ts";
@@ -324,8 +325,11 @@ export const creditsNote = (applicationId: string, free: { builderUsd: number; b
   `- Never promise free AI you can't give${creators ? ", or approval for a creator account" : ""}. When they ask how to get more, say credits${referrals ? ", invites and the Get free credits page; never promise credits for anything else" : ""}.`,
 ].join("\n");
 
-/** Why a message isn't taken now (Builder.admit): the words for the person, and whether camelRun's credit stops it (false: the rate). */
+/** Why a message isn't taken now (Builder.admit): the words for the person, and whether camelRun's credit stops it (false: the rate, or a ban). */
 export interface Refusal { text: string; credit: boolean }
+
+/** Whether `error` is a banned account's refusal (src/app/bans.ts accountBannedError). */
+export const isAccountBanned = (error: unknown) => error instanceof ApiError && error.code === "account_banned";
 
 /**
  * The chat handler's fetch: its stop (POST /v1/agents/:id/abort, which the handler sends with no options) ends
@@ -1376,10 +1380,13 @@ export class Builder {
    * that is let through counts towards the rate, and for operations by where it came from (`source`). The reading is
    * kept for the team's dashboard: the bucket's day, less what previews and drawings spent of it (their own row,
    * builder_preview_spend), as the builder's (builder_spend_daily; recordBuilderSpend, not waited for). A read that
-   * fails lets the message through (camelRun still refuses it if it must).
+   * fails lets the message through (camelRun still refuses it if it must). A banned account (src/app/bans.ts) is
+   * refused first, before anything is read or counted.
    */
   async admit(owner: string, agent: string, source: BuilderSource | "heal", count = true): Promise<Refusal | null> {
     const { db } = this.config;
+    const { rows: [account] } = await db.query("select banned_at from users where id = $1", [owner]);
+    if (account?.banned_at) return { text: ACCOUNT_BANNED, credit: false };
     const { messages, windowMs } = this.limits;
     const { rows: [recent] } = await db.query("select count(*)::int as n, min(at) as first from builder_sends where owner = $1 and at > now() - make_interval(secs => $2)", [owner, windowMs / 1000]);
     if (recent.n >= messages) {
@@ -1494,9 +1501,11 @@ export class Builder {
    * DISCORD_DM_REF, a DM to camelBot), so it keeps that source after a later sign-in on the website
    * (src/ops/queries.ts SIGNUP_SOURCE_SQL); an existing account keeps its own. `locale`: an interaction's (the language
    * of their Discord app), kept only by an account made now (users.locale, discordLocale): a gateway message has none,
-   * and a web sign-in keeps it current. `created`: this made the account.
+   * and a web sign-in keeps it current. `created`: this made the account. A banned Discord id (src/app/bans.ts), with an
+   * account or not yet, is refused (account_banned) and nothing is written.
    */
   async discordUser(user: { id: string; username: string; global_name?: string | null; avatar?: string | null }, { ref = null, locale }: { ref?: string | null; locale?: unknown } = {}): Promise<{ created: boolean }> {
+    await assertAccountNotBanned(this.config.db, user.id);
     const avatarUrl = user.avatar ? `https://cdn.discordapp.com/avatars/${user.id}/${user.avatar}.png` : null;
     const { rows } = await this.config.db.query<{ created: boolean }>(`
       insert into users (id, name, avatar_url, signup_ref, locale) values ($1, $2, $3, $4, $5)
@@ -1516,8 +1525,12 @@ export class Builder {
     }
   }
 
-  /** Answer one of the agent's inputs as `from` (camelRun checks they may, and approvedCaller that they are its person). */
+  /**
+   * Answer one of the agent's inputs as `from` (camelRun checks they may, and approvedCaller that they are its person).
+   * An answer resumes the turn, so a banned account's is refused (account_banned).
+   */
   async answerInput(agent: string, input: string, answer: { action: "accept" | "decline"; content?: unknown }, from: { id: string; name?: string }) {
+    await assertAccountNotBanned(this.config.db, from.id);
     return await this.operatorCall("POST", `/v1/agents/${encodeURIComponent(agent)}/inputs/${encodeURIComponent(input)}`, { ...answer, from }, INPUTS_CALL_MS, "answer the agent's question") as { input: AgentInput };
   }
 
@@ -1599,10 +1612,11 @@ export class Builder {
    * What a picture shows, in a few sentences, for a camel-builder whose model can't see it (seesImages): one run of the
    * describer's model, its cost out of the person's camel-builder budget (recorded on builder_preview_spend, as
    * drawings are). Null when it can't be said (no such model, the day's budget used, the run failed, a picture over
-   * 5 MB): the person is then told to describe it.
+   * 5 MB, a banned account): the person is then told to describe it.
    */
   async describePicture(owner: string, picture: { name: string; contentType: string } & ({ data: Uint8Array } | { url: string; size?: number })): Promise<string | null> {
     if (("data" in picture ? picture.data.byteLength : picture.size ?? 0) > PICTURE_LIMITS.bytes) return null;
+    if (await accountBanned(this.config.db, owner)) return null;
     const model = await this.describer();
     if (!model) return null;
     const { db } = this.config;
@@ -1648,6 +1662,7 @@ export class Builder {
   async uploadFile(owner: string, file: { name: string; contentType?: string; data: Uint8Array }): Promise<{ path: string; name: string; contentType: string; size: number }> {
     if (!file.data.byteLength) throw new ApiError(400, "invalid_request", "The file is empty");
     if (file.data.byteLength > PICTURE_LIMITS.fileBytes) throw new ApiError(413, "file_too_large", `A file is ${sizeText(PICTURE_LIMITS.fileBytes)} at most, as on Discord`);
+    await assertAccountNotBanned(this.config.db, owner);
     const agent = await this.ensureAgent(owner);
     const contentType = fileType(file.data, file.contentType);
     const name = file.name.replace(/[\\/\u0000-\u001f]+/g, "_").slice(0, 100) || "file";
@@ -1714,6 +1729,18 @@ export class Builder {
   /** Forget how the owner's agent was set up, so the next ensureAgent asks camelRun again (it said the agent is gone). */
   async forgetAgent(owner: string, agent: string) {
     await this.config.db.query("update builder_agents set setup = '' where owner = $1 and agent = $2", [owner, agent]);
+  }
+
+  /**
+   * Stop the owner's camel-builder turn, if one is running (a ban: src/app/bans.ts): camelRun's abort, as the chat's
+   * Stop sends it but without `children: "keep"` (keepWorkers), so the workers it started stop too. No agent, or one
+   * camelRun no longer has, is nothing to stop.
+   */
+  async stopTurn(owner: string): Promise<void> {
+    const { rows: [row] } = await this.config.db.query("select agent from builder_agents where owner = $1", [owner]);
+    if (!row) return;
+    try { await this.operatorCall("POST", `/v1/agents/${encodeURIComponent(row.agent)}/abort`, {}, INPUTS_CALL_MS, "stop camel-builder's turn"); }
+    catch (error) { if ((error as { status?: number }).status !== 404) throw error; }
   }
 
   /**
@@ -2130,12 +2157,14 @@ export class Builder {
 
   /**
    * Who a call is for: a user's camel-builder (context `{ builder: "user" }`), and the one
-   * recorded for its subject. Its user and agent.
+   * recorded for its subject. Its user and agent. A banned account's (src/app/bans.ts) are answered no more: a turn
+   * still running stops getting anything done.
    */
   private async caller(identity: RuntimeIdentity | undefined): Promise<{ owner: string; agent: string }> {
     if (identity?.context?.builder !== "user") throw new Error("This agent is not a camel-builder chat, so these tools don't answer it");
-    const { rows } = await this.config.db.query("select agent from builder_agents where owner = $1", [identity.subject]);
+    const { rows } = await this.config.db.query("select a.agent, u.banned_at from builder_agents a left join users u on u.id = a.owner where a.owner = $1", [identity.subject]);
     if (!rows[0] || rows[0].agent !== identity.agent) throw new Error("This agent is not its person's camel-builder, so these tools don't answer it");
+    if (rows[0].banned_at) throw new Error(`${ACCOUNT_BANNED} Stop now: these tools answer it no more.`);
     return { owner: identity.subject, agent: identity.agent };
   }
 
@@ -2160,10 +2189,11 @@ export class Builder {
       return { owner: row.owner, agent: identity.agent, bot: bot as string, heal: { volume: row.volume } };
     }
     const { rows: [row] } = await this.config.db.query(`
-      select w.agent, a.agent as builder from bot_workers w join app_bots b on b.bot = w.bot and b.owner = w.owner
-        left join builder_agents a on a.owner = w.owner
+      select w.agent, a.agent as builder, u.banned_at from bot_workers w join app_bots b on b.bot = w.bot and b.owner = w.owner
+        left join builder_agents a on a.owner = w.owner left join users u on u.id = w.owner
       where w.bot = $1 and w.owner = $2`, [typeof bot === "string" ? bot : "", identity.subject]);
     if (!row || row.agent !== identity.agent) throw new Error("This agent is not the worker of one of its person's bots, so these tools don't answer it");
+    if (row.banned_at) throw new Error(`${ACCOUNT_BANNED} Stop now: these tools answer it no more.`);
     const root = identity.rootAgentId ?? identity.parentAgentId;
     if (!root || root !== row.builder) throw new Error("A worker's tools answer only in a task its person's camel-builder gave it");
     return { owner: identity.subject, agent: identity.agent, bot: bot as string };
@@ -2182,6 +2212,7 @@ export class Builder {
     const brief = await this.managers.briefOfRun(identity.agent, identity.requestId);
     if (!brief) throw new Error("A manager agent's tools answer only in a brief's run");
     if (!await botAccess(this.config.db, brief.person, bot)) throw new Error("The person who sent this brief no longer works on this bot: stop, and answer that you stopped");
+    if (await accountBanned(this.config.db, brief.person)) throw new Error("The person who sent this brief can't use camelBots any more: stop, and answer that you stopped");
     return { owner: brief.person, agent: identity.agent, bot, brief: brief.id };
   }
 
@@ -2340,7 +2371,7 @@ export class Builder {
       }),
       access.shared || (await this.config.db.query("select 1 from manager_briefs where bot = $1 and state in ('pending', 'sent') limit 1", [bot.id])).rowCount ? this.sharedOpen(bot, access) : null,
     ]);
-    return { bot, ...glance, ...(testServer ? { testServer } : {}), ...(webhooks.length ? { webhooks } : {}), status: listed.status, ...(listed.teamBlock ? { teamBlock: listed.teamBlock } : {}), ...notAddedOf(listed), ...otherServersOf(listed), ...(secrets.has(bot.id) ? { secrets: secrets.get(bot.id) } : {}), app: listed.app && { id: listed.app.id, name: listed.app.name, status: listed.app.status, messages: listed.app.messages, ...(listed.app.problem ? { problem: listed.app.problem } : {}) }, ...(shared ? { manager: shared } : {}), ...(access.shared ? { shared } : {}) };
+    return { bot, ...glance, ...(testServer ? { testServer } : {}), ...(webhooks.length ? { webhooks } : {}), status: listed.status, ...notAddedOf(listed), ...otherServersOf(listed), ...(secrets.has(bot.id) ? { secrets: secrets.get(bot.id) } : {}), app: listed.app && { id: listed.app.id, name: listed.app.name, status: listed.app.status, messages: listed.app.messages, ...(listed.app.problem ? { problem: listed.app.problem } : {}) }, ...(shared ? { manager: shared } : {}), ...(access.shared ? { shared } : {}) };
   }
 
   /** open_bot's `shared`, for a shared bot: that its manager agent writes its code, how to send it a change, and who owns it. */
@@ -3130,7 +3161,7 @@ export class Builder {
           ]);
           return {
             bots: listed.slice(0, MAX_BOTS).map(entry => ({
-              id: entry.id, name: entry.name, emoji: entry.avatarEmoji, status: entry.status, ...(entry.teamBlock ? { teamBlock: entry.teamBlock } : {}), releasedVersion: entry.releasedVersion, draftChanged: entry.draftChanged,
+              id: entry.id, name: entry.name, emoji: entry.avatarEmoji, status: entry.status, releasedVersion: entry.releasedVersion, draftChanged: entry.draftChanged,
               app: entry.app && { id: entry.app.id, name: entry.app.name, status: entry.app.status, messages: entry.app.messages, ...(entry.app.problem ? { problem: entry.app.problem } : {}) },
               channels: ownBindings(entry).slice(0, MAX_CHANNELS).map(channelOf), ...(ownBindings(entry).length > MAX_CHANNELS ? { moreChannels: ownBindings(entry).length - MAX_CHANNELS } : {}),
               ...otherServersOf(entry),

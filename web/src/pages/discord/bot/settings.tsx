@@ -713,10 +713,11 @@ function MoreRow({ bot }: { bot: Bot }) {
     <div className="border-t px-4 py-2">
       <Collapsible>
         <CollapsibleTrigger className="group inline-flex min-h-8 items-center gap-1 rounded-sm py-1 text-sm text-dc-link hover:underline focus-visible:outline-2 focus-visible:outline-ring">
-           <T source={"Pause, download or delete"} /> <ChevronRight aria-hidden className="size-3.5 transition-transform group-data-[state=open]:rotate-90" />
+           <T source={bot.banned ? "Download" : "Pause, download or delete"} /> <ChevronRight aria-hidden className="size-3.5 transition-transform group-data-[state=open]:rotate-90" />
         </CollapsibleTrigger>
         <CollapsibleContent className="grid">
-          {bot.releasedVersion !== null || paused ? (
+          {/* Banned: it stays paused until the camelBots team lifts the ban, so no switch. */}
+          {!bot.banned && (bot.releasedVersion !== null || paused) ? (
             <div className="flex items-center gap-4 py-3">
               <div className="grid min-w-0 flex-1 gap-0.5 text-sm">
                 <label htmlFor={pauseId} className="font-semibold text-dc-strong">
@@ -725,7 +726,6 @@ function MoreRow({ bot }: { bot: Bot }) {
               </div>
               <Switch
                 id={pauseId}
-                disabled={!!bot.teamBlock}
                 checked={paused}
                 className="data-[state=checked]:bg-brand"
                 onCheckedChange={(next) => update.mutate({ paused: next }, { onSuccess: (saved) => toast(next ? `${saved.name} is paused` : `${saved.name} is answering again`) })}
@@ -743,7 +743,8 @@ function MoreRow({ bot }: { bot: Bot }) {
                  <T source={"Download"} /></a>
             </Button>
           </div>
-          <div className="flex flex-col gap-3 border-t py-3 sm:flex-row sm:items-center">
+          {/* Banned: kept as it is for the camelBots team, so it can't be deleted. */}
+          {bot.banned ? null : <div className="flex flex-col gap-3 border-t py-3 sm:flex-row sm:items-center">
             <div className="grid min-w-0 flex-1 gap-0.5 text-sm">
               <b className="font-semibold text-dc-red-text"><T source={"Delete bot"} /></b>
               <span className="text-[13px] text-muted-foreground"><T source={"Removes it from Discord and erases its versions and data for good."} /></span>
@@ -751,7 +752,7 @@ function MoreRow({ bot }: { bot: Bot }) {
             <Button variant="ghost" className={cn(small, "border border-destructive text-dc-red-text hover:bg-destructive hover:text-white")} onClick={() => setDeleting(true)}>
               <Trash2 aria-hidden />
                <T source={"Delete"} /></Button>
-          </div>
+          </div>}
         </CollapsibleContent>
       </Collapsible>
       <DeleteDialog bot={bot} open={deleting} onOpenChange={setDeleting} />

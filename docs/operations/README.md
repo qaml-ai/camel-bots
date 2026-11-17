@@ -24,6 +24,7 @@ and `infra/ecs-deploy.sh`. **Coding agents** read docs, code and the issues
 | [manual-secrets.md](manual-secrets.md) | Setting or rotating a secret set by hand (Discord app, camelRun key, optional ones) |
 | [roblox.md](roblox.md) | ctx.roblox and the Roblox link page: turning on Roblox's sign-in (its OAuth app and secrets), rate limits, what is kept |
 | [moderation-breaker.md](moderation-breaker.md) | A bot was stopped for mass bans, kicks or deletes (`moderation_breaker` finding), or the limits need changing |
+| [bans.md](bans.md) | Banning or unbanning an account or a bot for abuse: what each ban does and doesn't, `scripts/ops.ts ban`/`unban`/`bans` and the ops MCP's `ban`, retrying a ban whose later steps failed |
 | [owner-notices.md](owner-notices.md) | Telling owners their own app's bot went offline or that Discord refuses its sends for Missing Permissions, and turning those notices on |
 | [template-updates.md](template-updates.md) | Template safety fixes: dry run, rollout, owner notices and undo |
 | [templates.md](templates.md) | Do the base templates earn their keep: who holds copies, and whether those bots do better |
@@ -432,6 +433,9 @@ So do servers where no bot has a look (they show camelBot's own About me, one fo
 
 ## Protecting servers and owners
 
+- **Bans** (bans.md): the team bans an account or a bot (`scripts/ops.ts ban user|bot <id>`, or the ops MCP's `ban`).
+  A banned bot is paused, its public link is off and blocked, and it leaves every server. A banned account loses its
+  sessions and MCP connections, can't sign in or build, and every bot it owns is banned. Paid credits are not touched.
 - **Moderation breaker** (moderation-breaker.md): over 20 members banned or kicked, 5 channels deleted or 500 messages
   deleted by one bot in 10 minutes, and its destructive actions are refused for 30 minutes. The owner is told once.
   The limits are the `MODERATION_BREAKER_*` variables.

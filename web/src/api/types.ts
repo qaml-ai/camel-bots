@@ -582,6 +582,8 @@ export const botSchema = z.object({
   /** On Camel's app, the picture uploaded for it, shown in place of its emoji (under its own app: the app's picture). */
   picture: z.string().nullable().optional().transform((picture) => picture ?? null),
   status: botStatusSchema,
+  /** Banned by the camelBots team: paused (`status` paused) until the team lifts it, and nothing turns it back on, publishes, shares or adds it. Absent: not banned. */
+  banned: z.literal(true).optional(),
   releasedVersion: z.number().nullable(),
   /** Its released version has one database and a page others could see: in servers its owner doesn't own, those pages stay hidden. Absent from older servers. */
   strangerPagesHidden: z.boolean().optional(),
@@ -611,7 +613,6 @@ export const botSchema = z.object({
     })
     .optional(),
   /** Channels its live code tried to use in the last day though it isn't added there (those events failed); absent from older servers. */
-  teamBlock: z.string().optional(),
   pausedSchedules: z.array(z.object({ name: z.string(), reason: z.string(), failures: z.number().int(), pausedAt: z.string() })).optional().transform((pauses) => pauses ?? []),
   notAddedChannels: z
     .array(z.object({ channelId: z.string(), channelName: z.string().nullable(), failures: z.number(), lastAt: z.string() }))
@@ -737,7 +738,7 @@ export const historyPersonSchema = z.object({
   name: z.string().nullable(), username: z.string().nullable(), avatarUrl: z.string().nullable(), you: z.boolean(), role: z.enum(["owner", "editor"]).nullable(),
 });
 export type HistoryPerson = z.output<typeof historyPersonSchema>;
-export const CHANGE_VIAS = ["web", "camel-builder", "manager", "mcp", "discord", "operator"] as const;
+export const CHANGE_VIAS = ["web", "camel-builder", "manager", "mcp", "discord"] as const;
 /** Who changed what on a bot, newest first, a page at a time (`GET /api/bots/:id/history`). */
 export const botHistorySchema = z.object({
   items: z.array(z.object({

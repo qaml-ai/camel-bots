@@ -237,13 +237,13 @@ export const Bot = z.object({
   avatarColor: z.string().nullable().describe("The colour behind its emoji (#rrggbb); null: its emoji's own"),
   picture: z.string().nullable().describe("On the camel app: the picture uploaded for it (a path on this server), shown in place of its emoji; null: its emoji. Under its own app, its app's picture is its"),
   status: BotStatus.describe("draft: never released; paused: by its owner; error: its latest event failed; live otherwise"),
+  banned: z.literal(true).optional().describe("Banned by the camelBots team: paused (status paused) until the team lifts it, and nothing turns it back on, publishes, shares or adds it until then"),
   releasedVersion: z.number().int().nullable(),
   strangerPagesHidden: z.boolean().optional().describe("Its own app's released bot has one database and custom pages a server admin or member could see: those pages stay hidden in servers its owner and editors don't own"),
   draftChanged: z.boolean().describe("The draft differs from the released version (true when nothing is released)"),
   lastActivityAt: z.string().nullable().describe("ISO 8601: when it was last used: its latest event that was a use (an event's `used`)"),
   usesLast24h: z.number().int().describe("How many of its events in the last 24 hours were uses (an event's `used`)"),
   bindings: z.array(Binding),
-  teamBlock: z.string().optional(),
   pausedSchedules: z.array(z.object({ name: z.string(), reason: z.string(), failures: z.number().int(), pausedAt: z.string() })).describe("Automatically paused schedules; resume one with resumeSchedule, or all with paused: false"),
   notAddedChannels: z.array(z.object({
     channelId: snowflake, channelName: z.string().nullable().describe("When the app could see it"), failures: z.number().int(), lastAt: z.string().describe("ISO 8601"),
@@ -305,7 +305,7 @@ export const BotHistory = z.object({
   items: z.array(z.object({
     id: z.string(), at: z.string(),
     by: HistoryPerson.nullable().describe("Who made it; null: nobody (an automatic template update)"),
-    via: z.enum(["web", "camel-builder", "manager", "mcp", "discord", "operator"]).nullable().describe("How: the web app, camel-builder, a shared bot's manager agent, the MCP endpoint (the ChatGPT app) or Discord; null: not known"),
+    via: z.enum(["web", "camel-builder", "manager", "mcp", "discord"]).nullable().describe("How: the web app, camel-builder, a shared bot's manager agent, the MCP endpoint (the ChatGPT app) or Discord; null: not known"),
     kind: z.string().describe("What: created, renamed, picture, voice, settings, channel_added, released, editor_joined… (src/api/bot-changes.ts, BotChangeKind)"),
     detail: z.record(z.string(), z.unknown()).describe("What the words need, per kind: old and new values (a name, an emoji, a voice), setting labels, server and channel names (null: not known), version numbers, an editor as a person; never an id"),
   })).describe("Newest first"),

@@ -79,7 +79,6 @@ export interface TurnStreamOptions {
   /** The chain depth its messages carry (src/discord/hear-bots.ts): 1 unless a bot's message started the turn. */
   depth?: number;
   dm?: boolean;
-  requireUnblocked?: () => Promise<void>;
   /** interaction: its application and token, and until when the token may be used. */
   interaction?: { applicationId: Snowflake; token: string; until: number };
   /** Keep the state (a new message was written). */
@@ -141,7 +140,7 @@ export class TurnStream {
     if (this.dmRefused || this.state.target.kind === "interaction" || this.state.messages.length) return;
     const type = () => {
       if (this.state.messages.length || this.stopped) return this.stopTyping();
-      void Promise.resolve(this.options.requireUnblocked?.()).then(() => this.options.rest.post(`/channels/${this.state.target.channel}/typing`)).catch(() => {});
+      void this.options.rest.post(`/channels/${this.state.target.channel}/typing`).catch(() => {});
     };
     type();
     this.typing = setInterval(type, STREAM_LIMITS.typingMs);
@@ -209,7 +208,6 @@ export class TurnStream {
   /** The presented images, on the answer's first message (or a message of their own where that can't be edited). */
   private async attach() {
     const images = this.state.images ?? [];
-    if (images.length) await this.options.requireUnblocked?.();
     if (!images.length || this.state.attached || !this.options.download) return;
     const { rest, bot } = this.options;
     const target = this.state.target;
@@ -335,7 +333,6 @@ export class TurnStream {
 
   private async write(final: boolean) {
     if (this.stopped || this.dmRefused) return;
-    await this.options.requireUnblocked?.();
     this.lastFlush = this.now();
     const pieces = this.pieces();
     const { rest, directory, bot } = this.options;

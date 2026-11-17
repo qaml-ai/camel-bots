@@ -49,6 +49,9 @@ describe("the app's cards after saves and releases", () => {
     expect(releaseCard({ releasedVersion: 1, draftChanged: false, bindings: [{}] }, release, open)).toBeNull();
     expect(releaseCard({ releasedVersion: 1, draftChanged: true, bindings: [] }, save, { publish: true, install: false })).toBeNull();
     expect(releaseCard({ releasedVersion: 1, draftChanged: false, bindings: [] }, save, { publish: false, install: true })).toBeNull();
+    // A banned bot can't be published or added: no card at all.
+    expect(releaseCard({ releasedVersion: 1, draftChanged: true, bindings: [], banned: true }, save, open)).toBeNull();
+    expect(releaseCard({ releasedVersion: 1, draftChanged: false, bindings: [], banned: true }, release, open)).toBeNull();
   });
 
   describe("Publish's line: what it changes for people using the bot", () => {

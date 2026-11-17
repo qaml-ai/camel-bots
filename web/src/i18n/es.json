@@ -3655,5 +3655,10 @@
   "Moved to {at} of {count}.": "Movido a la posición {at} de {count}.",
   "Dropped {name}.": "Has soltado {name}.",
   "Put {name} back.": "{name} volvió a su sitio.",
-  "Row {at}": "Fila {at}"
+  "Row {at}": "Fila {at}",
+  "Banned by the camelBots team.": "Bloqueado por el equipo de camelBots.",
+  "Banned by the camelBots team": "Bloqueado por el equipo de camelBots",
+  "The camelBots team lifted its ban": "El equipo de camelBots levantó el bloqueo",
+  "This account can't use camelBots.": "Esta cuenta no puede usar camelBots.",
+  "This bot is banned by the camelBots team, so it stays off.": "Este bot está bloqueado por el equipo de camelBots, así que sigue apagado."
 }

@@ -6,7 +6,6 @@
  */
 
 import { camelRuleMessage, eventChosen, hasDmInvite, type CamelRule } from "./camel-app-rules.ts";
-import { ApiError } from "../api/http.ts";
 import { AppDmsStopped } from "./dm-stops.ts";
 import { lookupChannel, serverChannelIds } from "./channel-lookups.ts";
 import { hasPublicServers, publicPermissions, requirePublicCapability, type PublicConsent } from "./public-consent.ts";
@@ -736,7 +735,6 @@ export class DiscordBotHost implements DiscordHost {
   }
 
   async #actionRoom(): Promise<void> {
-    await this.#directory.requireUnblocked(this.#bot);
     const key = await this.#rateKey();
     if (!this.#limiter.tryTake(key, this.#share?.most)) this.#noRoom(key);
   }
@@ -2042,7 +2040,6 @@ export class DiscordBotHost implements DiscordHost {
     const destructive = (other ? PUBLIC_DESTRUCTIVE : DESTRUCTIVE)[entry.action];
     if (destructive) await this.#guard(destructive, entry, key, !prior);
     try {
-      await this.#directory.requireUnblocked(this.#bot);
       await call();
     } catch (error) {
       if (!(prior && error instanceof HostError && gone?.test(error.message))) {
@@ -2055,7 +2052,7 @@ export class DiscordBotHost implements DiscordHost {
           if (error instanceof AppDmsStopped) throw error;
           throw new HostError(message);
         }
-        if (error instanceof HostError || (error instanceof ApiError && error.code === "team_blocked") || (error instanceof DiscordApiError && error.status < 500)) await this.#directory.abortAction(this.#bot, key).catch(() => {});
+        if (error instanceof HostError || (error instanceof DiscordApiError && error.status < 500)) await this.#directory.abortAction(this.#bot, key).catch(() => {});
         throw error;
       }
     }
@@ -2952,7 +2949,6 @@ export class DiscordBotHost implements DiscordHost {
    */
   async progress(text: string): Promise<void> {
     if (!this.#deferredMessage || this.#originalUsed) return;
-    await this.#directory.requireUnblocked(this.#bot);
     await this.#rest.patch(`${this.#hook()}/messages/@original`, { dm: this.#inDm(this.#event.channel!), auth: false, body: { content: text, allowed_mentions: { parse: [] } } }).catch(() => undefined);
   }
 
@@ -2963,7 +2959,6 @@ export class DiscordBotHost implements DiscordHost {
    */
   async finalize(outcome: Pick<EventOutcome, "ok">): Promise<void> {
     const e = this.#event;
-    if ((this.#deferredMessage || e.kind === "interaction") && !this.#originalUsed) await this.#directory.requireUnblocked(this.#bot);
     // A button, select or form on a message was acked silently: when its handler failed before answering, the person
     // would see nothing at all (not even Discord's "interaction failed"), so they're told privately.
     if (!outcome.ok && e.kind === "interaction" && !this.#deferredMessage && !this.#answered) {

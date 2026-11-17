@@ -6,6 +6,7 @@ import { ApiError, badRequest, notFound } from "./http.ts";
 import type { VoiceCalls } from "../app/voice.ts";
 import type { Bots } from "./bots.ts";
 import { recordChange } from "./bot-changes.ts";
+import { assertBotNotBanned } from "../app/bans.ts";
 import { KNOWN_NAMES, nameKey, OWN_APP_PUBLIC_NAME_RESERVED } from "../shared/known-names.ts";
 import { ownAboutMe } from "../shared/made-with.ts";
 import { needsChannel } from "../shared/next-steps.ts";
@@ -213,6 +214,8 @@ export class PublicLinks {
     if (!reset) this.check();
     await this.locked(bot, async sql => {
       const row = await this.bot(bot, sql), why = whyNot(row);
+      // A banned bot's link stays off, its code too, even once the team's block is lifted (src/app/bans.ts).
+      await assertBotNotBanned(sql, bot);
       if (row.blocked_at) throw new ApiError(403, "public_link_blocked", `The camelBots team turned off ${row.name}'s link. Ask in the camelAI server if you think that's wrong.`);
       if (reset && row.app) throw new ApiError(409, "link_fixed", `${row.name}'s own app gives this link to Discord, so it can't change.`);
       if (why && !reset) throw refusal(why, row.name);
@@ -320,6 +323,8 @@ export class PublicLinks {
   }
   async allowed(code: string, guild: string, sql: Pick<Sql, "query"> = this.db) {
     const row = await this.live(code, sql);
+    // Installs and binds through the link (installed, bind) check here: never a banned bot.
+    await assertBotNotBanned(sql, row.bot);
     if ((await sql.query("select 1 from bot_public_blocks where bot = $1 and guild = $2", [row.bot, guild])).rowCount) {
       throw new ApiError(403, "public_server_blocked", `${row.name}'s maker removed it from this server, so it can't be added here again.`);
     }
@@ -402,6 +407,7 @@ export class PublicLinks {
     await this.options.bots.bind(bot, guild, channel, { public: true, by: user, save: () => this.locked(bot, async sql => {
       this.check();
       const row = await this.bot(bot, sql), why = whyNot(row);
+      await assertBotNotBanned(sql, bot);
       if (why) throw refusal(why, row.name);
       if (row.blocked_at) throw new ApiError(403, "public_link_blocked", `The camelBots team turned off ${row.name}'s link. Ask in the camelAI server if you think that's wrong.`);
       if (!(await sql.query("select 1 from bot_public_servers p join discord_bindings b using (bot, guild) where p.bot = $1 and p.guild = $2", [bot, guild])).rowCount) throw notFound();

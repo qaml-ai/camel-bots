@@ -779,7 +779,8 @@ async function claimCamelRuleNews(db: Db, owner: string, limit: number, name: (n
     select b.bot, d.name from app_bots b join discord_bots d using (bot)
     join lateral (select min(h.since) as since from camel_rule_hits h where h.bot = b.bot and h.pending > 0
       and (h.told_at is null or h.told_at <= now() - interval '1 day')) pending on pending.since is not null
-    where b.owner = $1 and d.app is null order by pending.since, b.bot limit $2 for update of b skip locked
+    where b.owner = $1 and d.app is null and b.banned_at is null
+    order by pending.since, b.bot limit $2 for update of b skip locked
   ), due as materialized (
     select h.bot, b.name, h.rule, h.pending, h.since from camel_rule_hits h join bots b using (bot)
     where h.pending > 0 and (h.told_at is null or h.told_at <= now() - interval '1 day')

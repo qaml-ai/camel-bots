@@ -38,7 +38,3 @@ create table app_dm_stops (
 
 -- Unsent held messages may still need delivery after Discord refused their routing question.
 alter table dm_held add column ask_refused boolean not null default false;
-
-alter table app_bots add column team_block_reason text, add column team_block_by text,
-  add column team_block_at timestamptz, add column paused_before_block boolean,
-  add check (team_block_reason is null or paused);

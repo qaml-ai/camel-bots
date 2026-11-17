@@ -98,7 +98,8 @@ export function VersionsPanel({ bot }: { bot: Bot }) {
          <T source={"No versions yet. Each time you publish, a version is saved here, so you can always go back."} /></p>
     );
   const action = (version: Version) => {
-    if (live === null || version.version === live) return null;
+    // Banned: no version can be published or rolled back to until the camelBots team lifts the ban.
+    if (bot.banned || live === null || version.version === live) return null;
     if (notPublished(version, live))
       return (
         <Button variant="blurple" className={small} disabled={release.isPending} onClick={() => release.mutate({ version: version.version })}>

@@ -1,6 +1,7 @@
 #!/usr/bin/env -S node --experimental-strip-types --disable-warning=ExperimentalWarning
 // The operator's view of production (docs/operations/observability.md): reads bots.camelai.com's /ops/ API with the
-// operator token and prints compact tables. Its write commands are listed in AGENTS.md.
+// operator token and prints compact tables. Writes: reply, budget, referral void, reward block/unblock and code new/disable,
+// ban and unban.
 // The token is read from ~/.config/camel-bots/ops-token (mode 0600; `login` writes it from Secrets Manager) and never printed.
 //
 //   scripts/ops.ts login                       fetch the token from Secrets Manager (camel-bots/OPS_TOKEN; AWS credentials)
@@ -25,7 +26,6 @@
 //                                              their own ($50 at most), from their bots' next AI call; default: everyone's.
 //                                              camelRun's count, their balance and ledger
 //   scripts/ops.ts rewards [--days 30] [--user <id|name>]     earned credits, budget and waiting rewards
-//   scripts/ops.ts block <bot> <reason...> / unblock <bot>    stop a bot everywhere or restore its prior pause state
 //   scripts/ops.ts reward block <user> [reason...]            stop earning and paying (a write)
 //   scripts/ops.ts reward unblock <user>                      resume earning and paying (a write)
 //   scripts/ops.ts referrals [--days 30] [--user <id|name>]   referral grants, budget and review flags
@@ -36,6 +36,12 @@
 //   scripts/ops.ts reward code list                         uses, expiry and disabled codes
 //   scripts/ops.ts reward code disable <CODE>                stop redemptions (a write)
 //   scripts/ops.ts referral void <friend> [reason...]   remove referral credits, at most the available balance
+//   scripts/ops.ts ban user <id> [reason...]            ban an account and every bot it owns (a write; docs/operations/bans.md).
+//                                              A Discord id with no account yet is banned too. Again: retries failed steps
+//   scripts/ops.ts ban bot <id|name> [reason...]        ban one bot: paused, public link off, out of every server (a write)
+//   scripts/ops.ts unban user <id> [reason...]          lift an account's ban, and its bots' banned with it (a write)
+//   scripts/ops.ts unban bot <id|name> [reason...]      lift a bot's ban; it stays paused until its owner resumes it (a write)
+//   scripts/ops.ts bans [--limit 50]                    what is banned now, and the latest bans and unbans
 //   scripts/ops.ts inbox                       event inbox backlog, retries, oldest pending
 //   scripts/ops.ts health                      nodes, releases, gateway, drains, deploys
 //   scripts/ops.ts voice [--since 24h]         bots in voice calls: calls, failures, minutes, answers said aloud, latency p50/p95
@@ -180,6 +186,12 @@ const changeRow = (change: any) => ({
   at: `${String(change.at).slice(0, 16).replace("T", " ")} (${ago(change.at)})`, who: change.person ? `${change.personName ?? "?"} (${change.person})` : "(nobody: automatic)",
   via: change.via, change: change.kind, detail: change.summary,
 });
+/** The steps of a ban that failed: the ban holds, and banning again retries them. */
+function banProblems(problems: Array<{ step: string; target: string; error: string }>) {
+  if (!problems.length) return console.log("Problems: none.");
+  table(`${problems.length} steps FAILED (the ban holds; ban again to retry them)`, problems, 100);
+}
+const publicLinkText = (state: string) => state === "off" ? "off and blocked" : state === "failed" ? "FAILED to turn off" : "not changed (public links are off on this node)";
 
 const commands: Record<string, () => Promise<void> | void> = {
   login,
@@ -187,7 +199,7 @@ const commands: Record<string, () => Promise<void> | void> = {
     const { users } = await get("users");
     if (asJson) return void console.log(JSON.stringify(users, null, 2));
     table(`${users.length} users (latest seen first)`, users.map((user: any) => ({
-      user: user.name, id: user.id, signup: ago(user.signedUpAt), source: user.source ?? user.ref, seen: ago(user.lastSeenAt), "builder msgs": user.builderMessages,
+      user: user.bannedAt ? `${user.name} (BANNED)` : user.name, id: user.id, signup: ago(user.signedUpAt), source: user.source ?? user.ref, seen: ago(user.lastSeenAt), "builder msgs": user.builderMessages,
       "live/draft": `${user.live}/${user.drafts}`, "used 24h": user.used24h, quietly: user.quiet24h, failed: user.failed24h, "heard 24h": user.heard24h,
       apps: user.apps.map((app: any) => `${app.name}:${app.status}${app.gateway && app.gateway !== "connected" ? `/${app.gateway}` : ""}`).join(", "),
     })), 40);
@@ -206,19 +218,6 @@ const commands: Record<string, () => Promise<void> | void> = {
       return void process.stdout.write(body.content);
     }
     table(`${body.name} (${body.bot}), ${which}: ${body.files.length} files`, body.files, 120);
-  },
-  async block() {
-    const [bot, ...words] = rest;
-    if (!bot || !words.join(" ").trim()) die("usage: scripts/ops.ts block <bot> <reason...>");
-    const result = await get("block", { method: "POST", body: { bot, reason: words.join(" "), by: author() } });
-    if (asJson) return void console.log(JSON.stringify(result, null, 2));
-    kv(result);
-  },
-  async unblock() {
-    if (rest.length !== 1) die("usage: scripts/ops.ts unblock <bot>");
-    const result = await get("unblock", { method: "POST", body: { bot: rest[0], by: author() } });
-    if (asJson) return void console.log(JSON.stringify(result, null, 2));
-    kv(result);
   },
   async public() {
     if (rest[0] === "unblock") {
@@ -246,7 +245,8 @@ const commands: Record<string, () => Promise<void> | void> = {
     const { bot } = await get(`bots/${encodeURIComponent(rest[0])}`);
     if (asJson) return void console.log(JSON.stringify(bot, null, 2));
     kv({
-      bot: `@${bot.name} (${bot.id})`, owner: bot.owner ? `${bot.owner.name} (${bot.owner.id})` : null, paused: bot.paused,
+      bot: `@${bot.name} (${bot.id})`, owner: bot.owner ? `${bot.owner.name} (${bot.owner.id})${bot.owner.bannedAt ? ", BANNED" : ""}` : null, paused: bot.paused,
+      ...(bot.bannedAt ? { banned: `${ago(bot.bannedAt)}${bot.banReason ? `: ${bot.banReason}` : ""} (scripts/ops.ts bans)` } : {}),
       released: bot.released ? `v${bot.released}, ${ago(bot.releasedAt)}` : "never", "served by": bot.servedBy, "last event": ago(bot.lastEventAt),
       public: bot.public ? `${bot.public.on ? "on" : "off"}, ${bot.public.servers} servers, ${bot.public.reports} reports` : null,
       "24h": `used ${bot.last24h.used} (quietly ${bot.last24h.quiet ?? "-"}), failed ${bot.last24h.failed}, heard ${bot.last24h.heard}`,
@@ -439,6 +439,56 @@ const commands: Record<string, () => Promise<void> | void> = {
       friend_refund: row.friend_refund_credits, referrer_refund: row.referrer_refund_credits,
     })));
     console.log("Credits granted and refunded, not what was spent. idle_friends: 5+ friends, most never messaged camel-builder.");
+  },
+  async ban() {
+    const [kind, id, ...words] = rest;
+    if ((kind !== "user" && kind !== "bot") || !id) die("usage: scripts/ops.ts ban user <id> [reason...] | ban bot <id|name> [reason...]");
+    const result = await get("ban", { method: "POST", body: { kind, id, reason: words.join(" ") } }, 300_000);
+    if (asJson) return void console.log(JSON.stringify(result, null, 2));
+    if (kind === "bot") {
+      console.log(`${result.already ? "Was banned already; its later steps were tried again" : "Banned"}: bot ${result.bot} (owner ${result.owner}). It is paused.`);
+      kv({ "public link": publicLinkText(result.publicLink), "servers left": result.servers.length ? `${result.servers.length}: ${result.servers.join(", ")}` : "none" });
+      return banProblems(result.problems);
+    }
+    console.log(`${result.already ? "Was banned already; every step was tried again" : "Banned"}: account ${result.user}${result.exists ? "" : " (no account yet: it can never be made)"}.`);
+    const creator: Record<string, string> = { removed: "membership ended", none: "not a creator", failed: "FAILED to end the membership" };
+    kv({
+      sessions: `${result.sessions} removed`, "MCP grants": `${result.grants} revoked (their tokens with them)`, bots: `${result.bots.length} banned`,
+      "editor places": result.editorOf.length ? `${result.editorOf.length} removed: ${result.editorOf.join(", ")}` : "none", creator: creator[result.creator] ?? result.creator,
+      "paid credits": "not touched",
+    });
+    if (result.bots.length) table("bots banned with the account", result.bots.map((bot: any) => ({
+      bot: bot.bot, "banned before": bot.already ? "yes" : "", "public link": publicLinkText(bot.publicLink), "servers left": bot.servers.join(", ") || "none",
+    })), 100);
+    banProblems(result.problems);
+  },
+  async unban() {
+    const [kind, id, ...words] = rest;
+    if ((kind !== "user" && kind !== "bot") || !id) die("usage: scripts/ops.ts unban user <id> [reason...] | unban bot <id|name> [reason...]");
+    const result = await get("unban", { method: "POST", body: { kind, id, reason: words.join(" ") } });
+    if (asJson) return void console.log(JSON.stringify(result, null, 2));
+    if (kind === "bot") {
+      return void console.log(result.unbanned ? `Unbanned bot ${result.bot}. It stays paused, out of its servers and with its public link off: its owner resumes it.`
+        : `Bot ${result.bot} was not banned: nothing changed.`);
+    }
+    if (!result.unbanned) return void console.log(`Account ${result.user} was not banned: nothing changed.`);
+    console.log(`Unbanned account ${result.user}: it can sign in and build again.`);
+    console.log(result.bots.length ? `Bots unbanned with it (still paused: its owner resumes them): ${result.bots.join(", ")}.` : "No bots were unbanned with it.");
+    console.log("Its referral code and earned credits are back on if the ban turned them off. Its creator membership and editor places don't come back.");
+  },
+  async bans() {
+    const body = await get(`bans${limit ? `?limit=${encodeURIComponent(limit)}` : ""}`);
+    if (asJson) return void console.log(JSON.stringify(body, null, 2));
+    table(`${body.users.length} banned accounts`, body.users.map((row: any) => ({
+      user: row.exists ? row.name : "(no account yet)", id: row.id, banned: ago(row.banned_at), by: row.banned_by, reason: row.ban_reason,
+    })), 80);
+    table(`${body.bots.length} banned bots`, body.bots.map((row: any) => ({
+      bot: row.name ? `@${row.name}` : "-", id: row.bot, owner: row.owner, paused: row.paused ? "yes" : "no", banned: ago(row.banned_at), by: row.banned_by, reason: row.ban_reason,
+    })), 80);
+    table(`latest ${body.history.length} bans and unbans (newest first; kept for good)`, body.history.map((row: any) => ({
+      at: ago(row.at), kind: row.kind, target: row.target, action: row.action, by: row.by, via: row.via, "with account": row.account ?? "",
+      reason: row.reason, did: row.detail ? JSON.stringify(row.detail) : "",
+    })), 80);
   },
   async referral() {
     const [action, friend, ...reason] = rest;

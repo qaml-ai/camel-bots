@@ -1,4 +1,3 @@
-import { requireUnblocked } from "../app/team-block.ts";
 import { CAMEL_APP_RULES, countRefusal, type CamelRule } from "./camel-app-rules.ts";
 import { publicRename } from "./public-names.ts";
 import { PUBLIC_CAPABILITIES } from "./public-consent.ts";
@@ -145,7 +144,6 @@ export class PgBotDirectory implements BotDirectory {
   async setApp(bot: string, app: Snowflake | null): Promise<void> {
     await transaction(this.#db, async (sql) => {
       await lockPublicBot(sql, bot);
-      await requireUnblocked(sql, bot);
       await lockBot(sql, bot);
       const { rows } = await sql.query<BotRow>(`select ${BOT_COLUMNS} from discord_bots b where b.bot = $1`, [bot]);
       if (!rows[0]) throw new BindingConflict(`unknown bot ${bot}`);
@@ -169,7 +167,6 @@ export class PgBotDirectory implements BotDirectory {
   async leaveApp(bot: string): Promise<Snowflake[]> {
     const guilds = await transaction(this.#db, async (sql) => {
       await lockPublicBot(sql, bot);
-      await requireUnblocked(sql, bot);
       await lockBot(sql, bot);
       const { rowCount } = await sql.query("update discord_bots set app = null, updated_at = now() where bot = $1", [bot]);
       if (!rowCount) throw new BindingConflict(`unknown bot ${bot}`);
@@ -558,8 +555,6 @@ export class PgBotDirectory implements BotDirectory {
   async forgetCreated(bot: string, channel: Snowflake): Promise<void> {
     await this.#db.query("update discord_created set deleted = true where bot = $1 and channel = $2", [bot, channel]);
   }
-
-  async requireUnblocked(bot: string) { await requireUnblocked(this.#db, bot); }
 
   readonly #recentChoices = new Map<string, number>();
 

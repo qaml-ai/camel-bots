@@ -13,12 +13,6 @@ const read = (parts: Part[]) => parts.map((part) => (typeof part === "string" ? 
 const words = (kind: string, detail: Record<string, unknown> = {}, patch: Partial<BotHistoryChange> = {}) => read(changeWords(change(kind, detail, patch)).parts);
 
 describe("a change in words", () => {
-  it("shows the reason for a team stop and its removal", () => {
-    const blocked = changeWords(change("team_blocked", { reason: "Unsolicited DMs" }, { via: "operator" }));
-    expect([read(blocked.parts), blocked.note]).toEqual(["The camelBots team stopped this bot", "Unsolicited DMs"]);
-    expect(words("team_unblocked")).toBe("The camelBots team lifted its block");
-    expect(viaText("operator")).toBe("by the team");
-  });
   it("names the person, never 'You', and puts old and new values in the sentence", () => {
     expect(words("renamed", { name: { from: "screener", to: "raided" } })).toBe("*Sam* renamed it from [screener] to [raided]");
     expect(words("renamed", { name: { from: "a", to: "b" } }, { by: rowan })).toBe("*Rowan* renamed it from [a] to [b]");
@@ -69,6 +63,13 @@ describe("a change in words", () => {
   it("a person without a display name by their @username", () => {
     expect(words("paused", {}, { by: { ...sam, name: null } })).toBe("*@sam_rolls* paused it");
   });
+  it("says the camelBots team banned it or lifted the ban, naming nobody and never the reason", () => {
+    const team = { by: null, via: null };
+    expect(words("banned", { byTeam: true }, team)).toBe("Banned by the camelBots team");
+    expect(words("unbanned", { byTeam: true }, team)).toBe("The camelBots team lifted its ban");
+    expect(words("banned", { byTeam: true, reason: "spam" }, team)).not.toContain("spam");
+    expect(changeWords(change("banned", { byTeam: true, reason: "spam" }, team)).note).toBeNull();
+  });
 });
 
 describe("rows and days", () => {
@@ -103,6 +104,8 @@ describe("rows and days", () => {
   it("how each was made", () => {
     expect([viaText("web"), viaText("camel-builder"), viaText("manager"), viaText("discord"), viaText("mcp"), viaText(null, sam), viaText(null)])
       .toEqual(["on the website", "with camel-builder", "with camel-builder", "in Discord", "with an AI app", null, "automatically"]);
+    // The camelBots team's ban isn't automatic: its sentence says who.
+    expect(viaText(null, null, true)).toBeNull();
   });
   it("fills placeholders it has and leaves the text between them", () => {
     expect(fill("{who} met {other} at {place}", { who: { text: "A", person: true }, other: { text: "B" } })).toEqual([{ text: "A", strong: true, person: true }, " met ", { text: "B", strong: true }, " at {place}"]);

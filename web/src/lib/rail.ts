@@ -32,7 +32,7 @@ export interface RailBot extends BotFaceInfo {
 
 /** `appServers`: the servers its own app is in, once known, so it says "Not answering in #tavern" as its page does. */
 export function railBot(
-  bot: Pick<Bot, "id" | "name" | "avatarEmoji" | "status" | "bindings" | "releasedVersion" | "draftChanged" | "app"> & Partial<Pick<Bot, "avatarColor" | "picture">>,
+  bot: Pick<Bot, "id" | "name" | "avatarEmoji" | "status" | "bindings" | "releasedVersion" | "draftChanged" | "app"> & Partial<Pick<Bot, "avatarColor" | "picture" | "banned">>,
   appServers?: readonly string[],
 ): RailBot {
   const { text, dot } = statusLine(bot, appServers);

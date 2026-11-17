@@ -3655,5 +3655,10 @@
   "Moved to {at} of {count}.": "{count} 件中 {at} 番目に移動しました。",
   "Dropped {name}.": "{name} を置きました。",
   "Put {name} back.": "{name} を元の位置に戻しました。",
-  "Row {at}": "{at} 行目"
+  "Row {at}": "{at} 行目",
+  "Banned by the camelBots team.": "camelBotsチームによって利用停止されています。",
+  "Banned by the camelBots team": "camelBotsチームによって利用停止されました",
+  "The camelBots team lifted its ban": "camelBotsチームが利用停止を解除しました",
+  "This account can't use camelBots.": "このアカウントはcamelBotsを使えません。",
+  "This bot is banned by the camelBots team, so it stays off.": "このボットはcamelBotsチームによって利用停止されているため、オフのままです。"
 }

@@ -4,7 +4,6 @@ import { after, beforeEach, test } from "node:test";
 import type { BotEvent, MessageEvent } from "../src/types.ts";
 import { CAMEL_APP_RULES as limits, camelRuleMessage, type CamelRule } from "../src/discord/camel-app-rules.ts";
 import { TurnStream } from "../src/app/stream.ts";
-import { setBotBlock } from "../src/ops/bot-block.ts";
 import { AppDmStops } from "../src/discord/dm-stops.ts";
 import { DiscordBotHost, HostError, SendLimiter } from "../src/discord/host.ts";
 import { PgBotDirectory } from "../src/discord/pg-directory.ts";
@@ -90,19 +89,6 @@ test("a join and an unsolicited ephemeral DM are refused before Discord; a chose
   const incoming = { ...e, channel: dm, guild: null };
   await host(first, incoming).reply(incoming, "discord.gg/allowed");
   assert.equal(sent(), 4);
-});
-
-test("a team block stops a running host before a send, and an unblock restores it", async () => {
-  const running = host();
-  await setBotBlock(db, "shared", "Unsolicited DMs", "operator", "operator");
-  try {
-    await assert.rejects(running.send(channel, "Alert"), /Stopped by the camelBots team: Unsolicited DMs/);
-    assert.equal(fake.requests.length, 0);
-  } finally {
-    await setBotBlock(db, "shared", null, "operator", "operator");
-  }
-  await running.send(channel, "Resumed");
-  assert.equal(fake.find("POST", `/channels/${channel}/messages`).length, 1);
 });
 
 test("only recent choices count, and member retention and bot deletion clear chooser rows", async () => {
@@ -193,6 +179,20 @@ test("each refusal counts; builder news groups rules and claims counts once per 
   assert.equal(await news(), null);
   await db.query("update camel_rule_hits set told_at = now() - interval '25 hours'");
   assert.match((await news())!, /1 DM containing server invites/);
+});
+
+test("builder news skips a banned bot when offering to move bots that hit a limit", async () => {
+  await first.recordCamelHit("shared", "camel_app_dm_invite");
+  await first.recordCamelHit("other", "camel_app_dm_invite");
+  await db.query("update app_bots set paused = true, banned_at = now() where bot = 'other'");
+  try {
+    const news = await appNews(db, owner, "https://bots.test");
+    assert.match(news!, /shared is on Camel's app/);
+    assert.doesNotMatch(news!, /other is on Camel's app/);
+    assert.equal((await db.query("select pending from camel_rule_hits where bot = 'other'")).rows[0].pending, 1);
+  } finally {
+    await db.query("update app_bots set banned_at = null, paused = false where bot = 'other'");
+  }
 });
 
 for (const code of [20026, 340002]) test(`Discord ${code} stops only that app across nodes, until the next hour`, async () => {

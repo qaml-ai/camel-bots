@@ -8,6 +8,7 @@ import { PRIVACY_URL, TERMS_URL, TERMS_VERSION } from "../shared/legal.ts";
 import { opsEvent } from "../ops/events.ts";
 import { TOKEN_IN_MESSAGE, containsToken } from "../discord/apps.ts";
 import { clientOfAgent, type OAuthClient, type OAuthCounts, type OAuthStep } from "./oauth-counts.ts";
+import { ACCOUNT_BANNED } from "../app/bans.ts";
 
 /**
  * camel bots as an OAuth 2.1 authorization server for its MCP endpoint (/mcp, src/api/mcp.ts), as MCP's authorization
@@ -170,12 +171,15 @@ export class OAuth {
   /** Whether `user` may connect to /ops/mcp. */
   opsUser(user: string) { return this.config.opsUsers?.has(user) ?? false; }
 
-  /** Who an OAuth access token acts for at `resource`, while it is unexpired and its grant stands. */
+  /**
+   * Who an OAuth access token acts for at `resource`, while it is unexpired, its grant stands and its account isn't
+   * banned (src/app/bans.ts). Read from the database each time: a grant deleted stops its tokens at once.
+   */
   async authenticate(authorization: string | null, resource: Resource = "bots"): Promise<McpPrincipal | undefined> {
     if (!authorization?.startsWith(`Bearer ${ACCESS}`)) return undefined;
     const { rows: [row] } = await this.config.db.query(`
-      select g.id, g.owner, g.client_name from mcp_tokens t join mcp_grants g on g.id = t.grant_id
-      where t.sha256 = $1 and t.kind = 'access' and t.expires_at > now() and g.resource = $2`, [sha(authorization.slice(7)), resource]);
+      select g.id, g.owner, g.client_name from mcp_tokens t join mcp_grants g on g.id = t.grant_id join users u on u.id = g.owner
+      where t.sha256 = $1 and t.kind = 'access' and t.expires_at > now() and g.resource = $2 and u.banned_at is null`, [sha(authorization.slice(7)), resource]);
     return row ? { owner: row.owner, grantId: row.id, client: row.client_name } : undefined;
   }
 
@@ -318,7 +322,10 @@ export class OAuth {
         if ((form.get("redirect_uri") ?? data.redirectUri) !== data.redirectUri) throw new OAuthError("invalid_grant", "redirect_uri differs from the authorization request's");
         const verifier = form.get("code_verifier") ?? "";
         if (!/^[A-Za-z0-9._~-]{43,128}$/.test(verifier) || !same(b64(createHash("sha256").update(verifier).digest()), data.challenge)) throw new OAuthError("invalid_grant", "The code_verifier does not match the code_challenge");
-        if (!(await db.query("select 1 from users where id = $1", [data.owner])).rowCount) throw new OAuthError("invalid_grant", "The account no longer exists");
+        const { rows: [account] } = await db.query("select banned_at from users where id = $1", [data.owner]);
+        if (!account) throw new OAuthError("invalid_grant", "The account no longer exists");
+        // A code given just before its account was banned: no grant.
+        if (account.banned_at) throw new OAuthError("invalid_grant", ACCOUNT_BANNED);
         const resource: Resource = data.resource ?? "bots";
         target(resource);
         const grantId = `grt_${randomBytes(12).toString("hex")}`;
@@ -329,7 +336,7 @@ export class OAuth {
         const presented = form.get("refresh_token") ?? "", hash = sha(presented);
         const { rows: [current] } = await db.query(`
           select t.grant_id, t.expires_at > now() as fresh, t.used_at, g.client_id, g.resource from mcp_tokens t join mcp_grants g on g.id = t.grant_id
-          where t.sha256 = $1 and t.kind = 'refresh'`, [hash]);
+          join users u on u.id = g.owner where t.sha256 = $1 and t.kind = 'refresh' and u.banned_at is null`, [hash]);
         if (!current) throw new OAuthError("invalid_grant", "The refresh token is unknown, used or revoked");
         seen.resource = current.resource;
         if (current.client_id !== clientId) throw new OAuthError("invalid_grant", "The refresh token was issued to another client");

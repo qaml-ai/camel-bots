@@ -16,11 +16,11 @@ import type { Db } from "../db.ts";
  * How a change was made: the web app, camel-builder's tools (its workers' too), a shared bot's manager agent, the MCP
  * endpoint (the ChatGPT app, or another MCP client), Discord (/camel add and remove, camelBot's Publish card).
  */
-export type ChangeVia = "web" | "camel-builder" | "manager" | "mcp" | "discord" | "operator";
+export type ChangeVia = "web" | "camel-builder" | "manager" | "mcp" | "discord";
 
 export type BotChangeKind =
   // Made, and its name, description (never its text), picture (an emoji, its colour, or one uploaded), voice and pause.
-  | "created" | "renamed" | "description" | "picture" | "voice" | "paused" | "resumed" | "schedule_resumed" | "team_blocked" | "team_unblocked"
+  | "created" | "renamed" | "description" | "picture" | "voice" | "paused" | "resumed" | "schedule_resumed"
   // Its look in Discord's servers on Camel's app (display name, About me, avatar, banner; the name only by value), or cleared.
   | "look"
   // Its own Discord app: moved onto one or back to Camel's, the app's profile (picture, banner, About me, presence),
@@ -36,7 +36,9 @@ export type BotChangeKind =
   // Its code: saved (its hash, never the code), released, rolled back, a version's label.
   | "code_saved" | "released" | "rolled_back" | "version_label"
   // Sharing (src/api/sharing.ts): on and off, named invites made and cancelled, editors joining, removed and leaving.
-  | "shared" | "unshared" | "invite_made" | "invite_cancelled" | "editor_joined" | "editor_removed" | "editor_left";
+  | "shared" | "unshared" | "invite_made" | "invite_cancelled" | "editor_joined" | "editor_removed" | "editor_left"
+  // Banned and unbanned by the camelBots team (src/app/bans.ts): the team's reason stays in the detail, never shown to its owner.
+  | "banned" | "unbanned";
 
 export const BOT_CHANGES_RETENTION_DAYS = 90;
 /** The longest string a detail keeps, and the most entries of a list. */
@@ -235,7 +237,6 @@ function historyDetail(kind: BotChangeKind, detail: Record<string, unknown>, nam
 }): Record<string, unknown> {
   const where = () => ({ server: typeof detail.guild === "string" ? names.server : undefined });
   switch (kind) {
-    case "team_blocked": case "team_unblocked": return { reason: detail.reason };
     case "public_text": return only({ kind: detail.kind === "terms" || detail.kind === "privacy" ? detail.kind : undefined,
       chars: typeof detail.chars === "number" ? detail.chars : undefined, reset: on(detail.reset) });
     case "created": return only({ name: typeof detail.name === "string" ? detail.name : undefined });

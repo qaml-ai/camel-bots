@@ -143,11 +143,11 @@ function Page({ bot }: { bot: Bot }) {
   const usesAi = bot.status !== "draft" && today?.bots.some(row => row.bot === bot.id && row.usesAi);
   const poolStatus = usage && usesAi && usage.state !== "free" ? usage : null;
   // Versions only matter from the second one. Share is its owner's: only they turn its link on, and an editor adds it
-  // with the header's Add to Discord.
+  // with the header's Add to Discord. A banned bot has no Share: nothing there works for it (adding, its links).
   const owner = !collaborates(bot);
   const sections: Array<[Section, string]> = [
     ["activity", "Activity"], ...(versions.length > 1 ? [["versions", "Versions"] as [Section, string]] : []), ["dashboard", "Dashboard"], ["channels", "Channels"],
-    ...(owner ? [["share", "Share"] as [Section, string]] : []), ["settings", "Settings"], ["editors", "Editors"],
+    ...(owner && !bot.banned ? [["share", "Share"] as [Section, string]] : []), ["settings", "Settings"], ["editors", "Editors"],
   ];
   // Share's "Let people use {name}", from another tab: open it there, then scroll to the row and light it up.
   const showShare = () => {
@@ -251,7 +251,7 @@ function Page({ bot }: { bot: Bot }) {
             <PageTab
               bot={bot}
               // Its link card's "Open Share": the row that turns the link on.
-              onUse={showShare}
+              onUse={bot.banned ? undefined : showShare}
             />
           </TabsContent>
           <TabsContent value="channels">
@@ -321,7 +321,8 @@ function Page({ bot }: { bot: Bot }) {
  * command or a release), Publish changes with their count whenever it's published and its saved code is ahead (in a
  * channel or not: "saved but not published" was the trap nearly everyone hit), and once it's in Discord, Up to date. Add to Discord goes
  * straight to Discord's own screen, which picks the server (none preselected), then back here for the channel; a bot under its own Discord app picks here
- * unless its app has a client secret (we need it for that screen's code grant).
+ * unless its app has a client secret (we need it for that screen's code grant). None for a banned bot: it can't be
+ * added or published.
  */
 function HeaderActions({ bot, onPick }: { bot: Bot; onPick: () => void }) {
   const { t: translateMessage } = useMessageTranslation();
@@ -331,6 +332,7 @@ function HeaderActions({ bot, onPick }: { bot: Bot; onPick: () => void }) {
   const ready = commands > 0 || bot.releasedVersion !== null;
   const inDiscord = bot.bindings.length > 0 && bot.releasedVersion !== null;
   const { go, start } = useAddToDiscord(bot, onPick);
+  if (bot.banned) return null;
   const add = (
     <Button variant="blurple" size="sm" className="px-3.5" disabled={!ready || go.isPending} onClick={start}>
       {go.isPending ? <Loader2 className="animate-spin" /> : <Plug />}
@@ -411,7 +413,7 @@ function NotInDiscord({ bot, onPick }: { bot: Bot; onPick: () => void }) {
  */
 function PickChannels({ bot, onPick }: { bot: Bot; onPick: (guildId: string) => void }) {
   const servers = bot.bindings.filter((binding) => binding.pickChannels);
-  if (!servers.length) return null;
+  if (!servers.length || bot.banned) return null;
   return (
     <>
       {servers.map((binding) => (
