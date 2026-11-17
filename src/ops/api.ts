@@ -1,3 +1,5 @@
+import { AppDmStops, activeDmStops } from "../discord/dm-stops.ts";
+import { dmPauseInput, dmResumeInput } from "./dm-commands.ts";
 import { createRewardCode } from "./reward-codes.ts";
 import { FREE_TIER } from "../shared/free-tier.ts";
 import { publicLinksReport, type PublicLinks } from "../api/public-links.ts";
@@ -14,7 +16,7 @@ import { TEST_SERVER_KINDS } from "../app/test-server-counts.ts";
 import { DM_KINDS } from "../discord/dm-counts.ts";
 import { ApiError } from "../api/http.ts";
 import { readBotCode, type BotFiles } from "./bot-code.ts";
-import { clip, opsEvent } from "./events.ts";
+import { clip, opsEvent, scrub } from "./events.ts";
 import { fetchHosts } from "./fetch-hosts.ts";
 import { healAttempt, healAttempts, healCandidates } from "./heal.ts";
 import type { OwnerNotices } from "./owner-notices.ts";
@@ -41,6 +43,7 @@ import type { Bans } from "../app/bans.ts";
  * turned off with POST /ops/public-links/:bot/off, optionally removing and blocking their other servers. `POST /ops/ban`
  * and `POST /ops/unban` ban and unban an account or a bot (src/app/bans.ts, docs/operations/bans.md), recorded in `bans`
  * as "operator" via "ops-api"; GET /ops/bans lists what is banned now and the latest bans and unbans.
+ * POST /ops/dms/pause and /ops/dms/resume change DM stops and record the operator in ops_events.
  */
 export interface OpsApiConfig {
   publicLinks?: PublicLinks;
@@ -124,6 +127,22 @@ export function opsHandler(config: OpsApiConfig): (request: Request) => Promise<
       try { return json(await creatorAction(config.creators, person.id, parsed.data, body.author.slice(0, 100))); }
       catch (error) { return json({ error: clip(error), ...(error instanceof ApiError ? { code: error.code } : {}) }, error instanceof ApiError ? error.status : 500); }
     }
+    if (command === "dms" && rest.length) {
+      const [action] = rest;
+      if (rest.length !== 1 || (action !== "pause" && action !== "resume")) return json({ error: "unknown DMs command" }, 404);
+      if (request.method !== "POST") return json({ error: `POST /ops/dms/${action}` }, 405);
+      const body = await request.json().catch(() => null);
+      if (!body || typeof body !== "object") return json({ error: "a JSON object is required" }, 400);
+      const { author, ...args } = body;
+      if (author !== undefined && (typeof author !== "string" || !author.trim() || author.length > 100)) return json({ error: "invalid author" }, 400);
+      const operator = { by: author ? scrub(author.trim(), 100) : "operator", via: "ops-api" as const, node: config.node };
+      const parsed = (action === "pause" ? dmPauseInput : dmResumeInput).safeParse(args);
+      if (!parsed.success) return json({ error: parsed.error.issues[0]?.message }, 400);
+      const stops = new AppDmStops(db, parsed.data.app);
+      try {
+        return json("reason" in parsed.data ? await stops.pause(parsed.data.reason, operator) : await stops.resume(parsed.data.note, operator));
+      } catch (error) { return json({ error: scrub(error) }, 500); }
+    }
     if (command === "reply") return request.method === "POST" ? await reply(request) : json({ error: "POST /ops/reply" }, 405);
     if (command === "referral" && rest[0] === "void" && request.method === "POST") {
       if (!config.referrals) return json({ error: "referrals unavailable" }, 503);
@@ -173,7 +192,7 @@ export function opsHandler(config: OpsApiConfig): (request: Request) => Promise<
     if (command === "ban" || command === "unban" || command === "bans") return await bans(command, request, url.searchParams);
     if (command === "budget" && request.method === "POST") return await setBudget(request);
     if (command === "definitions" && (request.method === "GET" || request.method === "POST")) return await definitions(request.method === "POST");
-    if (request.method !== "GET") return json({ error: "read-only: GET only, but for POST /ops/reply, /ops/budget, /ops/referral/void, /ops/reward/block, /ops/reward/unblock, /ops/reward/code/new, /ops/reward/code/disable, /ops/creators, /ops/ban, /ops/unban and /ops/definitions" }, 405);
+    if (request.method !== "GET") return json({ error: "read-only: GET only, but for POST /ops/reply, /ops/budget, /ops/referral/void, /ops/reward/block, /ops/reward/unblock, /ops/reward/code/new, /ops/reward/code/disable, /ops/creators, /ops/ban, /ops/unban, /ops/dms/pause, /ops/dms/resume and /ops/definitions" }, 405);
     const arg = rest.length ? decodeURIComponent(rest.join("/")) : "";
     const query = url.searchParams;
     try {
@@ -257,7 +276,7 @@ export function opsHandler(config: OpsApiConfig): (request: Request) => Promise<
         case "dms": {
           // UTC days, today's included: 30 by default (as the connector's), up to a year.
           const days = Math.min(Math.max(Math.trunc(Number(query.get("days"))) || 30, 1), 365);
-          return json({ days, kinds: DM_KINDS, ...await Q.dms(db, days) });
+          return json({ stops: await activeDmStops(db), days, kinds: DM_KINDS, ...await Q.dms(db, days) });
         }
         case "findings": return json({ findings: await Q.findings(db, Math.min(Number(query.get("days")) || 7, 30), undefined, query.get("include_waiting") === "true") });
         case "builder": return await builder(arg, query);
@@ -287,7 +306,7 @@ export function opsHandler(config: OpsApiConfig): (request: Request) => Promise<
           }
           return json({ enabled: config.templateUpdates.enabled, templatesVersion: config.templateUpdates.templatesVersion, bots, totals, next });
         }
-        default: return json({ error: "unknown command", commands: ["rewards", "POST reward/block", "POST reward/unblock", "referrals", "users", "bots/<bot>", "errors", "fetch_hosts", "apps", "signups", "prompt_categories", "prompt_samples", "builder/<user>", "budget/<user>", "code/<bot>", "inbox", "health", "voice", "dms", "test-servers", "findings", "notices", "template-updates", "heal", "heal/attempts", "heal/attempts/<id>", "reports", "triage", "definitions", "bans", "POST reply", "POST budget", "POST ban", "POST unban", "POST definitions"] }, 404);
+        default: return json({ error: "unknown command", commands: ["rewards", "POST reward/block", "POST reward/unblock", "referrals", "users", "bots/<bot>", "errors", "fetch_hosts", "apps", "signups", "prompt_categories", "prompt_samples", "builder/<user>", "budget/<user>", "code/<bot>", "inbox", "health", "voice", "dms", "test-servers", "findings", "notices", "template-updates", "heal", "heal/attempts", "heal/attempts/<id>", "reports", "triage", "definitions", "bans", "POST reply", "POST budget", "POST ban", "POST unban", "POST dms/pause", "POST dms/resume", "POST definitions"] }, 404);
       }
     } catch (error) {
       if ((error as Error).message.startsWith("since ")) return json({ error: (error as Error).message }, 400);

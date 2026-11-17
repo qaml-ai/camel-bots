@@ -6,7 +6,7 @@
 // bots used" (Stop these, the account menu, an email's link). A real node on Postgres, with Discord and camelRun faked
 // at their boundaries.
 import { AppDmStops, AppDmsStopped } from "../src/discord/dm-stops.ts";
-import { expireDmStop } from "./discord/dm-stops.ts";
+import { resumeDmStop } from "./discord/dm-stops.ts";
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
@@ -310,7 +310,7 @@ test("the tips: the day-3 follow-up and the first user besides the owner, their 
   await assert.rejects(new AppDmStops(node.db, "camel").stop(340002), AppDmsStopped);
   const opens = discord.find("POST", "/users/@me/channels").length;
   await run();
-  await expireDmStop(node.db);
+  await resumeDmStop(node.db);
   await run();
   assert.deepEqual(await rows(stoppedBot), [{ kind: "follow_up", via: "dm", result: "failed", idea: null, answer: null }]);
   assert.equal(discord.find("POST", "/users/@me/channels").length, opens);

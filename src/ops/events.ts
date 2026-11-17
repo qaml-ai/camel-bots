@@ -199,7 +199,9 @@ export async function flushLimitHits(db: Db, node: string | null = null): Promis
 }
 
 export async function pruneOpsEvents(db: Db): Promise<void> {
-  await db.query(`delete from ops_events where at < now() - interval '${OPS_EVENTS_RETENTION_DAYS} days'`);
+  await db.query(`delete from ops_events e where at < now() - interval '${OPS_EVENTS_RETENTION_DAYS} days'
+    and not (kind = 'app_dms_stopped' and coalesce(detail->>'alert', '') = 'pending' and exists
+      (select 1 from app_dm_stops s where s.app = e.subject and s.until is null and s.stopped_at = e.at))`);
 }
 
 /**

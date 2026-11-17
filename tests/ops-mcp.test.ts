@@ -314,10 +314,9 @@ test("the tools: read/write annotations, their schemas, and rows a dashboard cha
   const init = JSON.parse((await rpc("/ops/mcp", access_token, "initialize", { protocolVersion: "2025-06-18" })).text).result;
   assert.equal(init.serverInfo.name, "camelbots-ops");
   const { tools } = JSON.parse((await rpc("/ops/mcp", access_token, "tools/list")).text).result;
-  assert.deepEqual(tools.map((tool: any) => tool.name), [...OPS_TOOL_NAMES, "bot_code", "bot_changes", "builder_transcript", "manager_transcript", "reward_code_new", "ban", "customer_purchases", "customer_credit_ledger", "report_reply"]);
+  assert.deepEqual(tools.map((tool: any) => tool.name), [...OPS_TOOL_NAMES, "bot_code", "bot_changes", "builder_transcript", "manager_transcript", "reward_code_new", "ban", "dm_pause", "dm_resume", "customer_purchases", "customer_credit_ledger", "report_reply"]);
   for (const tool of tools) {
-    // ban (src/app/bans.ts) is the one destructive write: it ends sessions and takes bots out of servers.
-    assert.deepEqual([tool.annotations.readOnlyHint, tool.annotations.destructiveHint, tool.annotations.openWorldHint], [!["reward_code_new", "ban", "report_reply"].includes(tool.name), tool.name === "ban", false], tool.name);
+    assert.deepEqual([tool.annotations.readOnlyHint, tool.annotations.destructiveHint, tool.annotations.openWorldHint], [!["reward_code_new", "ban", "dm_pause", "dm_resume", "report_reply"].includes(tool.name), ["ban", "dm_pause", "dm_resume"].includes(tool.name), false], tool.name);
     assert.equal(tool.annotations.idempotentHint, tool.name !== "reward_code_new", tool.name);
     assert.equal(tool.inputSchema.type, "object", tool.name);
   }
@@ -553,7 +552,12 @@ test("GET /api/ops/:tool answers what the MCP tool answers, with the same inputs
     assert.equal(response.status, 200, name);
     assert.equal(response.headers.get("cache-control"), "no-store");
     const answered = await response.json();
-    assert.deepEqual(answered, (await call(access_token, name, args)).structuredContent, `${name} ${query}`);
+    const result = (await call(access_token, name, args)).structuredContent;
+    if (name === "dms") {
+      const { stops, ...activity } = result;
+      assert.deepEqual(stops, []);
+      assert.deepEqual(answered, activity);
+    } else assert.deepEqual(answered, result, `${name} ${query}`);
   }
   for (const bad of ["/api/ops/events_hourly?hours=169", "/api/ops/events_hourly?hours=0", "/api/ops/events_hourly?by=day&days=91", "/api/ops/events_hourly?by=week", "/api/ops/signups_daily?days=366",
     "/api/ops/findings?days=31", "/api/ops/signups_daily?days=ten", "/api/ops/events_hourly?hours=1.5", "/api/ops/daily?days=366", "/api/ops/daily?days=0",

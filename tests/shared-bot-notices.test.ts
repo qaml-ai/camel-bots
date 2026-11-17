@@ -63,7 +63,7 @@ test("two bots exhaust one pool; each channel is sent once per owner/day even if
 test("a stopped free AI notice records a failed DM and sends its email once", async t => {
   await query("insert into bot_ai_spend(bot,usd) values('a',1)");
   const post = t.mock.method(options.rest, "post", async () => {
-    throw new AppDmsStopped("camel", 40004, new Date(Date.now() + 3_600_000));
+    throw new AppDmsStopped("camel", 40004, null);
   });
   assert.equal(await notices.deliverFreeAi(), 1);
   assert.equal(await notices.deliverFreeAi(), 0);

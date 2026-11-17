@@ -32,6 +32,8 @@ const argsOf = (index: number) => [
   ["customer_credit_ledger", { user: customer, reason: "isolated test" }],
   ["report_reply", { report: "access-report", text: "Test reply", request_key: `equal-operator-${index}`, reason: "isolated test" }],
   ["purchase_reconcile", { user: customer, entitlement: "600000000000000001", reason: "isolated test" }],
+  ["dm_pause", { app: "600000000000000101", reason: "isolated test" }],
+  ["dm_resume", { app: "600000000000000101" }],
   ["reward_code_new", { code: `EQUAL_OPS_${index}`, credits: 1, uses: 1, days: 1, reason: "isolated test" }],
 ] as const;
 
@@ -55,7 +57,7 @@ test("all three operators can invoke the same reads and every existing write, wi
       assert.ok(!result.body.result.isError, `${operator} ${name}: ${JSON.stringify(result.body)}`);
     }
     const { rows } = await db.query("select kind from ops_events where detail->>'by'=$1", [operator]);
-    for (const kind of ["support_purchases_read", "support_ledger_read", "team_reply", "support_purchase_reconcile_ok", "reward_code_created"]) assert.ok(rows.some(row => row.kind === kind), `${operator} ${kind}`);
+    for (const kind of ["support_purchases_read", "support_ledger_read", "team_reply", "support_purchase_reconcile_ok", "reward_code_created", "app_dms_stopped", "app_dms_resumed"]) assert.ok(rows.some(row => row.kind === kind), `${operator} ${kind}`);
   }
   assert.equal(calls,3);
 });

@@ -5,7 +5,7 @@
  * requests (invalid-requests.ts) may refuse it: DiscordHeldError.
  */
 
-import { AppDmsStopped, type AppDmStops } from "./dm-stops.ts";
+import { AppDmsStopped, type AppDmStops, type DmSource } from "./dm-stops.ts";
 import { setTimeout as sleep } from "node:timers/promises";
 import { DEFAULT_API_BASE } from "./api.ts";
 import { discordRoom, noteDiscordResponse } from "./invalid-requests.ts";
@@ -40,6 +40,7 @@ export interface RestOptions {
 export interface RequestOptions {
   /** The caller knows this send or edit goes into a DM. */
   dm?: boolean;
+  dmSource?: DmSource;
   dmStops?: AppDmStops;
   body?: unknown;
   query?: Record<string, string | number | boolean | undefined>;
@@ -91,7 +92,7 @@ export interface RequestOptions {
 /** An upload's attempt gets this many times the client's per-attempt time (still within the request's deadline). */
 const UPLOAD_TIME = 3;
 /** The wait bounds and observer a view supplies for each request (RequestOptions). */
-type Patience = Pick<RequestOptions, "dm" | "dmStops" | "maxWaitMs" | "waitBy" | "sendBy" | "observe" | "who">;
+type Patience = Pick<RequestOptions, "dm" | "dmSource" | "dmStops" | "maxWaitMs" | "waitBy" | "sendBy" | "observe" | "who">;
 /** How often a wait with `maxWaitMs` asks it again. */
 const PATIENCE_TICK_MS = 250;
 const timeOf = (at: number | (() => number) | undefined) => typeof at === "function" ? at() : at;
@@ -421,8 +422,8 @@ export class DiscordRest {
     // An interaction's own responses; a persona's webhook (ownWebhook) is a bot's message like any other.
     const essential = (interaction && !options.ownWebhook) || options.essential === true;
     const dm = options.dm || (method === "POST" && path === "/users/@me/channels");
-    // A queued request sees a stop set by the one before it. Rate-limit retries share this check.
-    if (dm) await (options.dmStops ?? this.#dmStops)?.check();
+    const stops = dm ? options.dmStops ?? this.#dmStops : undefined;
+    if (stops) await stops.check();
     for (let attempt = 0; ; attempt++) {
       // Held ones fail before they wait their turn.
       discordRoom(route, options.who?.(), essential);
@@ -432,6 +433,7 @@ export class DiscordRest {
       if (bucket && bucket.remaining <= 0) await this.#waitUntil(bucket.resetAt, deadline, route, false, options);
       if (bucket && bucket.remaining > 0) bucket.remaining--;
 
+      if (stops) await stops.check();
       const sendBy = options.sendBy?.() ?? Infinity;
       if (sendBy <= Date.now()) throw new RateLimitedError(route, 0, false, "late");
       const timeout = Math.min(this.#timeoutMs * (upload ? UPLOAD_TIME : 1), deadline - Date.now(), sendBy - Date.now());
@@ -474,8 +476,10 @@ export class DiscordRest {
 
       const code = (body as { code?: number } | null)?.code;
       if (dm && (method === "POST" || method === "PATCH") && !path.endsWith("/typing") && !response.ok && dmStopCode(code)) {
-        const stops = options.dmStops ?? this.#dmStops;
-        if (stops) await stops.stop(code);
+        if (stops) {
+          const message = (body as { message?: unknown })?.message;
+          await stops.stop(code, typeof message === "string" ? message : "", options.dmSource);
+        }
         throw new DiscordApiError(method, route, response.status, body, answered);
       }
       if (dm && !response.ok && (code === 50007 || code === 50278)) throw new DiscordApiError(method, route, response.status, body, answered);

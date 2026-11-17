@@ -17,7 +17,7 @@ export interface CreatorInput { profiles?: Array<{ platform: CreatorPlatform; ha
 export interface CreatorsOptions {
   db: Db; credits: Pick<EndUserCredits, "applyAllowances">; mode: CreatorsMode; team: string[]; now?: () => Date; ownership?: Ownership;
   fetch?: typeof fetch;
-  notices?: { publicUrl: string; dm: (user: string, text: string) => Promise<void> };
+  notices?: { publicUrl: string; dm: (user: string, text: string, kind?: string) => Promise<void> };
   /** The camelCreator role (CREATOR_ROLE): its server and name, through the shared camel app. Absent: no role. */
   role?: { rest: Pick<DiscordRest, "get" | "put" | "delete">; guild: string; name: string };
   onVideo?: (video: { id: string; creator: string; name: string; username: string | null; url: string; previousUrl: string | null; newProfile: Pick<CreatorProfile, "platform" | "handle" | "url"> | null }) => Promise<void>;
@@ -291,7 +291,7 @@ export class Creators {
       return updated.active_until as Date;
     });
     await this.reconcile(user);
-    await this.dm(user, CREATOR_COPY.videoApproved(until, this.link(), note));
+    await this.dm(user, "creator_video_approved", CREATOR_COPY.videoApproved(until, this.link(), note));
     return this.status(user);
   }
   async rejectVideo(user: string, input: { video: string; reason?: VideoReason; note?: string; author: string }) {
@@ -334,7 +334,7 @@ export class Creators {
     if (rejected.freedProfile) console.log(JSON.stringify({ type: "creator_profile_freed", owner: user, key: rejected.freedProfile, video: input.video }));
     await this.reconcile(user);
     // A removed creator has no limits to keep: the DM would ask them for a video that can't count.
-    if (rejected.approved) await this.dm(user, CREATOR_COPY.videoRejected(rejected.url, reason, rejected.next, this.link(), note));
+    if (rejected.approved) await this.dm(user, "creator_video_rejected", CREATOR_COPY.videoRejected(rejected.url, reason, rejected.next, this.link(), note));
     return this.status(user);
   }
   private async decide(user: string, action: "approve" | "decline" | "remove" | "extend", input: { author: string; code?: string; reason?: string; days?: number; note?: string }) {
@@ -377,9 +377,9 @@ export class Creators {
       throw error;
     }
     await this.reconcile(user);
-    if (action === "approve") await this.dm(user, CREATOR_COPY.approved(row.active_until, row.code, this.link(), note));
-    if (action === "decline") await this.dm(user, CREATOR_COPY.declined((input.reason ?? "other") as DeclineReason, this.link(), note));
-    if (action === "remove") await this.dm(user, CREATOR_COPY.removed);
+    if (action === "approve") await this.dm(user, "creator_approved", CREATOR_COPY.approved(row.active_until, row.code, this.link(), note));
+    if (action === "decline") await this.dm(user, "creator_declined", CREATOR_COPY.declined((input.reason ?? "other") as DeclineReason, this.link(), note));
+    if (action === "remove") await this.dm(user, "creator_removed", CREATOR_COPY.removed);
     return this.status(user);
   }
   approve(user: string, input: { code?: string; note?: string; author: string }) { return this.decide(user, "approve", input); }
@@ -485,9 +485,9 @@ export class Creators {
     for (const row of rows) await this.reconcile(row.user_id);
     await this.sendNotices();
   }
-  private async dm(user: string, text: string) {
+  private async dm(user: string, kind: string, text: string) {
     if (!this.options.notices) return false;
-    try { await this.options.notices.dm(user, text); return true; }
+    try { await this.options.notices.dm(user, text, kind); return true; }
     catch (error) { console.error(JSON.stringify({ type: "creator_notice_failed", owner: user, channel: "dm", error: clip(error) })); return false; }
   }
   private async sendNotices(only?: string[]) {
@@ -513,7 +513,7 @@ export class Creators {
         }
         return account?.notify_referrals ? texts : [];
       });
-      for (const { kind, text } of messages) if (await this.dm(user, text)) console.log(JSON.stringify({ type: "creator_notice", owner: user, kind }));
+      for (const { kind, text } of messages) if (await this.dm(user, `creator_${kind}`, text)) console.log(JSON.stringify({ type: "creator_notice", owner: user, kind }));
     }
   }
   start(): void {

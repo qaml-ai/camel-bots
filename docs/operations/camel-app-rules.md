@@ -54,14 +54,22 @@ including a persona webhook, it routes by channel and does not count as a choice
 
 ## When Discord refuses an app's DMs
 
-For every app (Camel's app and own apps): when Discord answers a DM open or send with 20026, 340002 or 40004, every
-DM from that app stops for an hour across nodes. Nodes cache `app_dm_stops` for 10 seconds. A stopped send fails.
-Senders keep their usual retry policy. One-shot notices spend their attempt. A bot handler gets the stop error for its event.
-camel-builder skips incoming DMs during the stop (no AI is spent on a reply it can't send). A picked message stays with the normal held-message sweep.
-A builder turn or stream that encounters a refusal ends delivery of that message.
-50007 and 50278 (that person can't be reached) are final for that message. Camel's app's
-stop is a critical finding that emails the team (`app_dms_stopped`); an own app's isn't. Never send camelBot's messages
-through another app while camelBot is stopped: Discord could read that as getting around its enforcement.
+When Discord refuses a DM open or send with 20026, 340002 or 40004, Camel's app pauses every DM until an operator
+resumes it. The node emails `OPS_ALERT_TO` (default support@camelai.com) immediately with the refusal, the sender and
+the previous hour's recorded sends. The watcher keeps a critical `app_dms_stopped` finding and retries if mail was unconfigured or the mail service rejected it. If delivery is uncertain, the finding stays in the digest.
+An own app's Discord stop ends after one hour. An operator can make it indefinite with a manual pause.
+The alert lists the ten busiest bots from confirmed DM actions and the recorded Camel sends. Some notices keep only
+attempts, so the alert omits the combined total. Older actions count when the ledger identifies the sending app.
+
+Run `scripts/ops.ts dms` to see active stops. Check Discord's emails and Developer Portal, then investigate the bots
+in the alert. Use `scripts/ops.ts dms resume camel [note...]` when you know why it happened. To pause by hand, use
+`scripts/ops.ts dms pause camel <reason...>`. For an own app, use its id. The ops connector has `dms`, `dm_resume`
+and `dm_pause`. Both writes record who acted. Repeating a pause keeps its original reason and sends no new alert.
+
+The change takes effect on the operator’s node immediately. Other nodes refresh their cache within 10 seconds. Bot DMs, DM replies, streams and notices fail before calling Discord. A one-shot
+notice spends its attempt. camel-builder skips incoming DMs during the pause and spends no AI. Held messages follow
+the usual sweep. Server activity continues. Codes 50007 and 50278 end only that person's delivery.
+Never send camelBot's messages through another app while it is paused.
 
 ## Changing the rules
 

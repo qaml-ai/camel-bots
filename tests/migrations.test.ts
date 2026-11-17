@@ -134,3 +134,17 @@ test("Camel app safety seeds observed choices and starts action counts at deploy
     [{ bot: "shared", user_id: "button", recent: true }, { bot: "shared", user_id: "command", recent: true }, { bot: "shared", user_id: "recent", recent: true }]);
   assert.deepEqual((await db.query("select key from discord_actions where camel_limited order by key")).rows, []);
 });
+
+test("upgrading preserves live Discord stops and does not reopen expired ones", async () => {
+  const { pool } = await testDatabase({ upTo: "202611171856_camel_app_safety.sql" });
+  const db = pool();
+  await db.query(`with stops as (insert into app_dm_stops (app,code,until) values
+    ('camel',20026,now() + interval '1 hour'), ('own',340002,now() + interval '30 minutes'), ('expired',40004,now() - interval '1 minute')
+    returning app,code)
+    insert into ops_events(kind,subject,detail) select 'app_dms_stopped', app, jsonb_build_object('code',code) from stops`);
+  const before = (await db.query("select app, until, until - interval '1 hour' as since from app_dm_stops order by app")).rows;
+  await migrate(db);
+  const after = (await db.query("select app, until, stopped_at as since from app_dm_stops order by app")).rows;
+  assert.deepEqual(after, before.map(row => row.app === "camel" ? { ...row, until: null } : row));
+  assert.equal((await db.query("select detail->>'alert' as alert from ops_events where subject='camel'")).rows[0].alert, "pending");
+});

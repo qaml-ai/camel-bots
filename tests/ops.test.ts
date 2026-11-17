@@ -1337,6 +1337,34 @@ test("dms: DMs with camelBot by UTC day and kind, with their totals and what eac
   assert.deepEqual([cells("total")[column("bot_reply")], cells("total")[column("heard")]], ["5", "7"]);
   assert.ok(printed.some(line => line.trim() === `skipped        ${DM_KINDS.skipped}`), printed.join("\n"));
   assert.ok(!printed.join("\n").includes(TOKEN), "never the token");
+  const post = (body: unknown) => ({ method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+  assert.equal((await ops("dms/pause", null, post({ app: "camel", reason: "review" }))).status, 401);
+  assert.equal((await ops("dms/resume")).status, 405);
+  assert.equal((await ops("dms/pause", TOKEN, post({ app: "camel", reason: "  " }))).status, 400);
+  assert.equal((await ops("dms/resume", TOKEN, post({ app: "typo" }))).status, 400);
+  assert.deepEqual(JSON.parse(await cli("dms", "pause", "camel", "Discord", "review", "--as", "Alice", "--json")),
+    { app: "camel", paused: true, changed: true });
+  const { stops: [stop] } = JSON.parse(await cli("dms", "--json"));
+  assert.deepEqual([stop.app, stop.code, stop.stopped_by, stop.reason, stop.trigger, stop.until],
+    ["camel", null, "Alice", "Discord review", null, null]);
+  const notice = () => node.rewards.options.notices!.dm(ANA.id, "Test notice", "reward_first");
+  const opens = discord.find("POST", "/users/@me/channels").length;
+  await assert.rejects(notice(), /team has paused DMs/);
+  assert.equal(discord.find("POST", "/users/@me/channels").length, opens);
+  const status = await cli("dms");
+  for (const field of ["until resumed", stop.stopped_at, "Discord review", "Alice"]) assert.ok(status.includes(field));
+  assert.deepEqual(JSON.parse(await cli("dms", "resume", "camel", "checked", "Discord", "--as", "Bob", "--json")),
+    { app: "camel", paused: false, changed: true });
+  assert.deepEqual(JSON.parse(await cli("dms", "--json")).stops, []);
+  await notice();
+  assert.equal(discord.find("POST", "/users/@me/channels").length, opens + 1);
+  const audit = await db.query(`select kind, detail->>'by' as by, detail->>'via' as via,
+    coalesce(detail->>'reason',detail->>'note') as why from ops_events where subject='camel'
+    and kind in ('app_dms_stopped','app_dms_resumed') order by id desc limit 2`);
+  assert.deepEqual(audit.rows, [
+    { kind: "app_dms_resumed", by: "Bob", via: "ops-api", why: "checked Discord" },
+    { kind: "app_dms_stopped", by: "Alice", via: "ops-api", why: "Discord review" },
+  ]);
 });
 
 test("test-servers: daily and window counts, distinct people, team inclusion and the CLI", async () => {

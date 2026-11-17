@@ -419,7 +419,7 @@ test("a stopped referral DM is claimed once", async () => {
   assert.equal(sent.dms.length, 1);
   const second = await person(); await f.startBuilding(second);
   let attempts = 0;
-  sent.notices.dm = async () => { attempts++; throw new AppDmsStopped("camel", 40004, new Date(Date.now() + 3_600_000)); };
+  sent.notices.dm = async () => { attempts++; throw new AppDmsStopped("camel", 40004, null); };
   await f.service.round(); await f.service.round();
   assert.equal(attempts, 1);
 });
