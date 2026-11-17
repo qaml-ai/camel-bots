@@ -57,7 +57,7 @@ including a persona webhook, it routes by channel and does not count as a choice
 For every app (Camel's app and own apps): when Discord answers a DM open or send with 20026, 340002 or 40004, every
 DM from that app stops for an hour across nodes. Nodes cache `app_dm_stops` for 10 seconds. A stopped send fails.
 Senders keep their usual retry policy. One-shot notices spend their attempt. A bot handler gets the stop error for its event.
-Camel-builder skips incoming DMs during the stop. A picked message stays with the normal held-message sweep.
+camel-builder skips incoming DMs during the stop (no AI is spent on a reply it can't send). A picked message stays with the normal held-message sweep.
 A builder turn or stream that encounters a refusal ends delivery of that message.
 50007 and 50278 (that person can't be reached) are final for that message. Camel's app's
 stop is a critical finding that emails the team (`app_dms_stopped`); an own app's isn't. Never send camelBot's messages

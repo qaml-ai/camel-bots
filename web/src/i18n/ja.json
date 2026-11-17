@@ -3286,7 +3286,7 @@
   "Ban, kick and time out members": "メンバーをBAN・キック・タイムアウトする",
   "Give and take roles": "ロールを付与・解除する",
   "Make channels and threads": "チャンネルとスレッドを作成する",
-  "Delete messages": "メッセージを削除する",
+  "Delete messages and DM people who use the bot": "メッセージを削除し、ボットを使った人にDMを送る",
   "Change and delete channels": "チャンネルを変更・削除する",
   "Change and delete roles": "ロールを変更・削除する",
   "Read the audit log": "監査ログを読む",

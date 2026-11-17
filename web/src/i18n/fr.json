@@ -3286,7 +3286,7 @@
   "Ban, kick and time out members": "Bannir, expulser et exclure temporairement des membres",
   "Give and take roles": "Attribuer et retirer des rôles",
   "Make channels and threads": "Créer des salons et des fils",
-  "Delete messages": "Supprimer des messages",
+  "Delete messages and DM people who use the bot": "Supprimer des messages et envoyer des DM aux personnes qui utilisent le bot",
   "Change and delete channels": "Modifier et supprimer des salons",
   "Change and delete roles": "Modifier et supprimer des rôles",
   "Read the audit log": "Lire le journal d’audit",

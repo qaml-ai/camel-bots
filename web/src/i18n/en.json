@@ -3286,7 +3286,7 @@
   "Ban, kick and time out members": "Ban, kick and time out members",
   "Give and take roles": "Give and take roles",
   "Make channels and threads": "Make channels and threads",
-  "Delete messages": "Delete messages",
+  "Delete messages and DM people who use the bot": "Delete messages and DM people who use the bot",
   "Change and delete channels": "Change and delete channels",
   "Change and delete roles": "Change and delete roles",
   "Read the audit log": "Read the audit log",
