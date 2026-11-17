@@ -3661,11 +3661,13 @@
   "The camelBots team lifted its ban": "camelBots की टीम ने बैन हटा दिया",
   "This account can't use camelBots.": "यह अकाउंट camelBots का इस्तेमाल नहीं कर सकता।",
   "This bot is banned by the camelBots team, so it stays off.": "camelBots की टीम ने इस बॉट को बैन किया है, इसलिए यह बंद रहेगा।",
-  "Your bot, your Discord app": "आपका बॉट, आपका Discord ऐप",
-  "New bots need a Discord application you own. We guide you through creating it and connecting it securely. Camel handles the code and hosting.": "नए बॉट के लिए आपके स्वामित्व वाला Discord एप्लिकेशन ज़रूरी है। हम इसे बनाने और सुरक्षित रूप से जोड़ने में आपकी मदद करते हैं। कोड और होस्टिंग Camel संभालता है।",
-  "{value1} already runs one of your bots, and one app runs one bot. Use another Discord application.": "{value1} पहले से आपका एक बॉट चला रहा है, और एक ऐप केवल एक बॉट चला सकता है। किसी दूसरे Discord एप्लिकेशन का उपयोग करें।",
-  "Your description is saved in this tab. Try again later, or use Get help.": "आपका विवरण इस टैब में सहेजा गया है। बाद में फिर कोशिश करें या मदद लें।",
-  "You have reached the connected-app limit. Use an available app below, or remove an unused app in Settings before connecting another.": "आप जुड़े हुए ऐप्स की सीमा तक पहुँच गए हैं। नीचे उपलब्ध ऐप का उपयोग करें, या दूसरा ऐप जोड़ने से पहले सेटिंग में कोई अप्रयुक्त ऐप हटाएँ।",
-  "{value1} is removed. {value2} keeps its code and versions. Connect another Discord app to use it again.": "{value1} हटा दिया गया है। {value2} का कोड और संस्करण सुरक्षित हैं। इसे फिर से इस्तेमाल करने के लिए दूसरा Discord ऐप जोड़ें।",
-  "keeps its code and versions. Connect another Discord app to use it again.": "का कोड और संस्करण सुरक्षित हैं। इसे फिर से इस्तेमाल करने के लिए दूसरा Discord ऐप जोड़ें।"
+  "DMs only go to people who used your bot, and it can kick or ban up to {perHour} people an hour.": "DM सिर्फ़ उन लोगों को जाते हैं जिन्होंने आपका बॉट इस्तेमाल किया है, और यह एक घंटे में {perHour} लोगों तक को kick या ban कर सकता है।",
+  "No Camel's app limits on DMs or kicks": "DM या kick पर Camel के ऐप की कोई सीमा नहीं",
+  "To you, the server's owner, and people who used the bot in the last {days} days. Up to {perHour} an hour.": "आपको, सर्वर के मालिक को, और उन लोगों को जिन्होंने पिछले {days} दिनों में बॉट इस्तेमाल किया है। एक घंटे में {perHour} तक।",
+  "To anyone in your servers": "आपके सर्वर में किसी को भी",
+  "Invite links in DMs": "DM में invite लिंक",
+  "Allowed": "अनुमति है",
+  "Kicks and bans": "Kick और ban",
+  "Up to {perHour} an hour and {perDay} a day": "एक घंटे में {perHour} तक और एक दिन में {perDay} तक",
+  "No extra limit": "कोई अतिरिक्त सीमा नहीं"
 }

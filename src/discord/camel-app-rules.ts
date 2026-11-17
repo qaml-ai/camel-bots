@@ -1,8 +1,8 @@
 import type { BotEvent } from "../types.ts";
+import { CAMEL_APP_RULES } from "../shared/camel-app-rules.ts";
 
-export const CAMEL_APP_RULES = Object.freeze({
-  dmUsedWithinDays: 7, dmPerHour: 20, dmPerDay: 100, ownerDmPerHour: 40, ownerDmPerDay: 200, kickBanPerHour: 10, kickBanPerDay: 30, allDmsPerHour: 200,
-});
+// The numbers live in src/shared, so the web app's create flow says the same ones.
+export { CAMEL_APP_RULES };
 
 const r = CAMEL_APP_RULES;
 export const camelRuleMessage = {

@@ -1,5 +1,4 @@
 import { AppDmStops, configureDmStops } from "../discord/dm-stops.ts";
-import { assertOwnAppConnected, requiresOwnApp, ownAppRequiredError } from "./own-app-required.ts";
 import { FREE_TIER } from "../shared/free-tier.ts";
 import { FreeTierAllowances } from "./free-tier.ts";
 import { PublicLinks } from "../api/public-links.ts";
@@ -656,10 +655,7 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
   // A bot's Discord REST client for its agents' streams: its own app's, or the shared app's.
   const restOf = async (bot: string) => {
     const app = (await directory.bot(bot))?.app;
-    if (!app) {
-      if (await requiresOwnApp(db, bot)) throw ownAppRequiredError();
-      return rest;
-    }
+    if (!app) return rest;
     if (!apps) throw new Error("bring-your-own Discord apps are not configured on this server");
     return (await apps.client(app)).rest;
   };
@@ -682,7 +678,6 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
   });
 
   const release = async (bot: string, version: number, healBase?: number) => {
-    await assertOwnAppConnected(db, bot);
     const stored = await versions.get(bot, version);
     if (!stored) throw new Error(`Bot ${bot} has no version ${version}`);
     // Refused before anything changes when Discord could not take its commands.

@@ -862,7 +862,7 @@ test("a click or reaction on a message the bot sent to a thread happens in that 
 test("the test data, read: its tables and rows, a SELECT, and nothing changed by reading", async () => {
   const bot = (await call("POST", "/api/bots", { name: "noter", description: "Notes" })).body as { id: string; name: string };
   // A bot made before the new default retains its original one-database preview behavior.
-  await db.query("update app_bots set server_storage_required = false, own_app_required = false where bot = $1", [bot.id]);
+  await db.query("update app_bots set server_storage_required = false where bot = $1", [bot.id]);
   const session = (await call("POST", "/api/builder/session")).body as { agentId: string };
   const builder: Identity = { subject: ANA.id, context: { builder: "user" }, agent: session.agentId };
   const tool = async (name: string, args: Record<string, unknown>) => {

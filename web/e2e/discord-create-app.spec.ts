@@ -13,7 +13,7 @@ async function toStep2(page: Page, beforeContinue?: () => Promise<void>) {
   await page.getByRole("textbox", { name: "What should your bot do?" }).fill("Post a trivia question when asked");
   await beforeContinue?.();
   await page.getByRole("button", { name: "Continue" }).click();
-  await expect(page.getByRole("heading", { name: "Your bot, your Discord app" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Choose how your bot appears in Discord" })).toBeVisible();
 }
 
 /**
@@ -44,20 +44,20 @@ test("the preview plays the four scenes once, rests on Commands, and a clicked t
   const carousel = page.locator("[data-mode]");
   await expect(tab(page, "Commands")).toHaveAttribute("aria-selected", "true");
   await expect(carousel).toHaveAttribute("data-mode", "tour");
-  await expect(stage(page)).toHaveAccessibleName("Commands, with your own app");
+  await expect(stage(page)).toHaveAccessibleName("Commands, with Camel's app");
   // Four lines a card, who can add it last.
-  await expect(cards(page).getByRole("radio")).toHaveCount(1);
+  await expect(cards(page)).toContainText("Post its link and anyone can add it");
   await expect(cards(page)).toContainText("Anyone with its link can add it");
 
   await page.clock.runFor(7000);
   await expect(tab(page, "Chatting")).toHaveAttribute("aria-selected", "true");
-  await expect(stage(page)).toHaveAccessibleName("Chatting, with your own app");
+  await expect(stage(page)).toHaveAccessibleName("Chatting, with Camel's app");
 
   // Picking the other card switches the window to it, keeping the scene.
   await pickCard(page, "Your own app");
   await expect(stage(page)).toHaveAccessibleName("Chatting, with your own app");
   await expect(tab(page, "Chatting")).toHaveAttribute("aria-selected", "true");
-  await expect(cards(page).getByRole("radio", { name: /^Camel's app/ })).toHaveCount(0);
+  await pickCard(page, "Camel's app");
   await page.mouse.move(5, 895);
 
   await page.clock.runFor(8000);
@@ -69,7 +69,7 @@ test("the preview plays the four scenes once, rests on Commands, and a clicked t
   await page.clock.runFor(10_000);
   await expect(tab(page, "Commands")).toHaveAttribute("aria-selected", "true");
   await expect(carousel).toHaveAttribute("data-mode", "rest");
-  await expect(stage(page)).toContainText("its own name and picture");
+  await expect(stage(page)).toContainText("its name and picture in this server");
   await expect(progressLine(page, "Commands")).toHaveAttribute("style", /scaleX\(1\)/);
   // Once is enough: it stays.
   await page.clock.runFor(30_000);
@@ -87,7 +87,7 @@ test("the preview plays the four scenes once, rests on Commands, and a clicked t
   await tab(page, "Profile").click();
   await expect(carousel).toHaveAttribute("data-mode", "one");
   await page.clock.runFor(2000);
-  await expect(stage(page)).toContainText("its profile everywhere");
+  await expect(stage(page)).toContainText("its profile in this server");
   await page.clock.runFor(10_000);
   await expect(tab(page, "Profile")).toHaveAttribute("aria-selected", "true");
   await expect(carousel).toHaveAttribute("data-mode", "rest");
@@ -102,7 +102,7 @@ test("clicking the scene that's playing on the tour plays it again from its star
   await expect(page.locator("[data-mode]")).toHaveAttribute("data-mode", "one");
   // From its start again: 1 s in, the reply (at 2 s) hasn't come yet, though it had before the click.
   await page.clock.runFor(1000);
-  await expect(stage(page)).not.toContainText("its own name and picture");
+  await expect(stage(page)).not.toContainText("its name and picture in this server");
   await page.clock.runFor(10_000);
   await expect(tab(page, "Commands")).toHaveAttribute("aria-selected", "true");
   await expect(page.locator("[data-mode]")).toHaveAttribute("data-mode", "rest");
@@ -136,13 +136,29 @@ test("reduced motion: no autoplay, each tab shows its last frame, and the arrow 
   await page.emulateMedia({ reducedMotion: "reduce" });
   await toStep2(page);
   await expect(tab(page, "Commands")).toHaveAttribute("aria-selected", "true");
-  await expect(stage(page)).toContainText("its own name and picture");
+  // On Camel's app the reply comes with its look, brainy, under "Rowan used [brainy trivia]" (no "/").
+  await expect(stage(page)).toContainText("its name and picture in this server");
+  // (Its picture, its emoji, comes between.)
+  await expect(stage(page)).toContainText(/used brainy trivia\S*brainy\s*APP/u);
   await page.clock.runFor(30_000);
   await expect(tab(page, "Commands")).toHaveAttribute("aria-selected", "true");
+  await expect(page.locator("[data-mode]")).toHaveAttribute("data-mode", "rest");
+
   await tab(page, "Chatting").click();
+  await expect(stage(page)).toContainText("starts with its name");
   await page.keyboard.press("ArrowRight");
   await expect(tab(page, "Profile")).toBeFocused();
   await expect(tab(page, "Profile")).toHaveAttribute("aria-selected", "true");
+  // Its look in this server: its name and APP, camelBot#8972 and the commands badge in small print (the label says
+  // why), its own About me with camelBots' line after it, no status of its own, and the message box.
+  await expect(stage(page)).toContainText("its profile in this server: camelBot in small print");
+  await expect(stage(page)).toContainText(/brainy\s*APP\s*camelBot#8972\s*\{\/\}\s*Posts trivia questions and keeps score\.\s*Made with camelAI\s·\sbots\.camelai\.com\s*Message @brainy/);
+  await expect(stage(page)).not.toContainText("🎯 Playing trivia");
+  // DMs are with camelBot: a look is per server.
+  await tab(page, "DMs").click();
+  await expect(stage(page)).toContainText(/camelBot\s*APP.*camelBot shows its name on top/);
+  await tab(page, "Profile").click();
+
   await pickCard(page, "Your own app");
   await expect(stage(page)).toHaveAccessibleName("Profile, with your own app");
   await expect(stage(page)).toContainText("its profile everywhere");
@@ -154,15 +170,109 @@ test("reduced motion: no autoplay, each tab shows its last frame, and the arrow 
   await expect(stage(page)).toHaveCount(1);
 });
 
-test("the own app requirement has no shared-app choice or comparison escape", async ({ page }) => {
+test("Camel's app's card says its DM and kick limits in a quieter line under its facts; your own app's says it has none", async ({ page }) => {
   await toStep2(page);
-  await expect(cards(page).getByRole("radio")).toHaveCount(1);
+  const [camel, own] = [cards(page).locator("label").nth(0), cards(page).locator("label").nth(1)];
+  const note = camel.locator("[data-slot=camel-limits]");
+  await expect(note).toHaveText("DMs only go to people who used your bot, and it can kick or ban up to 10 people an hour.");
+  await expect(note.locator("svg")).toHaveCount(1);
+  // Under the four facts, and smaller than they are.
+  const fact = camel.getByText("Post its link and anyone can add it");
+  expect((await note.boundingBox())!.y).toBeGreaterThan((await fact.boundingBox())!.y);
+  const size = (element: Element) => parseFloat(getComputedStyle(element).fontSize);
+  expect(await note.evaluate(size)).toBeLessThan(await fact.evaluate(size));
+  // Your own app: a fifth fact like the others, and no note.
+  await expect(own.getByText("No Camel's app limits on DMs or kicks")).toBeVisible();
+  await expect(own.locator("[data-slot=camel-limits]")).toHaveCount(0);
+});
+
+test("See every difference: the four that matter, then the rest, with sticky headers; choosing picks it", async ({ page }) => {
+  await toStep2(page);
+  const open = page.getByRole("button", { name: "See every difference" });
+  await open.click();
+  const dialog = page.getByRole("dialog", { name: "Camel's app or your own?" });
+  // It opens on its title.
+  await expect(dialog.getByRole("heading", { name: "Camel's app or your own?" })).toBeFocused();
+  const rows = dialog.getByRole("heading", { level: 3 });
+  await expect(rows).toHaveText(["Who replies", "Its profile", "Letting others add it", "Setting it up"]);
+  // On Camel's app, its look in its servers; camelBot in DMs.
+  await expect(dialog.getByRole("region", { name: "Who replies" })).toContainText(
+    "In its servers, replies show its own name and picture. In a server with several Camel bots that have a look, the one added there first shows its look, even if it's another person's bot. In DMs, it's camelBot.",
+  );
+  const others = dialog.getByRole("region", { name: "Letting others add it" });
+  await expect(others).toContainText("Turn on its link in Settings, and anyone can add it to a server they manage.");
+  await expect(others).toContainText("Anyone with its link can add it to a server they manage");
+  // Each cell says which option it is, for screen readers too, under the column headers.
+  await expect(others).toContainText("Camel's app");
+  await expect(others).toContainText("Your own app");
+  // The token, once, in plain words.
+  await expect(dialog.getByRole("region", { name: "Setting it up" })).toContainText("paste its token here once. A token is the key Discord gives you for your app.");
+  // The made-with line goes on both apps' About me, so both cells say it.
+  await expect(dialog.getByRole("region", { name: "Its profile" }).getByText("Camel adds a short “Made with camelAI” line to its About me.")).toHaveCount(2);
+  await expect(dialog.getByRole("button", { name: "Use Camel's app" })).toHaveAttribute("aria-current", "true");
+
+  await dialog.getByRole("button", { name: "More differences (9)" }).click();
+  await expect(rows).toHaveText([
+    "Who replies",
+    "Its profile",
+    "Letting others add it",
+    "Setting it up",
+    "DMs",
+    "Invite links in DMs",
+    "Kicks and bans",
+    "Slash commands",
+    "Talking to it",
+    "Direct messages",
+    "Adding it to a server",
+    "Sharing a server with other Camel bots",
+    "Voice calls",
+  ]);
+  await expect(dialog.getByRole("heading", { name: "DMs", exact: true })).toBeFocused();
+  // Camel's app's limits first, a sentence for each app.
+  const limit = async (name: string, camel: string, own: string) => {
+    const cells = dialog.getByRole("region", { name, exact: true }).locator("p");
+    await expect(cells).toHaveText([camel, own]);
+  };
+  await limit("DMs", "To you, the server's owner, and people who used the bot in the last 7 days. Up to 20 an hour.", "To anyone in your servers");
+  await limit("Invite links in DMs", "Not allowed", "Allowed");
+  await limit("Kicks and bans", "Up to 10 an hour and 30 a day", "No extra limit");
+  const commands = dialog.getByRole("region", { name: "Slash commands" });
+  await expect(commands).toContainText("/brainy trivia");
+  await expect(commands).toContainText("/trivia");
+  await expect(dialog.getByRole("region", { name: "Direct messages" })).toContainText(
+    "DMs show camelBot, with brainy's name on each message. Other DMs to camelBot go to camel-builder.",
+  );
+  await expect(dialog.getByRole("region", { name: "Sharing a server with other Camel bots" })).toContainText(
+    "In one server, all Camel bots show the same name and picture. If several have a look, the one added there first shows its look. Their commands keep their own names, like /brainy and /mochi.",
+  );
+  const head = dialog.locator("[data-slot=compare-head]");
+  const before = (await head.boundingBox())!;
+  await head.evaluate((element) => element.parentElement!.scrollTo(0, 10_000));
+  await expect(dialog.getByRole("button", { name: "Use your own app" })).toBeInViewport();
+  const after = (await head.boundingBox())!;
+  expect(Math.abs(after.y - before.y)).toBeLessThan(1);
+  await expect(head).toBeInViewport();
+
+  // Choosing closes it, and focus goes back to the button that opened it.
+  await dialog.getByRole("button", { name: "Use your own app" }).click();
+  await expect(dialog).toBeHidden();
+  await expect(open).toBeFocused();
   await expect(cards(page).getByRole("radio", { name: /^Your own app/ })).toBeChecked();
-  await expect(page.getByRole("button", { name: "See every difference" })).toHaveCount(0);
-  await expect(page.getByText(/New bots need a Discord application you own/)).toBeVisible();
-  await page.getByRole("button", { name: "Continue" }).click();
-  await expect(page.getByRole("heading", { name: "Connect your Discord app" })).toBeVisible();
-  await expect(page.getByRole("button", { name: "Use Camel's app instead" })).toHaveCount(0);
+  await expect(page.getByRole("navigation", { name: "Steps" })).toContainText("Step 2 of 4");
+  await expect(stage(page)).toHaveAccessibleName(/with your own app/);
+
+  await open.click();
+  await expect(dialog.getByRole("button", { name: "Use your own app" })).toHaveAttribute("aria-current", "true");
+  await expect(rows).toHaveCount(4);
+  await page.keyboard.press("Escape");
+  await expect(dialog).toBeHidden();
+  await expect(open).toBeFocused();
+  await expect(cards(page).getByRole("radio", { name: /^Your own app/ })).toBeChecked();
+
+  await open.click();
+  await dialog.getByRole("button", { name: "Close" }).click();
+  await expect(dialog).toBeHidden();
+  await expect(open).toBeFocused();
 });
 
 for (const [width, height] of [
@@ -190,7 +300,14 @@ test("narrower than 1100 px: the cards first, then the preview, then Back and Co
   const top = (await cards(page).boundingBox())!;
   const preview = (await stage(page).boundingBox())!;
   expect(preview.y).toBeGreaterThan(top.y + top.height);
+  const compare = (await page.getByRole("button", { name: "See every difference" }).boundingBox())!;
+  expect(compare.y).toBeGreaterThan(top.y + top.height);
+  expect(compare.y).toBeLessThan(preview.y);
   await expect(page.locator("main footer")).toBeVisible();
+  // With Camel's app's limits on the cards it's a little taller than 900 px: Back and Continue stay docked while the
+  // preview scrolls under them, and at the end they're under it.
+  await scroller(page).evaluate((element) => element.scrollTo(0, element.scrollHeight));
+  const end = (await stage(page).boundingBox())!;
   const next = (await page.getByRole("button", { name: "Continue" }).boundingBox())!;
-  expect(next.y).toBeGreaterThan(preview.y + preview.height);
+  expect(next.y).toBeGreaterThan(end.y + end.height);
 });

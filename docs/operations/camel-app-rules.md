@@ -16,7 +16,8 @@ DM anyone. Afterwards camelBot kept making 100–700 refused DM sends an hour, m
 
 ## The rules
 
-All numbers are `CAMEL_APP_RULES` in [src/discord/camel-app-rules.ts](../../src/discord/camel-app-rules.ts).
+All numbers are `CAMEL_APP_RULES` in [src/shared/camel-app-rules.ts](../../src/shared/camel-app-rules.ts), which
+[src/discord/camel-app-rules.ts](../../src/discord/camel-app-rules.ts) enforces and the create flow's app step shows.
 
 | What | Rule on Camel's app |
 |---|---|
@@ -74,5 +75,5 @@ Never send camelBot's messages through another app while it is paused.
 
 ## Changing the rules
 
-Change the numbers in `CAMEL_APP_RULES` (the messages are built from them) and this page together, and say why in the
+Change the numbers in `CAMEL_APP_RULES` (the messages and the create flow's words are built from them) and this page together, and say why in the
 PR. A rule loosened for Camel's app is a risk to everyone's sign-in: prefer pointing the bot to its own app.

@@ -3661,11 +3661,13 @@
   "The camelBots team lifted its ban": "Das camelBots-Team hat die Sperre aufgehoben",
   "This account can't use camelBots.": "Dieses Konto kann camelBots nicht nutzen.",
   "This bot is banned by the camelBots team, so it stays off.": "Dieser Bot ist vom camelBots-Team gesperrt und bleibt deshalb aus.",
-  "Your bot, your Discord app": "Dein Bot, deine Discord-App",
-  "New bots need a Discord application you own. We guide you through creating it and connecting it securely. Camel handles the code and hosting.": "Neue Bots benötigen eine Discord-Anwendung, die dir gehört. Wir helfen dir, sie zu erstellen und sicher zu verbinden. Camel übernimmt Code und Hosting.",
-  "{value1} already runs one of your bots, and one app runs one bot. Use another Discord application.": "{value1} betreibt bereits einen deiner Bots. Jede App kann nur einen Bot betreiben. Verwende eine andere Discord-Anwendung.",
-  "Your description is saved in this tab. Try again later, or use Get help.": "Deine Beschreibung ist in diesem Tab gespeichert. Versuche es später erneut oder nutze Hilfe erhalten.",
-  "You have reached the connected-app limit. Use an available app below, or remove an unused app in Settings before connecting another.": "Du hast das Limit für verbundene Apps erreicht. Nutze unten eine verfügbare App oder entferne eine ungenutzte App in den Einstellungen, bevor du eine weitere verbindest.",
-  "{value1} is removed. {value2} keeps its code and versions. Connect another Discord app to use it again.": "{value1} wurde entfernt. {value2} behält Code und Versionen. Verbinde eine andere Discord-App, um den Bot wieder zu nutzen.",
-  "keeps its code and versions. Connect another Discord app to use it again.": "behält Code und Versionen. Verbinde eine andere Discord-App, um den Bot wieder zu nutzen."
+  "DMs only go to people who used your bot, and it can kick or ban up to {perHour} people an hour.": "DMs gehen nur an Leute, die deinen Bot genutzt haben, und er kann bis zu {perHour} Leute pro Stunde kicken oder bannen.",
+  "No Camel's app limits on DMs or kicks": "Keine Limits der Camel-App für DMs oder Kicks",
+  "To you, the server's owner, and people who used the bot in the last {days} days. Up to {perHour} an hour.": "An dich, den Serverbesitzer und Leute, die den Bot in den letzten {days} Tagen genutzt haben. Bis zu {perHour} pro Stunde.",
+  "To anyone in your servers": "An alle auf deinen Servern",
+  "Invite links in DMs": "Einladungslinks in DMs",
+  "Allowed": "Erlaubt",
+  "Kicks and bans": "Kicks und Banns",
+  "Up to {perHour} an hour and {perDay} a day": "Bis zu {perHour} pro Stunde und {perDay} pro Tag",
+  "No extra limit": "Kein zusätzliches Limit"
 }

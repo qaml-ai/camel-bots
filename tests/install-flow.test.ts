@@ -111,7 +111,6 @@ test("Add to Discord in one screen, and /camel add and remove", { skip, timeout:
     return { status: response.status, body: await response.json().catch(() => null) };
   };
   const bot = (await call(ana, "POST", "/api/bots", { name: "Counter Bot", description: "Counts things" })).body;
-  await pool().query("update app_bots set own_app_required = false where bot = $1", [bot.id]); // Legacy shared-bot fixture.
   const back = async (cookie: string, state: string, code = "install-1", guild = GUILD) =>
     (await fetch(`${base}/auth/install/callback?code=${code}&state=${encodeURIComponent(state)}&guild_id=${guild}`, { headers: { cookie }, redirect: "manual" })).headers.get("location")!;
   const link = async (query = "") => new URL((await call(ana, "GET", `/api/bots/${bot.id}/install${query}`)).body.url);
@@ -322,7 +321,6 @@ test("Add to Discord in one screen, and /camel add and remove", { skip, timeout:
   // A voice bot whose code reads no channel: no channel to pick. It goes in every channel of the server it was added
   // to (its commands work in all of them), and the page says what to do next in a call, from its manifest and code.
   const echo = (await call(ana, "POST", "/api/bots", { name: "echo", description: "Talks in voice" })).body;
-  await pool().query("update app_bots set own_app_required = false where bot = $1", [echo.id]); // Legacy shared-bot fixture.
   assert.equal((await call(ana, "POST", `/api/bots/${echo.id}/release`, {})).status, 200);
   await pool().query(`
     update bot_versions set handlers = '{command,speech}', script = script || ' ctx.voice.join(); ctx.voice.converse(e);',
