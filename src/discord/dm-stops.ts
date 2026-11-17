@@ -6,16 +6,20 @@ import type { WatcherMail } from "../ops/watcher.ts";
 export type DmSource =
   | { kind: "bot"; bot: string; guild: string | null; name?: string; owner?: string }
   | { kind: "camel-builder"; person: string }
-  | { kind: "notice"; notice: string; person: string };
+  | { kind: "notice"; notice: string; person?: string };
 export type DmTrigger = { code: number; message: string } & Partial<DmSource>;
 
 export interface DmStop {
   app: string; code: number | null; until: Date | null; stopped_at: Date; stopped_by: string | null;
   reason: string | null; trigger: DmTrigger | null;
 }
-const columns = "app, code, until, stopped_at, stopped_by, reason, trigger";
+// Old nodes check the deadline and call getTime() on it. Keep a real date in storage.
+const UNTIL_RESUMED = "timestamptz '9999-12-31 00:00:00+00'";
+const deadline = `case when app <> 'camel' then nullif(until, ${UNTIL_RESUMED}) end as until`;
+const columns = `app, code, ${deadline}, stopped_at, stopped_by, reason, trigger`;
+const active = "app = 'camel' or until > now()";
 export async function activeDmStops(db: Db): Promise<DmStop[]> {
-  return (await db.query<DmStop>(`select ${columns} from app_dm_stops where until is null or until > now() order by app`)).rows;
+  return (await db.query<DmStop>(`select ${columns} from app_dm_stops where ${active} order by app`)).rows;
 }
 
 export class AppDmsStopped extends Error {
@@ -62,7 +66,7 @@ export class AppDmStops {
         return;
       }
       const { rows: [stop] } = await this.db.query<Pick<DmStop, "code" | "until">>(
-        "select code, until from app_dm_stops where app = $1 and (until is null or until > now())", [this.app]);
+        `select code, ${deadline} from app_dm_stops where app = $1 and (${active})`, [this.app]);
       // A pause or resume committed on this node while the read was in flight.
       if (cached !== this.#cache.get(this.app)) continue;
       this.#cache.set(this.app, { expires: Math.min(now + CACHE_MS, stop?.until?.getTime() ?? Infinity), stop });
@@ -88,10 +92,11 @@ export class AppDmStops {
         if (bot) Object.assign(trigger, { name: scrub(bot.name), owner: bot.owner });
       }
       const { rows: [created] } = await sql.query<DmStop>(`insert into app_dm_stops (app, code, until, stopped_by, reason, trigger)
-        values ($1, $2, case when $1 = 'camel' or $3::text is not null then null else now() + interval '1 hour' end, $3, $4, $5)
+        values ($1, $2, case when $1 = 'camel' or $3::text is not null then ${UNTIL_RESUMED} else now() + interval '1 hour' end, $3, $4, $5)
         on conflict (app) do update set code = excluded.code, until = excluded.until, stopped_at = excluded.stopped_at,
           stopped_by = excluded.stopped_by, reason = excluded.reason, trigger = excluded.trigger
-        where app_dm_stops.until <= now() or (excluded.stopped_by is not null and app_dm_stops.until is not null)
+        where app_dm_stops.app <> 'camel' and (app_dm_stops.until <= now() or
+          (excluded.stopped_by is not null and app_dm_stops.until <> ${UNTIL_RESUMED}))
         returning ${columns}`, [this.app, trigger?.code ?? null, operator?.by ?? null, reason ?? trigger?.message ?? null, trigger]);
       let event: string | undefined;
       if (created || operator) {
@@ -107,14 +112,15 @@ export class AppDmStops {
     this.#cache.set(this.app, { expires: 0 });
     if (result.changed) {
       console.log(JSON.stringify({ type: "metric", name: "app_dms_stopped", app: this.app, code: result.stop.code }));
-      if (this.app === "camel") await sendDmPauseAlert(this.db, settings.get(this.db)?.mail, result.event);
+      // The sender logs failures. The committed event is available to the watcher even if this process exits.
+      if (this.app === "camel") void sendDmPauseAlert(this.db, settings.get(this.db)?.mail, result.event);
     }
     return result;
   }
 
   async resume(note: string | undefined, operator: DmOperator) {
     const changed = await transaction(this.db, async sql => {
-      const { rows: [removed] } = await sql.query("delete from app_dm_stops where app = $1 returning until is null or until > now() as active", [this.app]);
+      const { rows: [removed] } = await sql.query(`delete from app_dm_stops where app = $1 returning ${active} as active`, [this.app]);
       const changed = removed?.active === true;
       await sql.query("insert into ops_events (kind, subject, detail, node) values ($1,$2,$3,$4)",
         [changed ? "app_dms_resumed" : "ops_dm_resume", this.app, { ...operator, note: note ? scrub(note, 1000) : null, changed }, operator.node ?? null]);

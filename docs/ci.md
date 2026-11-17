@@ -263,6 +263,11 @@ returned. It now ends the turn while the preview waits, and takes under a second
 
 ## Flaky tests fixed
 
+- tests/app-units.test.ts, the scheduler wake test (2026-11-17). An alarm was observed 539 ms late on a loaded
+  pool machine. The 500 ms assertion included time waiting for the test process and Postgres. The test now advances
+  the timer and database clocks together. With the next poll a minute away, it checks that each alarm wakes the
+  scheduler at its exact deadline. It also checks the original deadline and firing time after a simulated outage.
+
 - tests/templates-leveling.test.ts, "day one at 250000 rows" (#784's full run, once: "The statement ran longer than
   1000 ms"): not a slow query. Alone on a sprite its slowest statement is the reset batch, 47 to 124 ms. With 12
   copies at once on one sprite, origin/main failed 9 and 14 of 60 files in two runs, and the statements that ran out

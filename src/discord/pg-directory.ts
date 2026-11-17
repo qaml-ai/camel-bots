@@ -594,8 +594,8 @@ export class PgBotDirectory implements BotDirectory {
   async startAction(bot: string, key: string, action: ModerationAction): Promise<{ done: boolean; refused?: CamelRule; dmError?: string } | null> {
     const reserve = async (sql: Pick<Db, "query">) => {
       const { rowCount } = await sql.query(
-        "insert into discord_actions (bot, key, guild, action, target, reason, n, public_server, camel_limited, dm_app) values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) on conflict (bot, key) do nothing",
-        [bot, key, action.guild, action.action, action.target, action.reason, action.n ?? 1, action.publicServer ?? false, action.camelLimited ?? false, action.dmApp ?? null]);
+        "insert into discord_actions (bot, key, guild, action, target, reason, n, public_server, camel_limited) values ($1,$2,$3,$4,$5,$6,$7,$8,$9) on conflict (bot, key) do nothing",
+        [bot, key, action.guild, action.action, action.target, action.reason, action.n ?? 1, action.publicServer ?? false, action.camelLimited ?? false]);
       if (rowCount) return null;
       const { rows } = await sql.query("select done, action, reason from discord_actions where bot = $1 and key = $2", [bot, key]);
       return { done: rows[0]?.done === true, ...(rows[0]?.action === "dmRefused" ? { dmError: rows[0].reason as string } : {}) };

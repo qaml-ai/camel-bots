@@ -1559,7 +1559,6 @@ export interface WatcherMail { mailer: Mailer; from: string; to: string[] }
  */
 export async function notify(db: Db, mail: WatcherMail | undefined, publicUrl?: string): Promise<{ opened: number; resolved: number }> {
   if (!mail) return { opened: 0, resolved: 0 };
-  const pauseSent = await sendDmPauseAlert(db, mail);
   // Consume flaps permanently, but keep the rows for findings/triage/digest. No recovery for an opening not sent.
   await db.query(`
     update ops_findings f set emailed_at = now(), notify_resolved = false
@@ -1594,7 +1593,7 @@ export async function notify(db: Db, mail: WatcherMail | undefined, publicUrl?: 
     }, AbortSignal.timeout(15_000));
     await db.query("update ops_findings set resolved_emailed_at = now() where id = any($1)", [closed.map(row => row.id)]);
   }
-  return { opened: due.length + Number(pauseSent), resolved: closed.length };
+  return { opened: due.length, resolved: closed.length };
 }
 
 /** Where to start on a finding: the ops command for what it is about (docs/operations/observability.md has the rest). */
@@ -1880,6 +1879,7 @@ export class OpsWatcher {
       if (!("claim" in taken)) return undefined;
       this.claim = taken.claim;
     }
+    const pauseSent = this.options.mail && await sendDmPauseAlert(db, this.options.mail);
     if (this.options.external) await refreshExternal(db, this.options.external);
     this.startBackfill();
     this.startSpendCapture();
@@ -1890,6 +1890,7 @@ export class OpsWatcher {
     let emailed = { opened: 0, resolved: 0 };
     try { emailed = await notify(db, this.options.mail, this.options.publicUrl); }
     catch (error) { console.error(JSON.stringify({ type: "ops_alert_email_failed", error: (error as Error).message })); }
+    if (pauseSent) emailed.opened++;
     const sentDigest = await sendDigest(db, this.options.mail, new Date(), this.options.publicUrl).catch(error => {
       console.error(JSON.stringify({ type: "ops_digest_failed", error: (error as Error).message }));
       return false;

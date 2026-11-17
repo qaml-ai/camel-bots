@@ -56,10 +56,11 @@ including a persona webhook, it routes by channel and does not count as a choice
 
 When Discord refuses a DM open or send with 20026, 340002 or 40004, Camel's app pauses every DM until an operator
 resumes it. The node emails `OPS_ALERT_TO` (default support@camelai.com) immediately with the refusal, the sender and
-the previous hour's recorded sends. The watcher keeps a critical `app_dms_stopped` finding and retries if mail was unconfigured or the mail service rejected it. If delivery is uncertain, the finding stays in the digest.
+the previous hour's recorded sends. The watcher keeps a critical `app_dms_stopped` finding. Before running its checks,
+it retries a failed email or one left in progress for five minutes. A lost acknowledgment can mean a second email.
 An own app's Discord stop ends after one hour. An operator can make it indefinite with a manual pause.
 The alert lists the ten busiest bots from confirmed DM actions and the recorded Camel sends. Some notices keep only
-attempts, so the alert omits the combined total. Older actions count when the ledger identifies the sending app.
+attempts, so the alert omits the combined total. Bot counts use the bots on Camel's app when the alert is prepared.
 
 Run `scripts/ops.ts dms` to see active stops. Check Discord's emails and Developer Portal, then investigate the bots
 in the alert. Use `scripts/ops.ts dms resume camel [note...]` when you know why it happened. To pause by hand, use

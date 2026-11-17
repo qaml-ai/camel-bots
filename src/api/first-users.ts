@@ -526,20 +526,20 @@ export class FirstUsers {
       console.error(JSON.stringify({ type: "hello_dm_failed", bot, result, error: (error as Error).message }));
     }
     await db.query(`
-      update bot_go_lives set hello_dm = $2, hello_dm_channel = $3, hello_dm_message = $4, hello_dm_recipient = $5, offered_at = case when $2 = 'sent' then coalesce(offered_at, now()) else offered_at end
-      where bot = $1`, [bot, result, channel, message, recipient]);
+      update bot_go_lives set hello_dm = $2, hello_dm_channel = $3, hello_dm_message = $4, offered_at = case when $2 = 'sent' then coalesce(offered_at, now()) else offered_at end
+      where bot = $1`, [bot, result, channel, message]);
   }
 
   /** A DM card answered elsewhere (the web, camel-builder): it says how, and its buttons go. */
   private async settleDm(bot: string, outcome: string) {
     const { db, rest } = this.options;
     try {
-      const { rows: [row] } = await db.query("select hello_dm_recipient, hello_dm_channel, hello_dm_message from bot_go_lives where bot = $1 and hello_dm = 'sent'", [bot]);
+      const { rows: [row] } = await db.query("select hello_dm_channel, hello_dm_message from bot_go_lives where bot = $1 and hello_dm = 'sent'", [bot]);
       if (!row?.hello_dm_message) return;
       const path = `/channels/${row.hello_dm_channel}/messages/${row.hello_dm_message}`;
       const current = await rest.get<{ content: string; components?: unknown[] }>(path, { dm: true });
       if (!current.components?.length) return;
-      await rest.patch(path, { dm: true, dmSource: { kind: "notice", notice: "hello", person: row.hello_dm_recipient }, body: { content: `${current.content}\n${outcome}`, components: [], allowed_mentions: NONE } });
+      await rest.patch(path, { dm: true, dmSource: { kind: "notice", notice: "hello" }, body: { content: `${current.content}\n${outcome}`, components: [], allowed_mentions: NONE } });
     } catch (error) {
       console.error(JSON.stringify({ type: "hello_dm_settle_failed", bot, error: (error as Error).message }));
     }

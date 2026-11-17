@@ -1,11 +1,12 @@
 import { escapeHtml } from "../api/http.ts";
 import { transaction, type Db, type Sql } from "../db.ts";
 import type { DmStop } from "../discord/dm-stops.ts";
-import { scrub } from "./events.ts";
+import { currentCamelPauseEvent, scrub } from "./events.ts";
 import type { WatcherMail } from "./watcher.ts";
 
-const subject = "🚨 URGENT: Discord refused camelBot's DMs. All camelBot DMs are paused.";
-const impact = "This usually means Discord's anti-spam system flagged camelBot. So every DM from camelBot is now paused: bots' DMs, camel-builder's replies in DMs, and account notices. Bots in servers, slash commands, buttons and the website keep working.";
+const discordSubject = "🚨 URGENT: Discord refused camelBot's DMs. All camelBot DMs are paused.";
+const discordImpact = "This usually means Discord's anti-spam system flagged camelBot. So every DM from camelBot is now paused: bots' DMs, camel-builder's replies in DMs, and account notices. Bots in servers, slash commands, buttons and the website keep working.";
+const manualImpact = "Bots' DMs, camel-builder's replies in DMs, and account notices are paused. Bots in servers, slash commands, buttons and the website keep working.";
 const duration = "DMs stay paused until one of you resumes them. Nothing resumes them on its own.";
 const steps = [
   "Check Discord's emails and the Developer Portal for a notice about camelBot.",
@@ -18,7 +19,6 @@ type PauseAlert = Pick<DmStop, "stopped_at" | "stopped_by" | "reason" | "code" |
 
 function sourceLine(stop: PauseAlert): string {
   const t = stop.trigger;
-  if (stop.stopped_by) return `Paused by ${stop.stopped_by}: ${stop.reason}`;
   if (t?.kind === "bot") return `a DM from the bot "${t.name ?? "unknown"}" (${t.bot})` +
     (t.owner ? `, owned by ${t.owner}` : "") + (t.guild ? `, in server ${t.guild}` : ", in a DM conversation");
   if (t?.kind === "camel-builder") return `camel-builder's reply to ${t.person}`;
@@ -38,8 +38,8 @@ async function hourCounts(sql: Sql, at: string) {
   try {
     const { rows: bots } = await sql.query(`select a.bot, d.name, b.owner, count(*)::int as n, count(distinct target)::int as people,
         sum(count(*)) over ()::int as total_dms, count(*) over ()::int as total_bots
-      from discord_actions a left join discord_bots d using(bot) left join app_bots b using(bot)
-      where action = 'dm' and done and (dm_app = 'camel' or camel_limited) and ${window}
+      from discord_actions a join discord_bots d using(bot) left join app_bots b using(bot)
+      where action = 'dm' and done and d.app is null and ${window}
       group by a.bot, d.name, b.owner order by n desc, a.bot limit 10`, [at]);
     // hello and first-user cards already have message ids in discord_sent under @builder.
     const { rows: [camel] } = await sql.query(`select
@@ -67,45 +67,50 @@ async function hourCounts(sql: Sql, at: string) {
   }
 }
 
-/** Claim before sending. SES has no idempotency key. After an unknown outcome only the digest can safely remind the team. */
+/** Claim before sending. If a node dies during delivery, the watcher takes over after five minutes. */
 export async function sendDmPauseAlert(db: Db, mail: WatcherMail | undefined, event?: string): Promise<boolean> {
-  if (!mail) {
-    console.log(JSON.stringify({ type: "metric", name: "app_dm_pause_mail_unconfigured", app: "camel" }));
-    return false;
-  }
   try {
+    if (!mail) {
+      console.log(JSON.stringify({ type: "metric", name: "app_dm_pause_mail_unconfigured", app: "camel" }));
+      return false;
+    }
     const alert = await transaction(db, async sql => {
       const { rows: [stop] } = await sql.query<PauseAlert>(`select id, at as stopped_at,
           (detail->>'code')::int as code, detail->'trigger' as trigger, detail->>'by' as stopped_by, detail->>'reason' as reason
-        from ops_events e where kind = 'app_dms_stopped' and subject = 'camel' and detail->>'alert' = 'pending'
-          and (e.id = $1 or ($1::bigint is null and exists (
-            select 1 from app_dm_stops s where s.app = e.subject and s.until is null and s.stopped_at = e.at)))
+        from ops_events e where kind = 'app_dms_stopped' and subject = 'camel'
+          and id = coalesce($1::bigint, (${currentCamelPauseEvent}))
+          and (coalesce(detail->>'alert', 'pending') = 'pending' or (detail->>'alert' = 'claimed'
+            and coalesce((detail->>'claimed_at')::timestamptz, at) <= now() - interval '5 minutes'))
         for update skip locked`, [event ?? null]);
       if (!stop) return null;
       const at = stop.stopped_at.toISOString();
-      const first = stop.stopped_by ? sourceLine(stop)
-        : `Discord refused a DM from camelBot at ${at.slice(11, 19)} UTC on ${at.slice(0, 10)}, with code ${stop.code}: "${stop.trigger?.message ?? "message not recorded"}".`;
-      const source = `What set it off: ${sourceLine(stop)}`;
+      const when = `${at.slice(11, 19)} UTC on ${at.slice(0, 10)}`;
+      const subject = stop.stopped_by ? `🚨 URGENT: camelBot's DMs are paused by ${stop.stopped_by}.` : discordSubject;
+      const first = stop.stopped_by ? `${stop.stopped_by} paused every DM from camelBot at ${when}. Their reason: "${stop.reason}".`
+        : `Discord refused a DM from camelBot at ${when}, with code ${stop.code}: "${stop.trigger?.message ?? "message not recorded"}".`;
+      const impact = stop.stopped_by ? manualImpact : discordImpact;
+      const source = stop.stopped_by ? null : sourceLine(stop);
       const counts = await hourCounts(sql, at);
-      const text = [first, impact, duration, source, ...(counts ? [counts.text] : []),
+      const text = [first, impact, duration, ...(source ? [`What set it off: ${source}`] : []), ...(counts ? [counts.text] : []),
         "Before you resume:\n" + steps.map((step, i) => `${i + 1}. ${step}`).join("\n"), status].join("\n\n");
       const html = `<div style="font:16px Arial,sans-serif;color:#222"><div style="background:#b00020;color:#fff;padding:16px;font-weight:bold">URGENT: camelBot DMs are paused</div>
-        <p>${escapeHtml(first)}</p><p>${escapeHtml(impact)}</p><p>${duration}</p><p><strong>What set it off:</strong> ${escapeHtml(sourceLine(stop))}</p>
+        <p>${escapeHtml(first)}</p><p>${escapeHtml(impact)}</p><p>${duration}</p>${source ? `<p><strong>What set it off:</strong> ${escapeHtml(source)}</p>` : ""}
         ${counts?.html ?? ""}<strong>Before you resume:</strong><ol>${steps.map(step => `<li>${commands(step)}</li>`).join("")}</ol><p>${commands(status)}</p></div>`;
-      await sql.query(`update ops_events set detail = detail || '{"alert":"claimed"}'::jsonb where id = $1`, [stop.id]);
-      return { id: stop.id, message: { from: mail.from, to: mail.to, subject, text, html } };
+      const { rows: [claim] } = await sql.query(`update ops_events set detail = coalesce(detail, '{}') ||
+        jsonb_build_object('alert','claimed','claimed_at',now()) where id = $1 returning detail->>'claimed_at' as claimed_at`, [stop.id]);
+      return { id: stop.id, claimedAt: claim.claimed_at, message: { from: mail.from, to: mail.to, subject, text, html } };
     });
     if (!alert) return false;
+    // A sender that outlived its claim must not overwrite the next sender's result.
+    const finish = (state: "pending" | "sent") => db.query(`update ops_events set detail = (detail - 'claimed_at') || $3::jsonb
+      where id = $1 and detail->>'claimed_at' = $2`, [alert.id, alert.claimedAt, { alert: state }]);
     try {
       await mail.mailer.send(alert.message, AbortSignal.timeout(15_000));
     } catch (error) {
-      // A rejection from SES means it didn't accept the email. A timeout or lost connection cannot tell us that.
-      const status = (error as { $metadata?: { httpStatusCode?: number } } | null)?.$metadata?.httpStatusCode;
-      const outcome = status && status >= 400 && status < 500 && status !== 408 ? "pending" : "unconfirmed";
-      await db.query("update ops_events set detail = detail || $2::jsonb where id = $1", [alert.id, { alert: outcome }]);
+      await finish("pending");
       throw error;
     }
-    await db.query(`update ops_events set detail = detail || '{"alert":"sent"}'::jsonb where id = $1`, [alert.id]);
+    await finish("sent");
     return true;
   } catch (error) {
     console.error(JSON.stringify({ type: "metric", name: "app_dm_pause_mail_failed", error: scrub(error) }));

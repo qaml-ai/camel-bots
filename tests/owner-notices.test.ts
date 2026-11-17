@@ -28,7 +28,7 @@ import { templatesVersion } from "../src/templates/changelog.ts";
 import { assembleTemplate } from "../src/templates/assemble.ts";
 import { opsHandler } from "../src/ops/api.ts";
 import { fakeCamelRun } from "./camelrun.ts";
-import { FakeRest, ed25519 } from "./discord/fakes.ts";
+import { FakeRest, ed25519, until } from "./discord/fakes.ts";
 import { signIn as signInAt } from "./signin.ts";
 import { tempDir, testDatabase } from "./storage-helpers.ts";
 
@@ -270,8 +270,9 @@ test("an app-wide refusal counts as a failed owner notice and stops reward, refe
     assert.deepEqual(await ledger(down.app), [failed, failed]);
     assert.equal(dmsTo(USERS.cy.id).length, 1);
     const { rows: [pause] } = await db.query("select until, trigger from app_dm_stops where app = 'camel'");
-    assert.equal(pause.until, null);
+    assert.equal(pause.until.getTime(), Date.UTC(9999, 11, 31));
     assert.deepEqual(pause.trigger, { kind: "notice", notice: "offline", person: USERS.cy.id, code: 20026, message: "Refused" });
+    await until(() => sent.some(mail => mail.subject.startsWith("🚨")));
     const [urgent] = sent.filter(mail => mail.subject.startsWith("🚨"));
     assert.deepEqual(urgent.to, ["support@camelai.com"]);
     assert.ok(urgent.text.includes(`What set it off: an owner notice (offline) to ${USERS.cy.id}`));

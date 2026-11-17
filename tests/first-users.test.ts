@@ -376,6 +376,19 @@ test("camelBot's DM card: one a day per owner, its buttons, a reply's note for c
   await db.query("update discord_bindings set channels = '{}', all_channels = true where bot = $1", ["b000000000000002"]);
   assert.deepEqual((await hellos.draft(ids.ana, "b000000000000002")).channel, { id: GENERAL, name: "general" });
   assert.deepEqual((await hellos.draft(ids.ana, "b000000000000002", { channel: "dice" })).channel, { id: DICE, name: "dice" });
+
+  // Editing a card after an action on the web can trip the pause. Its message and channel suffice for the edit.
+  const cardPath = `/channels/9${ids.ana}/messages/${cardId}`;
+  const previous = discord.handler;
+  discord.handler = req => {
+    if (req.path === cardPath && req.method === "GET") return { body: cards.get(cardId)! };
+    if (req.path === cardPath && req.method === "PATCH") return { status: 403, body: { code: 340002, message: "Denied" } };
+    return previous(req);
+  };
+  await hellos.record(ids.ana, "b000000000000001", "copied");
+  const trigger = async () => (await db.query("select trigger from app_dm_stops where app = 'camel'")).rows[0]?.trigger;
+  await eventually(async () => !!(await trigger()));
+  assert.deepEqual(await trigger(), { kind: "notice", notice: "hello", code: 340002, message: "Denied" });
 });
 
 /** Users in the test's arms (firstUsersArm of each id). */

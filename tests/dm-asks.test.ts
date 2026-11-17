@@ -900,7 +900,7 @@ test("a refused routing question identifies the person and pauses further questi
   try {
     await a.type(who, "yes");
     const { rows: [stop] } = await pg!.db.query("select until, trigger from app_dm_stops where app = 'camel'");
-    assert.deepEqual(stop, { until: null, trigger: { kind: "notice", notice: "dm_ask", person: who.id, code: 20026, message: "DMs refused" } });
+    assert.deepEqual(stop, { until: new Date("9999-12-31T00:00:00Z"), trigger: { kind: "notice", notice: "dm_ask", person: who.id, code: 20026, message: "DMs refused" } });
     await a.asks.sweep();
     assert.equal(fake.find("POST", path).filter(req => req.body?.content === WHO_FOR).length, 1);
   } finally {

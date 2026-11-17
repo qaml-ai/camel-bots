@@ -2128,7 +2128,7 @@ test("a refused builder stream ends without a fallback, and a refused input card
     camelRun.end(agent.id, prompt.requestId, { reply: "Delivery test final" });
     await eventually(async () => (await turnOf(prompt.requestId))?.state === "ended");
     assert.equal(attempts, 1);
-    assert.equal((await node.db.query("select 1 from app_dm_stops where app = 'camel' and (until is null or until > now())")).rowCount, 0);
+    assert.equal((await node.db.query("select 1 from app_dm_stops where app = 'camel'")).rowCount, 0);
     mode = "card";
     dm("delivery", "test card delivery");
     const next = await prompted("delivery", "test card delivery");
@@ -2136,7 +2136,7 @@ test("a refused builder stream ends without a fallback, and a refused input card
     await eventually(async () => (await turnOf(next.requestId))?.state === "ended", 8000);
     assert.equal((await turnOf(next.requestId)).lease_until, null);
     const { rows: [paused] } = await node.db.query("select until, trigger from app_dm_stops where app = 'camel'");
-    assert.equal(paused.until, null);
+    assert.equal(paused.until.getTime(), Date.UTC(9999, 11, 31));
     assert.deepEqual(paused.trigger, { kind: "camel-builder", person: USERS.delivery.id, code: 340002, message: "Cannot send" });
     await node.builderDm!.tick();
     assert.equal(attempts, 2);

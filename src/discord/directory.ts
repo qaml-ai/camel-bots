@@ -290,7 +290,6 @@ export interface CreatedChannels {
 export interface ModerationAction {
   guild: Snowflake;
   camelLimited?: boolean;
-  dmApp?: string;
   /** The server was an other server when this action began; removal must not move it into the owner's counter. */
   publicServer?: boolean;
   /** The call: "ban", "kick", "addRole", … */

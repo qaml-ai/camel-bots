@@ -6,15 +6,17 @@ import { CAMEL_APP_RULES as limits, camelRuleMessage, hasDmInvite, type CamelRul
 import type { OutgoingMail } from "../src/api/mail.ts";
 import { TurnStream, type StreamState } from "../src/app/stream.ts";
 import { resumeDmStop } from "./discord/dm-stops.ts";
-import { AppDmStops, AppDmsStopped, configureDmStops } from "../src/discord/dm-stops.ts";
+import { activeDmStops, AppDmStops, AppDmsStopped, configureDmStops } from "../src/discord/dm-stops.ts";
 import { DiscordBotHost, HostError, SendLimiter, type DiscordHostOptions } from "../src/discord/host.ts";
 import { PgBotDirectory } from "../src/discord/pg-directory.ts";
 import { DiscordRest, finalDmRefusal } from "../src/discord/rest.ts";
-import { forgetEventMembers } from "../src/ops/events.ts";
+import { forgetEventMembers, pruneOpsEvents } from "../src/ops/events.ts";
+import { sendDmPauseAlert } from "../src/ops/dm-pause-email.ts";
+import { Ownership } from "../src/storage/ownership.ts";
 import { takeLimitHits } from "../src/ops/limit-hits.ts";
 import { appNews, ownerNoticeDm } from "../src/ops/owner-notices.ts";
-import { classOf, digest, dmAlerts, notify, reconcile } from "../src/ops/watcher.ts";
-import { FakeRest, snowflake } from "./discord/fakes.ts";
+import { classOf, digest, dmAlerts, notify, OpsWatcher, reconcile } from "../src/ops/watcher.ts";
+import { FakeRest, snowflake, until } from "./discord/fakes.ts";
 import { testDatabase } from "./storage-helpers.ts";
 
 const { pool } = await testDatabase();
@@ -286,9 +288,9 @@ test("the shared ceiling emits one critical finding per crossing; own apps have 
   await seed("dm", limits.allDmsPerHour - 1, "1 minute", "fleet");
   await race([host().dm(ana,"last"),host(second).dm(ana,"last")], "camel_app_dm_ceiling");
   await assert.rejects(host().dm(ana,"again"), refusal("camel_app_dm_ceiling"));
-  const alerts = await dmAlerts(db);
-  assert.deepEqual(alerts.map(alert => [alert.check,alert.severity,classOf(alert)]), [["camel_app_dm_ceiling","critical","platform_fault"]]);
-  await reconcile(db, alerts);
+  const firstCrossing = await dmAlerts(db);
+  assert.deepEqual(firstCrossing.map(alert => [alert.check,alert.severity,classOf(alert)]), [["camel_app_dm_ceiling","critical","platform_fault"]]);
+  await reconcile(db, firstCrossing);
   const messages: unknown[] = [];
   const mail = { from: "ops@example.test", to: ["team@example.test"], mailer: { async send(message: unknown) { messages.push(message); } } };
   assert.equal((await notify(db, mail)).opened, 1);
@@ -302,9 +304,13 @@ test("the shared ceiling emits one critical finding per crossing; own apps have 
   await host().dm(ana,"Room again");
   await seed("dm", limits.allDmsPerHour - 2, "1 minute", "fleet");
   await assert.rejects(host().dm(ana,"New crossing"), refusal("camel_app_dm_ceiling"));
-  assert.equal((await dmAlerts(db)).length, 1);
-  assert.equal(alerts.length, opening ? 2 : 0);
-  assert.equal((await db.query("select 1 from ops_events where kind = 'app_dms_stopped'")).rowCount, 2);
+  const crossings = await dmAlerts(db);
+  assert.deepEqual(crossings.map(f => [f.check, f.severity]), Array(2).fill(["camel_app_dm_ceiling", "critical"]));
+  assert.equal(new Set(crossings.map(f => f.key)).size, 2);
+  assert.equal((await reconcile(db, crossings)).opened.length, 1);
+  assert.equal((await notify(db, mail)).opened, 1);
+  assert.equal((await notify(db, mail)).opened, 0);
+  assert.equal(messages.length, 2);
 });
 
 test("each refusal counts; builder news groups rules and claims counts once per day per bot and rule", async () => {
@@ -370,12 +376,13 @@ for (const code of [20026, 340002, 40004]) test(`Discord ${code} stops only that
   assert.equal(classOf(alert!), opening ? "platform_fault" : "user_fault");
   assert.equal(alert?.severity, opening ? "critical" : "warn");
   await reconcile(db, [alert!]);
+  if (opening) await until(() => alerts.length >= 1);
   assert.equal(alerts.length, opening ? 1 : 0);
   assert.equal((await notify(db, mail)).opened, 0);
   assert.equal(alerts.length, opening ? 1 : 0);
   const { rows: [row] } = await db.query("select until, stopped_at from app_dm_stops where app = $1", [key]);
   if (opening) {
-    assert.equal(row.until, null);
+    assert.equal(row.until.getTime(), Date.UTC(9999, 11, 31));
     await db.query("update app_dm_stops set stopped_at = now() - interval '2 hours' where app = $1", [key]);
     await assert.rejects(client(pool(), key).post(path, { dm: !opening }), AppDmsStopped);
     assert.equal((await dmAlerts(db))[0]?.severity, "critical");
@@ -395,6 +402,7 @@ for (const code of [20026, 340002, 40004]) test(`Discord ${code} stops only that
   fake.handler = () => ({ status: 403, body: { code, message: "Denied again" } });
   await assert.rejects(remote.post(path, { dm: !opening }), { message: expected });
   assert.equal((await dmAlerts(db)).length, 1);
+  if (opening) await until(() => alerts.length >= 2);
   assert.equal(alerts.length, opening ? 2 : 0);
   assert.equal((await db.query("select 1 from ops_events where kind = 'app_dms_stopped'")).rowCount, 2);
   await resumeDmStop(db, key);
@@ -402,6 +410,7 @@ for (const code of [20026, 340002, 40004]) test(`Discord ${code} stops only that
 });
 
 test("a cached clear lasts at most ten seconds; local stops and their deadlines are shared by clients", async t => {
+  configureDmStops(db, []);
   let reads = 0;
   const observed = new AppDmStops({ query: (sql: string, values: unknown[]) => {
     reads++;
@@ -442,6 +451,7 @@ test("a stop aborts the action and fails even a best-effort ephemeral reply; the
   await assert.rejects(host(first, reaction).dm(ana, "Hi"), AppDmsStopped);
   assert.equal((await db.query("select * from discord_actions")).rowCount, 0);
   const { rows: [row] } = await db.query("select trigger from app_dm_stops where app = 'camel'");
+  await until(() => alerts.length > 0);
   assert.deepEqual(row.trigger, { kind: "bot", bot: "shared", name: "shared", owner, guild, code: 40004, message: "" });
   assert.ok(alerts[0].text.includes(`What set it off: a DM from the bot "shared" (shared), owned by ${owner}, in server ${guild}`));
   const warnings: string[] = [];
@@ -476,9 +486,10 @@ test("one urgent email for concurrent refusals, another for a new pause, includi
   await db.query("insert into credit_low_notices(user_id, day, balance, via, result) values($1,current_date,0,'dm','sent')", [owner]);
   await seed("dm", 1, "2 hours");
   await seed("dm", 1, "1 minute", "own");
-  await db.query("update discord_actions set dm_app = $1, camel_limited = false where bot = 'own'", [app]);
+  await db.query("update discord_actions set camel_limited = false");
   const source = { kind: "camel-builder" as const, person: ana };
   await Promise.all([alias, shared].map(stops => assert.rejects(stops.stop(20026, "Discord <refused>", source), AppDmsStopped)));
+  await until(() => alerts.length > 0);
   assert.equal(alerts.length, 1);
   const [first] = alerts;
   assert.equal(first.subject, "🚨 URGENT: Discord refused camelBot's DMs. All camelBot DMs are paused.");
@@ -492,6 +503,7 @@ test("one urgent email for concurrent refusals, another for a new pause, includi
   assert.match(first.html!, /<code>scripts\/ops.ts dms resume camel<\/code>/);
   assert.match(first.html!, /URGENT: camelBot DMs are paused/);
   await reconcile(db, await dmAlerts(db));
+  assert.equal(await sendDmPauseAlert(peer, mail), false);
   assert.equal((await notify(peer, mail)).opened, 0);
   const by = { by: "Alice", via: "ops-api" as const };
   assert.equal((await shared.pause("review", by)).changed, false);
@@ -499,39 +511,134 @@ test("one urgent email for concurrent refusals, another for a new pause, includi
   await shared.resume("reviewed", by);
   await sharedRest.post("/users/@me/channels");
   assert.equal((await alias.pause("check <portal>", by)).changed, true);
+  await until(() => alerts.length >= 2);
   assert.equal(alerts.length, 2);
-  assert.ok(alerts[1].text.startsWith("Paused by Alice: check <portal>\n"));
-  assert.ok(alerts[1].html!.includes("check &lt;portal&gt;"));
+  const manual = alerts[1];
+  const { rows: [pause] } = await db.query("select stopped_at from app_dm_stops where app = 'camel'");
+  const at = pause.stopped_at.toISOString();
+  assert.equal(manual.subject, "🚨 URGENT: camelBot's DMs are paused by Alice.");
+  const intro = `Alice paused every DM from camelBot at ${at.slice(11,19)} UTC on ${at.slice(0,10)}. Their reason: "check <portal>".`;
+  const impact = "Bots' DMs, camel-builder's replies in DMs, and account notices are paused. Bots in servers, slash commands, buttons and the website keep working.";
+  assert.deepEqual(manual.text.split("\n\n"), [intro, impact, ...first.text.split("\n\n").slice(2).filter(p => !p.startsWith("What set it off:"))]);
+  assert.ok(manual.html!.includes("URGENT: camelBot DMs are paused"));
+  assert.ok(manual.html!.includes("check &lt;portal&gt;"));
+  assert.doesNotMatch(manual.html!, /What set it off|anti-spam|Discord refused/);
   await assert.rejects(alias.check(), AppDmsStopped);
   await resumeDmStop(peer);
 });
 
-test("the watcher can deliver a missed urgent email and leaves a critical finding until resume", async () => {
+test("mail failures stay pending; competing retries send once and the critical finding lasts until resume", async () => {
   configureDmStops(db, []);
   await assert.rejects(new AppDmStops(db, "camel").stop(20026, "Denied"), AppDmsStopped);
   const findings = await dmAlerts(db);
   await reconcile(db, findings);
   assert.match((await digest(db)).text, /app_dms_stopped/);
-  const failed = { ...mail, mailer: { async send() { throw Object.assign(new Error("mail rejected"), { $metadata: { httpStatusCode: 429 } }); } } };
-  assert.equal((await notify(peer, failed)).opened, 0);
-  await Promise.all([notify(db, mail), notify(peer, mail)]);
+  for (const error of [new Error("credentials unavailable"), new Error("connection lost"),
+    new DOMException("deadline exceeded", "TimeoutError"),
+    ...[429, 503].map(httpStatusCode => Object.assign(new Error("SES refused"), { $metadata: { httpStatusCode } }))]) {
+    let attempted = false;
+    const failed = { ...mail, mailer: { async send() { attempted = true; throw error; } } };
+    assert.equal(await sendDmPauseAlert(peer, failed), false);
+    assert.ok(attempted);
+    assert.equal((await db.query("select detail->>'alert' as alert from ops_events where kind='app_dms_stopped'")).rows[0].alert, "pending");
+  }
+  const sent = await Promise.all([sendDmPauseAlert(db, mail), sendDmPauseAlert(peer, mail)]);
+  assert.equal(sent.filter(Boolean).length, 1);
   assert.equal(alerts.length, 1);
   assert.equal((await notify(db, mail)).opened, 0);
   await resumeDmStop(db);
   assert.deepEqual(await dmAlerts(db), []);
 });
 
-test("a lost mail acknowledgment cannot send the urgent email twice", async () => {
-  const lost = { ...mail, mailer: { async send(message: OutgoingMail) {
+test("a refused DM returns while its urgent email is still sending", { timeout: 15_000 }, async t => {
+  let sending = false, release!: () => void;
+  const held = new Promise<void>(resolve => { release = resolve; });
+  t.after(release);
+  configureDmStops(db, [], { ...mail, mailer: { async send(message) {
+    sending = true;
+    await held;
     alerts.push(message);
-    throw new Error("connection closed before the acknowledgment");
-  } } };
-  configureDmStops(db, [], lost);
+  } } });
+  fake.handler = () => ({ status: 403, body: { code: 20026, message: "Denied" } });
+  const path = "/users/@me/channels";
+  const refused = assert.rejects(sharedRest.post(path, { dmSource: { kind: "notice", notice: "hello" } }), AppDmsStopped);
+  try {
+    await until(() => sending);
+    await refused;
+    await assert.rejects(sharedRest.post(path), AppDmsStopped);
+    assert.equal(fake.requests.length, 1);
+    assert.equal(alerts.length, 0);
+    assert.equal(await sendDmPauseAlert(peer, mail), false, "a live claim belongs to the immediate sender");
+  } finally { release(); }
+  await until(() => alerts.length > 0);
+  assert.match(alerts[0].text, /^What set it off: an owner notice \(hello\)$/m);
+  await resumeDmStop(db);
+});
+
+test("an old node's Camel stop outlives its hour and its missing alert is retried before a failing watcher check", async t => {
+  // The insert and event are the only writes the old binary makes. Age them past event retention.
+  await db.query(`insert into app_dm_stops (app,code,until) values ('camel',340002,now() + interval '1 hour');
+    insert into ops_events (kind,subject,detail) values ('app_dms_stopped','camel','{"code":340002}');
+    update app_dm_stops set stopped_at = stopped_at - interval '60 days', until = until - interval '60 days';
+    update ops_events set at = at - interval '60 days' where kind = 'app_dms_stopped'`);
+  const cold = new AppDmStops(pool(), "camel");
+  await assert.rejects(cold.check(), (e: unknown) => e instanceof AppDmsStopped && e.until === null);
+  assert.equal((await activeDmStops(db))[0].until, null);
+  assert.equal((await dmAlerts(db))[0].severity, "critical");
+  await assert.rejects(cold.stop(40004), (e: unknown) => e instanceof AppDmsStopped && e.code === 340002);
+  await pruneOpsEvents(db);
+  let emailsAtCheck: number | undefined;
+  const query = peer.query.bind(peer);
+  t.mock.method(peer, "query", (sql: string, args?: unknown[]) => {
+    if (sql.includes("from bot_public_reports r join")) {
+      emailsAtCheck = alerts.length;
+      return Promise.reject(new Error("report check unavailable"));
+    }
+    return query(sql, args);
+  });
+  const ownership = new Ownership(db, { node: "watcher" });
+  const watcher = new OpsWatcher({ db: peer, ownership, mail });
+  try {
+    assert.equal(await watcher.run(), undefined);
+    assert.equal(emailsAtCheck, 1);
+    assert.equal(alerts.length, 1);
+    assert.match(alerts[0].text, /with code 340002/);
+    assert.equal(await sendDmPauseAlert(db, mail), false);
+  } finally {
+    watcher.stop();
+    await watcher.settled();
+    await ownership.close();
+  }
+  assert.equal((await resumeDmStop(db)).changed, true);
+  assert.equal((await db.query("select 1 from app_dm_stops")).rowCount, 0);
+});
+
+test("a crashed sender's claim lasts five minutes from claim time, even on an older pause", async () => {
+  configureDmStops(db, []);
   await assert.rejects(new AppDmStops(db, "camel").stop(20026), AppDmsStopped);
-  await reconcile(db, await dmAlerts(db));
-  assert.equal((await notify(db, mail)).opened, 0);
+  await db.query(`update app_dm_stops set stopped_at = stopped_at - interval '60 days';
+    update ops_events set at = at - interval '60 days' where kind = 'app_dms_stopped'`);
+  let sending = false, release!: () => void;
+  const held = new Promise<void>(resolve => { release = resolve; });
+  const stalled = sendDmPauseAlert(db, { ...mail, mailer: { async send() {
+    sending = true;
+    await held;
+    throw new Error("lost connection");
+  } } });
+  try {
+    await until(() => sending);
+    await pruneOpsEvents(db);
+    assert.equal(await sendDmPauseAlert(peer, mail), false);
+    const ageClaim = (minutes: number) => db.query(`update ops_events set detail = detail ||
+      jsonb_build_object('claimed_at',now() - make_interval(mins => $1)) where kind = 'app_dms_stopped'`, [minutes]);
+    await ageClaim(4);
+    assert.equal(await sendDmPauseAlert(peer, mail), false);
+    await ageClaim(6);
+    assert.equal(await sendDmPauseAlert(peer, mail), true);
+  } finally { release(); }
+  assert.equal(await stalled, false);
+  assert.equal(await sendDmPauseAlert(db, mail), false);
   assert.equal(alerts.length, 1);
-  assert.equal((await db.query("select detail->>'alert' as alert from ops_events where kind='app_dms_stopped'")).rows[0].alert, "unconfirmed");
   await resumeDmStop(db);
 });
 

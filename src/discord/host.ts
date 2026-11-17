@@ -1398,7 +1398,7 @@ export class DiscordBotHost implements DiscordHost {
     }
     let id: Snowflake | null = null;
     // A retried event's DM is asked again: its nonce gets the first one back rather than a second DM.
-    await this.#act({ guild, action: "dm", target: member, reason: null, camelLimited: rules.limited, dmApp: this.#ownApp ? this.#app : "camel" }, `sent a DM to user ${member}`, async () => {
+    await this.#act({ guild, action: "dm", target: member, reason: null, camelLimited: rules.limited }, `sent a DM to user ${member}`, async () => {
       const dmSource = { kind: "bot" as const, bot: this.#bot, guild };
       const channel = await this.#call("Send Messages", guild, () => this.#rest.post<{ id: Snowflake }>("/users/@me/channels", { dmSource, body: { recipient_id: member } }));
       if (!isSnowflake(channel?.id)) throw new Error("Discord didn't return the DM channel");
