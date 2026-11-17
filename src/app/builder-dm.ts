@@ -36,7 +36,8 @@ import type pg from "pg";
 import { endUserCredit, type AgentInput } from "@camelai/run";
 import type { Snowflake } from "../types.ts";
 import { BUILDER, ButtonStyle, ComponentType, DiscordApiError, MAX_APPS_PER_OWNER, MAX_IMAGE_BYTES, MADE_WITH_LINE, PROFILE_LIMITS, checkFiles, checkYourDms, containsToken, dmReplyTo, dmsClosed, escapeMarkdown, imageType, isDmsClosed, MessageFlags, openDm, ResponseType, snowflakeTime, type BotDirectory, type BuilderVia, type DiscordRest, type DmChat, type RawAttachment, type RawInteraction, type RawMessage, type RawUser, type BotProfileView, type ServerStatus } from "../discord/index.ts";
-import { MAX_MESSAGE, TURN_LIMIT_REPLY, builderDayUsed, choiceForm, dailyBuilderLimit, helloForm, led, resumeId, type Builder } from "../api/builder.ts";
+import { MAX_MESSAGE, TURN_LIMIT_REPLY, builderDayUsed, choiceForm, dailyBuilderLimit, helloForm, isAccountBanned, led, resumeId, type Builder } from "../api/builder.ts";
+import { ACCOUNT_BANNED, accountBanned } from "./bans.ts";
 import { MADE_WITH_OFF_CREDITS, MADE_WITH_OFF_DAYS, buyRow, premiumRefused, withStoreLink, type PaidCredits } from "./credit-skus.ts";
 import { typedApproval } from "../shared/card-answers.ts";
 import { maskSecrets, secretsHiddenNotice } from "../shared/secrets.ts";
@@ -533,9 +534,14 @@ const json = (body: unknown) => new Response(JSON.stringify(body), { headers: { 
 /** What a question input's card asks: each question with its options, up to the card's limits. */
 type Question = { question: string; header?: string; options: { label: string; description?: string }[]; multiSelect: boolean; allowOther: boolean };
 
+/** How often a banned account's DMs are answered (BuilderDm.accountFor): a flood of DMs gets one answer. */
+const BANNED_TOLD_MS = 10 * 60_000;
+
 export class BuilderDm {
   private readonly options: BuilderDmOptions;
   private readonly following = new Map<string, { controller: AbortController; done: Promise<void> }>();
+  /** When each banned account was last told so in its DMs (accountFor). */
+  private readonly bannedTold = new Map<string, number>();
   /** DMs held for the person's next one (receive), by channel and author, and how the first came. */
   private readonly gathering = new Map<string, { messages: RawMessage[]; first: number; timer: ReturnType<typeof setTimeout> | undefined; via?: BuilderVia }>();
   private timer?: ReturnType<typeof setTimeout>;
@@ -662,9 +668,29 @@ export class BuilderDm {
     const at = Math.min(snowflakeTime(first), Date.now());
     const given: Waiting = { channel: message.channel_id, text: read.text, attached: read.rest, ...(replyTo ? { replyTo } : {}), ...(via ? { via } : {}), at };
     if (!await this.sendable(author, given)) return;
-    await this.options.builder.discordUser(author);
+    // A banned account (src/app/bans.ts) is told so, once a message: nothing is kept, made or sent.
+    if (!await this.accountFor(author, given.channel)) return;
     const going = await this.hold(author, given);
     if (going) await this.deliver(author, going);
+  }
+
+  /**
+   * The person as a camel-bots user (Builder.discordUser), made on first use. False for a banned account: that is said
+   * in `channel` (when there is one, at most once in BANNED_TOLD_MS), and nothing else is done.
+   */
+  private async accountFor(user: RawUser, channel: Snowflake | null, options: { ref?: string; locale?: string | undefined } = {}): Promise<{ created: boolean } | false> {
+    try { return await this.options.builder.discordUser(user, options); }
+    catch (error) {
+      if (!isAccountBanned(error)) throw error;
+      console.log(JSON.stringify({ type: "builder_dm_banned", user: user.id }));
+      const now = Date.now();
+      if (channel && now - (this.bannedTold.get(user.id) ?? 0) >= BANNED_TOLD_MS) {
+        this.bannedTold.set(user.id, now);
+        if (this.bannedTold.size > 1000) this.bannedTold.delete(this.bannedTold.keys().next().value!);
+        await this.say(channel, ACCOUNT_BANNED);
+      }
+      return false;
+    }
   }
 
   /** Whether a DM can go to camel-builder at all: too big, too long or a bot token in it is said here, and goes nowhere. */
@@ -1025,7 +1051,9 @@ export class BuilderDm {
    * About me line test's readout (src/discord/bio-test.ts).
    */
   async create(user: RawUser, channel: Snowflake | null, idea?: string, guild: Snowflake | null = null, locale?: string): Promise<string> {
-    const { created } = await this.options.builder.discordUser(user, { ref: CAMEL_CREATE_REF, locale });
+    const account = await this.accountFor(user, null, { ref: CAMEL_CREATE_REF, locale });
+    if (!account) return ACCOUNT_BANNED;
+    const { created } = account;
     await recordCreateRun(this.options.db, { user: user.id, guild, newAccount: created })
       .catch(error => console.error(JSON.stringify({ type: "camel_create_run_failed", user: user.id, error: (error as Error).message })));
     let dm: Snowflake;
@@ -1071,7 +1099,7 @@ export class BuilderDm {
    * create run is kept: those count for the bio test). `locale`: the button's interaction's, for an account made now.
    */
   async about(user: RawUser, channel: Snowflake, bot: string, locale?: string): Promise<void> {
-    await this.options.builder.discordUser(user, { locale });
+    if (!await this.accountFor(user, channel, { locale })) return;
     // They talk to camel-builder from now on, as `/camel create` switches them (the switch box says so).
     if (this.options.dmChat) await this.options.dmChat.switchTo(user.id, channel, BUILDER);
     else await this.options.directory.switchDm(user.id, BUILDER);
@@ -1315,6 +1343,8 @@ export class BuilderDm {
     const user = interaction.member?.user ?? interaction.user;
     const [, kind, inputId, ...rest] = (interaction.data?.custom_id ?? "").split(":");
     if (!user || !inputId) return;
+    // A banned account's clicks do nothing (src/app/bans.ts): no card answered, no publish, no Terms.
+    if (await accountBanned(this.options.db, user.id)) return void await this.followUp(interaction, ACCOUNT_BANNED);
     if (kind === "p") return this.publishClick(interaction, user, inputId);
     if (kind === "try") return this.tryClick(interaction, user, inputId);
     if (kind === "t") return this.termsClick(interaction, user, inputId, rest[0] === "g");

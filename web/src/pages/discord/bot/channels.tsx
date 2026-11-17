@@ -142,19 +142,25 @@ export function ChannelsPanel({ bot, onAdd }: { bot: Bot; onAdd: () => void }) {
                 ? t("Someone added {name} to 1 other server with your link.", { name: bot.name })
                 : t("People added {name} to {count} other servers with your link.", { name: bot.name, count: whole(others, locale) })}
             </span>
-            <Button asChild variant="grey" className={small}>
-              <Link to="/bots/$botId" params={{ botId: bot.id }} search={{ tab: "share" }}>
-                {t("Open Share")}
-              </Link>
-            </Button>
+            {/* A banned bot has no Share tab. */}
+            {bot.banned ? null : (
+              <Button asChild variant="grey" className={small}>
+                <Link to="/bots/$botId" params={{ botId: bot.id }} search={{ tab: "share" }}>
+                  {t("Open Share")}
+                </Link>
+              </Button>
+            )}
           </li>
         ) : null}
       </ul>
-      <div>
-        <Button ref={add} variant="grey" size="sm" className="px-3.5" onClick={onAdd}>
-          <Plus />
-           <T source={"Add to a channel"} /></Button>
-      </div>
+      {/* Banned: it can't be added anywhere until the camelBots team lifts the ban. */}
+      {bot.banned ? null : (
+        <div>
+          <Button ref={add} variant="grey" size="sm" className="px-3.5" onClick={onAdd}>
+            <Plus />
+             <T source={"Add to a channel"} /></Button>
+        </div>
+      )}
       {bot.bindings.length ? <HowToUse bot={bot} /> : null}
     </div>
   );

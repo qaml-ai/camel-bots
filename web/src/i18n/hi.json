@@ -3655,5 +3655,10 @@
   "Moved to {at} of {count}.": "{count} में से {at} पर खिसकाया गया।",
   "Dropped {name}.": "{name} रखा गया।",
   "Put {name} back.": "{name} वापस रखा गया।",
-  "Row {at}": "पंक्ति {at}"
+  "Row {at}": "पंक्ति {at}",
+  "Banned by the camelBots team.": "camelBots की टीम ने इसे बैन किया है।",
+  "Banned by the camelBots team": "camelBots की टीम ने इसे बैन किया",
+  "The camelBots team lifted its ban": "camelBots की टीम ने बैन हटा दिया",
+  "This account can't use camelBots.": "यह अकाउंट camelBots का इस्तेमाल नहीं कर सकता।",
+  "This bot is banned by the camelBots team, so it stays off.": "camelBots की टीम ने इस बॉट को बैन किया है, इसलिए यह बंद रहेगा।"
 }

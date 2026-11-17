@@ -4,6 +4,7 @@ import type { Bots as BotsService } from "../api/bots.ts";
 import type { Drafts } from "../api/drafts.ts";
 import type { BotWorkers } from "../api/bot-workers.ts";
 import { ApiError, notFound } from "../api/http.ts";
+import { BOT_BANNED_REFUSAL, botBanned, botBannedError } from "../app/bans.ts";
 import type { Versions } from "../app/versions.ts";
 import { isPagePath, readCatalog, templateFiles, templateModule, TEMPLATES, type CatalogEntry } from "./assemble.ts";
 import { readChangelog, type Changelog, type ChangelogEntry } from "./changelog.ts";
@@ -342,6 +343,11 @@ export class TemplateUpdates {
       if (options.mode === "request" && options.user !== live.owner) throw notFound(`No bot ${bot}`);
       const nothing = (reasonCode: string, reason: string): ApplyResult => ({ plan, status: "nothing", reasonCode, reason });
       if (options.mode === "auto" && !this.enabled) return nothing("auto_off", "Automatic template updates are off.");
+      // A banned bot is never released (src/app/bans.ts): the sweep passes it by, and a person asking is told why.
+      if (await botBanned(this.options.db, bot)) {
+        if (options.mode === "request") throw botBannedError();
+        return nothing("banned", BOT_BANNED_REFUSAL);
+      }
       if (options.mode === "auto" && plan.alreadyTried) return nothing("already_tried", "This templates version already has a decision. It will not be tried automatically again.");
       if ("error" in loaded) return this.failed(plan, options.mode, loaded.error);
       if (["current", "not_template_bot", "no_source"].includes(plan.state)) return nothing(plan.reasonCode, plan.reason);
@@ -462,7 +468,8 @@ export class TemplateUpdates {
     const { rows } = await this.options.db.query<{ bot: string }>(`
       select b.bot from app_bots b join bot_releases r using (bot)
       left join template_update_checks c on c.bot = b.bot and c.to_templates = $1
-      where not exists (select 1 from template_updates u where u.bot = b.bot and u.to_templates = $1 and (${DECIDED}))
+      where b.banned_at is null
+        and not exists (select 1 from template_updates u where u.bot = b.bot and u.to_templates = $1 and (${DECIDED}))
         and (c.bot is null or (c.state not in ('current', 'not_template_bot') and c.checked_at <= now() - interval '6 hours'))
       order by c.checked_at asc nulls first, b.bot limit $2`, [this.templatesVersion, limit]);
     const results: ApplyResult[] = [];

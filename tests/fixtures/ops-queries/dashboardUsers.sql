@@ -50,7 +50,7 @@
       coalesce(bd.total, 0) as builder_messages_total, coalesce(bd.d7, 0) as builder_messages_7d, coalesce(bd.d30, 0) as builder_messages_30d,
       bd.first_day as first_builder_message_day, bd.last_day as last_builder_message_day, coalesce(ac.days, 0) as active_days_30d,
       ve.first_at as first_live_at, coalesce(ve.n, 0) as versions_published,
-      u.app_booted_at, u.country, u.locale,
+      u.app_booted_at, u.country, u.locale, u.banned_at,
       (select t.via from terms_agreements t where t.user_id = u.id order by t.agreed_at limit 1) as terms_via,
       -- A grant is deleted when it is revoked (or a refresh token is used twice): then its first message's day.
       coalesce((select min(g.created_at) from mcp_grants g where g.owner = u.id and g.resource = 'bots'),

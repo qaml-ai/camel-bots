@@ -314,9 +314,10 @@ test("the tools: read/write annotations, their schemas, and rows a dashboard cha
   const init = JSON.parse((await rpc("/ops/mcp", access_token, "initialize", { protocolVersion: "2025-06-18" })).text).result;
   assert.equal(init.serverInfo.name, "camelbots-ops");
   const { tools } = JSON.parse((await rpc("/ops/mcp", access_token, "tools/list")).text).result;
-  assert.deepEqual(tools.map((tool: any) => tool.name), [...OPS_TOOL_NAMES, "bot_code", "bot_changes", "builder_transcript", "manager_transcript", "reward_code_new", "customer_purchases", "customer_credit_ledger", "report_reply"]);
+  assert.deepEqual(tools.map((tool: any) => tool.name), [...OPS_TOOL_NAMES, "bot_code", "bot_changes", "builder_transcript", "manager_transcript", "reward_code_new", "ban", "customer_purchases", "customer_credit_ledger", "report_reply"]);
   for (const tool of tools) {
-    assert.deepEqual([tool.annotations.readOnlyHint, tool.annotations.destructiveHint, tool.annotations.openWorldHint], [!["reward_code_new", "report_reply"].includes(tool.name), false, false], tool.name);
+    // ban (src/app/bans.ts) is the one destructive write: it ends sessions and takes bots out of servers.
+    assert.deepEqual([tool.annotations.readOnlyHint, tool.annotations.destructiveHint, tool.annotations.openWorldHint], [!["reward_code_new", "ban", "report_reply"].includes(tool.name), tool.name === "ban", false], tool.name);
     assert.equal(tool.annotations.idempotentHint, tool.name !== "reward_code_new", tool.name);
     assert.equal(tool.inputSchema.type, "object", tool.name);
   }
@@ -355,7 +356,7 @@ test("the tools: read/write annotations, their schemas, and rows a dashboard cha
     first_live_at: (await db.query("select created_at from bot_versions where bot = 'b00000000000000e1'")).rows[0].created_at.toISOString(), versions_published: 1,
     // No agreement to the Terms (no sign-in page's button); she connected an MCP client to /mcp above (an /ops/mcp
     // grant doesn't count); the web app never said it started for her.
-    terms_via: null, app_booted_at: null, builder_sources: [],
+    terms_via: null, app_booted_at: null, banned_at: null, builder_sources: [],
     mcp_connected_at: (await db.query("select min(created_at) as at from mcp_grants where owner = $1 and resource = 'bots'", [EVE.id])).rows[0].at.toISOString(),
     // Her sign-in came with no Cloudflare country (not behind Cloudflare here), and her Discord said no locale.
     country: null, locale: null,
@@ -372,7 +373,7 @@ test("the tools: read/write annotations, their schemas, and rows a dashboard cha
   assert.deepEqual({ ...mochi, created: !!mochi.created, published: !!mochi.published, last_event: !!mochi.last_event }, {
     id: "b00000000000000e1", name: "mochi", owner: "Eve", owner_id: EVE.id, team: false, created: true, live_version: 1, published: true,
     runs_on: "own app: Mochi App", servers: 1, events_7d: 6, quiet_7d: 2, failed_7d: 2, heard_7d: 3, untracked_7d: 1, people_reached_7d: 2, people_reached_others_7d: 2,
-    last_event: true, paused: false, raised_safety_limits: null, database_mb: null,
+    last_event: true, paused: false, raised_safety_limits: null, database_mb: null, banned_at: null,
   });
   assert.deepEqual([row(bots, "name", "teambot").team, row(bots, "name", "teambot").runs_on, row(bots, "name", "teambot").live_version], [true, "shared camel app", null]);
   // A bot whose owner raised its safety limits says which.

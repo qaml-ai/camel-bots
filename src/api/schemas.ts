@@ -237,6 +237,7 @@ export const Bot = z.object({
   avatarColor: z.string().nullable().describe("The colour behind its emoji (#rrggbb); null: its emoji's own"),
   picture: z.string().nullable().describe("On the camel app: the picture uploaded for it (a path on this server), shown in place of its emoji; null: its emoji. Under its own app, its app's picture is its"),
   status: BotStatus.describe("draft: never released; paused: by its owner; error: its latest event failed; live otherwise"),
+  banned: z.literal(true).optional().describe("Banned by the camelBots team: paused (status paused) until the team lifts it, and nothing turns it back on, publishes, shares or adds it until then"),
   releasedVersion: z.number().int().nullable(),
   strangerPagesHidden: z.boolean().optional().describe("Its own app's released bot has one database and custom pages a server admin or member could see: those pages stay hidden in servers its owner and editors don't own"),
   draftChanged: z.boolean().describe("The draft differs from the released version (true when nothing is released)"),

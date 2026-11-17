@@ -44,8 +44,9 @@ export function releaseAnchors(messages: readonly ChatMessage[], bots: readonly 
   return new Map([...newest.values()].map((anchor) => [anchor.part, anchor]));
 }
 
-/** The card a bot shows after its anchor, as it is now: null for none. */
-export function releaseCard(bot: { releasedVersion: number | null; draftChanged: boolean; bindings: readonly unknown[] }, anchor: Anchor, dismissed: { publish: boolean; install: boolean }): "publish" | "install" | null {
+/** The card a bot shows after its anchor, as it is now: null for none, and always for a banned bot (it can't be published or added). */
+export function releaseCard(bot: { releasedVersion: number | null; draftChanged: boolean; bindings: readonly unknown[]; banned?: true }, anchor: Anchor, dismissed: { publish: boolean; install: boolean }): "publish" | "install" | null {
+  if (bot.banned) return null;
   const ahead = bot.releasedVersion === null || bot.draftChanged;
   if (ahead) return anchor.save && !dismissed.publish ? "publish" : null;
   return bot.bindings.length === 0 && !dismissed.install ? "install" : null;

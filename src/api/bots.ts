@@ -30,6 +30,7 @@ import { appHealth, avatarUrl } from "./apps.ts";
 import { CamelBot } from "./camel-bot.ts";
 import { reach, type Draft, type Drafts } from "./drafts.ts";
 import { botHistory, fromTo, recordChange, type BotChangeKind } from "./bot-changes.ts";
+import { assertBotNotBanned } from "../app/bans.ts";
 import { validateVoice } from "./voice-library.ts";
 import { ApiError, badRequest, notFound, tooMany } from "./http.ts";
 import { camelLookingName, PUBLIC_RESERVED_NAMES, PUBLIC_NAME_RESERVED } from "./public-links.ts";
@@ -810,7 +811,7 @@ export class Bots {
     const { rows } = await this.deps.db.query(`
       -- The last event recorded before the last 24 hours: their uses are after it, read on bot_events_bot from there.
       with day as (select coalesce((select id from bot_events where at <= now() - interval '24 hours' order by at desc limit 1), 0) as after)
-      select b.bot, d.name, coalesce(d.description, '') as description, b.avatar_emoji, b.avatar_color, b.picture_hash, b.paused, b.voice, r.version, b.updated_at,
+      select b.bot, d.name, coalesce(d.description, '') as description, b.avatar_emoji, b.avatar_color, b.picture_hash, b.paused, b.banned_at, b.voice, r.version, b.updated_at,
         (select ok from bot_events e where e.bot = b.bot order by e.id desc limit 1) as last_ok,
         -- When it was last used, and how often in the last 24 hours (LAST_USED_SQL): not what it ignored, nor most failures.
         (select e.at from bot_events e where e.bot = b.bot and ${LAST_USED_SQL("e")} order by e.id desc limit 1) as last_activity,
@@ -846,6 +847,8 @@ export class Bots {
       // Its uploaded picture, on Camel's app (under its own app, the app's picture is its).
       picture: row.app_id ? null : pictureUrl(row.bot, row.picture_hash),
       status: row.paused ? "paused" : row.version === null ? "draft" : row.last_ok === false ? "error" : "live",
+      // Banned by the team (src/app/bans.ts): always paused too.
+      ...(row.banned_at ? { banned: true as const } : {}),
       releasedVersion: row.version,
       ...(row.app_id && row.version !== null && row.released_manifest?.storage !== "server"
         && hasCustomPageForOthers(row.released_pages, row.released_manifest?.ui) ? { strangerPagesHidden: true } : {}),
@@ -1279,6 +1282,8 @@ export class Bots {
   async update(user: string, bot: string, input: { name?: string; description?: string; avatarEmoji?: string; avatarColor?: string | null; picture?: string | null; paused?: boolean; resumeSchedule?: string; voice?: string }) {
     // Its owner's or a collaborator's (a shared bot): a new name must be free among its owner's bots.
     const { owner } = await this.worked(user, bot);
+    // A banned bot (src/app/bans.ts) stays off. Renames and pictures are still allowed.
+    if (input.paused === false || input.resumeSchedule !== undefined) await assertBotNotBanned(this.deps.db, bot);
     const voice = input.voice === undefined ? undefined : botVoice(input.voice)?.id;
     if (input.voice !== undefined && !voice) throw badRequest(`voice: one of ${VOICE_LIST}`);
     if (input.description !== undefined && containsToken(input.description)) throw new ApiError(400, "token_in_text", TOKEN_IN_PUBLIC_TEXT);
@@ -1310,7 +1315,7 @@ export class Bots {
       catch (error) { throw this.conflict(error); }
     }
     await this.deps.db.query(`
-      update app_bots set avatar_emoji = coalesce($2, avatar_emoji), paused = coalesce($3, paused),
+      update app_bots set avatar_emoji = coalesce($2, avatar_emoji), paused = case when banned_at is not null then true else coalesce($3, paused) end,
         avatar_color = case when $4 then $5 else avatar_color end,
         picture = case when $6 then $7::bytea else picture end, picture_type = case when $6 then $8 else picture_type end,
         picture_hash = case when $6 then $9 else picture_hash end, voice = coalesce($10, voice), updated_at = now()
@@ -1409,6 +1414,8 @@ export class Bots {
    */
   async remove(user: string, bot: string, via: DeletedBot["via"]) {
     const { previewGeneration } = await this.owned(user, bot);
+    // A banned bot is kept as it is, for the team (src/app/bans.ts).
+    await assertBotNotBanned(this.deps.db, bot);
     // Noted first, before the bot leaves camel-builder's /bot and its list: a turn under way that looks for it then hears
     // who deleted it, not "No bot". A note can't fail the delete. A delete that fails while the bot's profile is still
     // there (camel-builder still finds it) takes its note back; asked again, it notes it again.
@@ -1489,6 +1496,7 @@ export class Bots {
    */
   async move(user: string, bot: string, app: string | null) {
     await this.owned(user, bot);
+    await assertBotNotBanned(this.deps.db, bot);
     const was = await this.deps.admin.directory.bot(bot);
     const left = was?.app ?? null;
     if (app) {
@@ -2020,6 +2028,8 @@ export class Bots {
   async preview(user: { id: string; name: string }, bot: string, input: PreviewInput, options: { draft?: Draft; actor?: PreviewActor; clientId?: string; alarm?: PreviewSchedule } = {}): Promise<PreviewRun & { requires?: string[] }> {
     // A shared bot's collaborator too, in its test server as they see it (their roles there: src/app/server-copy.ts).
     const { previewGeneration } = await this.worked(user.id, bot);
+    // A banned bot doesn't run, in a test channel either (src/app/bans.ts).
+    await assertBotNotBanned(this.deps.db, bot);
     const copied = await this.deps.copies?.read(user.id, bot).catch(() => null);
     const copy = copied?.copy ?? null;
     const guild = copy?.guild ?? PREVIEW_GUILD;
@@ -2748,6 +2758,8 @@ export class Bots {
    * taken one releases nothing). A heal also checks its scope and live base.
    */
   async release(bot: string, version?: number, user?: string, healBase?: number, label?: string) {
+    // Before a version is made. publish checks again.
+    await assertBotNotBanned(this.deps.db, bot);
     let number = version;
     let warnings: string[];
     if (label !== undefined) await this.checkLabel(bot, label, version);
@@ -2816,6 +2828,7 @@ export class Bots {
   async releaseSources(bot: string, files: Record<string, string>, options: {
     user?: string; expectedVersion: number; beforePublish?: () => Promise<void>; unchangedManifest?: boolean; removed?: readonly string[];
   }) {
+    await assertBotNotBanned(this.deps.db, bot);
     const { rows: [base] } = await this.deps.db.query("select snapshot, manifest from bot_versions where bot = $1 and version = $2", [bot, options.expectedVersion]);
     if (!base?.snapshot) throw new ApiError(503, "source_unavailable", "The live version's source snapshot was not recorded.");
     let changes!: ReturnType<typeof manifestChanges>;
@@ -2867,7 +2880,9 @@ export class Bots {
     return true;
   }
 
+  /** Every release, template update and rollback publishes here: never a banned bot (src/app/bans.ts). */
   private async publish(bot: string, version: number, healBase?: number) {
+    await assertBotNotBanned(this.deps.db, bot);
     const target = await this.deps.versions.get(bot, version);
     if (target) {
       const problem = await this.storageProblem(bot, target.manifest) ?? await publicStorageProblem(this.deps.db, bot, target.manifest);
@@ -2894,6 +2909,7 @@ export class Bots {
    * builder's draft, so the builder starts from what runs.
    */
   async rollback(bot: string, version: number, user: string, options: { expectedVersion?: number; beforePublish?: () => Promise<void>; restoreIf?: (version: number) => Promise<boolean> } = {}) {
+    await assertBotNotBanned(this.deps.db, bot);
     const [target, { rows: [recorded] }] = await Promise.all([
       this.deps.versions.get(bot, version),
       this.deps.db.query("select snapshot, source_hash from bot_versions where bot = $1 and version = $2", [bot, version]),
@@ -3006,6 +3022,8 @@ export class Bots {
    * `save` commits public consent with the binding, after Discord checks; it does only database work.
    */
   async bind(bot: string, guild: string, channel: string | string[] | typeof ALL_CHANNELS, options: { voice?: boolean; auto?: boolean; by?: string; public?: boolean; save?: () => Promise<void> } = {}) {
+    // Every add to a server or channel comes here (add, the web, camel-builder, public links): never a banned bot's.
+    await assertBotNotBanned(this.deps.db, bot);
     const all = channel === ALL_CHANNELS;
     const wanted = all ? [] : [...new Set(typeof channel === "string" ? [channel] : channel)];
     if (!all && !wanted.length) throw badRequest("Name a channel to add the bot to");
@@ -3065,6 +3083,8 @@ export class Bots {
    * when it isn't in Discord and there are changes to publish (adding a channel to a live bot changes nothing else).
    */
   async add(user: string, bot: string, guild: string, channel: string | typeof ALL_CHANNELS, options: { auto?: boolean } = {}) {
+    // Before its release. bind checks again.
+    await assertBotNotBanned(this.deps.db, bot);
     const current = await this.get(user, bot);
     // Every channel by its app's joining (`joined`) isn't a place picked: a channel picked there replaces it.
     const there = current.bindings.find(binding => binding.guildId === guild && ((binding.allChannels && !binding.joined) || binding.channelId === channel));
