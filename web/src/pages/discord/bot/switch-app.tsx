@@ -7,11 +7,14 @@ import { toast } from "sonner";
 import { api, ApiError, type Bot, type DiscordApp } from "@/api";
 import { appsUnavailable, errorText, keys, storeApp, storeBot, useAppGuilds, useApps, useBots, useCamelBot, useGuilds, useServerProfile } from "@/api/queries";
 import { BotPicture } from "@/components/discord/bot-picture";
+import { CamelLimitsNote } from "@/components/discord/camel-limits-note";
+import { CamelAvatar } from "@/components/discord/camel-mark";
 import { TokenField } from "@/components/discord/token-field";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { MAX_APPS } from "@/lib/app-setup";
 import { switchPlan } from "@/lib/bot-settings";
+import { commandText } from "@/lib/commands";
 import { otherLooks } from "@/lib/look-shown";
 import { cn } from "@/lib/utils";
 import { useFirstCommand } from "./channels";
@@ -57,7 +60,7 @@ function switchNotes(from: Bot["app"], to: DiscordApp | null, hasLook: boolean, 
   const was = from?.name ?? camelBot;
   if (!from && to)
     return hasLook
-      ? [translateText("Replies come from {value1}, with its name and picture everywhere, DMs too.", { value1: String(to.name) })]
+      ? [translateText("Replies come from {value1}, with its name and picture everywhere, DMs too.", { value1: String(to.name) }), "Its look in Discord stays saved: switch back to Camel's app and it's used again."]
       : [translateText("Replies come from {value1} instead of {value2}, everywhere, DMs too.", { value1: String(to.name), value2: String(camelBot) })];
   if (from && !to)
     return [
@@ -237,6 +240,15 @@ function Picker({ bot, onClose }: { bot: Bot; onClose: () => void }) {
   if (step === "app") {
     const cmd = command ?? "help";
     const rows = [
+      // Back on Camel's app it keeps its name, and its commands go under it.
+      {
+        id: CAMEL,
+        picture: <CamelAvatar className="size-10" />,
+        name: <><T source={"Camel's app"} /></>,
+        sub: translateText("Custom name and picture in your servers. Commands like {value1}.", { value1: String(commandText({ name: bot.name, app: null }, cmd)) }),
+        pickable: true,
+        app: null as DiscordApp | null,
+      },
       ...all.map((app) => {
         const user = usedBy(app);
         const sub =
@@ -335,6 +347,8 @@ function Picker({ bot, onClose }: { bot: Bot; onClose: () => void }) {
                       {row.id === current ? <span className="rounded bg-secondary px-1.5 py-px text-[11px] font-bold"><T source={"Current"} /></span> : null}
                     </span>
                     <span className="text-[13px] text-muted-foreground">{row.sub}</span>
+                    {/* What Camel's app limits and an own app doesn't (docs/operations/camel-app-rules.md). */}
+                    {row.id === CAMEL ? <CamelLimitsNote className="mt-0.5" /> : null}
                   </span>
                 </button>
                 {on && row.app && row.id !== current && row.app.status === "needs_token" ? (
@@ -422,6 +436,8 @@ function Picker({ bot, onClose }: { bot: Bot; onClose: () => void }) {
     const was = before ?? { name: bot.name, app: bot.app };
     const plan = switchPlan(was, target, command, others);
     const notes = switchNotes(was.app, target, hasLook, camel.name);
+    // Its name stays the app's back on Camel's app: its old name doesn't come back (src/api/bots.ts, `move`).
+    const back = command ? commandText({ name: plan.name, app: null }, command) : null;
     const stands = move.isError ? movedAnyway(move.error) : null;
     body = (
       <>
@@ -440,6 +456,18 @@ function Picker({ bot, onClose }: { bot: Bot; onClose: () => void }) {
                 <>
                   {was.name}  <T source={"will be renamed"} /> <strong className="text-dc-strong">{plan.name}</strong><T source={", after its Discord app's name. It follows the app's name from then on."} /></>
               )}
+              {target ? (
+                <>
+                  {" "}
+                   <T source={"If you switch back to Camel's app later, it stays"} /> {plan.name}
+                  {back ? (
+                    <>
+                      {" "}
+                      (<code className="font-mono text-[13px] text-dc-strong">{back}</code>)
+                    </>
+                  ) : null}{" "}
+                   <T source={"unless you rename it in Settings."} /></>
+              ) : null}
             </li>
           ) : null}
           {notes.map((note) => (

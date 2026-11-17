@@ -337,7 +337,7 @@ test("a page's member lookups fill at most half of the bot's action window, and 
     await directory.upsertBot({ id: "bot", name: "bot" });
     await directory.bind("bot", G, [C]);
     const limiter = new SendLimiter({ limit: 4 });
-    const dispatcher = new Dispatcher({ db: { query: async () => ({ rows: [] }) }, versions: { releasedMetadata: async () => null },
+    const dispatcher = new Dispatcher({ db: {}, versions: { releasedMetadata: async () => null },
       discord: { rest: new DiscordRest({ token: "t", baseUrl: fake.url, timeoutMs: 10_000, maxRetries: 0 }), applicationId: "500000000000000001", directory, limiter } } as any);
     const event = pageEvent({ bot: "bot", op: "data", name: "messages", args: {}, callId: "kit3-share-1" }, { user: { id: U, name: "Owner" }, rights: "manager", guild: { id: G, name: "Test" }, surface: "web", preview: false });
     for (let i = 0; i < 2; i++) assert.equal(await dispatcher.pageMember(event, {} as any, M), "Alex");

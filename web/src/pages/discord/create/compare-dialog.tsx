@@ -1,5 +1,6 @@
 import { translate as translateText } from "@/i18n";
 import { useI18n as useMessageTranslation } from "@/i18n";
+import { CAMEL_APP_RULES } from "@shared/camel-app-rules";
 import { Check, ChevronDown, KeyRound, Link as LinkIcon } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { CamelBotProfile } from "@/api";
@@ -77,13 +78,33 @@ const Chip = ({ children }: { children: ReactNode }) => (
 
 const Text = ({ children }: { children: ReactNode }) => <span className="inline-flex flex-wrap items-center gap-1.5 text-dc-strong">{children}</span>;
 
+/** A row's label, and for each option a small Discord-style example (null: nothing to show) and one sentence. */
 interface Row {
   label: string;
   camel: [ReactNode, string];
   own: [ReactNode, string];
 }
 
-function rows(who: Who, kind: KindInfo): Row[] {
+/** Camel's app's DM, invite and kick limits (src/shared/camel-app-rules.ts): words only, nothing to picture. */
+function limitRows(): Row[] {
+  const rules = CAMEL_APP_RULES;
+  return [
+    {
+      label: "DMs",
+      camel: [null, translateText("To you, the server's owner, and people who used the bot in the last {days} days. Up to {perHour} an hour.", { days: rules.dmUsedWithinDays, perHour: rules.dmPerHour })],
+      own: [null, "To anyone in your servers"],
+    },
+    { label: "Invite links in DMs", camel: [null, "Not allowed"], own: [null, "Allowed"] },
+    {
+      label: "Kicks and bans",
+      camel: [null, translateText("Up to {perHour} an hour and {perDay} a day", { perHour: rules.kickBanPerHour, perDay: rules.kickBanPerDay })],
+      own: [null, "No extra limit"],
+    },
+  ];
+}
+
+/** Every row, in order: the first four show at first, the rest under "More differences". */
+export function compareRows(who: Who, kind: KindInfo): Row[] {
   const { name, appName } = who;
   const command = kind.command.name;
   const camelBot = who.camel.name;
@@ -135,6 +156,8 @@ function rows(who: Who, kind: KindInfo): Row[] {
         "Make it on Discord's developer site (about 5 minutes), then paste its token here once. A token is the key Discord gives you for your app. If you ever make a new one there, paste that too.",
       ],
     },
+    // First under "More differences": what Camel's app limits and your own app doesn't.
+    ...limitRows(),
     {
       label: "Slash commands",
       camel: [<Pill>{`/${name} ${command}`}</Pill>, "Commands start with your bot's name, so several Camel bots can share a server."],
@@ -214,7 +237,8 @@ const GRID = "grid grid-cols-[150px_minmax(0,1fr)_minmax(0,1fr)] gap-5 px-1 max-
 
 /**
  * "See every difference": the four differences that matter most, then the rest one click away. Each row has a plain
- * label, and for each option a small Discord-style example and one sentence. The column headers stick while it scrolls.
+ * label, and for each option a small Discord-style example and one sentence (Camel's app's limits: the sentence only).
+ * The column headers stick while it scrolls.
  * Choosing an option picks it on step 2 and closes the dialog.
  */
 export function CompareDialog({ open, onOpenChange, app, onChoose, who, kind, trigger }: {
@@ -235,7 +259,7 @@ export function CompareDialog({ open, onOpenChange, app, onChoose, who, kind, tr
   useEffect(() => {
     if (more) fifth.current?.focus();
   }, [more]);
-  const all = rows(who, kind);
+  const all = compareRows(who, kind);
   const shown = more ? all : all.slice(0, 4);
   return (
     <Dialog
@@ -267,7 +291,7 @@ export function CompareDialog({ open, onOpenChange, app, onChoose, who, kind, tr
             <span><T source={"Your own app"} /></span>
           </div>
           {shown.map((row, index) => (
-            <section key={translateText(row.label)} aria-label={translateText(row.label)} className={cn(GRID, "py-3.5", index > 0 && "border-t")}>
+            <section key={row.label} aria-label={translateText(row.label)} className={cn(GRID, "py-3.5", index > 0 && "border-t")}>
               <h3 ref={index === 4 ? fifth : undefined} tabIndex={-1} className="text-sm font-semibold text-dc-strong outline-none">
                 {translateText(row.label)}
               </h3>
@@ -275,7 +299,7 @@ export function CompareDialog({ open, onOpenChange, app, onChoose, who, kind, tr
                 <div key={key} className="grid content-start gap-2">
                   {/* Under the column headers on wider screens, so screen readers still hear which option it is. */}
                   <span className="sr-only text-[11.5px] font-bold text-muted-foreground uppercase max-md:not-sr-only max-md:block">{translateText(label)}</span>
-                  <div className="flex min-h-[34px] items-center rounded-lg bg-dc-window px-2.5 py-2 text-[13.5px]">{row[key][0]}</div>
+                  {row[key][0] ? <div className="flex min-h-[34px] items-center rounded-lg bg-dc-window px-2.5 py-2 text-[13.5px]">{row[key][0]}</div> : null}
                   <p className="text-[13.5px] text-foreground">{translateText(row[key][1])}</p>
                 </div>
               ))}

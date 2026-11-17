@@ -3661,11 +3661,13 @@
   "The camelBots team lifted its ban": "camelBotsチームが利用停止を解除しました",
   "This account can't use camelBots.": "このアカウントはcamelBotsを使えません。",
   "This bot is banned by the camelBots team, so it stays off.": "このボットはcamelBotsチームによって利用停止されているため、オフのままです。",
-  "Your bot, your Discord app": "あなたのボット、あなたのDiscordアプリ",
-  "New bots need a Discord application you own. We guide you through creating it and connecting it securely. Camel handles the code and hosting.": "新しいボットには、あなたが所有するDiscordアプリケーションが必要です。作成と安全な接続を手順に沿ってご案内します。コードとホスティングはCamelが担当します。",
-  "{value1} already runs one of your bots, and one app runs one bot. Use another Discord application.": "{value1}はすでにあなたのボットを実行しています。1つのアプリで実行できるボットは1つです。別のDiscordアプリケーションを使ってください。",
-  "Your description is saved in this tab. Try again later, or use Get help.": "説明はこのタブに保存されています。後でもう一度試すか、ヘルプをご利用ください。",
-  "You have reached the connected-app limit. Use an available app below, or remove an unused app in Settings before connecting another.": "接続できるアプリの上限に達しました。下の利用可能なアプリを使うか、設定で未使用のアプリを削除してから別のアプリを接続してください。",
-  "{value1} is removed. {value2} keeps its code and versions. Connect another Discord app to use it again.": "{value1}を削除しました。{value2}のコードとバージョンは保持されます。再び使うには別のDiscordアプリを接続してください。",
-  "keeps its code and versions. Connect another Discord app to use it again.": "のコードとバージョンは保持されます。再び使うには別のDiscordアプリを接続してください。"
+  "DMs only go to people who used your bot, and it can kick or ban up to {perHour} people an hour.": "DMはボットを使った人にだけ届きます。キックまたはBANできるのは1時間に{perHour}人までです。",
+  "No Camel's app limits on DMs or kicks": "DMやキックにCamelのアプリの制限なし",
+  "To you, the server's owner, and people who used the bot in the last {days} days. Up to {perHour} an hour.": "あなた、サーバーのオーナー、過去{days}日以内にボットを使った人に送れます。1時間に{perHour}通まで。",
+  "To anyone in your servers": "あなたのサーバーの誰にでも",
+  "Invite links in DMs": "DMでの招待リンク",
+  "Allowed": "許可されています",
+  "Kicks and bans": "キックとBAN",
+  "Up to {perHour} an hour and {perDay} a day": "1時間に{perHour}回、1日に{perDay}回まで",
+  "No extra limit": "追加の制限なし"
 }

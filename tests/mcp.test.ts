@@ -199,8 +199,6 @@ test("MCP over OAuth: discovery, registration, password and Discord sign-in, con
   const created = await creating;
   assert.ok(!created.isError, created.content[0].text);
   const bot = created.structuredContent.bot;
-  // Keep this shared-app OAuth/install lifecycle a legacy bot fixture.
-  await db.query("update app_bots set own_app_required = false where bot = $1", [bot.id]);
   assert.deepEqual([bot.name, bot.emoji, bot.status, created.structuredContent.builder.status, created.structuredContent.builder.reply], ["dice-roller", "🎲", "draft", "done", "Built @dice-roller: try /dice-roller roll 2d6."]);
   const firstPrompt = camelRun.agent(agentKey)!.prompts[0];
   assert.deepEqual([firstPrompt.from?.id, firstPrompt.metadata], [REVIEWER.user, { via: "app" }]);

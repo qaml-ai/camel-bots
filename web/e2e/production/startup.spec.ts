@@ -170,7 +170,7 @@ for (const [termsAgreed, phone] of [[true, false], [false, false], [true, true],
         return route.fulfill({ status: 204 });
       }
       if (path === "/api/me") return route.fulfill({ json: { id: "new-user", name: "Nova", avatarUrl: null, termsAgreed } });
-      if (path === "/api/bots" || path === "/api/apps") return route.fulfill({ json: [] });
+      if (path === "/api/bots") return route.fulfill({ json: [] });
       unexpected.push(`${request.method()} ${path}`);
       return route.fulfill({ status: 500, json: { error: "Unexpected test request" } });
     });

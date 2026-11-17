@@ -199,7 +199,7 @@ test("the list of servers failing: why, with Try again, never the help for havin
   await expect(dialog.getByRole("alert")).toHaveCount(0);
 });
 
-test("an app deleted on Discord: removing it keeps the bot and asks for a replacement application", async ({ page }) => {
+test("an app deleted on Discord: the notice says so, and Remove app moves the bot to Camel's app, in no server", async ({ page }) => {
   await page.goto("/bots/bot_pebble?mock=app-deleted&fast");
   await expect(page.locator("main > div").first()).toContainText("Discord app deleted");
   await expect(notice(page, "Pebble was deleted on Discord, so pebble can't answer under it. Remove it here: pebble keeps its code and history, and the app no longer counts toward your 5.")).toBeVisible();
@@ -211,7 +211,7 @@ test("an app deleted on Discord: removing it keeps the bot and asks for a replac
   await expect(page.getByRole("button", { name: "Remove app…" })).toBeFocused();
   await page.getByRole("button", { name: "Remove app…" }).click();
   await confirm.getByRole("button", { name: "Remove it" }).click();
-  await expect(page.getByText("Pebble is removed. pebble keeps its code and versions. Connect another Discord app to use it again.")).toBeVisible();
+  await expect(page.getByText("Pebble is removed. pebble is on Camel's app now, in no server yet: add it to Discord to use it again.")).toBeVisible();
   await expect(notice(page, /was deleted on Discord/)).toHaveCount(0);
   await expect(page.locator("main > div").first()).not.toContainText("Discord app deleted");
 });
@@ -303,7 +303,7 @@ test("a token Discord stopped accepting: Remove app is offered too (the app may 
   const confirm = page.getByRole("group", { name: "Remove Pebble?" });
   await expect(confirm).toContainText("pebble keeps its code and versions");
   await confirm.getByRole("button", { name: "Remove it" }).click();
-  await expect(page.getByText("Pebble is removed. pebble keeps its code and versions. Connect another Discord app to use it again.")).toBeVisible();
+  await expect(page.getByText("Pebble is removed. pebble is on Camel's app now, in no server yet: add it to Discord to use it again.")).toBeVisible();
   await expect(notice(page, /Discord stopped accepting/)).toHaveCount(0);
 });
 
@@ -360,12 +360,12 @@ test("an app that's turned off: Switch app opens the Switch app picker", async (
   await page.getByRole("button", { name: "Switch app" }).click();
   const dialog = page.getByRole("dialog", { name: "Switch juniper's app" });
   await expect(dialog.getByRole("radio", { name: /^Juniper/ })).toHaveAttribute("aria-checked", "true");
-  await expect(dialog.getByRole("radio", { name: /^Camel's app/ })).toHaveCount(0);
-  await dialog.getByRole("radio", { name: /^Connect your own app/ }).click();
-  await expect(dialog.getByLabel("Bot token")).toBeVisible();
-  await expect(dialog.getByRole("button", { name: "Continue" })).toBeDisabled();
-  await dialog.getByRole("button", { name: "Cancel" }).click();
-  await expect(notice(page, "Its Discord app is turned off, so juniper isn't answering. Switch to another app to keep it going.")).toBeVisible();
+  await dialog.getByRole("radio", { name: /^Camel's app/ }).click();
+  await dialog.getByRole("button", { name: "Continue" }).click();
+  await dialog.getByRole("button", { name: "Switch to Camel's app" }).click();
+  await expect(dialog.getByText("Done. It now uses Camel's app. It keeps its channels.")).toBeVisible();
+  await dialog.getByRole("button", { name: "Done" }).click();
+  await expect(notice(page, /turned off/)).toHaveCount(0);
 });
 
 test("an own app that isn't in the bot's server: Add to server on Discord, and the notice goes once it's there", async ({ page, context }) => {
