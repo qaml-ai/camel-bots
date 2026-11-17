@@ -98,8 +98,8 @@ export function forgetWords(storage: WordsStore | null): void {
   }
 }
 
-/** Every new bot connects its own app, including visits restored from the old shared-app flow. */
-export const flowSteps = (_app: AppChoice): FlowStep[] => ["describe", "app", "connect", "name"];
+/** Camel's app: 3 steps. Your own app adds "Connect your Discord app": 4. */
+export const flowSteps = (app: AppChoice): FlowStep[] => (app === "own" ? ["describe", "app", "connect", "name"] : ["describe", "app", "name"]);
 
 /** For the progress dots' labels. */
 export const STEP_LABEL: Record<FlowStep, string> = {
@@ -116,7 +116,7 @@ export const STEP_LABEL: Record<FlowStep, string> = {
 export function reachableStep(asked: FlowStep | undefined, draft: Pick<FlowDraft, "words" | "app" | "described">, connected = false): FlowStep {
   const steps = flowSteps(draft.app);
   const at = asked ? steps.indexOf(asked) : 0;
-  // An unrecognized step goes back to the application overview.
+  // A step this choice doesn't have (connect, on Camel's app): back to the choice.
   if (at < 0) return "app";
   for (const step of steps.slice(0, at)) {
     if (step === "describe" && (!draft.words.trim() || draft.described === false)) return step;

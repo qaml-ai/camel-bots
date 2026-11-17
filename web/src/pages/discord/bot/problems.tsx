@@ -4,6 +4,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ExternalLink, Info, Loader2, TriangleAlert } from "lucide-react";
 import { useEffect, useId, useRef, useState, type ReactNode, type RefObject } from "react";
 import { toast } from "sonner";
+import { knownNameRefusal } from "@shared/known-names";
 import { api, type Bot, type DiscordApp } from "@/api";
 import { errorText, keys, useApp, useUpdateBot } from "@/api/queries";
 import { TokenField } from "@/components/discord/token-field";
@@ -226,8 +227,14 @@ export function RemoveApp({ bot, appId, app, onRemoved, label = "Remove app…",
       // Its page too (publicLinkKey): off its own app, it has the page only Camel's app link gives, and Settings' switch.
       await Promise.all([client.invalidateQueries({ queryKey: keys.bot(bot.id), exact: true }), client.invalidateQueries({ queryKey: keys.bots, exact: true }),
         client.invalidateQueries({ queryKey: keys.publicLink(bot.id) })]);
+      // A name from its app that's a well-known bot's gives way to another on Camel's app, where it's the command: say so.
       const now = client.getQueryData<Bot>(keys.bot(bot.id))?.name ?? bot.name;
-      toast.success(translateText("{value1} is removed. {value2} keeps its code and versions. Connect another Discord app to use it again.", { value1: String(app), value2: String(now) }));
+      const known = now === bot.name ? null : knownNameRefusal(bot.name);
+      toast.success(
+        known
+          ? translateText("{value1} is removed. {value2} is {value3}, so on Camel's app your bot is now {value4}, and its command is /{value5}. You can change it in Settings, and add it to Discord to use it again.", { value1: String(app), value2: String(bot.name), value3: String(known.is), value4: String(now), value5: String(now) })
+          : translateText("{value1} is removed. {value2} is on Camel's app now, in no server yet: add it to Discord to use it again.", { value1: String(app), value2: String(now) }),
+      );
     },
   });
   if (!sure)
@@ -239,7 +246,7 @@ export function RemoveApp({ bot, appId, app, onRemoved, label = "Remove app…",
   return (
     <div role="group" aria-label={translateMessage("Remove {value1}?", { value1: app })} className="grid basis-full gap-2 rounded-md border border-destructive/40 bg-destructive/8 px-3 py-2.5 text-sm">
       <p id={question}>
-        <strong className="text-dc-strong"><T source={"Remove"} /> {app}  <T source={"from Camel?"} /></strong> {bot.name}  <T source={"keeps its code and versions. Connect another Discord app to use it again."} /></p>
+        <strong className="text-dc-strong"><T source={"Remove"} /> {app}  <T source={"from Camel?"} /></strong> {bot.name}  <T source={"keeps its code and versions, and moves to Camel's app, in no server: add it to Discord again, or switch it to another of your apps."} /></p>
       {remove.isError ? (
         <p role="alert" className="text-[13px] text-dc-red-text">
           {errorText(remove.error)}

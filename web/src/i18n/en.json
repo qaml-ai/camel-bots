@@ -3661,11 +3661,13 @@
   "The camelBots team lifted its ban": "The camelBots team lifted its ban",
   "This account can't use camelBots.": "This account can't use camelBots.",
   "This bot is banned by the camelBots team, so it stays off.": "This bot is banned by the camelBots team, so it stays off.",
-  "Your bot, your Discord app": "Your bot, your Discord app",
-  "New bots need a Discord application you own. We guide you through creating it and connecting it securely. Camel handles the code and hosting.": "New bots need a Discord application you own. We guide you through creating it and connecting it securely. Camel handles the code and hosting.",
-  "{value1} already runs one of your bots, and one app runs one bot. Use another Discord application.": "{value1} already runs one of your bots, and one app runs one bot. Use another Discord application.",
-  "Your description is saved in this tab. Try again later, or use Get help.": "Your description is saved in this tab. Try again later, or use Get help.",
-  "You have reached the connected-app limit. Use an available app below, or remove an unused app in Settings before connecting another.": "You have reached the connected-app limit. Use an available app below, or remove an unused app in Settings before connecting another.",
-  "{value1} is removed. {value2} keeps its code and versions. Connect another Discord app to use it again.": "{value1} is removed. {value2} keeps its code and versions. Connect another Discord app to use it again.",
-  "keeps its code and versions. Connect another Discord app to use it again.": "keeps its code and versions. Connect another Discord app to use it again."
+  "DMs only go to people who used your bot, and it can kick or ban up to {perHour} people an hour.": "DMs only go to people who used your bot, and it can kick or ban up to {perHour} people an hour.",
+  "No Camel's app limits on DMs or kicks": "No Camel's app limits on DMs or kicks",
+  "To you, the server's owner, and people who used the bot in the last {days} days. Up to {perHour} an hour.": "To you, the server's owner, and people who used the bot in the last {days} days. Up to {perHour} an hour.",
+  "To anyone in your servers": "To anyone in your servers",
+  "Invite links in DMs": "Invite links in DMs",
+  "Allowed": "Allowed",
+  "Kicks and bans": "Kicks and bans",
+  "Up to {perHour} an hour and {perDay} a day": "Up to {perHour} an hour and {perDay} a day",
+  "No extra limit": "No extra limit"
 }

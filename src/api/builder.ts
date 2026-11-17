@@ -3488,12 +3488,12 @@ export class Builder {
 
       // Settings: camel-builder changes them itself, and says what it did.
       create_bot: tool({
-        description: `Make a new bot from the template, and open it. New bots require their own Discord application before publishing or installation. To build a draft before connecting an app, give \`name\` (its slash command: 1-32 lowercase letters, digits, - or _, not one of the person's other bots' names, nor a well-known bot's like mee6, Discord's or Camel's own: Discord's rules don't allow it, so ask for a different one); under one of the person's own Discord apps give \`app\` instead (list_apps: ready, and running no other bot), and it is named after the app.${templates ? " `templates`: it starts from those (use_template's), when the request matches them." : ""} Then build it as asked. Before publishing a draft without an app, use request_bot_token with bot for guided secure setup, then switch_app.`,
+        description: `Make a new bot from the template, and open it. On the camel app give \`name\` (its slash command: 1-32 lowercase letters, digits, - or _, not one of the person's other bots' names, nor a well-known bot's like mee6, Discord's or Camel's own: Discord's rules don't allow it, so ask for a different one); under one of the person's own Discord apps give \`app\` instead (list_apps: ready, and running no other bot), and it is named after the app.${templates ? " `templates`: it starts from those (use_template's), when the request matches them." : ""} Then build it as asked.`,
         input: schema.Object({
           description: schema.String({ description: "What it does, in a sentence (at most 100 characters)" }),
-          name: schema.Optional(schema.String({ description: "Draft name, when its own Discord app is not connected yet" })),
+          name: schema.Optional(schema.String({ description: "On the camel app: its name" })),
           emoji: schema.Optional(schema.String({ description: "Its emoji, like 🎲" })),
-          app: schema.Optional(schema.String({ description: "Only under one of the person's own Discord apps: the app's id (list_apps). Leave it out only to build a draft before connecting an app" })),
+          app: schema.Optional(schema.String({ description: "Only under one of the person's own Discord apps: the app's id (list_apps). Leave it out for a bot on the camel app" })),
           ...(templates ? { templates: schema.Optional(templateList) } : {}),
         }),
         // Its templates are up to about 160 files written to camelRun, as use_template's are.
@@ -3540,7 +3540,7 @@ export class Builder {
             // week to 10-28), so the answer names that bot and what to do instead.
             if (app !== undefined) {
               const { rows: [running] } = await db.query("select d.bot, d.name, a.name as app_name from discord_apps a join discord_bots d on d.app = a.application_id where a.application_id = $1 and a.owner = $2", [app, caller.owner]);
-              if (running) throw new Error(`${running.app_name} runs @${running.name} (${running.bot}) already, and an app runs one bot. To change @${running.name}, open_bot it. For a new draft, leave app out and connect its own app before publishing, or use another of their apps (list_apps); switch_app moves @${running.name} off this one, if the person wants that. Don't call create_bot with this app again.`);
+              if (running) throw new Error(`${running.app_name} runs @${running.name} (${running.bot}) already, and an app runs one bot. To change @${running.name}, open_bot it. For a new bot, leave app out (camel's app), or use another of their apps (list_apps); switch_app moves @${running.name} off this one, if the person wants that. Don't call create_bot with this app again.`);
             }
             const created = await bots.create(caller.owner, input);
             return { bot: { id: created.id, name: created.name }, emoji: created.avatarEmoji, app: created.app && { id: created.app.id, name: created.app.name, status: created.app.status } };
@@ -3834,7 +3834,7 @@ export class Builder {
         execute: async (args, context) => this.requestBotSecret(await this.caller(context.identity), args, context),
       }),
       switch_app: tool({
-        description: "Run a bot under one of the person's own Discord apps (`app`: its id; ready, and running no other bot), where it takes the app's name and its commands become the app's own (/roll), or, for legacy bots only, back under the camel app (`app`: null), where it keeps its name. New bots cannot use the shared app. Its channels stay; needsAdding lists the servers its app still has to be added to, with a link for each to share (back on the camel app, the person adds it from the bot's page).",
+        description: "Run a bot under one of the person's own Discord apps (`app`: its id; ready, and running no other bot), where it takes the app's name and its commands become the app's own (/roll), or back under the camel app (`app`: null), where it keeps its name. Its channels stay; needsAdding lists the servers its app still has to be added to, with a link for each to share (back on the camel app, the person adds it from the bot's page).",
         input: schema.Object({ bot, app: schema.Union([schema.String(), schema.Null()], { description: "An app's id (list_apps), or null for the camel app" }) }),
         execute: async (args, context) => {
           const { owner } = await this.caller(context.identity);
@@ -4060,7 +4060,7 @@ export class Builder {
         },
       }),
       remove_app: tool({
-        description: "Remove one of the person's own Discord apps from camel bots: one deleted on Discord (list_apps: status deleted), or one they no longer want. Its bot keeps code, versions, data and history but leaves its servers. New bots stay paused until switch_app connects a replacement and the person resumes them; one whose name (its app's) is a well-known bot's gets a name made from what it does (`renamedFrom`, and `renamed` says it in words: tell the person); the app's commands are cleared while its token works, and its place among their " + MAX_APPS_PER_OWNER + " apps is freed. The person approves it in a card that shows this call; don't call it again after a decline. Takes the app's id (list_apps).",
+        description: "Remove one of the person's own Discord apps from camel bots: one deleted on Discord (list_apps: status deleted), or one they no longer want. A bot it runs moves back to the camel app in no server, keeping its code, versions, data and history (request_install puts it in Discord again, or switch_app moves it to another of their apps); one whose name (its app's) is a well-known bot's gets a name made from what it does (`renamedFrom`, and `renamed` says it in words: tell the person); the app's commands are cleared while its token works, and its place among their " + MAX_APPS_PER_OWNER + " apps is freed. The person approves it in a card that shows this call; don't call it again after a decline. Takes the app's id (list_apps).",
         input: schema.Object({ app: schema.String({ description: "The app's id (list_apps)" }) }),
         needsApproval: true,
         execute: async (args, context) => {

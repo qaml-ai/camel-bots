@@ -3661,11 +3661,13 @@
   "The camelBots team lifted its ban": "A equipe camelBots removeu o banimento",
   "This account can't use camelBots.": "Esta conta não pode usar o camelBots.",
   "This bot is banned by the camelBots team, so it stays off.": "Este bot foi banido pela equipe camelBots, então continua desligado.",
-  "Your bot, your Discord app": "Seu bot, seu app do Discord",
-  "New bots need a Discord application you own. We guide you through creating it and connecting it securely. Camel handles the code and hosting.": "Novos bots precisam de um aplicativo do Discord que pertença a você. Ajudamos você a criá-lo e conectá-lo com segurança. O Camel cuida do código e da hospedagem.",
-  "{value1} already runs one of your bots, and one app runs one bot. Use another Discord application.": "{value1} já executa um dos seus bots, e cada app executa apenas um bot. Use outro aplicativo do Discord.",
-  "Your description is saved in this tab. Try again later, or use Get help.": "Sua descrição está salva nesta aba. Tente novamente mais tarde ou use Obter ajuda.",
-  "You have reached the connected-app limit. Use an available app below, or remove an unused app in Settings before connecting another.": "Você atingiu o limite de apps conectados. Use um app disponível abaixo ou remova um app não utilizado nas Configurações antes de conectar outro.",
-  "{value1} is removed. {value2} keeps its code and versions. Connect another Discord app to use it again.": "{value1} foi removido. {value2} mantém seu código e suas versões. Conecte outro app do Discord para usá-lo novamente.",
-  "keeps its code and versions. Connect another Discord app to use it again.": "mantém seu código e suas versões. Conecte outro app do Discord para usá-lo novamente."
+  "DMs only go to people who used your bot, and it can kick or ban up to {perHour} people an hour.": "As DMs só vão para quem usou seu bot, e ele pode expulsar ou banir até {perHour} pessoas por hora.",
+  "No Camel's app limits on DMs or kicks": "Sem os limites do app da Camel para DMs ou expulsões",
+  "To you, the server's owner, and people who used the bot in the last {days} days. Up to {perHour} an hour.": "Para você, o dono do servidor e quem usou o bot nos últimos {days} dias. Até {perHour} por hora.",
+  "To anyone in your servers": "Para qualquer pessoa nos seus servidores",
+  "Invite links in DMs": "Links de convite em DMs",
+  "Allowed": "Permitido",
+  "Kicks and bans": "Expulsões e banimentos",
+  "Up to {perHour} an hour and {perDay} a day": "Até {perHour} por hora e {perDay} por dia",
+  "No extra limit": "Sem limite extra"
 }
