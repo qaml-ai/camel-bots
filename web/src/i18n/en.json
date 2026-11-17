@@ -3655,5 +3655,10 @@
   "Moved to {at} of {count}.": "Moved to {at} of {count}.",
   "Dropped {name}.": "Dropped {name}.",
   "Put {name} back.": "Put {name} back.",
-  "Row {at}": "Row {at}"
+  "Row {at}": "Row {at}",
+  "Banned by the camelBots team.": "Banned by the camelBots team.",
+  "Banned by the camelBots team": "Banned by the camelBots team",
+  "The camelBots team lifted its ban": "The camelBots team lifted its ban",
+  "This account can't use camelBots.": "This account can't use camelBots.",
+  "This bot is banned by the camelBots team, so it stays off.": "This bot is banned by the camelBots team, so it stays off."
 }

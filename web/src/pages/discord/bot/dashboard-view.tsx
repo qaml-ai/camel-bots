@@ -147,7 +147,8 @@ function PreviewBar({ bot, me, as, onAs, onBack }: { bot: Bot; me: Me; as: PageA
   const { t } = useI18n();
   const pending = usePending(bot);
   const release = useRelease(bot);
-  const publishes = bot.releasedVersion !== null && pending > 0;
+  // A banned bot can't be published until the camelBots team lifts the ban.
+  const publishes = bot.releasedVersion !== null && pending > 0 && !bot.banned;
   const changes = useQuery({ queryKey: [...keys.bot(bot.id), "changes", bot.updatedAt], queryFn: () => api.changes(bot.id), enabled: publishes });
   const next = changes.data?.nextVersion;
   return <header className="z-30 flex flex-none flex-wrap items-center gap-x-3 border-b bg-background pr-3 pl-2 max-sm:gap-x-1 max-sm:py-1 max-sm:pr-4 max-sm:pl-1 sm:grid sm:h-[52px] sm:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)]">

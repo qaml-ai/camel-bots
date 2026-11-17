@@ -25,6 +25,7 @@ import { referralsReport, type ReferralSettings } from "./referrals-report.ts";
 import * as Q from "./queries.ts";
 import { recentReports, sendTeamMessage } from "../api/team-messages.ts";
 import type { Triage } from "./triage.ts";
+import type { Bans } from "../app/bans.ts";
 
 /**
  * The operator API (docs/operations/observability.md): JSON under /ops/, for scripts/ops.ts. Every request carries
@@ -37,7 +38,9 @@ import type { Triage } from "./triage.ts";
  * /ops/definitions`, which deletes the camelRun definitions nothing uses (GET lists them); referral voids and
  * reward block/unblock, code disable and creator decisions are operator-only credit controls. Code creation also
  * has a separately allowlisted MCP tool, sharing the audited transaction (src/ops/reward-codes.ts). Public links can be
- * turned off with POST /ops/public-links/:bot/off, optionally removing and blocking their other servers.
+ * turned off with POST /ops/public-links/:bot/off, optionally removing and blocking their other servers. `POST /ops/ban`
+ * and `POST /ops/unban` ban and unban an account or a bot (src/app/bans.ts, docs/operations/bans.md), recorded in `bans`
+ * as "operator" via "ops-api"; GET /ops/bans lists what is banned now and the latest bans and unbans.
  */
 export interface OpsApiConfig {
   publicLinks?: PublicLinks;
@@ -70,6 +73,8 @@ export interface OpsApiConfig {
   code?: BotFiles;
   /** For `prompt_categories`: the category graph of what people ask for (src/ops/prompt-categories.ts). */
   categories?: (days: number) => Promise<unknown>;
+  /** For `ban`, `unban` and `bans`: the team's bans (src/app/bans.ts). Without it they answer 503. */
+  bans?: Bans;
 }
 
 /** The most a person's own daily bots pool may be: a guard against a typo ($200 for $20), not a policy. */
@@ -165,9 +170,10 @@ export function opsHandler(config: OpsApiConfig): (request: Request) => Promise<
       await opsEvent(db, blocked ? "reward_blocked" : "reward_unblocked", person.id, { reason: (body.reason as string | undefined)?.slice(0, 1000) ?? "" }, config.node ?? null);
       return json({ user: person.id, rewards_blocked_at: changed.rows[0].rewards_blocked_at });
     }
+    if (command === "ban" || command === "unban" || command === "bans") return await bans(command, request, url.searchParams);
     if (command === "budget" && request.method === "POST") return await setBudget(request);
     if (command === "definitions" && (request.method === "GET" || request.method === "POST")) return await definitions(request.method === "POST");
-    if (request.method !== "GET") return json({ error: "read-only: GET only, but for POST /ops/reply, /ops/budget, /ops/referral/void, /ops/reward/block, /ops/reward/unblock, /ops/reward/code/new, /ops/reward/code/disable, /ops/creators and /ops/definitions" }, 405);
+    if (request.method !== "GET") return json({ error: "read-only: GET only, but for POST /ops/reply, /ops/budget, /ops/referral/void, /ops/reward/block, /ops/reward/unblock, /ops/reward/code/new, /ops/reward/code/disable, /ops/creators, /ops/ban, /ops/unban and /ops/definitions" }, 405);
     const arg = rest.length ? decodeURIComponent(rest.join("/")) : "";
     const query = url.searchParams;
     try {
@@ -281,7 +287,7 @@ export function opsHandler(config: OpsApiConfig): (request: Request) => Promise<
           }
           return json({ enabled: config.templateUpdates.enabled, templatesVersion: config.templateUpdates.templatesVersion, bots, totals, next });
         }
-        default: return json({ error: "unknown command", commands: ["rewards", "POST reward/block", "POST reward/unblock", "referrals", "users", "bots/<bot>", "errors", "fetch_hosts", "apps", "signups", "prompt_categories", "prompt_samples", "builder/<user>", "budget/<user>", "code/<bot>", "inbox", "health", "voice", "dms", "test-servers", "findings", "notices", "template-updates", "heal", "heal/attempts", "heal/attempts/<id>", "reports", "triage", "definitions", "POST reply", "POST budget", "POST definitions"] }, 404);
+        default: return json({ error: "unknown command", commands: ["rewards", "POST reward/block", "POST reward/unblock", "referrals", "users", "bots/<bot>", "errors", "fetch_hosts", "apps", "signups", "prompt_categories", "prompt_samples", "builder/<user>", "budget/<user>", "code/<bot>", "inbox", "health", "voice", "dms", "test-servers", "findings", "notices", "template-updates", "heal", "heal/attempts", "heal/attempts/<id>", "reports", "triage", "definitions", "bans", "POST reply", "POST budget", "POST ban", "POST unban", "POST definitions"] }, 404);
       }
     } catch (error) {
       if ((error as Error).message.startsWith("since ")) return json({ error: (error as Error).message }, 400);
@@ -289,6 +295,39 @@ export function opsHandler(config: OpsApiConfig): (request: Request) => Promise<
       return json({ error: clip(error) }, 500);
     }
   };
+
+  /**
+   * POST /ops/ban and /ops/unban {kind: "user" | "bot", id, reason?}: ban or unban an account (its id: a Discord id
+   * with no account yet is banned as it is; or its name) or a bot (its id or name). GET /ops/bans: who and what is
+   * banned now, and the latest bans and unbans (`limit`, 50 by default, 500 at most). Recorded in `bans` (by
+   * "operator", via "ops-api").
+   */
+  async function bans(command: "ban" | "unban" | "bans", request: Request, query: URLSearchParams): Promise<Response> {
+    if (!config.bans) return json({ error: "bans unavailable" }, 503);
+    if (command === "bans") {
+      if (request.method !== "GET") return json({ error: "GET /ops/bans" }, 405);
+      const limit = Number(query.get("limit") ?? 50);
+      if (!Number.isInteger(limit) || limit < 1 || limit > 500) return json({ error: "limit must be an integer from 1 to 500" }, 400);
+      return json(await config.bans.list(limit));
+    }
+    if (request.method !== "POST") return json({ error: `POST /ops/${command}` }, 405);
+    const body = await request.json().catch(() => null) as { kind?: unknown; id?: unknown; reason?: unknown } | null;
+    if (!body || (body.kind !== "user" && body.kind !== "bot") || typeof body.id !== "string" || !body.id.trim()
+      || (body.reason !== undefined && (typeof body.reason !== "string" || body.reason.length > 1000))) {
+      return json({ error: "a JSON body: {\"kind\": \"user\" or \"bot\", \"id\": \"<id or name>\", \"reason\": \"<why, optional>\"}" }, 400);
+    }
+    try {
+      const target = await Q.banTarget(db, body.kind, body.id.trim());
+      if ("error" in target) return json({ error: target.error, ...(target.matches ? { matches: target.matches } : {}) }, target.status);
+      const by = { by: "operator", via: "ops-api", reason: (body.reason as string | undefined) ?? "" };
+      if (body.kind === "bot") return json(command === "ban" ? await config.bans.banBot(target.id, by) : await config.bans.unbanBot(target.id, by));
+      return json(command === "ban" ? await config.bans.banUser(target.id, by) : await config.bans.unbanUser(target.id, by));
+    } catch (error) {
+      if (error instanceof ApiError) return json({ error: error.message, code: error.code }, error.status);
+      console.error(JSON.stringify({ type: "ops_api_failed", command, error: (error as Error).message }));
+      return json({ error: clip(error) }, 500);
+    }
+  }
 
   /**
    * GET /ops/definitions: camelRun's definitions for the tenant, which are in use, and which nothing uses (issue #311);

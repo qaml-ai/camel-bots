@@ -35,4 +35,7 @@ it("turns every server code into words people can act on", () => {
   // The server's codes: Cancel on Discord's page is signin_cancelled; the rest didn't finish.
   expect(signinErrorText("signin_cancelled")).toMatch(/You cancelled on Discord/);
   for (const code of ["signin_expired", "discord_refused", "invalid_callback", "signin_failed"]) expect(signinErrorText(code)).toMatch(/didn't finish/);
+  // A banned account's sign-in, and everything a banned bot is refused.
+  expect(signinErrorText("account_banned")).toBe("This account can't use camelBots.");
+  expect(errorText(new ApiError(403, "bot_banned", "This bot is banned by the camelBots team, so it stays off."))).toBe("This bot is banned by the camelBots team, so it stays off.");
 });

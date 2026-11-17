@@ -7907,6 +7907,13 @@
             ],
             "description": "draft: never released; paused: by its owner; error: its latest event failed; live otherwise"
           },
+          "banned": {
+            "description": "Banned by the camelBots team: paused (status paused) until the team lifts it, and nothing turns it back on, publishes, shares or adds it until then",
+            "type": "boolean",
+            "enum": [
+              true
+            ]
+          },
           "releasedVersion": {
             "nullable": true,
             "type": "integer",

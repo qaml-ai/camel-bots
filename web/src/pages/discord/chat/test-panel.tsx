@@ -265,7 +265,7 @@ export function TestPanel({ bot, bots, me, pinned, builder, onShow, onPin, onBui
           {status.changes ? <span className="rounded-full bg-brand/20 px-2 py-px text-xs font-semibold text-dc-blurple-text">{status.changes}</span> : null}
         </p>
         <span className="flex-1" />
-        {replied && !bot.bindings.length ? (
+        {replied && !bot.bindings.length && !bot.banned ? (
           <Button variant="blurple" size="sm" onClick={() => setAdding(true)} className="px-2.5">
             <Plug />
              <T source={"Add to Discord"} /></Button>

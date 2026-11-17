@@ -582,6 +582,8 @@ export const botSchema = z.object({
   /** On Camel's app, the picture uploaded for it, shown in place of its emoji (under its own app: the app's picture). */
   picture: z.string().nullable().optional().transform((picture) => picture ?? null),
   status: botStatusSchema,
+  /** Banned by the camelBots team: paused (`status` paused) until the team lifts it, and nothing turns it back on, publishes, shares or adds it. Absent: not banned. */
+  banned: z.literal(true).optional(),
   releasedVersion: z.number().nullable(),
   /** Its released version has one database and a page others could see: in servers its owner doesn't own, those pages stay hidden. Absent from older servers. */
   strangerPagesHidden: z.boolean().optional(),

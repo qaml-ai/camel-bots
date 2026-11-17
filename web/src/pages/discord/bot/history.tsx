@@ -187,7 +187,7 @@ function Row({ entry }: { entry: HistoryEntry }) {
   const { change } = entry;
   const at = Date.parse(change.at);
   const time = new Intl.DateTimeFormat(locale, { hour: "numeric", minute: "2-digit" }).format(at);
-  const how = viaText(change.via, change.by);
+  const how = viaText(change.via, change.by, change.detail.byTeam === true);
   // Who exactly: their @username beside a display name (anyone can take a display name).
   const handle = change.by?.name && change.by.username ? `@${change.by.username}` : null;
   return (

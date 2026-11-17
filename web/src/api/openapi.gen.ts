@@ -2685,6 +2685,11 @@ export interface components {
              * @enum {string}
              */
             status: "draft" | "live" | "paused" | "error";
+            /**
+             * @description Banned by the camelBots team: paused (status paused) until the team lifts it, and nothing turns it back on, publishes, shares or adds it until then
+             * @enum {boolean}
+             */
+            banned?: true;
             releasedVersion: number | null;
             /** @description Its own app's released bot has one database and custom pages a server admin or member could see: those pages stay hidden in servers its owner and editors don't own */
             strangerPagesHidden?: boolean;

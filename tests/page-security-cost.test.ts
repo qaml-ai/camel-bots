@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
 import { readFileSync, readdirSync } from "node:fs";
 import { setImmediate as tick } from "node:timers/promises";
+import { setFlagsFromString } from "node:v8";
+import { runInNewContext } from "node:vm";
 import { PAGE_EACH, PAGE_NAME_FIELDS, PAGE_NAME_DEPTH, PAGE_NAME_STEPS, PAGE_NAME_POSITIONS, pageNames, pageNameBudget, walkPagePaths, type PageNamePath } from "../src/api/page-paths.ts";
 import { PAGE_NAME_LIMIT, pageNameFields } from "../src/shared/pages/name-paths.ts";
 import { compilePage } from "../src/shared/pages/compile.ts";
@@ -143,17 +145,29 @@ function routeHarness(pages: PageTree[], names = ["rows"], answer = (_name: stri
 }
 const cpuMs = (before: NodeJS.CpuUsage) => { const used = process.cpuUsage(before); return (used.user + used.system) / 1000; };
 /**
- * The least CPU of a few runs, each on a fresh harness: one run's CPU swings with whatever else the machine runs (the
- * full suite runs four files at once), and the least of five is what the work itself costs.
+ * A full collection, for leastCpu's runs. `npm test` runs node without --expose-gc, so `globalThis.gc?.()` did nothing
+ * and each run met whatever garbage the last one left (30 parses of a 21,000-entry answer each). This collector is this
+ * file's own: globalThis.gc stays unset, so the memory tests below still skip without the flag.
  */
-const leastCpu = async (make: () => { data(): Promise<unknown> }, times = 5) => {
-  let least = Infinity;
-  for (let i = 0; i < times; i++) {
-    const harness = make();
-    globalThis.gc?.();
-    const before = process.cpuUsage(); await harness.data(); least = Math.min(least, cpuMs(before));
-  }
-  return least;
+setFlagsFromString("--expose-gc");
+const collect = runInNewContext("gc") as () => void;
+/**
+ * The least CPU of a few runs of a baseline and of the work beside it, each on a fresh harness after a full collection:
+ * one run's CPU swings with whatever else the machine runs (the full suite runs four files at once) and with when
+ * garbage collection lands, so the two also take turns, each first every other time. Measured one after the other
+ * (five baselines, then five of the work) with no collection between, one shape's work came out 144 ms over its
+ * baseline on a busy CI runner (2026-11-17: 301 ms against 157) where every other shape's name work was under 45 ms.
+ * The least of each is what it costs.
+ */
+const leastCpu = async (baseline: () => { data(): Promise<unknown> }, work: () => { data(): Promise<unknown> }, times = 6) => {
+  const least = [Infinity, Infinity];
+  const run = async (which: 0 | 1) => {
+    const harness = (which ? work : baseline)();
+    collect();
+    const before = process.cpuUsage(); await harness.data(); least[which] = Math.min(least[which]!, cpuMs(before));
+  };
+  for (let i = 0; i < times; i++) for (const which of i % 2 ? [1, 0] as const : [0, 1] as const) await run(which);
+  return { baselineMs: least[0]!, workMs: least[1]! };
 };
 
 // Keep author refusals explicit: a high-cardinality page must never silently compile with fewer name fields.
@@ -337,8 +351,7 @@ test("security 3–8: whole 30-fetch routes spend under 100 ms CPU on names", as
       const results = await named.data();
       assert.ok(results.every(result => result.ok), label);
       assert.deepEqual(named.counts(), { builds: 1, runs: 30 });
-      const plainMs = await leastCpu(() => routeHarness(plain, names, () => JSON.parse(json)));
-      const namedMs = await leastCpu(() => routeHarness(pages, names, () => JSON.parse(json)));
+      const { baselineMs: plainMs, workMs: namedMs } = await leastCpu(() => routeHarness(plain, names, () => JSON.parse(json)), () => routeHarness(pages, names, () => JSON.parse(json)));
       const added = Math.max(0, namedMs - plainMs);
       t.diagnostic(`${label}: 30 fetches ${namedMs.toFixed(2)} ms CPU, baseline ${plainMs.toFixed(2)}, names ${added.toFixed(2)}`);
       assert.ok(added < 100, `${label}: name work added ${added.toFixed(2)} ms CPU`);
@@ -357,8 +370,7 @@ test("30 fetches with deep, dense user positions stay within 100 ms CPU for name
   assert.ok(json.length < 64_000);
   const answers = await routeHarness(pages, names, () => JSON.parse(json)).data();
   assert.ok(answers.every(answer => answer.ok));
-  const plainMs = await leastCpu(() => routeHarness(plain, names, () => JSON.parse(json)));
-  const namedMs = await leastCpu(() => routeHarness(pages, names, () => JSON.parse(json)));
+  const { baselineMs: plainMs, workMs: namedMs } = await leastCpu(() => routeHarness(plain, names, () => JSON.parse(json)), () => routeHarness(pages, names, () => JSON.parse(json)));
   t.diagnostic(`dense 16-part positions: ${namedMs.toFixed(2)} ms CPU, baseline ${plainMs.toFixed(2)}, names ${(namedMs - plainMs).toFixed(2)}`);
   assert.ok(namedMs - plainMs < 100);
 });

@@ -6,7 +6,7 @@ import { otherServers, otherServersText, ownBindings, placeText } from "./bindin
 export type StatusDot = "green" | "yellow";
 
 export interface StatusLine {
-  /** "Live in #dice-tower +2", "Paused", "Draft", or what needs fixing. */
+  /** "Live in #dice-tower +2", "Paused", "Banned by the camelBots team.", "Draft", or what needs fixing. */
   text: string;
   dot: StatusDot | null;
   /** "Unpublished changes" when the draft differs from what's in Discord; never for a bot that was never published. */
@@ -20,7 +20,9 @@ export interface StatusLine {
  * `appServers`, the servers its own app is in once known, turns a live bot yellow where that app isn't: "Not answering
  * in #tavern".
  */
-export function statusLine(bot: Pick<Bot, "status" | "bindings" | "releasedVersion" | "draftChanged" | "app">, appServers?: readonly string[]): StatusLine {
+export function statusLine(bot: Pick<Bot, "status" | "bindings" | "releasedVersion" | "draftChanged" | "app"> & Partial<Pick<Bot, "banned">>, appServers?: readonly string[]): StatusLine {
+  // Banned by the team: that says it all. Nothing its owner does turns it back on or publishes it.
+  if (bot.banned) return { text: translateText("Banned by the camelBots team."), dot: null, changes: null };
   const changes = bot.releasedVersion !== null && bot.draftChanged ? "Unpublished changes" : null;
   if (bot.app?.status === "deleted") return { text: "Discord app deleted", dot: "yellow", changes };
   if (bot.app?.status === "needs_token") return { text: "Needs a new token", dot: "yellow", changes };

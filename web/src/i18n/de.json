@@ -3655,5 +3655,10 @@
   "Moved to {at} of {count}.": "Auf Platz {at} von {count} verschoben.",
   "Dropped {name}.": "{name} abgelegt.",
   "Put {name} back.": "{name} zurückgelegt.",
-  "Row {at}": "Zeile {at}"
+  "Row {at}": "Zeile {at}",
+  "Banned by the camelBots team.": "Vom camelBots-Team gesperrt.",
+  "Banned by the camelBots team": "Vom camelBots-Team gesperrt",
+  "The camelBots team lifted its ban": "Das camelBots-Team hat die Sperre aufgehoben",
+  "This account can't use camelBots.": "Dieses Konto kann camelBots nicht nutzen.",
+  "This bot is banned by the camelBots team, so it stays off.": "Dieser Bot ist vom camelBots-Team gesperrt und bleibt deshalb aus."
 }

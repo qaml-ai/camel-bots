@@ -19,6 +19,7 @@ import { COMMUNITY_CLOSED_SQL, communityCardOf, FIRST_LIVE_SQL, recordCommunityC
 import { ANNOUNCEMENT_SQL, announcementsOf, recordAnnouncement } from "./announcements.ts";
 import type { Announcement, AnnouncementAction } from "../shared/announcements.ts";
 import { countryOf, discordLocale, managesGuild, recordSignupContext, type ListedGuild } from "./signup-context.ts";
+import { ACCOUNT_BANNED, accountBanned, assertAccountNotBanned } from "../app/bans.ts";
 
 /**
  * Whether users.last_seen_at (`lastSeen`, SQL) is due to be written at `now` (SQL): never yet, 5 minutes old, or from
@@ -356,6 +357,8 @@ export class Auth {
       stage = "me";
       const me = await this.discord<DiscordMe>(tokens.access, "/users/@me");
       stage = "save";
+      // A banned Discord id (src/app/bans.ts), with an account or not yet: no account, session or held sign-in.
+      await assertAccountNotBanned(this.config.db, me.id);
       if (!path.sameBrowser) {
         const here = await this.session(request);
         if (here?.user.id !== me.id) return { held: true, ...await this.hold(me, tokens, begun, path, here?.user ?? null) };
@@ -409,6 +412,8 @@ export class Auth {
       ref = begun.idea_ref ?? null;
       to = path.to;
       stage = "save";
+      // Banned while it was held.
+      await assertAccountNotBanned(this.config.db, me.id);
       return await this.save(me, tokens, begun, { ...path, confirmed: true }, countryOf(request));
     } catch (error) {
       throw SigninError.of(error, stage, ref, to);
@@ -587,6 +592,7 @@ export class Auth {
   async passwordSession(ip: string, email: unknown, password: unknown): Promise<{ cookie: string; user: string } | { error: string; limited?: boolean }> {
     const checked = await checkPassword(this.config.db, ip, email, password);
     if ("error" in checked) return checked;
+    if (await accountBanned(this.config.db, checked.user)) return { error: ACCOUNT_BANNED };
     const id = base64url(randomBytes(32));
     await this.config.db.query("insert into sessions (id, user_id, discord_tokens, expires_at) values ($1, $2, null, now() + make_interval(secs => $3))", [id, checked.user, SESSION_MS / 1000]);
     return { cookie: this.cookie(this.seal(id), SESSION_MS / 1000), user: checked.user };
@@ -596,7 +602,10 @@ export class Auth {
     return `${SESSION_COOKIE}=${value}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=${maxAgeSeconds}`;
   }
 
-  /** The signed-in session, or null. */
+  /**
+   * The signed-in session, or null. Read from the database each time, so a session deleted (a sign-out, a ban) stops at
+   * once; a banned account's never counts, even one made while the ban was under way.
+   */
   async session(request: Request): Promise<Session | null> {
     const id = this.unseal(cookies(request)[SESSION_COOKIE]);
     if (!id) return null;
@@ -604,7 +613,7 @@ export class Auth {
     // day's first request (lastSeenDue). Each time, that write's UTC day is one of their active days (user_days),
     // written after, never waited for.
     const { rows } = await this.config.db.query(`
-      with signed as (select u.id, u.name, u.avatar_url from sessions s join users u on u.id = s.user_id where s.id = $1 and s.expires_at > now()),
+      with signed as (select u.id, u.name, u.avatar_url from sessions s join users u on u.id = s.user_id where s.id = $1 and s.expires_at > now() and u.banned_at is null),
       seen as (
         update users set last_seen_at = now() where id = (select id from signed) and ${lastSeenDue("last_seen_at", "now()")}
         returning to_char((last_seen_at at time zone 'utc')::date, 'YYYY-MM-DD') as day

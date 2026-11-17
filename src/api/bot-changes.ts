@@ -36,7 +36,9 @@ export type BotChangeKind =
   // Its code: saved (its hash, never the code), released, rolled back, a version's label.
   | "code_saved" | "released" | "rolled_back" | "version_label"
   // Sharing (src/api/sharing.ts): on and off, named invites made and cancelled, editors joining, removed and leaving.
-  | "shared" | "unshared" | "invite_made" | "invite_cancelled" | "editor_joined" | "editor_removed" | "editor_left";
+  | "shared" | "unshared" | "invite_made" | "invite_cancelled" | "editor_joined" | "editor_removed" | "editor_left"
+  // Banned and unbanned by the camelBots team (src/app/bans.ts): the team's reason stays in the detail, never shown to its owner.
+  | "banned" | "unbanned";
 
 export const BOT_CHANGES_RETENTION_DAYS = 90;
 /** The longest string a detail keeps, and the most entries of a list. */

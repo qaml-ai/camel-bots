@@ -166,9 +166,12 @@ export function EditorsSection({ bot, onUse, onSecrets }: { bot: Bot; onUse: () 
                 : t("Link ends {time}", { time: ago(Date.parse(link.expiresAt), Date.now(), locale) })}
               actions={(
                 <>
-                  <Button variant="grey" className={small} aria-label={t("New link for @{username}", { username: link.username })} disabled={renew.isPending} onClick={() => renew.mutate(link)}>
-                    {t("New link")}
-                  </Button>
+                  {/* A banned bot gets no new editor links. */}
+                  {bot.banned ? null : (
+                    <Button variant="grey" className={small} aria-label={t("New link for @{username}", { username: link.username })} disabled={renew.isPending} onClick={() => renew.mutate(link)}>
+                      {t("New link")}
+                    </Button>
+                  )}
                   <Button
                     variant="text-link"
                     // The quiet one first (as a modal's Cancel), so every grey button ends on the row's right edge; on a
@@ -202,8 +205,8 @@ export function EditorsSection({ bot, onUse, onSecrets }: { bot: Bot; onUse: () 
         ) : people ? lists : (
           <p className="text-sm text-muted-foreground">{t("Editors help you build {name}. They can change its code and publish it.", { name: bot.name })}</p>
         )}
-        {/* The tab's main action, in the same place whatever the list shows. */}
-        {owner ? (
+        {/* The tab's main action, in the same place whatever the list shows. Not for a banned bot: it gets no editor links. */}
+        {owner && !bot.banned ? (
           <div>
             <Button ref={addButton} variant="blurple" className={small} onClick={() => setDialog({})}>
               <Plus aria-hidden />
@@ -228,7 +231,7 @@ export function EditorsSection({ bot, onUse, onSecrets }: { bot: Bot; onUse: () 
               </div>
             ) : null}
           </>
-        ) : (
+        ) : bot.banned ? null : (
           <p className="text-[13px] text-muted-foreground">
             {t("Want people to use {name} instead?", { name: bot.name })}{" "}
             <button type="button" onClick={onUse} className="rounded-sm text-dc-link hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring">

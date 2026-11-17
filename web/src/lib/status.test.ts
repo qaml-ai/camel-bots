@@ -27,6 +27,10 @@ describe("statusLine", () => {
     expect(statusLine(bot({ status: "paused" }))).toEqual({ text: "Paused", dot: null, changes: null });
     expect(statusLine(bot({ status: "draft", releasedVersion: null, draftChanged: true, bindings: [] }))).toEqual({ text: "Draft", dot: null, changes: null });
   });
+  it("says a banned bot is banned by the team, before anything else, with no dot and no unpublished changes", () => {
+    expect(statusLine(bot({ status: "paused", banned: true }))).toEqual({ text: "Banned by the camelBots team.", dot: null, changes: null });
+    expect(statusLine(bot({ status: "paused", banned: true, draftChanged: true, app: pebble("needs_token") }), [])).toEqual({ text: "Banned by the camelBots team.", dot: null, changes: null });
+  });
   it("mentions unpublished changes only when a published bot's draft changed", () => {
     expect(statusLine(bot({ draftChanged: true })).changes).toBe("Unpublished changes");
     expect(statusLine(bot({ status: "paused", draftChanged: true })).changes).toBe("Unpublished changes");

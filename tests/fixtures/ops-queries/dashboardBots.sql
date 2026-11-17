@@ -13,7 +13,7 @@
   when e.acted is null then 'untracked' else 'heard' end) as usage) u
       where e.at > now() - interval '7 days' group by e.bot
     )
-    select b.bot, d.name, b.owner, u.name as owner_name, (b.owner = any($1::text[]) or b.owner like 'pw\_%') as team, b.created_at, b.paused,
+    select b.bot, d.name, b.owner, u.name as owner_name, (b.owner = any($1::text[]) or b.owner like 'pw\_%') as team, b.created_at, b.paused, b.banned_at,
       r.version as live_version, r.released_at, a.name as app_name,
       (select count(*)::int from discord_bindings g where g.bot = b.bot) as servers,
       coalesce(w.n, 0) as events_7d, coalesce(w.quiet, 0) as quiet_7d, coalesce(w.failed, 0) as failed_7d, coalesce(w.heard, 0) as heard_7d,
