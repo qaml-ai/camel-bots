@@ -434,6 +434,7 @@ test("the hello at a bot's first go-live: offered once where a screen shows it (
   /** A bot of `name`'s, published, and added to `channel` (its first go-live). */
   const goLive = async (name: Name, bot: string, channel = GENERAL) => {
     const id = (await api(name, "POST", "/api/bots", { name: bot, description: "Rolls dice" })).body.id as string;
+  await db.query("update app_bots set own_app_required = false where bot = $1", [id]); // Legacy shared-bot fixture.
     assert.equal((await api(name, "POST", `/api/bots/${id}/release`, {})).status, 200);
     assert.equal((await api(name, "POST", `/api/bots/${id}/bindings`, { guildId: GUILD, channelId: channel })).status, 201);
     return id;
@@ -527,6 +528,7 @@ test("the hello at a bot's first go-live: offered once where a screen shows it (
     return discord.requests.find(req => req.method === "PATCH" && req.path === `/webhooks/${APP}/${token}/messages/@original`)!.body as { content: string; components?: any[] };
   };
   const tick = (await api("ev", "POST", "/api/bots", { name: "tick", description: "Ticks" })).body.id as string;
+  await db.query("update app_bots set own_app_required = false where bot = $1", [tick]); // Legacy shared-bot fixture.
   const added = await camelAdd("ev", tick, "tok-1");
   const tickText = "Hi, I'm tick. Here's what I can do:\n- /tick hello · Say hello\nOr start a message with my name, like “tick, hi”.";
   const tickCard = `**tick is live in Dice Goblins. Want tick to say hi so your group knows it's there? It would post this in <#${DICE}>. Ask camel-builder to change the words or the channel.**\n> ${tickText.split("\n").join("\n> ")}`;
@@ -556,6 +558,7 @@ test("the hello at a bot's first go-live: offered once where a screen shows it (
   // Post it on another's: posted in that channel, once, as its look (camel bots share the server now: a webhook persona,
   // not camelBot); the answer says where, its link on its own line.
   const tock = (await api("ev", "POST", "/api/bots", { name: "tock", description: "Tocks" })).body.id as string;
+  await db.query("update app_bots set own_app_required = false where bot = $1", [tock]); // Legacy shared-bot fixture.
   const another = await camelAdd("ev", tock, "tok-4");
   assert.equal(await click("ev", `fu:h:p:${tock}`, "tok-5", another.content), 6);
   await until(() => !!settled("tok-5"));

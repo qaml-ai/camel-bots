@@ -1,11 +1,9 @@
-import { Check, ChevronRight } from "lucide-react";
-import { useState, type ReactNode } from "react";
+import { Check } from "lucide-react";
+import { type ReactNode } from "react";
 import type { Me } from "@/api";
 import { useCamelBot } from "@/api/queries";
-import { Button } from "@/components/ui/button";
 import { PICTURE_COLORS, type AppChoice, type KindInfo } from "@/lib/create-flow";
 import { cn } from "@/lib/utils";
-import { CompareDialog } from "./compare-dialog";
 import { Pill } from "./discord-bits";
 import { SceneCarousel } from "./scene-carousel";
 import type { Look } from "./scenes";
@@ -13,15 +11,8 @@ import { StepHead } from "./step-head";
 
 import {T, useI18n} from "@/i18n";
 
-/**
- * Step 2, "Choose how your bot appears in Discord": Camel's app (recommended) or the bot's own app, four short facts
- * each, "See every difference", and one preview showing only the picked option. From 1100 px the cards (with Back and
- * Continue, `nav`) sit on the left and the preview on the right; narrower, the cards come first, then the preview.
- * On Camel's app the examples show the bot with its look (on by default): its name and its emoji as its picture.
- */
-export function AppStep({ app, onApp, name, appName, look, emoji, connected, kind, me, nav }: {
-  app: AppChoice;
-  onApp: (app: AppChoice) => void;
+/** Step 2 explains the required own-app setup and previews the bot in Discord. */
+export function AppStep({ name, appName, look, emoji, connected, kind, me, nav }: {
   /** The suggested name, cleaned as a command (`mochi`), and its own app's name (`Mochi`) and look. */
   name: string;
   appName: string;
@@ -35,53 +26,25 @@ export function AppStep({ app, onApp, name, appName, look, emoji, connected, kin
   nav: ReactNode;
 }) {
   const { t } = useI18n();
-  const [comparing, setComparing] = useState(false);
   const camelLook: Look = { emoji, color: PICTURE_COLORS[emoji] ?? "#5865f2" };
-  const camel = useCamelBot();
+  const camel = useCamelBot(false);
   return (
     <>
-      <StepHead title={t("Choose how your bot appears in Discord")} focus><T source={"This changes how your bot looks and how people talk to it in Discord. You can switch later."} /></StepHead>
+      <StepHead title={t("Your bot, your Discord app")} focus><T source={"New bots need a Discord application you own. We guide you through creating it and connecting it securely. Camel handles the code and hosting."} /></StepHead>
       <div className="grid gap-3 min-[1100px]:mt-1 min-[1100px]:grid-cols-[360px_minmax(0,520px)] min-[1100px]:gap-10">
         <div className="grid content-start gap-2.5">
-          <AppCards app={app} onApp={onApp} name={name} command={kind.command.name} connected={connected ? appName : null} className="min-[1100px]:grid-cols-1" />
-          {/* Right under the cards, so the button bar never covers it. It opens the comparison, which gives focus back to it. */}
-          <CompareDialog
-            open={comparing}
-            onOpenChange={setComparing}
-            app={app}
-            onChoose={onApp}
-            who={{ name, appName, look, camelLook, camel }}
-            kind={kind}
-            trigger={
-              <Button variant="grey" size="sm" className="mt-0.5 mb-2 h-7 justify-self-start gap-1 px-2.5 text-[13px]">
-                 <T source={"See every difference"} /> <ChevronRight className="size-3.5" />
-              </Button>
-            }
-          />
+          <AppCards app="own" onApp={() => {}} name={name} command={kind.command.name} connected={connected ? appName : null} className="min-[1100px]:grid-cols-1" />
           <div data-slot="app-nav" className="mt-2.5 hidden items-center justify-between gap-3 min-[1100px]:flex">
             {nav}
           </div>
         </div>
-        <SceneCarousel app={app} name={name} appName={appName} look={look} camelLook={camelLook} camel={camel} kind={kind} me={me} />
+        <SceneCarousel app="own" name={name} appName={appName} look={look} camelLook={camelLook} camel={camel} kind={kind} me={me} />
       </div>
     </>
   );
 }
 
 const OPTIONS: Array<{ kind: AppChoice; title: string; recommended?: boolean; lines: (name: string, command: string, connected: string | null) => ReactNode[] }> = [
-  {
-    kind: "camel",
-    title: "Camel's app",
-    recommended: true,
-    lines: (name, command) => [
-      "Custom name and picture in your servers",
-      <>
-         <T source={"Commands like"} /> <Pill>{`/${name} ${command}`}</Pill>
-      </>,
-      "Ready now, nothing to set up",
-      "Post its link and anyone can add it",
-    ],
-  },
   {
     kind: "own",
     title: "Your own app",
@@ -102,7 +65,7 @@ const OPTIONS: Array<{ kind: AppChoice; title: string; recommended?: boolean; li
   },
 ];
 
-/** The two choices, as radio cards. */
+/** The required application, shown selected. */
 export function AppCards({ app, onApp, name, command, connected, className }: {
   app: AppChoice;
   onApp: (app: AppChoice) => void;
@@ -114,7 +77,7 @@ export function AppCards({ app, onApp, name, command, connected, className }: {
 }) {
   const { t } = useI18n();
   return (
-    <div role="radiogroup" aria-label={t("How your bot appears in Discord")} className={cn("mt-1 grid grid-cols-2 gap-3 max-md:grid-cols-1 max-md:gap-2", className)}>
+    <div role="radiogroup" aria-label={t("How your bot appears in Discord")} className={cn("mt-1 grid grid-cols-1 gap-3 max-md:gap-2", className)}>
       {OPTIONS.map((option) => {
         const on = app === option.kind;
         return (

@@ -1,3 +1,4 @@
+import { assertOwnAppConnected, requiresOwnApp, ownAppRequiredError } from "../app/own-app-required.ts";
 import { otherServerSql } from "./other-servers.ts";
 import { BotConfig, configGuilds, liveConfigDeclaration, previewConfigScope } from "../app/bot-config.ts";
 import { CONFIG_CHANNEL_KINDS, configValueProblem, isPickerField, pickedIds, type ConfigChannelKind, type ConfigOverrides, type ConfigPatch, type ConfigSchema } from "../shared/bot-config.ts";
@@ -1251,7 +1252,7 @@ export class Bots {
     // Its own row first: should anything after fail for good, the bot is its owner's to see and delete, and no profile
     // holds an app without an owner.
     const columns: Record<string, unknown> = {
-      bot, owner: user, server_storage_required: true, ...(input.avatarEmoji ? { avatar_emoji: input.avatarEmoji } : {}), ...(input.avatarColor ? { avatar_color: input.avatarColor } : {}),
+      bot, owner: user, server_storage_required: true, own_app_required: true, ...(input.avatarEmoji ? { avatar_emoji: input.avatarEmoji } : {}), ...(input.avatarColor ? { avatar_color: input.avatarColor } : {}),
       ...(picture ? { picture: picture.bytes, picture_type: picture.type, picture_hash: picture.hash } : {}),
     };
     await this.deps.db.query(`insert into app_bots (${Object.keys(columns).join(", ")}) values (${Object.keys(columns).map((_, at) => `$${at + 1}`).join(", ")})`, Object.values(columns));
@@ -1283,7 +1284,10 @@ export class Bots {
     // Its owner's or a collaborator's (a shared bot): a new name must be free among its owner's bots.
     const { owner } = await this.worked(user, bot);
     // A banned bot (src/app/bans.ts) stays off. Renames and pictures are still allowed.
-    if (input.paused === false || input.resumeSchedule !== undefined) await assertBotNotBanned(this.deps.db, bot);
+    if (input.paused === false || input.resumeSchedule !== undefined) {
+      await assertBotNotBanned(this.deps.db, bot);
+      await assertOwnAppConnected(this.deps.db, bot);
+    }
     const voice = input.voice === undefined ? undefined : botVoice(input.voice)?.id;
     if (input.voice !== undefined && !voice) throw badRequest(`voice: one of ${VOICE_LIST}`);
     if (input.description !== undefined && containsToken(input.description)) throw new ApiError(400, "token_in_text", TOKEN_IN_PUBLIC_TEXT);
@@ -1315,7 +1319,7 @@ export class Bots {
       catch (error) { throw this.conflict(error); }
     }
     await this.deps.db.query(`
-      update app_bots set avatar_emoji = coalesce($2, avatar_emoji), paused = case when banned_at is not null then true else coalesce($3, paused) end,
+      update app_bots set avatar_emoji = coalesce($2, avatar_emoji), paused = case when banned_at is not null or ($3 = false and own_app_required and not exists (select 1 from discord_bots d where d.bot = app_bots.bot and d.app is not null)) then true else coalesce($3, paused) end,
         avatar_color = case when $4 then $5 else avatar_color end,
         picture = case when $6 then $7::bytea else picture end, picture_type = case when $6 then $8 else picture_type end,
         picture_hash = case when $6 then $9 else picture_hash end, voice = coalesce($10, voice), updated_at = now()
@@ -1325,6 +1329,7 @@ export class Bots {
     if (input.paused === false || input.resumeSchedule !== undefined) {
       await transaction(this.deps.db, async sql => {
         await sql.query("select bot from bot_releases where bot = $1 for update", [bot]);
+        await assertOwnAppConnected(sql, bot);
         await resumeSchedules(sql, bot, input.paused === false ? null : input.resumeSchedule!, "owner");
       });
     }
@@ -1499,6 +1504,7 @@ export class Bots {
     await assertBotNotBanned(this.deps.db, bot);
     const was = await this.deps.admin.directory.bot(bot);
     const left = was?.app ?? null;
+    if (!app && await requiresOwnApp(this.deps.db, bot)) throw ownAppRequiredError();
     if (app) {
       const record = await this.apps().owned(user, app).catch(error => { throw this.conflict(error); });
       if (record.bot && record.bot !== bot) throw new ApiError(409, "conflict", "That Discord application already runs another bot. Move that one back first.");
@@ -1543,6 +1549,11 @@ export class Bots {
     // "camel": Camel's own app. Under its own app it takes the app's name.
     await recordChange(this.deps.db, bot, user, "app_moved", { app: fromTo(left ?? "camel", app ?? "camel"), name: was ? fromTo(was.name, moved.name) : undefined });
     return moved;
+  }
+
+  /** Reject shared-app install links for a new bot before sending its owner to Discord. */
+  async assertAppConnected(bot: string): Promise<void> {
+    await assertOwnAppConnected(this.deps.db, bot);
   }
 
   /** Register the bot's released commands again where it runs (after its app got a working token back). */
@@ -1688,6 +1699,10 @@ export class Bots {
     let bot: { id: string; name: string; renamedFrom?: string; renamed?: string } | null = null;
     if (record.bot) {
       const profile = await this.deps.admin.directory.bot(record.bot);
+      // Pause before detaching: schedules must never fall back to the shared credentials.
+      if (await requiresOwnApp(this.deps.db, record.bot)) {
+        await this.deps.db.query("update app_bots set paused = true where bot = $1", [record.bot]);
+      }
       await this.deps.admin.directory.leaveApp(record.bot);
       await this.deps.db.query("update app_bots set updated_at = now() where bot = $1", [record.bot]);
       bot = { id: record.bot, name: profile?.name ?? record.bot };
@@ -2760,6 +2775,7 @@ export class Bots {
   async release(bot: string, version?: number, user?: string, healBase?: number, label?: string) {
     // Before a version is made. publish checks again.
     await assertBotNotBanned(this.deps.db, bot);
+    await assertOwnAppConnected(this.deps.db, bot);
     let number = version;
     let warnings: string[];
     if (label !== undefined) await this.checkLabel(bot, label, version);
@@ -2883,6 +2899,7 @@ export class Bots {
   /** Every release, template update and rollback publishes here: never a banned bot (src/app/bans.ts). */
   private async publish(bot: string, version: number, healBase?: number) {
     await assertBotNotBanned(this.deps.db, bot);
+    await assertOwnAppConnected(this.deps.db, bot);
     const target = await this.deps.versions.get(bot, version);
     if (target) {
       const problem = await this.storageProblem(bot, target.manifest) ?? await publicStorageProblem(this.deps.db, bot, target.manifest);
@@ -3022,8 +3039,9 @@ export class Bots {
    * `save` commits public consent with the binding, after Discord checks; it does only database work.
    */
   async bind(bot: string, guild: string, channel: string | string[] | typeof ALL_CHANNELS, options: { voice?: boolean; auto?: boolean; by?: string; public?: boolean; save?: () => Promise<void> } = {}) {
-    // Every add to a server or channel comes here (add, the web, camel-builder, public links): never a banned bot's.
+    // Every add to a server or channel comes here (add, the web, camel-builder, public links).
     await assertBotNotBanned(this.deps.db, bot);
+    await assertOwnAppConnected(this.deps.db, bot);
     const all = channel === ALL_CHANNELS;
     const wanted = all ? [] : [...new Set(typeof channel === "string" ? [channel] : channel)];
     if (!all && !wanted.length) throw badRequest("Name a channel to add the bot to");

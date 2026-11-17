@@ -152,6 +152,8 @@ test("public links, installs, lifecycle, reports and the team kill switch", { sk
     return { status: response.status, body: await response.json().catch(() => null) };
   };
   const bot = (await call("POST", "/api/bots", { name: "Mochi", description: "PRIVATE DESCRIPTION" })).body;
+  // This lifecycle covers pre-rollout bots on the shared Discord app.
+  await db.query("update app_bots set own_app_required = false where bot = $1", [bot.id]);
   const path = `/api/bots/${bot.id}/public-link`;
   const count = async (table: string, where = "", args: unknown[] = []) => Number((await db.query(`select count(*) from ${table} where bot = $1 ${where}`, [bot.id, ...args])).rows[0].count);
   const add = async (code: string, g?: string) => {
@@ -316,6 +318,8 @@ test("public links, installs, lifecycle, reports and the team kill switch", { sk
   });
   await t.test("round 2: guild permission unions exclude other bots' drafts", async () => {
     const other = (await call("POST", "/api/bots", { name: "draft-guard", description: "guard" }, bo)).body;
+    // This lifecycle covers pre-rollout bots on the shared Discord app.
+    await db.query("update app_bots set own_app_required = false where bot = $1", [other.id]);
     await call("POST", `/api/bots/${other.id}/release`, {}, bo);
     await db.query(`insert into bot_versions (bot, version, script, manifest) values ($1, 2, '', '{"moderation":true}')`, [other.id]);
     await new PgBotDirectory(db).bind(other.id, GUILD, [GENERAL]);
@@ -324,6 +328,8 @@ test("public links, installs, lifecycle, reports and the team kill switch", { sk
   });
   await t.test("a guild grant preserves permissions needed only by another Camel bot", async () => {
     const other = (await call("POST", "/api/bots", { name: "union-guard", description: "guard" }, bo)).body;
+    // This lifecycle covers pre-rollout bots on the shared Discord app.
+    await db.query("update app_bots set own_app_required = false where bot = $1", [other.id]);
     await call("POST", `/api/bots/${other.id}/release`, {}, bo);
     await db.query("update bot_versions set manifest = manifest || '{\"moderation\":true}' where bot = $1", [other.id]);
     await db.query("update bot_versions set manifest = manifest - 'moderation' where bot = $1 and version = 2", [bot.id]);
@@ -347,6 +353,8 @@ test("public links, installs, lifecycle, reports and the team kill switch", { sk
   await t.test("a guild grant includes other bots, but neither URL nor role can grant unasked bits", async () => {
     assert.equal(BigInt((await add(code, GUILD)).searchParams.get("permissions")!) & MODERATION_PERMISSIONS, 0n, "guild links also use the release");
     const other = (await call("POST", "/api/bots", { name: "guard", description: "guard" }, bo)).body;
+    // This lifecycle covers pre-rollout bots on the shared Discord app.
+    await db.query("update app_bots set own_app_required = false where bot = $1", [other.id]);
     await call("POST", `/api/bots/${other.id}/release`, {}, bo);
     await db.query("update bot_versions set manifest = '{\"moderation\":true}' where bot = $1", [other.id]);
     await db.query("insert into discord_bindings (bot, guild, channels) values ($1, $2, $3)", [other.id, GUILD, [GENERAL]]);
@@ -454,6 +462,8 @@ test("public links, installs, lifecycle, reports and the team kill switch", { sk
   });
   await t.test("conflicts, removal without a block, and leaving the server", async () => {
     const other = (await call("POST", "/api/bots", { name: "other", description: "other" }, bo)).body;
+    // This lifecycle covers pre-rollout bots on the shared Discord app.
+    await db.query("update app_bots set own_app_required = false where bot = $1", [other.id]);
     assert.ok(other.id);
     await call("POST", `/api/bots/${other.id}/release`, {}, bo);
     await db.query("update bot_versions set manifest = manifest || '{\"moderation\":true}' where bot = $1", [other.id]);

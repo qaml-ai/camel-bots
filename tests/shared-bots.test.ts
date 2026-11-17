@@ -134,6 +134,7 @@ test("an ordinary bot edits directly, delegates safely, and resumes without losi
   const made = await call("create_bot", { description: "Rolls dice", name: "solo" }, builders.ana);
   assert.equal(made.error, false, made.value);
   solo = made.value.bot.id;
+  await db.query("update app_bots set own_app_required = false where bot = $1", [solo]); // Legacy shared-bot fixture.
   // The definition's prompt is the full prompt as main makes it, with nothing of shared bots in it.
   const definitions = await (await fetch(`${camelRun.url}/v1/definitions`, { headers: { authorization: `Bearer ${camelRun.apiKey}` } })).json();
   const builder = definitions.find((entry: { name: string }) => entry.name === "camel-builder");
@@ -179,6 +180,7 @@ test("an ordinary bot edits directly, delegates safely, and resumes without losi
 test("sharing a bot keeps direct editing and saving available alongside its manager", async () => {
   const made = await call("create_bot", { description: "Rolls dice for the guild", name: "mochi" }, builders.ana);
   mochi = made.value.bot.id;
+  await db.query("update app_bots set own_app_required = false where bot = $1", [mochi]); // Legacy shared-bot fixture.
   assert.equal(mountOf(builders.ana.agent)?.mode, "rw");
   const shared = await api("ana", "PUT", `/api/bots/${mochi}/sharing`);
   assert.equal(shared.status, 200);

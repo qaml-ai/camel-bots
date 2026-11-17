@@ -731,10 +731,10 @@ test("Switch app: at 25 apps there's no room for another", async ({ page }) => {
 test("Switch app: the picker opens on the app it uses now, with one Tab stop and arrows between apps", async ({ page }) => {
   const dialog = await changeApp(page, "mochi", "apps");
   await expect(dialog.getByText("Which Discord app should mochi use?")).toBeVisible();
-  const camel = dialog.getByRole("radio", { name: /^Camel's app/ });
-  await expect(camel).toHaveAttribute("aria-checked", "true");
-  await expect(camel).toContainText("Current");
-  await expect(camel).toBeFocused();
+  const firstApp = dialog.getByRole("radio", { name: /^Pebble/ });
+  await expect(dialog.getByRole("radio", { name: /^Camel's app/ })).toHaveCount(0);
+  await expect(firstApp).toHaveAttribute("aria-checked", "false");
+  await expect(firstApp).toBeFocused();
   await expect(dialog.locator('[role="radio"][tabindex="0"]')).toHaveCount(1);
   const continueButton = dialog.getByRole("button", { name: "Continue" });
   await expect(continueButton).toBeDisabled();
@@ -748,7 +748,7 @@ test("Switch app: the picker opens on the app it uses now, with one Tab stop and
 
   // Arrows move between the apps that can be picked, and pick them. A token field shows, and stays out of the way.
   const pebble = dialog.getByRole("radio", { name: /^Pebble/ });
-  await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("Space");
   await expect(pebble).toBeFocused();
   await expect(pebble).toHaveAttribute("aria-checked", "true");
   await expect(continueButton).toBeEnabled();
@@ -760,7 +760,7 @@ test("Switch app: the picker opens on the app it uses now, with one Tab stop and
   await page.keyboard.press("ArrowDown");
   await expect(another).toBeFocused();
   await page.keyboard.press("ArrowDown");
-  await expect(camel).toBeFocused();
+  await expect(firstApp).toBeFocused();
   await page.keyboard.press("ArrowUp");
   await expect(another).toBeFocused();
   await page.keyboard.press("ArrowUp");
@@ -771,7 +771,7 @@ test("Switch app: the picker opens on the app it uses now, with one Tab stop and
 
 test("Switch app: disconnect an unused app in its row, one that can't be used now too", async ({ page }) => {
   const dialog = await changeApp(page, "mochi", "apps");
-  const camel = dialog.getByRole("radio", { name: /^Camel's app/ });
+  const firstApp = dialog.getByRole("radio", { name: /^Pebble/ });
   const continueButton = dialog.getByRole("button", { name: "Continue" });
   // One that can't be used now (turned off, or needing a token) shows its Disconnect without being picked.
   await expect(dialog.getByRole("button", { name: "Disconnect Waffles…" })).toBeVisible();
@@ -795,8 +795,8 @@ test("Switch app: disconnect an unused app in its row, one that can't be used no
   await dialog.getByRole("button", { name: "Disconnect Biscuit…" }).click();
   await sure.getByRole("button", { name: "Disconnect", exact: true }).click();
   await expect(dialog.getByRole("radio", { name: /^Biscuit/ })).toHaveCount(0);
-  await expect(camel).toHaveAttribute("aria-checked", "true");
-  await expect(camel).toBeFocused();
+  await expect(dialog.getByRole("radio", { name: /^Camel's app/ })).toHaveCount(0);
+  await expect(firstApp).toBeFocused();
   await expect(dialog.getByRole("radio", { name: /^Connect your own app/ })).toContainText("4 of 25 apps connected.");
 
   await dialog.getByRole("button", { name: "Disconnect Waffles…" }).click();
@@ -846,7 +846,7 @@ test("Switch app: connecting an app another bot uses shows it, with the focus on
   await expect(juniper).toBeFocused();
   await expect(juniper).toBeDisabled();
   await expect(juniper).toContainText("Your own app, used by your juniper bot. One app runs one bot.");
-  await expect(dialog.getByRole("radio", { name: /^Camel's app/ })).toHaveAttribute("aria-checked", "true");
+  await expect(dialog.getByRole("radio", { name: /^Camel's app/ })).toHaveCount(0);
   // Arrows go on from it to the apps that can be picked.
   await page.keyboard.press("ArrowDown");
   await expect(dialog.getByRole("radio", { name: /^Pebble/ })).toBeFocused();
@@ -854,7 +854,7 @@ test("Switch app: connecting an app another bot uses shows it, with the focus on
 
 test("Switch app: Enter twice on Continue stops at what changes, and on the switch at what happened", async ({ page }) => {
   const dialog = await changeApp(page, "mochi", "apps");
-  await page.keyboard.press("ArrowDown");
+  await dialog.getByRole("radio", { name: /^Pebble/ }).click();
   await dialog.getByRole("button", { name: "Continue" }).focus();
   await page.keyboard.press("Enter");
   await page.keyboard.press("Enter");
@@ -910,7 +910,7 @@ test("Switch app: moved, but its commands are what its app can't take: what happ
 
 test("Switch app: when your apps don't load, it says so, with Try again", async ({ page }) => {
   const dialog = await changeApp(page, "mochi", "seeded", "&mockApps=fail");
-  await expect(dialog.getByRole("radio", { name: /^Camel's app/ })).toBeVisible();
+  await expect(dialog.getByRole("radio", { name: /^Camel's app/ })).toHaveCount(0);
   const alert = dialog.getByRole("alert");
   // After the query's own retries.
   await expect(alert).toHaveText("Your Discord apps didn't load.", { timeout: 10_000 });
@@ -919,7 +919,7 @@ test("Switch app: when your apps don't load, it says so, with Try again", async 
   await dialog.getByRole("button", { name: "Try again" }).click();
   await expect(dialog.getByRole("radio", { name: /^Connect your own app/ })).toBeVisible();
   await expect(alert).toHaveCount(0);
-  await expect(dialog.getByRole("radio", { name: /^Camel's app/ })).toBeFocused();
+  await expect(dialog.getByRole("radio", { name: /^Connect your own app/ })).toBeFocused();
 });
 
 test("Switch app: confirm what changes, switch, then add its app to its servers", async ({ page, context }) => {
@@ -932,7 +932,7 @@ test("Switch app: confirm what changes, switch, then add its app to its servers"
   const changes = dialog.getByRole("listitem");
   // Before the switch: the name it takes, and that switching back won't bring the old one back.
   await expect(changes.nth(0)).toHaveText(
-    "mochi will be renamed pebble, after its Discord app's name. It follows the app's name from then on. If you switch back to Camel's app later, it stays pebble (/pebble roll) unless you rename it in Settings.",
+    "mochi will be renamed pebble, after its Discord app's name. It follows the app's name from then on.",
   );
   await expect(changes.nth(1)).toHaveText("Replies come from Pebble instead of camelBot, everywhere, DMs too.");
   await expect(changes.nth(2)).toHaveText("Commands change from /mochi roll to /roll.");
@@ -950,7 +950,7 @@ test("Switch app: confirm what changes, switch, then add its app to its servers"
   await expect(page.getByRole("heading", { level: 2, name: "pebble" })).toBeVisible();
 });
 
-test("Switch app with a look: it's kept on its own app, and used again back on Camel's app", async ({ page }) => {
+test("Switch app with a look: it stays saved, and shared-app fallback is not offered", async ({ page }) => {
   const panel = await open(page, "bot_mochi", "apps", "Settings");
   // A look: a name, with its picture from above.
   const look = panel.getByRole("region", { name: "Look in Discord" });
@@ -963,7 +963,7 @@ test("Switch app with a look: it's kept on its own app, and used again back on C
   await dialog.getByRole("button", { name: "Continue" }).click();
   let changes = dialog.getByRole("listitem");
   await expect(changes.nth(1)).toHaveText("Replies come from Pebble, with its name and picture everywhere, DMs too.");
-  await expect(changes.nth(2)).toHaveText("Its look in Discord stays saved: switch back to Camel's app and it's used again.");
+  await expect(changes).not.toContainText(["switch back to Camel's app"]);
   await dialog.getByRole("button", { name: "Switch to Pebble" }).click();
   await expect(dialog.getByText("Done. It now uses your own app, Pebble. The bot is called pebble now. It keeps its channels. Its look on Camel's app stays saved.")).toBeVisible();
   await dialog.getByRole("button", { name: "Done" }).click();
@@ -972,34 +972,17 @@ test("Switch app with a look: it's kept on its own app, and used again back on C
 
   await panel.getByRole("button", { name: "Change" }).click();
   dialog = picker(page, "pebble");
-  await dialog.getByRole("radio", { name: /^Camel's app/ }).click();
-  await dialog.getByRole("button", { name: "Continue" }).click();
-  changes = dialog.getByRole("listitem");
-  await expect(changes.filter({ hasText: "Replies come from" })).toHaveText("Replies come from camelBot instead of Pebble, with its saved look in its servers. DMs show camelBot.");
-  await dialog.getByRole("button", { name: "Switch to Camel's app" }).click();
-  await expect(dialog.getByText("Done. It now uses Camel's app. It keeps its channels. Its servers show its saved look again, except in Dice Goblins, where goblin-gm's look shows.")).toBeVisible();
+  await expect(dialog.getByRole("radio", { name: /^Camel's app/ })).toHaveCount(0);
+  await expect(dialog.getByRole("radio", { name: /^Pebble/ })).toHaveAttribute("aria-checked", "true");
 });
 
-test("Switch app to Camel's app: a server camel is in but you don't manage asks for nothing; one it isn't in, you add it to", async ({ page, context }) => {
-  // juniper is in Cozy Corner, Study Hall, and Book Club, where Rowan has only Manage Channels (their servers' list
-  // leaves it out); camel is in Cozy Corner and Book Club.
+test("an own app in several servers is not offered a shared-app fallback", async ({ page }) => {
   const panel = await open(page, "bot_juniper", "book-club", "Settings");
   await panel.getByRole("button", { name: "Change" }).click();
   const dialog = picker(page, "juniper");
-  await dialog.getByRole("radio", { name: /^Camel's app/ }).click();
-  await dialog.getByRole("button", { name: "Continue" }).click();
-  await expect(dialog.getByRole("listitem").filter({ hasText: "It keeps its channels" })).toHaveText("It keeps its channels, but it won't answer in Study Hall until camelBot is added there. You'll add it next.");
-  await dialog.getByRole("button", { name: "Switch to Camel's app" }).click();
-
-  await expect(dialog.getByText("Add camelBot to these servers so it can answer there:")).toBeVisible();
-  const row = (name: string) => dialog.getByRole("listitem").filter({ hasText: name });
-  await expect(row("Book Club")).toContainText("Added");
-  await expect(dialog.getByRole("link", { name: /^Add to server/ })).toHaveCount(1);
-  // Discord's page adds camel to Study Hall (and a channel there): it says so once camel has heard.
-  const popup = context.waitForEvent("page");
-  await row("Study Hall").getByRole("link", { name: /^Add to server/ }).click();
-  await (await popup).getByRole("button", { name: "Authorize" }).click();
-  await expect(row("Study Hall")).toContainText("Added", { timeout: 10_000 });
+  await expect(dialog.getByRole("radio", { name: /^Camel's app/ })).toHaveCount(0);
+  await expect(dialog.getByRole("radio", { name: /^Juniper/ })).toHaveAttribute("aria-checked", "true");
+  await expect(dialog.getByRole("button", { name: "Continue" })).toBeDisabled();
 });
 
 test("Switch app to your own app: a server you don't manage needs someone who does to add it", async ({ page, context }) => {
@@ -1026,27 +1009,17 @@ test("Switch app to your own app: a server you don't manage needs someone who do
   await expect(row("Book Club")).toContainText("Needs Manage Server");
 });
 
-test("Switch app back to Camel's app: it keeps its name, and its old app is free to disconnect", async ({ page }) => {
+test("Switch to another own app frees the old application for disconnection", async ({ page }) => {
   const panel = await open(page, "bot_juniper", "apps", "Settings");
   await panel.getByRole("button", { name: "Change" }).click();
   const dialog = picker(page, "juniper");
-  await expect(dialog.getByRole("radio", { name: /^Juniper/ })).toContainText("Your own app, used by this bot. Replies as Juniper everywhere, DMs too. Commands like /welcome.");
   await expect(dialog.getByRole("radio", { name: /^Juniper/ })).toBeFocused();
-  // As step 2's card says it.
-  await expect(dialog.getByRole("radio", { name: /^Camel's app/ })).toContainText("Custom name and picture in your servers. Commands like /juniper welcome.");
-  await dialog.getByRole("radio", { name: /^Camel's app/ }).click();
+  await expect(dialog.getByRole("radio", { name: /^Camel's app/ })).toHaveCount(0);
+  await dialog.getByRole("radio", { name: /^Pebble/ }).click();
   await dialog.getByRole("button", { name: "Continue" }).click();
-  await expect(dialog.getByText(/will be renamed/)).toHaveCount(0);
-  // It has no look saved: where to give it one.
-  await expect(dialog.getByRole("listitem").nth(0)).toHaveText("Replies come from camelBot instead of Juniper.");
-  await expect(dialog.getByRole("listitem").nth(1)).toHaveText("You can give it its own look in its servers in Settings, under Look in Discord.");
-  // What it gives up back on Camel's app, said before.
-  await expect(dialog.getByRole("listitem").nth(2)).toHaveText("Other people can't add it to their servers anymore: only you can.");
-  await expect(dialog.getByRole("listitem").nth(3)).toHaveText("In a server with other Camel bots, they all show one look: the first one added there with a look of its own.");
-  await expect(dialog.getByText("Commands change from /welcome to /juniper welcome.")).toBeVisible();
   await expect(dialog.getByText("Its old Discord app stays connected, free for another bot.")).toBeVisible();
-  await dialog.getByRole("button", { name: "Switch to Camel's app" }).click();
-  await expect(dialog.getByText("Done. It now uses Camel's app. It keeps its channels.")).toBeVisible();
+  await dialog.getByRole("button", { name: "Switch to Pebble" }).click();
+  await expect(dialog.getByText("Done. It now uses your own app, Pebble. The bot is called pebble now. It keeps its channels.")).toBeVisible();
   await expect(dialog.getByText("Its old Discord app, Juniper, is free now.")).toBeVisible();
   await dialog.getByRole("button", { name: "Disconnect Juniper…" }).click();
   const sure = dialog.getByRole("group", { name: "Disconnect Juniper?" });

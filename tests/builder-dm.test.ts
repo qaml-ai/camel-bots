@@ -640,6 +640,7 @@ test("a save that leaves a bot ahead of what's live: a Publish vN card, whose cl
   const made = await call(ana, "POST", "/api/bots", { name: "tally", description: "Counts" });
   assert.equal(made.status, 201, JSON.stringify(made.body));
   const bot = made.body as { id: string };
+  await db.query("update app_bots set own_app_required = false where bot = $1", [bot.id]); // Legacy shared-bot fixture.
   dm("ana", "save tally");
   const prompt = await prompted("ana", "save tally");
   const agent = agentOf("ana")!;
@@ -684,6 +685,7 @@ test("Try it here: after camel-builder publishes a bot that chats in DMs, a card
   const made = await call(xy, "POST", "/api/bots", { name: "parrot", description: "Repeats you" });
   assert.equal(made.status, 201, JSON.stringify(made.body));
   const bot = made.body as { id: string };
+  await db.query("update app_bots set own_app_required = false where bot = $1", [bot.id]); // Legacy shared-bot fixture.
   const isTry = (request: { body: any }) => request.body.components?.[0]?.components?.[0]?.custom_id === `cb:try:${bot.id}`;
   const isAdd = (request: { body: any }) => /^\*\*@parrot\*\* is (live|published)\b/.test(request.body.content ?? "");
   /** A turn that publishes parrot as `version`, as publish_bot does; `lead`, the <dm> block before its words. */
@@ -754,6 +756,7 @@ test("Try it here after the Publish card's click too; a card Discord refuses the
     const made = await call(xy, "POST", "/api/bots", { name, description: "Echoes" });
     assert.equal(made.status, 201, JSON.stringify(made.body));
     const bot = made.body as { id: string };
+    await db.query("update app_bots set own_app_required = false where bot = $1", [bot.id]); // Legacy shared-bot fixture.
     await db.query("update discord_bots set dm_chat_carried = true where bot = $1", [bot.id]);
     dm("xy", `save ${name}`);
     const prompt = await prompted("xy", `save ${name}`);
@@ -1547,6 +1550,7 @@ test("camel-builder's Publish card closed unanswered (its expiry, a new message)
   const made = await call(hy, "POST", "/api/bots", { name: "echo", description: "Echoes" });
   assert.equal(made.status, 201, JSON.stringify(made.body));
   const bot = made.body as { id: string };
+  await db.query("update app_bots set own_app_required = false where bot = $1", [bot.id]); // Legacy shared-bot fixture.
   dm("hy", "publish echo");
   const prompt = await prompted("hy", "publish echo");
   const agent = agentOf("hy")!;

@@ -3660,5 +3660,12 @@
   "Banned by the camelBots team": "Banni par l’équipe camelBots",
   "The camelBots team lifted its ban": "L’équipe camelBots a levé le bannissement",
   "This account can't use camelBots.": "Ce compte ne peut pas utiliser camelBots.",
-  "This bot is banned by the camelBots team, so it stays off.": "Ce bot est banni par l’équipe camelBots, il reste donc désactivé."
+  "This bot is banned by the camelBots team, so it stays off.": "Ce bot est banni par l’équipe camelBots, il reste donc désactivé.",
+  "Your bot, your Discord app": "Votre bot, votre application Discord",
+  "New bots need a Discord application you own. We guide you through creating it and connecting it securely. Camel handles the code and hosting.": "Les nouveaux bots nécessitent une application Discord qui vous appartient. Nous vous guidons pour la créer et la connecter en toute sécurité. Camel gère le code et l’hébergement.",
+  "{value1} already runs one of your bots, and one app runs one bot. Use another Discord application.": "{value1} exécute déjà l’un de vos bots, et chaque application ne peut exécuter qu’un bot. Utilisez une autre application Discord.",
+  "Your description is saved in this tab. Try again later, or use Get help.": "Votre description est enregistrée dans cet onglet. Réessayez plus tard ou utilisez Obtenir de l’aide.",
+  "You have reached the connected-app limit. Use an available app below, or remove an unused app in Settings before connecting another.": "Vous avez atteint la limite d’applications connectées. Utilisez une application disponible ci-dessous ou supprimez une application inutilisée dans les paramètres avant d’en connecter une autre.",
+  "{value1} is removed. {value2} keeps its code and versions. Connect another Discord app to use it again.": "{value1} est supprimée. {value2} conserve son code et ses versions. Connectez une autre application Discord pour le réutiliser.",
+  "keeps its code and versions. Connect another Discord app to use it again.": "conserve son code et ses versions. Connectez une autre application Discord pour le réutiliser."
 }
