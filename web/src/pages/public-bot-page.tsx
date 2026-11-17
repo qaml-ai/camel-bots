@@ -203,7 +203,7 @@ function About({ data, titleRef, onReport }: { data: PublicBot; titleRef: Ref<HT
   // What it asks for beyond reading and sending in its channels, by capability (src/discord/public-consent.ts).
   const words: Record<string, string> = {
     moderation: t("Ban, kick and time out members"), roles: t("Give and take roles"), channels: t("Make channels and threads"),
-    messages: t("Delete messages"), manageChannels: t("Change and delete channels"), manageRoles: t("Change and delete roles"),
+    messages: t("Delete messages and DM people who use the bot"), manageChannels: t("Change and delete channels"), manageRoles: t("Change and delete roles"),
     audit: t("Read the audit log"), invites: t("See the server's invites"), listen: t("Listen in voice channels"),
     speak: t("Speak in voice channels"), joinServers: t("Add people to servers"), mentionEveryone: t("Mention @everyone"),
     moveMembers: t("Move members in voice"), manageExpressions: t("Manage emojis and stickers"), pins: t("Pin messages"),

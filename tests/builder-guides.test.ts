@@ -137,6 +137,9 @@ test("read_guide: each topic's text from the docs; an unknown topic is the index
   assert.match(readGuide("storage"), /a table without a `PRIMARY KEY`/);
   assert.match(readGuide("ai"), /`ctx\.ai`, `ctx\.transcribe`/);
   assert.doesNotMatch(readGuide("ai"), /ctx\.schedule\.at/);
+  assert.match(LEAN_BUILDER_INSTRUCTIONS, /past Camel's app limits \(`limits` guide\): offer `switch_app` first/);
+  assert.match(readGuide("own-apps"), /past Camel's limits \(welcome\/bulk DMs, mass kicks\)/);
+  assert.match(readGuide("limits"), /people who used the bot in 7 days;\n20 an hour, 100 a day, no server invites; 10 kicks or bans an hour, 30 a day/);
   assert.match(readGuide("own-apps"), /## Tokens and other people's text/);
   assert.equal(readGuide("nope"), `No guide "nope". Topics:\n${guideIndex("builder")}\n`);
   assert.equal(readGuide("nope", "worker"), `No guide "nope". Topics:\n${guideIndex("worker")}\n`);

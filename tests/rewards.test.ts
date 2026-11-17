@@ -1,5 +1,6 @@
 import { after, afterEach, beforeEach, mock, test } from "node:test";
 import assert from "node:assert/strict";
+import { AppDmsStopped } from "../src/discord/dm-stops.ts";
 import { randomUUID } from "node:crypto";
 import { Rewards, rewardPerson, rewardTouch, REWARDS_SCAN_SQL, type RewardsOptions } from "../src/app/rewards.ts";
 import { createApi, type ApiConfig } from "../src/api/api.ts";
@@ -255,9 +256,9 @@ test("notices send the first paid reward, then a weekly sum, claim before sendin
   f.time(new Date(START.getTime() + 15 * DAY)); await f.service.round(); assert.equal(sent.length, 2);
 });
 
-test("unpaid earnings send nothing; a failed first DM is never retried", async () => {
+test("unpaid earnings send nothing; a stopped first DM is never retried", async () => {
   let sent = 0;
-  const f = await fixture({ monthlyCredits: 0, notices: { publicUrl: "https://bots.example", dm: async () => { sent++; throw new Error("DM closed"); } } });
+  const f = await fixture({ monthlyCredits: 0, notices: { publicUrl: "https://bots.example", dm: async () => { sent++; throw new AppDmsStopped("camel", 40004, new Date(Date.now() + 3_600_000)); } } });
   await f.use(); await f.service.round(); assert.equal(sent, 0);
   f.service.options.monthlyCredits = 100; await f.service.round(); await f.service.round(); assert.equal(sent, 1);
 });

@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { BindingConflict, MemoryBotDirectory, checkCollision } from "../src/discord/directory.ts";
+import { choseForDm } from "../src/discord/camel-app-rules.ts";
 import { BotRoles } from "../src/discord/bot-roles.ts";
 import { BUILDER, CAMEL, dmRoute, routeAppMessage, routeMessage } from "../src/discord/messages.ts";
 import type { RawMessage } from "../src/discord/api.ts";
@@ -176,6 +177,22 @@ test("several bots in one channel: a message is for one of them, the others see 
   await fresh.bind("rex1", GUILD, [GENERAL]);
   await fresh.bind("mochi1", GUILD, [GENERAL]);
   assert.deepEqual(marks(await routeMessage(fresh, APP_USER, mentionIn(GENERAL))), ["mochi1-", "rex1*"]);
+});
+
+test("DM choices distinguish real user mentions and replies from router name, prefix and role matches", async () => {
+  const d = await directory();
+  await d.bind("rex1", GUILD, [GENERAL]);
+  const choices = async (m: RawMessage) => (await routeMessage(d, APP_USER, m)).filter(choseForDm).map(e => e.bot);
+  assert.deepEqual(await choices(message("mochi roll")), []);
+  assert.deepEqual(await choices(message("r!play")), []);
+  assert.deepEqual(await choices(message("<@&123> mochi roll")), []);
+  assert.deepEqual(await choices(mentionIn(GENERAL, "rex sit")), ["rex1"]);
+  const sent = snowflake();
+  await d.recordSent("mochi1", GENERAL, sent);
+  const reply = message("rex sit", { channel_id: GENERAL, message_reference: { message_id: sent }, mentions: [{ id: APP_USER, username: "camel" }] });
+  assert.deepEqual(await choices({ ...reply, type: 19 }), ["mochi1"]);
+  assert.deepEqual(await choices({ ...reply, type: 6 }), [], "pinning a message also supplies a reference");
+  assert.deepEqual(await choices({ ...reply, mentions: [], message_reference: { type: 1, message_id: sent } }), []);
 });
 
 test("a message naming another bot isn't the channel's bot's, even with an @mention", async () => {

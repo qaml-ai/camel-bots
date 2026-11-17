@@ -21,9 +21,13 @@ import { signIn as signInAt } from "./signin.ts";
 import { tempDir, testDatabase } from "./storage-helpers.ts";
 import { buyRow, parseCreditSkus, type PaidCredits } from "../src/app/credit-skus.ts";
 
+import { expireDmStop } from "./discord/dm-stops.ts";
+import { AppDmStops, AppDmsStopped } from "../src/discord/dm-stops.ts";
+
 const APP = "500000000000000001";
 const APP_USER = "999000000000000001";
 const USERS = {
+  delivery: { id: "300000000000000062", username: "delivery", global_name: "Delivery", avatar: null },
   mw: { id: "300000000000000061", username: "mw", global_name: "Mw", avatar: null },
   ana: { id: "300000000000000001", username: "ana", global_name: "Ana", avatar: "abc" },
   bo: { id: "300000000000000002", username: "bo", global_name: null, avatar: null },
@@ -76,6 +80,7 @@ const USERS = {
 type Who = keyof typeof USERS;
 /** Each user's DM channel with the camel app. */
 const DMS: Record<Who, string> = {
+  delivery: "700000000000000062",
   mw: "700000000000000061", ana: "700000000000000001", bo: "700000000000000002", cy: "700000000000000003", di: "700000000000000004", ed: "700000000000000005", fy: "700000000000000006", gu: "700000000000000007", hy: "700000000000000008", iz: "700000000000000009",
   jo: "700000000000000010", ka: "700000000000000011", lu: "700000000000000012", mo: "700000000000000013", ny: "700000000000000014", ol: "700000000000000015", pa: "700000000000000016", qu: "700000000000000017",
   rr: "700000000000000018", ss: "700000000000000019", tt: "700000000000000020", uu: "700000000000000021", vv: "700000000000000022",
@@ -85,7 +90,7 @@ const DMS: Record<Who, string> = {
   zf: "700000000000000035", zg: "700000000000000036", zh: "700000000000000037", pc: "700000000000000038", lo: "700000000000000039", sp: "700000000000000040",
 };
 /** Those who agreed to the Terms before their first DM (everyone but the card's tests, which start without). */
-const AGREED: Who[] = ["mw", "ana", "bo", "cy", "di", "ed", "fy", "gu", "hy", "iz", "wx", "xy", "yz", "za", "zb", "zc", "zd", "ze", "zg", "pc", "lo", "sp"];
+const AGREED: Who[] = ["delivery", "mw", "ana", "bo", "cy", "di", "ed", "fy", "gu", "hy", "iz", "wx", "xy", "yz", "za", "zb", "zc", "zd", "ze", "zg", "pc", "lo", "sp"];
 const publicUrl = "https://bots.example";
 
 const rest = await new FakeRest().start();
@@ -2098,6 +2103,65 @@ test("a made-with card in a DM shows the charge; yes runs it, and putting it bac
   await eventually(async () => (await turnOf(prompt.requestId)).request === after, 8000);
   camelRun.end(agent.id, after, { reply: "Done: mochi has no “Made with camelAI” now." });
   await eventually(async () => (await turnOf(prompt.requestId)).state === "ended", 8000);
+});
+
+test("a refused builder stream ends without a fallback, and a refused input card gets no lease retry", async () => {
+  const previous = rest.handler;
+  let attempts = 0;
+  let mode: "stream" | "card" = "stream";
+  rest.handler = req => {
+    if (req.method === "POST" && req.path === `/channels/${DMS.delivery}/messages` &&
+      (mode === "stream" || req.body?.components?.length)) {
+      attempts++;
+      return { status: 403, body: { code: mode === "stream" ? 50007 : 340002, message: "Cannot send" } };
+    }
+    return previous(req);
+  };
+  try {
+    dm("delivery", "test stream delivery");
+    const prompt = await prompted("delivery", "test stream delivery");
+    const agent = agentOf("delivery")!;
+    // The first POST may contain just a delta. Later text would edit that same message.
+    await camelRun.say(agent.id, prompt.requestId, "Delivery");
+    await eventually(async () => (await turnOf(prompt.requestId))?.stream?.dmFailure === "unreachable");
+    await camelRun.say(agent.id, prompt.requestId, "Delivery test again");
+    camelRun.end(agent.id, prompt.requestId, { reply: "Delivery test final" });
+    await eventually(async () => (await turnOf(prompt.requestId))?.state === "ended");
+    assert.equal(attempts, 1);
+    assert.equal((await node.db.query("select 1 from app_dm_stops where app = 'camel' and until > now()")).rowCount, 0);
+    mode = "card";
+    dm("delivery", "test card delivery");
+    const next = await prompted("delivery", "test card delivery");
+    camelRun.suspend(agent.id, next.requestId, [{ kind: "question", message: "Pick one", detail: { questions: [{ question: "Pick one", options: [{ label: "One" }, { label: "Two" }], multiSelect: false, allowOther: false }] } }]);
+    await eventually(async () => (await turnOf(next.requestId))?.state === "ended", 8000);
+    assert.equal((await turnOf(next.requestId)).lease_until, null);
+    await node.builderDm!.tick();
+    assert.equal(attempts, 2);
+  } finally {
+    rest.handler = previous;
+    await expireDmStop(node.db);
+  }
+});
+
+test("during a stop incoming builder DMs spend no AI, hold nothing for Terms and log once", async t => {
+  const channel = snowflake();
+  const log = t.mock.method(console, "log");
+  const before = agentOf("delivery")?.prompts.length ?? 0;
+  const newUser = { id: snowflake(), username: "new" };
+  await assert.rejects(new AppDmStops(node.db, "camel").stop(340002), AppDmsStopped);
+  try {
+    for (const author of [USERS.delivery, newUser]) {
+      await node.builderDm!.receive({ id: snowflake(), channel_id: channel, author, content: "hello" });
+    }
+    assert.equal(agentOf("delivery")?.prompts.length ?? 0, before);
+    assert.equal(rest.find("POST", `/channels/${channel}/messages`).length, 0);
+    assert.equal((await db.query("select 1 from users where id = $1", [newUser.id])).rowCount, 0);
+    assert.equal((await db.query("select 1 from builder_dm_waiting where owner = $1", [newUser.id])).rowCount, 0);
+    assert.equal((await db.query("select 1 from builder_dm_turns where channel = $1", [channel])).rowCount, 0);
+    assert.equal(log.mock.calls.filter(call => String(call.arguments[0]).includes('"type":"builder_dm_skipped"')).length, 1);
+  } finally {
+    await expireDmStop(node.db);
+  }
 });
 
 test("a turn whose node died goes on from its row on another node", async () => {

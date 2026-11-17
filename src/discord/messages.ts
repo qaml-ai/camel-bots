@@ -254,6 +254,7 @@ export async function routeMessage(directory: BotDirectory, appUserId: Snowflake
   }
   const replyTo = message.message_reference?.message_id;
   const repliedBot = replyTo ? await directory.sentBy(message.message_reference?.channel_id ?? message.channel_id, replyTo) : null;
+  const isReply = (message.type === undefined || message.type === 19) && (message.message_reference?.type ?? 0) === 0;
   let author: BotAuthor | null = null;
   const event = (bot: string, mentionsBot: boolean, forOtherBot = false): MessageEvent => ({
     kind: "message",
@@ -263,6 +264,7 @@ export async function routeMessage(directory: BotDirectory, appUserId: Snowflake
     user: person(message.author, message.member, message.guild_id),
     at: snowflakeTime(message.id),
     message: messageOf(message, mentionsBot, replyTo, forOtherBot, author),
+    ...((repliedBot === bot && isReply) || (mentionsBot && userMentioned) ? { dmChoice: true as const } : {}),
     ...(eventParent ? { parent: eventParent } : {}),
   });
 
@@ -279,8 +281,11 @@ export async function routeMessage(directory: BotDirectory, appUserId: Snowflake
   }
   /** Whether a bot gets a message it would see: a person's always; a bot's when it hears bots and didn't write it. */
   const takes = (guildBot: GuildBot) => hearsMessages(guildBot) && (!author || (guildBot.bot.id !== author.camelBot && hearsBots(guildBot.manifest, author)));
-  const appMentioned =
-    (message.mentions ?? []).some((u) => u.id === appUserId) || message.content.includes(`<@${appUserId}>`) || message.content.includes(`<@!${appUserId}>`);
+  const mentionsUser = (message.mentions ?? []).some(u => u.id === appUserId);
+  const hasUserTag = message.content.includes(`<@${appUserId}>`) || message.content.includes(`<@!${appUserId}>`);
+  // A reply may implicitly ping the shared user. Only its author gets that choice.
+  const userMentioned = mentionsUser && (!replyTo || hasUserTag);
+  const appMentioned = mentionsUser || hasUserTag;
   // Read cached parents for every event. Only ask Discord when a binding could depend on an unknown channel.
   const direct = bots.some((b) => b.channels.includes(message.channel_id));
   const parent = !direct && threads && bots.some((b) => b.channels.length) ? await threads.parentOf(message.channel_id) : null;

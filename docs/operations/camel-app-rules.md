@@ -1,0 +1,69 @@
+# Camel's app rules
+
+Bots on Camel's app (camelBot, `discord_bots.app is null`) all act as one Discord app. When one of them spams, Discord
+flags camelBot, and that stops things for everyone. So bots on Camel's app get hard limits on what got us flagged: DMs
+and kicks. A bot on its owner's own app gets none of these rules; its standing with Discord is its own.
+
+## Why
+
+On 2026-11-17 Discord's anti-spam system quarantined camelBot (error 20026, then 340002 on DM sends). One bot on Camel's
+app ("kickoff") DMed a server invite link to 295 members of a 520-member server, each DM followed 1.6 seconds later by
+a kick of that person, about 16 every 10 minutes from 02:13 to 05:33 UTC. DMs had no hourly or daily cap and weren't
+counted by the [moderation breaker](moderation-breaker.md), and the kicks stayed just under the breaker. While camelBot
+was quarantined, no new person could authorize it (web sign-up went to zero), it couldn't join servers, and it couldn't
+DM anyone. Afterwards camelBot kept making 100–700 refused DM sends an hour, mostly camel-builder retrying each one
+20–30 times.
+
+## The rules
+
+All numbers are `CAMEL_APP_RULES` in [src/discord/camel-app-rules.ts](../../src/discord/camel-app-rules.ts).
+
+| What | Rule on Camel's app |
+|---|---|
+| Who a bot can start a DM with | Its owner; the server owner (at most once per 10 minutes, as before); someone who used this bot in the last 7 days: a command, a button, menu or form, a DM to the bot, an @mention of it, a reply to its message, or a reaction on its message. Not a message that only starts with the bot's name or prefix. A member who just joined hasn't used it, so welcome DMs are refused. |
+| How many DMs | 20 an hour and 100 a day per bot, and 40 an hour and 200 a day for one person's bots together. DMs to the owner and DMs answering the person's own action in that event (an ephemeral reply sent as a DM, a Chat in DMs click) don't count. |
+| Invite links | Only in DMs to the bot's owner. The check covers text, embeds and components, including edits and replies. It recognizes Discord invite URLs, dsc.gg, discord.me, discord.io, invite.gg and disboard.org/server/join/ links. |
+| Kicks and bans | 10 an hour and 30 a day per bot, together, in all its servers (public-link servers too). The owner's raised safety limits don't raise this. |
+| All of Camel's app | 200 counted DMs an hour from all its bots together. Past it, those DMs are refused for every bot until the hour's count drops, and the team gets an alert. |
+| Replies in a DM the person opened | Outside the DM count limits. The invite rule still applies. |
+
+Not limited on Camel's app: messages in channels, roles, timeouts, channel changes, pings beyond what was already
+capped. None of them were part of the incident, and role bots legitimately do over 1,000 role changes an hour.
+
+A refused send tells the bot to move to its own app. A best-effort ephemeral reply sent as a DM logs a warning and returns
+a null message id on a rule refusal. Each handler records its first hit of each rule. It calls `limitHit` with
+`camel_app_dm_not_used`, `camel_app_dm_count`, `camel_app_dm_invite`, `camel_app_kick_ban` or `camel_app_dm_ceiling`,
+and writes to `camel_rule_hits`, so camel-builder's next turn tells the owner (appNews, once a day per bot and
+rule) and offers the move.
+
+"Used the bot" is kept in `bot_choosers` (bot, person, last time), written when the event is dispatched, deleted after
+30 days and with the bot. It was seeded at deploy from the last 7 days of `bot_events`, which samples successful
+events. The seed excludes guild messages because older rows also counted name and prefix matches. For the first week,
+some people need to use the bot again before it can DM them. When a reaction names a different author from the app,
+including a persona webhook, it routes by channel and does not count as a choice.
+
+## What 30 days of data said (2026-10-18 to 2026-11-17)
+
+- Bots on Camel's app sent 8,260 DMs to 2,497 people from 250 bots. 70% went to people who had used the bot, and 22% to
+  the owner. Of the DMs to people who hadn't used the bot, most came from four bots broadcasting to a whole role or
+  server (kickoff, rdf, support, bot--pph), then welcome DMs.
+- About 85 of the 223 bots that DM would have had some DMs refused by the 7-day rule, 19 of them 10 or more. About 5 bots
+  would have hit the kick and ban cap (kickoff at 96 an hour; the next highest 22).
+- Own-app bots legitimately go higher (a 304-member ban list in 4 hours, anti-raid bans), which is why own apps keep
+  only the general limits.
+
+## When Discord refuses an app's DMs
+
+For every app (Camel's app and own apps): when Discord answers a DM open or send with 20026, 340002 or 40004, every
+DM from that app stops for an hour across nodes. Nodes cache `app_dm_stops` for 10 seconds. A stopped send fails.
+Senders keep their usual retry policy. One-shot notices spend their attempt. A bot handler gets the stop error for its event.
+camel-builder skips incoming DMs during the stop (no AI is spent on a reply it can't send). A picked message stays with the normal held-message sweep.
+A builder turn or stream that encounters a refusal ends delivery of that message.
+50007 and 50278 (that person can't be reached) are final for that message. Camel's app's
+stop is a critical finding that emails the team (`app_dms_stopped`); an own app's isn't. Never send camelBot's messages
+through another app while camelBot is stopped: Discord could read that as getting around its enforcement.
+
+## Changing the rules
+
+Change the numbers in `CAMEL_APP_RULES` (the messages are built from them) and this page together, and say why in the
+PR. A rule loosened for Camel's app is a risk to everyone's sign-in: prefer pointing the bot to its own app.

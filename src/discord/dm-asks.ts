@@ -45,7 +45,7 @@ import type { DmCounter, DmKind } from "./dm-counts.ts";
 import { escapeMarkdown } from "./dm-line.ts";
 import type { RawMessageDelete, RawMessageUpdate } from "./guild-events.ts";
 import { BUILDER, CAMEL, dmEvent, isForward, type BuilderVia, type DmRoute } from "./messages.ts";
-import type { DiscordRest } from "./rest.ts";
+import { finalDmRefusal, type DiscordRest } from "./rest.ts";
 
 export const DM_ASK_LIMITS = Object.freeze({
   /** Another bot that chats in DMs messaged them this recently, since they last wrote: asked. */
@@ -95,6 +95,7 @@ const inOrder = (messages: HeldMessage[]) => [...messages].sort((a, b) => (BigIn
  */
 interface HeldRow {
   user_id: Snowflake; channel: Snowflake; first_message: Snowflake; messages: HeldMessage[]; candidates: string[]; talking_to: string | null;
+  ask_refused: boolean;
   away: boolean; ask: Snowflake | null; picked: string | null; switches: boolean | null;
 }
 
@@ -270,23 +271,22 @@ export class DmAsks {
     const { db, directory, rest } = this.#o;
     let sent: { id: Snowflake };
     try {
-      sent = await rest.post<{ id: Snowflake }>(`/channels/${row.channel}/messages`, { body: { content: WHO_FOR, components: [await this.#buttons(row)], allowed_mentions: NONE } });
+      sent = await rest.post<{ id: Snowflake }>(`/channels/${row.channel}/messages`, { dm: true, body: { content: WHO_FOR, components: [await this.#buttons(row)], allowed_mentions: NONE } });
     } catch (error) {
       this.#error("dm_ask_post_failed", error);
+      if (finalDmRefusal(error)) await db.query(
+        "update dm_held set ask_refused = true where user_id = $1 and first_message = $2", [row.user_id, row.first_message]);
       return this.#sendOn(row);
     }
     await directory.recordSent(CAMEL, row.channel, sent.id).catch(() => {});
     const { rows: [now] } = await db.query<Pick<HeldRow, "candidates" | "talking_to">>(
       "update dm_held set ask = $3 where user_id = $1 and first_message = $2 and ask is null and picked is null returning candidates, talking_to", [row.user_id, row.first_message, sent.id]);
     // Another question won meanwhile, or the row was answered or emptied: this one asks nothing.
-    if (!now) return void await rest.patch(`/channels/${row.channel}/messages/${sent.id}`, { body: { content: NOT_SENT, components: [] } }).catch((error) => this.#error("dm_ask_close_failed", error));
+    if (!now) return void await rest.patch(`/channels/${row.channel}/messages/${sent.id}`, { dm: true, body: { content: NOT_SENT, components: [] } }).catch((error) => this.#error("dm_ask_close_failed", error));
     if (JSON.stringify(now.candidates) !== JSON.stringify(row.candidates)) await this.#edit(sent.id, { ...row, ...now });
   }
 
-  /**
-   * A question Discord refused: what the row holds goes to who they talk to, each message on its own, and leaves the
-   * row once sent; the row goes once nothing is left. One that couldn't be sent stays, for a sweep to ask or send on.
-   */
+  /** A failed question sends each message on. A transient delivery failure stays for the ordinary sweep. */
   async #sendOn(row: Pick<HeldRow, "user_id" | "first_message">) {
     const { db } = this.#o;
     const { rows: [held] } = await db.query<Pick<HeldRow, "messages">>(
@@ -297,6 +297,7 @@ export class DmAsks {
         await this.#direct(message);
         sent.push(message.id);
       } catch (error) {
+        if (finalDmRefusal(error)) sent.push(message.id);
         this.#error("dm_ask_send_on_failed", error);
       }
     }
@@ -326,7 +327,7 @@ export class DmAsks {
           where not $3::jsonb @> jsonb_build_array(bot)), '[]'::jsonb) || $3::jsonb,
         asking_at = case when (select stale from before) then now() else asking_at end
       where user_id = $1 and picked is null
-      returning user_id, channel, first_message, ask, candidates, talking_to, (select was from before) as was, (select stale from before) as stale`,
+      returning user_id, channel, first_message, ask, ask_refused, candidates, talking_to, (select was from before) as was, (select stale from before) as stale`,
       [user, JSON.stringify([kept(message)]), JSON.stringify(writers), this.#limits.askingMs]);
     if (!row) {
       // Answered (or dropped) just now: it goes to who they talk to now, when they wrote kept first, as the gateway does.
@@ -337,7 +338,7 @@ export class DmAsks {
     }
     taken.kept = true;
     this.#count("held");
-    if (row.stale) await this.#ask(row);
+    if (row.stale) await (row.ask_refused ? this.#sendOn(row) : this.#ask(row));
     else if (row.ask && JSON.stringify(row.candidates) !== JSON.stringify(row.was)) await this.#edit(row.ask, row);
     await directory.dmTyped(user);
   }
@@ -365,7 +366,7 @@ export class DmAsks {
 
   /** The question's buttons as its candidates are now. */
   async #edit(ask: Snowflake, row: Pick<HeldRow, "channel" | "first_message" | "candidates" | "talking_to">) {
-    await this.#o.rest.patch(`/channels/${row.channel}/messages/${ask}`, { body: { components: [await this.#buttons(row)] } })
+    await this.#o.rest.patch(`/channels/${row.channel}/messages/${ask}`, { dm: true, body: { components: [await this.#buttons(row)] } })
       .catch((error) => this.#error("dm_ask_edit_failed", error));
   }
 
@@ -393,6 +394,7 @@ export class DmAsks {
    */
   async #send(message: HeldMessage, to: string, via: BuilderVia = { via: "typed" }): Promise<boolean> {
     const key = `held:${message.id}`;
+    await this.#o.rest.checkDm();
     if (to !== BUILDER) return (await this.#o.inbox(key, [dmEvent(message as RawMessage, to)])) !== false;
     if (this.#o.claim && !(await this.#o.claim(key))) return false;
     await this.#o.builder(message as RawMessage, via);
@@ -437,7 +439,7 @@ export class DmAsks {
       if (row.left) continue;
       const { rows: [closed] } = await db.query<Pick<HeldRow, "channel" | "ask">>(
         "delete from dm_held where user_id = $1 and first_message = $2 and picked is null and messages = '[]'::jsonb returning channel, ask", [row.user_id, row.first_message]);
-      if (closed?.ask) await rest.patch(`/channels/${closed.channel}/messages/${closed.ask}`, { body: { content: NOT_SENT, components: [] } }).catch((error) => this.#error("dm_ask_close_failed", error));
+      if (closed?.ask) await rest.patch(`/channels/${closed.channel}/messages/${closed.ask}`, { dm: true, body: { content: NOT_SENT, components: [] } }).catch((error) => this.#error("dm_ask_close_failed", error));
     }
   }
 
@@ -481,7 +483,18 @@ export class DmAsks {
     try {
       if (row.switches) await this.#o.chat.switchTo(row.user_id, row.channel, to);
       const via: BuilderVia = { via: "pick", offered: row.candidates, switched: !!row.switches };
-      for (const message of inOrder(row.messages)) if (await this.#send(message, to, via)) this.#count(to === BUILDER ? "to_builder" : "to_bot_held");
+      for (const message of inOrder(row.messages)) {
+        try {
+          if (await this.#send(message, to, via)) this.#count(to === BUILDER ? "to_builder" : "to_bot_held");
+        } catch (error) {
+          if (!finalDmRefusal(error)) throw error;
+          // A later message may still fail transiently. Its retry must skip this one.
+          await db.query(`update dm_held set messages = coalesce((select jsonb_agg(m order by n)
+            from jsonb_array_elements(messages) with ordinality as items(m,n) where m ->> 'id' <> $3), '[]'::jsonb)
+            where user_id = $1 and first_message = $2 and picked is not null`, [row.user_id, row.first_message, message.id]);
+          this.#error("dm_held_refused", error);
+        }
+      }
       await db.query("delete from dm_held where user_id = $1 and first_message = $2 and picked is not null", [row.user_id, row.first_message]);
     } catch (error) {
       this.#error("dm_held_delivery_failed", error);
@@ -509,13 +522,13 @@ export class DmAsks {
       for (const row of expired) {
         this.#count("ask_expired");
         if (!row.picked) await directory.dmPicked(row.user_id, null).catch((error) => this.#error("dm_picked_failed", error));
-        if (row.ask) await rest.patch(`/channels/${row.channel}/messages/${row.ask}`, { body: { content: NOT_SENT, components: [] } }).catch((error) => this.#error("dm_ask_expire_failed", error));
+        if (row.ask) await rest.patch(`/channels/${row.channel}/messages/${row.ask}`, { dm: true, body: { content: NOT_SENT, components: [] } }).catch((error) => this.#error("dm_ask_expire_failed", error));
       }
       const { rows: unasked } = await db.query<HeldRow>(`
         update dm_held set asking_at = now() where user_id in (
           select user_id from dm_held where ask is null and picked is null and asking_at < now() - $1 * interval '1 millisecond' for update skip locked)
         returning *`, [limits.askingMs]);
-      for (const row of unasked) await this.#ask(row);
+      for (const row of unasked) await (row.ask_refused ? this.#sendOn(row) : this.#ask(row));
       const { rows: stuck } = await db.query<HeldRow>(`
         update dm_held set picked_node = $1, picked_session = $2, picked_at = now() where user_id in (
           select user_id from dm_held h where picked is not null and (

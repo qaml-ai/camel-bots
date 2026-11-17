@@ -13,7 +13,7 @@ import { camelBotsFrom } from "../api/mail.ts";
 import { COLORS, button, callout, embed, heading, join, link, paragraph, statusPill, steps, strong, subheading, userEmail, type Content, type EmbedField } from "../api/user-email.ts";
 import { BREAKER_DEFAULTS, stoppedActions, tripReason, type BreakerTrip } from "../discord/breaker.ts";
 import { DM_CHATS_SQL } from "../discord/pg-directory.ts";
-import { DiscordApiError, type DiscordRest } from "../discord/rest.ts";
+import { DiscordApiError, finalDmRefusal, type DiscordRest } from "../discord/rest.ts";
 import type { Claim, Ownership } from "../storage/index.ts";
 import { clip } from "./events.ts";
 import type { FirstUserNotices, PlannedTip } from "./first-user-notices.ts";
@@ -772,6 +772,37 @@ function placementNews(problem: PlacementProblem, name: (text: string) => string
 /** Lines one `<app-news>` block holds at most; the rest wait for a later message. */
 export const APP_NEWS_ITEMS = 5;
 
+async function claimCamelRuleNews(db: Db, owner: string, limit: number, name: (name: string) => string) {
+  if (!limit) return [];
+  // Claim each count and reset it together. A concurrent hit waits and becomes the next pending count.
+  const { rows } = await db.query(`with bots as materialized (
+    select b.bot, d.name from app_bots b join discord_bots d using (bot)
+    join lateral (select min(h.since) as since from camel_rule_hits h where h.bot = b.bot and h.pending > 0
+      and (h.told_at is null or h.told_at <= now() - interval '1 day')) pending on pending.since is not null
+    where b.owner = $1 and d.app is null and b.banned_at is null
+    order by pending.since, b.bot limit $2 for update of b skip locked
+  ), due as materialized (
+    select h.bot, b.name, h.rule, h.pending, h.since from camel_rule_hits h join bots b using (bot)
+    where h.pending > 0 and (h.told_at is null or h.told_at <= now() - interval '1 day')
+    order by h.bot, h.rule for update of h
+  ) update camel_rule_hits h set pending = 0, told_at = now() from due where h.bot = due.bot and h.rule = due.rule
+    returning due.bot, due.name, due.rule, due.pending, due.since`, [owner, limit]);
+  const words: Record<string, string> = {
+    camel_app_dm_not_used: "DMs to people who hadn't used it", camel_app_dm_count: "DMs over the bot's limit",
+    camel_app_dm_invite: "DMs containing server invites", camel_app_kick_ban: "kicks or bans over the limit",
+    camel_app_dm_ceiling: "DMs over the shared app's limit",
+  };
+  const bots = new Map<string, { name: string; since: number; counts: string[] }>();
+  for (const row of rows) {
+    const bot = bots.get(row.bot) ?? { name: name(row.name), since: Number(row.since), counts: [] as string[] };
+    bot.since = Math.min(bot.since, row.since.getTime());
+    const label = words[row.rule]!;
+    bot.counts.push(`${row.pending} ${row.pending === 1 ? label.replace("DMs", "DM").replace("kicks or bans", "kick or ban") : label}`);
+    bots.set(row.bot, bot);
+  }
+  return [...bots.values()].map(bot => `- ${bot.name} is on Camel's app and was stopped by its limits since ${new Date(bot.since).toISOString()}: ${bot.counts.join(", ")}. Tell the owner plainly and offer to move it to their own app (switch_app), where none of these limits apply.`);
+}
+
 /**
  * What camel-builder hasn't been told about the person's bots yet, as a block to lead their next message with (from
  * the web, a DM or the ChatGPT app: `Builder.lead`); null when nothing. Each problem is told once
@@ -812,15 +843,15 @@ export async function appNews(db: Db, owner: string, publicUrl: string): Promise
   }
   // Each bot once: told it's live with nowhere to answer, the person adds it or decides not to.
   for (const problem of await placementProblems(db, { owner })) items.push({ key: `unplaced:${problem.bot}`, line: placementNews(problem, name, publicUrl) });
-  if (!items.length) return null;
+  const lines = await claimCamelRuleNews(db, owner, APP_NEWS_ITEMS, name);
+  if (!items.length && !lines.length) return null;
   const { rows: told } = await db.query<{ key: string }>(`
     select key from builder_app_news where owner = $1 and key = any($2::text[])`, [owner, items.map(item => item.key)]);
-  const fresh = items.filter(item => !told.some(row => row.key === item.key)).slice(0, APP_NEWS_ITEMS);
-  if (!fresh.length) return null;
+  const fresh = items.filter(item => !told.some(row => row.key === item.key)).slice(0, APP_NEWS_ITEMS - lines.length);
   // Claimed: a message from another place at the same moment doesn't tell it twice.
   const { rows: claimed } = await db.query<{ key: string }>(`
     insert into builder_app_news (owner, key) select $1, unnest($2::text[]) on conflict do nothing returning key`, [owner, fresh.map(item => item.key)]);
-  const lines = fresh.filter(item => claimed.some(row => row.key === item.key)).map(item => `- ${item.line}`);
+  lines.push(...fresh.filter(item => claimed.some(row => row.key === item.key)).map(item => `- ${item.line}`));
   if (!lines.length) return null;
   return [
     "<app-news>",
@@ -1698,7 +1729,7 @@ export class OwnerNotices {
  * 50278 (they share no server with camel and haven't added it to their apps: the usual case for an own app's owner,
  * whose bot runs in their server without camel). Recorded as `unreachable`, never retried.
  */
-export const dmUnreachable = (error: unknown) => error instanceof DiscordApiError && (error.code === 50007 || error.code === 50278);
+export const dmUnreachable = finalDmRefusal;
 
 /** Discord's SUPPRESS_EMBEDS message flag: the links stay links, without previews. */
 const SUPPRESS_EMBEDS = 1 << 2;
@@ -1707,11 +1738,11 @@ const SUPPRESS_EMBEDS = 1 << 2;
 export async function ownerNoticeDm(rest: DiscordRest, user: string, text: string, components?: unknown[], plain?: string): Promise<void> {
   const channel = (await rest.post<{ id: string }>("/users/@me/channels", { body: { recipient_id: user } })).id;
   const send = (content: string, rows?: unknown[]) =>
-    rest.post(`/channels/${channel}/messages`, { body: { content, flags: SUPPRESS_EMBEDS, allowed_mentions: { parse: [] }, ...(rows?.length ? { components: rows } : {}) } });
+    rest.post(`/channels/${channel}/messages`, { dm: true, body: { content, flags: SUPPRESS_EMBEDS, allowed_mentions: { parse: [] }, ...(rows?.length ? { components: rows } : {}) } });
   try {
     await send(text, components);
   } catch (error) {
-    if (!components?.length || plain === undefined || !premiumRefused(error)) throw error;
+    if (finalDmRefusal(error) || !components?.length || plain === undefined || !premiumRefused(error)) throw error;
     console.error(JSON.stringify({ type: "buy_buttons_refused", user, error: clip(error, 200) }));
     await send(plain);
   }

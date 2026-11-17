@@ -1080,10 +1080,11 @@ export type ConfigOverrides = Record<string, { type: ConfigOption["type"]; value
     deleteMessages(messageIds: Snowflake[], channel?: Snowflake, options?: ModerationOptions): Promise<void>;
     /**
      * DM a member of one of the bot's servers (10 a minute per bot: past that it waits for room while the event has time, then throws). Discord refuses when they turned off DMs from
-     * server members or blocked the app: that throws, with why (DM before a kick or ban, in a try). A reply to it
+     * server members or blocked the app: that throws, with why. A reply to it
      * reaches the bot's message handler on its own app, and on the camel app with the manifest's `dmChat` (without
      * it, the reply isn't sent and the person is told the bot can't read replies). Needs `messages: true`, except to
      * the person of a Chat in DMs click (`event.dmOpened`), who asked for it.
+     * Camel's app: owner or people who used the bot in 7 days; except to its owner, no invites and 20 DMs an hour, 100 a day.
      * A server owner also needs no flag: pass options.guild from a timer, or omit it for the event's server.
      * The bot must be in that server. At most one DM attempt per bot and owner every 10 minutes.
      * The cooldown survives restarts and throws when the owner was already DMed in the last 10 minutes.
@@ -1188,9 +1189,9 @@ export type ConfigOverrides = Record<string, { type: ConfigOption["type"]; value
     // Its owner alone (not camel-builder) can raise these for the bot, up to 5 times (60 a minute … 150; the stop's
     // limits likewise), or have actions past the rate wait for room while the event has time instead of throwing:
     // the bot's page, Settings → Safety limits (https://bots.camelai.com/bots/<id>?tab=settings).
-    /** Remove a member (they can join again with an invite). */
+    /** Remove a member (they can join again with an invite). Camel's app allows 10 kicks and bans together an hour, 30 a day. */
     kick(guild: Snowflake, user: Snowflake, options?: ModerationOptions): Promise<void>;
-    /** Ban a user (a member or not), deleting their recent messages when asked. */
+    /** Ban a user (a member or not), deleting their recent messages when asked. Camel's app allows 10 kicks and bans together an hour, 30 a day. */
     ban(guild: Snowflake, user: Snowflake, options?: ModerationOptions & { deleteMessageSeconds?: number }): Promise<void>;
     unban(guild: Snowflake, user: Snowflake, options?: ModerationOptions): Promise<void>;
     /** Time a member out: for `until` seconds, or until a Date or ISO time (28 days at most); null or 0 lifts it. */

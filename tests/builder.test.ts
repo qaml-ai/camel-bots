@@ -270,7 +270,7 @@ test("chat bots skip other camel bots' messages, and a second chatting bot in a 
   const rule = /A bot answering messages starts its `message` handler with this \(another may join later\), unless it must see every message \(moderation, logging\): `if \(event\.message\.forOtherBot\) return;`/;
   assert.match(BUILDER_INSTRUCTIONS.replace(/\s+/g, " "), rule);
   assert.match(WORKER_INSTRUCTIONS.replace(/\s+/g, " "), rule);
-  assert.match(BUILDER_INSTRUCTIONS.replace(/\s+/g, " "), /A bot answering messages where another camel-app bot does: they share one @camelBot \(people address each by name or reply;.*\); offer its own channel or its own app\./);
+  assert.match(BUILDER_INSTRUCTIONS.replace(/\s+/g, " "), /A bot answering messages where another camel-app bot does: they share one @camelBot \(people address each by name or reply;.*\); offer its own channel or app\./);
 });
 
 test("the builder never asks for a token or secret in the chat, warns at once when one is pasted, and explains needs_token", () => {
@@ -283,7 +283,7 @@ test("the builder never asks for a token or secret in the chat, warns at once wh
 
 test("the builder offers their own Discord app for a separate @name, \"Add to my apps\" or a second chatty bot, through the guided setup", () => {
   const prompt = BUILDER_INSTRUCTIONS.replace(/\s+/g, " ");
-  assert.match(prompt, /Offer their own Discord app for an existing shared bot with its own @name, "Add to my apps" \(`userInstall`\), or a second bot chatting where one of theirs does: `request_bot_token`\./);
+  assert.match(prompt, /Offer their own Discord app for an existing shared bot with its own @name, "Add to my apps" \(`userInstall`\), a second bot where one of theirs chats, or past Camel's limits \(welcome\/bulk DMs, mass kicks\): `request_bot_token`\./);
   assert.match(prompt, /`request_bot_token` without `app` connects one of their apps \(`bot` when for one\)/);
 });
 

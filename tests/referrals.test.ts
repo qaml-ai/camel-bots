@@ -1,5 +1,6 @@
 import { after, afterEach, beforeEach, mock, test } from "node:test";
 import assert from "node:assert/strict";
+import { AppDmsStopped } from "../src/discord/dm-stops.ts";
 import { randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
@@ -411,14 +412,14 @@ test("opt-out is marked without sending; missing transports mark nothing", async
   assert.equal(sent.dms.length, 0);
 });
 
-test("a failed DM is logged and not retried", async () => {
+test("a stopped referral DM is claimed once", async () => {
   const sent = noticeFixture();
   const f = await fixture({ notices: sent.notices });
   const friend = await person(); await f.startBuilding(friend); await f.service.round();
   assert.equal(sent.dms.length, 1);
   const second = await person(); await f.startBuilding(second);
   let attempts = 0;
-  sent.notices.dm = async () => { attempts++; throw new Error("DM unavailable"); };
+  sent.notices.dm = async () => { attempts++; throw new AppDmsStopped("camel", 40004, new Date(Date.now() + 3_600_000)); };
   await f.service.round(); await f.service.round();
   assert.equal(attempts, 1);
 });

@@ -8,6 +8,8 @@ import type { BotEvent, MessageEvent } from "../src/types.ts";
 import type { Dispatched } from "../src/app/dispatcher.ts";
 import { Inbox } from "../src/app/inbox.ts";
 import { NOT_SENT, WHO_FOR, DmAsks, cantReadSent, pickOf } from "../src/discord/dm-asks.ts";
+import { AppDmStops, AppDmsStopped } from "../src/discord/dm-stops.ts";
+import { expireDmStop } from "./discord/dm-stops.ts";
 import { DmChat, dmButtonRow } from "../src/discord/dm-chat.ts";
 import type { DmKind } from "../src/discord/dm-counts.ts";
 import { nameLine } from "../src/discord/dm-line.ts";
@@ -16,7 +18,7 @@ import { DiscordBotHost, SendLimiter } from "../src/discord/host.ts";
 import { PgGatewayState } from "../src/discord/gateway-state.ts";
 import { BUILDER, routeAppMessage, type BuilderVia } from "../src/discord/messages.ts";
 import { PgBotDirectory } from "../src/discord/pg-directory.ts";
-import { DiscordRest } from "../src/discord/rest.ts";
+import { DiscordApiError, DiscordRest } from "../src/discord/rest.ts";
 import type { RawMessage } from "../src/discord/api.ts";
 import { FakeRest, snowflake } from "./discord/fakes.ts";
 import { testDatabase } from "./discord/pg.ts";
@@ -29,7 +31,7 @@ after(async () => {
   await fake.stop();
   await pg?.close();
 });
-const rest = new DiscordRest({ token: "t", baseUrl: fake.url, timeoutMs: 10_000, maxRetries: 0 });
+const rest = new DiscordRest({ token: "t", baseUrl: fake.url, timeoutMs: 10_000, maxRetries: 0, dmStops: pg ? new AppDmStops(pg.db, "camel") : undefined });
 const directory = pg ? new PgBotDirectory(pg.db) : null!;
 const APP_USER = "999000000000000001";
 
@@ -37,6 +39,7 @@ const APP_USER = "999000000000000001";
 const stored = new Map<string, { channel: string; body: any; posted: any }>();
 /** DM channels where Discord refuses camelBot's question (a 500). */
 const refusing = new Set<string>();
+const closedToAsks = new Set<string>();
 /** What happens elsewhere while camelBot's question is being posted in a DM channel, before Discord answers. */
 const whilePosting = new Map<string, () => Promise<unknown>>();
 beforeEach(() => {
@@ -45,6 +48,7 @@ beforeEach(() => {
     // A person's DM with the app (`person`: 300…n has 400…n).
     if (req.method === "POST" && path === "/users/@me/channels") return { body: { id: `4${String(req.body.recipient_id).slice(1)}`, type: 1 } };
     const posted = /^\/channels\/(\d+)\/messages$/.exec(path);
+    if (req.method === "POST" && posted && closedToAsks.has(posted[1]!) && req.body?.content === WHO_FOR) return { status: 403, body: { code: 50007 } };
     if (req.method === "POST" && posted && refusing.has(posted[1]!) && req.body?.content === WHO_FOR) return { status: 500, body: { message: "Internal Server Error", code: 0 } };
     if (req.method === "POST" && posted && req.body?.content === WHO_FOR) await whilePosting.get(posted[1]!)?.();
     if (req.method === "POST" && posted) {
@@ -103,6 +107,7 @@ async function node(name: string, options: { limits?: ConstructorParameters<type
   const vias: BuilderVia[] = [];
   /** Keys this node's inbox fails on, as a node stopping would leave them. */
   const failing = new Set<string>();
+  const refused = new Set<string>();
   const chat = new DmChat({ rest, directory, db: pg!.db, publicUrl: "https://bots.example", dms });
   const state = new PgGatewayState(pg!.db);
   /** `handler` run for `event` through a shared-app bot's host, as the event's owner runs it: its DM messages get their buttons. */
@@ -121,6 +126,7 @@ async function node(name: string, options: { limits?: ConstructorParameters<type
     return { ran: true, node: name, outcome: {} } as Dispatched;
   } });
   const submit = async (key: string, sent: BotEvent[]) => {
+    if (refused.has(key)) throw new DiscordApiError("POST", "/channels/:id/messages", 403, { code: 50007 });
     if (failing.has(key)) throw new Error("the node stopped");
     return inbox.submit(`shared:${key}`, sent);
   };
@@ -164,7 +170,7 @@ async function node(name: string, options: { limits?: ConstructorParameters<type
     await chat.settled();
     return response;
   };
-  return { name, counted, events, toBuilder, vias, failing, chat, asks, handle, type, says, pick, run };
+  return { name, counted, events, toBuilder, vias, failing, refused, chat, asks, handle, type, says, pick, run };
 }
 type Node = Awaited<ReturnType<typeof node>>;
 
@@ -384,6 +390,7 @@ test("a bot's own DM (ctx.discord.dm from a schedule) asks at what they type nex
   const go = person("go");
   await a.type(go, "make me a bot");
   const remind = (): BotEvent => ({ kind: "schedule", bot: ECHO.id, name: "remind", guild: null, channel: null, user: null, at: Date.now(), scheduledAt: Date.now(), firedAt: Date.now() });
+  await directory.recordChoice(ECHO.id, go.id, Date.now());
   await a.run(remind(), (host) => host.dm(go.id, "Coming tonight?"));
   await a.chat.settled();
   assert.deepEqual([(await talk(go)).lastBot?.bot, dmOf(go).at(-1)!.body.components], [ECHO.id, [dmButtonRow(ECHO, false)]]);
@@ -827,4 +834,57 @@ test("a question Discord refuses sends each held message on by itself: one that 
   await a.asks.sweep();
   assert.deepEqual([contents(a.events), await held(yo)], [[["mochi1", "two"], ["mochi1", "one"]], undefined]);
   assert.equal(two!.content, "two");
+});
+
+test("a permanent refusal consumes just that held delivery, both after a pick and when the question fails", { skip }, async () => {
+  const a = await node("final-refusal");
+  const picked = person("picked");
+  await a.says(picked, ARIA, "Ready?");
+  const first = await a.type(picked, "first");
+  await a.type(picked, "second");
+  a.refused.add(`held:${first.id}`);
+  await a.pick(picked, "aria1");
+  assert.deepEqual([contents(a.events), await held(picked)], [[["aria1", "second"]], undefined]);
+
+  const fallback = person("fallback");
+  await directory.switchDm(fallback.id, MOCHI.id);
+  const [failed, delayed] = await unasked(fallback, ["first", "second"], ["aria1", "mochi1"]);
+  closedToAsks.add(fallback.dm);
+  a.refused.add(`held:${failed!.id}`);
+  a.failing.add(`held:${delayed!.id}`);
+  await a.asks.sweep();
+  assert.deepEqual((await held(fallback)).messages.map((m: RawMessage) => m.id), [delayed!.id]);
+  a.failing.delete(`held:${delayed!.id}`);
+  await pg!.db.query("update dm_held set asking_at = now() - interval '2 minutes' where user_id=$1", [fallback.id]);
+  await a.asks.sweep();
+  assert.deepEqual([contents(a.events).at(-1), await held(fallback)], [["mochi1", "second"], undefined]);
+  assert.equal(fake.find("POST", `/channels/${fallback.dm}/messages`).filter(req => req.body?.content === WHO_FOR).length, 1);
+});
+
+test("a held pick during a stop reaches neither destination until the ordinary retry", { skip }, async () => {
+  const a = await node("stopped-pick");
+  const people = [person("builder-pick"), person("bot-pick")];
+  for (const who of people) {
+    await a.says(who, ARIA, "Ready?");
+    await a.type(who, "hello");
+  }
+  await assert.rejects(new AppDmStops(pg!.db, "camel").stop(40004), AppDmsStopped);
+  try {
+    await a.pick(people[0]!, BUILDER);
+    await a.pick(people[1]!, ARIA.id);
+    for (const who of people) {
+      assert.equal((await held(who)).picked_node, null);
+      await pg!.db.query("update dm_held set picked_at = now() - interval '2 minutes' where user_id = $1", [who.id]);
+    }
+    await a.asks.sweep();
+    assert.equal(a.toBuilder.length, 0);
+    assert.equal(a.events.length, 0);
+    await expireDmStop(pg!.db);
+    for (const who of people) await pg!.db.query("update dm_held set picked_at = now() - interval '2 minutes' where user_id = $1", [who.id]);
+    await a.asks.sweep();
+    await a.asks.sweep();
+    assert.deepEqual(a.toBuilder.map(message => message.content), ["hello"]);
+    assert.deepEqual(contents(a.events), [[ARIA.id, "hello"]]);
+    for (const who of people) assert.equal(await held(who), undefined);
+  } finally { await expireDmStop(pg!.db); }
 });

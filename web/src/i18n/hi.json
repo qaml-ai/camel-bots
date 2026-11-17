@@ -3286,7 +3286,7 @@
   "Ban, kick and time out members": "सदस्यों को ban, kick और timeout करें",
   "Give and take roles": "भूमिकाएँ दें और हटाएँ",
   "Make channels and threads": "चैनल और थ्रेड बनाएँ",
-  "Delete messages": "संदेश मिटाएँ",
+  "Delete messages and DM people who use the bot": "संदेश मिटाएँ और बॉट इस्तेमाल करने वालों को DM भेजें",
   "Change and delete channels": "चैनल बदलें और मिटाएँ",
   "Change and delete roles": "भूमिकाएँ बदलें और मिटाएँ",
   "Read the audit log": "audit log पढ़ें",

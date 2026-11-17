@@ -152,7 +152,10 @@ Discord's own (say so): 25 options a command and 25 choices an option; 2,000 cha
 bulk deletes only of messages under 14 days old; no action on the server's owner or anyone whose role is above the bot's;
 a DM fails when the member turned DMs off.
 
-Often wrongly refused, but possible: deleting anyone's messages and purges (`messages: true`), DMs to members (`dm`), a
+Camel's app only: DMs to the owner, the server owner (once per 10 minutes) and people who used the bot in 7 days;
+20 an hour, 100 a day, no server invites; 10 kicks or bans an hour, 30 a day. Own apps: none.
+
+Often wrongly refused, but possible: deleting anyone's messages and purges (`messages: true`), a
 button opening a form (`modal`), reaction roles, nicknames and timeouts, member counts, boosts and the server's info
 (`getServer`), member lists and joins (`members: true`), avatars (`user.avatar`), invite tracking (`invites`), the audit
 log and anti-nuke (`audit`), voice joins and leaves (`voice`), categories and voice channels, up to 100 commands in
@@ -165,7 +168,7 @@ MiB), reading a file's bytes and a picture's size (`ctx.files`).
 
 `ctx.discord.botRole(guild?)` gives the app's highest role as `{ id, name, position }`, or null for only @everyone.
 It needs `roles` or `moderation` and uses the same read budget as `listRoles`. Shared-app bots are one Discord user.
-Compare with `listRoles` and `fetchMember` before sending a removal DM.
+Compare with `listRoles` and `fetchMember` before moderating. On Camel's app, DMs and kicks are capped (`read_guide` limits).
 
 - `ctx.discord.getServer(g?)`: name, icon, owner, `members`, `online`, `boosts`, `level`; needs nothing.
   `listMembers(g?, { limit: 1000, after })` pages members: `members: true` (Server Members; it throws without it).

@@ -39,6 +39,8 @@ export interface EventBase {
 }
 
 export interface MessageEvent extends EventBase {
+  /** The router verified a user mention or an action on this bot's own message. */
+  dmChoice?: true;
   kind: "message";
   /** The thread's parent channel, only for messages in threads. */
   parent?: Snowflake;
@@ -211,6 +213,8 @@ export interface ScheduleEvent extends Omit<EventBase, "user" | "channel" | "gui
  * sent). `user.name` is "" for a removal (Discord doesn't say it).
  */
 export interface ReactionEvent extends EventBase {
+  /** The reaction was added to this bot's own message. */
+  dmChoice?: true;
   kind: "reaction";
   action: "add" | "remove";
   /** A Unicode emoji ("👍"), or a custom one as `<:name:id>` (`<a:name:id>` animated): what ctx.discord.react takes. */

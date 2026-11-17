@@ -327,7 +327,7 @@ export class Referrals {
       order by r.referrer_granted_at, r.claimed_at, r.friend`);
     for (const pending of rows) {
       if (!this.covered(pending.referrer)) continue;
-      // Claim before the DM. A failure is logged, never retried by this or another node.
+      // Claim before the DM, including when another node is running the same round.
       const { rows: [row] } = await db.query(`update referrals r set referrer_notified_at = now()
         from users u, users f where r.friend = $1 and r.referrer_notified_at is null
         and r.referrer_granted_at is not null and r.state <> 'void' and u.id = r.referrer and f.id = r.friend

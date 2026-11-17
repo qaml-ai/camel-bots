@@ -27,6 +27,11 @@ beforeEach(() => {
   page.shared = { owner: false, servers: [{ id: "1" }] };
 });
 
+it("includes DMs in the messages permission a server grants", () => {
+  page.bot = { ...bot, asks: ["messages"] };
+  expect(renderToStaticMarkup(<PublicBotPage code="demo" />)).toContain("Delete messages and DM people who use the bot");
+});
+
 it("with a dashboard, says where people in its servers open it: a quiet line, and for a phone the question over a grey button", () => {
   page.dashboard = true;
   const html = renderToStaticMarkup(<PublicBotPage code="demo" />);

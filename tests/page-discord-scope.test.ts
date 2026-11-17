@@ -139,6 +139,7 @@ fake.handler = (req) => {
 // hears every channel (ALL_CHANNELS: its channels aren't in the directory).
 const directory = new MemoryBotDirectory();
 await directory.upsertBot({ id: "shared1", name: "helper" });
+for (const user of [ANA, BO, PAT]) await directory.recordChoice("shared1", user, Date.now());
 await directory.bind("shared1", GUILD, [BOUND]);
 await directory.bind("shared1", OTHER, [OTHER_BOUND]);
 await directory.upsertBot({ id: "own1", name: "ownbot" });

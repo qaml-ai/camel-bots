@@ -71,7 +71,7 @@ roles it made, or any under its own with `manageRoles: true`. What acts on membe
 who used it (`requires`, or their roles by `fetchMember`); never open it to everyone, even as a workaround.
 
 `pingRoles: [roleId]` selects role pings per message; `ctx.discord.getRole(guild, role)` reads `mentionable` without capabilities (`read_guide` replies).
-`ctx.discord.botRole(guild?)` reads the app's top role: check before a removal DM (`roles` or `moderation`; `read_guide` moderation).
+`ctx.discord.botRole(guild?)` reads the app's top role: check before moderating (`roles` or `moderation`; `read_guide` moderation).
 `ctx.discord.dm(user, message, { guild }?)` needs `messages`, except Chat in DMs clicks and server owners (`read_guide` replies).
 
 - 30 actions a minute, each in the audit log with its reason. Discord's refusals throw: catch them, tell the user.

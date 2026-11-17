@@ -5,6 +5,7 @@
  * requests (invalid-requests.ts) may refuse it: DiscordHeldError.
  */
 
+import { AppDmsStopped, type AppDmStops } from "./dm-stops.ts";
 import { setTimeout as sleep } from "node:timers/promises";
 import { DEFAULT_API_BASE } from "./api.ts";
 import { discordRoom, noteDiscordResponse } from "./invalid-requests.ts";
@@ -12,6 +13,7 @@ import { discordRoom, noteDiscordResponse } from "./invalid-requests.ts";
 export { DiscordHeldError } from "./invalid-requests.ts";
 
 export interface RestOptions {
+  dmStops?: AppDmStops;
   token: string;
   baseUrl?: string;
   /** Per attempt. */
@@ -36,6 +38,9 @@ export interface RestOptions {
 }
 
 export interface RequestOptions {
+  /** The caller knows this send or edit goes into a DM. */
+  dm?: boolean;
+  dmStops?: AppDmStops;
   body?: unknown;
   query?: Record<string, string | number | boolean | undefined>;
   /** Send `Authorization: Bot …`. Interaction webhooks don't need it. */
@@ -86,7 +91,7 @@ export interface RequestOptions {
 /** An upload's attempt gets this many times the client's per-attempt time (still within the request's deadline). */
 const UPLOAD_TIME = 3;
 /** The wait bounds and observer a view supplies for each request (RequestOptions). */
-type Patience = Pick<RequestOptions, "maxWaitMs" | "waitBy" | "sendBy" | "observe" | "who">;
+type Patience = Pick<RequestOptions, "dm" | "dmStops" | "maxWaitMs" | "waitBy" | "sendBy" | "observe" | "who">;
 /** How often a wait with `maxWaitMs` asks it again. */
 const PATIENCE_TICK_MS = 250;
 const timeOf = (at: number | (() => number) | undefined) => typeof at === "function" ? at() : at;
@@ -141,6 +146,16 @@ export class DiscordApiError extends Error {
     this.body = body;
     this.attempts = attempts;
   }
+}
+
+export const finalDmRefusal = (error: unknown) => error instanceof DiscordApiError && (error.code === 50007 || error.code === 50278);
+
+/** A stream or interactive turn gets no immediate fallback or lease retry for either refusal. */
+export const dmDeliveryRefused = (error: unknown) => finalDmRefusal(error) || error instanceof AppDmsStopped ||
+  (error instanceof DiscordApiError && dmStopCode(error.code));
+
+function dmStopCode(code: number | undefined): code is number {
+  return code === 20026 || code === 340002 || code === 40004;
 }
 
 /** Discord doesn't know an interaction's webhook (404, 10015): its token expired, or its ack never reached Discord. */
@@ -220,6 +235,7 @@ export function routeOf(method: string, path: string): { route: string; major: s
 
 export class DiscordRest {
   readonly baseUrl: string;
+  readonly #dmStops: AppDmStops | undefined;
   readonly #token: string;
   readonly #timeoutMs: number;
   readonly #deadlineMs: number;
@@ -242,6 +258,7 @@ export class DiscordRest {
   readonly #locks = new Map<string, Promise<unknown>>();
 
   constructor(options: RestOptions) {
+    this.#dmStops = options.dmStops;
     this.#token = options.token;
     this.baseUrl = (options.baseUrl ?? DEFAULT_API_BASE).replace(/\/$/, "");
     this.#timeoutMs = options.timeoutMs ?? 10_000;
@@ -253,6 +270,8 @@ export class DiscordRest {
     this.#userAgent = options.userAgent ?? "DiscordBot (https://github.com/qaml-ai/camel-bots, 0.1)";
     this.#onUnauthorized = options.onUnauthorized;
   }
+
+  async checkDm() { await this.#dmStops?.check(); }
 
   /** This process's part of the token's global limit, a second. */
   get globalPerSecond(): number {
@@ -301,6 +320,9 @@ export class DiscordRest {
     return new Proxy(this, {
       get: (target, key) => {
         if (key === "request") return request;
+        if (key === "within") return (more: Patience) => target.within({ ...patience, ...more });
+        if (key === "patient") return (maxWaitMs: () => number) => target.within({ ...patience, maxWaitMs });
+        if (key === "checkDm" && patience.dmStops) return () => patience.dmStops!.check();
         if (typeof key === "string" && verbs[key]) return (path: string, options?: RequestOptions) => request(verbs[key]!, path, options);
         const value = Reflect.get(target, key, target);
         return typeof value === "function" ? value.bind(target) : value;
@@ -398,6 +420,9 @@ export class DiscordRest {
 
     // An interaction's own responses; a persona's webhook (ownWebhook) is a bot's message like any other.
     const essential = (interaction && !options.ownWebhook) || options.essential === true;
+    const dm = options.dm || (method === "POST" && path === "/users/@me/channels");
+    // A queued request sees a stop set by the one before it. Rate-limit retries share this check.
+    if (dm) await (options.dmStops ?? this.#dmStops)?.check();
     for (let attempt = 0; ; attempt++) {
       // Held ones fail before they wait their turn.
       discordRoom(route, options.who?.(), essential);
@@ -447,6 +472,13 @@ export class DiscordRest {
         }
       }
 
+      const code = (body as { code?: number } | null)?.code;
+      if (dm && (method === "POST" || method === "PATCH") && !path.endsWith("/typing") && !response.ok && dmStopCode(code)) {
+        const stops = options.dmStops ?? this.#dmStops;
+        if (stops) await stops.stop(code);
+        throw new DiscordApiError(method, route, response.status, body, answered);
+      }
+      if (dm && !response.ok && (code === 50007 || code === 50278)) throw new DiscordApiError(method, route, response.status, body, answered);
       if (response.status === 429) {
         const retryAfterMs = retryAfter(response.headers, body);
         const global = response.headers.get("x-ratelimit-global") === "true" || (body as { global?: unknown } | null)?.global === true;

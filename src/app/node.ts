@@ -1,3 +1,4 @@
+import { AppDmStops } from "../discord/dm-stops.ts";
 import { assertOwnAppConnected, requiresOwnApp, ownAppRequiredError } from "./own-app-required.ts";
 import { FREE_TIER } from "../shared/free-tier.ts";
 import { FreeTierAllowances } from "./free-tier.ts";
@@ -469,6 +470,7 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
       .catch(error => console.error(JSON.stringify({ type: "rest_rates_failed", error: (error as Error).message })));
   };
   const rest = new DiscordRest({
+    dmStops: new AppDmStops(db, "camel"),
     token: config.discord.token, globalPerSecond: DISCORD_GLOBAL_PER_SECOND, globalAllowance: () => globalAllowance(DISCORD_GLOBAL_PER_SECOND, restPeers),
     ...(config.discord.apiBase ? { baseUrl: config.discord.apiBase } : {}),
   });
@@ -1412,7 +1414,9 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
     void flushLimitHits(db, config.node);
     void flushDiscordRequests(db, config.node, config.az ?? null);
   };
-  const aiStatsTimer = setInterval(flushStats, 60_000);
+  const aiStatsTimer = setInterval(() => {
+    flushStats();
+  }, 60_000);
   const journeyTimer = journey ? setInterval(() => { void journey!.safely(() => journey!.retryPending()); }, 60_000) : null;
   journeyTimer?.unref();
   aiStatsTimer.unref();

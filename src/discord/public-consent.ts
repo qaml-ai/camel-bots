@@ -10,7 +10,7 @@ export async function lockPublicBot(sql: Pick<Sql, "query">, bot: string): Promi
 
 export const PUBLIC_CAPABILITIES = {
   moderation: "ban, kick and time out members", roles: "manage roles", channels: "make channels and threads",
-  messages: "delete messages", manageChannels: "manage channels", manageRoles: "manage roles", audit: "read the audit log",
+  messages: "delete messages and DM people who use the bot", manageChannels: "manage channels", manageRoles: "manage roles", audit: "read the audit log",
   invites: "read invites", listen: "listen in voice channels", speak: "speak in voice channels", joinServers: "add people to servers",
   mentionEveryone: "mention everyone", moveMembers: "move members in voice", manageExpressions: "manage emojis and stickers",
   pins: "pin messages", scheduledEvents: "make scheduled events", manageEvents: "manage scheduled events",

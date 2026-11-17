@@ -42,7 +42,7 @@ async function fakeCamelRun() {
   return { runs, url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, close: () => new Promise(resolve => server.close(resolve)) };
 }
 
-test("the counter bot end to end on two nodes, surviving its owner's death", { skip, timeout: 120_000 }, async () => {
+test("the counter bot end to end on two nodes, surviving its owner's death", { skip, timeout: 120_000 }, async t => {
   const rest = await new FakeRest().start();
   const gateway = await new FakeGateway().start();
   const camelRun = await fakeCamelRun();
@@ -142,6 +142,8 @@ test("the counter bot end to end on two nodes, surviving its owner's death", { s
   await events(1);
 
   // The button, sent to node B: node A owns the bot, so B forwards the event to it.
+  const ingressChoice = t.mock.method(b.directory, "recordChoice");
+  const forwardedChoice = t.mock.method(a.directory, "recordChoice");
   const click = {
     id: snowflake(), application_id: APP, type: 3, token: `token-${snowflake()}`, guild_id: GUILD, channel_id: CHANNEL, member: { user: USER },
     message: { id: snowflake() }, data: { custom_id: "b:counter:add-one", component_type: 2 },
@@ -157,6 +159,9 @@ test("the counter bot end to end on two nodes, surviving its owner's death", { s
   await until(() => edits(click.token).length === 1, 15_000);
   assert.equal(edits(click.token)[0].body.content, "The count is **3**.");
   assert.deepEqual((await events(2)).map(event => event.node), ["node-a", "node-a"]);
+
+  assert.equal(ingressChoice.mock.callCount(), 1);
+  assert.equal(forwardedChoice.mock.callCount(), 0);
 
   // A mention, through node A's gateway shard: the reply is ctx.ai's.
   // To its session wherever it is: on a busy runner a heartbeat ack can come late (they are 50 ms apart here), and the
