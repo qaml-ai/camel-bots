@@ -88,6 +88,11 @@ if [[ "$(jq -r '.variables.inject_github_app.value' "$plan.json")" == true ]]; t
     "$here/secrets.sh" status "$name" >/dev/null || { echo "!! inject_github_app=true while $name has no value (infra/secrets.sh set $name first). Not applying." >&2; exit 1; }
   done
 fi
+if [[ "$(jq -r '.variables.inject_discord_signin.value' "$plan.json")" == true ]]; then
+  for name in DISCORD_SIGNIN_CLIENT_ID DISCORD_SIGNIN_CLIENT_SECRET; do
+    "$here/secrets.sh" status "$name" >/dev/null || { echo "!! inject_discord_signin=true while $name has no value (infra/secrets.sh set $name first). Not applying." >&2; exit 1; }
+  done
+fi
 if [[ "$(jq -r '.variables.inject_twitch.value' "$plan.json")" == true ]]; then
   for name in TWITCH_CLIENT_ID TWITCH_CLIENT_SECRET TWITCH_EVENTSUB_SECRET; do
     "$here/secrets.sh" status "$name" >/dev/null || { echo "!! inject_twitch=true while $name has no value (infra/secrets.sh set $name first). Not applying." >&2; exit 1; }

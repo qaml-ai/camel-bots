@@ -1,3 +1,4 @@
+import { refreshClient, type DiscordSigninClient } from "./discord-signin.ts";
 import { CREATOR_STATUS_SQL } from "../app/creator-sql.ts";
 import { CREATOR_ANNOUNCEMENT } from "../shared/announcements.ts";
 import type { CreatorStatus } from "../shared/creators.ts";
@@ -44,6 +45,8 @@ export interface AuthConfig {
   publicUrl: string;
   clientId: string;
   clientSecret: string;
+  /** Refresh existing sessions issued by the former shared-app sign-in client. */
+  legacyClient?: DiscordSigninClient;
   sessionSecret: string;
   /** Discord's site (the authorize page) and API; tests point both at fakes. */
   oauthBase?: string;
@@ -57,7 +60,7 @@ export interface AuthConfig {
 
 export interface User { id: string; name: string; avatarUrl: string | null }
 export interface Session { id: string; user: User }
-type Tokens = { access: string; refresh: string | null; expiresAt: number };
+type Tokens = { access: string; refresh: string | null; expiresAt: number; clientId?: string };
 
 export const SESSION_COOKIE = "camel_session";
 const SESSION_MS = 30 * 24 * 3600_000;
@@ -306,11 +309,11 @@ export class Auth {
     return cookies(request)[HOLD_COOKIE] === undefined ? null : `${HOLD_COOKIE}=; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=0`;
   }
 
-  private async token(params: Record<string, string>): Promise<Tokens> {
+  private async token(params: Record<string, string>, client: DiscordSigninClient = this.config): Promise<Tokens> {
     const response = await fetch(`${this.apiBase}/oauth2/token`, {
       method: "POST",
       headers: { "content-type": "application/x-www-form-urlencoded" },
-      body: new URLSearchParams({ client_id: this.config.clientId, client_secret: this.config.clientSecret, ...params }),
+      body: new URLSearchParams({ client_id: client.clientId, client_secret: client.clientSecret, ...params }),
       signal: AbortSignal.timeout(10_000),
     });
     if (!response.ok) {
@@ -321,7 +324,7 @@ export class Auth {
         { status: response.status, error: typeof answer?.error === "string" ? answer.error : null });
     }
     const token = await response.json() as { access_token: string; refresh_token?: string; expires_in?: number };
-    return { access: token.access_token, refresh: token.refresh_token ?? null, expiresAt: Date.now() + (token.expires_in ?? 3600) * 1000 };
+    return { clientId: client.clientId, access: token.access_token, refresh: token.refresh_token ?? null, expiresAt: Date.now() + (token.expires_in ?? 3600) * 1000 };
   }
 
   /**
@@ -695,7 +698,9 @@ export class Auth {
     let tokens = this.decrypt(rows[0].discord_tokens);
     if (tokens.expiresAt - Date.now() < 60_000) {
       if (!tokens.refresh) throw new ApiError(401, "unauthenticated", "Sign in again");
-      tokens = await this.token({ grant_type: "refresh_token", refresh_token: tokens.refresh });
+      const client = refreshClient(this.config, this.config.legacyClient, tokens.clientId);
+      if (!client) throw new ApiError(401, "unauthenticated", "Sign in again");
+      tokens = await this.token({ grant_type: "refresh_token", refresh_token: tokens.refresh }, client);
       await this.config.db.query("update sessions set discord_tokens = $2 where id = $1", [session.id, this.encrypt(tokens)]);
     }
     return tokens.access;
