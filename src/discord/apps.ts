@@ -16,6 +16,7 @@
  * limits. The row is read on every call: a replaced or revoked token is never used once the row says so.
  */
 
+import { AppDmStops } from "./dm-stops.ts";
 import type { Db } from "../db.ts";
 import { transaction } from "../db.ts";
 import type { Snowflake } from "../types.ts";
@@ -711,7 +712,7 @@ export class DiscordApps {
         void this.markNeedsToken(applicationId, generation, TOKEN_RESET_DETAIL)
           .then((marked) => marked ? this.checkGone(applicationId) : null)
           .catch((error) => console.error(JSON.stringify({ type: "app_mark_failed", app: applicationId, error: (error as Error).message })));
-      }),
+      }, applicationId),
     };
     this.#clients.delete(applicationId);
     this.#clients.set(applicationId, client);
@@ -1248,7 +1249,7 @@ export class DiscordApps {
     return { madeWith };
   }
 
-  #rest(token: string, onUnauthorized?: () => void): DiscordRest {
-    return new DiscordRest({ token, ...(this.#options.apiBase ? { baseUrl: this.#options.apiBase } : {}), ...(onUnauthorized ? { onUnauthorized } : {}) });
+  #rest(token: string, onUnauthorized?: () => void, app?: string): DiscordRest {
+    return new DiscordRest({ token, ...(app ? { dmStops: new AppDmStops(this.#options.db, app) } : {}), ...(this.#options.apiBase ? { baseUrl: this.#options.apiBase } : {}), ...(onUnauthorized ? { onUnauthorized } : {}) });
   }
 }

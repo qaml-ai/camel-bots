@@ -44,8 +44,8 @@ const LIMITS: BreakerLimits = { windowMin: 10, cooloffMin: 30, max: { members: 3
 const event = (bot = "mod1", delivery = snowflake()): MessageEvent => ({
   kind: "message", bot, guild: GUILD, channel: BOUND, user: { id: ANA, name: "Ana" }, at: Date.now(), delivery, message: { id: snowflake(), content: "!ban", mentionsBot: true },
 });
-const host = (e: MessageEvent = event(), logs: string[] = [], breaker: BreakerLimits = LIMITS) => new DiscordBotHost({
-  rest, applicationId: APP, directory, limiter: new SendLimiter({ limit: 1000 }), event: e, maxActionsPerEvent: 100, breaker,
+const host = (e: MessageEvent = event(), logs: string[] = [], breaker: BreakerLimits = LIMITS, ownApp = false) => new DiscordBotHost({
+  rest, applicationId: APP, directory, limiter: new SendLimiter({ limit: 1000 }), event: e, maxActionsPerEvent: 100, breaker, ownApp,
   capabilities: { moderation: true, roles: true }, moderationLimiter: new SendLimiter({ limit: 1000, windowMs: 60_000 }), log: (message) => logs.push(message),
 });
 const stopped = (e: unknown) => e instanceof HostError && /^camel bots stopped this bot's bans and kicks[^(]* for 30 more min \(until 20\d\d-.*Z\): more than 3 members banned or kicked in 10 minutes/.test(e.message);
@@ -139,8 +139,8 @@ test("the limits: 20 members, 5 channels, 5 roles, 10 emojis and stickers, 5 sch
   assert.equal(breakerMessage({ kind: "members", count: 21, max: 20, guild: GUILD, until }, BREAKER_DEFAULTS),
     `camel bots stopped this bot's ${stoppedActions()} for 2 more min (until ${until.toISOString()}): more than 20 members banned or kicked in 10 minutes, its limit against runaway bots. Everything else still works (messages, timeouts, roles). Its owner can raise the limit for this bot in its settings (Safety limits)`);
   // With the defaults, a bot's twentieth ban passes and its twenty-first doesn't.
-  for (let n = 1; n <= 20; n++) await host(event(), [], BREAKER_DEFAULTS).ban(GUILD, user(n), {});
-  await assert.rejects(host(event(), [], BREAKER_DEFAULTS).ban(GUILD, user(21), {}), /more than 20 members banned or kicked in 10 minutes/);
+  for (let n = 1; n <= 20; n++) await host(event(), [], BREAKER_DEFAULTS, true).ban(GUILD, user(n), {});
+  await assert.rejects(host(event(), [], BREAKER_DEFAULTS, true).ban(GUILD, user(21), {}), /more than 20 members banned or kicked in 10 minutes/);
 });
 
 // Its owner's safety limits (src/shared/safety-limits.ts; Settings → Safety limits): this bot's alone.
@@ -150,8 +150,8 @@ const own = (limits: Partial<Omit<SafetyLimits, "breaker">> & { breaker?: Partia
 test("a bot whose owner raised its breaker limit goes on to that limit; another bot keeps the node's", async () => {
   // Raised past the default (20) is what counts: the test node's limit is 3.
   directory.safety.set("mod1", own({ breaker: { members: 21 } }));
-  for (let n = 1; n <= 21; n++) await host().ban(GUILD, user(n), {});
-  await assert.rejects(host().ban(GUILD, user(22), {}), (e: unknown) => e instanceof HostError && /more than 21 members banned or kicked in 10 minutes.*Its owner can raise the limit for this bot in its settings \(Safety limits\)$/.test(e.message));
+  for (let n = 1; n <= 21; n++) await host(event(), [], LIMITS, true).ban(GUILD, user(n), {});
+  await assert.rejects(host(event(), [], LIMITS, true).ban(GUILD, user(22), {}), (e: unknown) => e instanceof HostError && /more than 21 members banned or kicked in 10 minutes.*Its owner can raise the limit for this bot in its settings \(Safety limits\)$/.test(e.message));
   assert.deepEqual([(await directory.breaker("mod1"))?.max, (await directory.breaker("mod1"))?.count], [21, 22]);
   // rex has no limits of its own: the node's 3.
   for (let n = 1; n <= 3; n++) await host(event("rex1")).ban(GUILD, user(n), {});

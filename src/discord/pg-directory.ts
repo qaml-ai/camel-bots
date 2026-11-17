@@ -1,3 +1,5 @@
+import { requireUnblocked } from "../app/team-block.ts";
+import { CAMEL_APP_RULES, countRefusal, type CamelRule } from "./camel-app-rules.ts";
 import { publicRename } from "./public-names.ts";
 import { PUBLIC_CAPABILITIES } from "./public-consent.ts";
 /**
@@ -143,6 +145,7 @@ export class PgBotDirectory implements BotDirectory {
   async setApp(bot: string, app: Snowflake | null): Promise<void> {
     await transaction(this.#db, async (sql) => {
       await lockPublicBot(sql, bot);
+      await requireUnblocked(sql, bot);
       await lockBot(sql, bot);
       const { rows } = await sql.query<BotRow>(`select ${BOT_COLUMNS} from discord_bots b where b.bot = $1`, [bot]);
       if (!rows[0]) throw new BindingConflict(`unknown bot ${bot}`);
@@ -166,6 +169,7 @@ export class PgBotDirectory implements BotDirectory {
   async leaveApp(bot: string): Promise<Snowflake[]> {
     const guilds = await transaction(this.#db, async (sql) => {
       await lockPublicBot(sql, bot);
+      await requireUnblocked(sql, bot);
       await lockBot(sql, bot);
       const { rowCount } = await sql.query("update discord_bots set app = null, updated_at = now() where bot = $1", [bot]);
       if (!rowCount) throw new BindingConflict(`unknown bot ${bot}`);
@@ -555,14 +559,70 @@ export class PgBotDirectory implements BotDirectory {
     await this.#db.query("update discord_created set deleted = true where bot = $1 and channel = $2", [bot, channel]);
   }
 
-  async startAction(bot: string, key: string, action: ModerationAction): Promise<{ done: boolean } | null> {
-    const { rowCount } = await this.#db.query(
-      "insert into discord_actions (bot, key, guild, action, target, reason, n, public_server) values ($1, $2, $3, $4, $5, $6, $7, $8) on conflict (bot, key) do nothing",
-      [bot, key, action.guild, action.action, action.target, action.reason, action.n ?? 1, action.publicServer ?? false],
-    );
-    if (rowCount) return null;
-    const { rows } = await this.#db.query<{ done: boolean }>("select done from discord_actions where bot = $1 and key = $2", [bot, key]);
-    return { done: rows[0]?.done === true };
+  async requireUnblocked(bot: string) { await requireUnblocked(this.#db, bot); }
+
+  readonly #recentChoices = new Map<string, number>();
+
+  async recordChoice(bot: string, user: string, at: number) {
+    const key = bot + ":" + user;
+    if ((this.#recentChoices.get(key) ?? 0) > at - 3_600_000) return;
+    const written = await this.#db.query(`insert into bot_choosers (bot, user_id, last_at) values ($1, $2, $3)
+      on conflict (bot, user_id) do update set last_at = excluded.last_at
+      where bot_choosers.last_at < excluded.last_at - interval '1 hour'`, [bot, user, new Date(at)]);
+    if (!written.rowCount) return;
+    // A busy node may forget a pair early. Postgres still coalesces its writes.
+    if (this.#recentChoices.size >= 10_000) this.#recentChoices.clear();
+    this.#recentChoices.set(key, at);
+  }
+
+  async dmRecipient(bot: string, user: string, guild: string | null) {
+    const { rows: [row] } = await this.#db.query<{ owner: boolean; chosen: boolean; server_owner: boolean }>(`
+      select exists (select 1 from app_bots where bot = $1 and owner = $2) as owner,
+        exists (select 1 from bot_choosers where bot = $1 and user_id = $2 and last_at > now() - make_interval(days => $4)) as chosen,
+        exists (select 1 from discord_guilds where guild = $3 and owner_id = $2) as server_owner`, [bot, user, guild, CAMEL_APP_RULES.dmUsedWithinDays]);
+    return { owner: row!.owner, chosen: row!.chosen, serverOwner: row!.server_owner };
+  }
+
+  async recordCamelHit(bot: string, rule: CamelRule) {
+    await this.#db.query(`insert into camel_rule_hits (bot, rule) values ($1, $2)
+      on conflict (bot, rule) do update set pending = camel_rule_hits.pending + 1,
+        since = case when camel_rule_hits.pending = 0 then now() else camel_rule_hits.since end`, [bot, rule]);
+  }
+
+  async startAction(bot: string, key: string, action: ModerationAction): Promise<{ done: boolean; refused?: CamelRule; dmError?: string } | null> {
+    const reserve = async (sql: Pick<Db, "query">) => {
+      const { rowCount } = await sql.query(
+        "insert into discord_actions (bot, key, guild, action, target, reason, n, public_server, camel_limited) values ($1,$2,$3,$4,$5,$6,$7,$8,$9) on conflict (bot, key) do nothing",
+        [bot, key, action.guild, action.action, action.target, action.reason, action.n ?? 1, action.publicServer ?? false, action.camelLimited ?? false]);
+      if (rowCount) return null;
+      const { rows } = await sql.query("select done, action, reason from discord_actions where bot = $1 and key = $2", [bot, key]);
+      return { done: rows[0]?.done === true, ...(rows[0]?.action === "dmRefused" ? { dmError: rows[0].reason as string } : {}) };
+    };
+    if (!action.camelLimited) return reserve(this.#db);
+    const result = await transaction(this.#db, async sql => {
+      const dm = action.action === "dm";
+      // Serialize admission across nodes. Release the lock before contacting Discord.
+      await sql.query("select pg_advisory_xact_lock(hashtextextended($1, 0))", [dm ? "camel:all-dms" : `camel:kick-ban:${bot}`]);
+      const prior = await reserve(sql);
+      if (prior) return { prior };
+      const { rows: [n] } = await sql.query(`select count(*) filter (where bot = $1 and at > now() - interval '1 hour')::int as hour,
+        count(*) filter (where bot = $1)::int as day, count(*) filter (where at > now() - interval '1 hour')::int as all_hour
+        from discord_actions where camel_limited and action = any($2) and at > now() - interval '1 day'
+        and (bot = $1 or ($3 and at > now() - interval '1 hour'))`, [bot, dm ? ["dm"] : ["kick","ban"], dm]);
+      const refused = countRefusal(action.action, n.hour, n.day, n.all_hour);
+      if (refused) await sql.query("delete from discord_actions where bot = $1 and key = $2 and not done", [bot, key]);
+      let crossing = false;
+      if (refused === "camel_app_dm_ceiling") {
+        const claim = await sql.query("insert into ops_state (key, value) values ('camel_app_dm_ceiling','open') on conflict do nothing");
+        crossing = !!claim.rowCount;
+        if (crossing) await sql.query("insert into ops_events (kind, subject) values ('camel_app_dm_ceiling', $1)", [bot]);
+      } else if (dm && n.all_hour <= CAMEL_APP_RULES.allDmsPerHour) {
+        await sql.query("delete from ops_state where key = 'camel_app_dm_ceiling'");
+      }
+      return { prior: refused ? { done: false, refused } : null, crossing };
+    });
+    if (result.crossing) console.log(JSON.stringify({ type: "metric", name: "camel_app_dm_ceiling", bot }));
+    return result.prior;
   }
 
   async claimOwnerDm(bot: string, guild: Snowflake, owner: Snowflake): Promise<boolean> {
@@ -573,6 +633,11 @@ export class PgBotDirectory implements BotDirectory {
       on conflict (bot, key) do update set at = now(), guild = excluded.guild
         where discord_actions.at <= now() - interval '10 minutes'`, [bot, `owner-dm:${owner}`, guild, owner]);
     return !!rowCount;
+  }
+
+  async refusedDm(bot: string, key: string, message: string) {
+    await this.#db.query(`update discord_actions set action = 'dmRefused', done = true, reason = $3, camel_limited = false
+      where bot = $1 and key = $2 and not done`, [bot, key, message]);
   }
 
   async finishAction(bot: string, key: string): Promise<void> {

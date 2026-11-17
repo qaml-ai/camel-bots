@@ -16,11 +16,11 @@ import type { Db } from "../db.ts";
  * How a change was made: the web app, camel-builder's tools (its workers' too), a shared bot's manager agent, the MCP
  * endpoint (the ChatGPT app, or another MCP client), Discord (/camel add and remove, camelBot's Publish card).
  */
-export type ChangeVia = "web" | "camel-builder" | "manager" | "mcp" | "discord";
+export type ChangeVia = "web" | "camel-builder" | "manager" | "mcp" | "discord" | "operator";
 
 export type BotChangeKind =
   // Made, and its name, description (never its text), picture (an emoji, its colour, or one uploaded), voice and pause.
-  | "created" | "renamed" | "description" | "picture" | "voice" | "paused" | "resumed" | "schedule_resumed"
+  | "created" | "renamed" | "description" | "picture" | "voice" | "paused" | "resumed" | "schedule_resumed" | "team_blocked" | "team_unblocked"
   // Its look in Discord's servers on Camel's app (display name, About me, avatar, banner; the name only by value), or cleared.
   | "look"
   // Its own Discord app: moved onto one or back to Camel's, the app's profile (picture, banner, About me, presence),
@@ -235,6 +235,7 @@ function historyDetail(kind: BotChangeKind, detail: Record<string, unknown>, nam
 }): Record<string, unknown> {
   const where = () => ({ server: typeof detail.guild === "string" ? names.server : undefined });
   switch (kind) {
+    case "team_blocked": case "team_unblocked": return { reason: detail.reason };
     case "public_text": return only({ kind: detail.kind === "terms" || detail.kind === "privacy" ? detail.kind : undefined,
       chars: typeof detail.chars === "number" ? detail.chars : undefined, reset: on(detail.reset) });
     case "created": return only({ name: typeof detail.name === "string" ? detail.name : undefined });

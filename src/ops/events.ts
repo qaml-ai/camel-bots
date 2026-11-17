@@ -260,6 +260,7 @@ export async function forgetEventMembers(db: Db, options: { batch?: number; maxB
   const lookbackDays = options.lookbackDays ?? MEMBER_FORGET_LOOKBACK_DAYS;
   const { rows: [range] } = await db.query<{ cutoff: Date; from: Date }>(`
     select now() - interval '${MEMBER_RETENTION_DAYS} days' as cutoff, now() - make_interval(days => ${MEMBER_RETENTION_DAYS} + $1::int) as from`, [lookbackDays]);
+  await db.query("delete from bot_choosers where last_at < $1", [range.cutoff]);
   let from = range.from;
   let cleared = 0;
   for (let round = 0; round < maxBatches; round++) {

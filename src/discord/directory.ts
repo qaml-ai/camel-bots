@@ -6,6 +6,7 @@
  * Discord's commands in step.
  */
 
+import { CAMEL_APP_RULES, countRefusal, type CamelRule } from "./camel-app-rules.ts";
 import type { BotManifest, HandlerName, Snowflake } from "../types.ts";
 import { Limits, isSnowflake } from "./api.ts";
 import type { BreakerTrip } from "./breaker.ts";
@@ -288,6 +289,7 @@ export interface CreatedChannels {
 /** A moderation or role action a bot takes (ban, addRole, …): what the ledger keeps. */
 export interface ModerationAction {
   guild: Snowflake;
+  camelLimited?: boolean;
   /** The server was an other server when this action began; removal must not move it into the owner's counter. */
   publicServer?: boolean;
   /** The call: "ban", "kick", "addRole", … */
@@ -301,10 +303,15 @@ export interface ModerationAction {
 
 /** The moderation and role actions bots take (migrations/039_discord_moderation.sql): once per key, and their record. */
 export interface ModerationActions {
+  requireUnblocked(bot: string): Promise<void>;
+  recordChoice(bot: string, user: string, at: number): Promise<void>;
+  dmRecipient(bot: string, user: string, guild: string | null): Promise<{ owner: boolean; chosen: boolean; serverOwner: boolean }>;
+  recordCamelHit(bot: string, rule: CamelRule): Promise<void>;
   /** Reserve an owner DM attempt, at most once per bot and owner in 10 minutes. */
   claimOwnerDm(bot: string, guild: Snowflake, owner: Snowflake): Promise<boolean>;
   /** Record an action under its idempotency key before Discord is asked: null when it is new, else whether a run of the same event finished it. */
-  startAction(bot: string, key: string, action: ModerationAction): Promise<{ done: boolean } | null>;
+  startAction(bot: string, key: string, action: ModerationAction): Promise<{ done: boolean; refused?: CamelRule; dmError?: string } | null>;
+  refusedDm(bot: string, key: string, message: string): Promise<void>;
   finishAction(bot: string, key: string): Promise<void>;
   /** Discord refused it: forget the key while it isn't done. */
   abortAction(bot: string, key: string): Promise<void>;
@@ -732,12 +739,39 @@ export class MemoryBotDirectory implements BotDirectory {
     this.installed.delete(guild);
   }
 
+  readonly owners = new Map<string, string>();
+  readonly choices = new Map<string, number>();
+
+  async requireUnblocked(_bot: string) {}
+
+  async recordChoice(bot: string, user: string, at: number) {
+    this.choices.set(bot + ":" + user, Math.max(at, this.choices.get(bot + ":" + user) ?? 0));
+  }
+
+  async dmRecipient(bot: string, user: string, guild: string | null) {
+    return { owner: this.owners.get(bot) === user, serverOwner: guild !== null && this.guildDetails.get(guild)?.ownerId === user,
+      chosen: (this.choices.get(bot + ":" + user) ?? 0) > Date.now() - CAMEL_APP_RULES.dmUsedWithinDays * 86_400_000 };
+  }
+
+  async recordCamelHit(_bot: string, _rule: CamelRule) {}
+
   async startAction(bot: string, key: string, action: ModerationAction) {
     const rows = this.actions.get(bot) ?? new Map();
     this.actions.set(bot, rows);
     const prior = rows.get(key);
-    if (prior) return { done: prior.done };
+    if (prior) return { done: prior.done, ...(prior.action === "dmRefused" ? { dmError: prior.reason! } : {}) };
     rows.set(key, { ...action, publicServer: action.publicServer ?? this.otherServers.get(bot)?.has(action.guild) ?? false, done: false, at: Date.now() });
+    if (action.camelLimited) {
+      const since = Date.now();
+      const dm = action.action === "dm";
+      const counted = [...rows.values()].filter(a => a.camelLimited && (a.action === "dm") === dm && a.at > since - 86_400_000);
+      const all = dm ? [...this.actions.values()].flatMap(entries => [...entries.values()]).filter(a => a.camelLimited && a.action === "dm" && a.at > since - 3_600_000).length : 0;
+      const refused = countRefusal(action.action, counted.filter(a => a.at > since - 3_600_000).length, counted.length, all);
+      if (refused) {
+        rows.delete(key);
+        return { done: false, refused };
+      }
+    }
     return null;
   }
 
@@ -748,6 +782,11 @@ export class MemoryBotDirectory implements BotDirectory {
     if ((rows.get(key)?.at ?? 0) > Date.now() - 600_000) return false;
     rows.set(key, { guild, action: "ownerDmCooldown", target: owner, reason: null, n: 0, done: true, at: Date.now() });
     return true;
+  }
+
+  async refusedDm(bot: string, key: string, message: string) {
+    const row = this.actions.get(bot)?.get(key);
+    if (row && !row.done) Object.assign(row, { action: "dmRefused", reason: message, camelLimited: false, done: true });
   }
 
   async finishAction(bot: string, key: string) {

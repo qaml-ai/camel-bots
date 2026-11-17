@@ -1,3 +1,4 @@
+import { setBotBlock } from "./bot-block.ts";
 import { createRewardCode } from "./reward-codes.ts";
 import { FREE_TIER } from "../shared/free-tier.ts";
 import { publicLinksReport, type PublicLinks } from "../api/public-links.ts";
@@ -93,6 +94,19 @@ export function opsHandler(config: OpsApiConfig): (request: Request) => Promise<
     if (!config.token) return null;
     if (!opsAuthorized(request.headers.get("authorization"), config.token)) return json({ error: "unauthorized" }, 401);
     const [, , command, ...rest] = url.pathname.split("/");
+    if (command === "block" || command === "unblock") {
+      if (request.method !== "POST") return json({ error: "Use POST" }, 405);
+      const input = await request.json().catch(() => null);
+      if (typeof input?.bot !== "string" || !input.bot || (command === "block" && typeof input.reason !== "string")) return json({ error: "A bot and a block reason are required" }, 400);
+      try {
+        if (typeof input.by !== "string" || !input.by.trim()) return json({ error: "An operator name is required" }, 400);
+        const by = input.by.trim().slice(0, 100);
+        return json(await setBotBlock(db, input.bot, command === "block" ? input.reason : null, by, "operator"));
+      } catch (error) {
+        if (error instanceof ApiError) return json({ error: error.message }, error.status);
+        throw error;
+      }
+    }
     if (command === "public-links") {
       if (!config.publicLinks) return json({ error: "public_links_off" }, 404);
       try {
@@ -167,7 +181,7 @@ export function opsHandler(config: OpsApiConfig): (request: Request) => Promise<
     }
     if (command === "budget" && request.method === "POST") return await setBudget(request);
     if (command === "definitions" && (request.method === "GET" || request.method === "POST")) return await definitions(request.method === "POST");
-    if (request.method !== "GET") return json({ error: "read-only: GET only, but for POST /ops/reply, /ops/budget, /ops/referral/void, /ops/reward/block, /ops/reward/unblock, /ops/reward/code/new, /ops/reward/code/disable, /ops/creators and /ops/definitions" }, 405);
+    if (request.method !== "GET") return json({ error: "read-only: GET only, but for POST /ops/block, /ops/unblock, /ops/reply, /ops/budget, /ops/referral/void, /ops/reward/block, /ops/reward/unblock, /ops/reward/code/new, /ops/reward/code/disable, /ops/creators and /ops/definitions" }, 405);
     const arg = rest.length ? decodeURIComponent(rest.join("/")) : "";
     const query = url.searchParams;
     try {

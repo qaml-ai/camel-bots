@@ -5,6 +5,9 @@
  * the directory's ledger tells them apart), and every action counts against a per-event cap and a per-bot rate.
  */
 
+import { camelRuleMessage, eventChosen, hasDmInvite, type CamelRule } from "./camel-app-rules.ts";
+import { ApiError } from "../api/http.ts";
+import { AppDmsStopped } from "./dm-stops.ts";
 import { lookupChannel, serverChannelIds } from "./channel-lookups.ts";
 import { hasPublicServers, publicPermissions, requirePublicCapability, type PublicConsent } from "./public-consent.ts";
 import { createHash, randomUUID } from "node:crypto";
@@ -30,7 +33,7 @@ import { sendDepth } from "./hear-bots.ts";
 import { BREAKER_DEFAULTS, DESTRUCTIVE, PUBLIC_DESTRUCTIVE, actionsOf, breakerMessage, withOwnerLimits, type BreakerLimits, type DestructiveKind } from "./breaker.ts";
 import { SAFETY_DEFAULTS, SAFETY_RATE_CEILING, moderationRate, safetyRateCeiling, type SafetyLimits } from "../shared/safety-limits.ts";
 import { PersonaGone, asPersonaReply, replyLine, type Persona, type Personas } from "./personas.ts";
-import { DiscordApiError, RateLimitedError, isUnknownWebhook, type DiscordRest, type RequestOptions } from "./rest.ts";
+import { DiscordApiError, RateLimitedError, finalDmRefusal, isUnknownWebhook, type DiscordRest, type RequestOptions } from "./rest.ts";
 import type { ThreadMap } from "./threads.ts";
 import { AUTHORIZE_DATA_MAX, AuthorizationError, type BotAuthorizations } from "./authorizations.ts";
 import type { DmCounter, DmKind } from "./dm-counts.ts";
@@ -38,6 +41,10 @@ import { CANT_READ, withNameLine, withNameLineEdit } from "./dm-line.ts";
 import type { DmChat, DmSender } from "./dm-chat.ts";
 import { EPHEMERAL_ONLY, ValidationError, editBody, ephemeralOf, isLayout, parseEmoji, splitContent, toDiscordMessage, type DiscordMessagePayload } from "./validate.ts";
 import { limitHit } from "../ops/limit-hits.ts";
+
+class CamelRuleError extends HostError {
+  constructor(rule: CamelRule) { super(camelRuleMessage[rule]); }
+}
 
 export { HostError };
 
@@ -729,6 +736,7 @@ export class DiscordBotHost implements DiscordHost {
   }
 
   async #actionRoom(): Promise<void> {
+    await this.#directory.requireUnblocked(this.#bot);
     const key = await this.#rateKey();
     if (!this.#limiter.tryTake(key, this.#share?.most)) this.#noRoom(key);
   }
@@ -1031,7 +1039,14 @@ export class DiscordBotHost implements DiscordHost {
 
   /** Answer the event being handled. The `event` argument comes from the sandbox, so only the host's own is used. */
   /** In the bot's logs, once an event, that a message went as several. */
-  #saySplit(message: OutgoingMessage | string, parts: unknown[]) {
+  async #saySplit(message: OutgoingMessage | string, parts: unknown[], channel: string | null) {
+    const e = this.#event;
+    // Check the whole private message before its first part leaves. The invite can span a split.
+    if (!this.#ownApp && channel !== null && e.guild && e.channel === channel && e.user && e.kind !== "command" && e.kind !== "interaction" &&
+        typeof message === "object" && message.ephemeral && hasDmInvite({ content: message.content })) {
+      await this.#rest.checkDm();
+      await this.#dmRules(e.user.id, e.guild, { content: message.content });
+    }
     if (this.#saidSplit) return;
     this.#saidSplit = true;
     const content = typeof message === "string" ? message : (message as { content: string }).content;
@@ -1042,7 +1057,7 @@ export class DiscordBotHost implements DiscordHost {
     if (event?.bot !== this.#bot || event?.kind !== this.#event.kind) throw new HostError("reply answers the event being handled");
     const parts = splitContent(message);
     if (parts) {
-      this.#saySplit(message, parts);
+      await this.#saySplit(message, parts, event.channel);
       // The first part's id is the message's.
       const first = await this.reply(event, parts[0]!);
       for (const part of parts.slice(1)) await this.reply(event, part);
@@ -1091,7 +1106,7 @@ export class DiscordBotHost implements DiscordHost {
         if (id) { this.#acted = true; return { id }; }
       }
       const sent = await this.#dmPost(dmUser, e.channel, await this.#pings(await this.#rolePings(payload, e.channel), e.channel), (body) => this.#rest.post<{ id: Snowflake }>(`/channels/${e.channel}/messages`, {
-        body: { ...body, ...nonce, message_reference: { message_id: e.message.id, fail_if_not_exists: false } }, ...uploading(files),
+        dm: this.#inDm(e.channel), body: { ...body, ...nonce, message_reference: { message_id: e.message.id, fail_if_not_exists: false } }, ...uploading(files),
       }));
       if (this.#inDm(e.channel)) this.#countDm("bot_reply");
       return { id: await this.#record(e.channel, sent) };
@@ -1108,13 +1123,13 @@ export class DiscordBotHost implements DiscordHost {
       // too: Discord makes a layout from an interaction's response only by this edit); an ephemeral reply to a public
       // deferral removes it and follows up privately instead.
       if (privately || !((payload.flags ?? 0) & MessageFlags.EPHEMERAL)) {
-        const sent = await this.#viaHook("reply", () => this.#rest.patch<{ id: Snowflake }>(`${hook}/messages/@original`, { auth: false, body: editBody(payload), ...uploading(files) }));
+        const sent = await this.#viaHook("reply", () => this.#rest.patch<{ id: Snowflake }>(`${hook}/messages/@original`, { dm: this.#inDm(e.channel), auth: false, body: editBody(payload), ...uploading(files) }));
         if (this.#inDm(e.channel)) this.#countDm("bot_reply");
         return { id: await this.#record(e.channel, sent) };
       }
       await this.#rest.delete(`${hook}/messages/@original`, { auth: false }).catch(() => undefined);
     }
-    const sent = await this.#viaHook("reply", () => this.#dmPost(dmUser, e.channel, payload, (body) => this.#rest.post<{ id: Snowflake }>(hook, { auth: false, body, ...uploading(files) })));
+    const sent = await this.#viaHook("reply", () => this.#dmPost(dmUser, e.channel, payload, (body) => this.#rest.post<{ id: Snowflake }>(hook, { dm: this.#inDm(e.channel), auth: false, body, ...uploading(files) })));
     if (this.#inDm(e.channel)) this.#countDm("bot_reply");
     return { id: await this.#record(e.channel, sent) };
   }
@@ -1122,7 +1137,7 @@ export class DiscordBotHost implements DiscordHost {
   async send(channel: Snowflake, message: OutgoingMessage | string): Promise<{ id: Snowflake }> {
     const parts = splitContent(message);
     if (parts) {
-      this.#saySplit(message, parts);
+      await this.#saySplit(message, parts, channel);
       // The first part's id is the message's.
       const first = await this.send(channel, parts[0]!);
       for (const part of parts.slice(1)) await this.send(channel, part);
@@ -1158,7 +1173,7 @@ export class DiscordBotHost implements DiscordHost {
       if (id) { this.#acted = true; return { id }; }
     }
     const dmUser = this.#inDm(target) ? this.#dmUser() : null;
-    const sent = await this.#dmPost(dmUser, target, await this.#pings(await this.#rolePings(payload, target), target), (body) => this.#rest.post<{ id: Snowflake }>(`/channels/${target}/messages`, { body: { ...body, ...nonce }, ...uploading(files) }));
+    const sent = await this.#dmPost(dmUser, target, await this.#pings(await this.#rolePings(payload, target), target), (body) => this.#rest.post<{ id: Snowflake }>(`/channels/${target}/messages`, { dm: this.#inDm(target), body: { ...body, ...nonce }, ...uploading(files) }));
     if (this.#inDm(target)) this.#countDm("bot_reply");
     const id = await this.#record(target, sent);
     if (!id) throw new HostError("Discord didn't return the message");
@@ -1186,9 +1201,9 @@ export class DiscordBotHost implements DiscordHost {
     const patch = async (body: Omit<DiscordMessagePayload, "files">) => {
       body = await this.#rolePings(body, target, !!webhook);
       // After a deferred update, @original is the message the component is on (this also works for ephemeral ones).
-      if (componentMessage) await this.#viaHook("edit", async () => this.#rest.patch(`${this.#hook()}/messages/@original`, { auth: false, body: await this.#pings(body, target, true), ...uploading(files) }));
+      if (componentMessage) await this.#viaHook("edit", async () => this.#rest.patch(`${this.#hook()}/messages/@original`, { dm: this.#inDm(target), auth: false, body: await this.#pings(body, target, true), ...uploading(files) }));
       else if (webhook) await this.#personas!.edit(webhook, target, messageId, body, files, this.#observe);
-      else await this.#rest.patch(`/channels/${target}/messages/${messageId}`, { body: await this.#pings(body, target, true), ...uploading(files) });
+      else await this.#rest.patch(`/channels/${target}/messages/${messageId}`, { dm: this.#inDm(target), body: await this.#pings(body, target, true), ...uploading(files) });
     };
     try {
       if (from) await this.#dmChat!.chat.edit(from, messageId, body, patch);
@@ -1308,44 +1323,67 @@ export class DiscordBotHost implements DiscordHost {
     return null;
   }
 
-  async dm(user: Snowflake, message: OutgoingMessage | string, options: { guild?: Snowflake } = {}): Promise<{ id: Snowflake }> {
-    // The person whose Chat in DMs click this is (dmOpened) asked for the DM: no `messages: true` for them, as for an
-    // ephemeral reply sent as a DM.
-    const e = this.#event;
-    const requested = options.guild === undefined ? undefined : await this.#readable(options.guild, "dm");
-    let ownerGuild: Snowflake | null = null;
-    if (!this.#capabilities.messages && !(e.kind === "interaction" && e.dmOpened && e.user.id === user)) {
-      const guild = requested ?? e.guild;
-      if (guild && await publicPermissions(this.#publicConsent, guild) === undefined && (await this.getServer(guild).catch(() => null))?.owner === user) ownerGuild = guild;
-      if (!ownerGuild) requireCapability(this.#capabilities, "messages", "dm");
+  async #refuseCamel(rule: CamelRule): Promise<never> {
+    limitHit(rule, this.#bot, null);
+    await this.#directory.recordCamelHit(this.#bot, rule).catch(error => console.error(JSON.stringify({ type: "camel_rule_hit_failed", bot: this.#bot, rule, error: (error as Error).message })));
+    throw new CamelRuleError(rule);
+  }
+
+  /** Check consent before looking up membership or opening a DM. The existing server-owner exception needs a cooldown. */
+  async #dmRules(user: string, guild: string | null, payload: Parameters<typeof hasDmInvite>[0]) {
+    if (this.#ownApp) return { limited: false, ownerGuild: null };
+    const recipient = await this.#directory.dmRecipient(this.#bot, user, guild);
+    if (recipient.owner) return { limited: false, ownerGuild: null };
+    const choseNow = this.#event.user?.id === user && eventChosen(this.#event);
+    let ownerGuild: string | null = null;
+    if (!recipient.chosen && !choseNow) {
+      const knownOwner = recipient.serverOwner || (guild && (await this.#servers.get(guild))?.owner === user);
+      if (!guild || !knownOwner || await publicPermissions(this.#publicConsent, guild) !== undefined) return this.#refuseCamel("camel_app_dm_not_used");
+      ownerGuild = guild;
     }
-    const member = await this.#user(user, "DM");
+    if (hasDmInvite(payload)) return this.#refuseCamel("camel_app_dm_invite");
+    if (ownerGuild && (await this.getServer(ownerGuild)).owner !== user) return this.#refuseCamel("camel_app_dm_not_used");
+    return { limited: true, ownerGuild };
+  }
+
+  async dm(user: Snowflake, message: OutgoingMessage | string, options: { guild?: Snowflake } = {}): Promise<{ id: Snowflake }> {
+    // The person whose Chat in DMs click this is asked for the DM. A greeting from that handler needs no messages capability.
+    const e = this.#event;
+    await this.#rest.checkDm();
+    const requested = options.guild === undefined ? undefined : await this.#readable(options.guild, "dm");
     const line = await this.#line();
     const { files, ...payload } = this.#message(message, false, line);
+    const rules = await this.#dmRules(user, requested ?? e.guild, payload);
+    if (!this.#capabilities.messages && !(e.kind === "interaction" && e.dmOpened && e.user.id === user) && !rules.ownerGuild) {
+      const guild = requested ?? e.guild;
+      if (guild && await publicPermissions(this.#publicConsent, guild) === undefined && (await this.getServer(guild).catch(() => null))?.owner === user) rules.ownerGuild = guild;
+      if (!rules.ownerGuild) requireCapability(this.#capabilities, "messages", "dm");
+    }
+    const member = await this.#user(user, "DM");
     const guild = await this.#sharedGuild(member);
     if (!guild && this.#pageScoped) throw new HostError(await this.#otherGuild(this.#event.guild!) ? PAGE_DM_LINKED : PAGE_DM_ELSEWHERE);
     if (!guild) throw new HostError("that user isn't a member of any server this bot is added to: a bot DMs only its servers' members");
-    if (ownerGuild && await publicPermissions(this.#publicConsent, guild) !== undefined) requireCapability(this.#capabilities, "messages", "dm");
+    if (rules.ownerGuild && await publicPermissions(this.#publicConsent, guild) !== undefined) requireCapability(this.#capabilities, "messages", "dm");
     if (this.#capabilities.messages) await this.requirePublicCapability("messages", guild);
-    if (ownerGuild && !(await this.#directory.claimOwnerDm(this.#bot, ownerGuild, member))) {
-      throw new HostError("the owner was already DMed in the last 10 minutes; try again later");
-    }
-    return { id: await this.#sendDm(guild, member, payload, files, "bot_dm", line) };
+    return { id: await this.#sendDm(guild, member, payload, files, "bot_dm", line, rules) };
   }
 
   /**
    * A DM to a member of `guild`, in the ledger and the bot's logs, at the DM rate, starting with the bot's name line
    * (`line`: `built` was checked with its room) and with its button (dm-chat.ts); counted as `kind`.
    */
-  async #sendDm(guild: Snowflake, member: Snowflake, built: Omit<DiscordMessagePayload, "files">, files: DiscordMessagePayload["files"], kind: DmKind, line: string | null): Promise<Snowflake> {
+  async #sendDm(guild: Snowflake, member: Snowflake, built: Omit<DiscordMessagePayload, "files">, files: DiscordMessagePayload["files"], kind: DmKind, line: string | null, rules: { limited: boolean; ownerGuild: string | null }): Promise<Snowflake> {
     const payload = this.#withoutRolePings(line ? withNameLine(built, line) : built);
+    if (rules.ownerGuild && !(await this.#directory.claimOwnerDm(this.#bot, rules.ownerGuild, member))) {
+      throw new HostError("the owner was already DMed in the last 10 minutes; try again later");
+    }
     let id: Snowflake | null = null;
     // A retried event's DM is asked again: its nonce gets the first one back rather than a second DM.
-    await this.#act({ guild, action: "dm", target: member, reason: null }, `sent a DM to user ${member}`, async () => {
+    await this.#act({ guild, action: "dm", target: member, reason: null, camelLimited: rules.limited }, `sent a DM to user ${member}`, async () => {
       const channel = await this.#call("Send Messages", guild, () => this.#rest.post<{ id: Snowflake }>("/users/@me/channels", { body: { recipient_id: member } }));
       if (!isSnowflake(channel?.id)) throw new Error("Discord didn't return the DM channel");
       const nonce = this.#nonce();
-      const sent = await this.#call("Send Messages", guild, () => this.#dmPost(member, channel.id, payload, (body) => this.#rest.post<{ id: Snowflake }>(`/channels/${channel.id}/messages`, { body: { ...body, ...nonce }, ...uploading(files) })));
+      const sent = await this.#call("Send Messages", guild, () => this.#dmPost(member, channel.id, payload, (body) => this.#rest.post<{ id: Snowflake }>(`/channels/${channel.id}/messages`, { dm: true, body: { ...body, ...nonce }, ...uploading(files) })));
       // A reply to it goes to this bot when it chats in DMs (messages.ts dmRoute reads the ledger).
       id = await this.#record(channel.id, sent);
     }, undefined, { limiter: this.#dmLimiter, again: true });
@@ -1369,12 +1407,15 @@ export class DiscordBotHost implements DiscordHost {
     const { files, ...payload } = this.#message(message, false, line);
     try {
       if (!user || !e.guild) throw new HostError("the event has no person to send it to");
-      const id = await this.#sendDm(e.guild, user, payload, files, "bot_ephemeral", line);
+      await this.#rest.checkDm();
+      const rules = await this.#dmRules(user, e.guild, payload);
+      const id = await this.#sendDm(e.guild, user, payload, files, "bot_ephemeral", line, rules);
       this.#log(`${call}: ${EPHEMERAL_ONLY}, so this message went to user ${user} as a DM instead of the channel`, "warn");
       return id;
     } catch (error) {
       const why = error instanceof Error ? error.message : String(error);
       this.#log(`${call}: ${EPHEMERAL_ONLY}, and the DM to user ${user} instead failed (${why}): the message was not sent`, "warn");
+      if (error instanceof AppDmsStopped || error instanceof CamelRuleError) throw error;
       if (strict) throw new HostError(`${EPHEMERAL_ONLY}; it was to go to the person as a DM instead, which failed: ${why}`);
       return null;
     }
@@ -1456,7 +1497,7 @@ export class DiscordBotHost implements DiscordHost {
       if (error.code === 30003) throw new HostError("this channel has as many pinned messages as Discord allows (250): unpin some first");
       if (error.code === 50045 || error.code === 50046) throw new HostError("Discord couldn't take that image (too big, or not one it reads)");
       if (error.code === 10008) throw new HostError("that message isn't in that channel");
-      if (error.code === 50007) throw new HostError("Discord won't deliver a DM to that user: they turned off DMs from this server's members, blocked the app, or share no server with it");
+      if (finalDmRefusal(error)) throw error;
       if (error.code === 50034) throw new HostError("Discord bulk-deletes only messages under 14 days old: delete older ones one at a time with ctx.discord.deleteMessage");
       if (error.code === 40003) throw new HostError("Discord is limiting how fast the app opens DMs: try again in a while");
       if (error.status === 400 || error.status === 403 || error.status === 404) throw new HostError(error.message.replace(/^Discord .*? failed: /, "Discord refused it: "));
@@ -1991,7 +2032,9 @@ export class DiscordBotHost implements DiscordHost {
     else if (options.limiter) options.limiter.take(await this.#rateKey());
     else await this.#moderationRoom(entry.guild);
     const other = await publicPermissions(this.#publicConsent, entry.guild) !== undefined;
-    const prior = await this.#directory.startAction(this.#bot, key, { ...entry, publicServer: other });
+    const prior = await this.#directory.startAction(this.#bot, key, { ...entry, publicServer: other, camelLimited: entry.camelLimited ?? (!this.#ownApp && (entry.action === "kick" || entry.action === "ban")) });
+    if (prior?.refused) return this.#refuseCamel(prior.refused);
+    if (prior?.dmError) throw new HostError(prior.dmError);
     if (prior?.done && !options.again) {
       this.#acted = true;
       return;
@@ -1999,11 +2042,20 @@ export class DiscordBotHost implements DiscordHost {
     const destructive = (other ? PUBLIC_DESTRUCTIVE : DESTRUCTIVE)[entry.action];
     if (destructive) await this.#guard(destructive, entry, key, !prior);
     try {
+      await this.#directory.requireUnblocked(this.#bot);
       await call();
     } catch (error) {
       if (!(prior && error instanceof HostError && gone?.test(error.message))) {
         // Refused: nothing was done. A failure or a request that timed out may have done it, which a retry finds.
-        if (error instanceof HostError || (error instanceof DiscordApiError && error.status < 500)) await this.#directory.abortAction(this.#bot, key).catch(() => {});
+        if (entry.action === "dm" && finalDmRefusal(error)) {
+          const message = error instanceof DiscordApiError && error.code === 50007
+            ? "Discord won't deliver a DM to that user: they turned off DMs from this server's members, blocked the app, or share no server with it"
+            : (error as Error).message;
+          await this.#directory.refusedDm(this.#bot, key, message);
+          if (error instanceof AppDmsStopped) throw error;
+          throw new HostError(message);
+        }
+        if (error instanceof HostError || (error instanceof ApiError && error.code === "team_blocked") || (error instanceof DiscordApiError && error.status < 500)) await this.#directory.abortAction(this.#bot, key).catch(() => {});
         throw error;
       }
     }
@@ -2900,7 +2952,8 @@ export class DiscordBotHost implements DiscordHost {
    */
   async progress(text: string): Promise<void> {
     if (!this.#deferredMessage || this.#originalUsed) return;
-    await this.#rest.patch(`${this.#hook()}/messages/@original`, { auth: false, body: { content: text, allowed_mentions: { parse: [] } } }).catch(() => undefined);
+    await this.#directory.requireUnblocked(this.#bot);
+    await this.#rest.patch(`${this.#hook()}/messages/@original`, { dm: this.#inDm(this.#event.channel!), auth: false, body: { content: text, allowed_mentions: { parse: [] } } }).catch(() => undefined);
   }
 
   /**
@@ -2910,13 +2963,14 @@ export class DiscordBotHost implements DiscordHost {
    */
   async finalize(outcome: Pick<EventOutcome, "ok">): Promise<void> {
     const e = this.#event;
+    if ((this.#deferredMessage || e.kind === "interaction") && !this.#originalUsed) await this.#directory.requireUnblocked(this.#bot);
     // A button, select or form on a message was acked silently: when its handler failed before answering, the person
     // would see nothing at all (not even Discord's "interaction failed"), so they're told privately.
     if (!outcome.ok && e.kind === "interaction" && !this.#deferredMessage && !this.#answered) {
       const line = await this.#lineIn(e.channel);
       const failed = "Something went wrong running this.";
       await this.#viaHook("finalize", () => this.#rest.post(this.#hook(), {
-        auth: false, waitBy: undefined, body: { content: line ? `${line}\n${failed}` : failed, flags: MessageFlags.EPHEMERAL, allowed_mentions: { parse: [] } },
+        dm: this.#inDm(e.channel!), auth: false, waitBy: undefined, body: { content: line ? `${line}\n${failed}` : failed, flags: MessageFlags.EPHEMERAL, allowed_mentions: { parse: [] } },
       }));
       return;
     }
@@ -2929,7 +2983,7 @@ export class DiscordBotHost implements DiscordHost {
       // Said for the bot, so in a DM it starts with the bot's name line too.
       const line = await this.#lineIn(this.#event.channel!);
       const failed = "Something went wrong running this command.";
-      await this.#viaHook("finalize", () => this.#rest.patch(original, { auth: false, waitBy: undefined, body: { content: line ? `${line}\n${failed}` : failed, allowed_mentions: { parse: [] } } }));
+      await this.#viaHook("finalize", () => this.#rest.patch(original, { dm: this.#inDm(e.channel!), auth: false, waitBy: undefined, body: { content: line ? `${line}\n${failed}` : failed, allowed_mentions: { parse: [] } } }));
     }
   }
 }

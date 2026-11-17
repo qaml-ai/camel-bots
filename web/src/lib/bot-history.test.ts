@@ -13,6 +13,12 @@ const read = (parts: Part[]) => parts.map((part) => (typeof part === "string" ? 
 const words = (kind: string, detail: Record<string, unknown> = {}, patch: Partial<BotHistoryChange> = {}) => read(changeWords(change(kind, detail, patch)).parts);
 
 describe("a change in words", () => {
+  it("shows the reason for a team stop and its removal", () => {
+    const blocked = changeWords(change("team_blocked", { reason: "Unsolicited DMs" }, { via: "operator" }));
+    expect([read(blocked.parts), blocked.note]).toEqual(["The camelBots team stopped this bot", "Unsolicited DMs"]);
+    expect(words("team_unblocked")).toBe("The camelBots team lifted its block");
+    expect(viaText("operator")).toBe("by the team");
+  });
   it("names the person, never 'You', and puts old and new values in the sentence", () => {
     expect(words("renamed", { name: { from: "screener", to: "raided" } })).toBe("*Sam* renamed it from [screener] to [raided]");
     expect(words("renamed", { name: { from: "a", to: "b" } }, { by: rowan })).toBe("*Rowan* renamed it from [a] to [b]");

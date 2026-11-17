@@ -255,6 +255,28 @@ test("a DM Discord refuses (50007) is recorded once as unreachable; other failur
   delete dmAnswer[USERS.cy.id];
 });
 
+test("an app-wide refusal ends the owner notice and stops reward, referral and creator DMs on the node", async () => {
+  await reset();
+  const down = await downApp("cy", 30);
+  const previous = discord.handler;
+  discord.handler = req => req.path === `/channels/dm${USERS.cy.id}/messages`
+    ? { status: 403, body: { code: 20026, message: "Refused" } } : previous(req);
+  try {
+    await notices.run();
+    await notices.run();
+    assert.deepEqual(await ledger(down.app), [{ kind: "offline", channel: "dm", result: "unreachable" }]);
+    assert.equal(dmsTo(USERS.cy.id).length, 1);
+    const opens = discord.find("POST", "/users/@me/channels").length;
+    for (const source of [node.rewards, node.referrals, node.creators]) {
+      await assert.rejects(source.options.notices!.dm(USERS.bo.id, "Notice"), /Discord isn't letting Camel's app send DMs/);
+    }
+    assert.equal(discord.find("POST", "/users/@me/channels").length, opens);
+  } finally {
+    discord.handler = previous;
+    await db.query("delete from app_dm_stops");
+  }
+});
+
 test("the dry run lists who would be told and how, and sends and writes nothing", async () => {
   await reset();
   const ana = await downApp("ana", 12);

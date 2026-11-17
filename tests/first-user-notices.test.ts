@@ -305,10 +305,14 @@ test("the tips: the day-3 follow-up and the first user besides the owner, their 
   // A DM Discord won't deliver: by email, whose Post it opens camel-builder with the hello asked for, and whose link
   // stops these tips (it asks first: a mail scanner opening it changes nothing).
   dmAnswer[USERS.di.id] = "no_mutual";
+  await db.query("insert into app_dm_stops (app,code,until) values ('camel',340002,now() + interval '1 hour')");
+  const opensWhileStopped = discord.find("POST", "/users/@me/channels").length;
   const sol = await goLive("di", "sol", 3.05);
   sent.length = 0;
   await run();
   assert.deepEqual(await rows(sol), [{ kind: "follow_up", via: "dm", result: "unreachable", idea: null, answer: null }, { kind: "follow_up", via: "email", result: "sent", idea: null, answer: null }]);
+  assert.equal(discord.find("POST", "/users/@me/channels").length, opensWhileStopped);
+  await db.query("delete from app_dm_stops");
   assert.equal(sent.length, 1);
   assert.deepEqual([sent[0]!.to, sent[0]!.subject], [["di@example.com"], "About sol in Dice Goblins"]);
   assert.match(sent[0]!.text, new RegExp(`^Post it: ${publicUrl}/bots/${sol}\\?ask=say\\+hi\\+in\\+%23general$`, "m"));

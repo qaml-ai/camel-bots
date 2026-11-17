@@ -1,3 +1,4 @@
+import { requireUnblocked, teamBlockMessage } from "../app/team-block.ts";
 import { otherServerSql } from "./other-servers.ts";
 import { BotConfig, configGuilds, liveConfigDeclaration, previewConfigScope } from "../app/bot-config.ts";
 import { CONFIG_CHANNEL_KINDS, configValueProblem, isPickerField, pickedIds, type ConfigChannelKind, type ConfigOverrides, type ConfigPatch, type ConfigSchema } from "../shared/bot-config.ts";
@@ -68,7 +69,7 @@ import { previewPage, type PreviewUiInput } from "./preview-ui.ts";
 import { uiWarnings, type PageRights } from "../shared/bot-ui.ts";
 import type { PageTree } from "../shared/pages/tree.ts";
 import { sizeProblems } from "../templates/assemble.ts";
-import { draftSchema, liveSchemaWarnings, schemaCandidates } from "./draft-lint.ts";
+import { camelDmWarnings, draftSchema, liveSchemaWarnings, schemaCandidates } from "./draft-lint.ts";
 
 export const ENTRY = "bot.ts";
 /** The manifest's capabilities, which its owner approves by publishing (src/discord/manage.ts). */
@@ -810,7 +811,7 @@ export class Bots {
     const { rows } = await this.deps.db.query(`
       -- The last event recorded before the last 24 hours: their uses are after it, read on bot_events_bot from there.
       with day as (select coalesce((select id from bot_events where at <= now() - interval '24 hours' order by at desc limit 1), 0) as after)
-      select b.bot, d.name, coalesce(d.description, '') as description, b.avatar_emoji, b.avatar_color, b.picture_hash, b.paused, b.voice, r.version, b.updated_at,
+      select b.bot, d.name, coalesce(d.description, '') as description, b.avatar_emoji, b.avatar_color, b.picture_hash, b.paused, b.team_block_reason, b.voice, r.version, b.updated_at,
         (select ok from bot_events e where e.bot = b.bot order by e.id desc limit 1) as last_ok,
         -- When it was last used, and how often in the last 24 hours (LAST_USED_SQL): not what it ignored, nor most failures.
         (select e.at from bot_events e where e.bot = b.bot and ${LAST_USED_SQL("e")} order by e.id desc limit 1) as last_activity,
@@ -845,6 +846,7 @@ export class Bots {
       id: row.bot, name: row.name, description: row.description, avatarEmoji: row.avatar_emoji, avatarColor: row.avatar_color,
       // Its uploaded picture, on Camel's app (under its own app, the app's picture is its).
       picture: row.app_id ? null : pictureUrl(row.bot, row.picture_hash),
+      ...(row.team_block_reason ? { teamBlock: teamBlockMessage(row.team_block_reason) } : {}),
       status: row.paused ? "paused" : row.version === null ? "draft" : row.last_ok === false ? "error" : "live",
       releasedVersion: row.version,
       ...(row.app_id && row.version !== null && row.released_manifest?.storage !== "server"
@@ -1279,6 +1281,7 @@ export class Bots {
   async update(user: string, bot: string, input: { name?: string; description?: string; avatarEmoji?: string; avatarColor?: string | null; picture?: string | null; paused?: boolean; resumeSchedule?: string; voice?: string }) {
     // Its owner's or a collaborator's (a shared bot): a new name must be free among its owner's bots.
     const { owner } = await this.worked(user, bot);
+    if (input.paused === false) await requireUnblocked(this.deps.db, bot);
     const voice = input.voice === undefined ? undefined : botVoice(input.voice)?.id;
     if (input.voice !== undefined && !voice) throw badRequest(`voice: one of ${VOICE_LIST}`);
     if (input.description !== undefined && containsToken(input.description)) throw new ApiError(400, "token_in_text", TOKEN_IN_PUBLIC_TEXT);
@@ -1309,14 +1312,15 @@ export class Bots {
       try { await saveBotProfile(this.deps.admin, { ...current, ...(input.name !== undefined ? { name: input.name } : {}), ...(input.description !== undefined ? { description: input.description } : {}) }); }
       catch (error) { throw this.conflict(error); }
     }
-    await this.deps.db.query(`
+    const updated = await this.deps.db.query(`
       update app_bots set avatar_emoji = coalesce($2, avatar_emoji), paused = coalesce($3, paused),
         avatar_color = case when $4 then $5 else avatar_color end,
         picture = case when $6 then $7::bytea else picture end, picture_type = case when $6 then $8 else picture_type end,
         picture_hash = case when $6 then $9 else picture_hash end, voice = coalesce($10, voice), updated_at = now()
-      where bot = $1`,
+      where bot = $1 and ($3::boolean is distinct from false or team_block_reason is null)`,
       [bot, input.avatarEmoji ?? null, input.paused ?? null, input.avatarColor !== undefined, input.avatarColor ?? null,
         pictureChanges, picture?.bytes ?? null, picture?.type ?? null, picture?.hash ?? null, voice ?? null]);
+    if (!updated.rowCount && input.paused === false) await requireUnblocked(this.deps.db, bot);
     if (input.paused === false || input.resumeSchedule !== undefined) {
       await transaction(this.deps.db, async sql => {
         await sql.query("select bot from bot_releases where bot = $1 for update", [bot]);
@@ -1489,6 +1493,7 @@ export class Bots {
    */
   async move(user: string, bot: string, app: string | null) {
     await this.owned(user, bot);
+    await requireUnblocked(this.deps.db, bot);
     const was = await this.deps.admin.directory.bot(bot);
     const left = was?.app ?? null;
     if (app) {
@@ -1863,9 +1868,11 @@ export class Bots {
   /** What check and save warn of that depends on the bot's place and live data, for its checked code. */
   async botWarnings(bot: string, checked: { handlers?: string[]; manifest?: BotManifest }, files: Record<string, string>): Promise<string[]> {
     const code = codeOf(files);
+    const ownApp = !!(await this.deps.admin.directory.bot(bot))?.app;
     const warnings = [
       ...crowdWarnings(checked.handlers, code, await this.channelCompany(bot)),
-      ...sharedAppWarnings(checked.manifest, !!(await this.deps.admin.directory.bot(bot))?.app),
+      ...sharedAppWarnings(checked.manifest, ownApp),
+      ...(!ownApp ? camelDmWarnings(code, checked.handlers) : []),
     ];
     const schema = draftSchema(code);
     const pairs = schemaCandidates(schema);
@@ -2748,6 +2755,7 @@ export class Bots {
    * taken one releases nothing). A heal also checks its scope and live base.
    */
   async release(bot: string, version?: number, user?: string, healBase?: number, label?: string) {
+    await requireUnblocked(this.deps.db, bot);
     let number = version;
     let warnings: string[];
     if (label !== undefined) await this.checkLabel(bot, label, version);

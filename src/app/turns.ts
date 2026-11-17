@@ -290,7 +290,8 @@ export class Turns {
     const from = !preview ? await this.dmSender(row) : null;
     const dm = from ? { nameLine: nameLine(from.bot, from.chats), posted: () => this.options.dms?.add("bot_reply") } : {};
     return new TurnStream({
-      bot: row.bot, rest, directory: row.preview ? { recordSent: async () => {} } : this.options.directory, state: row.stream, depth: row.chain ?? 1,
+      ...(!preview ? { requireUnblocked: () => this.options.directory.requireUnblocked(row.bot) } : {}),
+      bot: row.bot, dm: inDm(row), rest: inDm(row) && rest instanceof DiscordRest ? rest.within({ dm: true }) : rest, directory: row.preview ? { recordSent: async () => {} } : this.options.directory, state: row.stream, depth: row.chain ?? 1,
       ...(this.options.personas && !preview && rest instanceof DiscordRest ? { personas: { sends: this.options.personas, guild: guildOf(row, rest), ...replyOf(row) } } : {}),
       ...(row.interaction_token && row.interaction_app ? { interaction: { applicationId: row.interaction_app, token: row.interaction_token, until } } : {}),
       save: async state => { await this.options.db.query("update bot_agent_turns set stream = $2 where id = $1", [row.id, JSON.stringify(state)]); },
@@ -388,8 +389,10 @@ export class Turns {
       await stream.finish(shown.text, shown.note);
       // In a DM, the bot's button goes on its answer's last message now, once (src/discord/dm-chat.ts).
       const last = stream.messages.at(-1);
-      const from = last && this.options.dmChat ? await this.dmSender(row) : null;
-      if (from?.user && last) await this.options.dmChat!.place({ ...from, user: from.user }, last);
+      const from = !stream.dmRefused && last && this.options.dmChat ? await this.dmSender(row) : null;
+      if (from?.user && last && !row.preview) {
+        await this.options.directory.requireUnblocked(row.bot).then(() => this.options.dmChat!.place({ ...from, user: from.user! }, last)).catch(() => {});
+      }
     }
     const ended = await transaction(db, async sql => {
       const { rows } = await sql.query(`

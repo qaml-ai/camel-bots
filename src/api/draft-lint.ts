@@ -514,13 +514,13 @@ function reach(path: string, handler: ts.Node, sources: Sources): string {
  * Every `message` handler: each object's `message` method or function property, or the function it names (declared in
  * its file or imported), with where it is. A plain bot has one; a composed bot one per module that reads messages.
  */
-function messageHandlers(sources: Sources): Array<{ path: string; node: ts.Node; site: { path: string; at: number } }> {
+function namedHandlers(sources: Sources, wanted: string): Array<{ path: string; node: ts.Node; site: { path: string; at: number } }> {
   const found: Array<{ path: string; node: ts.Node; site: { path: string; at: number } }> = [];
   for (const [path, source] of sources) {
     const visit = (node: ts.Node): void => {
       if (node.parent && ts.isObjectLiteralExpression(node.parent)) {
         const name = (ts.isMethodDeclaration(node) || ts.isPropertyAssignment(node) || ts.isShorthandPropertyAssignment(node)) && ts.isIdentifier(node.name) ? node.name.text : "";
-        if (name === "message") {
+        if (name === wanted) {
           let handler: { path: string; node: ts.Node } | undefined;
           // Where it is named (`message: onMessage`): its module's, wherever its function is written.
           const site = { path, at: node.getStart(source) };
@@ -529,7 +529,7 @@ function messageHandlers(sources: Sources): Array<{ path: string; node: ts.Node;
             const value = unwrapped(node.initializer);
             if (ts.isArrowFunction(value) || ts.isFunctionExpression(value)) handler = { path, node: value };
             else if (ts.isIdentifier(value)) handler = functionNamed(path, value.text, sources);
-          } else if (ts.isShorthandPropertyAssignment(node)) handler = functionNamed(path, "message", sources);
+          } else if (ts.isShorthandPropertyAssignment(node)) handler = functionNamed(path, wanted, sources);
           if (handler) {
             if (!found.some(entry => entry.node === handler!.node && entry.site.path === site.path && entry.site.at === site.at)) found.push({ ...handler, site });
             return;
@@ -633,6 +633,22 @@ const PUNISHES = /\.discord\.(ban|kick|timeout|unban|addRole|removeRole|setNickn
 /** A check of who asked: a command's `requires`, a look at the member's roles, or a composed bot's staff check (lib/core). */
 const CHECKS_WHO = /\brequires\s*:|\.discord\.(fetchMember|listRoles)\s*\(|\b(isStaff|mayActOn)\s*\(/;
 
+/** Warn a shared-app draft at check and save, including a DM in a helper its handler calls. */
+export function camelDmWarnings(code: Record<string, string>, handlers: readonly string[] = []): string[] {
+  if (!handlers.includes("member") && !handlers.includes("schedule")) return [];
+  const sources = parsedSources(code);
+  const warnings = new Set<string>();
+  for (const kind of ["member", "schedule"].filter(name => handlers.includes(name))) {
+    for (const { path, node, site } of namedHandlers(sources, kind)) {
+      const body = reach(path, node, sources);
+      if (!/\.discord\.dm\s*\(/.test(body)) continue;
+      const line = sources.get(site.path)!.getLineAndCharacterOfPosition(site.at).line + 1;
+      warnings.add(`${site.path}:${line}: On Camel's app, DMs to people who haven't used the bot are refused (welcome DMs too). Use a channel message, or move the bot to its own app.`);
+    }
+  }
+  return [...warnings];
+}
+
 /**
  * The warnings for a draft's code (its files but notes), given the handlers its check found: one per rule and file, its
  * lines listed, then the rule's text. Files that don't parse are the check's problems, not these. The rules about
@@ -646,7 +662,7 @@ export function lintDraft(code: Record<string, string>, handlers: readonly strin
   const sources = parsedSources(code);
   const lineOf = (path: string, at: number) => sources.get(path)!.getLineAndCharacterOfPosition(at).line + 1;
   if (handlers.includes("message")) {
-    const all = messageHandlers(sources);
+    const all = namedHandlers(sources, "message");
     // Which manifest each handler goes by: a plain bot's, or (composed, lib/core) its own module's, since compose skips a
     // module with messageEvents "addressed" for any other message (and asks camel for only those when all of them do).
     const units = moduleUnits(sources);

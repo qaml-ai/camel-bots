@@ -1,3 +1,4 @@
+import { AppDmStops } from "../discord/dm-stops.ts";
 import { FREE_TIER } from "../shared/free-tier.ts";
 import { FreeTierAllowances } from "./free-tier.ts";
 import { PublicLinks } from "../api/public-links.ts";
@@ -465,6 +466,7 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
       .catch(error => console.error(JSON.stringify({ type: "rest_rates_failed", error: (error as Error).message })));
   };
   const rest = new DiscordRest({
+    dmStops: new AppDmStops(db, "camel"),
     token: config.discord.token, globalPerSecond: DISCORD_GLOBAL_PER_SECOND, globalAllowance: () => globalAllowance(DISCORD_GLOBAL_PER_SECOND, restPeers),
     ...(config.discord.apiBase ? { baseUrl: config.discord.apiBase } : {}),
   });
@@ -669,6 +671,7 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
   });
 
   const release = async (bot: string, version: number, healBase?: number) => {
+    await directory.requireUnblocked(bot);
     const stored = await versions.get(bot, version);
     if (!stored) throw new Error(`Bot ${bot} has no version ${version}`);
     // Refused before anything changes when Discord could not take its commands.

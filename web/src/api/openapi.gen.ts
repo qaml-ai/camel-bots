@@ -2695,6 +2695,7 @@ export interface components {
             /** @description How many of its events in the last 24 hours were uses (an event's `used`) */
             usesLast24h: number;
             bindings: components["schemas"]["Binding"][];
+            teamBlock?: string;
             /** @description Automatically paused schedules; resume one with resumeSchedule, or all with paused: false */
             pausedSchedules: {
                 name: string;
@@ -2886,7 +2887,7 @@ export interface components {
                  * @description How: the web app, camel-builder, a shared bot's manager agent, the MCP endpoint (the ChatGPT app) or Discord; null: not known
                  * @enum {string|null}
                  */
-                via: "web" | "camel-builder" | "manager" | "mcp" | "discord" | null;
+                via: "web" | "camel-builder" | "manager" | "mcp" | "discord" | "operator" | null;
                 /** @description What: created, renamed, picture, voice, settings, channel_added, released, editor_joined… (src/api/bot-changes.ts, BotChangeKind) */
                 kind: string;
                 /** @description What the words need, per kind: old and new values (a name, an emoji, a voice), setting labels, server and channel names (null: not known), version numbers, an editor as a person; never an id */

@@ -30,6 +30,8 @@
  *
  * Only turns started here (and their workers') stream here: the web chat shows them all.
  */
+import { AppDmsStopped } from "../discord/dm-stops.ts";
+import { finalDmRefusal } from "../discord/rest.ts";
 import { REFERRAL_COPY } from "../shared/referral-copy.ts";
 import { createHash, randomBytes } from "node:crypto";
 import type pg from "pg";
@@ -567,7 +569,7 @@ export class BuilderDm {
       return await this.say(channel, used.text, used.components);
     } catch (error) {
       const { paidCredits } = this.options;
-      if (!used.components || !paidCredits || !premiumRefused(error)) throw error;
+      if (finalDmRefusal(error) || !used.components || !paidCredits || !premiumRefused(error)) throw error;
       console.error(JSON.stringify({ type: "buy_buttons_refused", channel, error: (error as Error).message.slice(0, 300) }));
       return await this.say(channel, withStoreLink(used.text, paidCredits.applicationId));
     }
@@ -745,7 +747,7 @@ export class BuilderDm {
    */
   private async termsCard(channel: Snowflake, owner: string, kind: "message" | "idea" | "greet"): Promise<Snowflake> {
     const changed = await termsChanged(this.options.db, owner);
-    const sent = await this.options.rest.post<{ id: Snowflake }>(`/channels/${channel}/messages`, { body: { ...termsCard(kind, changed), allowed_mentions: NONE } });
+    const sent = await this.options.rest.post<{ id: Snowflake }>(`/channels/${channel}/messages`, { dm: true, body: { ...termsCard(kind, changed), allowed_mentions: NONE } });
     await this.options.directory.recordSent(BUILDER, channel, sent.id).catch(() => {});
     return sent.id;
   }
@@ -1004,7 +1006,7 @@ export class BuilderDm {
   /** A message of camel-builder's own in a DM (no mentions), recorded as its, so a reply to it comes back here. */
   private async say(channel: Snowflake, content: string, components?: Component[], files: Array<{ name: string; data: Uint8Array; contentType: string }> = []) {
     const checked = files.length ? checkFiles(files) : [];
-    const sent = await this.options.rest.post<{ id: Snowflake }>(`/channels/${channel}/messages`, {
+    const sent = await this.options.rest.post<{ id: Snowflake }>(`/channels/${channel}/messages`, { dm: true,
       body: { content, allowed_mentions: NONE, ...(components ? { components } : {}), ...(checked.length ? { attachments: checked.map((file, id) => ({ id, filename: file.name })) } : {}) },
       ...(checked.length ? { files: checked } : {}),
     });
@@ -1031,6 +1033,7 @@ export class BuilderDm {
     let dm: Snowflake;
     try { dm = await openDm(this.options.rest, user.id); }
     catch (error) {
+      if (error instanceof AppDmsStopped) return error.message;
       console.error(JSON.stringify({ type: "builder_dm_open_failed", user: user.id, error: (error as Error).message }));
       return this.unreachable();
     }
@@ -1054,6 +1057,7 @@ export class BuilderDm {
         going = null;
       } else if (!going && channel === dm) return CREATE_CARD_ABOVE;
     } catch (error) {
+      if (error instanceof AppDmsStopped) return error.message;
       if (isDmsClosed(error)) return this.unreachable();
       throw error;
     }
@@ -1217,11 +1221,11 @@ export class BuilderDm {
       // With the pictures it sets; if Discord won't take them, the card all the same; if not that, in words.
       const pictures = await this.cardPictures(turn, input, shown);
       const sent = await this.say(turn.channel, content, components, pictures).catch(error => {
-        if (!pictures.length) throw error;
+        if (finalDmRefusal(error) || !pictures.length) throw error;
         console.error(JSON.stringify({ type: "builder_dm_card_pictures_failed", turn: turn.id, error: (error as Error).message }));
         return this.say(turn.channel, content, components);
       }).catch(error => {
-        if (error instanceof DiscordApiError && error.status === 403) throw error;
+        if (finalDmRefusal(error) || (error instanceof DiscordApiError && error.status === 403)) throw error;
         console.error(JSON.stringify({ type: "builder_dm_card_post_failed", turn: turn.id, input: input.id, error: (error as Error).message }));
         const where = input.kind === "approval" ? `Reply "yes" here, or answer it in the web chat: ${this.options.publicUrl}` : `Answer it in the web chat: ${this.options.publicUrl}`;
         return this.say(turn.channel, `${clipText(content, 1_500)}\n-# ${where}`);
@@ -1275,7 +1279,7 @@ export class BuilderDm {
     if (turn.inputs[input]) turn.inputs[input].state ??= state;
     if (!card) return;
     const shown = state === "answered" || state === "declined" ? card.answering ?? outcome : outcome;
-    await this.options.rest.patch(`/channels/${turn.channel}/messages/${card.message}`, { body: { content: `${card.content}\n${shown}`, components: [], allowed_mentions: NONE } })
+    await this.options.rest.patch(`/channels/${turn.channel}/messages/${card.message}`, { dm: true, body: { content: `${card.content}\n${shown}`, components: [], allowed_mentions: NONE } })
       .catch(error => console.error(JSON.stringify({ type: "builder_dm_card_failed", turn: turn.id, error: (error as Error).message })));
   }
 
@@ -1307,7 +1311,7 @@ export class BuilderDm {
   }
 
   private followUp(interaction: RawInteraction, content: string) {
-    return this.options.rest.post(`/webhooks/${this.options.applicationId}/${interaction.token}`, { auth: false, body: { content, flags: MessageFlags.EPHEMERAL, allowed_mentions: NONE } })
+    return this.options.rest.post(`/webhooks/${this.options.applicationId}/${interaction.token}`, { dm: !interaction.guild_id, auth: false, body: { content, flags: MessageFlags.EPHEMERAL, allowed_mentions: NONE } })
       .catch(error => console.error(JSON.stringify({ type: "builder_dm_follow_up_failed", error: (error as Error).message })));
   }
 
@@ -1454,7 +1458,14 @@ export class BuilderDm {
     if (this.stopped || this.following.has(turn.id)) return;
     const controller = new AbortController();
     const done = this.run(turn, controller.signal)
-      .catch(error => { if (!controller.signal.aborted) console.error(JSON.stringify({ type: "builder_dm_follow_failed", turn: turn.id, error: (error as Error).message })); })
+      .catch(async error => {
+        if (controller.signal.aborted) return;
+        if (finalDmRefusal(error)) {
+          await this.endRefused(turn);
+          return;
+        }
+        console.error(JSON.stringify({ type: "builder_dm_follow_failed", turn: turn.id, error: (error as Error).message }));
+      })
       .finally(() => this.following.delete(turn.id));
     this.following.set(turn.id, { controller, done });
   }
@@ -1463,7 +1474,7 @@ export class BuilderDm {
     const state = turn.stream ?? { target: { kind: "channel" as const, channel: turn.channel }, messages: [] };
     turn.stream = state;
     return new TurnStream({
-      bot: BUILDER, rest: this.options.rest, directory: this.options.directory, state,
+      bot: BUILDER, rest: this.options.rest.within({ dm: true }), dm: true, directory: this.options.directory, state,
       // Only while this node holds the turn: a write still in flight as another took it over keeps nothing.
       save: async next => { await this.options.db.query("update builder_dm_turns set stream = $2, updated_at = now() where id = $1 and lease_node = $3", [turn.id, JSON.stringify(next), this.options.node]); },
       // The images camel-builder presents (one it drew, say): attached to its answer once the run ends, before its cards.
@@ -1472,6 +1483,12 @@ export class BuilderDm {
       messages: BUILDER_DM_LIMITS.answerMessages,
       cut: `-# (cut short: the whole answer is in the web chat, ${this.options.publicUrl})`,
     });
+  }
+
+  private async endRefused(turn: TurnRow) {
+    turn.state = "ended";
+    await this.options.db.query(`update builder_dm_turns set state = 'ended', lease_node = null, lease_until = null, updated_at = now()
+      where id = $1 and lease_node = $2`, [turn.id, this.options.node]);
   }
 
   private async save(turn: TurnRow) {
@@ -1689,7 +1706,7 @@ export class BuilderDm {
       // Only while this node holds the turn.
       await this.options.db.query("update builder_dm_turns set worker = $2, updated_at = now() where id = $1 and lease_node = $3", [turn.id, JSON.stringify(worker), this.options.node]);
       if (worker.message) {
-        await this.options.rest.patch(`/channels/${turn.channel}/messages/${worker.message}`, { body: { content: BuilderDm.workerStatus(worker.bot, record, !!this.options.paidCredits), allowed_mentions: NONE } })
+        await this.options.rest.patch(`/channels/${turn.channel}/messages/${worker.message}`, { dm: true, body: { content: BuilderDm.workerStatus(worker.bot, record, !!this.options.paidCredits), allowed_mentions: NONE } })
           .catch(error => console.error(JSON.stringify({ type: "builder_dm_worker_line_failed", turn: turn.id, error: (error as Error).message })));
       }
     }
@@ -1732,6 +1749,7 @@ export class BuilderDm {
     const stopped = result?.stopped ?? record.stopped;
     if (record.status === "input_required" || stopped === "input_required") {
       await stream.finish(shownReply(streamed));
+      if (stream.dmRefused) return this.endRefused(turn);
       const shown = new Set(stream.presented);
       turn.state = "waiting";
       turn.stream = null;
@@ -1763,6 +1781,7 @@ export class BuilderDm {
     // Its free AI nearly used up: a footnote on an answer that finished, once a day. For the person, never the model.
     const note = shown.note || (used ? "" : await this.options.builder.freeLow(turn.owner) ?? "");
     await stream.finish(written, note);
+    if (stream.dmRefused) return this.endRefused(turn);
     // Discord took none of it (the stream's edits failed): the answer as a message of its own, so a turn never ends
     // without a word.
     if (!stream.messages.length && !stream.hasFiles && (written || note)) {
@@ -1881,7 +1900,7 @@ export class BuilderDm {
     if (!bots) return;
     try { await bots.owned(user.id, id); }
     catch { return void await this.followUp(interaction, "This isn't yours to publish."); }
-    const edit = (content: string) => rest.patch(`/webhooks/${applicationId}/${interaction.token}/messages/@original`, { auth: false, body: { content, components: [], allowed_mentions: NONE } });
+    const edit = (content: string) => rest.patch(`/webhooks/${applicationId}/${interaction.token}/messages/@original`, { dm: !interaction.guild_id, auth: false, body: { content, components: [], allowed_mentions: NONE } });
     const card = interaction.message?.content ?? "";
     const bot = await bots.get(user.id, id);
     if (bot.releasedVersion !== null && !bot.draftChanged) return void await edit(`${card}\n-# Already published: version ${bot.releasedVersion} is live`);
@@ -1917,7 +1936,7 @@ export class BuilderDm {
     // The card in place, without its button. It keeps the flags it was posted with (SUPPRESS_EMBEDS), and its links
     // are in <>, so no previews either way. One that can't be edited doesn't stop the rest.
     const edit = (content: string) => rest.patch(`/webhooks/${applicationId}/${interaction.token}/messages/@original`,
-      { auth: false, body: { content, components: [], allowed_mentions: NONE } })
+      { dm: !interaction.guild_id, auth: false, body: { content, components: [], allowed_mentions: NONE } })
       .catch(error => console.error(JSON.stringify({ type: "builder_dm_terms_edit_failed", owner: user.id, error: (error as Error).message })));
     const channel = interaction.channel_id ?? interaction.channel?.id;
     if (!channel) return;

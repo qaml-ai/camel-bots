@@ -595,7 +595,7 @@ export class FirstUserNotices {
     let result = "sent", detail: string | null = null, channel: string | null = null, message: string | null = null;
     try {
       channel = await openDm(rest, due.owner);
-      message = (await rest.post<{ id: Snowflake }>(`/channels/${channel}/messages`, { body: { ...notice.dm, flags: MessageFlags.SUPPRESS_EMBEDS, allowed_mentions: NONE } })).id;
+      message = (await rest.post<{ id: Snowflake }>(`/channels/${channel}/messages`, { dm: true, body: { ...notice.dm, flags: MessageFlags.SUPPRESS_EMBEDS, allowed_mentions: NONE } })).id;
       await this.options.recordSent?.(BUILDER, channel, message).catch(() => {});
     } catch (error) {
       result = dmUnreachable(error) ? "unreachable" : "failed";

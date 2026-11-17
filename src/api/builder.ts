@@ -2340,7 +2340,7 @@ export class Builder {
       }),
       access.shared || (await this.config.db.query("select 1 from manager_briefs where bot = $1 and state in ('pending', 'sent') limit 1", [bot.id])).rowCount ? this.sharedOpen(bot, access) : null,
     ]);
-    return { bot, ...glance, ...(testServer ? { testServer } : {}), ...(webhooks.length ? { webhooks } : {}), status: listed.status, ...notAddedOf(listed), ...otherServersOf(listed), ...(secrets.has(bot.id) ? { secrets: secrets.get(bot.id) } : {}), app: listed.app && { id: listed.app.id, name: listed.app.name, status: listed.app.status, messages: listed.app.messages, ...(listed.app.problem ? { problem: listed.app.problem } : {}) }, ...(shared ? { manager: shared } : {}), ...(access.shared ? { shared } : {}) };
+    return { bot, ...glance, ...(testServer ? { testServer } : {}), ...(webhooks.length ? { webhooks } : {}), status: listed.status, ...(listed.teamBlock ? { teamBlock: listed.teamBlock } : {}), ...notAddedOf(listed), ...otherServersOf(listed), ...(secrets.has(bot.id) ? { secrets: secrets.get(bot.id) } : {}), app: listed.app && { id: listed.app.id, name: listed.app.name, status: listed.app.status, messages: listed.app.messages, ...(listed.app.problem ? { problem: listed.app.problem } : {}) }, ...(shared ? { manager: shared } : {}), ...(access.shared ? { shared } : {}) };
   }
 
   /** open_bot's `shared`, for a shared bot: that its manager agent writes its code, how to send it a change, and who owns it. */
@@ -3130,7 +3130,7 @@ export class Builder {
           ]);
           return {
             bots: listed.slice(0, MAX_BOTS).map(entry => ({
-              id: entry.id, name: entry.name, emoji: entry.avatarEmoji, status: entry.status, releasedVersion: entry.releasedVersion, draftChanged: entry.draftChanged,
+              id: entry.id, name: entry.name, emoji: entry.avatarEmoji, status: entry.status, ...(entry.teamBlock ? { teamBlock: entry.teamBlock } : {}), releasedVersion: entry.releasedVersion, draftChanged: entry.draftChanged,
               app: entry.app && { id: entry.app.id, name: entry.app.name, status: entry.app.status, messages: entry.app.messages, ...(entry.app.problem ? { problem: entry.app.problem } : {}) },
               channels: ownBindings(entry).slice(0, MAX_CHANNELS).map(channelOf), ...(ownBindings(entry).length > MAX_CHANNELS ? { moreChannels: ownBindings(entry).length - MAX_CHANNELS } : {}),
               ...otherServersOf(entry),

@@ -1,3 +1,6 @@
+import { AppDmStops } from "../discord/dm-stops.ts";
+import { teamBlockMessage } from "./team-block.ts";
+import { eventChosen } from "../discord/camel-app-rules.ts";
 import { publicServers, type PublicConsent } from "../discord/public-consent.ts";
 import { StorageTurns } from "./storage-turns.ts";
 import { EventStores, MigrationError } from "./event-stores.ts";
@@ -44,19 +47,7 @@ import { BotOrder, type Place } from "./bot-order.ts";
 import type { Webhooks } from "./webhooks.ts";
 import { Games } from "../games/status.ts";
 
-/**
- * Whether a known person chose to use the bot, which is all that earns its owner credits (docs/rewards.md): a command,
- * a button, menu or form, or a message addressed to it. A greeting on joining, or a bot reading the channel, is use
- * nobody asked for. A webhook's message can have a user with no bot flag. Null: Discord didn't say who it was.
- */
-export function eventChosen(event: BotEvent): boolean | null {
-  if (!event.user) return null;
-  if (!("bot" in event.user) || typeof event.user.bot !== "boolean") return null;
-  if (event.user.bot) return false;
-  if (event.kind === "command" || event.kind === "interaction") return true;
-  return event.kind === "message" && event.message.mentionsBot && !event.message.fromBot;
-}
-
+export { eventChosen } from "../discord/camel-app-rules.ts";
 /** Logs kept per bot: older ones are deleted as new ones come. */
 export const LOGS_PER_BOT = 1_000;
 /**
@@ -484,14 +475,15 @@ export class Dispatcher {
       return { ran: false, reason: "the bot has no message handler", skipped: true };
     }
     const { rows } = await db.query(`
-      select b.paused, a.status as app_status,
+      select b.paused, b.team_block_reason, d.bot is not null and d.app is null as shared_app, a.status as app_status,
         exists (select 1 from bot_public_links l where l.bot = b.bot and l.blocked_at is not null and (
           exists (select 1 from bot_public_servers s where s.bot = b.bot and s.guild = $2)
           or exists (select 1 from bot_public_blocks s where s.bot = b.bot and s.guild = $2 and s.blocked_by = 'team')
           or ($2::text is null and $3::text is not null and b.owner <> $3
             and not exists (select 1 from bot_collaborators c where c.bot = b.bot and c.person = $3)))) as public_blocked
-      from app_bots b left join discord_bots d on d.bot = b.bot left join discord_apps a on a.application_id = d.app
-      where b.bot = $1`, [event.bot, event.guild, "user" in event ? event.user?.id ?? null : null]);
+      from (select $1::text as bot) wanted left join app_bots b using (bot) left join discord_bots d using (bot)
+      left join discord_apps a on a.application_id = d.app`, [event.bot, event.guild, "user" in event ? event.user?.id ?? null : null]);
+    if (rows[0]?.team_block_reason) return { ran: false, reason: teamBlockMessage(rows[0].team_block_reason), skipped: true };
     if (rows[0]?.public_blocked) return { ran: false, reason: "the team blocked this bot in other servers", skipped: true };
     if (event.kind === "schedule" && !event.once && (await db.query("select 1 from bot_schedule_pauses where bot = $1 and name = $2 and guild is not distinct from $3 and resumed_at is null", [event.bot, event.name, event.guild])).rowCount) {
       return { ran: false, reason: "the schedule is paused", skipped: true };
@@ -508,6 +500,9 @@ export class Dispatcher {
       if ("interaction" in event && event.interaction) await this.giveUp(event);
       const status = rows[0].app_status === "needs_token" ? "needs a new bot token" : rows[0].app_status === "deleted" ? "was deleted on Discord" : `is ${rows[0].app_status}`;
       return { ran: false, reason: `the bot's own Discord app ${status}` };
+    }
+    if (rows[0]?.shared_app && eventChosen(event) && event.user) {
+      await this.options.discord.directory.recordChoice(event.bot, event.user.id, event.at);
     }
     try {
       return await this.onOwner(event.bot, hops, () => this.runOnce(event, place), "/internal/events", { event }, response => response.json() as Promise<Dispatched>, place);
@@ -730,7 +725,7 @@ export class Dispatcher {
     // starts with the bot's name line, as its own messages there do.
     const profile = await this.options.discord.directory.bot(event.bot).catch(() => null);
     const app = profile?.app;
-    await new DiscordBotHost({ ...this.options.discord, ...(app ? { applicationId: app } : profile ? this.inDms(profile) : {}), event }).finalize({ ok: false }).catch(() => {});
+    await new DiscordBotHost({ ...this.options.discord, ...(app ? { applicationId: app, ownApp: true, rest: this.options.discord.rest.within({ dmStops: new AppDmStops(this.options.db, app) }) } : profile ? this.inDms(profile) : {}), event }).finalize({ ok: false }).catch(() => {});
   }
 
   /**
@@ -1016,6 +1011,14 @@ export class Dispatcher {
     }
     try {
       // Events may have waited in the queue since the route check. A team block wins before their handler starts.
+      const blocked = await this.options.db.query("select team_block_reason from app_bots where bot = $1 and team_block_reason is not null", [event.bot]).catch(error => {
+        if (!queue) database.abortEvent();
+        throw error;
+      });
+      if (blocked.rows.length) {
+        if (!queue) database.abortEvent();
+        return { ran: false, reason: teamBlockMessage(blocked.rows[0].team_block_reason), skipped: true };
+      }
       if ((metadata.hasOtherServers || metadata.publicBlocked) && (await this.options.db.query(`select 1 from bot_public_links l where l.bot = $1 and l.blocked_at is not null
         and (exists (select 1 from bot_public_servers s where s.bot = $1 and s.guild = $2)
           or exists (select 1 from bot_public_blocks s where s.bot = $1 and s.guild = $2 and s.blocked_by = 'team')

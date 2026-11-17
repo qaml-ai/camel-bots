@@ -79,6 +79,8 @@ export const CHECK_CLASS: Readonly<Record<string, FindingClass>> = Object.freeze
   /** A bot's database near its size cap (src/storage/local-db.ts): at the cap its writes fail. */
   bot_storage: "product_signal",
   /** Past a fifth of Discord's limit from one address: at the limit Discord restricts every bot sending from it. */
+  camel_app_dm_ceiling: "platform_fault",
+  app_dms_stopped: "platform_fault",
   discord_invalid_requests: "platform_fault",
   /** Failures the runtime caused (reason `host`) are a platform_fault. */
   bot_failures: "user_fault",
@@ -376,6 +378,14 @@ export interface Finding {
   hits?: number;
 }
 
+export async function dmAlerts(db: Db): Promise<Finding[]> {
+  const { rows } = await db.query(`select id, kind, subject, detail from ops_events
+    where kind in ('camel_app_dm_ceiling','app_dms_stopped') and at > now() - interval '1 hour'`);
+  return rows.map(row => ({ key: `${row.kind}:${row.id}`, check: row.kind, severity: "critical", once: true,
+    summary: row.kind === "app_dms_stopped" ? `Discord refused DMs for app ${row.subject} (code ${row.detail.code}). DM sends stopped for an hour.`
+      : "Bots on Camel's app reached their shared hourly DM ceiling.", detail: { subject: row.subject, ...row.detail } }));
+}
+
 /**
  * Every check, now. `camelRun` lets the builder check read failed turns from recent builders' histories. `team`: the
  * team's Discord user ids (OPS_MCP_USERS), whose accounts aren't sign-ups.
@@ -384,7 +394,7 @@ export async function detect(db: Db, options: { camelRun?: CamelRun; now?: Date;
   if (options.camelRun) await recordBuilderTurnErrors(db, options.camelRun).catch(error =>
     console.error(JSON.stringify({ type: "ops_builder_turns_failed", error: (error as Error).message })));
   const now = options.now ?? new Date();
-  const results = await Promise.all([publicReports(db, now), botFailures(db), botsFailingWide(db), aiCallsFailing(db), silentBots(db), ownApps(db), gateway(db, now), inbox(db), overloads(db), smoke(db), smokeSkipped(db), agentTurns(db), agentDefinitions(db), endUserCredits(db), builder(db), http5xx(db), funnel(db), signinFailures(db), signupsQuiet(db, now, options.team), budget(db), drains(db), massModeration(db), moderationBreakers(db), raisedSafetyLimits(db), discordInvalidRequests(db), missingPermissions(db), camelRunSpend(db, now), camelRunBusy(db, now), camelRunDefinitions(db), camelRunBusyRefused(db), payingPersonLimited(db), botStorage(db), guilds(db), reach(db), hiddenChannels(db), voiceLatency(db), voiceErrors(db), healErrors(db), referralSpike(db, options.referrals, now), rewardSpike(db, options.rewards, now)]);
+  const results = await Promise.all([dmAlerts(db), publicReports(db, now), botFailures(db), botsFailingWide(db), aiCallsFailing(db), silentBots(db), ownApps(db), gateway(db, now), inbox(db), overloads(db), smoke(db), smokeSkipped(db), agentTurns(db), agentDefinitions(db), endUserCredits(db), builder(db), http5xx(db), funnel(db), signinFailures(db), signupsQuiet(db, now, options.team), budget(db), drains(db), massModeration(db), moderationBreakers(db), raisedSafetyLimits(db), discordInvalidRequests(db), missingPermissions(db), camelRunSpend(db, now), camelRunBusy(db, now), camelRunDefinitions(db), camelRunBusyRefused(db), payingPersonLimited(db), botStorage(db), guilds(db), reach(db), hiddenChannels(db), voiceLatency(db), voiceErrors(db), healErrors(db), referralSpike(db, options.referrals, now), rewardSpike(db, options.rewards, now)]);
   return results.flat();
 }
 

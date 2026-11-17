@@ -102,3 +102,28 @@ test("new migrations use timestamps: no numbered file after 147", () => {
   const late = readdirSync(MIGRATIONS).filter(name => /^\d{3}_/.test(name) && Number(name.slice(0, 3)) > 147);
   assert.deepEqual(late, [], "create migrations with npm run migration:new -- name");
 });
+
+test("Camel app safety seeds observed choices and attributes recent actions to the app used at the time", async () => {
+  const { pool } = await testDatabase({ upTo: "202611161517_support_reply_requests.sql" });
+  const db = pool();
+  await db.query("insert into users (id,name) values ('owner','Owner')");
+  await db.query("insert into discord_bots (bot,name) values ('shared','shared'), ('own','own')");
+  await db.query("insert into app_bots (bot,owner) values ('shared','owner'), ('own','owner')");
+  await db.query("insert into discord_apps (application_id,owner,bot_user_id,name,public_key,token,status) values ('own-app','owner','app-user','Own','ab','test','ready')");
+  await db.query("update discord_bots set app='own-app' where bot='own'");
+  await db.query(`insert into bot_changes (bot,kind,at,detail) values
+    ('own','app_moved',now() - interval '2 hours','{"app":{"from":"camel","to":"own-app"}}')`);
+  await db.query(`insert into bot_events (bot,version,kind,ok,wall_ms,node,user_id,user_chose,at)
+    select bot,1,'message',true,1,'node',person,chosen,now() - age::interval from (values
+      ('shared','recent',true,'5 days'), ('shared','recent',true,'1 day'), ('shared','old',true,'8 days'),
+      ('shared','heard',false,'1 day'), ('own','recent',true,'1 day')) events(bot,person,chosen,age)`);
+  await db.query(`insert into discord_actions (bot,key,guild,action,target,at)
+    select bot,key,'guild',action,person,now() - age::interval from (values
+      ('shared','a','dm','member','18 hours'), ('shared','b','dm','owner','1 hour'),
+      ('shared','c','timeout','member','1 hour'), ('shared','d','kick','member','25 hours'),
+      ('own','e','ban','member','3 hours'), ('own','f','ban','member','1 hour')) actions(bot,key,action,person,age)`);
+  await migrate(db);
+  assert.deepEqual((await db.query("select bot,user_id,last_at > now() - interval '2 days' as recent from bot_choosers")).rows,
+    [{ bot: "shared", user_id: "recent", recent: true }]);
+  assert.deepEqual((await db.query("select key from discord_actions where camel_limited order by key")).rows, [{ key: "a" }, { key: "e" }]);
+});

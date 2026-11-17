@@ -1,3 +1,4 @@
+import { setBotBlock } from "./bot-block.ts";
 import { supportTools, type SupportOptions } from "./support.ts";
 import { createRewardCode, rewardCodeInput } from "./reward-codes.ts";
 import { readTranscript, transcriptInput } from "./transcripts.ts";
@@ -108,7 +109,7 @@ const LOCALE = "locale (the language of their Discord app, like en-US, en-GB, pt
 const WEEK = `events_7d (used events: ${USED}), quiet_7d (of those, the quiet ones), failed_7d (every failed event, whatever it was), heard_7d (messages, reactions, member joins and schedules a bot ran on and did nothing for, visible or not; in no other count), untracked_7d (those recorded before what bots did was: in no other count, gone a week after that release) and people_reached_7d (distinct Discord users the bot did something visible for: quiet use reaches nobody). An agent's turns and tool calls are in none of them: the event that started them counted`;
 
 export interface OpsTool<S extends z.ZodType = z.ZodType> {
-  name: (typeof OPS_TOOL_NAMES)[number] | "bot_code" | "bot_changes" | "builder_transcript" | "manager_transcript" | "reward_code_new" | "customer_purchases" | "customer_credit_ledger" | "report_reply" | "purchase_reconcile"; title: string; description: string; input: S;
+  name: (typeof OPS_TOOL_NAMES)[number] | "bot_block" | "bot_unblock" | "bot_code" | "bot_changes" | "builder_transcript" | "manager_transcript" | "reward_code_new" | "customer_purchases" | "customer_credit_ledger" | "report_reply" | "purchase_reconcile"; title: string; description: string; input: S;
   annotations?: { readOnlyHint: boolean; destructiveHint: boolean; idempotentHint: boolean; openWorldHint: boolean };
   /** `user`: who's asking, on /ops/mcp. */
   run(args: z.infer<S>, user?: string): Promise<Record<string, unknown>>;
@@ -767,6 +768,17 @@ export function createOpsMcp(config: OpsMcpConfig): (request: Request) => Promis
       const row = await createRewardCode(db, args, { by: user, via: "mcp", reason: args.reason, node: config.node });
       return { code: row.code, credits: row.credits, max_uses: row.max_uses, expires_at: new Date(row.expires_at).toISOString(), created_at: new Date(row.created_at).toISOString(), note: row.note,
         maximum_credits: (BigInt(row.credits) * BigInt(row.max_uses)).toString() };
+    },
+  });
+  for (const block of [true, false]) tools.push({
+    name: block ? "bot_block" : "bot_unblock", title: block ? "Block a bot" : "Unblock a bot",
+    description: block ? "WRITE: stop a bot everywhere. Supply the operator's explicit reason, which its owner will see."
+      : "WRITE: lift a bot's team block on an explicit operator request. An earlier owner pause stays in force.",
+    input: block ? z.object({ bot: z.string().min(1), reason: z.string().trim().min(1) }) : z.object({ bot: z.string().min(1) }),
+    annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false },
+    async run(args, user) {
+      if (!user || !team.includes(user) || !(config.codeUsers ?? OPS_MCP_CODE_USERS).includes(user)) throw new ApiError(403, "forbidden", "Team ops write access required");
+      return setBotBlock(db, args.bot, block ? args.reason : null, user, "mcp");
     },
   });
   if (config.support) tools.push(...supportTools(db, config.support, team, config.supportUsers ?? [], config.node));

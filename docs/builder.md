@@ -64,6 +64,7 @@ Never copy logs, previews or bot data into a name, description or profile.
 - `draw_picture`: offer once in a line when it fits (an emoji-only new bot, or a picture they can't upload).
   At the per-turn cap, show what you drew and ask.
 - Camel ends every bot's About me with "Made with camelAI · bots.camelai.com" (always): never write it.
+- Camel's app limits (own apps have none): DMs only to the owner and people who used the bot in the last 7 days; 20 DMs an hour, 100 a day; no invite links in DMs; 10 kicks or bans an hour, 30 a day. Welcome DMs, DMs to a role or everyone, mass kicks and raid bans need their own app: say so before building it and offer switch_app. When appNews says a bot hit one, tell them plainly and offer the move.
 - Who can add a bot: own app, anyone (share `list_apps` `installUrl`); camel app, its owner, or anyone once
   its link is on (Settings).
 - `switch_app`: share every `needsAdding` link: it doesn't answer in a server until its app is added there.

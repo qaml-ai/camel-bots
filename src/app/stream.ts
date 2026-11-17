@@ -4,6 +4,7 @@
  * characters, and finished with the outcome's whole text. The bot never touches it; the host makes every message, with
  * no mentions allowed.
  */
+import { finalDmRefusal } from "../discord/rest.ts";
 import type { Snowflake } from "../types.ts";
 import { FILE_LIMITS, MessageFlags, PersonaGone, asPersonaReply, checkFiles, type BotDirectory, type DiscordRest, type Persona, type Personas } from "../discord/index.ts";
 import type { StreamTarget } from "./agents.ts";
@@ -55,6 +56,7 @@ const IMAGE_TYPES: Record<string, string> = { "image/png": "png", "image/jpeg": 
 
 /** What a stream has written, as the turn's row keeps it (so another node can go on with it). */
 export interface StreamState {
+  dmRefused?: boolean;
   target: StreamTarget;
   /** `webhook`: posted as the bot's persona (src/discord/personas.ts), through that webhook. */
   messages: Array<{ id: Snowflake; via: "hook" | "channel" | "webhook"; webhook?: Snowflake }>;
@@ -76,6 +78,8 @@ export interface TurnStreamOptions {
   state: StreamState;
   /** The chain depth its messages carry (src/discord/hear-bots.ts): 1 unless a bot's message started the turn. */
   depth?: number;
+  dm?: boolean;
+  requireUnblocked?: () => Promise<void>;
   /** interaction: its application and token, and until when the token may be used. */
   interaction?: { applicationId: Snowflake; token: string; until: number };
   /** Keep the state (a new message was written). */
@@ -124,6 +128,8 @@ export class TurnStream {
     this.state = options.state;
   }
 
+  get dmRefused() { return this.state.dmRefused === true; }
+
   private now() { return (this.options.now ?? Date.now)(); }
   private get hook() {
     const interaction = this.options.interaction;
@@ -132,10 +138,10 @@ export class TurnStream {
 
   /** Show Discord's typing indicator until the first message (a reply's or a channel's; an interaction shows "thinking…"). */
   start() {
-    if (this.state.target.kind === "interaction" || this.state.messages.length) return;
+    if (this.dmRefused || this.state.target.kind === "interaction" || this.state.messages.length) return;
     const type = () => {
       if (this.state.messages.length || this.stopped) return this.stopTyping();
-      void this.options.rest.post(`/channels/${this.state.target.channel}/typing`).catch(() => {});
+      void Promise.resolve(this.options.requireUnblocked?.()).then(() => this.options.rest.post(`/channels/${this.state.target.channel}/typing`)).catch(() => {});
     };
     type();
     this.typing = setInterval(type, STREAM_LIMITS.typingMs);
@@ -170,7 +176,11 @@ export class TurnStream {
     this.stopped = true;
     this.stopTyping();
     await this.flushing;
-    await this.attach().catch(error => console.error(JSON.stringify({ type: "agent_stream_images_failed", bot: this.options.bot, error: (error as Error).message })));
+    if (this.dmRefused) return;
+    await this.attach().catch(async error => {
+      await this.rememberDmRefusal(error);
+      console.error(JSON.stringify({ type: "agent_stream_images_failed", bot: this.options.bot, error: (error as Error).message }));
+    });
   }
 
   /**
@@ -199,6 +209,7 @@ export class TurnStream {
   /** The presented images, on the answer's first message (or a message of their own where that can't be edited). */
   private async attach() {
     const images = this.state.images ?? [];
+    if (images.length) await this.options.requireUnblocked?.();
     if (!images.length || this.state.attached || !this.options.download) return;
     const { rest, bot } = this.options;
     const target = this.state.target;
@@ -286,8 +297,16 @@ export class TurnStream {
   /** The messages written, by id. */
   get messages(): Snowflake[] { return this.state.messages.map(message => message.id); }
 
+  private async rememberDmRefusal(error: unknown) {
+    if (!this.options.dm || !finalDmRefusal(error)) return;
+    this.state.dmRefused = true;
+    this.close();
+    await this.options.save(this.state).catch(error => console.error(JSON.stringify({ type: "agent_stream_save_failed", bot: this.options.bot, error: (error as Error).message })));
+  }
+
   private flush(final = false): Promise<void> {
-    this.flushing = this.flushing.then(() => this.write(final)).catch(error => {
+    this.flushing = this.flushing.then(() => this.write(final)).catch(async error => {
+      await this.rememberDmRefusal(error);
       console.error(JSON.stringify({ type: "agent_stream_failed", bot: this.options.bot, error: (error as Error).message }));
     });
     return this.flushing;
@@ -315,7 +334,8 @@ export class TurnStream {
   }
 
   private async write(final: boolean) {
-    if (this.stopped) return;
+    if (this.stopped || this.dmRefused) return;
+    await this.options.requireUnblocked?.();
     this.lastFlush = this.now();
     const pieces = this.pieces();
     const { rest, directory, bot } = this.options;

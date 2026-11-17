@@ -1,6 +1,6 @@
 #!/usr/bin/env -S node --experimental-strip-types --disable-warning=ExperimentalWarning
 // The operator's view of production (docs/operations/observability.md): reads bots.camelai.com's /ops/ API with the
-// operator token and prints compact tables. Writes: reply, budget, referral void, reward block/unblock and code new/disable.
+// operator token and prints compact tables. Its write commands are listed in AGENTS.md.
 // The token is read from ~/.config/camel-bots/ops-token (mode 0600; `login` writes it from Secrets Manager) and never printed.
 //
 //   scripts/ops.ts login                       fetch the token from Secrets Manager (camel-bots/OPS_TOKEN; AWS credentials)
@@ -25,6 +25,7 @@
 //                                              their own ($50 at most), from their bots' next AI call; default: everyone's.
 //                                              camelRun's count, their balance and ledger
 //   scripts/ops.ts rewards [--days 30] [--user <id|name>]     earned credits, budget and waiting rewards
+//   scripts/ops.ts block <bot> <reason...> / unblock <bot>    stop a bot everywhere or restore its prior pause state
 //   scripts/ops.ts reward block <user> [reason...]            stop earning and paying (a write)
 //   scripts/ops.ts reward unblock <user>                      resume earning and paying (a write)
 //   scripts/ops.ts referrals [--days 30] [--user <id|name>]   referral grants, budget and review flags
@@ -205,6 +206,19 @@ const commands: Record<string, () => Promise<void> | void> = {
       return void process.stdout.write(body.content);
     }
     table(`${body.name} (${body.bot}), ${which}: ${body.files.length} files`, body.files, 120);
+  },
+  async block() {
+    const [bot, ...words] = rest;
+    if (!bot || !words.join(" ").trim()) die("usage: scripts/ops.ts block <bot> <reason...>");
+    const result = await get("block", { method: "POST", body: { bot, reason: words.join(" "), by: author() } });
+    if (asJson) return void console.log(JSON.stringify(result, null, 2));
+    kv(result);
+  },
+  async unblock() {
+    if (rest.length !== 1) die("usage: scripts/ops.ts unblock <bot>");
+    const result = await get("unblock", { method: "POST", body: { bot: rest[0], by: author() } });
+    if (asJson) return void console.log(JSON.stringify(result, null, 2));
+    kv(result);
   },
   async public() {
     if (rest[0] === "unblock") {

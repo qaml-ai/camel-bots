@@ -2096,6 +2096,42 @@ test("a made-with card in a DM shows the charge; yes runs it, and putting it bac
   await eventually(async () => (await turnOf(prompt.requestId)).state === "ended", 8000);
 });
 
+test("a refused builder stream ends without a fallback, and a refused input card gets no lease retry", async () => {
+  const previous = rest.handler;
+  let attempts = 0;
+  let mode: "stream" | "card" = "stream";
+  rest.handler = req => {
+    if (req.method === "POST" && req.path === `/channels/${DMS.fy}/messages` &&
+      (mode === "stream" ? req.body?.content?.includes("Delivery test") : req.body?.components?.length)) {
+      attempts++;
+      return { status: 403, body: { code: mode === "stream" ? 50007 : 340002, message: "Cannot send" } };
+    }
+    return previous(req);
+  };
+  try {
+    dm("fy", "test stream delivery");
+    const prompt = await prompted("fy", "test stream delivery");
+    const agent = agentOf("fy")!;
+    await camelRun.say(agent.id, prompt.requestId, "Delivery test");
+    await eventually(async () => (await turnOf(prompt.requestId))?.stream?.dmRefused === true);
+    await camelRun.say(agent.id, prompt.requestId, "Delivery test again");
+    camelRun.end(agent.id, prompt.requestId, { reply: "Delivery test final" });
+    await eventually(async () => (await turnOf(prompt.requestId))?.state === "ended");
+    assert.equal(attempts, 1);
+    mode = "card";
+    dm("fy", "test card delivery");
+    const next = await prompted("fy", "test card delivery");
+    camelRun.suspend(agent.id, next.requestId, [{ kind: "question", message: "Pick one", detail: { questions: [{ question: "Pick one", options: [{ label: "One" }, { label: "Two" }], multiSelect: false, allowOther: false }] } }]);
+    await eventually(async () => (await turnOf(next.requestId))?.state === "ended", 8000);
+    assert.equal((await turnOf(next.requestId)).lease_until, null);
+    await node.builderDm!.tick();
+    assert.equal(attempts, 2);
+  } finally {
+    rest.handler = previous;
+    await db.query("delete from app_dm_stops where app='camel'");
+  }
+});
+
 test("a turn whose node died goes on from its row on another node", async () => {
   const other = await start("dm-b", false);
   dm("di", "build a quiz bot");

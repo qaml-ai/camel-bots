@@ -7938,6 +7938,9 @@
               "$ref": "#/components/schemas/Binding"
             }
           },
+          "teamBlock": {
+            "type": "string"
+          },
           "pausedSchedules": {
             "type": "array",
             "items": {
@@ -8675,7 +8678,8 @@
                     "camel-builder",
                     "manager",
                     "mcp",
-                    "discord"
+                    "discord",
+                    "operator"
                   ]
                 },
                 "kind": {

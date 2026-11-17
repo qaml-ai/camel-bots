@@ -44,7 +44,10 @@ let members: Map<string, Set<string>>;
 let messages: Set<string>;
 let override: ((req: RecordedRequest) => ReturnType<typeof fake.handler>) | null;
 
-beforeEach(() => {
+beforeEach(async () => {
+  directory.actions.clear();
+  await directory.guildInstalled(GUILD, "Cafe", { ownerId: OWNER });
+  for (const user of [ANA, BO, CLOSED, ME, NOBODY]) await directory.recordChoice("mod1", user, Date.now());
   fake.requests.length = 0;
   override = null;
   members = new Map([[GUILD, new Set([ANA, BO, OWNER])], [OTHER_GUILD, new Set([CLOSED])]]);
@@ -132,9 +135,10 @@ test("without messages, only this event's server owner can be DMed once in 10 mi
   assert.deepEqual(counted, ["bot_dm"]);
   assert.match(fake.find("POST", `/channels/${DM_CHANNEL}/messages`)[0]!.body.content, /safety.*Possible crisis/s);
   await assert.rejects(h().dm(OWNER, "Again"), refused(/the owner was already DMed in the last 10 minutes/));
-  await assert.rejects(h().dm(ANA, "Other member"), refused(/dm needs `messages: true`/));
-  await assert.rejects(host({ ...event, guild: null }, { capabilities: {} }).dm(OWNER, "No server"), refused(/dm needs `messages: true`/));
+  await assert.rejects(h().dm(ANA, "Other member"), refused(/people who used the bot/));
+  await assert.rejects(host({ ...event, guild: null }, { capabilities: {} }).dm(OWNER, "No server"), refused(/people who used the bot/));
   // With messages the old behavior remains, including repeated DMs to the same owner.
+  await directory.recordChoice(bot, OWNER, Date.now());
   await host(event).dm(OWNER, "Ordinary DM");
   await host(event).dm(OWNER, "Another ordinary DM");
   const reservation = directory.actions.get(bot)!.get(`owner-dm:${OWNER}`)!;
@@ -149,10 +153,10 @@ test("a timer can name a server for an owner DM, only in the bot's servers and w
   await directory.bind(bot, GUILD, [BOUND]);
   const event: BotEvent = { kind: "schedule", bot, guild: null, channel: null, user: null, at: Date.now(), name: "card", scheduledAt: Date.now(), firedAt: Date.now() };
   const h = () => host(event, { capabilities: {} });
-  await assert.rejects(h().dm(OWNER, "No server"), refused(/dm needs `messages: true`/));
+  await assert.rejects(h().dm(OWNER, "No server"), refused(/people who used the bot/));
   await assert.rejects(h().dm(OWNER, "Other server", { guild: OTHER_GUILD }), refused(/dm reads only servers the bot is added to/));
   assert.equal(fake.find("GET", `/guilds/${OTHER_GUILD}?with_counts=true`).length, 0);
-  await assert.rejects(h().dm(ANA, "Other member", { guild: GUILD }), refused(/dm needs `messages: true`/));
+  await assert.rejects(h().dm(ANA, "Other member", { guild: GUILD }), refused(/people who used the bot/));
   const sent = await h().dm(OWNER, "Possible crisis", { guild: GUILD });
   assert.equal(await directory.sentBy(DM_CHANNEL, sent.id), bot);
   await assert.rejects(host(messageEvent({ bot }), { capabilities: {} }).dm(OWNER, "Again"), refused(/already DMed in the last 10 minutes/));
@@ -248,6 +252,7 @@ test("the moderation breaker counts each message deleted, a bulk delete's every 
   // Tripped: every destructive call, of any kind. DMs and nicknames aren't destructive.
   await assert.rejects(h().deleteMessage(BOUND, posted(BOUND), {}), stopped);
   await assert.rejects(h().ban(GUILD, BO, {}), stopped);
+  await directory.recordChoice("purge1", ANA, Date.now());
   await h().dm(ANA, "You were warned.");
   await h().setNickname(GUILD, ANA, "calm", {});
   // The bot's own messages are still its own to delete (ctx.discord.delete isn't the breaker's).
@@ -276,6 +281,7 @@ test("a DM past the rate waits for room while its event has time, then is refuse
   t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: started });
   t.mock.method(performance, "now", () => Date.now() - started);
   // Its rate-limit timestamps belong to this clock, not the file's shared real-time client.
+  await directory.recordChoice("mod1", ANA, Date.now());
   const clockRest = new DiscordRest({ token: "t", baseUrl: fake.url, timeoutMs: 10_000, maxRetries: 0 });
   // Socket keep-alive timers use real time. Keep this clock test at the REST boundary; the other tests use HTTP.
   t.mock.method(clockRest, "request", async <T>(method: string, path: string, options: RequestOptions = {}): Promise<T> => {
@@ -631,6 +637,7 @@ test("in a DM, a bot's newest message has its button: Talk to, or Back to camel-
   // ctx.discord.dm, from a server event, moves it the same way.
   members.get(GUILD)!.add(user);
   const fromServer = messageEvent({ user: { id: BO, name: "Bo" } });
+  await directory.recordChoice(fromServer.bot, user, Date.now());
   await host(fromServer, { dmLine: LINE, dmChat: chat }).dm(user, "a DM");
   await chat.settled();
   assert.deepEqual(dmPosts()[3].components, [BACK]);

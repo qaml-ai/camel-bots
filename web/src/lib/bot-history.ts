@@ -96,6 +96,8 @@ export function changeWords(change: BotHistoryChange, count = 1): { parts: Part[
       if (to) return say(translateText("{who} set its voice to {to}"), { to: { text: to } });
       return say(translateText("{who} changed its voice"));
     }
+    case "team_blocked": return say(translateText("The camelBots team stopped this bot"), {}, text(detail.reason));
+    case "team_unblocked": return say(translateText("The camelBots team lifted its block"));
     case "paused":
       return say(translateText("{who} paused it"));
     case "resumed":
@@ -262,6 +264,7 @@ export function viaText(via: BotHistoryChange["via"], by: BotHistoryChange["by"]
   if (via === "web") return translateText("on the website");
   if (via === "camel-builder" || via === "manager") return translateText("with camel-builder");
   if (via === "discord") return translateText("in Discord");
+  if (via === "operator") return translateText("by the team");
   if (via === "mcp") return translateText("with an AI app");
   return by ? null : translateText("automatically");
 }

@@ -725,6 +725,7 @@ function MoreRow({ bot }: { bot: Bot }) {
               </div>
               <Switch
                 id={pauseId}
+                disabled={!!bot.teamBlock}
                 checked={paused}
                 className="data-[state=checked]:bg-brand"
                 onCheckedChange={(next) => update.mutate({ paused: next }, { onSuccess: (saved) => toast(next ? `${saved.name} is paused` : `${saved.name} is answering again`) })}

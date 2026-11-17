@@ -1,3 +1,4 @@
+import { finalDmRefusal } from "../discord/rest.ts";
 import { createHash } from "node:crypto";
 import { botAccess, workedBy } from "./sharing.ts";
 import type { Db } from "../db.ts";
@@ -187,7 +188,7 @@ const clip = (text: string, length: number) => text.length > length ? `${text.sl
 const quoted = (text: string) => text.split("\n").map(line => `> ${line}`).join("\n");
 
 /** Whether Discord won't deliver a DM from camel to them (owner-notices.ts `dmUnreachable`). */
-const unreachable = (error: unknown) => error instanceof DiscordApiError && (error.code === 50007 || error.code === 50278);
+const unreachable = (error: unknown) => finalDmRefusal(error) || (error instanceof DiscordApiError && error.code === 50278);
 
 export class FirstUsers {
   readonly options: FirstUsersOptions;
@@ -520,7 +521,7 @@ export class FirstUsers {
     let result: "sent" | "unreachable" | "failed" = "sent", channel: string | null = null, message: string | null = null;
     try {
       channel = await openDm(rest, recipient);
-      message = (await rest.post<{ id: Snowflake }>(`/channels/${channel}/messages`, { body: { content, components, allowed_mentions: NONE, flags: MessageFlags.SUPPRESS_EMBEDS } })).id;
+      message = (await rest.post<{ id: Snowflake }>(`/channels/${channel}/messages`, { dm: true, body: { content, components, allowed_mentions: NONE, flags: MessageFlags.SUPPRESS_EMBEDS } })).id;
       await this.options.recordSent?.(BUILDER, channel, message).catch(() => {});
     } catch (error) {
       result = unreachable(error) ? "unreachable" : "failed";
@@ -538,9 +539,9 @@ export class FirstUsers {
       const { rows: [row] } = await db.query("select hello_dm_channel, hello_dm_message from bot_go_lives where bot = $1 and hello_dm = 'sent'", [bot]);
       if (!row?.hello_dm_message) return;
       const path = `/channels/${row.hello_dm_channel}/messages/${row.hello_dm_message}`;
-      const current = await rest.get<{ content: string; components?: unknown[] }>(path);
+      const current = await rest.get<{ content: string; components?: unknown[] }>(path, { dm: true });
       if (!current.components?.length) return;
-      await rest.patch(path, { body: { content: `${current.content}\n${outcome}`, components: [], allowed_mentions: NONE } });
+      await rest.patch(path, { dm: true, body: { content: `${current.content}\n${outcome}`, components: [], allowed_mentions: NONE } });
     } catch (error) {
       console.error(JSON.stringify({ type: "hello_dm_settle_failed", bot, error: (error as Error).message }));
     }
@@ -584,13 +585,13 @@ export class FirstUsers {
 
   private followUp(interaction: RawInteraction, content: string, ephemeral: boolean) {
     return this.options.rest.post(`/webhooks/${this.options.applicationId}/${interaction.token}`, {
-      auth: false, body: { content, allowed_mentions: NONE, ...(ephemeral ? { flags: MessageFlags.EPHEMERAL } : {}) },
+      dm: !interaction.guild_id, auth: false, body: { content, allowed_mentions: NONE, ...(ephemeral ? { flags: MessageFlags.EPHEMERAL } : {}) },
     }).catch(error => console.error(JSON.stringify({ type: "hello_follow_up_failed", error: (error as Error).message })));
   }
 
   private settleCard(interaction: RawInteraction, outcome: string) {
     const content = `${interaction.message?.content ?? ""}\n${outcome}`.trim();
-    return this.options.rest.patch(`/webhooks/${this.options.applicationId}/${interaction.token}/messages/@original`, { auth: false, body: { content, components: [], allowed_mentions: NONE } })
+    return this.options.rest.patch(`/webhooks/${this.options.applicationId}/${interaction.token}/messages/@original`, { dm: !interaction.guild_id, auth: false, body: { content, components: [], allowed_mentions: NONE } })
       .catch(error => console.error(JSON.stringify({ type: "hello_card_failed", error: (error as Error).message })));
   }
 

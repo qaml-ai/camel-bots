@@ -79,6 +79,7 @@ export function BotProblems({ bot, servers, waiting, onWait, onSwitchApp, onFixe
     toNext();
   });
   // Nothing stops it answering: whether messages reach it where they should.
+  if (bot.teamBlock) return <Notice ref={notice} text={bot.teamBlock}>{null}</Notice>;
   if (!problem) return <><SchedulePauses bot={bot} /><ReachNotice bot={bot} settingsOpen={settingsOpen} /></>;
 
   let shown: ReactNode;

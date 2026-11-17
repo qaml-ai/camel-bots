@@ -28,6 +28,7 @@ export interface PostAsDeps {
   /** Own apps' clients (DiscordApps.client); without them, a bot on its own app can't post. */
   apps?: { client(applicationId: Snowflake): Promise<Pick<AppClient, "rest" | "botUserId">> };
   directory: {
+    requireUnblocked?(bot: string): Promise<void>;
     bot(id: string): Promise<{ app?: string | null } | null>;
     recordSent(bot: string, channel: Snowflake, message: Snowflake, depth?: number): Promise<void>;
     isBoundChannel(bot: string, channel: Snowflake): Promise<boolean>;
@@ -129,6 +130,7 @@ export const postNonce = (bot: string, channel: Snowflake, content: string, scop
  * `scope`: what makes it one post (a hello's claim), for its nonce; without it, this call alone.
  */
 export async function postAsBot(deps: PostAsDeps, bot: string, channel: Snowflake, content: string, scope: string = randomUUID()): Promise<PostResult> {
+  await deps.directory.requireUnblocked?.(bot);
   const { app, rest, self } = await clientOf(deps, bot);
   const bound = await deps.directory.isBoundChannel(bot, channel);
   let found: RawChannel;
