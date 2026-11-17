@@ -4,7 +4,8 @@
 // card, one a day per owner; or by camel-builder when its add card was the path), posted as the bot with no mentions
 // only in its channels where its role may send, claimed so two nodes post it once, recorded as its message, and the
 // readout per arm. A real node on Postgres, or FirstUsers alone, with Discord and camelRun faked at their boundaries.
-import { AppDmStops } from "../src/discord/dm-stops.ts";
+import { expireDmStop } from "./discord/dm-stops.ts";
+import { AppDmStops, AppDmsStopped } from "../src/discord/dm-stops.ts";
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
@@ -289,14 +290,21 @@ test("camelBot's DM card: one a day per owner, its buttons, a reply's note for c
   await eventually(async () => (await row("b000000000000004")).hello_dm === "unreachable");
   assert.equal((await row("b000000000000004")).offered_at, null);
 
-  await db.query("insert into app_dm_stops (app,code,until) values ('camel',340002,now() + interval '1 hour')");
+  await assert.rejects(new AppDmStops(db, "camel").stop(340002), AppDmsStopped);
   await db.query("update first_users_owners set hello_dm_at = null where user_id=$1", [ids.di]);
   const opens = discord.find("POST", "/users/@me/channels").length;
   await live("b000000000000024", ids.di);
   await hellos.offer(ids.di, "b000000000000024", "elsewhere", "dm");
-  await eventually(async () => (await row("b000000000000024")).hello_dm === "unreachable");
+  await eventually(async () => !!(await db.query("select retry_dm from bot_go_lives where bot='b000000000000024'")).rows[0]?.retry_dm);
+  await hellos.retryDmCards();
+  assert.equal((await row("b000000000000024")).hello_dm, null);
   assert.equal(discord.find("POST", "/users/@me/channels").length, opens);
-  await db.query("delete from app_dm_stops");
+  await expireDmStop(db);
+  await db.query("update bot_go_lives set retry_dm = retry_dm || jsonb_build_object('until', now()) where bot='b000000000000024'");
+  noMutual.delete(ids.di);
+  await Promise.all([hellos.retryDmCards(), node().retryDmCards()]);
+  assert.equal((await row("b000000000000024")).hello_dm, "sent");
+  assert.equal(discord.find("POST", "/users/@me/channels").length, opens + 1);
 
   // A DM reply to the card: camel-builder is told which bot and channel. Only for the card's owner and that card.
   assert.equal(await hellos.cardNote(ids.ana, cardId), [

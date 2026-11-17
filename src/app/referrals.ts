@@ -16,6 +16,7 @@ import { REFERRAL_COPY as copy, REFERRAL_CREDITS, referralDate } from "../shared
 import { FREE_CREDIT_DAYS } from "../shared/rewards.ts";
 import { escapeMarkdown } from "../discord/index.ts";
 import { randomInt } from "node:crypto";
+import { retryCreditDms, sendCreditDm } from "./credit-notice-dms.ts";
 import { transaction, type Db, type Sql } from "../db.ts";
 import { FIRST_LIVE_SQL } from "../api/community-card.ts";
 import { DISCORD_DM_REF } from "../api/builder.ts";
@@ -322,12 +323,13 @@ export class Referrals {
     const notices = this.options.notices;
     if (!notices) return;
     const { db } = this.options;
+    await retryCreditDms(db, "referral", notices.dm, user => this.covered(user));
     const { rows } = await db.query(`select r.friend, r.referrer from referrals r
       where r.referrer_granted_at is not null and r.referrer_notified_at is null and r.state <> 'void'
       order by r.referrer_granted_at, r.claimed_at, r.friend`);
     for (const pending of rows) {
       if (!this.covered(pending.referrer)) continue;
-      // Claim before the DM. A failure is logged, never retried by this or another node.
+      // Claim before the DM, including when another node is running the same round.
       const { rows: [row] } = await db.query(`update referrals r set referrer_notified_at = now()
         from users u, users f where r.friend = $1 and r.referrer_notified_at is null
         and r.referrer_granted_at is not null and r.state <> 'void' and u.id = r.referrer and f.id = r.friend
@@ -343,8 +345,7 @@ export class Referrals {
       const late = row.qualified_at && monthOf(row.qualified_at) < monthOf(row.referrer_granted_at);
       const dm = (n === 10 ? copy.tenth(escapeMarkdown(row.friend_name), referralDate(next.toISOString().slice(0, 10)), row.credits)
         : copy.reward(escapeMarkdown(row.friend_name), n, row.credits)) + (late ? copy.late : "");
-      try { await notices.dm(row.referrer, dm); }
-      catch (error) { console.error(JSON.stringify({ type: "referral_notice_failed", friend: row.friend, channel: "dm", error: clip(error) })); }
+      await sendCreditDm(db, "referral", notices.dm, row.referrer, dm);
     }
   }
 

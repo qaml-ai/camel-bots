@@ -71,10 +71,6 @@ roles it made, or any under its own with `manageRoles: true`. What acts on membe
 who used it (`requires`, or their roles by `fetchMember`); never open it to everyone, even as a workaround.
 
 `pingRoles: [roleId]` selects role pings per message; `ctx.discord.getRole(guild, role)` reads `mentionable` without capabilities (`read_guide` replies).
-On Camel's app, DMs go to the bot's owner, people who used it in the last 7 days, or the server owner (once per 10 minutes).
-Except to the bot's owner, no server invites in DMs, and 20 DMs an hour and 100 a day. Kicks and bans together: 10 an hour and 30 a day.
-Own apps have none of these limits.
-
 `ctx.discord.botRole(guild?)` reads the app's top role: check before moderating (`roles` or `moderation`; `read_guide` moderation).
 `ctx.discord.dm(user, message, { guild }?)` needs `messages`, except Chat in DMs clicks and server owners (`read_guide` replies).
 

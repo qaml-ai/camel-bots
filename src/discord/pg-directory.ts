@@ -560,11 +560,16 @@ export class PgBotDirectory implements BotDirectory {
 
   async recordChoice(bot: string, user: string, at: number) {
     const key = bot + ":" + user;
-    if ((this.#recentChoices.get(key) ?? 0) > at - 3_600_000) return;
-    const written = await this.#db.query(`insert into bot_choosers (bot, user_id, last_at) values ($1, $2, $3)
-      on conflict (bot, user_id) do update set last_at = excluded.last_at
-      where bot_choosers.last_at < excluded.last_at - interval '1 hour'`, [bot, user, new Date(at)]);
-    if (!written.rowCount) return;
+    const last = this.#recentChoices.get(key);
+    if (last !== undefined && last > at - 3_600_000) return;
+    try {
+      await this.#db.query(`insert into bot_choosers (bot, user_id, last_at) values ($1, $2, $3)
+        on conflict (bot, user_id) do update set last_at = excluded.last_at
+        where bot_choosers.last_at <= excluded.last_at - interval '1 hour'`, [bot, user, new Date(at)]);
+    } catch (error) {
+      console.error(JSON.stringify({ type: "bot_choice_failed", bot, error: error instanceof Error ? error.message : String(error) }));
+      return;
+    }
     // A busy node may forget a pair early. Postgres still coalesces its writes.
     if (this.#recentChoices.size >= 10_000) this.#recentChoices.clear();
     this.#recentChoices.set(key, at);
@@ -600,11 +605,15 @@ export class PgBotDirectory implements BotDirectory {
       await sql.query("select pg_advisory_xact_lock(hashtextextended($1, 0))", [dm ? "camel:all-dms" : `camel:kick-ban:${bot}`]);
       const prior = await reserve(sql);
       if (prior) return { prior };
-      const { rows: [n] } = await sql.query(`select count(*) filter (where bot = $1 and at > now() - interval '1 hour')::int as hour,
-        count(*) filter (where bot = $1)::int as day, count(*) filter (where at > now() - interval '1 hour')::int as all_hour
+      const { rows: [n] } = await sql.query(`with owner_bots as (
+        select bot from app_bots where $3 and owner = (select owner from app_bots where bot = $1)
+      ) select count(*) filter (where bot = $1 and at > now() - interval '1 hour')::int as hour,
+        count(*) filter (where bot = $1)::int as day, count(*) filter (where at > now() - interval '1 hour')::int as all_hour,
+        count(*) filter (where bot in (select bot from owner_bots) and at > now() - interval '1 hour')::int as owner_hour,
+        count(*) filter (where bot in (select bot from owner_bots))::int as owner_day
         from discord_actions where camel_limited and action = any($2) and at > now() - interval '1 day'
-        and (bot = $1 or ($3 and at > now() - interval '1 hour'))`, [bot, dm ? ["dm"] : ["kick","ban"], dm]);
-      const refused = countRefusal(action.action, n.hour, n.day, n.all_hour);
+        and (bot = $1 or ($3 and (at > now() - interval '1 hour' or bot in (select bot from owner_bots))))`, [bot, dm ? ["dm"] : ["kick","ban"], dm]);
+      const refused = countRefusal(action.action, n.hour, n.day, n.all_hour, n.owner_hour, n.owner_day);
       if (refused) await sql.query("delete from discord_actions where bot = $1 and key = $2 and not done", [bot, key]);
       let crossing = false;
       if (refused === "camel_app_dm_ceiling") {

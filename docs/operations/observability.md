@@ -191,7 +191,7 @@ only a log line before is now also an `ops_events` row, kept 14 days:
 | `builder_send` | each message camel-builder takes (web, Discord DM, MCP; `Builder.admit`) | (the user) |
 | `builder_budget` | a message refused for the day's budget; or the watcher, from the history, for a turn camelRun's end-user credit stopped | daily USD; ts (a stopped turn) |
 | `builder_tool_error` | a camel-builder tool that threw (not counting a question to the person) | owner, error; `refused` and `status` when the tool answered a 4xx other than 429 (the call refused for what it asked, not the tool failing) |
-| `camel_app_dm_ceiling` / `app_dms_stopped` | First refusal at the shared hourly ceiling / Discord refused DMs with 20026 or 340002 | Each incident opens a critical platform finding. The five-minute watcher emails the team. The shared ceiling clears as sends age out. A Discord stop lasts one hour per app. |
+| `camel_app_dm_ceiling` / `app_dms_stopped` | First refusal at the shared hourly ceiling / Discord refused DMs with 20026, 340002 or 40004 | The five-minute watcher emails the team for the shared ceiling and stops on Camel’s app. An own-app stop is a warning in the user-fault digest. The shared ceiling clears as sends age out. A Discord stop lasts one hour per app. |
 | `builder_turn_error` | the watcher, from the history of anyone who messaged camel-builder in the last 15 min, but for a turn camelRun's end-user credit stopped (`builder_budget`) | error, refusal (the provider's safety filter blocked it) |
 | `bot_bound` | a bot put in a channel (`Bots.bind`) | owner, guild |
 | `bot_profile_set` | a bot's per-server profile set or cleared (`Bots.saveServerProfile`) | by, fields (names only, or "cleared") |
@@ -1316,7 +1316,7 @@ The same last event does not create another abandoned finding every round. New a
 | class | what it is | who hears of it |
 |---|---|---|
 | `platform_fault` | Ours, and breaking now: the shared gateway (stalls, closes, fatal, missing), the event inbox (backlog, retries, drops), API 5xx, sign-in failures, a quiet spell of sign-ups, camelRun spend at 80% of the cap, the camel app at 95 servers or 9,000 reachable users, a moderation breaker tripped on the shared camel app, and a bot's failures when the runtime caused most of them (reason `host`). | An opening email (6-hour cooldown per key), recovery for every emailed opening, and the digest. |
-| `user_fault` | A user's own code or own app: a bot's handler failing, an own app needing a token or its gateway down or looping, mass moderation, a moderation breaker tripped, missing permissions, channels its app can't view. The owner is who can fix it; camel-builder and the owner notices tell them. | The digest only. |
+| `user_fault` | A user's own code or own app: a bot's handler failing, an own app needing a token, its DMs stopped, or its gateway down or looping, mass moderation, a moderation breaker tripped, missing permissions, channels its app can't view. The owner is who can fix it; camel-builder and the owner notices tell them. | The digest only. |
 | `product_signal` | Public bot reports at 3 or more in 24 hours (review by the team, no automatic removal). How the product is used and where it rubs: funnel drops, a builder budget hit, camel-builder's tool errors and failed turns, the provider's refusals, camelRun spend at 50%, the camel app at 75 servers or 7,500 reachable users. | The digest only. |
 | `quiet` | Probably nothing wrong, worth a look: a busy bot gone quiet, a slow drain. | The digest only. |
 

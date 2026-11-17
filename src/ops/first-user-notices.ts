@@ -1,4 +1,5 @@
 import { Agents } from "@camelai/run";
+import { AppDmsStopped, claimDeferredDm, deferredDm } from "../discord/dm-stops.ts";
 import type { Db } from "../db.ts";
 import type { Snowflake } from "../types.ts";
 import { EFFECTIVE_EMAIL_SQL } from "../api/contact-email.ts";
@@ -337,7 +338,7 @@ export class FirstUserNotices {
   async deliver(now = new Date()): Promise<number> {
     await this.findFirstUsers(now);
     await this.scheduleFollowUps(now);
-    return await this.deliverFollowUps(now) + await this.deliverFirstUsers(now) + await this.deliverWinBacks(now);
+    return await this.retryDms() + await this.deliverFollowUps(now) + await this.deliverFirstUsers(now) + await this.deliverWinBacks(now);
   }
 
   /**
@@ -575,7 +576,7 @@ export class FirstUserNotices {
    * Opted out, a skipped row.
    */
   private async send(due: Due, kind: TipKind, notice: TipNotice, idea: string | null, now: Date): Promise<Sent> {
-    const { db, rest, mail } = this.options;
+    const { db } = this.options;
     if (due.optedOut) {
       await this.mark(due, kind, "skipped", "tips off");
       return "skipped";
@@ -592,12 +593,37 @@ export class FirstUserNotices {
       await db.query("delete from first_user_notices where bot = $1 and kind = $2 and via = 'dm' and result = 'pending'", [due.bot, kind]);
       return "capped";
     }
+    return this.deliverDm(due, kind, notice, idea);
+  }
+
+  private async retryDms() {
+    const { db } = this.options;
+    let sent = 0;
+    for (let row; (row = await claimDeferredDm(db, "first_user_notices")); ) {
+      const { rows: [user] } = await db.query(`select notify_tips, ${EFFECTIVE_EMAIL_SQL("u")} as email from users u where id = $1`, [row.user_id]);
+      if (!user?.notify_tips || (row.kind === "win_back" && !this.options.winBack)) {
+        await db.query("update first_user_notices set result = 'skipped', detail = $3 where bot = $1 and kind = $2 and via = 'dm'",
+          [row.bot, row.kind, user?.notify_tips ? "win-back off" : "tips off"]);
+        continue;
+      }
+      const due = { owner: row.user_id, bot: row.bot, email: user.email };
+      if (await this.deliverDm(due, row.kind, row.deferred, row.idea) === "sent") sent++;
+    }
+    return sent;
+  }
+
+  private async deliverDm(due: Pick<Due, "owner" | "bot" | "email">, kind: TipKind, notice: TipNotice, idea: string | null): Promise<Sent> {
+    const { db, rest, mail } = this.options;
     let result = "sent", detail: string | null = null, channel: string | null = null, message: string | null = null;
     try {
       channel = await openDm(rest, due.owner);
       message = (await rest.post<{ id: Snowflake }>(`/channels/${channel}/messages`, { dm: true, body: { ...notice.dm, flags: MessageFlags.SUPPRESS_EMBEDS, allowed_mentions: NONE } })).id;
       await this.options.recordSent?.(BUILDER, channel, message).catch(() => {});
     } catch (error) {
+      if (error instanceof AppDmsStopped) {
+        await db.query("update first_user_notices set retry_dm = $3 where bot = $1 and kind = $2 and via = 'dm'", [due.bot, kind, deferredDm(error, notice)]);
+        return "not_sent";
+      }
       result = dmUnreachable(error) ? "unreachable" : "failed";
       detail = clip(error, 200);
       console.error(JSON.stringify({ type: "owner_notice_failed", user: due.owner, bot: due.bot, kind, channel: "dm", error: detail }));

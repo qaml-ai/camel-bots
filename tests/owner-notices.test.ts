@@ -4,6 +4,8 @@
 // dry run (/ops/notices) lists who would be told without sending or writing anything. A real node on Postgres, with
 // Discord and camelRun faked.
 import { test, after } from "node:test";
+import { AppDmStops, AppDmsStopped } from "../src/discord/dm-stops.ts";
+import { expireDmStop } from "./discord/dm-stops.ts";
 import assert from "node:assert/strict";
 import { createNode, Schedules, type BotsNode } from "../src/app/index.ts";
 import type { OutgoingMail } from "../src/api/issue-reports.ts";
@@ -255,7 +257,7 @@ test("a DM Discord refuses (50007) is recorded once as unreachable; other failur
   delete dmAnswer[USERS.cy.id];
 });
 
-test("an app-wide refusal ends the owner notice and stops reward, referral and creator DMs on the node", async () => {
+test("an app-wide refusal defers the owner notice and stops reward, referral and creator DMs on the node", async () => {
   await reset();
   const down = await downApp("cy", 30);
   const previous = discord.handler;
@@ -264,16 +266,22 @@ test("an app-wide refusal ends the owner notice and stops reward, referral and c
   try {
     await notices.run();
     await notices.run();
-    assert.deepEqual(await ledger(down.app), [{ kind: "offline", channel: "dm", result: "unreachable" }]);
+    assert.deepEqual(await ledger(down.app), [], "a temporary stop spends no attempts");
     assert.equal(dmsTo(USERS.cy.id).length, 1);
     const opens = discord.find("POST", "/users/@me/channels").length;
     for (const source of [node.rewards, node.referrals, node.creators]) {
       await assert.rejects(source.options.notices!.dm(USERS.bo.id, "Notice"), /Discord isn't letting Camel's app send DMs/);
     }
     assert.equal(discord.find("POST", "/users/@me/channels").length, opens);
+    discord.handler = previous;
+    await expireDmStop(node.db);
+    await notices.run();
+    await notices.run();
+    assert.deepEqual(await ledger(down.app), [{ kind: "offline", channel: "dm", result: "sent" }]);
+    assert.equal(dmsTo(USERS.cy.id).length, 2);
   } finally {
     discord.handler = previous;
-    await db.query("delete from app_dm_stops");
+    await expireDmStop(node.db);
   }
 });
 
@@ -379,8 +387,12 @@ test("a bot's moderation breaker tripping: its owner gets one DM and one email p
   await me(cookies.bo, { notifyOffline: false });
   const bos = await bot("bo", "2");
   const state = async (id: string) => (await db.query("select notified_at is not null as notified, notice from moderation_breakers where bot = $1", [id])).rows[0];
-  const round = await notices.run();
-  assert.equal(round?.sent, 2);
+  await assert.rejects(new AppDmStops(node.db, "camel").stop(40004), AppDmsStopped);
+  assert.equal((await notices.run())?.sent, 1);
+  assert.deepEqual(await state(anas), { notified: true, notice: "dm: pending; email: sent" });
+  assert.equal((await notices.run())?.sent, 0);
+  await expireDmStop(node.db);
+  assert.equal((await notices.run())?.sent, 1);
   const [dm] = dmsTo(USERS.ana.id);
   assert.equal(dm.body.content, breakerNotice({ id: anas, name: "mod1" }, { kind: "members", max: 20, until: new Date("2030-01-02T03:04:00Z") }, publicUrl).text);
   assert.match(dm.body.content, /^Your bot @mod1 went past camel bots' limit: more than 20 members banned or kicked in 10 minutes\. Its bans and kicks[^.]* are refused until 2030-01-02 03:04 UTC\. Everything else it does still works\./);
@@ -456,8 +468,15 @@ test("sends refused for Missing Permissions: its owner gets one DM and one email
 
   const expected = permissionNotice({ bot: anas, botName: "perm1", appName: null, refused: 4, channels: [{ id: CHANNEL, name: "general", guildName: "Camel HQ", permission: "Send Messages", refused: 4 }] }, publicUrl);
   assert.equal(planned[0].message.text, expected.text);
-  const round = await notices.run();
-  assert.equal(round?.sent, 2);
+  await assert.rejects(new AppDmStops(node.db, "camel").stop(40004), AppDmsStopped);
+  assert.equal((await notices.run())?.sent, 1);
+  const pending = await db.query("select result, retry_dm from permission_notices where bot = $1 and via = 'dm'", [anas]);
+  assert.equal(pending.rows[0].result, "pending");
+  assert.equal(pending.rows[0].retry_dm.message.text, expected.text);
+  assert.equal((await notices.run())?.sent, 0);
+  await expireDmStop(node.db);
+  await db.query("update permission_notices set retry_dm = retry_dm || jsonb_build_object('until', now()) where bot = $1 and via = 'dm'", [anas]);
+  assert.equal((await notices.run())?.sent, 1);
   const [dm] = dmsTo(USERS.ana.id);
   assert.equal(dm.body.content, expected.text);
   if (process.env.NOTICE_TEXT) console.log(`Subject: ${expected.subject}\n\n${expected.text}`);

@@ -2,10 +2,11 @@
 import assert from "node:assert/strict";
 import { after, beforeEach, test } from "node:test";
 import type { BotEvent, MessageEvent } from "../src/types.ts";
-import { CAMEL_APP_RULES as limits, camelRuleMessage, type CamelRule } from "../src/discord/camel-app-rules.ts";
+import { CAMEL_APP_RULES as limits, camelRuleMessage, hasDmInvite, type CamelRule } from "../src/discord/camel-app-rules.ts";
 import { TurnStream } from "../src/app/stream.ts";
-import { AppDmStops } from "../src/discord/dm-stops.ts";
-import { DiscordBotHost, HostError, SendLimiter } from "../src/discord/host.ts";
+import { expireDmStop } from "./discord/dm-stops.ts";
+import { AppDmStops, AppDmsStopped } from "../src/discord/dm-stops.ts";
+import { DiscordBotHost, HostError, SendLimiter, type DiscordHostOptions } from "../src/discord/host.ts";
 import { PgBotDirectory } from "../src/discord/pg-directory.ts";
 import { DiscordRest, finalDmRefusal } from "../src/discord/rest.ts";
 import { forgetEventMembers } from "../src/ops/events.ts";
@@ -22,11 +23,13 @@ after(() => fake.stop());
 const guild = snowflake(), elsewhere = snowflake(), channel = snowflake(), dm = snowflake(), app = snowflake();
 const owner = snowflake(), ana = snowflake(), serverOwner = snowflake();
 await db.query("insert into users (id, name) values ($1, 'Owner')", [owner]);
-for (const bot of ["shared", "other", "own"]) {
+for (const bot of ["shared", "other", "own", "fleet"]) {
   await db.query("insert into discord_bots (bot, name) values ($1,$1)", [bot]);
   await db.query("insert into app_bots (bot, owner) values ($1,$2)", [bot, owner]);
   await db.query("insert into discord_bindings (bot, guild, channels) values ($1,$2,$3)", [bot, guild, [channel]]);
 }
+await db.query("insert into users (id, name) values ('fleet-owner','Other owner')");
+await db.query("update app_bots set owner='fleet-owner' where bot='fleet'");
 await db.query("insert into discord_guilds (guild, name, installed, owner_id) values ($1,'Cafe',true,$2)", [guild, serverOwner]);
 await db.query("insert into discord_apps (application_id, owner, bot_user_id, name, public_key, token, status) values ($1,$2,$1,'Own app','ab','test','ready')", [app, owner]);
 await db.query("update discord_bots set app = $1 where bot = 'own'", [app]);
@@ -51,10 +54,10 @@ const event = (bot = "shared"): MessageEvent => ({
   kind: "message", bot, guild, channel, user: { id: ana, name: "Ana", bot: false }, at: Date.now(),
   message: { id: snowflake(), content: "hello", mentionsBot: false }, delivery: snowflake(),
 });
-function host(directory = first, e: BotEvent = event()) {
+function host(directory = first, e: BotEvent = event(), options: Partial<DiscordHostOptions> = {}) {
   return new DiscordBotHost({ event: e, directory, applicationId: app, ownApp: e.bot === "own",
     rest: e.bot === "own" ? ownRest : directory === first ? sharedRest : peerRest, capabilities: { messages: true, moderation: true },
-    limiter: new SendLimiter({ limit: 1000 }), dmLimiter: new SendLimiter({ limit: 1000 }), moderationLimiter: new SendLimiter({ limit: 1000 }) });
+    limiter: new SendLimiter({ limit: 1000 }), dmLimiter: new SendLimiter({ limit: 1000 }), moderationLimiter: new SendLimiter({ limit: 1000 }), ...options });
 }
 const refusal = (rule: CamelRule) => (error: unknown) => error instanceof HostError && error.message === camelRuleMessage[rule];
 const sent = () => fake.find("POST", `/channels/${dm}/messages`).length;
@@ -77,9 +80,13 @@ test("a join and an unsolicited ephemeral DM are refused before Discord; a chose
   // A member event has no reply channel. Neither form can turn a join into a private welcome.
   await assert.rejects(host(first, join).reply(join, { content: "Welcome", ephemeral: true }), /a member event has nothing to reply to/);
   await assert.rejects(host(first, join).send(channel, { content: "Welcome", ephemeral: true }), /a message posted in a channel is seen by everyone/);
-  await assert.rejects(host(first, e).reply(e, { content: "Welcome", ephemeral: true }), refusal("camel_app_dm_not_used"));
+  const warnings: string[] = [];
+  const quiet = host(first, e, { log: (message, level) => { if (level === "warn") warnings.push(message); } });
+  assert.deepEqual(await quiet.reply(e, { content: "Welcome", ephemeral: true }), { id: null });
+  assert.ok(warnings[0]?.includes(camelRuleMessage.camel_app_dm_not_used));
+  await assert.rejects(quiet.send(channel, { content: "Welcome", ephemeral: true }), refusal("camel_app_dm_not_used"));
   assert.equal(fake.requests.length, 0);
-  await host(first, { ...e, message: { ...e.message, mentionsBot: true } }).dm(ana, "You asked");
+  await host(first, { ...e, dmChoice: true, message: { ...e.message, mentionsBot: true } }).dm(ana, "You asked");
   await host().dm(serverOwner, "Safety notice");
   await assert.rejects(host(second).dm(serverOwner, "Again"), /already DMed in the last 10 minutes/);
   await first.recordChoice("shared", ana, Date.now() - 6 * 86_400_000);
@@ -102,19 +109,105 @@ test("only recent choices count, and member retention and bot deletion clear cho
   assert.equal((await db.query("select 1 from bot_choosers where bot='gone'")).rowCount, 0);
 });
 
+test("a chooser upsert that another node already made is cached; a failed write is logged and retried", async t => {
+  const at = Date.now();
+  await first.recordChoice("shared", ana, at);
+  let writes = 0;
+  let fail = false;
+  const directory = new PgBotDirectory({ query: (sql: string, values: unknown[]) => {
+    writes++;
+    if (fail) throw new Error("chooser unavailable");
+    return peer.query(sql, values);
+  } } as unknown as typeof peer);
+  await directory.recordChoice("shared", ana, at + 1);
+  await directory.recordChoice("shared", ana, at + 2);
+  assert.equal(writes, 1);
+  const log = t.mock.method(console, "error", (..._args: unknown[]) => {});
+  fail = true;
+  await directory.recordChoice("other", ana, at);
+  assert.match(String(log.mock.calls.at(-1)?.arguments[0]), /bot_choice_failed/);
+  fail = false;
+  await directory.recordChoice("other", ana, at + 1);
+  assert.equal(writes, 3);
+  assert.equal((await first.dmRecipient("other", ana, guild)).chosen, true);
+});
+
 test("invites in text, embeds and link buttons are refused, including ephemeral DMs; owner DMs are exempt", async () => {
   await first.recordChoice("shared", ana, Date.now());
   await assert.rejects(host().dm(ana, "Meet at DISCORD.GG/abc"), refusal("camel_app_dm_invite"));
   await assert.rejects(host().dm(ana, { embeds: [{ fields: [{ name: "Join", value: "discordapp.com/invite/abc" }] }] }), refusal("camel_app_dm_invite"));
   await assert.rejects(host().dm(ana, { content: "Join", components: [{ type: "row", components: [{ type: "button", label: "Go", url: "https://discord.com/invite/abc" }] }] }), refusal("camel_app_dm_invite"));
   const e = event();
-  await assert.rejects(host(first,e).reply(e, { ephemeral: true, content: "discord.gg/abc" }), refusal("camel_app_dm_invite"));
-  await assert.rejects(host(first,e).reply(e, { ephemeral: true, content: "Private update. ".repeat(160) + "discord.gg/abc" }), refusal("camel_app_dm_invite"));
+  for (const content of ["discord.gg/abc", "Private update. ".repeat(160) + "discord.gg/abc"]) {
+    assert.deepEqual(await host(first, e).reply(e, { ephemeral: true, content }), { id: null });
+    await assert.rejects(host(first, e).send(channel, { ephemeral: true, content }), refusal("camel_app_dm_invite"));
+  }
   assert.equal(fake.requests.length, 0);
   await seed("dm", limits.allDmsPerHour);
   await host().dm(owner, "Discord.gg/abc");
   assert.equal(sent(), 1);
   assert.equal((await db.query("select camel_limited from discord_actions where target=$1", [owner])).rows[0].camel_limited, false);
+});
+
+test("invite hosts and paths are normalized in displayed URLs", () => {
+  for (const url of ["https://discord.gg:443/abc", "https://discord.gg", "discord.gg!", "discord.com:443/invite/abc",
+    "https://discord.com/./invite/abc", "https://discord.com/a/%2e%2e/%69nvite%2Fabc",
+    "https://%64iscord.gg/abc", "discord%2Egg/abc", "canary.discordapp.com/INVITE/abc", "ptb.discord.com:8443/invite/abc"]) {
+    assert.ok(hasDmInvite({ content: `[Join](${url})` }), url);
+    assert.ok(hasDmInvite({ embeds: [{ fields: [{ value: url }] }] }), url);
+    assert.ok(hasDmInvite({ components: [{ components: [{ url }] }] }), url);
+  }
+  for (const url of ["https://notdiscord.gg/foo", "https://example.discord.gg/foo", "https://discord.com.example/invite/abc", "https://discordapp.com/about",
+    "https://discord.com/invite/../help", "https://example.com/discord.gg/abc", "https://discord.gg@example.com"]) {
+    assert.equal(hasDmInvite({ content: url }), false, url);
+  }
+  assert.equal(hasDmInvite({ components: [{ custom_id: "discord.gg/abc" }] }), false);
+});
+
+test("current choices can be answered at every cap, but invite and target checks still apply", async () => {
+  await seed("dm", limits.dmPerDay);
+  await seed("dm", limits.allDmsPerHour, "1 minute", "fleet");
+  const e = event();
+  await first.recordChoice("shared", serverOwner, Date.now());
+  const interaction = { ...e, kind: "interaction" as const, customId: "ask", interaction: { id: snowflake(), token: "test" } };
+  const reaction = { ...e, kind: "reaction" as const, action: "add" as const, emoji: "✅", dmChoice: true as const };
+  for (const action of [{ ...e, dmChoice: true as const }, { ...e, guild: null }, interaction,
+    { ...interaction, dmOpened: true as const, user: { id: ana, name: "Ana" } },
+    { ...e, kind: "command" as const, name: "ask", options: {}, interaction: interaction.interaction }, reaction]) {
+    const responder = host(first, { ...action, delivery: snowflake() });
+    await assert.rejects(responder.dm(ana, "discord.gg/abc"), refusal("camel_app_dm_invite"));
+    await responder.dm(ana, "You asked");
+    await assert.rejects(responder.dm(serverOwner, "For someone else"), refusal("camel_app_dm_ceiling"));
+  }
+  assert.ok((await host(first, reaction).reply(reaction, { content: "Thanks", ephemeral: true })).id);
+  assert.equal((await db.query("select count(*)::int as n from discord_actions where action='dm' and not camel_limited")).rows[0].n, 7);
+});
+
+test("invalid ids, missing messages capability and missing public consent precede rule hits", async () => {
+  const e = event();
+  const target = host(first, e, { capabilities: {} });
+  await assert.rejects(target.dm("bad-id", "Hi"), /user must be a Discord/);
+  await assert.rejects(target.dm(ana, "Hi"), /dm needs `messages: true`/);
+  const publicHost = host(first, e, { publicConsent: { name: "shared", url: null, servers: new Map([[guild, 0n]]) } });
+  await assert.rejects(publicHost.dm(ana, "Hi"), /This server hasn't allowed shared to delete messages/);
+  assert.deepEqual(takeLimitHits(), []);
+  assert.equal((await db.query("select * from camel_rule_hits")).rowCount, 0);
+});
+
+test("one owner's bots share the last hourly and daily DM slots across nodes", async () => {
+  assert.deepEqual([limits.ownerDmPerHour, limits.ownerDmPerDay], [40, 200]);
+  assert.equal(camelRuleMessage.camel_app_dm_count, "Not sent: bots on Camel's app can send 20 DMs an hour and 100 a day, and one person's bots together 40 an hour and 200 a day. For more, move this bot to your own app: ask camel-builder.");
+  await first.recordChoice("shared", ana, Date.now());
+  await first.recordChoice("other", ana, Date.now());
+  await seed("dm", limits.dmPerHour - 1);
+  await seed("dm", limits.dmPerHour - 1, "1 minute", "other");
+  // The same owner has a third bot. This was a counted DM before the bot moved to its own app.
+  await seed("dm", 1, "1 minute", "own");
+  await race([host().dm(ana, "From shared"), host(second, event("other")).dm(ana, "From other")], "camel_app_dm_count");
+  await db.query("update discord_actions set at = now() - interval '2 hours'");
+  await seed("dm", limits.ownerDmPerDay - limits.ownerDmPerHour - 1, "3 hours", "own");
+  await race([host().dm(ana, "Last today"), host(second, event("other")).dm(ana, "Last today")], "camel_app_dm_count");
+  assert.equal(sent(), 2);
 });
 
 test("two hosts admit the last hourly DM only once; the day still counts as its hours expire", async () => {
@@ -143,7 +236,7 @@ test("kicks and bans share both rolling limits across public and private servers
 
 test("the shared ceiling emits one critical finding per crossing; own apps have none of the rules", async () => {
   await first.recordChoice("shared", ana, Date.now());
-  await seed("dm", limits.allDmsPerHour - 1, "1 minute", "other");
+  await seed("dm", limits.allDmsPerHour - 1, "1 minute", "fleet");
   await race([host().dm(ana,"last"),host(second).dm(ana,"last")], "camel_app_dm_ceiling");
   await assert.rejects(host().dm(ana,"again"), refusal("camel_app_dm_ceiling"));
   const alerts = await dmAlerts(db);
@@ -160,7 +253,7 @@ test("the shared ceiling emits one critical finding per crossing; own apps have 
   await host(second,event("own")).ban(guild,ana,{});
   await db.query("update discord_actions set at = now() - interval '2 hours' where public_server and action='dm'");
   await host().dm(ana,"Room again");
-  await seed("dm", limits.allDmsPerHour - 2, "1 minute", "other");
+  await seed("dm", limits.allDmsPerHour - 2, "1 minute", "fleet");
   await assert.rejects(host().dm(ana,"New crossing"), refusal("camel_app_dm_ceiling"));
   assert.equal((await dmAlerts(db)).length, 2);
 });
@@ -195,8 +288,8 @@ test("builder news skips a banned bot when offering to move bots that hit a limi
   }
 });
 
-for (const code of [20026, 340002]) test(`Discord ${code} stops only that app across nodes, until the next hour`, async () => {
-  const opening = code === 20026;
+for (const code of [20026, 340002, 40004]) test(`Discord ${code} stops only that app across nodes, until the next hour`, async () => {
+  const opening = code !== 340002;
   const path = opening ? "/users/@me/channels" : `/channels/${dm}/messages`;
   const stopped = opening ? sharedRest : ownRest;
   const other = opening ? ownRest : sharedRest;
@@ -206,12 +299,14 @@ for (const code of [20026, 340002]) test(`Discord ${code} stops only that app ac
   fake.handler = req => req.path === path ? { status: 403, body: { code, message: "Denied" } } : undefined;
   await assert.rejects(stopped.post(path,{ dm: !opening }), { message: expected });
   fake.handler = () => undefined;
-  const remote = client(peer,key);
+  // An independent node with a cold cache reads the persisted stop.
+  const remoteDb = pool();
+  const remote = client(remoteDb, key);
   await assert.rejects(ownerNoticeDm(remote, owner, "Notice"), { message: expected });
   await assert.rejects(remote.within({ dm: true }).post(`/channels/${dm}/messages`), { message: expected });
-  await assert.rejects(host(second,event(opening ? "shared" : "own")).dm(owner,"Hello"), { message: expected });
+  await assert.rejects(host(second, event(opening ? "shared" : "own"), { rest: remote }).dm(owner,"Hello"), { message: expected });
   const incoming = { ...event(opening ? "shared" : "own"), guild: null, channel: dm };
-  await assert.rejects(host(second, incoming).reply(incoming, "Your reply"), { message: expected });
+  await assert.rejects(host(second, incoming, { rest: remote }).reply(incoming, "Your reply"), { message: expected });
   const stream = new TurnStream({ bot: incoming.bot, dm: true, rest: remote.within({ dm: true }), directory: second,
     state: { target: { kind: "channel", channel: dm }, messages: [] }, save: async () => {} });
   await stream.finish("Your agent's answer");
@@ -219,19 +314,81 @@ for (const code of [20026, 340002]) test(`Discord ${code} stops only that app ac
   assert.equal(fake.requests.length, 1);
   await stopped.post(`/channels/${channel}/messages`);
   await other.post("/users/@me/channels");
-  assert.equal((await dmAlerts(db)).filter(alert => alert.check === "app_dms_stopped").length, 1);
-  await db.query("update app_dm_stops set until = now() - interval '1 second' where app=$1", [key]);
+  const [alert] = await dmAlerts(db);
+  assert.equal(alert?.check, "app_dms_stopped");
+  assert.equal(classOf(alert!), opening ? "platform_fault" : "user_fault");
+  assert.equal(alert?.severity, opening ? "critical" : "warn");
+  await reconcile(db, [alert!]);
+  const messages: unknown[] = [];
+  const mail = { from: "ops@example.test", to: ["team@example.test"], mailer: { async send(message: unknown) { messages.push(message); } } };
+  assert.equal((await notify(db, mail)).opened, opening ? 1 : 0);
+  assert.equal(messages.length, opening ? 1 : 0);
+  await expireDmStop(remoteDb, key);
   await remote.post(path, { dm: !opening });
   fake.handler = () => ({ status: 403, body: { code, message: "Denied again" } });
   await assert.rejects(remote.post(path, { dm: !opening }), { message: expected });
   assert.equal((await dmAlerts(db)).length, 2);
+  await expireDmStop(db, key);
+  await expireDmStop(peer, key);
 });
 
-test("50007 ends this queued delivery without stopping DMs to others", async () => {
+test("a cached clear lasts at most ten seconds; local stops and their deadlines are shared by clients", async t => {
+  let reads = 0;
+  const observed = new AppDmStops({ query: (sql: string, values: unknown[]) => {
+    reads++;
+    return peer.query(sql, values);
+  } } as unknown as typeof db, "camel");
+  const real = Date.now;
+  let elapsed = 0;
+  const clock = t.mock.method(Date, "now", () => real() + elapsed);
+  await observed.check();
+  await assert.rejects(new AppDmStops(db, "camel").stop(40004), AppDmsStopped);
+  await assert.rejects(new AppDmStops(db, "camel").check(), AppDmsStopped);
+  await observed.check();
+  assert.equal(reads, 1);
+  elapsed = 10_001;
+  await assert.rejects(observed.check(), (error: unknown) => error instanceof AppDmsStopped && error.until.getTime() > Date.now());
+  await assert.rejects(observed.check(), AppDmsStopped);
+  assert.equal(reads, 2);
+  clock.mock.restore();
+  await expireDmStop(db);
+});
+
+test("a request that retries a Discord rate limit checks the app stop once", async t => {
+  const stops = new AppDmStops(peer, app);
+  const checks = t.mock.method(stops, "check");
+  const rest = new DiscordRest({ token: "test", baseUrl: fake.url, dmStops: stops });
+  let attempts = 0;
+  fake.handler = () => ++attempts === 1 ? { status: 429, body: { retry_after: 0 } } : undefined;
+  await rest.post("/users/@me/channels");
+  assert.equal(attempts, 2);
+  assert.equal(checks.mock.callCount(), 1);
+});
+
+test("a stop aborts the action and a non-strict ephemeral reply only warns; the delivery key works after the stop", async () => {
+  const e = event();
+  const reaction = { ...e, kind: "reaction" as const, action: "add" as const, dmChoice: true as const, emoji: "✅" };
+  const normal = fake.handler;
+  fake.handler = req => req.path === "/users/@me/channels" ? { status: 403, body: { code: 40004 } } : normal(req);
+  await assert.rejects(host(first, reaction).dm(ana, "Hi"), AppDmsStopped);
+  assert.equal((await db.query("select * from discord_actions")).rowCount, 0);
+  const warnings: string[] = [];
+  const responder = host(first, reaction, { log: (message, level) => { if (level === "warn") warnings.push(message); } });
+  assert.deepEqual(await responder.reply(reaction, { ephemeral: true, content: "Hi" }), { id: null });
+  await assert.rejects(responder.send(channel, { ephemeral: true, content: "Hi" }), AppDmsStopped);
+  assert.equal(warnings.filter(message => message.includes("Discord isn't letting")).length, 2);
+  assert.equal(takeLimitHits().find(hit => hit.limit === "app_dms_stopped")?.n, 2);
+  fake.handler = normal;
+  await expireDmStop(db);
+  await host(first, reaction).dm(ana, "Hi");
+  assert.equal(sent(), 1);
+});
+
+for (const code of [50007, 50278]) test(`Discord ${code} ends this queued delivery without stopping DMs to others`, async () => {
   await first.recordChoice("shared", ana, Date.now());
-  fake.handler = req => req.path === "/users/@me/channels" ? { status: 403, body: { code: 50007, message: "Closed" } } : undefined;
+  fake.handler = req => req.path === "/users/@me/channels" ? { status: 403, body: { code, message: "Closed" } } : undefined;
   const queued = event();
-  for (const directory of [first,second]) await assert.rejects(host(directory,queued).dm(ana,"Alert"), /turned off DMs/);
+  for (const directory of [first,second]) await assert.rejects(host(directory,queued).dm(ana,"Alert"), code === 50007 ? /turned off DMs/ : /50278/);
   assert.equal(fake.find("POST","/users/@me/channels").length, 1);
   await assert.rejects(ownerNoticeDm(peerRest,ana,"Notice"), finalDmRefusal);
   assert.equal((await db.query("select * from app_dm_stops")).rowCount, 0);

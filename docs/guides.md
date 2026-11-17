@@ -152,11 +152,10 @@ Discord's own (say so): 25 options a command and 25 choices an option; 2,000 cha
 bulk deletes only of messages under 14 days old; no action on the server's owner or anyone whose role is above the bot's;
 a DM fails when the member turned DMs off.
 
-On Camel's app a bot may DM its owner or someone who used it in the last 7 days. It may also DM the server owner once per
-10 minutes. Except to the bot's owner, DMs cannot contain server invites and are capped at 20 an hour and 100 a day.
-Kicks and bans together are capped at 10 an hour and 30 a day. Own apps have none of these limits.
+Camel's app only: DMs to the owner, the server owner (once per 10 minutes) and people who used the bot in 7 days;
+20 an hour, 100 a day, no server invites; 10 kicks or bans an hour, 30 a day. Own apps: none.
 
-Available: deleting anyone's messages and purges (`messages: true`), a
+Often wrongly refused, but possible: deleting anyone's messages and purges (`messages: true`), a
 button opening a form (`modal`), reaction roles, nicknames and timeouts, member counts, boosts and the server's info
 (`getServer`), member lists and joins (`members: true`), avatars (`user.avatar`), invite tracking (`invites`), the audit
 log and anti-nuke (`audit`), voice joins and leaves (`voice`), categories and voice channels, up to 100 commands in
@@ -169,9 +168,7 @@ MiB), reading a file's bytes and a picture's size (`ctx.files`).
 
 `ctx.discord.botRole(guild?)` gives the app's highest role as `{ id, name, position }`, or null for only @everyone.
 It needs `roles` or `moderation` and uses the same read budget as `listRoles`. Shared-app bots are one Discord user.
-Compare with `listRoles` and `fetchMember` before moderating. On Camel's app, kicks and bans share a cap of 10 an hour and 30 a day.
-A bot can start a DM with its owner or someone who used it in the last 7 days. It can also DM the server owner once per 10 minutes.
-DMs to anyone besides the bot's owner allow no server invites and count toward 20 an hour and 100 a day. Own apps have none of these new limits.
+Compare with `listRoles` and `fetchMember` before moderating. On Camel's app, DMs and kicks are capped (`read_guide` limits).
 
 - `ctx.discord.getServer(g?)`: name, icon, owner, `members`, `online`, `boosts`, `level`; needs nothing.
   `listMembers(g?, { limit: 1000, after })` pages members: `members: true` (Server Members; it throws without it).

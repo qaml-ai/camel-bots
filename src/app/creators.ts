@@ -1,4 +1,5 @@
 /** Creator accounts (docs/creators.md): approvals, weekly videos, allowances and claimed-before-send DMs. */
+import { retryCreditDms, sendCreditDm } from "./credit-notice-dms.ts";
 import { transaction, type Db, type Sql } from "../db.ts";
 import { isSnowflake, snowflakeTime } from "../discord/api.ts";
 import { DiscordApiError, type DiscordRest } from "../discord/rest.ts";
@@ -485,14 +486,14 @@ export class Creators {
     for (const row of rows) await this.reconcile(row.user_id);
     await this.sendNotices();
   }
-  private async dm(user: string, text: string) {
+  private async dm(user: string, text: string, honorOptOut = false) {
     if (!this.options.notices) return false;
-    try { await this.options.notices.dm(user, text); return true; }
-    catch (error) { console.error(JSON.stringify({ type: "creator_notice_failed", owner: user, channel: "dm", error: clip(error) })); return false; }
+    return sendCreditDm(this.options.db, "creator", this.options.notices.dm, user, text, honorOptOut);
   }
   private async sendNotices(only?: string[]) {
     if (!this.options.notices) return;
     const { db } = this.options;
+    if (!only) await retryCreditDms(db, "creator", this.options.notices.dm, user => this.covered(user));
     const { rows } = await db.query("select user_id from creators where status='approved' and ($1::text[] is null or user_id = any($1)) order by user_id", [only ?? null]);
     for (const { user_id: user } of rows) {
       if (!this.covered(user)) continue;
@@ -513,7 +514,7 @@ export class Creators {
         }
         return account?.notify_referrals ? texts : [];
       });
-      for (const { kind, text } of messages) if (await this.dm(user, text)) console.log(JSON.stringify({ type: "creator_notice", owner: user, kind }));
+      for (const { kind, text } of messages) if (await this.dm(user, text, true)) console.log(JSON.stringify({ type: "creator_notice", owner: user, kind }));
     }
   }
   start(): void {

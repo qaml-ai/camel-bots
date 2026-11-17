@@ -2,6 +2,7 @@
 // manifest asks; bound to the channel, or the message is theirs; never a bot's or the app's own reaction), their
 // inbox keys (the same on a resumed session's replay), and the intents each gateway asks for.
 import { test } from "node:test";
+import { choseForDm } from "../src/discord/camel-app-rules.ts";
 import assert from "node:assert/strict";
 import type { BotEvent, BotManifest } from "../src/types.ts";
 import { MemoryBotDirectory } from "../src/discord/directory.ts";
@@ -48,6 +49,19 @@ test("a reaction reaches the bots that ask for reactions in its channel (a threa
   await directory.recordSent("rex1", "200000000000000099", "900000000000000002");
   const own = reaction({ channel_id: "200000000000000099", message_id: "900000000000000002", message_author_id: APP_USER });
   assert.deepEqual((await routeReaction(directory, APP_USER, "add", own, threads)).map(e => e.bot), ["rex1"]);
+  assert.deepEqual(events.filter(choseForDm), []);
+  assert.deepEqual((await routeReaction(directory, APP_USER, "add", own, threads)).filter(choseForDm).map(e => e.bot), ["rex1"]);
+  // Even when every listening bot is bound here the ledger identifies whose post it is.
+  const all = new MemoryBotDirectory();
+  for (const id of ["alpha", "bravo"]) {
+    await all.upsertBot({ id, name: id });
+    await all.setManifest(id, { reactions: true });
+    await all.bind(id, GUILD, [BOUND]);
+  }
+  const bound = reaction();
+  await all.recordSent("bravo", BOUND, bound.message_id);
+  assert.deepEqual((await routeReaction(all, APP_USER, "add", bound)).filter(choseForDm).map(e => e.bot), ["bravo"]);
+  assert.deepEqual((await routeReaction(all, APP_USER, "remove", bound)).filter(choseForDm), []);
   // A removal doesn't say who by name or who wrote the message: the ledger does.
   const removed = await routeReaction(directory, APP_USER, "remove", { ...own, member: undefined, message_author_id: undefined }, threads);
   assert.deepEqual(removed.map(e => [e.bot, e.action, e.user]), [["rex1", "remove", { id: ANA, name: "" }]]);

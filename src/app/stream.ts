@@ -4,7 +4,7 @@
  * characters, and finished with the outcome's whole text. The bot never touches it; the host makes every message, with
  * no mentions allowed.
  */
-import { finalDmRefusal } from "../discord/rest.ts";
+import { dmDeliveryRefused } from "../discord/rest.ts";
 import type { Snowflake } from "../types.ts";
 import { FILE_LIMITS, MessageFlags, PersonaGone, asPersonaReply, checkFiles, type BotDirectory, type DiscordRest, type Persona, type Personas } from "../discord/index.ts";
 import type { StreamTarget } from "./agents.ts";
@@ -296,7 +296,7 @@ export class TurnStream {
   get messages(): Snowflake[] { return this.state.messages.map(message => message.id); }
 
   private async rememberDmRefusal(error: unknown) {
-    if (!this.options.dm || !finalDmRefusal(error)) return;
+    if (!this.options.dm || !dmDeliveryRefused(error)) return;
     this.state.dmRefused = true;
     this.close();
     await this.options.save(this.state).catch(error => console.error(JSON.stringify({ type: "agent_stream_save_failed", bot: this.options.bot, error: (error as Error).message })));

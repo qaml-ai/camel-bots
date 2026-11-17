@@ -1,5 +1,6 @@
 import { after, afterEach, beforeEach, mock, test } from "node:test";
 import assert from "node:assert/strict";
+import { AppDmsStopped } from "../src/discord/dm-stops.ts";
 import { randomUUID } from "node:crypto";
 import { Rewards, rewardPerson, rewardTouch, REWARDS_SCAN_SQL, type RewardsOptions } from "../src/app/rewards.ts";
 import { createApi, type ApiConfig } from "../src/api/api.ts";
@@ -253,6 +254,22 @@ test("notices send the first paid reward, then a weekly sum, claim before sendin
   await f.use(); await f.service.round(); assert.equal(sent.length, 2); assert.ok((await ledger()).every(row => row.notified_at));
   await db.query("update users set notify_referrals=true where id=$1", [f.user]);
   f.time(new Date(START.getTime() + 15 * DAY)); await f.service.round(); assert.equal(sent.length, 2);
+});
+
+test("a reward DM waits for the stop deadline and another node delivers the claimed earnings once", async () => {
+  const sent: string[] = [];
+  const f = await fixture({ notices: { publicUrl: "https://bots.example", dm: async () => {
+    throw new AppDmsStopped("camel", 40004, new Date(Date.now() + 3_600_000));
+  } } });
+  await f.use();
+  await f.service.round();
+  f.service.options.notices!.dm = async (_user, text) => { sent.push(text); };
+  await f.service.round();
+  assert.equal(sent.length, 0);
+  await db.query("update deferred_credit_dms set retry_at = now() where user_id = $1", [f.user]);
+  await Promise.all([f.service.round(), new Rewards(f.service.options).round()]);
+  assert.equal(sent.length, 1);
+  assert.match(sent[0]!, /1 free credit/);
 });
 
 test("unpaid earnings send nothing; a failed first DM is never retried", async () => {

@@ -103,7 +103,7 @@ test("new migrations use timestamps: no numbered file after 147", () => {
   assert.deepEqual(late, [], "create migrations with npm run migration:new -- name");
 });
 
-test("Camel app safety seeds observed choices and attributes recent actions to the app used at the time", async () => {
+test("Camel app safety seeds observed choices and starts action counts at deploy", async () => {
   const { pool } = await testDatabase({ upTo: "202611161517_support_reply_requests.sql" });
   const db = pool();
   await db.query("insert into users (id,name) values ('owner','Owner')");
@@ -125,5 +125,5 @@ test("Camel app safety seeds observed choices and attributes recent actions to t
   await migrate(db);
   assert.deepEqual((await db.query("select bot,user_id,last_at > now() - interval '2 days' as recent from bot_choosers")).rows,
     [{ bot: "shared", user_id: "recent", recent: true }]);
-  assert.deepEqual((await db.query("select key from discord_actions where camel_limited order by key")).rows, [{ key: "a" }, { key: "e" }]);
+  assert.deepEqual((await db.query("select key from discord_actions where camel_limited order by key")).rows, []);
 });

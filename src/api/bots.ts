@@ -69,7 +69,7 @@ import { previewPage, type PreviewUiInput } from "./preview-ui.ts";
 import { uiWarnings, type PageRights } from "../shared/bot-ui.ts";
 import type { PageTree } from "../shared/pages/tree.ts";
 import { sizeProblems } from "../templates/assemble.ts";
-import { camelDmWarnings, draftSchema, liveSchemaWarnings, schemaCandidates } from "./draft-lint.ts";
+import { draftSchema, liveSchemaWarnings, schemaCandidates } from "./draft-lint.ts";
 
 export const ENTRY = "bot.ts";
 /** The manifest's capabilities, which its owner approves by publishing (src/discord/manage.ts). */
@@ -1871,11 +1871,9 @@ export class Bots {
   /** What check and save warn of that depends on the bot's place and live data, for its checked code. */
   async botWarnings(bot: string, checked: { handlers?: string[]; manifest?: BotManifest }, files: Record<string, string>): Promise<string[]> {
     const code = codeOf(files);
-    const ownApp = !!(await this.deps.admin.directory.bot(bot))?.app;
     const warnings = [
       ...crowdWarnings(checked.handlers, code, await this.channelCompany(bot)),
-      ...sharedAppWarnings(checked.manifest, ownApp),
-      ...(!ownApp ? camelDmWarnings(code, checked.handlers) : []),
+      ...sharedAppWarnings(checked.manifest, !!(await this.deps.admin.directory.bot(bot))?.app),
     ];
     const schema = draftSchema(code);
     const pairs = schemaCandidates(schema);

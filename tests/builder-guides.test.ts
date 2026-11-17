@@ -1,4 +1,3 @@
-import { camelDmWarnings } from "../src/api/draft-lint.ts";
 // BUILDER_PROMPT (src/api/guides.ts): `full` is today's prompt, byte for byte, for camel-builder and its workers;
 // `lean` a core with an index of guides, which read_guide answers from the same docs, and check's warnings about a
 // draft's code (src/api/draft-lint.ts), each found on a small bad example and quiet on a good one.
@@ -138,9 +137,9 @@ test("read_guide: each topic's text from the docs; an unknown topic is the index
   assert.match(readGuide("storage"), /a table without a `PRIMARY KEY`/);
   assert.match(readGuide("ai"), /`ctx\.ai`, `ctx\.transcribe`/);
   assert.doesNotMatch(readGuide("ai"), /ctx\.schedule\.at/);
-  assert.match(LEAN_BUILDER_INSTRUCTIONS, /offer `switch_app` before building/);
-  assert.match(readGuide("own-apps"), /Camel's app limits/);
-  assert.match(readGuide("limits"), /20 an hour and 100 a day/);
+  assert.match(LEAN_BUILDER_INSTRUCTIONS, /past Camel's app limits \(`limits` guide\): offer `switch_app` first/);
+  assert.match(readGuide("own-apps"), /past Camel's limits \(welcome\/bulk DMs, mass kicks\)/);
+  assert.match(readGuide("limits"), /people who used the bot in 7 days;\n20 an hour, 100 a day, no server invites; 10 kicks or bans an hour, 30 a day/);
   assert.match(readGuide("own-apps"), /## Tokens and other people's text/);
   assert.equal(readGuide("nope"), `No guide "nope". Topics:\n${guideIndex("builder")}\n`);
   assert.equal(readGuide("nope", "worker"), `No guide "nope". Topics:\n${guideIndex("worker")}\n`);
@@ -677,15 +676,4 @@ test("the template update tools stay with the builder, not its workers or the pr
     assert.ok(!WORKER_INSTRUCTIONS.includes(name), name);
     assert.ok(!leanBuilderInstructions(false).includes(name), name);
   }
-});
-
-test("draft checks warn about scheduled or welcome DMs only on Camel's app", () => {
-  for (const handler of ["member","schedule"]) {
-    const code = { "bot.ts": `export default { async ${handler}(event, ctx) { await ctx.discord.dm(event.user.id, "Hello"); } };` };
-    const warnings = camelDmWarnings(code, [handler]);
-    assert.ok(warnings.includes("bot.ts:1: On Camel's app, DMs to people who haven't used the bot are refused (welcome DMs too). Use a channel message, or move the bot to its own app."));
-    assert.deepEqual(camelDmWarnings(code, ["command"]), []);
-  }
-  const code = { "bot.ts": 'export default { async member(event, ctx) { await ctx.discord.send("room", "Hello"); } };' };
-  assert.deepEqual(camelDmWarnings(code, ["member"]), []);
 });

@@ -762,8 +762,20 @@ export class MemoryBotDirectory implements BotDirectory {
       const since = Date.now();
       const dm = action.action === "dm";
       const counted = [...rows.values()].filter(a => a.camelLimited && (a.action === "dm") === dm && a.at > since - 86_400_000);
-      const all = dm ? [...this.actions.values()].flatMap(entries => [...entries.values()]).filter(a => a.camelLimited && a.action === "dm" && a.at > since - 3_600_000).length : 0;
-      const refused = countRefusal(action.action, counted.filter(a => a.at > since - 3_600_000).length, counted.length, all);
+      let all = 0, ownerDay = 0, ownerHour = 0;
+      const owner = this.owners.get(bot);
+      if (dm) for (const [id, actions] of this.actions) {
+        for (const a of actions.values()) {
+          if (!a.camelLimited || a.action !== "dm" || a.at <= since - 86_400_000) continue;
+          const recent = a.at > since - 3_600_000;
+          if (recent) all++;
+          if (owner && this.owners.get(id) === owner) {
+            ownerDay++;
+            if (recent) ownerHour++;
+          }
+        }
+      }
+      const refused = countRefusal(action.action, counted.filter(a => a.at > since - 3_600_000).length, counted.length, all, ownerHour, ownerDay);
       if (refused) {
         rows.delete(key);
         return { done: false, refused };

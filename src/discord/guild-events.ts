@@ -110,9 +110,11 @@ export async function routeReaction(directory: BotDirectory, appUserId: Snowflak
   const bound = bots.filter((b) => hears(b, raw.channel_id, parent));
   // The bot that sent the message hears its reactions wherever it is (a role menu in a channel it made). Its author
   // doesn't settle it: a bot's persona's messages (personas.ts) are by a webhook of the app's, so the ledger is asked.
-  const ask = bound.length < bots.length;
+  const ask = action === "add" || bound.length < bots.length;
   const author = ask ? await directory.sentBy(raw.channel_id, raw.message_id) : null;
-  return bots.filter((b) => bound.includes(b) || b.bot.id === author).map((b) => reactionEvent(b.bot.id, action, raw));
+  return bots.filter((b) => bound.includes(b) || b.bot.id === author).map(({ bot }) => ({
+    ...reactionEvent(bot.id, action, raw), ...(action === "add" && author === bot.id ? { dmChoice: true as const } : {}),
+  }));
 }
 
 export async function routeMember(directory: BotDirectory, appUserId: Snowflake, action: MemberEvent["action"], raw: RawMemberEvent): Promise<MemberEvent[]> {

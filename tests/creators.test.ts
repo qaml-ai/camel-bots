@@ -1,5 +1,6 @@
 import { after, beforeEach, test } from "node:test";
 import assert from "node:assert/strict";
+import { AppDmsStopped } from "../src/discord/dm-stops.ts";
 import { randomUUID } from "node:crypto";
 import { Creators, type CreatorsOptions } from "../src/app/creators.ts";
 import { creatorActiveSql, CREATOR_STATUS_SQL, dailyAllowanceSql } from "../src/app/creator-sql.ts";
@@ -406,6 +407,23 @@ test("creator announcements are first, only for eligible people without a row, a
   await f.service.decline(f.user, { author: "Miguel" }); assert.equal((await announcements(db, f.user)).includes(CREATOR_ANNOUNCEMENT), false);
   const facts = { liveBot: true, voiceBot: false, ownPage: false, webBefore: false, shown: [], creatorOffer: true, closed: [] };
   assert.equal(announcementsFor(facts, Date.parse("2027-03-01T00:00:00Z")).includes(CREATOR_ANNOUNCEMENT), false);
+});
+
+test("a stopped creator decision is sent on the next due round even with reminders off", async () => {
+  const f = await fixture();
+  const notices = f.service.options.notices!;
+  const dm = notices.dm;
+  notices.dm = async () => { throw new AppDmsStopped("camel", 40004, new Date(Date.now() + 3_600_000)); };
+  await db.query("update users set notify_referrals=false where id=$1", [f.user]);
+  await f.approve();
+  notices.dm = dm;
+  await f.service.round();
+  assert.equal(f.messages.length, 0);
+  await db.query("update deferred_credit_dms set retry_at=now() where user_id=$1", [f.user]);
+  await f.service.round();
+  await f.service.round();
+  assert.equal(f.messages.length, 1);
+  assert.equal(f.messages[0]!.text, CREATOR_COPY.approved((await creatorRow(f.user)).active_until, "SKY", "https://bots.example/creators"));
 });
 
 test("ending and ended notices claim before send, honour opt-out and follow each week's date", async () => {

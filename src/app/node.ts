@@ -1109,6 +1109,7 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
       db, node: config.node, session: () => ownership.sessionId, rest, directory, chat: dmChat, dms,
       inbox: (key, events) => inbox.submit(`shared:${key}`, events), builder: (message, via) => builderDms.receive(message, via),
       claim: key => gatewayState.claim(`shared:${key}`),
+      releaseClaim: key => gatewayState.releaseClaim(`shared:${key}`),
     });
   }
   // Gateway dispatches still being handled: a drain waits for them, so the session it hands off is past all of them.
@@ -1407,7 +1408,10 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
     void flushLimitHits(db, config.node);
     void flushDiscordRequests(db, config.node, config.az ?? null);
   };
-  const aiStatsTimer = setInterval(flushStats, 60_000);
+  const aiStatsTimer = setInterval(() => {
+    flushStats();
+    void firstUsers?.retryDmCards().catch(error => console.error(JSON.stringify({ type: "hello_dm_retry_failed", error: (error as Error).message })));
+  }, 60_000);
   const journeyTimer = journey ? setInterval(() => { void journey!.safely(() => journey!.retryPending()); }, 60_000) : null;
   journeyTimer?.unref();
   aiStatsTimer.unref();

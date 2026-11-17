@@ -1,5 +1,5 @@
 import { AppDmStops } from "../discord/dm-stops.ts";
-import { eventChosen } from "../discord/camel-app-rules.ts";
+import { choseForDm } from "../discord/camel-app-rules.ts";
 import { publicServers, type PublicConsent } from "../discord/public-consent.ts";
 import { StorageTurns } from "./storage-turns.ts";
 import { EventStores, MigrationError } from "./event-stores.ts";
@@ -46,7 +46,13 @@ import { BotOrder, type Place } from "./bot-order.ts";
 import type { Webhooks } from "./webhooks.ts";
 import { Games } from "../games/status.ts";
 
-export { eventChosen } from "../discord/camel-app-rules.ts";
+/** The rewards signal includes messages addressed by name or prefix. */
+export function eventChosen(event: BotEvent): boolean | null {
+  if (!event.user || !("bot" in event.user) || typeof event.user.bot !== "boolean") return null;
+  if (event.user.bot) return false;
+  if (event.kind === "command" || event.kind === "interaction") return true;
+  return event.kind === "message" && event.message.mentionsBot && !event.message.fromBot;
+}
 /** Logs kept per bot: older ones are deleted as new ones come. */
 export const LOGS_PER_BOT = 1_000;
 /**
@@ -499,7 +505,7 @@ export class Dispatcher {
       const status = rows[0].app_status === "needs_token" ? "needs a new bot token" : rows[0].app_status === "deleted" ? "was deleted on Discord" : `is ${rows[0].app_status}`;
       return { ran: false, reason: `the bot's own Discord app ${status}` };
     }
-    if (rows[0]?.shared_app && eventChosen(event) && event.user) {
+    if (hops === 0 && rows[0]?.shared_app && choseForDm(event) && event.user) {
       await this.options.discord.directory.recordChoice(event.bot, event.user.id, event.at);
     }
     try {

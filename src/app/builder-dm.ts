@@ -31,7 +31,7 @@
  * Only turns started here (and their workers') stream here: the web chat shows them all.
  */
 import { AppDmsStopped } from "../discord/dm-stops.ts";
-import { finalDmRefusal } from "../discord/rest.ts";
+import { dmDeliveryRefused } from "../discord/rest.ts";
 import { REFERRAL_COPY } from "../shared/referral-copy.ts";
 import { createHash, randomBytes } from "node:crypto";
 import type pg from "pg";
@@ -575,7 +575,7 @@ export class BuilderDm {
       return await this.say(channel, used.text, used.components);
     } catch (error) {
       const { paidCredits } = this.options;
-      if (finalDmRefusal(error) || !used.components || !paidCredits || !premiumRefused(error)) throw error;
+      if (dmDeliveryRefused(error) || !used.components || !paidCredits || !premiumRefused(error)) throw error;
       console.error(JSON.stringify({ type: "buy_buttons_refused", channel, error: (error as Error).message.slice(0, 300) }));
       return await this.say(channel, withStoreLink(used.text, paidCredits.applicationId));
     }
@@ -690,7 +690,7 @@ export class BuilderDm {
         this.bannedTold.set(user.id, now);
         if (this.bannedTold.size > 1000) this.bannedTold.delete(this.bannedTold.keys().next().value!);
         try { await this.say(channel, ACCOUNT_BANNED); }
-        catch (error) { if (!finalDmRefusal(error)) throw error; }
+        catch (error) { if (!dmDeliveryRefused(error)) throw error; }
       }
       return false;
     }
@@ -1250,11 +1250,11 @@ export class BuilderDm {
       // With the pictures it sets; if Discord won't take them, the card all the same; if not that, in words.
       const pictures = await this.cardPictures(turn, input, shown);
       const sent = await this.say(turn.channel, content, components, pictures).catch(error => {
-        if (finalDmRefusal(error) || !pictures.length) throw error;
+        if (dmDeliveryRefused(error) || !pictures.length) throw error;
         console.error(JSON.stringify({ type: "builder_dm_card_pictures_failed", turn: turn.id, error: (error as Error).message }));
         return this.say(turn.channel, content, components);
       }).catch(error => {
-        if (finalDmRefusal(error) || (error instanceof DiscordApiError && error.status === 403)) throw error;
+        if (dmDeliveryRefused(error) || (error instanceof DiscordApiError && error.status === 403)) throw error;
         console.error(JSON.stringify({ type: "builder_dm_card_post_failed", turn: turn.id, input: input.id, error: (error as Error).message }));
         const where = input.kind === "approval" ? `Reply "yes" here, or answer it in the web chat: ${this.options.publicUrl}` : `Answer it in the web chat: ${this.options.publicUrl}`;
         return this.say(turn.channel, `${clipText(content, 1_500)}\n-# ${where}`);
@@ -1491,7 +1491,7 @@ export class BuilderDm {
     const done = this.run(turn, controller.signal)
       .catch(async error => {
         if (controller.signal.aborted) return;
-        if (finalDmRefusal(error)) {
+        if (dmDeliveryRefused(error)) {
           await this.endRefused(turn);
           return;
         }

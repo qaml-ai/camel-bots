@@ -1,5 +1,6 @@
 import { after, afterEach, beforeEach, mock, test } from "node:test";
 import assert from "node:assert/strict";
+import { AppDmsStopped } from "../src/discord/dm-stops.ts";
 import { randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
@@ -409,6 +410,22 @@ test("opt-out is marked without sending; missing transports mark nothing", async
   await db.query("update users set notify_referrals=true where id=$1", [f.referrer]);
   await f.service.round();
   assert.equal(sent.dms.length, 0);
+});
+
+test("a stopped referral notice rechecks opt-out when its round resumes", async () => {
+  const sent = noticeFixture();
+  const f = await fixture({ notices: sent.notices });
+  const dm = sent.notices.dm;
+  sent.notices.dm = async () => { throw new AppDmsStopped("camel", 40004, new Date(Date.now() + 3_600_000)); };
+  await f.startBuilding(await person());
+  await f.service.round();
+  assert.equal((await db.query("select 1 from deferred_credit_dms where user_id=$1", [f.referrer])).rowCount, 1);
+  await db.query("update users set notify_referrals=false where id=$1", [f.referrer]);
+  await db.query("update deferred_credit_dms set retry_at=now() where user_id=$1", [f.referrer]);
+  sent.notices.dm = dm;
+  await f.service.round();
+  assert.equal((await db.query("select 1 from deferred_credit_dms where user_id=$1", [f.referrer])).rowCount, 0);
+  assert.deepEqual(sent.dms, []);
 });
 
 test("a failed DM is logged and not retried", async () => {

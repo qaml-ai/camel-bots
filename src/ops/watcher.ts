@@ -80,7 +80,7 @@ export const CHECK_CLASS: Readonly<Record<string, FindingClass>> = Object.freeze
   bot_storage: "product_signal",
   /** Past a fifth of Discord's limit from one address: at the limit Discord restricts every bot sending from it. */
   camel_app_dm_ceiling: "platform_fault",
-  app_dms_stopped: "platform_fault",
+  app_dms_stopped: "user_fault",
   discord_invalid_requests: "platform_fault",
   /** Failures the runtime caused (reason `host`) are a platform_fault. */
   bot_failures: "user_fault",
@@ -381,7 +381,9 @@ export interface Finding {
 export async function dmAlerts(db: Db): Promise<Finding[]> {
   const { rows } = await db.query(`select id, kind, subject, detail from ops_events
     where kind in ('camel_app_dm_ceiling','app_dms_stopped') and at > now() - interval '1 hour'`);
-  return rows.map(row => ({ key: `${row.kind}:${row.id}`, check: row.kind, severity: "critical", once: true,
+  return rows.map(row => ({ key: `${row.kind}:${row.id}`, check: row.kind, once: true,
+    ...(row.kind === "app_dms_stopped" && row.subject !== "camel"
+      ? { severity: "warn" as const } : { severity: "critical" as const, class: "platform_fault" as const }),
     summary: row.kind === "app_dms_stopped" ? `Discord refused DMs for app ${row.subject} (code ${row.detail.code}). DM sends stopped for an hour.`
       : "Bots on Camel's app reached their shared hourly DM ceiling.", detail: { subject: row.subject, ...row.detail } }));
 }

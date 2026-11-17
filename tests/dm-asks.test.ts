@@ -8,6 +8,8 @@ import type { BotEvent, MessageEvent } from "../src/types.ts";
 import type { Dispatched } from "../src/app/dispatcher.ts";
 import { Inbox } from "../src/app/inbox.ts";
 import { NOT_SENT, WHO_FOR, DmAsks, cantReadSent, pickOf } from "../src/discord/dm-asks.ts";
+import { AppDmStops, AppDmsStopped } from "../src/discord/dm-stops.ts";
+import { expireDmStop } from "./discord/dm-stops.ts";
 import { DmChat, dmButtonRow } from "../src/discord/dm-chat.ts";
 import type { DmKind } from "../src/discord/dm-counts.ts";
 import { nameLine } from "../src/discord/dm-line.ts";
@@ -29,7 +31,7 @@ after(async () => {
   await fake.stop();
   await pg?.close();
 });
-const rest = new DiscordRest({ token: "t", baseUrl: fake.url, timeoutMs: 10_000, maxRetries: 0 });
+const rest = new DiscordRest({ token: "t", baseUrl: fake.url, timeoutMs: 10_000, maxRetries: 0, dmStops: pg ? new AppDmStops(pg.db, "camel") : undefined });
 const directory = pg ? new PgBotDirectory(pg.db) : null!;
 const APP_USER = "999000000000000001";
 
@@ -135,7 +137,7 @@ async function node(name: string, options: { limits?: ConstructorParameters<type
   const claim = (key: string) => state.claim(`shared:${key}`);
   const asks = new DmAsks({
     db: options.db ?? pg!.db, node: name, session: () => `${name}-session`, rest, directory, chat, dms, inbox: submit, builder, claim,
-    limits: options.limits ?? {}, onError: () => {},
+    releaseClaim: key => state.releaseClaim(`shared:${key}`), limits: options.limits ?? {}, onError: () => {},
   });
   const handle = gatewayHandler({ directory, dispatch: () => {}, inbox: submit, builder, claim, dms, dmChat: chat, asks, onError: (error) => { throw error; } });
   await handle("READY", { user: { id: APP_USER } });
@@ -857,4 +859,40 @@ test("a permanent refusal consumes just that held delivery, both after a pick an
   await a.asks.sweep();
   assert.deepEqual([contents(a.events).at(-1), await held(fallback)], [["mochi1", "second"], undefined]);
   assert.equal(fake.find("POST", `/channels/${fallback.dm}/messages`).filter(req => req.body?.content === WHO_FOR).length, 1);
+});
+
+test("a stopped routing question holds its messages until the next sweep after the stop", { skip }, async () => {
+  const a = await node("stopped-ask");
+  const who = person("waiting");
+  await unasked(who, ["one"], [ARIA.id]);
+  await assert.rejects(new AppDmStops(pg!.db, "camel").stop(40004), AppDmsStopped);
+  try {
+    await a.asks.sweep();
+    await a.type(who, "two");
+    await pg!.db.query("update dm_held set asking_at = now() - interval '2 minutes' where user_id = $1", [who.id]);
+    await a.asks.sweep();
+    const pending = await held(who);
+    assert.deepEqual(pending.messages.map((m: RawMessage) => m.content), ["one", "two"]);
+    assert.equal(pending.ask_refused, false);
+    assert.ok(pending.retry_at > new Date());
+    assert.equal(a.toBuilder.length, 0);
+    assert.equal(questions(who).length, 0);
+    await expireDmStop(pg!.db);
+    await pg!.db.query("update dm_held set retry_at = now() where user_id = $1", [who.id]);
+    await a.asks.sweep();
+    assert.equal(questions(who).length, 1);
+    await assert.rejects(new AppDmStops(pg!.db, "camel").stop(40004), AppDmsStopped);
+    await a.pick(who, BUILDER);
+    assert.ok((await held(who)).retry_at > new Date());
+    await pg!.db.query("update dm_held set created_at = now() - interval '24 hours', picked_at = now() - interval '2 minutes' where user_id=$1", [who.id]);
+    await a.asks.sweep();
+    assert.ok(await held(who));
+    assert.deepEqual(a.toBuilder, []);
+    await expireDmStop(pg!.db);
+    await pg!.db.query("update dm_held set retry_at=now() where user_id=$1", [who.id]);
+    await a.asks.sweep();
+    await a.asks.sweep();
+    assert.deepEqual(a.toBuilder.map(message => message.content), ["one", "two"]);
+    assert.equal(await held(who), undefined);
+  } finally { await expireDmStop(pg!.db); }
 });

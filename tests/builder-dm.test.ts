@@ -21,9 +21,13 @@ import { signIn as signInAt } from "./signin.ts";
 import { tempDir, testDatabase } from "./storage-helpers.ts";
 import { buyRow, parseCreditSkus, type PaidCredits } from "../src/app/credit-skus.ts";
 
+import { expireDmStop } from "./discord/dm-stops.ts";
+import { AppDmStops, AppDmsStopped } from "../src/discord/dm-stops.ts";
+
 const APP = "500000000000000001";
 const APP_USER = "999000000000000001";
 const USERS = {
+  delivery: { id: "300000000000000062", username: "delivery", global_name: "Delivery", avatar: null },
   mw: { id: "300000000000000061", username: "mw", global_name: "Mw", avatar: null },
   ana: { id: "300000000000000001", username: "ana", global_name: "Ana", avatar: "abc" },
   bo: { id: "300000000000000002", username: "bo", global_name: null, avatar: null },
@@ -76,6 +80,7 @@ const USERS = {
 type Who = keyof typeof USERS;
 /** Each user's DM channel with the camel app. */
 const DMS: Record<Who, string> = {
+  delivery: "700000000000000062",
   mw: "700000000000000061", ana: "700000000000000001", bo: "700000000000000002", cy: "700000000000000003", di: "700000000000000004", ed: "700000000000000005", fy: "700000000000000006", gu: "700000000000000007", hy: "700000000000000008", iz: "700000000000000009",
   jo: "700000000000000010", ka: "700000000000000011", lu: "700000000000000012", mo: "700000000000000013", ny: "700000000000000014", ol: "700000000000000015", pa: "700000000000000016", qu: "700000000000000017",
   rr: "700000000000000018", ss: "700000000000000019", tt: "700000000000000020", uu: "700000000000000021", vv: "700000000000000022",
@@ -85,7 +90,7 @@ const DMS: Record<Who, string> = {
   zf: "700000000000000035", zg: "700000000000000036", zh: "700000000000000037", pc: "700000000000000038", lo: "700000000000000039", sp: "700000000000000040",
 };
 /** Those who agreed to the Terms before their first DM (everyone but the card's tests, which start without). */
-const AGREED: Who[] = ["mw", "ana", "bo", "cy", "di", "ed", "fy", "gu", "hy", "iz", "wx", "xy", "yz", "za", "zb", "zc", "zd", "ze", "zg", "pc", "lo", "sp"];
+const AGREED: Who[] = ["delivery", "mw", "ana", "bo", "cy", "di", "ed", "fy", "gu", "hy", "iz", "wx", "xy", "yz", "za", "zb", "zc", "zd", "ze", "zg", "pc", "lo", "sp"];
 const publicUrl = "https://bots.example";
 
 const rest = await new FakeRest().start();
@@ -2101,7 +2106,7 @@ test("a refused builder stream ends without a fallback, and a refused input card
   let attempts = 0;
   let mode: "stream" | "card" = "stream";
   rest.handler = req => {
-    if (req.method === "POST" && req.path === `/channels/${DMS.fy}/messages` &&
+    if (req.method === "POST" && req.path === `/channels/${DMS.delivery}/messages` &&
       (mode === "stream" ? req.body?.content?.includes("Delivery test") : req.body?.components?.length)) {
       attempts++;
       return { status: 403, body: { code: mode === "stream" ? 50007 : 340002, message: "Cannot send" } };
@@ -2109,18 +2114,19 @@ test("a refused builder stream ends without a fallback, and a refused input card
     return previous(req);
   };
   try {
-    dm("fy", "test stream delivery");
-    const prompt = await prompted("fy", "test stream delivery");
-    const agent = agentOf("fy")!;
+    dm("delivery", "test stream delivery");
+    const prompt = await prompted("delivery", "test stream delivery");
+    const agent = agentOf("delivery")!;
     await camelRun.say(agent.id, prompt.requestId, "Delivery test");
     await eventually(async () => (await turnOf(prompt.requestId))?.stream?.dmRefused === true);
     await camelRun.say(agent.id, prompt.requestId, "Delivery test again");
     camelRun.end(agent.id, prompt.requestId, { reply: "Delivery test final" });
     await eventually(async () => (await turnOf(prompt.requestId))?.state === "ended");
     assert.equal(attempts, 1);
+    assert.equal((await node.db.query("select 1 from app_dm_stops where app = 'camel' and until > now()")).rowCount, 0);
     mode = "card";
-    dm("fy", "test card delivery");
-    const next = await prompted("fy", "test card delivery");
+    dm("delivery", "test card delivery");
+    const next = await prompted("delivery", "test card delivery");
     camelRun.suspend(agent.id, next.requestId, [{ kind: "question", message: "Pick one", detail: { questions: [{ question: "Pick one", options: [{ label: "One" }, { label: "Two" }], multiSelect: false, allowOther: false }] } }]);
     await eventually(async () => (await turnOf(next.requestId))?.state === "ended", 8000);
     assert.equal((await turnOf(next.requestId)).lease_until, null);
@@ -2128,7 +2134,7 @@ test("a refused builder stream ends without a fallback, and a refused input card
     assert.equal(attempts, 2);
   } finally {
     rest.handler = previous;
-    await db.query("delete from app_dm_stops where app='camel'");
+    await expireDmStop(node.db);
   }
 });
 
@@ -2136,14 +2142,14 @@ test("a banned account's DM ends quietly while Camel's app cannot send the ban n
   const user = { id: snowflake(), username: "banned" };
   const channel = snowflake();
   await db.query("insert into bans (kind, target, action, by, via) values ('user', $1, 'ban', 'operator', 'ops-api')", [user.id]);
-  await db.query("insert into app_dm_stops (app, code, until) values ('camel', 340002, now() + interval '1 hour')");
+  await assert.rejects(new AppDmStops(node.db, "camel").stop(340002), AppDmsStopped);
   try {
     await node.builderDm!.message({ id: snowflake(), channel_id: channel, author: user, content: "hello" });
     assert.equal(rest.find("POST", `/channels/${channel}/messages`).length, 0);
     assert.equal((await db.query("select 1 from users where id = $1", [user.id])).rowCount, 0);
     assert.equal((await db.query("select 1 from builder_dm_turns where owner = $1", [user.id])).rowCount, 0);
   } finally {
-    await db.query("delete from app_dm_stops where app = 'camel'");
+    await expireDmStop(node.db);
   }
 });
 

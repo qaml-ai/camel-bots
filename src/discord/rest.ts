@@ -148,8 +148,15 @@ export class DiscordApiError extends Error {
   }
 }
 
-export const finalDmRefusal = (error: unknown) => error instanceof AppDmsStopped ||
-  (error instanceof DiscordApiError && (error.code === 50007 || error.code === 20026 || error.code === 340002));
+export const finalDmRefusal = (error: unknown) => error instanceof DiscordApiError && (error.code === 50007 || error.code === 50278);
+
+/** A stream or interactive turn gets no immediate fallback or lease retry for either refusal. */
+export const dmDeliveryRefused = (error: unknown) => finalDmRefusal(error) || error instanceof AppDmsStopped ||
+  (error instanceof DiscordApiError && dmStopCode(error.code));
+
+function dmStopCode(code: number | undefined): code is number {
+  return code === 20026 || code === 340002 || code === 40004;
+}
 
 /** Discord doesn't know an interaction's webhook (404, 10015): its token expired, or its ack never reached Discord. */
 export function isUnknownWebhook(error: unknown): error is DiscordApiError {
@@ -324,8 +331,6 @@ export class DiscordRest {
   }
 
   async request<T = unknown>(method: string, path: string, options: RequestOptions = {}): Promise<T> {
-    const dmStops = options.dmStops ?? this.#dmStops;
-    if (dmStops && (options.dm || (method === "POST" && path === "/users/@me/channels"))) await dmStops.check();
     if (this.#pending >= this.#maxQueue) throw new QueueFullError(this.#maxQueue);
     const started = performance.now();
     const spent = { sentMs: 0 };
@@ -416,6 +421,8 @@ export class DiscordRest {
     // An interaction's own responses; a persona's webhook (ownWebhook) is a bot's message like any other.
     const essential = (interaction && !options.ownWebhook) || options.essential === true;
     const dm = options.dm || (method === "POST" && path === "/users/@me/channels");
+    // A queued request sees a stop set by the one before it. Rate-limit retries share this check.
+    if (dm) await (options.dmStops ?? this.#dmStops)?.check();
     for (let attempt = 0; ; attempt++) {
       // Held ones fail before they wait their turn.
       discordRoom(route, options.who?.(), essential);
@@ -431,7 +438,6 @@ export class DiscordRest {
       if (timeout <= 0) throw new RateLimitedError(route, 0);
       // Again once its waits are over: requests queued at once all passed the first while the count was low.
       discordRoom(route, options.who?.(), essential);
-      if (dm) await (options.dmStops ?? this.#dmStops)?.check();
       let response: Response;
       let text: string;
       const sent = performance.now();
@@ -467,12 +473,12 @@ export class DiscordRest {
       }
 
       const code = (body as { code?: number } | null)?.code;
-      if (dm && (method === "POST" || method === "PATCH") && !path.endsWith("/typing") && !response.ok && (code === 20026 || code === 340002)) {
+      if (dm && (method === "POST" || method === "PATCH") && !path.endsWith("/typing") && !response.ok && dmStopCode(code)) {
         const stops = options.dmStops ?? this.#dmStops;
         if (stops) await stops.stop(code);
         throw new DiscordApiError(method, route, response.status, body, answered);
       }
-      if (dm && !response.ok && code === 50007) throw new DiscordApiError(method, route, response.status, body, answered);
+      if (dm && !response.ok && (code === 50007 || code === 50278)) throw new DiscordApiError(method, route, response.status, body, answered);
       if (response.status === 429) {
         const retryAfterMs = retryAfter(response.headers, body);
         const global = response.headers.get("x-ratelimit-global") === "true" || (body as { global?: unknown } | null)?.global === true;
