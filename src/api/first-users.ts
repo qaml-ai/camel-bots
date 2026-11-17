@@ -1,4 +1,3 @@
-import { AppDmsStopped, claimDeferredDm, deferredDm } from "../discord/dm-stops.ts";
 import { finalDmRefusal } from "../discord/rest.ts";
 import { createHash } from "node:crypto";
 import { botAccess, workedBy } from "./sharing.ts";
@@ -187,7 +186,6 @@ const json = (body: unknown) => new Response(JSON.stringify(body), { headers: { 
 const clip = (text: string, length: number) => text.length > length ? `${text.slice(0, length - 1)}…` : text;
 /** Each line of `text` as a Discord quote. */
 const quoted = (text: string) => text.split("\n").map(line => `> ${line}`).join("\n");
-
 
 export class FirstUsers {
   readonly options: FirstUsersOptions;
@@ -507,7 +505,7 @@ export class FirstUsers {
    * and camel-builder still offer it. It goes to `recipient`: whoever added the bot (a shared bot's collaborator, say).
    */
   private async dmCard(owner: string, draft: HelloDraft, recipient = owner) {
-    const { db } = this.options;
+    const { db, rest } = this.options;
     const bot = draft.bot.id;
     const { rowCount } = await db.query(`
       update first_users_owners set hello_dm_at = now() where user_id = $1 and (hello_dm_at is null or hello_dm_at < now() - make_interval(hours => $2))`,
@@ -516,28 +514,13 @@ export class FirstUsers {
       await db.query("update bot_go_lives set hello_dm = 'capped' where bot = $1", [bot]);
       return;
     }
-    await this.sendDmCard(bot, recipient, this.card(draft));
-  }
-
-  async retryDmCards() {
-    for (let row; (row = await claimDeferredDm(this.options.db, "bot_go_lives")); ) {
-      if (!row.posted_at && !row.copied_at && !row.dismissed_at) await this.sendDmCard(row.bot, row.deferred.recipient, row.deferred.card);
-    }
-  }
-
-  private async sendDmCard(bot: string, recipient: string, card: HelloCard) {
-    const { db, rest } = this.options;
-    const { content, components } = card;
+    const { content, components } = this.card(draft);
     let result: "sent" | "unreachable" | "failed" = "sent", channel: string | null = null, message: string | null = null;
     try {
       channel = await openDm(rest, recipient);
       message = (await rest.post<{ id: Snowflake }>(`/channels/${channel}/messages`, { dm: true, body: { content, components, allowed_mentions: NONE, flags: MessageFlags.SUPPRESS_EMBEDS } })).id;
       await this.options.recordSent?.(BUILDER, channel, message).catch(() => {});
     } catch (error) {
-      if (error instanceof AppDmsStopped) {
-        await db.query("update bot_go_lives set retry_dm = $2 where bot = $1", [bot, deferredDm(error, { recipient, card })]);
-        return;
-      }
       result = finalDmRefusal(error) ? "unreachable" : "failed";
       console.error(JSON.stringify({ type: "hello_dm_failed", bot, result, error: (error as Error).message }));
     }

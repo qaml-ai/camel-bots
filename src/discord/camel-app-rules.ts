@@ -30,11 +30,13 @@ function inviteIn(text: string): boolean {
     try {
       const url = new URL(/^https?:\/\//i.test(token) ? token : "https://" + token);
       const host = url.hostname.toLowerCase().replace(/\.$/, "");
-      if (host === "discord.gg") return true;
-      if (!/(^|\.)discord(?:app)?\.com$/.test(host)) continue;
+      const bare = host.replace(/^www\./, "");
+      if (["discord.gg", "dsc.gg", "discord.me", "discord.io", "invite.gg"].includes(bare)) return true;
+      if (bare !== "disboard.org" && !/(^|\.)discord(?:app)?\.com$/.test(host)) continue;
       // Decode path separators and letters before resolving any remaining dot segments.
       const path = url.pathname.replace(/%([\da-f]{2})/gi, (_, hex: string) => String.fromCharCode(parseInt(hex, 16)));
-      if (new URL("https://discord.com" + path).pathname.toLowerCase().startsWith("/invite/")) return true;
+      const normalized = new URL(url.origin + path.replace(/\/{2,}/g, "/")).pathname.toLowerCase();
+      if (normalized.startsWith(bare === "disboard.org" ? "/server/join/" : "/invite/")) return true;
     } catch { /* A URL-like word can be plain text. */ }
   }
   return /(?:^|[\s<(\[|*_])discord\.gg\/[\w-]+/i.test(text);

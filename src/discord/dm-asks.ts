@@ -45,7 +45,6 @@ import type { DmCounter, DmKind } from "./dm-counts.ts";
 import { escapeMarkdown } from "./dm-line.ts";
 import type { RawMessageDelete, RawMessageUpdate } from "./guild-events.ts";
 import { BUILDER, CAMEL, dmEvent, isForward, type BuilderVia, type DmRoute } from "./messages.ts";
-import { AppDmsStopped } from "./dm-stops.ts";
 import { finalDmRefusal, type DiscordRest } from "./rest.ts";
 
 export const DM_ASK_LIMITS = Object.freeze({
@@ -130,7 +129,6 @@ export interface DmAsksOptions {
   builder: (message: RawMessage, via: BuilderVia) => void | Promise<void>;
   /** Claims a key once across nodes (gateway-state.ts): a held message for camel-builder (`held:<id>`). */
   claim?: (key: string) => Promise<boolean>;
-  releaseClaim?: (key: string) => Promise<void>;
   dms?: DmCounter;
   /** How often the sweep looks for questions to post, picks to deliver and rows past their time (30 s). */
   tickMs?: number;
@@ -276,7 +274,6 @@ export class DmAsks {
       sent = await rest.post<{ id: Snowflake }>(`/channels/${row.channel}/messages`, { dm: true, body: { content: WHO_FOR, components: [await this.#buttons(row)], allowed_mentions: NONE } });
     } catch (error) {
       this.#error("dm_ask_post_failed", error);
-      if (error instanceof AppDmsStopped) return this.#defer(row, error);
       if (finalDmRefusal(error)) await db.query(
         "update dm_held set ask_refused = true where user_id = $1 and first_message = $2", [row.user_id, row.first_message]);
       return this.#sendOn(row);
@@ -289,11 +286,7 @@ export class DmAsks {
     if (JSON.stringify(now.candidates) !== JSON.stringify(row.candidates)) await this.#edit(sent.id, { ...row, ...now });
   }
 
-  async #defer(row: Pick<HeldRow, "user_id" | "first_message">, error: AppDmsStopped) {
-    await this.#o.db.query("update dm_held set retry_at = $3 where user_id = $1 and first_message = $2", [row.user_id, row.first_message, error.until]);
-  }
-
-  /** After a refused question, deliver each held message to its current destination. A stop leaves the rest pending. */
+  /** A failed question sends each message on. A transient delivery failure stays for the ordinary sweep. */
   async #sendOn(row: Pick<HeldRow, "user_id" | "first_message">) {
     const { db } = this.#o;
     const { rows: [held] } = await db.query<Pick<HeldRow, "messages">>(
@@ -304,10 +297,6 @@ export class DmAsks {
         await this.#direct(message);
         sent.push(message.id);
       } catch (error) {
-        if (error instanceof AppDmsStopped) {
-          await this.#defer(row, error);
-          break;
-        }
         if (finalDmRefusal(error)) sent.push(message.id);
         this.#error("dm_ask_send_on_failed", error);
       }
@@ -330,14 +319,13 @@ export class DmAsks {
     const user = message.author.id;
     const { rows: [row] } = await db.query<HeldRow & { was: string[]; stale: boolean }>(`
       with before as (
-        select candidates as was, ask is null and (retry_at is null or retry_at <= now()) and asking_at < now() - $4 * interval '1 millisecond' as stale
+        select candidates as was, ask is null and asking_at < now() - $4 * interval '1 millisecond' as stale
         from dm_held where user_id = $1 and picked is null for update)
       update dm_held set messages = messages || $2::jsonb,
         candidates = coalesce((
           select jsonb_agg(bot order by n) from jsonb_array_elements(candidates) with ordinality as was(bot, n)
           where not $3::jsonb @> jsonb_build_array(bot)), '[]'::jsonb) || $3::jsonb,
-        asking_at = case when (select stale from before) then now() else asking_at end,
-        retry_at = case when (select stale from before) then null else retry_at end
+        asking_at = case when (select stale from before) then now() else asking_at end
       where user_id = $1 and picked is null
       returning user_id, channel, first_message, ask, ask_refused, candidates, talking_to, (select was from before) as was, (select stale from before) as stale`,
       [user, JSON.stringify([kept(message)]), JSON.stringify(writers), this.#limits.askingMs]);
@@ -406,15 +394,10 @@ export class DmAsks {
    */
   async #send(message: HeldMessage, to: string, via: BuilderVia = { via: "typed" }): Promise<boolean> {
     const key = `held:${message.id}`;
-    if (to !== BUILDER) return (await this.#o.inbox(key, [dmEvent(message as RawMessage, to)])) !== false;
     await this.#o.rest.checkDm();
+    if (to !== BUILDER) return (await this.#o.inbox(key, [dmEvent(message as RawMessage, to)])) !== false;
     if (this.#o.claim && !(await this.#o.claim(key))) return false;
-    try {
-      await this.#o.builder(message as RawMessage, via);
-    } catch (error) {
-      if (error instanceof AppDmsStopped) await this.#o.releaseClaim?.(key);
-      throw error;
-    }
+    await this.#o.builder(message as RawMessage, via);
     return true;
   }
 
@@ -515,7 +498,7 @@ export class DmAsks {
       await db.query("delete from dm_held where user_id = $1 and first_message = $2 and picked is not null", [row.user_id, row.first_message]);
     } catch (error) {
       this.#error("dm_held_delivery_failed", error);
-      await db.query("update dm_held set picked_node = null, picked_session = null, retry_at = $3 where user_id = $1 and first_message = $2 and picked is not null", [row.user_id, row.first_message, error instanceof AppDmsStopped ? error.until : null])
+      await db.query("update dm_held set picked_node = null, picked_session = null where user_id = $1 and first_message = $2 and picked is not null", [row.user_id, row.first_message])
         .catch((failed) => this.#error("dm_held_release_failed", failed));
     }
   }
@@ -532,7 +515,7 @@ export class DmAsks {
     const limits = this.#limits;
     try {
       const { rows: expired } = await db.query<Pick<HeldRow, "user_id" | "channel" | "ask" | "picked">>(`
-        delete from dm_held h where retry_at is null and created_at < now() - $1 * interval '1 millisecond'
+        delete from dm_held h where created_at < now() - $1 * interval '1 millisecond'
           and not (picked is not null and picked_at > now() - $2 * interval '1 millisecond' and exists (
             select 1 from nodes n where n.node = h.picked_node and n.session = h.picked_session and n.expires_at > now()))
         returning user_id, channel, ask, picked`, [limits.expireMs, limits.stuckMs]);
@@ -542,13 +525,13 @@ export class DmAsks {
         if (row.ask) await rest.patch(`/channels/${row.channel}/messages/${row.ask}`, { dm: true, body: { content: NOT_SENT, components: [] } }).catch((error) => this.#error("dm_ask_expire_failed", error));
       }
       const { rows: unasked } = await db.query<HeldRow>(`
-        update dm_held set asking_at = now(), retry_at = null where user_id in (
-          select user_id from dm_held where ask is null and picked is null and (retry_at is null or retry_at <= now()) and asking_at < now() - $1 * interval '1 millisecond' for update skip locked)
+        update dm_held set asking_at = now() where user_id in (
+          select user_id from dm_held where ask is null and picked is null and asking_at < now() - $1 * interval '1 millisecond' for update skip locked)
         returning *`, [limits.askingMs]);
       for (const row of unasked) await (row.ask_refused ? this.#sendOn(row) : this.#ask(row));
       const { rows: stuck } = await db.query<HeldRow>(`
-        update dm_held set picked_node = $1, picked_session = $2, picked_at = now(), retry_at = null where user_id in (
-          select user_id from dm_held h where picked is not null and (retry_at is null or retry_at <= now()) and (
+        update dm_held set picked_node = $1, picked_session = $2, picked_at = now() where user_id in (
+          select user_id from dm_held h where picked is not null and (
             (picked_node is null and picked_at < now() - $3 * interval '1 millisecond')
             or picked_at < now() - $4 * interval '1 millisecond'
             or (picked_node is not null and not exists (

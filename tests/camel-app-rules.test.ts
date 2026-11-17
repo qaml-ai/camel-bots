@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { after, beforeEach, test } from "node:test";
 import type { BotEvent, MessageEvent } from "../src/types.ts";
 import { CAMEL_APP_RULES as limits, camelRuleMessage, hasDmInvite, type CamelRule } from "../src/discord/camel-app-rules.ts";
-import { TurnStream } from "../src/app/stream.ts";
+import { TurnStream, type StreamState } from "../src/app/stream.ts";
 import { expireDmStop } from "./discord/dm-stops.ts";
 import { AppDmStops, AppDmsStopped } from "../src/discord/dm-stops.ts";
 import { DiscordBotHost, HostError, SendLimiter, type DiscordHostOptions } from "../src/discord/host.ts";
@@ -94,7 +94,7 @@ test("a join and an unsolicited ephemeral DM are refused before Discord; a chose
   await db.query("update bot_choosers set last_at = now() - interval '8 days'");
   await assert.rejects(host(second).dm(ana, "Old choice"), refusal("camel_app_dm_not_used"));
   const incoming = { ...e, channel: dm, guild: null };
-  await host(first, incoming).reply(incoming, "discord.gg/allowed");
+  await host(first, incoming).reply(incoming, "Your reply");
   assert.equal(sent(), 4);
 });
 
@@ -149,15 +149,56 @@ test("invites in text, embeds and link buttons are refused, including ephemeral 
   assert.equal((await db.query("select camel_limited from discord_actions where target=$1", [owner])).rows[0].camel_limited, false);
 });
 
+test("a DM channel's reply, send and edit refuse invites except for the owner or an own app", async () => {
+  const e = { ...event(), guild: null, channel: dm };
+  const responder = host(first, e);
+  const message = (await responder.send(dm, "Original")).id;
+  const attempts = fake.requests.length;
+  const invite = "discord.gg/join";
+  await assert.rejects(responder.reply(e, { embeds: [{ description: invite }] }), refusal("camel_app_dm_invite"));
+  await assert.rejects(responder.send(dm, { content: "Room", components: [{ type: "row", components: [
+    { type: "button", label: "Room", url: "https://dsc.gg/join" },
+  ] }] }), refusal("camel_app_dm_invite"));
+  await assert.rejects(responder.edit(dm, message, invite), refusal("camel_app_dm_invite"));
+  const long = "Some news. ".repeat(210) + invite;
+  await assert.rejects(responder.reply(e, long), refusal("camel_app_dm_invite"));
+  await assert.rejects(responder.send(dm, long), refusal("camel_app_dm_invite"));
+  assert.equal(fake.requests.length, attempts);
+  for (const exempt of [{ ...e, user: { ...e.user, id: owner } }, { ...e, bot: "own" }]) {
+    const allowed = host(first, exempt);
+    const posted = await allowed.send(dm, invite);
+    await allowed.edit(dm, posted.id, invite);
+    assert.ok((await allowed.reply(exempt, invite)).id);
+  }
+});
+
+test("refused DMs spend action room before checking the recipient and record each rule once per host", async t => {
+  const e = event();
+  const reads = t.mock.method(first, "dmRecipient");
+  const limiter = new SendLimiter({ limit: 3 });
+  const h = host(first, e, { limiter, maxActionsPerEvent: 2 });
+  await assert.rejects(h.dm(ana, "Welcome"), refusal("camel_app_dm_not_used"));
+  await assert.rejects(h.send(channel, { ephemeral: true, content: "Welcome" }), refusal("camel_app_dm_not_used"));
+  await assert.rejects(h.dm(ana, "Welcome"), /at most 2 Discord actions/);
+  const next = host(first, e, { limiter });
+  await assert.rejects(next.send(channel, { ephemeral: true, content: "Welcome" }), /slow down/);
+  assert.equal(reads.mock.callCount(), 2);
+  assert.deepEqual((await db.query("select rule, pending from camel_rule_hits")).rows, [{ rule: "camel_app_dm_not_used", pending: 1 }]);
+  assert.deepEqual(takeLimitHits().filter(hit => hit.limit.startsWith("camel_app_")).map(hit => hit.n), [1]);
+  assert.equal(fake.requests.length, 0);
+});
+
 test("invite hosts and paths are normalized in displayed URLs", () => {
-  for (const url of ["https://discord.gg:443/abc", "https://discord.gg", "discord.gg!", "discord.com:443/invite/abc",
+  for (const url of ["www.discord.gg/join", "discord.com//invite/x", "discord.com/%2F/invite/x",
+    "https://dsc.gg/abc", "discord.me/abc", "discord.io/abc", "invite.gg/abc",
+    "https://www.disboard.org/server/join/123", "disboard.org//server//join/123", "https://discord.gg:443/abc", "https://discord.gg", "discord.gg!", "discord.com:443/invite/abc",
     "https://discord.com/./invite/abc", "https://discord.com/a/%2e%2e/%69nvite%2Fabc",
     "https://%64iscord.gg/abc", "discord%2Egg/abc", "canary.discordapp.com/INVITE/abc", "ptb.discord.com:8443/invite/abc"]) {
     assert.ok(hasDmInvite({ content: `[Join](${url})` }), url);
     assert.ok(hasDmInvite({ embeds: [{ fields: [{ value: url }] }] }), url);
     assert.ok(hasDmInvite({ components: [{ components: [{ url }] }] }), url);
   }
-  for (const url of ["https://notdiscord.gg/foo", "https://example.discord.gg/foo", "https://discord.com.example/invite/abc", "https://discordapp.com/about",
+  for (const url of ["disboard.org/server/123", "disboard.org/server/joined/123", "invite.gg.example/abc", "notdsc.gg/abc", "https://notdiscord.gg/foo", "https://example.discord.gg/foo", "https://discord.com.example/invite/abc", "https://discordapp.com/about",
     "https://discord.com/invite/../help", "https://example.com/discord.gg/abc", "https://discord.gg@example.com"]) {
     assert.equal(hasDmInvite({ content: url }), false, url);
   }
@@ -307,10 +348,12 @@ for (const code of [20026, 340002, 40004]) test(`Discord ${code} stops only that
   await assert.rejects(host(second, event(opening ? "shared" : "own"), { rest: remote }).dm(owner,"Hello"), { message: expected });
   const incoming = { ...event(opening ? "shared" : "own"), guild: null, channel: dm };
   await assert.rejects(host(second, incoming, { rest: remote }).reply(incoming, "Your reply"), { message: expected });
+  const state: StreamState = { target: { kind: "channel", channel: dm }, messages: [] };
   const stream = new TurnStream({ bot: incoming.bot, dm: true, rest: remote.within({ dm: true }), directory: second,
-    state: { target: { kind: "channel", channel: dm }, messages: [] }, save: async () => {} });
+    state, save: async () => {} });
   await stream.finish("Your agent's answer");
-  assert.equal(stream.dmRefused, true);
+  assert.equal(state.dmFailure, "failed");
+  assert.equal(state.dmRefused, undefined);
   assert.equal(fake.requests.length, 1);
   await stopped.post(`/channels/${channel}/messages`);
   await other.post("/users/@me/channels");
@@ -365,7 +408,7 @@ test("a request that retries a Discord rate limit checks the app stop once", asy
   assert.equal(checks.mock.callCount(), 1);
 });
 
-test("a stop aborts the action and a non-strict ephemeral reply only warns; the delivery key works after the stop", async () => {
+test("a stop aborts the action and fails even a best-effort ephemeral reply; the delivery key works after the stop", async () => {
   const e = event();
   const reaction = { ...e, kind: "reaction" as const, action: "add" as const, dmChoice: true as const, emoji: "✅" };
   const normal = fake.handler;
@@ -374,7 +417,7 @@ test("a stop aborts the action and a non-strict ephemeral reply only warns; the 
   assert.equal((await db.query("select * from discord_actions")).rowCount, 0);
   const warnings: string[] = [];
   const responder = host(first, reaction, { log: (message, level) => { if (level === "warn") warnings.push(message); } });
-  assert.deepEqual(await responder.reply(reaction, { ephemeral: true, content: "Hi" }), { id: null });
+  await assert.rejects(responder.reply(reaction, { ephemeral: true, content: "Hi" }), AppDmsStopped);
   await assert.rejects(responder.send(channel, { ephemeral: true, content: "Hi" }), AppDmsStopped);
   assert.equal(warnings.filter(message => message.includes("Discord isn't letting")).length, 2);
   assert.equal(takeLimitHits().find(hit => hit.limit === "app_dms_stopped")?.n, 2);

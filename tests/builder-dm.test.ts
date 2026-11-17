@@ -2107,7 +2107,7 @@ test("a refused builder stream ends without a fallback, and a refused input card
   let mode: "stream" | "card" = "stream";
   rest.handler = req => {
     if (req.method === "POST" && req.path === `/channels/${DMS.delivery}/messages` &&
-      (mode === "stream" ? req.body?.content?.includes("Delivery test") : req.body?.components?.length)) {
+      (mode === "stream" || req.body?.components?.length)) {
       attempts++;
       return { status: 403, body: { code: mode === "stream" ? 50007 : 340002, message: "Cannot send" } };
     }
@@ -2117,8 +2117,9 @@ test("a refused builder stream ends without a fallback, and a refused input card
     dm("delivery", "test stream delivery");
     const prompt = await prompted("delivery", "test stream delivery");
     const agent = agentOf("delivery")!;
-    await camelRun.say(agent.id, prompt.requestId, "Delivery test");
-    await eventually(async () => (await turnOf(prompt.requestId))?.stream?.dmRefused === true);
+    // The first POST may contain just a delta. Later text would edit that same message.
+    await camelRun.say(agent.id, prompt.requestId, "Delivery");
+    await eventually(async () => (await turnOf(prompt.requestId))?.stream?.dmFailure === "unreachable");
     await camelRun.say(agent.id, prompt.requestId, "Delivery test again");
     camelRun.end(agent.id, prompt.requestId, { reply: "Delivery test final" });
     await eventually(async () => (await turnOf(prompt.requestId))?.state === "ended");
@@ -2138,16 +2139,22 @@ test("a refused builder stream ends without a fallback, and a refused input card
   }
 });
 
-test("a banned account's DM ends quietly while Camel's app cannot send the ban notice", async () => {
-  const user = { id: snowflake(), username: "banned" };
+test("during a stop incoming builder DMs spend no AI, hold nothing for Terms and log once", async t => {
   const channel = snowflake();
-  await db.query("insert into bans (kind, target, action, by, via) values ('user', $1, 'ban', 'operator', 'ops-api')", [user.id]);
+  const log = t.mock.method(console, "log");
+  const before = agentOf("delivery")?.prompts.length ?? 0;
+  const newUser = { id: snowflake(), username: "new" };
   await assert.rejects(new AppDmStops(node.db, "camel").stop(340002), AppDmsStopped);
   try {
-    await node.builderDm!.message({ id: snowflake(), channel_id: channel, author: user, content: "hello" });
+    for (const author of [USERS.delivery, newUser]) {
+      await node.builderDm!.receive({ id: snowflake(), channel_id: channel, author, content: "hello" });
+    }
+    assert.equal(agentOf("delivery")?.prompts.length ?? 0, before);
     assert.equal(rest.find("POST", `/channels/${channel}/messages`).length, 0);
-    assert.equal((await db.query("select 1 from users where id = $1", [user.id])).rowCount, 0);
-    assert.equal((await db.query("select 1 from builder_dm_turns where owner = $1", [user.id])).rowCount, 0);
+    assert.equal((await db.query("select 1 from users where id = $1", [newUser.id])).rowCount, 0);
+    assert.equal((await db.query("select 1 from builder_dm_waiting where owner = $1", [newUser.id])).rowCount, 0);
+    assert.equal((await db.query("select 1 from builder_dm_turns where channel = $1", [channel])).rowCount, 0);
+    assert.equal(log.mock.calls.filter(call => String(call.arguments[0]).includes('"type":"builder_dm_skipped"')).length, 1);
   } finally {
     await expireDmStop(node.db);
   }

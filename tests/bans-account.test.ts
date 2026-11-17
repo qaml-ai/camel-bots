@@ -98,6 +98,7 @@ const builder = new Builder({
 // Discord's REST, faked: every post kept.
 const posts: Array<{ path: string; content: string }> = [];
 const rest = {
+  checkDm: async () => {},
   post: async (path: string, init: { body: { content?: string } }) => { posts.push({ path, content: init.body.content ?? "" }); return { id: String(10n ** 17n + BigInt(posts.length)) }; },
   patch: async () => ({}),
 };

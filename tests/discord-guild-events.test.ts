@@ -41,7 +41,7 @@ const reaction = (fields: Partial<RawReaction> = {}): RawReaction => ({
 });
 const member = (fields: Partial<RawMemberEvent> = {}): RawMemberEvent => ({ guild_id: GUILD, user: { id: ANA, username: "ana", global_name: "Ana" }, joined_at: "2026-10-10T12:00:00.000Z", ...fields });
 
-test("a reaction reaches the bots that ask for reactions in its channel (a thread's too), and the bot whose message it is", async () => {
+test("a reaction reaches the bots that ask for reactions in its channel (a thread's too), and the bot whose message it is", async t => {
   const events = await routeReaction(directory, APP_USER, "add", reaction(), threads);
   assert.deepEqual(events.map(e => [e.bot, e.action, e.emoji, e.user.name, e.channel, e.message.id]), [["ticket1", "add", "✅", "Ana", BOUND, "900000000000000001"]]);
   assert.deepEqual((await routeReaction(directory, APP_USER, "add", reaction({ channel_id: THREAD }), threads)).map(e => e.bot), ["ticket1"]);
@@ -65,12 +65,15 @@ test("a reaction reaches the bots that ask for reactions in its channel (a threa
   // A removal doesn't say who by name or who wrote the message: the ledger does.
   const removed = await routeReaction(directory, APP_USER, "remove", { ...own, member: undefined, message_author_id: undefined }, threads);
   assert.deepEqual(removed.map(e => [e.bot, e.action, e.user]), [["rex1", "remove", { id: ANA, name: "" }]]);
-  // rex's persona's message (personas.ts): its author is the app's webhook, and the ledger says it's rex's.
-  await directory.recordSent("rex1", "200000000000000099", "900000000000000003");
+  // A supplied non-app author, including a persona webhook, routes by channel without a message lookup.
+  const reads = t.mock.method(directory, "sentBy");
+  await directory.recordSent("rex1", own.channel_id, "900000000000000003");
   const persona = { ...own, message_id: "900000000000000003", message_author_id: "500000000000000077" };
-  assert.deepEqual((await routeReaction(directory, APP_USER, "add", persona, threads)).map(e => e.bot), ["rex1"]);
-  // Someone else's message there: nobody's (the ledger has only bots' messages).
-  assert.deepEqual(await routeReaction(directory, APP_USER, "add", { ...own, message_id: "900000000000000004", message_author_id: ANA }, threads), []);
+  assert.deepEqual(await routeReaction(directory, APP_USER, "add", persona, threads), []);
+  const other = await routeReaction(directory, APP_USER, "add", reaction({ message_author_id: ANA }), threads);
+  assert.deepEqual(other.map(e => e.bot), ["ticket1"]);
+  assert.deepEqual(other.filter(choseForDm), []);
+  assert.equal(reads.mock.callCount(), 0);
 });
 
 test("reactions by the app (a bot's own react) or by other bots, in DMs, or where no bot asks, reach nobody", async () => {

@@ -59,11 +59,6 @@ export class PgGatewayState implements GatewaySessionStore, GatewayEventClaims {
     return rowCount === 1;
   }
 
-  /** A held builder DM explicitly refused during an app stop is still waiting in dm_held. */
-  async releaseClaim(key: string): Promise<void> {
-    await this.#db.query("delete from discord_gateway_events where key = $1", [key]);
-  }
-
   /**
    * Forget claims older than `ms` (Discord replays a resumed session's events within minutes), and sessions saved that
    * long ago that no node took (one per app and token, otherwise: a handoff nobody resumed).

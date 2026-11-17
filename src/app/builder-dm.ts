@@ -542,6 +542,7 @@ const BANNED_TOLD_MS = 10 * 60_000;
 export class BuilderDm {
   private readonly options: BuilderDmOptions;
   private readonly following = new Map<string, { controller: AbortController; done: Promise<void> }>();
+  private loggedDmStopUntil = 0;
   /** When each banned account was last told so in its DMs (accountFor). */
   private readonly bannedTold = new Map<string, number>();
   /** DMs held for the person's next one (receive), by channel and author, and how the first came. */
@@ -583,6 +584,21 @@ export class BuilderDm {
 
   // --- Messages ---
 
+  private async canReceiveDm() {
+    try {
+      await this.options.rest.checkDm();
+      return true;
+    } catch (error) {
+      if (!(error instanceof AppDmsStopped)) throw error;
+      const until = error.until.getTime();
+      if (this.loggedDmStopUntil !== until) {
+        this.loggedDmStopUntil = until;
+        console.log(JSON.stringify({ type: "builder_dm_skipped", code: error.code, until: error.until }));
+      }
+      return false;
+    }
+  }
+
   /**
    * A DM as the gateway hands it over: held a moment for the person's next one (BUILDER_DM_LIMITS.gatherMs), so what
    * they send close together (a long paste Discord split, a text and then its screenshots) is one message to
@@ -592,6 +608,7 @@ export class BuilderDm {
   async receive(message: RawMessage, via?: BuilderVia): Promise<void> {
     const wait = this.options.gatherMs ?? BUILDER_DM_LIMITS.gatherMs;
     if (wait <= 0) return this.message(message, via);
+    if (!await this.canReceiveDm()) return;
     const key = `${message.channel_id}:${message.author.id}`;
     const now = Date.now();
     const held = this.gathering.get(key) ?? { messages: [], first: now, timer: undefined as ReturnType<typeof setTimeout> | undefined };
@@ -664,6 +681,7 @@ export class BuilderDm {
    * as of when they wrote it (`first`: the first of the messages it gathers; else its own).
    */
   async message(message: RawMessage, via?: BuilderVia, first: Snowflake = message.id): Promise<void> {
+    if (!await this.canReceiveDm()) return;
     const author = message.author;
     const read = await this.readTextFiles(message.content.trim(), message.attachments ?? []);
     const replyTo = dmReplyTo(message);
@@ -1780,7 +1798,7 @@ export class BuilderDm {
     const stopped = result?.stopped ?? record.stopped;
     if (record.status === "input_required" || stopped === "input_required") {
       await stream.finish(shownReply(streamed));
-      if (stream.dmRefused) return this.endRefused(turn);
+      if (stream.dmFailed) return this.endRefused(turn);
       const shown = new Set(stream.presented);
       turn.state = "waiting";
       turn.stream = null;
@@ -1812,7 +1830,7 @@ export class BuilderDm {
     // Its free AI nearly used up: a footnote on an answer that finished, once a day. For the person, never the model.
     const note = shown.note || (used ? "" : await this.options.builder.freeLow(turn.owner) ?? "");
     await stream.finish(written, note);
-    if (stream.dmRefused) return this.endRefused(turn);
+    if (stream.dmFailed) return this.endRefused(turn);
     // Discord took none of it (the stream's edits failed): the answer as a message of its own, so a turn never ends
     // without a word.
     if (!stream.messages.length && !stream.hasFiles && (written || note)) {

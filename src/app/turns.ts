@@ -388,7 +388,7 @@ export class Turns {
       await stream.finish(shown.text, shown.note);
       // In a DM, the bot's button goes on its answer's last message now, once (src/discord/dm-chat.ts).
       const last = stream.messages.at(-1);
-      const from = !stream.dmRefused && last && this.options.dmChat ? await this.dmSender(row) : null;
+      const from = !stream.dmFailed && last && this.options.dmChat ? await this.dmSender(row) : null;
       if (from?.user && last) await this.options.dmChat!.place({ ...from, user: from.user }, last);
     }
     const ended = await transaction(db, async sql => {

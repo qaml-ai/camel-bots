@@ -295,16 +295,10 @@ test("camelBot's DM card: one a day per owner, its buttons, a reply's note for c
   const opens = discord.find("POST", "/users/@me/channels").length;
   await live("b000000000000024", ids.di);
   await hellos.offer(ids.di, "b000000000000024", "elsewhere", "dm");
-  await eventually(async () => !!(await db.query("select retry_dm from bot_go_lives where bot='b000000000000024'")).rows[0]?.retry_dm);
-  await hellos.retryDmCards();
-  assert.equal((await row("b000000000000024")).hello_dm, null);
+  await eventually(async () => (await row("b000000000000024")).hello_dm === "failed");
+  assert.equal((await row("b000000000000024")).offered_at, null);
   assert.equal(discord.find("POST", "/users/@me/channels").length, opens);
   await expireDmStop(db);
-  await db.query("update bot_go_lives set retry_dm = retry_dm || jsonb_build_object('until', now()) where bot='b000000000000024'");
-  noMutual.delete(ids.di);
-  await Promise.all([hellos.retryDmCards(), node().retryDmCards()]);
-  assert.equal((await row("b000000000000024")).hello_dm, "sent");
-  assert.equal(discord.find("POST", "/users/@me/channels").length, opens + 1);
 
   // A DM reply to the card: camel-builder is told which bot and channel. Only for the card's owner and that card.
   assert.equal(await hellos.cardNote(ids.ana, cardId), [

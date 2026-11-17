@@ -55,19 +55,3 @@ export class AppDmStops {
     throw new AppDmsStopped(this.app, stop.code, stop.until);
   }
 }
-
-/** A notice already claimed before sending. Only an explicit Discord stop proves it can safely wait. */
-export function deferredDm(error: AppDmsStopped, message: unknown): string {
-  return JSON.stringify({ until: error.until, message });
-}
-
-type NoticeTable = "bot_go_lives" | "first_user_notices" | "placement_notices" | "credit_low_notices" | "permission_notices";
-
-/** Take one due DM from its original ledger. Like the first send, it is claimed before contacting Discord. */
-export async function claimDeferredDm(db: Db, table: NoticeTable) {
-  const { rows: [row] } = await db.query(`with due as (
-    select ctid, retry_dm from ${table} where retry_dm is not null and (retry_dm->>'until')::timestamptz <= now()
-    order by retry_dm->>'until' limit 1 for update skip locked
-  ) update ${table} n set retry_dm = null from due where n.ctid = due.ctid returning n.*, due.retry_dm->'message' as deferred`);
-  return row;
-}

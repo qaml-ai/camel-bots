@@ -13,7 +13,6 @@ import { camelBotsFrom } from "../api/mail.ts";
 import { COLORS, button, callout, embed, heading, join, link, paragraph, statusPill, steps, strong, subheading, userEmail, type Content, type EmbedField } from "../api/user-email.ts";
 import { BREAKER_DEFAULTS, stoppedActions, tripReason, type BreakerTrip } from "../discord/breaker.ts";
 import { DM_CHATS_SQL } from "../discord/pg-directory.ts";
-import { AppDmsStopped, claimDeferredDm, deferredDm } from "../discord/dm-stops.ts";
 import { DiscordApiError, finalDmRefusal, type DiscordRest } from "../discord/rest.ts";
 import type { Claim, Ownership } from "../storage/index.ts";
 import { clip } from "./events.ts";
@@ -980,9 +979,6 @@ const downOf = (row: Record<string, any>) => ({
   reason: row.reason as DownReason, detail: row.reason === "offline" ? row.gateway_detail as string | null : null,
 });
 
-type OwnerDmTable = "placement_notices" | "permission_notices" | "credit_low_notices";
-interface OwnerDm { text: string; components?: unknown[]; plain?: string }
-
 export class OwnerNotices {
   private readonly options: OwnerNoticesOptions;
   private claim?: Claim;
@@ -1018,7 +1014,7 @@ export class OwnerNotices {
     const { down, opened, resolved } = await this.track();
     await pauseFailingSchedules(this.options.db);
     let sent = 0;
-    if (this.options.send) sent = await this.retryNoticeDms() + await this.deliver() + await this.deliverBreakers() + await this.deliverOverloads() + await this.deliverSchedulePauses() + await this.deliverDroppedAlarms() + await this.deliverNotAdded() + await this.deliverPermissions() + await this.deliverHidden() + await this.deliverPlacement() + await this.deliverPublicAdds() + await this.deliverTemplateUpdates() + await this.deliverFreeAi() + await this.deliverCreditsLow() + await this.deliverTips();
+    if (this.options.send) sent = await this.deliver() + await this.deliverBreakers() + await this.deliverOverloads() + await this.deliverSchedulePauses() + await this.deliverDroppedAlarms() + await this.deliverNotAdded() + await this.deliverPermissions() + await this.deliverHidden() + await this.deliverPlacement() + await this.deliverPublicAdds() + await this.deliverTemplateUpdates() + await this.deliverFreeAi() + await this.deliverCreditsLow() + await this.deliverTips();
     console.log(JSON.stringify({ type: "metric", name: "owner_notices", down: down.length, opened, resolved, sent, sending: this.options.send }));
     return { down: down.length, opened, resolved, sent };
   }
@@ -1045,48 +1041,6 @@ export class OwnerNotices {
           where a.application_id = i.app and d.bot = i.bot and a.status = 'ready' and a.gateway_state = 'connected')
       where resolved_at is null and not (app = any($1))`, [down.map(app => app.app)]);
     return { down, opened, resolved: rowCount ?? 0 };
-  }
-
-  private async retryNoticeDms() {
-    const { db } = this.options;
-    let sent = 0;
-    for (const table of ["permission_notices", "placement_notices", "credit_low_notices"] as const) {
-      for (let row; (row = await claimDeferredDm(db, table)); ) {
-        const { rows: [user] } = await db.query("select notify_offline, notify_credits_low from users where id = $1", [row.user_id]);
-        const allowed = table === "credit_low_notices" ? user?.notify_credits_low : user?.notify_offline;
-        const key = table === "permission_notices" ? row.id : table === "placement_notices" ? row.bot : row.day;
-        const kind = table === "placement_notices" ? `placement_${row.kind}` : row.kind ?? "credits_low";
-        sent += await this.sendClaimedDm(table, key, row.user_id, row.deferred, kind, row.bot, !allowed);
-      }
-    }
-    return sent;
-  }
-
-  /** One claimed DM and its result, including the exact message to retry on a later notice round. */
-  private async sendClaimedDm(table: OwnerDmTable, key: string, owner: string, message: OwnerDm, kind: string, bot?: string, optedOut = false) {
-    const where = table === "permission_notices" ? "id = $1" : table === "placement_notices" ? "bot = $1" : "day = $1";
-    let result = "sent", retry: string | null = null, detail: string | null = null;
-    if (optedOut) {
-      result = "skipped";
-      detail = "opted out";
-    } else {
-      try {
-        await this.dm(owner, message.text, message.components, message.plain);
-        console.log(JSON.stringify({ type: "owner_notice_sent", user: owner, bot, kind, channel: "dm" }));
-      } catch (error) {
-        if (error instanceof AppDmsStopped) {
-          result = "pending";
-          retry = deferredDm(error, message);
-        } else {
-          result = dmUnreachable(error) ? "unreachable" : "failed";
-          detail = clip(error, 200);
-          console.error(JSON.stringify({ type: "owner_notice_failed", user: owner, bot, kind, channel: "dm", error: detail }));
-        }
-      }
-    }
-    await this.options.db.query(`update ${table} set result = $3, detail = $4, retry_dm = $5 where ${where} and user_id = $2 and via = 'dm'`,
-      [key, owner, result, detail, retry]);
-    return result === "sent" ? 1 : 0;
   }
 
   /** Tell owners what is due: offline notices for incidents that lasted `downMin`, then back-online notes. How many went. */
@@ -1131,22 +1085,15 @@ export class OwnerNotices {
   async deliverBreakers(): Promise<number> {
     const { db, publicUrl, mail } = this.options;
     const { rows } = await db.query(`
-      update moderation_breakers m set notified_at = now(), notice = replace(m.notice, 'dm: pending', 'dm: sending')
+      update moderation_breakers m set notified_at = now()
       from discord_bots d, app_bots b, users u
-      where (m.notified_at is null and m.tripped_at > now() - interval '1 day' or
-        (m.notice like 'dm: pending%' and not exists (select 1 from app_dm_stops where app = 'camel' and until > now())))
-        and d.bot = m.bot and b.bot = m.bot and u.id = b.owner
-      returning m.bot, m.notice, m.kind, m.max, m.until, m.scope, m.link_off as "linkOff", d.name, b.owner, ${EFFECTIVE_EMAIL_SQL("u")} as email, u.notify_offline`);
+      where m.notified_at is null and m.tripped_at > now() - interval '1 day' and d.bot = m.bot and b.bot = m.bot and u.id = b.owner
+      returning m.bot, m.kind, m.max, m.until, m.scope, m.link_off as "linkOff", d.name, b.owner, ${EFFECTIVE_EMAIL_SQL("u")} as email, u.notify_offline`);
     let sent = 0;
     for (const row of rows) {
       const notice = breakerNotice({ id: row.bot, name: row.name }, row as BreakerTrip, publicUrl);
-      const retry = row.notice?.startsWith("dm: sending");
       const results: string[] = [];
       for (const channel of ["dm", "email"] as const) {
-        if (channel === "email" && retry) {
-          results.push(...row.notice.split("; ").filter((part: string) => part.startsWith("email:")));
-          continue;
-        }
         if (channel === "email" && (!row.email || !mail)) continue;
         if (!row.notify_offline) { results.push(`${channel}: opted out`); continue; }
         try {
@@ -1156,7 +1103,7 @@ export class OwnerNotices {
           sent++;
           console.log(JSON.stringify({ type: "owner_notice_sent", user: row.owner, bot: row.bot, kind: "moderation_breaker", breaker: row.kind, channel }));
         } catch (error) {
-          results.push(error instanceof AppDmsStopped ? "dm: pending" : `${channel}: ${clip(error, 120)}`);
+          results.push(`${channel}: ${clip(error, 120)}`);
           console.error(JSON.stringify({ type: "owner_notice_failed", user: row.owner, bot: row.bot, kind: "moderation_breaker", breaker: row.kind, channel, error: clip(error, 200) }));
         }
       }
@@ -1169,24 +1116,18 @@ export class OwnerNotices {
   async deliverOverloads(): Promise<number> {
     const { db, publicUrl, mail } = this.options;
     const { rows } = await db.query(`
-      update bot_overloads m set notified_at = now(), notice = replace(m.notice, 'dm: pending', 'dm: sending')
+      update bot_overloads m set notified_at = now()
       from discord_bots d, app_bots b, users u
-      where ((m.notice like 'dm: pending%' and not exists (select 1 from app_dm_stops where app = 'camel' and until > now()))
-        or (coalesce(m.notice, '') not like 'dm: pending%' and m.last_at > now() - interval '1 day' and (m.notified_at is null or
-          (m.last_at > m.notified_at and m.notified_at < now() - make_interval(mins => $1)))))
+      where m.last_at > now() - interval '1 day' and (m.notified_at is null or
+        (m.last_at > m.notified_at and m.notified_at < now() - make_interval(mins => $1)))
         and d.bot = m.bot and b.bot = m.bot and u.id = b.owner
-      returning m.bot, m.notice, d.name, b.owner, ${EFFECTIVE_EMAIL_SQL("u")} as email, u.notify_offline`, [BREAKER_DEFAULTS.cooloffMin]);
+      returning m.bot, d.name, b.owner, ${EFFECTIVE_EMAIL_SQL("u")} as email, u.notify_offline`, [BREAKER_DEFAULTS.cooloffMin]);
     let sent = 0;
     for (const row of rows) {
       const subject = `@${row.name} was flooded`;
       const text = `Your bot @${row.name} received more events than it could handle, so some messages were skipped. Commands, buttons and messages to it still get priority. See your bot: ${new URL(`/bots/${row.bot}`, publicUrl)}. To stop these notices, open ${publicUrl}, click your avatar, and turn off "${OPT_OUT}".`;
-      const retry = row.notice?.startsWith("dm: sending");
       const results: string[] = [];
       for (const channel of ["dm", "email"] as const) {
-        if (channel === "email" && retry) {
-          results.push(...row.notice.split("; ").filter((part: string) => part.startsWith("email:")));
-          continue;
-        }
         if (channel === "email" && (!row.email || !mail)) continue;
         if (!row.notify_offline) { results.push(`${channel}: opted out`); continue; }
         try {
@@ -1197,7 +1138,7 @@ export class OwnerNotices {
           sent++;
           console.log(JSON.stringify({ type: "owner_notice_sent", user: row.owner, bot: row.bot, kind: "bot_overloaded", channel }));
         } catch (error) {
-          results.push(error instanceof AppDmsStopped ? "dm: pending" : `${channel}: ${clip(error, 120)}`);
+          results.push(`${channel}: ${clip(error, 120)}`);
           console.error(JSON.stringify({ type: "owner_notice_failed", user: row.owner, bot: row.bot, kind: "bot_overloaded", channel, error: clip(error, 200) }));
         }
       }
@@ -1313,17 +1254,14 @@ export class OwnerNotices {
           insert into placement_notices (bot, user_id, kind, via, result, detail) values ($1, $2, $3, $4, $5, $6) on conflict do nothing`,
           [due.bot, due.owner, due.kind, via, due.optedOut ? "skipped" : "pending", due.optedOut ? "opted out" : null]);
         if (!rowCount || due.optedOut) continue;
-        if (via === "dm") {
-          sent += await this.sendClaimedDm("placement_notices", due.bot, due.owner, { text: due.notice.text }, `placement_${due.kind}`, due.bot);
-          continue;
-        }
         let result = "sent", detail: string | null = null;
         try {
-          await mail!.mailer.send({ to: [due.email!], from: camelBotsFrom(mail!.from), subject: due.notice.subject, text: `${due.notice.text}\n`, html: due.notice.html }, AbortSignal.timeout(15_000));
+          if (via === "dm") await this.dm(due.owner, due.notice.text);
+          else await mail!.mailer.send({ to: [due.email!], from: camelBotsFrom(mail!.from), subject: due.notice.subject, text: `${due.notice.text}\n`, html: due.notice.html }, AbortSignal.timeout(15_000));
           sent++;
           console.log(JSON.stringify({ type: "owner_notice_sent", user: due.owner, bot: due.bot, kind: `placement_${due.kind}`, channel: via }));
         } catch (error) {
-          result = "failed";
+          result = via === "dm" && dmUnreachable(error) ? "unreachable" : "failed";
           detail = clip(error, 200);
           console.error(JSON.stringify({ type: "owner_notice_failed", user: due.owner, bot: due.bot, kind: `placement_${due.kind}`, channel: via, error: detail }));
         }
@@ -1380,8 +1318,17 @@ export class OwnerNotices {
       });
       if (!claimed) continue;
       const text = creditsLowNotice(balance, view.forecast.runsOutAt, view.resetsAt, now);
-      sent += await this.sendClaimedDm("credit_low_notices", day, owner,
-        { text, components: [buyRow(paidCredits.skus)], plain: `${text}\nBuy credits: ${storeUrl(paidCredits.applicationId)}` }, "credits_low");
+      let result = "sent", detail: string | null = null;
+      try {
+        await this.dm(owner, text, [buyRow(paidCredits.skus)], `${text}\nBuy credits: ${storeUrl(paidCredits.applicationId)}`);
+        sent++;
+        console.log(JSON.stringify({ type: "owner_notice_sent", user: owner, kind: "credits_low", channel: "dm" }));
+      } catch (error) {
+        result = dmUnreachable(error) ? "unreachable" : "failed";
+        detail = clip(error, 200);
+        console.error(JSON.stringify({ type: "owner_notice_failed", user: owner, kind: "credits_low", channel: "dm", error: detail }));
+      }
+      await db.query("update credit_low_notices set result = $3, detail = $4 where user_id = $1 and day = $2", [owner, day, result, detail]);
     }
     return sent;
   }
@@ -1542,17 +1489,14 @@ export class OwnerNotices {
     let sent = 0;
     for (const { id, via } of claims) {
       if (skipped) continue;
-      if (via === "dm") {
-        sent += await this.sendClaimedDm("permission_notices", String(id), owner, due.dm ?? { text: notice.text }, kind, bot);
-        continue;
-      }
       let result = "sent", detail: string | null = null;
       try {
-        await mail!.mailer.send({ to: [email!], from: camelBotsFrom(mail!.from), subject: notice.subject, text: `${notice.text}\n`, html: notice.html }, AbortSignal.timeout(15_000));
+        if (via === "dm") await this.dm(owner, due.dm?.text ?? notice.text, due.dm?.components, due.dm?.plain);
+        else await mail!.mailer.send({ to: [email!], from: camelBotsFrom(mail!.from), subject: notice.subject, text: `${notice.text}\n`, html: notice.html }, AbortSignal.timeout(15_000));
         sent++;
         console.log(JSON.stringify({ type: "owner_notice_sent", user: owner, bot, kind, channel: via }));
       } catch (error) {
-        result = "failed";
+        result = via === "dm" && dmUnreachable(error) ? "unreachable" : "failed";
         detail = clip(error, 200);
         console.error(JSON.stringify({ type: "owner_notice_failed", user: owner, bot, kind, channel: via, error: detail }));
       }
@@ -1654,8 +1598,6 @@ export class OwnerNotices {
       console.log(JSON.stringify({ type: "owner_notice_sent", user, app, kind, channel }));
       return true;
     } catch (error) {
-      // The incident remains due on the next round. A stop spends none of its delivery attempts.
-      if (error instanceof AppDmsStopped) return false;
       const unreachable = channel === "dm" && dmUnreachable(error);
       await this.record(incident, user, app, kind, channel, unreachable ? "unreachable" : "failed", clip(error, 200));
       console.error(JSON.stringify({ type: "owner_notice_failed", user, app, kind, channel, unreachable, error: clip(error, 200) }));

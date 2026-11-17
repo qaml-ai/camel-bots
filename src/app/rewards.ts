@@ -1,6 +1,5 @@
 /** Earned credits (docs/rewards.md). Postgres keeps earnings and reservations; camelRun keeps the balance. */
 import { createHash } from "node:crypto";
-import { retryCreditDms, sendCreditDm } from "./credit-notice-dms.ts";
 import { transaction, type Db, type Sql } from "../db.ts";
 import { isSnowflake, snowflakeTime } from "../discord/api.ts";
 import { ApiError } from "../api/http.ts";
@@ -264,7 +263,6 @@ export class Rewards {
   private async sendNotices(): Promise<void> {
     const { db, notices } = this.options;
     if (!notices) return;
-    await retryCreditDms(db, "reward", notices.dm, user => this.covered(user));
     const link = new URL("/free-credits", notices.publicUrl).toString();
     const immediate = await db.query(`select key, user_id from credit_rewards where kind in ('maker','friend_bot')
       and granted_at is not null and notified_at is null order by granted_at, key`);
@@ -279,7 +277,8 @@ export class Rewards {
       if (!claimed) continue;
       const text = claimed.kind === "maker" ? REWARD_COPY.maker(claimed.credits, link)
         : REWARD_COPY.friend_bot(claimed.credits, link, key.endsWith(":friend"));
-      await sendCreditDm(db, "reward", notices.dm, user, text);
+      try { await notices.dm(user, text); }
+      catch (error) { console.error(JSON.stringify({ type: "reward_notice_failed", owner: user, channel: "dm", error: clip(error) })); }
     }
     const pending = await db.query(`select distinct user_id from credit_rewards where kind in ('person','server') and granted_at is not null and notified_at is null`);
     for (const { user_id: user } of pending.rows) {
@@ -297,7 +296,8 @@ export class Rewards {
         return account.notify_referrals ? { first, credits: paid.rows.reduce((sum, row) => sum + row.credits, 0) } : null;
       });
       if (!claimed) continue;
-      await sendCreditDm(db, "reward", notices.dm, user, (claimed.first ? REWARD_COPY.first : REWARD_COPY.weekly)(claimed.credits, link));
+      try { await notices.dm(user, (claimed.first ? REWARD_COPY.first : REWARD_COPY.weekly)(claimed.credits, link)); }
+      catch (error) { console.error(JSON.stringify({ type: "reward_notice_failed", owner: user, channel: "dm", error: clip(error) })); }
     }
   }
   start(): void {

@@ -397,6 +397,7 @@ export class DiscordBotHost implements DiscordHost {
   readonly #modals: ReadonlySet<string> | undefined;
   readonly #createLimiter: SendLimiter;
   #saidSplit = false;
+  readonly #reportedRules = new Set<CamelRule>();
   readonly #deadline: (() => number) | null;
   readonly #rateWaitMs: () => number;
   readonly #moderationWaitMs: () => number;
@@ -1035,35 +1036,31 @@ export class DiscordBotHost implements DiscordHost {
     return this.#personas.persona(this.#bot, guild, channel, (message) => this.#log(message, "warn"), this.#observe);
   }
 
-  /** In the bot's logs, once an event, that a message went as several. */
-  async #saySplit(call: string, message: OutgoingMessage | string, parts: unknown[], channel: string | null) {
-    const e = this.#event;
-    // Check the whole private message before its first part leaves. The invite can span a split.
-    if (!this.#ownApp && channel !== null && e.guild && e.channel === channel && e.user && e.kind !== "command" && e.kind !== "interaction" &&
-        typeof message === "object" && message.ephemeral && hasDmInvite({ content: message.content })) {
-      try {
-        await this.#rest.checkDm();
-        await this.#dmRules(e.user.id, e.guild, { content: message.content });
-      } catch (error) {
-        this.#ephemeralFailure(call, e.user.id, error, call === "ctx.discord.send");
-        return false;
-      }
+  /** Log a split once per event. Check the complete text for invites before the first part of a DM goes out. */
+  #splitInvite(message: OutgoingMessage | string, parts: unknown[], channel: string | null) {
+    const content = typeof message === "string" ? message : message.content!;
+    if (!this.#saidSplit) {
+      this.#saidSplit = true;
+      this.#log(`the message was ${content.length} characters: it went as ${parts.length} messages`);
     }
-    if (this.#saidSplit) return;
-    this.#saidSplit = true;
-    const content = typeof message === "string" ? message : (message as { content: string }).content;
-    this.#log(`the message was ${content.length} characters: it went as ${parts.length} messages`);
+    return !this.#ownApp && channel !== null && channel === this.#event.channel &&
+      (this.#inDm(channel) || ephemeralOf(message).ephemeral) && hasDmInvite({ content });
+  }
+
+  async #checkDmChannelInvite(channel: Snowflake, payload: Parameters<typeof hasDmInvite>[0], splitInvite = false) {
+    if (this.#ownApp || !this.#inDm(channel) || !(splitInvite || hasDmInvite(payload))) return;
+    const user = this.#dmUser();
+    if (!user || !(await this.#directory.dmRecipient(this.#bot, user, null)).owner) await this.#refuseCamel("camel_app_dm_invite");
   }
 
   /** Answer the event being handled. The `event` argument comes from the sandbox, so only the host's own is used. */
-  async reply(event: BotEvent, message: OutgoingMessage | string): Promise<{ id: Snowflake | null }> {
+  async reply(event: BotEvent, message: OutgoingMessage | string, splitInvite = false): Promise<{ id: Snowflake | null }> {
     const e = this.#event;
     if (event?.bot !== this.#bot || event?.kind !== e.kind) throw new HostError("reply answers the event being handled");
     const parts = splitContent(message);
     if (parts) {
-      if (await this.#saySplit("ctx.reply", message, parts, e.channel) === false) return { id: null };
       // The first part's id is the message's.
-      const first = await this.reply(event, parts[0]!);
+      const first = await this.reply(event, parts[0]!, this.#splitInvite(message, parts, e.channel));
       const privateDm = ephemeralOf(message).ephemeral && e.guild && e.kind !== "interaction" && e.kind !== "command";
       let last = first;
       for (const part of parts.slice(1)) {
@@ -1093,7 +1090,7 @@ export class DiscordBotHost implements DiscordHost {
     // A message's reply (a reaction's, an edit's) can't be private in its channel: one asked to be goes to the person
     // it answers as a DM, never to the channel. In a DM it is private as it is.
     const asked = interactive ? { ephemeral: false, message } : ephemeralOf(message);
-    if (asked.ephemeral && e.guild) return { id: await this.#ephemeralAsDm("ctx.reply", asked.message) };
+    if (asked.ephemeral && e.guild) return { id: await this.#ephemeralAsDm("ctx.reply", asked.message, { splitInvite }) };
     if (asked.ephemeral) this.#log("ctx.reply: ephemeral was left out, as this conversation is a DM, which only that person sees", "warn");
     // In a DM (no server): it starts with the bot's name line, and has its button (dm-chat.ts).
     const line = await this.#lineIn(e.channel);
@@ -1102,9 +1099,10 @@ export class DiscordBotHost implements DiscordHost {
     const dmUser = this.#inDm(e.channel) ? this.#dmUser() : null;
     await this.#actionRoom(); this.#take();
 
+    const nonce = this.#nonce();
+    await this.#checkDmChannelInvite(e.channel, built, splitInvite);
     // A message's reply, a reaction's (to the message reacted to), an edit's (to the message edited) and a boost's (to its message).
     if (e.kind === "message" || e.kind === "reaction" || e.kind === "messageEdited" || e.kind === "boost") {
-      const nonce = this.#nonce();
       // As a persona it can't be a Discord reply: a line linking the message answered, and naming its author, instead.
       const persona = e.guild ? await this.#persona(e.channel) : null;
       if (persona) {
@@ -1142,12 +1140,11 @@ export class DiscordBotHost implements DiscordHost {
     return { id: await this.#record(e.channel, sent) };
   }
 
-  async send(channel: Snowflake, message: OutgoingMessage | string): Promise<{ id: Snowflake }> {
+  async send(channel: Snowflake, message: OutgoingMessage | string, splitInvite = false): Promise<{ id: Snowflake }> {
     const parts = splitContent(message);
     if (parts) {
-      await this.#saySplit("ctx.discord.send", message, parts, channel);
       // The first part's id is the message's.
-      const first = await this.send(channel, parts[0]!);
+      const first = await this.send(channel, parts[0]!, this.#splitInvite(message, parts, channel));
       for (const part of parts.slice(1)) await this.send(channel, part);
       return first;
     }
@@ -1158,13 +1155,13 @@ export class DiscordBotHost implements DiscordHost {
       if (target !== e.channel) throw new HostError(`invalid message: ${EPHEMERAL_ONLY}: a message posted in a channel is seen by everyone there. Leave ephemeral out, or DM the person (ctx.discord.dm)`);
       // The event's own channel: an ephemeral message there is what a reply can be (a command's, privately), or a DM.
       if (e.kind === "command" || e.kind === "interaction") {
-        const { id } = await this.reply(e, message);
+        const { id } = await this.reply(e, message, splitInvite);
         if (!id) throw new HostError("Discord didn't return the message");
         this.#log("ctx.discord.send: the ephemeral message in the command's own channel went as its private reply (ctx.reply sends one)", "warn");
         return { id };
       }
       if (e.guild) {
-        const id = await this.#ephemeralAsDm("ctx.discord.send", asked.message, { strict: true });
+        const id = await this.#ephemeralAsDm("ctx.discord.send", asked.message, { strict: true, splitInvite });
         return { id: id! };
       }
       this.#log("ctx.discord.send: ephemeral was left out, as this conversation is a DM, which only that person sees", "warn");
@@ -1175,6 +1172,7 @@ export class DiscordBotHost implements DiscordHost {
     const payload = line ? withNameLine(built, line) : built;
     await this.#actionRoom(); this.#take();
     const nonce = this.#nonce();
+    await this.#checkDmChannelInvite(target, built, splitInvite);
     const persona = await this.#persona(target);
     if (persona) {
       const id = await this.#personas!.send(persona, await this.#rolePings(payload, target, true), files, nonce.nonce, sendDepth(this.#event), this.#observe);
@@ -1202,6 +1200,7 @@ export class DiscordBotHost implements DiscordHost {
     // In a DM, the name line again where the edit replaces the content or layout that had it.
     const body = line ? withNameLineEdit(editBody(payload), line) : editBody(payload);
     await this.#actionRoom(); this.#take();
+    await this.#checkDmChannelInvite(target, payload);
     // A persona's message is its webhook's to change (personas.ts).
     const webhook = componentMessage ? null : await this.#personas?.webhookOf(target, messageId);
     // In a DM on the shared app, the message keeps its button (dm-chat.ts), one change at a time there.
@@ -1332,13 +1331,16 @@ export class DiscordBotHost implements DiscordHost {
   }
 
   async #refuseCamel(rule: CamelRule): Promise<never> {
-    limitHit(rule, this.#bot, null);
-    await this.#directory.recordCamelHit(this.#bot, rule).catch(error => console.error(JSON.stringify({ type: "camel_rule_hit_failed", bot: this.#bot, rule, error: (error as Error).message })));
+    if (!this.#reportedRules.has(rule)) {
+      this.#reportedRules.add(rule);
+      limitHit(rule, this.#bot, null);
+      await this.#directory.recordCamelHit(this.#bot, rule).catch(error => console.error(JSON.stringify({ type: "camel_rule_hit_failed", bot: this.#bot, rule, error: (error as Error).message })));
+    }
     throw new CamelRuleError(rule);
   }
 
   /** Check consent before looking up membership or opening a DM. The existing server-owner exception needs a cooldown. */
-  async #dmRules(user: string, guild: string | null, payload: Parameters<typeof hasDmInvite>[0]) {
+  async #dmRules(user: string, guild: string | null, payload: Parameters<typeof hasDmInvite>[0], splitInvite = false) {
     if (this.#ownApp) return { limited: false, ownerGuild: null };
     const recipient = await this.#directory.dmRecipient(this.#bot, user, guild);
     if (recipient.owner) return { limited: false, ownerGuild: null };
@@ -1349,7 +1351,7 @@ export class DiscordBotHost implements DiscordHost {
       if (!guild || !knownOwner || await publicPermissions(this.#publicConsent, guild) !== undefined) return this.#refuseCamel("camel_app_dm_not_used");
       ownerGuild = guild;
     }
-    if (hasDmInvite(payload)) return this.#refuseCamel("camel_app_dm_invite");
+    if (splitInvite || hasDmInvite(payload)) return this.#refuseCamel("camel_app_dm_invite");
     if (ownerGuild && (await this.getServer(ownerGuild)).owner !== user) return this.#refuseCamel("camel_app_dm_not_used");
     return { limited: !choseNow, ownerGuild };
   }
@@ -1360,6 +1362,8 @@ export class DiscordBotHost implements DiscordHost {
     snowflake(user, "user");
     if (user === this.#app) throw new HostError("a bot can't DM its own app");
     await this.#rest.checkDm();
+    await this.#actionRoom(); this.#take();
+    const nonce = this.#nonce();
     const requested = options.guild === undefined ? e.guild : await this.#readable(options.guild, "dm");
     let ownerGuild: string | null = null;
     if (!this.#capabilities.messages && !(e.kind === "interaction" && e.dmOpened && e.user.id === user)) {
@@ -1380,14 +1384,14 @@ export class DiscordBotHost implements DiscordHost {
     if (!guild && this.#pageScoped) throw new HostError(await this.#otherGuild(this.#event.guild!) ? PAGE_DM_LINKED : PAGE_DM_ELSEWHERE);
     if (!guild) throw new HostError("that user isn't a member of any server this bot is added to: a bot DMs only its servers' members");
     if (!needsConsent && this.#capabilities.messages) await this.requirePublicCapability("messages", guild);
-    return { id: await this.#sendDm(guild, member, payload, files, "bot_dm", line, rules) };
+    return { id: await this.#sendDm(guild, member, payload, files, "bot_dm", line, rules, nonce) };
   }
 
   /**
    * A DM to a member of `guild`, in the ledger and the bot's logs, at the DM rate, starting with the bot's name line
    * (`line`: `built` was checked with its room) and with its button (dm-chat.ts); counted as `kind`.
    */
-  async #sendDm(guild: Snowflake, member: Snowflake, built: Omit<DiscordMessagePayload, "files">, files: DiscordMessagePayload["files"], kind: DmKind, line: string | null, rules: { limited: boolean; ownerGuild: string | null }): Promise<Snowflake> {
+  async #sendDm(guild: Snowflake, member: Snowflake, built: Omit<DiscordMessagePayload, "files">, files: DiscordMessagePayload["files"], kind: DmKind, line: string | null, rules: { limited: boolean; ownerGuild: string | null }, nonce: { nonce?: string; enforce_nonce?: true }): Promise<Snowflake> {
     const payload = this.#withoutRolePings(line ? withNameLine(built, line) : built);
     if (rules.ownerGuild && !(await this.#directory.claimOwnerDm(this.#bot, rules.ownerGuild, member))) {
       throw new HostError("the owner was already DMed in the last 10 minutes; try again later");
@@ -1397,7 +1401,6 @@ export class DiscordBotHost implements DiscordHost {
     await this.#act({ guild, action: "dm", target: member, reason: null, camelLimited: rules.limited }, `sent a DM to user ${member}`, async () => {
       const channel = await this.#call("Send Messages", guild, () => this.#rest.post<{ id: Snowflake }>("/users/@me/channels", { body: { recipient_id: member } }));
       if (!isSnowflake(channel?.id)) throw new Error("Discord didn't return the DM channel");
-      const nonce = this.#nonce();
       const sent = await this.#call("Send Messages", guild, () => this.#dmPost(member, channel.id, payload, (body) => this.#rest.post<{ id: Snowflake }>(`/channels/${channel.id}/messages`, { dm: true, body: { ...body, ...nonce }, ...uploading(files) })));
       // A reply to it goes to this bot when it chats in DMs (messages.ts dmRoute reads the ledger).
       id = await this.#record(channel.id, sent);
@@ -1412,9 +1415,9 @@ export class DiscordBotHost implements DiscordHost {
    * person the event is from (who wrote, reacted or edited there, so a member of its server), as a DM; never to the
    * channel. It needs no `messages: true`, which is for DMs to anyone: this one goes only to whom the bot answers. Its id,
    * or null when the DM failed (DMs off, the DM rate): nothing is sent then, and with `strict` it throws. Either way the
-   * bot's logs say what happened, as a warning its owner sees.
+   * bot's logs say what happened, as a warning its owner sees. An app stop fails the event with its stop message.
    */
-  async #ephemeralAsDm(call: string, message: OutgoingMessage | string, { strict = false } = {}): Promise<Snowflake | null> {
+  async #ephemeralAsDm(call: string, message: OutgoingMessage | string, { strict = false, splitInvite = false } = {}): Promise<Snowflake | null> {
     const e = this.#event;
     const user = "user" in e && e.user ? e.user.id : null;
     // A message the bot got wrong fails as it always did: that is its code's to fix, not this.
@@ -1423,8 +1426,10 @@ export class DiscordBotHost implements DiscordHost {
     try {
       if (!user || !e.guild) throw new HostError("the event has no person to send it to");
       await this.#rest.checkDm();
-      const rules = await this.#dmRules(user, e.guild, payload);
-      const id = await this.#sendDm(e.guild, user, payload, files, "bot_ephemeral", line, rules);
+      await this.#actionRoom(); this.#take();
+      const nonce = this.#nonce();
+      const rules = await this.#dmRules(user, e.guild, payload, splitInvite);
+      const id = await this.#sendDm(e.guild, user, payload, files, "bot_ephemeral", line, rules, nonce);
       this.#log(`${call}: ${EPHEMERAL_ONLY}, so this message went to user ${user} as a DM instead of the channel`, "warn");
       return id;
     } catch (error) {
@@ -1435,9 +1440,12 @@ export class DiscordBotHost implements DiscordHost {
   #ephemeralFailure(call: string, user: string | null, error: unknown, strict: boolean): null {
     const why = error instanceof Error ? error.message : String(error);
     this.#log(`${call}: ${EPHEMERAL_ONLY}, and the DM to user ${user} instead failed (${why}): the message was not sent`, "warn");
-    if (error instanceof AppDmsStopped) limitHit("app_dms_stopped", this.#bot, null, error.code);
+    if (error instanceof AppDmsStopped) {
+      limitHit("app_dms_stopped", this.#bot, null, error.code);
+      throw error;
+    }
     if (strict) {
-      if (error instanceof AppDmsStopped || error instanceof CamelRuleError) throw error;
+      if (error instanceof CamelRuleError) throw error;
       throw new HostError(`${EPHEMERAL_ONLY}; it was to go to the person as a DM instead, which failed: ${why}`);
     }
     return null;
@@ -2047,7 +2055,8 @@ export class DiscordBotHost implements DiscordHost {
    * A destructive one (breaker.ts) goes through the bot's breaker first.
    */
   async #act(entry: ModerationAction, said: string, call: () => Promise<unknown>, gone?: RegExp, options: { limiter?: SendLimiter; again?: boolean } = {}): Promise<void> {
-    await this.#actionRoom(); this.#take();
+    // DMs already took room before checking their recipient.
+    if (entry.action !== "dm") { await this.#actionRoom(); this.#take(); }
     // Its key from its place among the handler's calls, before any wait for room can reorder them.
     const key = this.#actionKey();
     if (options.limiter === this.#dmLimiter) await this.#dmRoom();

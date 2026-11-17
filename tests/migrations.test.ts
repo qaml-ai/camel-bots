@@ -122,8 +122,15 @@ test("Camel app safety seeds observed choices and starts action counts at deploy
       ('shared','a','dm','member','18 hours'), ('shared','b','dm','owner','1 hour'),
       ('shared','c','timeout','member','1 hour'), ('shared','d','kick','member','25 hours'),
       ('own','e','ban','member','3 hours'), ('own','f','ban','member','1 hour')) actions(bot,key,action,person,age)`);
+  await db.query(`insert into bot_events (bot,version,kind,ok,wall_ms,node,user_id,user_chose,guild) values
+    ('shared',1,'message',true,1,'node','name-or-prefix',true,'guild'),
+    ('shared',1,'command',true,1,'node','command',true,'guild'),
+    ('shared',1,'interaction',true,1,'node','button',true,'guild')`);
+  const migration = readFileSync(join(MIGRATIONS, "202611171856_camel_app_safety.sql"), "utf8").trim();
+  assert.ok(migration.startsWith("set local lock_timeout = '5s';"));
+  assert.ok(migration.endsWith("alter table dm_held add column ask_refused boolean not null default false;"));
   await migrate(db);
-  assert.deepEqual((await db.query("select bot,user_id,last_at > now() - interval '2 days' as recent from bot_choosers")).rows,
-    [{ bot: "shared", user_id: "recent", recent: true }]);
+  assert.deepEqual((await db.query("select bot,user_id,last_at > now() - interval '2 days' as recent from bot_choosers order by user_id")).rows,
+    [{ bot: "shared", user_id: "button", recent: true }, { bot: "shared", user_id: "command", recent: true }, { bot: "shared", user_id: "recent", recent: true }]);
   assert.deepEqual((await db.query("select key from discord_actions where camel_limited order by key")).rows, []);
 });
