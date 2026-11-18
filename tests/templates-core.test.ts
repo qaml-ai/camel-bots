@@ -205,7 +205,7 @@ test("General page: a time zone typed or by city, settingsChanged for every modu
     const id = rig.lastMessageId(general);
     assert.match(textOf(lastMessage(general)), /⚙️ General[\s\S]*Staff roles\*\*: None[\s\S]*Time zone\*\*: UTC/);
     const bad = await rig.click("core:s:ask:core:timezone", { messageId: id, modal: "core-value", fields: { value: "Narnia" } });
-    assert.match(textOf(lastMessage(bad)), /Time zone: I don't know "Narnia"/);
+    assert.match(textOf(lastMessage(bad)), /Time zone takes a time zone like Europe\/London or America\/New_York, or a big city near you\./);
     const typed = await rig.click("core:s:ask:core:timezone", { messageId: id, modal: "core-value", fields: { value: "new york" } });
     assert.match(textOf(lastMessage(typed)), /Saved: Time zone[\s\S]*Time zone\*\*: America\/New_York/);
     assert.deepEqual(logged(typed, /changed/), ["info: [alpha] changed core.timezone"]);

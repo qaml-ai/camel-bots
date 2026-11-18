@@ -121,7 +121,7 @@ import { limitHit } from "../ops/limit-hits.ts";
 const PREVIEW_UPLOAD = /^\/api\/(bots\/[^/?]+\/preview|builder)\/files(\?|$)/;
 
 export interface NodeConfig {
-  builderV2Canary?: BuilderV2Config;
+  builderV2Canary?: readonly BuilderV2Config[];
   /** The AZ this node runs in, on ECS: its NAT gateway's, so the address Discord sees (src/discord/invalid-requests.ts). */
   az?: string;
   /** This node's name in the cluster (ownership, events). */
@@ -882,7 +882,7 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
     };
     const managers = builder.managers;
     sweepManagers = () => managers.sweep();
-    const builderCamelRun = new CamelRun({ ...camelRunConfig, ...(builder.v2 ? { builderV2: builder.v2 } : {}) });
+    const builderCamelRun = new CamelRun({ ...camelRunConfig, builderV2: builder.v2ByAgent });
     stopTips = user => tipsStopUrl(publicUrl, user, value => auth.seal(value));
     builderDm = new BuilderDm({
       db, node: config.node, builder, bots, referrals: config.referrals?.mode === "on", camelRun: builderCamelRun, rest, applicationId: config.discord.applicationId, directory, publicUrl, dmChat, firstUsers: hellos,
