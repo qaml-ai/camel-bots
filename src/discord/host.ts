@@ -788,13 +788,14 @@ export class DiscordBotHost implements DiscordHost {
    * A slot of pages' share of the bot's window (`most` of key `key`), taken first from its viewer's slice of it
    * (PAGE_VIEWER_SLICE, keyed `<key>:viewer:<call.user.id>`: the call's own viewer, never what the page sent), so no one
    * viewer fills the share for everyone else. The viewer's slot goes back when the share is full. The release gives
-   * both back. Past either, refused as `name` (`#refuseShare`).
+   * both back. Past the share, refused as `name` at `most`; past the slice, as `page_viewer_slice` at the slice's own
+   * number, so ops tell one person at their slice from all of a bot's pages filling the share (`#refuseShare`).
    */
   #shareRoom(key: string, most: number, name: string): () => void {
     const event = this.#event;
     const viewerKey = event.kind === "page" ? `${key}:viewer:${event.call.user.id}` : null, slice = Math.floor(most * PAGE_VIEWER_SLICE);
     const viewer = viewerKey === null ? () => {} : this.#limiter.reserve(viewerKey, slice);
-    if (!viewer) return this.#refuseShare(name, most, this.#limiter.msUntilRoom(viewerKey!, slice));
+    if (!viewer) return this.#refuseShare("page_viewer_slice", slice, this.#limiter.msUntilRoom(viewerKey!, slice));
     const shared = this.#limiter.reserve(key, most);
     if (!shared) {
       viewer();

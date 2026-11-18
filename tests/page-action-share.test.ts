@@ -154,7 +154,11 @@ test("members looping a page read, or a button: each viewer at most a third of p
   assert.deepEqual(VIEWERS.map(user => reads(POKES.guild, user)), [slice, slice, slice, share - 3 * slice, 0]);
   // Logged at most once a minute per limit and bot: a minute's turn mid-loop can say one again.
   const hits = new Set(lines.flatMap(line => { try { const said = JSON.parse(line); return said.type === "limit_hit" ? [`${said.limit} ${said.bot} ${said.value}`] : []; } catch { return []; } }));
-  assert.deepEqual([...hits], [`page_actions ${PEEKS.bot} ${share}`, `page_lookups ${PEEKS.bot} ${share}`, `page_actions ${POKES.bot} ${share}`]);
+  // A viewer's slice is its own limit, at its own number; the share's are its calls' and its lookups', at 100.
+  assert.deepEqual([...hits], [
+    `page_viewer_slice ${PEEKS.bot} ${slice}`, `page_actions ${PEEKS.bot} ${share}`, `page_lookups ${PEEKS.bot} ${share}`,
+    `page_viewer_slice ${POKES.bot} ${slice}`, `page_actions ${POKES.bot} ${share}`,
+  ]);
 
   // The bot's own events still have the other half, all of it: 100 actions each (99 reads and a reply), none refused.
   for (const { bot, guild, channel } of [PEEKS, POKES]) {

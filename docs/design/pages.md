@@ -988,9 +988,10 @@ Each viewer gets a slice of that share: a third, 33 per 10 s, for their lookups 
 `#shareRoom` in `src/discord/host.ts`, since 2026-11-18). A slot is taken first under `<key>:viewer:<call.user.id>` (the
 call's own viewer, never what the page sent) in the same limiter, then in the share, and the viewer's slot goes back when
 the share is full. So it takes three people to fill the share, and one person looping a page leaves the rest of it for
-everyone else's. Past the slice, the same busy refusal as past the share. A third, not a quarter: on moderation's
-dashboard a load, a member's window, a timeout and the refetch after it take an owner about 22 actions, and clearing
-open cases at one every 3 s about 30, which a quarter (25) can't hold. A page that names many people at its first load
+everyone else's. Past the slice, the same busy refusal as past the share, logged as its own limit (`limit_hit`
+`page_viewer_slice`, at 33). A third, not a quarter: on moderation's dashboard a load, a member's window, a timeout
+and the refetch after it take an owner about 22 actions, and clearing open cases at one every 3 s about 30, which a
+quarter (25) can't hold. A page that names many people at its first load
 (over about 30 with `format="user"`) shows the rest as ids until its next load, as past the share.
 
 A page call's other caps are held to half the same way (`#pageRoom` in `src/discord/host.ts`): its creates (100 per
