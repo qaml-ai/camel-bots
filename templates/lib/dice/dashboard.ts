@@ -52,7 +52,9 @@ async function overview(_args: Args, who: PageCaller, ctx: Ctx, core: Core) {
   }) : [];
   // `saved` is the Form's list as it edits it; `saved_rows` the same rolls for the Table, each with an id.
   const rows = saved.map(({ name, dice, note }) => ({ name, dice, ...(note ? { note } : {}) }));
+  // `history`: how many rolls and coin flips were kept since the last clear (shows Clear roll history), left out at 0.
   return { week, n20, n1, saved_count: saved.length, saved: rows, saved_rows: rows.map(row => ({ id: row.name, ...row })), days,
+    ...(stats.n ? { history: stats.n } : {}),
     help_line: PAGE.help(`/${core.command("roll", "fun")}`, `/${core.command("rolls", "fun")}`) };
 }
 
@@ -133,7 +135,7 @@ const method = (input: JsonSchema, run: typeof save) => ({ needs, input, output:
 export const dashboardUi: ModuleUi = {
   data: {
     overview: { needs, run: overview, empty: { week: 0, n20: 0, n1: 0, saved_count: 0, saved: [], days: [] },
-      output: object({ ...fields(integer, "week n20 n1 saved_count"), saved: list(object(fields(string, "name dice note"), ["name", "dice"])),
+      output: object({ ...fields(integer, "week n20 n1 saved_count history"), saved: list(object(fields(string, "name dice note"), ["name", "dice"])),
         saved_rows: list(object(fields(string, "id name dice note"), ["id", "name", "dice"])),
         days: list(object({ ...fields(string, "id day"), ...fields(integer, "other n20 n1") })), help_line: string }, ["week", "n20", "n1", "saved_count", "saved", "days"]) },
     rolls: { needs, run: rolls, empty: emptyList, input: object({ ...paging, show: oneOf("all", "n20", "n1", "coin") }, []),

@@ -3,9 +3,9 @@ import { Page, Section, Text, Stat, Tabs, Tab, List, Table, Chart, Form, Field, 
 export default (
   <Page title="Dice" access="guildAdmin" refresh="live" order={32}>
     <Section columns={4}>
-      <Stat label="Rolls this week" value={bot.data("dice_overview").week} format="number" />
-      <Stat label="Natural 20s this week" value={bot.data("dice_overview").n20} format="number" />
-      <Stat label="Natural 1s this week" value={bot.data("dice_overview").n1} format="number" />
+      <Stat label="Rolls in the last 7 days" value={bot.data("dice_overview").week} format="number" />
+      <Stat label="Natural 20s in the last 7 days" value={bot.data("dice_overview").n20} format="number" />
+      <Stat label="Natural 1s in the last 7 days" value={bot.data("dice_overview").n1} format="number" />
       <Stat label="Saved rolls" value={bot.data("dice_overview").saved_count} format="number" unit="of 25" />
     </Section>
 
@@ -14,13 +14,7 @@ export default (
         <Text tone="muted" when={bot.data("dice_overview").help_line}>{bot.data("dice_overview").help_line}</Text>
         <Table of={bot.data("dice_overview").saved_rows}
           columns={[{ key: "name", label: "Name" }, { key: "dice", label: "Roll" }, { key: "note", label: "Note" }]}
-          empty="No saved rolls yet. Add the server's usual rolls under Add or change saved rolls." />
-        <Section title="Try a roll">
-          <Text tone="muted">Only you see what comes up. Nothing is posted or kept.</Text>
-          <Form action={bot.method("dice_try")} submit="Try the roll">
-            <Field name="dice_roll" label="Roll" type="text" required max={200} hint="Like 8d6, 2d6+3, or a saved roll's name like fireball" />
-          </Form>
-        </Section>
+          empty="No saved rolls yet. Add the server's usual rolls just below, like fireball for 8d6." />
         <Section title="Add or change saved rolls" fold>
           <Form action={bot.method("dice_save")} submit="Save rolls">
             <FieldList name="dice_rolls" label="Rolls" add="Add a roll" max={25} default={bot.data("dice_overview").saved}
@@ -31,6 +25,12 @@ export default (
             </FieldList>
           </Form>
         </Section>
+        <Section title="Try a roll">
+          <Text tone="muted">Only you see what comes up. Nothing is posted or kept.</Text>
+          <Form action={bot.method("dice_try")} submit="Try the roll">
+            <Field name="dice_roll" label="Roll" type="text" required max={200} hint="Like 8d6, 2d6+3, or a saved roll like fireball" />
+          </Form>
+        </Section>
       </Tab>
 
       <Tab title="Recent rolls">
@@ -38,7 +38,7 @@ export default (
           filters={[{ name: "show", label: "Show", choices: [
             { label: "Everything", value: "all" }, { label: "Natural 20s", value: "n20" },
             { label: "Natural 1s", value: "n1" }, { label: "Coin flips", value: "coin" }] }]}
-          empty="No rolls match. Rolls and coin flips from Discord show up here.">
+          empty="No rolls yet. Rolls and coin flips from Discord show up here.">
           {(row) => (
             <Section>
               <Person name={row.name} avatar={row.avatar} time={row.at} />
@@ -48,18 +48,17 @@ export default (
           )}
         </List>
         <Text tone="muted">The bot keeps the last 200 rolls and coin flips.</Text>
-        <Button action={bot.method("dice_clear")} label="Clear roll history" tone="danger"
-          confirm="This can't be undone." submit="Clear roll history">
+        <Button action={bot.method("dice_clear")} label="Clear roll history" tone="danger" when={bot.data("dice_overview").history}
+          confirm="This deletes the rolls listed here, the counts for the last 7 days, and this month's chart and players, for good."
+          submit="Clear roll history">
           <Text title>Clear roll history?</Text>
-          <Text>This removes the rolls listed here, this week's counts at the top, and this month's chart and players. Saved rolls stay.</Text>
+          <Text>Saved rolls stay.</Text>
         </Button>
       </Tab>
 
       <Tab title="This month">
         <Chart of={bot.data("dice_overview").days} kind="bar" stacked x="day" y={["other", "n1", "n20"]}
-          names={{ other: "Other rolls", n1: "Natural 1s", n20: "Natural 20s" }} label="Rolls a day this month"
-          when={bot.data("dice_overview").days} />
-        <Text tone="muted" when={!bot.data("dice_overview").days}>No rolls yet this month.</Text>
+          names={{ other: "Other rolls", n1: "Natural 1s", n20: "Natural 20s" }} label="Rolls a day this month" />
         <Section title="Players this month" description="Most natural 20s first. Counts start again on the 1st.">
           <Table of={bot.data("dice_people").rows} paged limit={25} search="Search by name"
             columns={[
@@ -69,7 +68,7 @@ export default (
               { key: "n1", label: "Natural 1s", format: "number" },
               { key: "last", label: "Last roll", format: "relative" },
             ]}
-            empty="No players match. Anyone who rolls dice this month shows up here." />
+            empty="No one has rolled dice this month. Anyone who rolls shows up here." />
         </Section>
       </Tab>
     </Tabs>

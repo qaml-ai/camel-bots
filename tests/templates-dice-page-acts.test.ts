@@ -56,7 +56,7 @@ test("a saved roll works by name and select, publicly in the roller's name; the 
     for (const [entry, message] of [[history[2]!, text], [history[0]!, reply(picked).content]] as const) {
       assert.ok("x" in entry);
       assert.deepEqual([entry.s, entry.x, entry.t], ["fireball", "8d6", totalOf(message)]);
-      assert.equal(page.rows.find(row => row.id === String(entry.i))!.what, `Rolled fireball (8d6) and got **${totalOf(message)}**.`);
+      assert.equal(page.rows.find(row => row.id === String(entry.i))!.what, `Rolled **fireball** (8d6) and got **${totalOf(message)}**.`);
     }
     // No sleep: a new person hasn't pressed a do-again button yet.
     assert.equal(await saved(rig, []), "Saved. There are no saved rolls now.");

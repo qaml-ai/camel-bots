@@ -40,7 +40,7 @@ export const PAGE = {
    * it. `roll` reads as the reply says it ("a d20", "2d6+3"); a saved roll's name comes escaped.
    */
   rolled: (roll: string, total: number) => `Rolled ${roll} and got **${n(total)}**.`,
-  rolledSaved: (saved: string, notation: string, total: number) => `Rolled ${saved} (${notation}) and got **${n(total)}**.`,
+  rolledSaved: (saved: string, notation: string, total: number) => `Rolled **${saved}** (${notation}) and got **${n(total)}**.`,
   flipped: (heads: boolean) => `Flipped a coin. **${heads ? "Heads" : "Tails"}**.`,
   natural20: "Natural 20",
   natural1: "Natural 1",

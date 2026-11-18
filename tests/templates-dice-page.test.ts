@@ -40,7 +40,7 @@ test("dice alone and the games combo check cleanly and both have the dice page",
   assert.ok(checked.pages?.some(page => page.id === "dice"));
 });
 
-test("the compiled dice page: 35 parts, three fetches in order, three methods and its byte budgets", options, async () => {
+test("the compiled dice page: 34 parts, three fetches in order, three methods and its byte budgets", options, async () => {
   const { files, checked, page } = await compiled();
   assert.deepEqual([lit(page.title), page.access, page.order], ["Dice", "guildAdmin", 32]);
   assert.deepEqual(page.data.map(fetch => [fetch.name, Object.fromEntries(Object.entries(fetch.args).map(([key, value]) => [key, "lit" in value ? value.lit : value]))]), [
@@ -49,9 +49,9 @@ test("the compiled dice page: 35 parts, three fetches in order, three methods an
   assert.deepEqual([...page.methods].sort(), ["dice_clear", "dice_save", "dice_try"]);
   const parts: Record<string, number> = {};
   for (const node of nodes(page.root)) parts[node.t] = (parts[node.t] ?? 0) + 1;
-  assert.deepEqual(parts, { Page: 1, Section: 5, Stat: 4, Tabs: 1, Tab: 3, Text: 7, Form: 2, FieldList: 1, Field: 4, List: 1, Person: 1, Tag: 1, Button: 1, Chart: 1, Table: 2 });
+  assert.deepEqual(parts, { Page: 1, Section: 5, Stat: 4, Tabs: 1, Tab: 3, Text: 6, Form: 2, FieldList: 1, Field: 4, List: 1, Person: 1, Tag: 1, Button: 1, Chart: 1, Table: 2 });
   const count = Object.values(parts).reduce((sum, n) => sum + n, 0);
-  assert.equal(count, 35);
+  assert.equal(count, 34);
   const treeBytes = Buffer.byteLength(JSON.stringify(page)), sourceBytes = Buffer.byteLength(files["ui/dice.tsx"]!);
   assert.ok(treeBytes < PAGE_LIMITS.treeBytes && sourceBytes < PAGE_LIMITS.sourceBytes);
   console.log(JSON.stringify({ dicePage: { parts: count, fetches: page.data.length, methods: page.methods.length, treeBytes, sourceBytes } }));
@@ -85,6 +85,8 @@ test("the seeded server: exact week and month counts, saved order, history pages
     const dates = new Set(Array.from({ length: 7 }, (_, k) => localDate(now - k * DAY, "UTC")));
     const sum = (key: "r" | "n20" | "n1") => [...dates].reduce((n, date) => n + (seed.days[date]?.[key] ?? 0), 0);
     assert.deepEqual([overview.week, overview.n20, overview.n1], [sum("r"), sum("n20"), sum("n1")]);
+    // What Clear roll history would delete: every entry kept since the last clear (it shows the button).
+    assert.equal((overview as Overview & { history?: number }).history, seed.entries.length);
     assert.equal(overview.saved_count, 25);
     assert.deepEqual(overview.saved, seed.saved.map(({ name, dice, note }) => ({ name, dice, ...(note ? { note } : {}) })));
     // The Table's rows: the same rolls in the same order, each with its name as id.
@@ -97,7 +99,7 @@ test("the seeded server: exact week and month counts, saved order, history pages
     assert.deepEqual(overview.days, days);
     const kept = seed.entries.slice(-200).reverse();
     const rowOf = (entry: Logged): RollRow => ({ id: String(entry.i), name: entry.n, avatar: avatarFor(entry.u, seed.players[month]?.[entry.u]?.a), at: entry.at,
-      what: "c" in entry ? `Flipped a coin. **${entry.c === "h" ? "Heads" : "Tails"}**.` : entry.s ? `Rolled ${escapeMarkdown(entry.s)} (${entry.x}) and got **${entry.t}**.`
+      what: "c" in entry ? `Flipped a coin. **${entry.c === "h" ? "Heads" : "Tails"}**.` : entry.s ? `Rolled **${escapeMarkdown(entry.s)}** (${entry.x}) and got **${entry.t}**.`
         : `Rolled ${entry.x === "d20" ? "a d20" : entry.x} and got **${entry.t}**.`,
       ...("x" in entry && entry.f === 20 ? { tag: "Natural 20", tone: "success" } : "x" in entry && entry.f === 1 ? { tag: "Natural 1", tone: "warning" } : {}) });
     const all: RollRow[] = [];

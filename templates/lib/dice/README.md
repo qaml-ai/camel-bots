@@ -45,14 +45,15 @@ Dice sends no DMs and kicks or bans no one, so Camel's app rules (docs/operation
 
 `page.tsx` is a bot's `ui/dice.tsx`, titled Dice, `order={32}` (after trivia and counting in the games combo). Server
 managers open it (`access="guildAdmin"`; every handler needs `manageServer`, asked of Discord fresh on each press). No
-handler calls Discord. Four tiles (Rolls this week, Natural 20s this week, Natural 1s this week, Saved rolls of 25),
-then three tabs:
+handler calls Discord. Four tiles (Rolls, Natural 20s and Natural 1s in the last 7 days, Saved rolls of 25), then
+three tabs:
 
 - **Saved rolls**: a line saying how players use them (`help_line`, with the commands as this bot names them), a Table
-  of the saved rolls (Name, Roll, Note), Try a roll (notation or a saved roll's name; only the person who pressed sees
-  it), and a closed fold, Add or change saved rolls, holding the one Form with a list of rows and one Save.
-- **Recent rolls**: the last 200 rolls and coin flips as message rows (the total bold, as the reply has it), newest
-  first, 25 a page, with a Show filter and a search, and Clear roll history (red, asks first, and names what goes).
+  of the saved rolls (Name, Roll, Note), a closed fold right under it, Add or change saved rolls, holding the one Form
+  with a list of rows and one Save, and Try a roll (notation or a saved roll's name; only the person who pressed sees it).
+- **Recent rolls**: the last 200 rolls and coin flips as message rows (the saved roll's name and the total bold, as the
+  reply has them), newest first, 25 a page, with a Show filter and a search, and Clear roll history (red, shown while
+  there is history, asks first and names what goes).
 - **This month**: a chart of rolls a day this month (natural 20s green, natural 1s orange, the rest), and Players this
   month, most natural 20s first.
 
@@ -60,7 +61,8 @@ Data (read only; a field that doesn't apply is left out, never null):
 
 - `dice_overview`: no args. `week n20 n1` (the last 7 local days), `saved_count`, `saved` (`[{ name, dice, note? }]`,
   the Form's default), `saved_rows` (the same with `id`, the Table's), `days` (`[{ id, day, other, n20, n1 }]` for this
-  month's days so far, `day` the day's number, `[]` when none had a roll), `help_line`.
+  month's days so far, `day` the day's number, `[]` when none had a roll), `help_line`, `history` (rolls and coin flips
+  kept since the last clear; left out at 0, which hides Clear roll history).
 - `dice_rolls`: `q` (a name, a saved roll's name or a notation), `show` (all, n20, n1, coin), `page`, `limit` (25, 50
   at most). `rows` (`id name avatar at what tag? tone?`; `what` is Discord markdown, a saved name escaped) and `total`.
 - `dice_people`: `q` (a name), `page`, `limit`. `rows` (`id name avatar rolls n20 n1 last`) and `total`.
