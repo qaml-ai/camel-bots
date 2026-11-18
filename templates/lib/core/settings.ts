@@ -88,7 +88,7 @@ export function checkSetting(module: AnyModule, key: string, value: unknown): Se
   if (!setting) return { ok: false, words: "That setting is gone." };
   if (typeof value === "string" && (TYPED.includes(setting.kind) || !value.trim())) {
     const typed = parseTyped(setting, value);
-    return "error" in typed ? { ok: false, words: takes(setting.label, allowed(setting)) } : { ok: true, value: typed.value };
+    return "error" in typed ? { ok: false, words: typed.error } : { ok: true, value: typed.value };
   }
   const many = setting.kind === "channels" || setting.kind === "roles";
   const clean = many && Array.isArray(value) && new Set(value).size > Math.min(setting.max ?? 25, 25) ? undefined : cleanValue(setting, value);
@@ -96,34 +96,60 @@ export function checkSetting(module: AnyModule, key: string, value: unknown): Se
 }
 
 /**
- * checkSetting, then for a channel or role setting one read of the server (core.checkSettingIn, once per save in a
- * page's settings method): every id is the server's, a channel one the bot can see and of the setting's channelTypes.
- * The roles are listRoles'; where that is refused (a module with neither roles nor moderation, a public link's server
- * that didn't allow them), each id is read on its own (getRole, which needs neither). A wait is thrown, as any.
+ * checkSetting, then for a channel or role setting a read of the server (core.checkSettingIn, once per save in a page's
+ * settings method): every id is the server's, a channel one the bot can see and of the setting's channelTypes. Ids the
+ * setting holds already are taken without a read (they were checked when they were saved, by /settings' pickers or
+ * here), so saving a list again costs nothing. New ids are looked up in one listing: listChannels (no threads), or
+ * listRoles. One a listing doesn't have is read on its own, one at a time, stopping at the first that isn't the
+ * server's: getChannel (a thread counts where the setting takes threads; it needs `channels` or `manageChannels`, so
+ * without either a new thread is refused), or getRole where listRoles is refused (a module with neither roles nor
+ * moderation, a public link's server that didn't allow them). listRoles lists every role, so one it lacks is no
+ * role of the server's. Never @everyone (the server's id), nor a role Discord marks managed (a bot's or an
+ * integration's own), as /settings' role picker offers; getRole doesn't say managed, so only listRoles refuses those.
+ * A wait is thrown, as any.
  */
 export async function checkSettingIn(scope: Scope, module: AnyModule, guild: string, key: string, value: unknown): Promise<SettingCheck> {
   const checked = checkSetting(module, key, value);
   if (!checked.ok) return checked;
   const setting = (module.settings as Settings)[key]!;
-  const picked = checked.value;
-  const ids = Array.isArray(picked) ? picked as string[] : typeof picked === "string" ? [picked] : [];
+  if (setting.kind !== "channel" && setting.kind !== "channels" && setting.kind !== "role" && setting.kind !== "roles") return checked;
+  const listOf = (picked: unknown) => (Array.isArray(picked) ? picked as string[] : typeof picked === "string" ? [picked] : []);
+  const held = new Set(listOf((await readSettings(scope, module, guild) as Record<string, unknown>)[key]));
+  const ids = listOf(checked.value).filter(id => !held.has(id));
   if (!ids.length) return checked;
   const discord = scope.ctx.discord;
   const no: SettingCheck = { ok: false, words: takes(setting.label, allowedIn(setting)) };
   if (setting.kind === "channel" || setting.kind === "channels") {
     const types = setting.channelTypes?.length ? setting.channelTypes : null;
-    const there = new Map((await discord.listChannels(guild)).map(channel => [channel.id, channel.type]));
-    return ids.every(id => there.has(id) && (!types || types.includes(there.get(id) as ChannelKind))) ? checked : no;
+    const listed = new Map<string, string>((await discord.listChannels(guild)).map(channel => [channel.id, channel.type]));
+    for (const id of ids) {
+      let type = listed.get(id);
+      if (type === undefined) {
+        // A refusal (another server's, one the bot can't see, no `channels`) is a no; a wait is thrown.
+        try {
+          const channel = await discord.getChannel(id);
+          if (channel.guild === guild) type = channel.type;
+        } catch (error) { if (isBusy(error)) throw error; }
+      }
+      if (!type || (types && !types.includes(type as ChannelKind))) return no;
+    }
+    return checked;
   }
-  if (setting.kind !== "role" && setting.kind !== "roles") return checked;
-  let roles: ReadonlySet<string>;
+  // As /settings' role picker offers: never @everyone (the server's id), nor a bot's or an integration's own role.
+  if (ids.includes(guild)) return no;
+  let listed: ReadonlySet<string> | null;
   try {
-    roles = new Set((await discord.listRoles(guild)).map(role => role.id));
+    listed = new Set((await discord.listRoles(guild)).filter(role => !role.managed).map(role => role.id));
   } catch (error) {
     if (isBusy(error)) throw error;
-    roles = new Set((await Promise.all(ids.map(id => discord.getRole(guild, id)))).flatMap(role => (role ? [role.id] : [])));
+    listed = null;
   }
-  return ids.every(id => roles.has(id)) ? checked : no;
+  for (const id of ids) {
+    // getRole doesn't say whether a role is managed: only listRoles can refuse those.
+    const found = listed ? listed.has(id) : (await discord.getRole(guild, id)) !== null;
+    if (!found) return no;
+  }
+  return checked;
 }
 
 /** What a channel or role setting takes in the server, as the end of a sentence: "a role of this server, or none". */
@@ -189,29 +215,22 @@ export function cleanValue(setting: Setting, value: unknown): Json | undefined {
   }
 }
 
-/** What someone typed in the settings form, as the setting's value, or what is wrong with it. Empty is the default. */
+/**
+ * What someone typed in the settings form, as the setting's value, or what is wrong with it: the sentence a page gets
+ * from checkSetting ("Daily limit takes a whole number from 1 to 10."), so /settings and a page say one thing. Empty is
+ * the default.
+ */
 export function parseTyped(setting: Setting, typed: string): { value: Json } | { error: string } {
   const text = typed.trim();
   if (!text) return { value: defaultValue(setting) };
-  if (setting.kind === "number") {
-    const value = Number(text.replace(/,/g, ""));
-    const fits = cleanValue(setting, value);
-    return fits === undefined ? { error: `${setting.label}: type ${describeKind(setting)}.` } : { value: fits };
-  }
-  if (setting.kind === "duration") {
+  const refused = { error: takes(setting.label, allowed(setting)) };
+  let fits: Json | undefined;
+  if (setting.kind === "number") fits = cleanValue(setting, Number(text.replace(/,/g, "")));
+  else if (setting.kind === "duration") {
     const ms = parseDuration(text);
-    const fits = ms === null ? undefined : cleanValue(setting, ms);
-    return fits === undefined ? { error: `${setting.label}: type ${describeKind(setting)}.` } : { value: fits };
-  }
-  if (setting.kind === "text") {
-    const max = setting.max ?? 1000;
-    return text.length > max ? { error: `${setting.label}: ${max} characters at most.` } : { value: text };
-  }
-  if (setting.kind === "timezone") {
-    const zone = canonicalZone(text);
-    return zone ? { value: zone } : { error: `${setting.label}: I don't know "${fitText(text, 40)}". Type ${describeKind(setting)}.` };
-  }
-  return { error: `${setting.label} is changed with its picker, not typed.` };
+    fits = ms === null ? undefined : cleanValue(setting, ms);
+  } else if (setting.kind === "text" || setting.kind === "timezone") fits = cleanValue(setting, text);
+  return fits === undefined ? refused : { value: fits };
 }
 
 /** What the setting takes, for help lines and errors: "a number from 1 to 10". */

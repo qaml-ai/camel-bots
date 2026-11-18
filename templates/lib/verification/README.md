@@ -68,7 +68,9 @@ per member / names (with `GAME`), remove people who haven't verified after (off)
   past Discord's 30 changes a minute.
 - **KICKS** (off): the manifest adds `moderation`; /settings gets the two removals, and a kick is a queued moderation job.
   The module kicks at most 20 in 10 minutes (camel stops a bot's kicks and bans for 30 minutes past that), so a raid's
-  later kicks wait on a timer and go out as the window clears.
+  later kicks wait on a timer and go out as the window clears. On Camel's app a bot may kick or ban only so many people
+  an hour and a day: past that, a removal isn't tried again, and the log says so and that staff can kick them by hand
+  (a bot on its own app has no such limit).
 - **GAME** (null): `"minecraft"` adds the Minecraft name step and its three settings. Roblox is the roblox module's: it
   is used when it is in the bot, and never kept here.
 

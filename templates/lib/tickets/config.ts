@@ -409,7 +409,10 @@ export const PAGE = {
   everyType: "Every type",
   roleWord: "role",
   channelWord: "channel",
-  intro: (queue: string) => `Your ticket staff keep working in Discord, on the staff cards and with ${queue}. This page shows the same tickets, and only people with Manage Server can open it.`,
+  // The top and the tabs on a new server
+  noAnswers: "None yet",
+  startLine: "No panel is posted yet. Post one under Settings so members can open tickets.",
+  statsStart: "Stats start with the first ticket.",
 
   // A row's "Where it stands" and its tone, and the window's longer line
   stands: {
@@ -434,9 +437,10 @@ export const PAGE = {
   stars: (n: number) => `${"★".repeat(n)}${"☆".repeat(5 - n)}`,
 
   // The ticket's window
-  firstAfter: (wait: string) => `${wait} after staff were asked.`,
-  noFirstYet: "No staff answer yet.",
-  noFirst: "No staff answered it.",
+  firstAfter: (wait: string) => `After ${wait}`,
+  noFirstYet: "None yet",
+  noFirst: "Nobody answered",
+  nobodyYet: "Nobody yet",
   gone: "Its thread or channel was deleted by hand, so it was closed. It can't be opened in Discord.",
   channelDeleted: "Its channel was deleted after it closed, as Delete closed channels after says.",
   files: (n: number) => n === 1 ? "1 file came with the form. It's on the ticket's first message." : `${n} files came with the form. They're on the ticket's first message.`,
@@ -459,7 +463,8 @@ export const PAGE = {
   closeNow: "Close it now",
   closeAsk: (wait: string) => `Ask them first. It closes by itself in ${wait} if nobody writes.`,
   closeLine: (window: string, rate: boolean) => `${rate ? "They can rate it, reopen it or get a copy" : "They can reopen it or get a copy"} for ${window} after.`,
-  reopenLine: (left: number) => `It waits on staff again, and they're told. It can be reopened ${left === 1 ? "once more" : `${left} more times`}.`,
+  /** `left`: the reopens still allowed after this one. */
+  reopenLine: (left: number) => left ? `After this, it can be reopened ${left === 1 ? "once more" : `${left} more times`}.` : "This is the last time it can be reopened.",
   takeLine: "Whoever has it now is told in the staff channel.",
   takeLineQuiet: "Whoever has it now isn't told, as there's no staff channel.",
 
@@ -539,7 +544,7 @@ export const PAGE = {
   // The Settings tab
   formLine: (n: number) => n ? `${n === 1 ? "1 question" : `${n} questions`}` : "No form",
   noRoles: "No roles yet",
-  ticketStaff: "(Ticket staff)",
+  sameAsStaff: "Same as Ticket staff",
   panelGone: "A panel this bot doesn't have any more",
   ownerPinged: "The server's owner",
   offers: (types: string) => `Offers ${types}.`,
@@ -550,7 +555,7 @@ export const PAGE = {
   aiSolved: (n: string, all: string) => `The AI solved ${n} of ${all} tickets by itself in the last 30 days.`,
   capped: "Answer times and staff lines read the newest 5,000 tickets.",
   periods: { week: "Last 7 days", month: "Last 30 days", all: "All time" },
-  ratingCell: (avg: string, n: number) => `${avg} ★ from ${n}`,
+  ratingCell: (avg: string, n: number) => `${avg} ★ (${n})`,
   noRating: "No ratings",
 } as const;
 

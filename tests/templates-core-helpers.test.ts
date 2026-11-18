@@ -7,10 +7,11 @@ import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
 import { V8Exec, v8ExecBinary } from "../src/runtime/index.ts";
 import { assembleTemplate, botTs } from "../src/templates/assemble.ts";
-import { checkSetting } from "../templates/lib/core/settings.ts";
+import { checkSetting, parseTyped } from "../templates/lib/core/settings.ts";
 import { plainText } from "../templates/lib/core/post.ts";
-import type { AnyModule } from "../templates/lib/core/module.ts";
+import type { AnyModule, Setting } from "../templates/lib/core/module.ts";
 import { PREVIEW_ROLES, RecordingDiscordHost } from "../src/app/preview.ts";
+import { requireCapability } from "../src/discord/manage.ts";
 import { checkBotClean, IDS, TemplateRig, type Run } from "./template-harness.ts";
 
 const skip = !existsSync(v8ExecBinary()) && !process.env.CI && "v8-exec is not built (npm run build:v8-exec)";
@@ -84,6 +85,12 @@ test("checkSetting: each kind of setting, clean and refused, as /settings checks
   // A key the module doesn't have: a no, never a throw, whatever the key.
   for (const key of ["nope", "toString", "__proto__", ""]) assert.deepEqual(check(key, 1), no("That setting is gone."), key);
   assert.deepEqual(checkSetting({ id: "bare", title: "Bare" }, "alerts", A), no("That setting is gone."));
+  // /settings' own form (parseTyped) refuses a typed value in the same sentence, so Discord and a page say one thing.
+  for (const [key, typed] of [["limit", "lots"], ["limit", "11"], ["greeting", "x".repeat(21)], ["wait", "soon"], ["zone", "Atlantis"]] as const) {
+    const said = check(key, typed);
+    assert.ok(!said.ok);
+    assert.deepEqual(parseTyped((MODULE.settings as Record<string, Setting>)[key]!, typed), { error: said.words }, key);
+  }
   // Every refusal is one sentence ending with a period.
   for (const [key, value] of [["alerts", 5], ["rooms", 5], ["limit", 0], ["greeting", 1], ["speed", 1], ["wait", 0], ["zone", 1], ["on", 1]] as const) {
     const said = check(key, value);
@@ -98,6 +105,11 @@ test("plainText: a problem's words with no Discord markup, and a channel always 
   assert.equal(plainText(`Discord refused it in <#${A}>: this bot isn't added to channel ${C} (#spam): it can only use the channels it is added to`),
     "Discord refused it in the channel: this bot isn't added to the channel: it can only use the channels it is added to");
   assert.equal(plainText(`Channel ${B} is gone and channel ${D} (#\u202eslevel) too.`), "The channel is gone and the channel too.");
+  // A name with ")" in it (a thread's, a voice channel's) is read up to the host's own words after it, all of it.
+  assert.equal(plainText(`Discord refused it: this bot isn't added to channel ${C} (#ops (staff) log): it can only use the channels it is added to`),
+    "Discord refused it: this bot isn't added to the channel: it can only use the channels it is added to");
+  assert.equal(plainText(`this bot isn't added to channel ${C} (#a): it can only use b): it can only use the channels it is added to (and the ones it made)`),
+    "this bot isn't added to the channel: it can only use the channels it is added to (and the ones it made)", "even one that holds the host's words");
   // Roles, people, commands, times, emoji, bare ids, bold, code, spoilers and escapes.
   assert.equal(
     plainText(`Couldn't give <@&400000000000000001> to <@300000000000000002> or <@!300000000000000003> by <t:1700000000:R>: see </probs setup:900000000000000001> in <#${B}>, **now** \`ok\` ||hush||. Discord said 123456789012345678.`),
@@ -125,6 +137,7 @@ export default defineModule({
     rooms: { kind: "channels", label: "Rooms", max: 3 },
     helper: { kind: "role", label: "Helper role" },
     helpers: { kind: "roles", label: "Helper roles", max: 2 },
+    chats: { kind: "channels", label: "Chat channels", max: 10, channelTypes: ["text", "thread", "voice"] },
   },
   async twitch(event, ctx, core) {
     await core.post({ guild: "${IDS.guildA}", channel: "${IDS.general}", purpose: "live" }, "Live now: " + event.streamer.login);
@@ -178,7 +191,7 @@ export default defineModule({
             await core.setSetting(who.guild.id, "alerts", alerts);
             return { value: (await core.settings(who.guild.id)).alerts };
           }
-          const key = args.key === "rooms" ? "rooms" : args.key === "helper" ? "helper" : args.key === "helpers" ? "helpers" : null;
+          const key = args.key === "rooms" ? "rooms" : args.key === "helper" ? "helper" : args.key === "helpers" ? "helpers" : args.key === "chats" ? "chats" : null;
           if (!key) return who.refuse("No such setting.");
           const checked = await core.checkSettingIn(who.guild.id, key, key === "helper" ? args.id ?? null : args.ids ?? []);
           if (!checked.ok) return who.refuse(checked.words);
@@ -190,18 +203,21 @@ export default defineModule({
   },
 });
 `;
-/** Another module that notes a problem of its own: never among probs'. `roles`: it takes roles: true, so the bot may list roles. */
-const other = (roles = false) => `import { defineModule } from "../core/index.ts";
+/**
+ * Another module that notes a problem of its own: never among probs'. `flags`: it takes roles: true and channels: true,
+ * so the bot may list roles and read a channel or thread (getChannel).
+ */
+const other = (flags = false) => `import { defineModule } from "../core/index.ts";
 
 export default defineModule({
-  id: "other", title: "Other",${roles ? "\n  manifest: { roles: true }," : ""}
+  id: "other", title: "Other",${flags ? "\n  manifest: { roles: true, channels: true }," : ""}
   ui: { methods: { note: { needs: ["manageServer"], async run(_args, who, _ctx, core) { await core.problem(who.guild.id, "role", "Other's own."); return {}; } } } },
 });
 `;
 
-async function probsBot(storage: "server" | "bot", roles = false): Promise<Record<string, string>> {
+async function probsBot(storage: "server" | "bot", flags = false): Promise<Record<string, string>> {
   const { files, modules } = await assembleTemplate([]);
-  return { ...files, "bot.ts": botTs([...modules, "probs", "other"], true, storage), "lib/probs/index.ts": PROBS, "lib/other/index.ts": other(roles) };
+  return { ...files, "bot.ts": botTs([...modules, "probs", "other"], true, storage), "lib/probs/index.ts": PROBS, "lib/other/index.ts": other(flags) };
 }
 
 function ok<T = any>(run: Run): T {
@@ -261,11 +277,14 @@ for (const storage of ["server", "bot"] as const) {
       });
       assert.deepEqual(discord(read.run), [], "no Discord call, though the texts name channels");
 
-      // The same purpose in the server's store too (a page's post): still one row, the newer.
+      // The same purpose in the server's store too (a page's post, refused another way): still one row, the newer.
+      rig.refuse.set(IDS.general, "the bot's Discord app lacks the Send Messages permission here (in this server, or this channel's permissions deny it)");
       ok(await rig.pageAs("owner", "method", "probs_post", { purpose: "live" }));
       if (storage === "server") assert.deepEqual([stored(IDS.guildA), stored(null)], [["alerts", "live", "role"], ["live"]]);
       read = await problems(rig);
       assert.deepEqual(read.rows.map(row => row.purpose).sort(), ["alerts", "live", "role"]);
+      assert.deepEqual(byPurpose(read.rows).live, ["no_permission", "The bot can't post in the channel: its role needs Send Messages (and Embed Links) there.", IDS.general], "the newer");
+      rig.refuse.set(IDS.general, NOT_ADDED);
 
       // The host's words kept as they are (as helpdesk's core.problem keeps them): its "channel <id> (#general)" is
       // "the channel" too, and the row has the id.
@@ -319,57 +338,95 @@ test("core.checkSetting on a page: the module's method takes a typed value as /s
 });
 
 // The server's channels, as listChannels gives them (the rig's test server lists none of its own): two text channels
-// and a voice one. Roles are the preview's (PREVIEW_ROLES).
-const VOICE = "200000000000000005", FOREIGN = "200000000000000099";
+// and a voice one, and no threads (Discord's listing has none). Threads are getChannel's: one of this server's, and
+// another server's. Roles are the preview's (PREVIEW_ROLES).
+const VOICE = "200000000000000005", FOREIGN = "200000000000000099", FOREIGN2 = "200000000000000098";
 const LISTED = [[IDS.general, "text"], [IDS.levels, "announcement"], [VOICE, "voice"]] as const;
-const MODERATOR = PREVIEW_ROLES[0]!.id, MEMBER = PREVIEW_ROLES[1]!.id;
+const THREAD = "200000000000000031", ELSEWHERE = "200000000000000032", STORED = "200000000000000033";
+const THREADS: Record<string, string> = { [THREAD]: IDS.guildA, [ELSEWHERE]: "100000000000000099" };
+const MODERATOR = PREVIEW_ROLES[0]!.id, MEMBER = PREVIEW_ROLES[1]!.id, MISSING = "400000000000000099", MISSING2 = "400000000000000098";
+/** A bot's own role in the server (Discord marks it managed): listRoles lists it, and the role picker never offers it. */
+const BOTS = "100000000000000019";
 
-test("core.checkSettingIn on a page: a channel or role is saved only when it is the server's (a channel the bot can see, of the setting's types), from one read; shape refusals ask nothing", options, async () => {
-  const listChannels = RecordingDiscordHost.prototype.listChannels;
+test("core.checkSettingIn on a page: a channel or role is saved only when it is the server's (a channel the bot can see, of the setting's types); what the setting holds is taken without a read, a new id one listing, and one not listed (a thread) is read alone, stopping at the first miss", options, async () => {
+  const { listChannels, getChannel, listRoles } = RecordingDiscordHost.prototype;
+  RecordingDiscordHost.prototype.listRoles = async function (guild) {
+    return [...await listRoles.call(this, guild), { id: BOTS, name: "Other bot", color: 0, position: 3, hoist: false, mentionable: false, managed: true, permissions: [] }];
+  };
   RecordingDiscordHost.prototype.listChannels = async function (guild) {
     return LISTED.map(([id, type], position) => ({ id, guild: String(guild ?? IDS.guildA), name: `c${position}`, type, topic: null, category: null, slowmode: 0, nsfw: false, position, overwrites: [] }));
   };
+  RecordingDiscordHost.prototype.getChannel = async function (channel) {
+    const guild = THREADS[channel];
+    if (!guild) return getChannel.call(this, channel);
+    // As getChannel asks of the bot first: `channels` or `manageChannels`.
+    requireCapability((this as unknown as { manifest: Record<string, boolean> }).manifest, ["channels", "manageChannels"], "getChannel");
+    return { id: channel, guild, name: "ops (staff) log", type: "thread", topic: null, category: null, slowmode: 0, nsfw: false, position: 0, overwrites: [] };
+  };
   try {
-    for (const roles of [false, true]) {
-      const files = await probsBot("server", roles);
-      if (!roles) assert.deepEqual((await checkBotClean(files, { pool })).problems, [], "checkSettingIn's value is the setting's own type");
+    for (const flags of [false, true]) {
+      const files = await probsBot("server", flags);
+      if (!flags) assert.deepEqual((await checkBotClean(files, { pool })).problems, [], "checkSettingIn's value is the setting's own type");
       const rig = await TemplateRig.start(files, pool);
       try {
         const save = (key: string, value: { id?: string; ids?: string[] } = {}) => rig.pageAs("manager", "method", "probs_save", { key, ...value });
         // The server's channels and roles it read (the gate's own read of the manager's permissions left out; without
         // the flag, the listRoles that is refused too).
-        const reads = (run: Run) => discord(run).filter(method => ["listChannels", "getRole", ...(roles ? ["listRoles"] : [])].includes(method));
+        const reads = (run: Run) => discord(run).filter(method => ["listChannels", "getChannel", "getRole", ...(flags ? ["listRoles"] : [])].includes(method));
         const yes = async (key: string, value: { id?: string; ids?: string[] }, saved: unknown, calls: string[]) => {
           const run = await save(key, value);
           assert.deepEqual(ok(run), { value: saved }, `${key} ${JSON.stringify(value)}`);
-          assert.deepEqual(reads(run), calls, `${key}: its reads`);
+          assert.deepEqual(reads(run), calls, `${key} ${JSON.stringify(value)}: its reads`);
         };
-        const no = async (key: string, value: { id?: string; ids?: string[] }, words: string, calls?: string[]) => {
+        const no = async (key: string, value: { id?: string; ids?: string[] }, words: string, calls: string[]) => {
           const run = await save(key, value);
           assert.equal(run.outcome.reason, "refused", run.outcome.error);
           assert.equal(run.outcome.error, words);
-          if (calls) assert.deepEqual(reads(run), calls, `${key}: its reads`);
+          assert.deepEqual(reads(run), calls, `${key} ${JSON.stringify(value)}: its reads`);
         };
-        const channel = "Alerts channel takes a channel of this server that the bot can see (text or announcement), or none.";
+        const alerts = "Alerts channel takes a channel of this server that the bot can see (text or announcement), or none.";
         await yes("alerts", { id: IDS.general }, IDS.general, ["listChannels"]);
+        await yes("alerts", { id: IDS.general }, IDS.general, []);
         await yes("alerts", { id: IDS.levels }, IDS.levels, ["listChannels"]);
-        await no("alerts", { id: VOICE }, channel, ["listChannels"]);
-        await no("alerts", { id: FOREIGN }, channel, ["listChannels"]);
+        await no("alerts", { id: VOICE }, alerts, ["listChannels"]);
+        // Not listed: read alone. Not a channel here, a thread where the setting takes none, another server's thread.
+        await no("alerts", { id: FOREIGN }, alerts, ["listChannels", "getChannel"]);
+        await no("alerts", { id: THREAD }, alerts, ["listChannels", "getChannel"]);
         await no("alerts", { id: "general" }, "Alerts channel takes a channel, or none.", []);
         await yes("alerts", {}, null, []);
         await yes("rooms", { ids: [IDS.general, VOICE] }, [IDS.general, VOICE], ["listChannels"]);
-        await no("rooms", { ids: [IDS.general, FOREIGN] }, "Rooms takes up to 3 channels of this server that the bot can see.");
+        // Two that aren't the server's: one read, then no.
+        await no("rooms", { ids: [IDS.general, FOREIGN, FOREIGN2] }, "Rooms takes up to 3 channels of this server that the bot can see.", ["listChannels", "getChannel"]);
         await yes("rooms", { ids: [] }, [], []);
-        // Roles: one listRoles read; without roles or moderation in the bot, one getRole each.
-        const roleReads = (n: number) => roles ? ["listRoles"] : Array.from({ length: n }, () => "getRole");
+
+        // Threads. One /settings saved (its picker offers threads; this one is archived or hidden since, so no read
+        // finds it): a page adds a channel beside it, or takes the channel out again, with no read of the thread.
+        const row = () => JSON.parse(rig.queryIn<{ value: string }>(IDS.guildA, "select value from core_settings where guild = ? and module = 'probs'", IDS.guildA)[0]!.value);
+        rig.execIn(IDS.guildA, "update core_settings set value = ? where guild = ? and module = 'probs'", JSON.stringify({ ...row(), chats: [STORED] }), IDS.guildA);
+        await yes("chats", { ids: [STORED, IDS.general] }, [STORED, IDS.general], ["listChannels"]);
+        await yes("chats", { ids: [STORED] }, [STORED], []);
+        // A new thread of this server: read on its own, which takes channels (or manageChannels).
+        const chats = "Chat channels takes up to 10 channels of this server that the bot can see (text, thread or voice).";
+        if (flags) await yes("chats", { ids: [STORED, THREAD] }, [STORED, THREAD], ["listChannels", "getChannel"]);
+        else await no("chats", { ids: [STORED, THREAD] }, chats, ["listChannels", "getChannel"]);
+        await no("chats", { ids: [STORED, ELSEWHERE] }, chats, ["listChannels", "getChannel"]);
+
+        // Roles: one listRoles read; without roles or moderation in the bot, one getRole each, stopping at the first miss.
+        const roleReads = (n: number) => flags ? ["listRoles"] : Array.from({ length: n }, () => "getRole");
         await yes("helper", { id: MODERATOR }, MODERATOR, roleReads(1));
-        await no("helper", { id: "400000000000000099" }, "Helper role takes a role of this server, or none.", roleReads(1));
+        await yes("helper", { id: MODERATOR }, MODERATOR, []);
+        await no("helper", { id: MISSING }, "Helper role takes a role of this server, or none.", roleReads(1));
         await yes("helpers", { ids: [MODERATOR, MEMBER] }, [MODERATOR, MEMBER], roleReads(2));
-        await no("helpers", { ids: [MEMBER, "400000000000000099"] }, "Helper roles takes up to 2 roles of this server.", roleReads(2));
+        await no("helpers", { ids: [MEMBER, MISSING] }, "Helper roles takes up to 2 roles of this server.", roleReads(1));
+        await no("helpers", { ids: [MISSING, MISSING2] }, "Helper roles takes up to 2 roles of this server.", roleReads(1));
         await no("helpers", { ids: [MODERATOR, MEMBER, IDS.guildA] }, "Helper roles takes up to 2 roles.", []);
-        assert.deepEqual(rig.queryIn<{ value: string }>(IDS.guildA, "select value from core_settings where guild = ? and module = 'probs'", IDS.guildA).map(row => JSON.parse(row.value)),
-          [{ alerts: null, rooms: [], helper: MODERATOR, helpers: [MODERATOR, MEMBER] }], "only what passed was saved");
+        // Never @everyone (the server's id), with no read; nor a role Discord marks managed, which only listRoles says
+        // (getRole doesn't). The same words.
+        await no("helper", { id: IDS.guildA }, "Helper role takes a role of this server, or none.", []);
+        await no("helpers", { ids: [MODERATOR, IDS.guildA] }, "Helper roles takes up to 2 roles of this server.", []);
+        if (flags) await no("helper", { id: BOTS }, "Helper role takes a role of this server, or none.", ["listRoles"]);
+        assert.deepEqual(row(), { alerts: null, rooms: [], helper: MODERATOR, helpers: [MODERATOR, MEMBER], chats: flags ? [STORED, THREAD] : [STORED] }, "only what passed was saved");
       } finally { rig.close(); }
     }
-  } finally { RecordingDiscordHost.prototype.listChannels = listChannels; }
+  } finally { Object.assign(RecordingDiscordHost.prototype, { listChannels, getChannel, listRoles }); }
 });
