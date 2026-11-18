@@ -99,6 +99,8 @@ export const DENY_ALL_CHUNK = 1_000;
 export const DENY_ALL_MOST = 20_000;
 
 const quote = (text: string) => `“${text}”`;
+/** A quote that ends a sentence: its own last stop is the sentence's (“Read the rules.”), else one after it (“ok”.). */
+const quoted = (text: string) => (/[.!?…][)"'’”]*$/.test(text.trim()) ? quote(text) : `${quote(text)}.`);
 const number = (count: number) => count.toLocaleString("en-US");
 const they = (count: number) => (count === 1 ? "is" : "are");
 
@@ -121,7 +123,7 @@ export const TEXT = {
   alreadyMinecraft: (name: string) => `Your Minecraft name is **${name}**.`,
   updateRoles: "Update my roles", changeAccount: "Change account", linkOther: "Link a different account", linkMinecraft: "Link my Minecraft name",
   waiting: "Staff haven't looked at your request yet. You'll see the server as soon as they let you in. You don't need to stay here.",
-  turnedAway: (reason: string | null) => `Staff couldn't let you in.${reason ? ` They said ${quote(reason)}.` : ""} If you think this is a mistake, ask a staff member.`,
+  turnedAway: (reason: string | null) => `Staff couldn't let you in.${reason ? ` They said ${quoted(reason)}` : ""} If you think this is a mistake, ask a staff member.`,
   onBreak: (until: string) => `Take a short break. You can try again ${until}.`,
   welcomeBack: "Welcome back! You're in.",
   beforeSetup: "You're in. Thanks for being here before verification started.",
@@ -176,7 +178,7 @@ export const TEXT = {
   reviewTitle: (name: string) => `${name} is waiting to get in`,
   reviewWho: (mention: string, made: string, joined: string | null) => `${mention}. Their Discord account was made ${made} ago.${joined ? ` They joined ${joined} ago.` : ""}`,
   reviewWhy: (reasons: string) => `Staff are checking because ${reasons}.`,
-  reviewAnswer: (question: string, answer: string) => `They were asked ${quote(question)} and answered ${quote(answer)}.`,
+  reviewAnswer: (question: string, answer: string) => `They were asked ${quote(question)} and answered ${quoted(answer)}`,
   reviewRoblox: (name: string, rank: string | null) => `Their Roblox account is **${name}**${rank ? `, ${rank}` : ""}.`,
   reviewLeft: "They left the server.",
   reasons: {
@@ -206,7 +208,7 @@ export const TEXT = {
   /** Deny's "Also remove them" that Camel's app's kick limit stopped: `used` is TEXT.kickLimit's words (kicks.ts, kickLimitWords). */
   deniedNotRemoved: (used: string) => `Turned away, but not removed from the server. ${used}`,
   letIn: (staff: string, when: string) => `✅ ${staff} let them in ${when}.`,
-  saidNo: (staff: string, when: string, reason: string | null) => `🛑 ${staff} said no ${when}.${reason ? ` They were told ${quote(reason)}.` : ""}`,
+  saidNo: (staff: string, when: string, reason: string | null) => `🛑 ${staff} said no ${when}.${reason ? ` They were told ${quoted(reason)}` : ""}`,
   alreadyLetIn: (staff: string) => `${staff} already let them in.`,
   alreadySaidNo: (staff: string) => `${staff} already said no.`,
   leftServer: "They left the server. If they come back, they'll get in with one tap.",
@@ -227,7 +229,7 @@ export const TEXT = {
   recordVerified: (ago: string, how: string) => `Verified ${ago} ago ${how}.`,
   recordLetIn: (staff: string) => `Let in by ${staff}.`,
   recordWaiting: (since: string) => `Waiting for staff since ${since}.`,
-  recordTurnedAway: (staff: string, reason: string | null) => `Turned away by ${staff}.${reason ? ` They said ${quote(reason)}.` : ""}`,
+  recordTurnedAway: (staff: string, reason: string | null) => `Turned away by ${staff}.${reason ? ` They said ${quoted(reason)}` : ""}`,
   recordRemoved: "Their verification was removed. They verify again from the start.",
   recordNone: "Hasn't verified.",
   recordMisses: (count: number) => `Misses today: ${count}.`,
@@ -251,7 +253,7 @@ export const TEXT = {
     emoji: (who: string, made: string) => `✅ ${who} verified by tapping the emoji. Account made ${made} ago.`,
     button: (who: string, made: string) => `✅ ${who} verified by pressing Verify. Account made ${made} ago.`,
     roblox: (who: string, name: string) => `✅ ${who} verified with Roblox **${name}**.`,
-    question: (who: string, answer: string) => `✅ ${who} verified with an answer. They wrote ${quote(answer)}.`,
+    question: (who: string, answer: string) => `✅ ${who} verified with an answer. They wrote ${quoted(answer)}`,
     minecraft: (who: string, name: string) => `✅ ${who} verified with Minecraft **${name}** (claimed).`,
     returning: (who: string) => `↩️ ${who} came back and got in with one tap.`,
     beforeSetup: (who: string) => `↩️ ${who} was here before verification and got in with one tap.`,
@@ -259,7 +261,7 @@ export const TEXT = {
     letIn: (staff: string, who: string) => `✅ ${staff} let in ${who}.`,
     waiting: (who: string, reason: string) => `👀 ${who} is waiting for staff because ${reason}.`,
     missedEmoji: (who: string, until: string) => `❌ ${who} missed the emoji 3 times. They can try again ${until}.`,
-    denied: (staff: string, who: string, reason: string | null) => `🛑 ${staff} turned away ${who}.${reason ? ` They said ${quote(reason)}.` : ""}`,
+    denied: (staff: string, who: string, reason: string | null) => `🛑 ${staff} turned away ${who}.${reason ? ` They said ${quoted(reason)}` : ""}`,
     removed: (who: string, why: string) => `👢 ${who} was removed from the server. ${why}.`,
     /** A removal Camel's app's limit stopped: `used` is TEXT.kickLimit's words (kicks.ts, kickLimitWords). */
     notRemoved: (who: string, used: string) => `⚠️ ${who} wasn't removed from the server. ${used}`,
@@ -376,11 +378,20 @@ export const TEXT = {
   pageWaiting: (count: number) => `${count} waiting for staff now.`,
   pageNeverVerified: (count: number) => `Joined in the last 7 days but never verified: ${count}.`,
   noStaffChannel: (count: number) => `${count} ${count === 1 ? "person is" : "people are"} waiting for staff, and no staff channel is set.`,
-  panelGone: (setup: string) => `I couldn't change the Verify button's message. Run /${setup} and press Post it again.`,
-  roleProblem: (role: string) => `I couldn't give ${role}. In Server Settings > Roles, drag the bot's role above ${role}, and check it has Manage Roles.`,
+  panelGone: (setup: string) => `The bot couldn't change the Verify button's message. Run /${setup} and press Post it again.`,
+  roleProblem: (role: string) => `The bot couldn't give ${role}. In Server Settings > Roles, drag the bot's role above it, and check the bot has Manage Roles.`,
   roleTooStrong: (role: string) => `${role} can manage the server or ban people. People who pass would get that too. Choose a role that only opens the server.`,
   roleManaged: (role: string) => `${role} is managed by an integration, so nobody can give it. Choose another role.`,
   roleIsStaff: (role: string) => `${role} is a staff role here. Choose a role that only opens the server.`,
+  /**
+   * General's staff roles include a role verification gives (/settings can save that, so settingsChanged says it as a
+   * problem until they no longer overlap). `which` is "the Verified role", "an Also give role" or "the Unverified role".
+   */
+  overlap: { verifiedRole: "the Verified role", alsoGive: "an Also give role", unverifiedRole: "the Unverified role" },
+  recheckFixed: "Staff roles and the roles verification gives no longer overlap.",
+  /** Core's own words for a Recheck with nothing to resume. */
+  recheckLater: "Cleared: the bot tries again next time.",
+  staffOverlap: (which: string) => `Staff roles include ${which}, so everyone who verifies counts as staff. Pick other staff roles in /settings under General.`,
   roleStaffPowers: (role: string) => `${role} gives staff powers, like kicking, timeouts, or managing messages, roles or channels. People who pass would get that too. Choose a role that only opens the server.`,
 };
 
@@ -394,6 +405,11 @@ const people = (count: number) => `${number(count)} ${count === 1 ? "person" : "
  */
 export const PAGE = {
   setup: (setup: string) => `Not set up yet. Run /${setup} in Discord, in the channel where the Verify button should go.`,
+  /** A server set up before that lost a part: what's missing, and the next step. */
+  stopped: {
+    role: (setup: string) => `Verification has stopped. It has no Verified role. Pick one in Settings under Roles, or run /${setup} in Discord.`,
+    panel: (setup: string) => `The Verify button isn't posted, so nobody new can verify. Run /${setup} in Discord, in the channel where it should go.`,
+  },
   /** A new server's page, before the module's tables exist: the same steps, without the command as this bot names it. */
   setupNew: "Not set up yet. In Discord, run the bot's verification setup command in the channel where the Verify button should go.",
   help: (pending: string, lookup: string) => `Staff without Manage Server use the cards, /${pending} and /${lookup}.`,
@@ -401,12 +417,14 @@ export const PAGE = {
   oldest: (wait: string) => `Longest wait ${wait}`,
   never: (count: number) => `${people(count)} joined in the last 7 days and never pressed Verify.`,
 
-  raidStarted: (ago: string, reason: string) => `Started ${ago} ago.${reason ? ` ${reason}` : ""}`,
+  /** "5 minutes ago", or "just now" under a minute: `span` never says less than a minute. */
+  ago: (span: string | null) => (span ? `${span} ago` : "just now"),
+  raidStarted: (ago: string, reason: string) => `Started ${ago}.${reason ? ` ${reason}` : ""}`,
   raidEnds: (left: string) => `It ends by itself in ${left} if things calm down.`,
-  denyAllTitle: (count: number) => `Deny all ${count} waiting?`,
-  denyAllLabel: (count: number) => `Deny all ${count} waiting`,
-  denyAllLine: (reason: string) => `They'll be told “${reason}” Anyone who starts waiting after this opened keeps waiting.`,
-  quietHint: (at: number) => `Raid mode turns on at ${at}.`,
+  denyAllTitle: (count: number) => (count === 1 ? "Deny the one person waiting?" : `Deny all ${number(count)} waiting?`),
+  denyAllLabel: (count: number) => (count === 1 ? "Deny the one person waiting" : `Deny all ${number(count)} waiting`),
+  denyAllLine: (reason: string) => `They'll be told “${reason}” Anyone who starts waiting after you opened this keeps waiting.`,
+  quietHint: (at: number) => `Raid mode turns on by itself at ${at}.`,
   quietManual: "Raid mode at is 0, so raid mode only turns on when staff turn it on.",
 
   account: (made: string, joined: string | null) => `Account made ${made} ago.${joined ? ` Joined ${joined} ago.` : ""}`,
@@ -416,8 +434,22 @@ export const PAGE = {
   roblox: (name: string, rank: string | null) => `Their Roblox account is ${name}${rank ? `, ${rank}` : ""}.`,
   minecraft: (name: string, edition: string) => `${name} (${edition}, claimed)`,
   question: (question: string) => `They were asked “${question}”`,
-  misses: (count: number) => `Missed ${count} ${count === 1 ? "time" : "times"} in the last 24 hours.`,
-  onBreak: (left: string) => `On a break. They can try again in ${left}.`,
+  misses: (count: number) => `Missed ${count} ${count === 1 ? "time" : "times"} in the last 24 hours`,
+  /**
+   * Where the misses were, after `misses`: known from their open step while they're part-way (a day at most), for this
+   * try's misses. All of them ("…, both at the emoji."), the last few ("… The last 2 were at the emoji."), or not known.
+   */
+  missesAt: {
+    emoji: "at the emoji", question: "at the question",
+    all: (count: number, where: string) => `, ${count === 1 ? "" : count === 2 ? "both " : "all "}${where}.`,
+    last: (count: number, where: string) => `. ${count === 1 ? "The last one was" : `The last ${count} were`} ${where}.`,
+    mixedAll: (emoji: number, question: number) => `, ${emoji} at the emoji and ${question} at the question.`,
+    mixedLast: (count: number, emoji: number, question: number) => `. Of the last ${count}, ${emoji} ${emoji === 1 ? "was" : "were"} at the emoji and ${question} at the question.`,
+    unknown: ". Which step is kept only while they're part-way, for a day at most.",
+  },
+  onBreak: (left: string) => `A break after too many misses. They can try again in ${left}.`,
+  /** Deny's window when the bot can't remove anyone (no KICKS): how to do it. */
+  removeHow: (moderation: boolean) => `Turning them away doesn't remove them from the server. To remove them, right-click their name in Discord and pick Kick${moderation ? ", or use the bot's moderation commands" : ""}.`,
   denials: (count: number) => `Turned away ${count} times.`,
   /** Waiting's row, for someone staff turned away before. */
   denialsBefore: (count: number) => (count === 1 ? "Turned away once before." : `Turned away ${count} times before.`),
@@ -429,10 +461,10 @@ export const PAGE = {
   joined: "Someone who joined",
   /** The Verify panel's preview on a new server, before the bot has read the server's name. */
   yourServer: "your server",
-  /** Settings' staff roles, read-only (General's, shared by the whole bot). */
-  staffRolesAre: (names: readonly string[]) => `${and(names)}.`,
-  staffRolesNone: "None set.",
-  staffRolesUnread: "The bot couldn't read the server's roles just now. Reload the page to see them.",
+  staffRoles: "Staff roles",
+  /** The module's own problems that the page can fix: the panel's message, and staff roles that overlap (TEXT.staffOverlap). */
+  problemPanel: (setup: string) => `The bot couldn't change the Verify button's message. Press Post the Verify button again in Settings, or run /${setup} in Discord.`,
+  problemStaff: (which: string) => `Staff roles include ${which}, so everyone who verifies counts as staff. Pick other staff roles in Settings, under Staff.`,
   problemPost: "Discord refused the bot's message in the channel. Check the bot's permissions there, or pick another channel in Settings.",
   /** A refused post's problem line by core's kind, in the page's words (core's own name the channel with a colon join). */
   problemKind: {
@@ -452,32 +484,31 @@ export const PAGE = {
    * Where someone stopped (their open step), and the Stopped at filter's choices. A step is kept a day, so with none
    * the row says why: "none" is between steps (under a day) or "old" (no longer kept).
    */
-  step: { any: "Anywhere", emoji: "The emoji", question: "The question", agree: "The rules", roblox: "Linking Roblox", minecraft: "Their Minecraft name", break: "On a break", none: "Not known" },
+  step: { any: "Anywhere", emoji: "The emoji", question: "The question", agree: "The rules", roblox: "Linking Roblox", minecraft: "Their Minecraft name", break: "Break after misses", none: "Not known" },
   stepCell: { none: "Between steps", old: "Not kept past a day" },
   /** The same steps inside a sentence ("stopped at the emoji"). */
   stoppedAt: { emoji: "the emoji", question: "the question", agree: "the rules", roblox: "linking Roblox", minecraft: "their Minecraft name" } as Record<string, string>,
   by: {
     denied: (who: string) => `Turned away by ${who}.`, removed: (who: string) => `Verification removed by ${who}.`,
-    /** A turned-away row with a reason: the quote under it is what they see. */
-    deniedSeen: (who: string) => `Turned away by ${who}. They see this when they press Verify.`,
   },
 
   status: {
     /** Why they wait is the window's own line (why_line). */
-    waiting: (wait: string) => `Waiting for staff for ${wait}.`,
-    denied: (who: string, ago: string) => `Turned away by ${who} ${ago} ago.`,
+    /** `wait` is null under a minute. Every `ago` is PAGE.ago's ("5 minutes ago", "just now"). */
+    waiting: (wait: string | null) => (wait ? `Waiting for staff for ${wait}.` : "Started waiting for staff just now."),
+    denied: (who: string, ago: string) => `Turned away by ${who} ${ago}.`,
     removed: TEXT.recordRemoved,
-    verified: (ago: string, how: string) => `Verified ${ago} ago${how ? ` ${how}` : ""}.`,
-    letIn: (who: string, ago: string) => `Let in by ${who} ${ago} ago.`,
+    verified: (ago: string, how: string) => `Verified ${ago}${how ? ` ${how}` : ""}.`,
+    letIn: (who: string, ago: string) => `Let in by ${who} ${ago}.`,
     away: (who: string) => `Let in by ${who} while they were away. They get in with one tap when they come back.`,
-    started: (ago: string) => `Pressed Verify ${ago} ago and didn't finish.`,
-    stopped: (ago: string, at: string) => `Pressed Verify ${ago} ago and stopped at ${at}.`,
-    onBreak: (ago: string) => `Pressed Verify ${ago} ago and missed too many times.`,
-    startedOld: (ago: string) => `Pressed Verify ${ago} ago. Where they stopped isn't kept past a day.`,
+    started: (ago: string) => `Pressed Verify ${ago} and didn't finish.`,
+    stopped: (ago: string, at: string) => `Pressed Verify ${ago} and stopped at ${at}.`,
+    onBreak: (ago: string) => `Pressed Verify ${ago} and missed too many times.`,
+    startedOld: (ago: string) => `Pressed Verify ${ago}. Where they stopped isn't kept past a day.`,
     hasRole: "Has the Verified role.",
     none: "Hasn't pressed Verify.",
     notIn: "They aren't in the server.",
-    left: (ago: string) => `They left the server ${ago} ago.`,
+    left: (ago: string) => `They left the server ${ago}.`,
   },
   missing: {
     notStaff: "You can read this because you made or edit the bot. To act here, you need Manage Server in this server.",
@@ -508,7 +539,11 @@ export const PAGE = {
       const role = name ? `The ${name} role` : "That role";
       return why === "staff" ? TEXT.roleIsStaff(role) : why === "managed" ? TEXT.roleManaged(role) : why === "powers" ? TEXT.roleStaffPowers(role) : TEXT.roleTooStrong(role);
     },
-    staffRolesHere: "Staff roles are changed in Discord, in /settings under General. Nothing was saved.",
+    /** A staff role that verification gives (security ruling 18): everyone who passes would be staff. */
+    staffGiven: (which: string) => `Staff roles can't include ${which}, or everyone who verifies would count as staff. Pick staff roles of their own. Nothing was saved.`,
+    staffRoles: "Those staff roles couldn't be saved. Reload the page and pick them again.",
+    /** One of the roles verification gives is a staff role now: `which` is TEXT.overlap's. */
+    isStaff: (which: string) => `${which.charAt(0).toUpperCase()}${which.slice(1)} is a staff role, so everyone who verifies would count as staff. Pick another role, or other staff roles under Staff. Nothing was saved.`,
     reload: "This page is out of date. Reload it and try again.",
     busy: "Discord didn't answer. Try again in a minute.",
   },

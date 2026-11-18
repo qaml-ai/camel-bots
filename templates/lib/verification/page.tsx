@@ -5,30 +5,11 @@ export default (
     <Section tone="warning" when={bot.data("verification_overview").setup_line}>
       <Text>{bot.data("verification_overview").setup_line}</Text>
     </Section>
-    <Section title="Needs fixing" when={bot.data("verification_overview").problems}>
-      <List of={bot.data("verification_overview").problems}>
-        {(row) => (
-          <Section>
-            <Text>{row.text}</Text>
-            <Text size="sm" tone="muted" format="channel" when={row.channel}>{row.channel}</Text>
-          </Section>
-        )}
-      </List>
-    </Section>
-
-    <Section columns={4}>
-      <Stat label="Waiting for staff" value={bot.data("verification_overview").waiting} format="number" hint={bot.data("verification_overview").oldest_line} />
-      <Stat label="Got in, 24 hours" value={bot.data("verification_overview").passed} format="number" />
-      <Stat label="Didn't finish, 24 hours" value={bot.data("verification_overview").unfinished} format="number" />
-      <Stat label="Missed the check, 24 hours" value={bot.data("verification_overview").missed} format="number" />
-    </Section>
-    <Text size="sm" tone="muted" when={bot.data("verification_overview").help_line}>{bot.data("verification_overview").help_line}</Text>
-
     <Section title="Raid mode is on" tone="danger" when={bot.data("verification_overview").raid}>
       <Text>{bot.data("verification_overview").raid.started_line}</Text>
       <Text>{bot.data("verification_overview").raid.mode_line}</Text>
       <Text>{bot.data("verification_overview").raid.ends_line}</Text>
-      <Text size="sm" tone="muted">If this was a rush of real people, end it and raise Raid mode at in Settings.</Text>
+      <Text size="sm" tone="muted">If these are real people, end it and set a higher Raid mode at, in Settings.</Text>
       <Button action={bot.method("verification_act")} args={{ action: "raid_end" }} label="End raid mode"
         confirm="This ends raid mode for every module of the bot.">
         <Text title>End raid mode?</Text>
@@ -39,11 +20,31 @@ export default (
         <Text title>Keep raid mode on for 2 hours?</Text>
       </Button>
       <Button action={bot.method("verification_act")} args={{ action: "deny_all", before: bot.data("verification_overview").newest_wait_at }}
-        label="Deny everyone waiting" tone="danger" when={bot.data("verification_overview").raid.can_deny_all}
-        confirm="Staff can let any of them try again with Reset, in Turned away.">
+        label={bot.data("verification_overview").raid.deny_all_label} tone="danger" when={bot.data("verification_overview").raid.deny_all_label}
+        confirm="This turns away everyone waiting." submit="Turn them away">
         <Text title>{bot.data("verification_overview").deny_all_title}</Text>
         <Text>{bot.data("verification_overview").deny_all_line}</Text>
+        <Text size="sm" tone="muted">Nobody is removed from the server. Staff can let any of them try again with Reset, in Turned away.</Text>
       </Button>
+    </Section>
+
+    <Section title="Needs fixing" when={bot.data("verification_overview").problems}>
+      <List of={bot.data("verification_overview").problems}>
+        {(row) => (
+          <Section>
+            <Text tone="warning">{row.text}</Text>
+            <Text size="sm" format="channel" when={row.channel}>{row.channel}</Text>
+            <Text size="sm" tone="muted" format="relative">{row.at}</Text>
+          </Section>
+        )}
+      </List>
+    </Section>
+
+    <Section columns={4}>
+      <Stat label="Waiting for staff" value={bot.data("verification_overview").waiting} format="number" hint={bot.data("verification_overview").oldest_line} />
+      <Stat label="Got in, 24 hours" value={bot.data("verification_overview").passed} format="number" />
+      <Stat label="Didn't finish, 24 hours" value={bot.data("verification_overview").unfinished} format="number" />
+      <Stat label="Missed the check, 24 hours" value={bot.data("verification_overview").missed} format="number" />
     </Section>
 
     <Section when={bot.data("verification_overview").quiet}>
@@ -65,16 +66,16 @@ export default (
         <Text tone="muted">Oldest first. Approve or deny each one.</Text>
         <Button action={bot.method("verification_act")} args={{ action: "deny_all", before: bot.data("verification_overview").newest_wait_at }}
           label={bot.data("verification_overview").deny_all_label} tone="danger" when={bot.data("verification_overview").deny_all_label}
-          confirm="Staff can let any of them try again with Reset, in Turned away.">
+          confirm="This turns away everyone waiting, not only the ones your search or Account age shows." submit="Turn them away">
           <Text title>{bot.data("verification_overview").deny_all_title}</Text>
-          <Text>This turns away everyone waiting, not only the ones your search or Account age shows.</Text>
           <Text>{bot.data("verification_overview").deny_all_line}</Text>
+          <Text size="sm" tone="muted">Nobody is removed from the server. Staff can let any of them try again with Reset, in Turned away.</Text>
         </Button>
         <List of={bot.data("verification_people", { view: "waiting" }).rows} paged limit={10} opens="person" search="Search by name or ID"
           filters={[{ name: "age", label: "Account age", choices: [
             { label: "Any age", value: "any" }, { label: "Under a day", value: "day" }, { label: "Under 7 days", value: "week" },
             { label: "Under 30 days", value: "month" }, { label: "30 days or older", value: "older" }] }]}
-          empty="Nobody is waiting for staff. People the checks send to staff show up here.">
+          empty="Nobody waiting here. People the checks send to staff show up here, and staff without Manage Server see them in Discord.">
           {(row) => (
             <Section>
               <Person name={row.name} avatar={row.avatar} time={row.at} />
@@ -91,6 +92,7 @@ export default (
                 <Text title>Turn {row.name} away?</Text>
                 <Field name="reason" label="Reason (they'll see it)" type="text" multiline max={200} hint="Without one, they're told staff couldn't let them in." />
                 <Field name="remove" label="Also remove them from the server" type="boolean" when={row.can_kick} hint="Someone removed gets no ping." />
+                <Text size="sm" tone="muted" when={row.remove_line}>{row.remove_line}</Text>
               </Button>
             </Section>
           )}
@@ -113,12 +115,12 @@ export default (
             { key: "account_age", label: "Account age" },
             { key: "misses", label: "Misses, 24 hours", format: "number" },
           ]}
-          empty="Nobody stopped part-way in this time. Pick a longer time to see more." />
+          empty="Nobody stopped part-way in this time." />
         <Text size="sm" tone="muted" when={bot.data("verification_overview").never_line}>{bot.data("verification_overview").never_line}</Text>
       </Tab>
 
       <Tab title="Turned away">
-        <Text tone="muted">Who staff turned away, or took verification from. Reset lets them try again.</Text>
+        <Text tone="muted">Who staff turned away, or took verification from. They see the quoted reason when they press Verify. Reset lets them try again.</Text>
         <List of={bot.data("verification_people", { view: "turned" }).rows} paged limit={10} opens="person" search="Search by name or ID"
           filters={[{ name: "show", label: "Show", choices: [
             { label: "Turned away", value: "denied" }, { label: "Verification removed", value: "removed" }] }]}
@@ -168,8 +170,8 @@ export default (
               hint="Easy for a person, useful for staff to read, hard for a script." />
             <Field name="goodAnswer" label="What counts as a good answer" type="text" max={300} default={bot.data("verification_overview").settings.goodAnswer}
               hint="Empty means any real answer. For example, “It mentions Minecraft.”" />
-            <Field name="verification_newAccounts" label="New accounts" type="duration" min={0} max={31536000000} required
-              default={bot.data("verification_overview").settings.verification_newAccounts} hint="Accounts younger than this also answer the question. 0 means never." />
+            <Field name="verification_newAccounts" label="Ask the question to accounts under" type="duration" min={0} max={31536000000} required
+              default={bot.data("verification_overview").settings.verification_newAccounts} hint="They answer the question as well as the check. 0 means never." />
             <Field name="checkNames" label="Check names" type="boolean" default={bot.data("verification_overview").settings.checkNames}
               hint="Names that pretend to be staff or advertise go to staff." />
             <Field name="agreeRules" label="Agree to the rules" type="boolean" default={bot.data("verification_overview").settings.agreeRules}
@@ -191,17 +193,16 @@ export default (
             <Field name="review" label="Staff review" type="select" default={bot.data("verification_overview").settings.review}
               choices={[{ label: "When the checks aren't sure", value: "unsure" }, { label: "Never", value: "never" }, { label: "Everyone", value: "everyone" }]}
               hint="A person looks at the unclear cases only." />
-            <Field name="verification_staffYounger" label="Staff check accounts younger than" type="duration" min={0} max={31536000000} required
-              default={bot.data("verification_overview").settings.verification_staffYounger} hint="Holds brand-new accounts for staff. 0 means off." />
+            <Field name="verification_staffYounger" label="Staff let in accounts under" type="duration" min={0} max={31536000000} required
+              default={bot.data("verification_overview").settings.verification_staffYounger} hint="They wait until staff let them in, or with Staff review on Never, until they're old enough. 0 means off." />
             <Field name="verification_staffChannel" label="Staff channel" type="channel" channelTypes={["text"]}
               default={bot.data("verification_overview").settings.verification_staffChannel} hint="Reviews and raid alerts." />
+            <Field name="verification_staffRoles" label="Staff roles" type="role" multiple max={25}
+              default={bot.data("verification_overview").settings.verification_staffRoles} hint="Who may let people in from the cards, besides anyone with a moderator permission. Shared by the whole bot." />
             <Field name="verification_logChannel" label="Log channel" type="channel" channelTypes={["text"]}
               default={bot.data("verification_overview").settings.verification_logChannel} hint="Every pass, miss and decision." />
           </Form>
-          <Section title="Staff roles">
-            <Text>{bot.data("verification_overview", { part: "staff" }).staff_line}</Text>
-            <Text size="sm" tone="muted">They let people in from the cards, as does anyone with a moderator permission. Staff roles are shared by every part of the bot. Change them in Discord, in /settings under General.</Text>
-          </Section>
+          <Text size="sm" tone="muted">{bot.data("verification_overview").help_line}</Text>
         </Section>
 
         <Section title="Roles">
@@ -218,19 +219,21 @@ export default (
         <Section title="The Verify button">
           <Form action={bot.method("verification_settings")} args={{ part: "panel" }} submit="Save">
             <Field name="panelMessage" label="Panel message" type="text" multiline max={1000} default={bot.data("verification_overview").settings.panelMessage}
-              hint="{server} is the server's name. The panel in Discord changes when you save." />
+              hint="{server} is the server's name. ## makes a big line, -# a small one. The posted panel changes when you save." />
             <Message of={bot.data("verification_overview").panel} live />
           </Form>
           <Form action={bot.method("verification_settings")} args={{ part: "arrival" }} submit="Save">
             <Field name="verification_sendTo" label="Send them to" type="channel" default={bot.data("verification_overview").settings.verification_sendTo}
-              hint="Named in the You're in message." />
+              hint="Named in the “You're in” message." />
             <Field name="beforeSetup" label="Members from before setup skip it" type="boolean" default={bot.data("verification_overview").settings.beforeSetup}
               hint="One tap for people already here." />
           </Form>
+          <Section title="Posted in" fact when={bot.data("verification_overview").set_up}>
+            <Text format="channel">{bot.data("verification_overview").panel_channel}</Text>
+          </Section>
           <Button action={bot.method("verification_act")} args={{ action: "post_panel" }} label="Post the Verify button again"
-            when={bot.data("verification_overview").set_up} confirm="A new panel goes in the verify channel. The old one stays until you delete it.">
+            when={bot.data("verification_overview").set_up} confirm="A new panel goes in the same channel. The old one stays until you delete it." submit="Post it">
             <Text title>Post the Verify button again?</Text>
-            <Text size="sm" tone="muted" format="channel">{bot.data("verification_overview").panel_channel}</Text>
           </Button>
         </Section>
 
@@ -240,7 +243,7 @@ export default (
               hint="New accounts (under 30 days) starting to verify within 2 minutes. Three times as many of any age count too. 0 means only by hand." />
             <Field name="raidMode" label="When raid mode is on" type="select" default={bot.data("verification_overview").settings.raidMode}
               choices={[{ label: "Stricter", value: "stricter" }, { label: "Staff check everyone", value: "staff" }, { label: "Pause", value: "pause" }]}
-              hint="Stricter keeps real people coming in." />
+              hint="Stricter means everyone answers the question and accounts under 7 days wait for staff, so real people keep coming in." />
             <Field name="verification_raidLasts" label="Raid mode lasts" type="duration" min={300000} max={86400000} required
               default={bot.data("verification_overview").settings.verification_raidLasts} hint="How long it stays on after the last burst." />
           </Form>
@@ -324,6 +327,7 @@ export default (
             <Text title>Turn {row.name} away?</Text>
             <Field name="reason" label="Reason (they'll see it)" type="text" multiline max={200} hint="Without one, they're told staff couldn't let them in." />
             <Field name="remove" label="Also remove them from the server" type="boolean" when={row.can_kick} hint="Someone removed gets no ping." />
+            <Text size="sm" tone="muted" when={bot.data("verification_person", { member: row.user_id }).remove_line}>{bot.data("verification_person", { member: row.user_id }).remove_line}</Text>
           </Button>
           <Button action={bot.method("verification_act")} args={{ action: "verify", member: row.user_id }} label="Verify now"
             when={bot.data("verification_person", { member: row.user_id }).can_verify} />

@@ -135,13 +135,45 @@ export async function roleRefusal(ctx: Ctx, core: VerificationCore, guild: strin
 
 /**
  * What a settings change does, for /settings and the page's settings method alike: the panel follows its words and
- * kind, a Verified or Also give role with staff powers is undone, and with CHANNELS the verify channel's hiding.
+ * kind, a Verified, Also give or Unverified role with staff powers (or that is a staff role) is undone, staff roles that
+ * include one of those are a problem until they don't, and with CHANNELS the verify channel's hiding.
  */
 export async function settingsChanged(guild: string, changed: readonly string[], ctx: Ctx, core: VerificationCore): Promise<void> {
   const panel = ["panelMessage", "robloxRequired", "minecraftRequired"] as const;
   if (changed.some(key => (panel as readonly string[]).includes(key))) await editPanel(ctx, core, guild);
-  if (changed.some(key => key === "verifiedRole" || key === "alsoGive" || key === "unverifiedRole")) await refuseStrongRoles(ctx, core, guild);
+  const given = changed.some(key => (GIVEN as readonly string[]).includes(key));
+  if (given) await refuseStrongRoles(ctx, core, guild);
+  // /settings' General page can save staff roles that include one of these, and core takes them: said, not undone.
+  if (given || changed.includes("core.staffRoles")) await staffOverlap(core, guild);
   if (CHANNELS && changed.some(key => key === "hideVerify" || key === "core.staffRoles")) await verifyChannelChanged(ctx, core, guild);
+}
+
+/** The roles a pass (or, for the Unverified role, a join) hands out: none of them may be a staff role. */
+const GIVEN = ["verifiedRole", "alsoGive", "unverifiedRole"] as const;
+
+/** Which of the roles verification gives is one of `staff` (the Verified role first), or null. No Discord read. */
+export function overlapOf(settings: VerificationSettings, staff: readonly string[]): (typeof GIVEN)[number] | null {
+  if (settings.verifiedRole && staff.includes(settings.verifiedRole)) return "verifiedRole";
+  if (settings.alsoGive.some(role => staff.includes(role))) return "alsoGive";
+  if (settings.unverifiedRole && staff.includes(settings.unverifiedRole)) return "unverifiedRole";
+  return null;
+}
+
+/**
+ * General's staff roles against the roles verification gives: a problem (on /settings and the page) while they share
+ * one, so everyone who verifies counts as staff, cleared once they don't. The words for it: TEXT.staffOverlap.
+ */
+export async function staffOverlap(core: VerificationCore, guild: string): Promise<string | null> {
+  const which = overlapOf(await core.settings(guild), await core.staffRoles(guild));
+  const text = which ? TEXT.staffOverlap(TEXT.overlap[which]) : null;
+  await core.problem(guild, "staff-roles", text);
+  return text;
+}
+
+/** /settings' Recheck on one of verification's problems: staff roles are checked again now; the rest, as core says. */
+export async function recheck(guild: string, purpose: string, _ctx: Ctx, core: VerificationCore): Promise<string> {
+  if (purpose !== "staff-roles") return TEXT.recheckLater;
+  return (await staffOverlap(core, guild)) ?? TEXT.recheckFixed;
 }
 
 /**

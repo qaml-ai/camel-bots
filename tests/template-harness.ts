@@ -286,7 +286,7 @@ export const PICKER_FIELDS: Readonly<Record<string, Readonly<Record<string, stri
   verification: {
     verification_rulesChannel: "rulesChannel", verification_staffChannel: "staffChannel", verification_logChannel: "logChannel",
     verification_verifiedRole: "verifiedRole", verification_alsoGive: "alsoGive", verification_unverifiedRole: "unverifiedRole",
-    verification_sendTo: "sendTo",
+    verification_sendTo: "sendTo", verification_staffRoles: "core.staffRoles",
   },
   helpdesk: { helpdesk_channel: null, helpdesk_helpChannels: "helpChannels", helpdesk_staffChannel: "staffChannel", helpdesk_pingRole: "pingRole" },
 };
