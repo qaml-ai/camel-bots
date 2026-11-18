@@ -1,0 +1,610 @@
+// Tickets' dashboard reads and actions. Managers read every type; actions check the ticket's staff again.
+// Cards and pages share staff.ts, close.ts and setup.ts. Only PAGE supplies the page's words.
+import type { Ctx, FetchedMessage, JsonSchema } from "camel-bots";
+import { fitText, formatNumber, isBusy, joinList, localDate, roleMention, userMention, zonedParts, zonedTime, type ModuleUi, type PageCaller } from "../core/index.ts";
+import { CLOSED_WINDOW, MAX_REOPENS, MEMBERS_MAY_ADD, PAGE, PANELS, PING_USERS, ROLE_PINGS, TEXT, TICKET_TYPES, type Panel } from "./config.ts";
+import { SETTINGS, teamKey, teamOf, type TicketSettings, type TicketsCore } from "./settings.ts";
+import { getFaq, getTicket, listPanels, pingList, pingRows, type Ticket } from "./store.ts";
+import { closesAt, firstAnswer, inWindow, panelVersion, span, typeName, typeOf, waitsOnStaff } from "./cards.ts";
+import { changeMember, claimTicket, joinTicket, moveTicket, noteTicket, prioritizeTicket, rolePing, setMyPings, staffNow, takeTicket, ticketAccess, typesHandled, unclaimTicket, type Result, type TicketWho } from "./staff.ts";
+import { askToCloseTicket, closeNow, reopenTicket } from "./close.ts";
+import { hidden, postPanelNow, saveFaqText, settingsChanged } from "./setup.ts";
+import { statsOf, type Stats } from "./queue.ts";
+
+type Args = Record<string, unknown>;
+type Row = Record<string, unknown>;
+const DAY = 86_400_000;
+const cleanText = (text: string) => text.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f]/g, "");
+const bare = (text: string) => text.replace(/[\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, "");
+/** Only the two Settings markdown fields may contain live Discord mentions. */
+const words = (text: string, max = 1000) => fitText(bare(cleanText(text)).replace(/<@!?\d+>/g, `@${PAGE.someone}`).replace(/<@&\d+>/g, `@${PAGE.roleWord}`), max);
+const namesOf = (types: readonly string[]) => joinList(types.map(id => words(typeOf(id)?.name ?? id, 100)));
+const like = (q: string) => `%${q.replace(/[\\%_]/g, char => `\\${char}`)}%`;
+const search = (q: string) => q.trim().slice(0, 100);
+const avatarOf = (id: string) => `https://cdn.discordapp.com/embed/avatars/${/^\d{1,21}$/.test(id) ? Number((BigInt(id) >> 22n) % 6n) : 0}.png`;
+
+function pageOf(args: Args, most: number) {
+  const whole = (value: unknown) => typeof value === "number" && Number.isInteger(value) && value >= 1;
+  const page = whole(args.page) ? args.page as number : 1;
+  const limit = Math.min(whole(args.limit) ? args.limit as number : 10, most);
+  return { limit, offset: (page - 1) * limit };
+}
+function choice<T extends string>(value: unknown, choices: readonly T[], who: PageCaller, fallback?: T): T {
+  if (value === undefined && fallback !== undefined) return fallback;
+  if (typeof value !== "string" || !choices.includes(value as T)) who.refuse(PAGE.refusal.reload);
+  return value as T;
+}
+function textArg(value: unknown, who: PageCaller): string {
+  if (value === undefined) return "";
+  if (typeof value !== "string") who.refuse(PAGE.refusal.reload);
+  return value;
+}
+/** A Discord id the page sent (a member, a channel, a message). */
+function idArg(value: unknown, who: PageCaller): string {
+  if (typeof value !== "string" || !/^\d{15,21}$/.test(value) || BigInt(value) >= 2n ** 64n) who.refuse(PAGE.refusal.reload);
+  return value;
+}
+function numberArg(value: unknown, who: PageCaller): number {
+  if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 1) who.refuse(PAGE.refusal.reload);
+  return value;
+}
+function midnight(zone: string, now: number): number {
+  const [year, month, day] = localDate(now, zone).split("-").map(Number);
+  return zonedTime({ year: year!, month: month!, day: day!, hour: 0, minute: 0 }, zone);
+}
+
+// Fixed SQL, shared by the tiles, filters, counts and ordering. No submitted value becomes SQL text.
+const OPEN = "status = 'open'";
+const CLOSING = `(${OPEN} and close_asked_at <> 0)`;
+const AI = "(ai_state in ('waiting', 'answering') and asked_at = 0)";
+const STAFF = `(${OPEN} and not ${CLOSING} and not ${AI} and last_side = 'member')`;
+const UNCLAIMED = `(${OPEN} and claimed_by = '')`;
+const MINE = `(${OPEN} and claimed_by = ?)`;
+const MEMBER = `(${OPEN} and not ${CLOSING} and not ${AI} and not ${STAFF})`;
+const PRIORITY_TONES = ["muted", "default", "warning", "danger"] as const;
+type Standing = "staff" | "ai" | "member" | "closing" | "closed";
+type StandingRow = Pick<Ticket, "status" | "close_asked_at" | "ai_state" | "asked_at" | "last_side" | "last_at" | "closed_at">;
+function state(t: StandingRow): Standing {
+  if (t.status === "closed") return "closed";
+  if (t.close_asked_at) return "closing";
+  if ((t.ai_state === "waiting" || t.ai_state === "answering") && !t.asked_at) return "ai";
+  return waitsOnStaff(t) ? "staff" : "member";
+}
+const tone = (standing: Standing) => standing === "staff" ? "warning" : standing === "member" ? "default" : "muted";
+const since = (t: StandingRow) => state(t) === "staff" ? Math.max(t.last_at, t.asked_at) : t.last_at;
+function stands(t: StandingRow, s: TicketSettings, now: number, line = false, name = ""): string {
+  const standing = state(t), wait = span(Math.max(0, now - since(t))), left = closesAt(t, s) - now;
+  if (standing === "staff") return line ? PAGE.standsLine.staff(wait) : PAGE.stands.staff(wait);
+  if (standing === "member") return line ? PAGE.standsLine.member(name, wait) : PAGE.stands.member(wait);
+  if (standing === "ai") return line ? PAGE.standsLine.ai : PAGE.stands.ai;
+  if (standing === "closed") return line ? PAGE.standsLine.closed(span(Math.max(0, now - t.closed_at))) : PAGE.stands.closed(span(Math.max(0, now - t.closed_at)));
+  return line ? (left > 0 ? PAGE.standsLine.closing(span(left)) : PAGE.standsLine.closingNow)
+    : (left > 0 ? PAGE.stands.closing(span(left)) : PAGE.stands.closingNow);
+}
+const shownType = (t: Pick<Ticket, "type" | "type_name">) => typeOf(t.type) ? words(typeName(t), 100) : PAGE.typeRemoved(words(t.type_name || t.type, 100));
+const ratingCell = (stats: Stats) => stats.rating === undefined ? PAGE.noRating : PAGE.ratingCell(stats.rating.toFixed(1), stats.rated);
+const channelGone = (t: Ticket, s: TicketSettings, now: number) => !!t.extra.gone || (t.status === "closed" && t.kind === "channel" && now >= t.closed_at + s.deleteAfter);
+
+async function overview(args: Args, who: PageCaller, ctx: Ctx, core: TicketsCore): Promise<Row> {
+  const part = choice(args.part, ["top", "stats", "setup"], who, "top"), guild = who.guild.id, now = Date.now();
+  if (part === "top") {
+    const today = midnight(await core.timezone(guild), now);
+    // Only the fixed fragments above are built into the statement; every value is a parameter.
+    const statement = `select count(case when ${STAFF} then 1 end) as waiting, count(case when ${UNCLAIMED} then 1 end) as unclaimed,
+        count(case when ${MINE} then 1 end) as mine, count(case when status = 'closed' and closed_at >= ? then 1 end) as closed_today
+       from tickets_tickets where guild_id = ?`;
+    const [counts] = await ctx.sql.query<{ waiting: number; unclaimed: number; mine: number; closed_today: number }>(statement, who.user.id, today, guild);
+    const answered = await ctx.sql.query<Pick<Ticket, "first_reply_at" | "asked_at" | "opened_at">>(
+      "select first_reply_at, asked_at, opened_at from tickets_tickets where guild_id = ? and opened_at >= ? and first_reply_at > 0 order by number desc limit 5000", guild, now - 7 * DAY);
+    const firsts = answered.map(firstAnswer).sort((a, b) => a - b);
+    return { ...counts, ...(firsts.length ? { first_half: firsts[Math.ceil(firsts.length / 2) - 1]! } : {}), intro_line: PAGE.intro(`/${core.command("queue", "ticket")}`) };
+  }
+  if (part === "stats") {
+    // Each period reads as /ticket queue's Stats does, so the page and the card agree.
+    const week = await statsOf(ctx, core, guild, null, 7), month = await statsOf(ctx, core, guild, null, 30), all = await statsOf(ctx, core, guild, null, 0);
+    const period = (id: string, label: string, count: Stats) => ({ id, label, opened: count.opened, closed: count.closed, rating: ratingCell(count),
+      ...(count.first_half === undefined ? {} : { first_half: count.first_half, first_most: count.first_most! }),
+      ...(count.close_half === undefined ? {} : { close_half: count.close_half }) });
+    // The last 30 calendar days in the server's time zone, today included. Each midnight is its own, so a day when the
+    // clocks change needn't have 24 hours.
+    const zone = await core.timezone(guild), dayZero = Date.parse(`${localDate(now, zone)}T00:00:00Z`);
+    const starts = Array.from({ length: 31 }, (_, i) => {
+      const day = new Date(dayZero + (i - 29) * DAY).toISOString().slice(0, 10);
+      const [year, month, date] = day.split("-").map(Number);
+      return { day, at: zonedTime({ year: year!, month: month!, day: date!, hour: 0, minute: 0 }, zone) };
+    });
+    const days = starts.slice(0, 30).map(start => ({ id: start.day, day: start.day, opened: 0, closed: 0 }));
+    const dayOf = (at: number) => days.findIndex((_, i) => at >= starts[i]!.at && at < starts[i + 1]!.at);
+    for (const { at } of await ctx.sql.query<{ at: number }>("select opened_at as at from tickets_tickets where guild_id = ? and opened_at >= ?", guild, starts[0]!.at)) {
+      const i = dayOf(at);
+      if (i >= 0) days[i]!.opened++;
+    }
+    for (const { at } of await ctx.sql.query<{ at: number }>("select closed_at as at from tickets_tickets where guild_id = ? and status = 'closed' and closed_at >= ?", guild, starts[0]!.at)) {
+      const i = dayOf(at);
+      if (i >= 0) days[i]!.closed++;
+    }
+    const byType = await ctx.sql.query<{ type: string; type_name: string; open: number }>(
+      "select type, substr(max(type_name), 1, 100) as type_name, count(*) as open from tickets_tickets where guild_id = ? and status = 'open' group by type order by type", guild);
+    const s = await core.settings(guild);
+    return { periods: [period("7d", PAGE.periods.week, week), period("30d", PAGE.periods.month, month), period("all", PAGE.periods.all, all)], days,
+      by_type: byType.map(t => ({ id: t.type, type: shownType(t), open: t.open })),
+      staff: month.staff.map(person => ({ id: person.id, user_id: person.id, helped: person.helped, closed: person.closed,
+        rating: person.ratings.length ? PAGE.ratingCell((person.ratings.reduce((sum, n) => sum + n, 0) / person.ratings.length).toFixed(1), person.ratings.length) : PAGE.noRating })),
+      ...(s.ai === "answer" ? { ai_line: PAGE.aiSolved(formatNumber(month.solved), formatNumber(month.opened)) } : {}),
+      ...(all.capped ? { cap_line: PAGE.capped } : {}) };
+  }
+  const s = await core.settings(guild), helpdesk = core.module("helpdesk"), types = await pageBusy(who, typesHandled(ctx, core, guild, who.user.id));
+  const pinged = (await pingRows(ctx, guild, who.user.id)).some(found => found.on === 1 && types.includes(found.type));
+  const open = await ctx.sql.query<{ type: string; n: number }>("select type, count(*) as n from tickets_tickets where guild_id = ? and status = 'open' group by type", guild);
+  const typeRows: Row[] = [];
+  for (const type of TICKET_TYPES) {
+    const team = teamOf(s, type.id), pinged = [...new Set([...(await pingList(ctx, guild, type.id)), ...PING_USERS])];
+    typeRows.push({ id: type.id, type: words(`${type.emoji} ${type.name}`, 120), form_line: PAGE.formLine(type.questions?.length ?? 0),
+      handled_by: team.length ? team.map(roleMention).join(" ") : s.staffRoles.length ? `${s.staffRoles.map(roleMention).join(" ")} ${PAGE.ticketStaff}` : PAGE.noRoles,
+      pinged: pinged.length ? pinged.map(userMention).join(" ") : PAGE.ownerPinged, open: open.find(row => row.type === type.id)?.n ?? 0, team });
+  }
+  const posted = await listPanels(ctx, guild);
+  // The module's problems as /settings shows them at the top of its page (core's plain words).
+  // A problem about a channel says "the channel" and carries its id, shown as a mention beside it.
+  const problems = (await core.problems(guild)).map(problem =>
+    ({ id: problem.purpose, text: words(problem.text, 300), at: problem.at, ...(problem.channel ? { channel: problem.channel } : {}) }));
+  return { problems, staffRoles: s.staffRoles, where: s.where, maxOpen: s.maxOpen, ai: s.ai, remindStaff: s.remindStaff, quietClose: s.quietClose, deleteAfter: s.deleteAfter,
+    ratings: s.ratings, transcripts: s.transcripts, role_pings: ROLE_PINGS, faq_here: !helpdesk, can_ping: types.length > 0, pinged,
+    ...Object.fromEntries((["logChannel", "transcriptChannel", "category", "blockedRole", "pingRole", "faqChannel"] as const).filter(key => s[key] !== null).map(key => [key, s[key]])),
+    ...(helpdesk ? { helpdesk_line: PAGE.helpdesk(await helpdesk.noteCount(guild)) } : { faq_text: words((await getFaq(ctx, guild)).text, 4000) }),
+    ...(types.length ? { ping_line: PAGE.pingLine(namesOf(types)) } : { no_ping_line: PAGE.noPing }),
+    ...(ROLE_PINGS && s.pingRole && !(await rolePing(ctx, guild, s)) ? { ping_role_line: PAGE.pingRoleOff } : {}), types: typeRows,
+    panels: PANELS.map(panel => ({ id: panel.id, title: words(panel.title, 200), offers_line: PAGE.offers(namesOf(panel.types)) })),
+    posted: posted.map(row => { const panel = PANELS.find(panel => panel.id === row.panel_id); return {
+      id: row.message_id, message_id: row.message_id, channel_id: row.channel_id, panel_title: panel ? words(panel.title, 200) : PAGE.panelGone,
+      posted_at: row.posted_at, stale: !!panel && row.version !== panelVersion(panel) }; }) };
+}
+
+// Lists never read answers, notes or extra; even a page of very large tickets stays small.
+const LIST_BASE = "number, type, substr(type_name, 1, 100) as type_name, opener_id, substr(opener_name, 1, 100) as opener_name, opened_at";
+const LIST_STATE = "status, close_asked_at, ai_state, asked_at, last_side, last_at, closed_at";
+type ListTicket = Pick<Ticket, "number" | "type" | "type_name" | "opener_id" | "opener_name" | "opened_at" | "priority" | "claimed_by" | "closed_by" | "rating"> & StandingRow;
+function listHead(t: ListTicket): Row {
+  return { id: t.number, number: t.number, ref: `#${t.number}`, title: `${typeOf(t.type)?.emoji ?? "🎫"} ${words(typeName(t), 100)} #${t.number}`,
+    type_name: shownType(t), name: words(t.opener_name, 100), avatar: avatarOf(t.opener_id), opener_id: t.opener_id, opened_at: t.opened_at, removed: !typeOf(t.type) };
+}
+async function tickets(args: Args, who: PageCaller, ctx: Ctx, core: TicketsCore): Promise<Row> {
+  const view = choice(args.view, ["open", "closed", "member"], who), guild = who.guild.id, now = Date.now();
+  for (const key of ["page", "limit"] as const) if (args[key] !== undefined) numberArg(args[key], who);
+  if (typeof args.page === "number" && args.page > 1000) who.refuse(PAGE.refusal.reload);
+  const { limit, offset } = pageOf(args, 25), type = textArg(args.type, who), q = search(textArg(args.q, who));
+  if (args.type !== undefined && type !== "all" && !typeOf(type)) who.refuse(PAGE.refusal.reload);
+  const conditions = ["guild_id = ?"], params: Array<string | number> = [guild];
+  if (type && type !== "all") { conditions.push("type = ?"); params.push(type); }
+  if (q) {
+    const terms = ["opener_name like ? escape '\\'"], values: Array<string | number> = [like(q)];
+    const digits = q.replace(/^#/, "");
+    if (/^\d+$/.test(digits) && Number.isSafeInteger(Number(digits))) { terms.push("number = ?"); values.push(Number(digits)); }
+    if (/^\d{15,21}$/.test(digits)) { terms.push("opener_id = ?"); values.push(digits); }
+    conditions.push(`(${terms.join(" or ")})`); params.push(...values);
+  }
+  let columns = LIST_BASE, order: string;
+  if (view === "open") {
+    conditions.push(OPEN);
+    const show = choice(args.show, ["all", "staff", "unclaimed", "mine", "member", "closing"], who, "all");
+    if (show !== "all") conditions.push({ staff: STAFF, unclaimed: UNCLAIMED, mine: MINE, member: MEMBER, closing: CLOSING }[show]);
+    if (show === "mine") params.push(who.user.id);
+    columns += `, ${LIST_STATE}, priority, claimed_by`;
+    order = `case when ${STAFF} then 0 else 1 end, case when ${UNCLAIMED} then 0 else 1 end, priority desc, case when ${STAFF} then max(last_at, asked_at) else last_at end, number`;
+  } else if (view === "closed") {
+    conditions.push("status = 'closed'");
+    const when = choice(args.when, ["all", "today", "7d", "30d"], who, "all"), rating = choice(args.rating, ["all", "rated", "low"], who, "all");
+    if (when !== "all") { conditions.push("closed_at >= ?"); params.push(when === "today" ? midnight(await core.timezone(guild), now) : now - (when === "7d" ? 7 : 30) * DAY); }
+    if (rating !== "all") conditions.push(rating === "rated" ? "rating > 0" : "rating in (1, 2)");
+    columns += ", closed_at, closed_by, rating"; order = "closed_at desc, number desc";
+  } else {
+    conditions.push("opener_id = ?"); params.push(idArg(args.member, who));
+    if (args.except !== undefined) { conditions.push("number <> ?"); params.push(numberArg(args.except, who)); }
+    columns += `, ${LIST_STATE}`; order = "opened_at desc, number desc";
+  }
+  // Only fixed fragments (the conditions, columns and order above) are built into the statements; values are parameters.
+  const where = conditions.join(" and ");
+  const counting = `select count(*) as total from tickets_tickets where ${where}`, listing = `select ${columns} from tickets_tickets where ${where} order by ${order} limit ? offset ?`;
+  const [count] = await ctx.sql.query<{ total: number }>(counting, ...params);
+  const read = await ctx.sql.query<ListTicket>(listing, ...params, limit, offset);
+  const s = view === "open" ? await core.settings(guild) : null;
+  const rows = read.map(t => ({ ...listHead(t), ...(view === "open" ? {
+    stands: stands(t, s!, now), stands_tone: tone(state(t)), priority: PAGE.priority[t.priority] ?? PAGE.priority[1], priority_tone: PRIORITY_TONES[t.priority] ?? "default",
+    ...(t.claimed_by ? { claimer_id: t.claimed_by } : {}) } : view === "closed" ? {
+    closed_at: t.closed_at, ...(t.closed_by ? { closed_by: t.closed_by } : {}), took: Math.max(0, t.closed_at - t.opened_at), ...(t.rating > 0 ? { stars: PAGE.stars(t.rating) } : {})
+  } : { stands: t.status === "closed" ? PAGE.stands.closed(span(Math.max(0, now - t.closed_at))) : PAGE.state[state(t)] }) }));
+  return { rows, total: count?.total ?? 0, type_choices: [{ label: PAGE.everyType, value: "all" }, ...TICKET_TYPES.map(type => ({ label: words(type.name, 100), value: type.id }))] };
+}
+
+const NOTES_SHOWN = 15;
+const NO_ACTIONS = { can_join: false, can_claim: false, can_take: false, can_unclaim: false, can_note: false, can_priority: false, can_move: false, can_close: false, can_reopen: false, can_add: false };
+/** Discord's notation becomes words, with no markup or bare snowflakes in a message preview. */
+function messageWords(text: string, names: Map<string, string>, zone: string): string {
+  const name = (id: string) => names.get(id) || PAGE.someone;
+  const date = (seconds: string) => {
+    const at = Number(seconds) * 1000;
+    if (!Number.isFinite(at) || Math.abs(at) > 8.64e15) return "";
+    const p = zonedParts(at, zone), two = (n: number) => String(n).padStart(2, "0");
+    return `${p.year}-${two(p.month)}-${two(p.day)} ${two(p.hour)}:${two(p.minute)} ${zone}`;
+  };
+  return fitText(bare(cleanText(text)).replace(/<@!?(\d+)>/g, (_, id: string) => `@${name(id)}`)
+    .replace(/<@&\d+>/g, `@${PAGE.roleWord}`).replace(/<#\d+>/g, `#${PAGE.channelWord}`)
+    .replace(/<t:(-?\d+)(?::[a-zA-Z])?>/g, (_, seconds: string) => date(seconds))
+    .replace(/<\/([^:>]+):\d+>/g, "/$1").replace(/<a?:([^:>]+):\d+>/g, ":$1:")
+    .replace(/\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/<[^>]*>/g, "")
+    .replace(/\\([\\`*_~|\[\]()>#])/g, "$1").replace(/[`*_~|]/g, "").replace(/^\s*(?:#{1,6}\s+|>\s*|[-+]\s+|\d+\.\s+)/gm, "")
+    .replace(/\d{15,}/g, PAGE.someone).trim(), 400);
+}
+async function ticket(args: Args, who: PageCaller, ctx: Ctx, core: TicketsCore): Promise<Row> {
+  const number = numberArg(args.number, who), guild = who.guild.id;
+  if (args.part !== undefined) choice(args.part, ["messages"], who);
+  const t = await getTicket(ctx, guild, number);
+  if (!t) who.refuse(PAGE.refusal.gone);
+  const s = await core.settings(guild), now = Date.now(), gone = channelGone(t, s, now);
+  if (args.part === "messages") {
+    if (gone) return { ...NO_ACTIONS, messages: [], messages_line: PAGE.messagesGone };
+    let messages: FetchedMessage[];
+    try { messages = await ctx.discord.fetchMessages(t.channel_id, { limit: 50 }); }
+    catch (error) {
+      if (isBusy(error)) who.refuse(PAGE.refusal.busy);
+      return { ...NO_ACTIONS, messages: [], messages_line: PAGE.messagesCant };
+    }
+    messages.sort((a, b) => a.at - b.at || (BigInt(a.id) < BigInt(b.id) ? -1 : 1));
+    const names = new Map<string, string>([[t.opener_id, words(t.opener_name, 100)], ...t.notes.map(note => [note.by, words(note.name, 100)] as [string, string]), ...messages.map(message => [message.author.id, words(message.author.name, 100)] as [string, string])]);
+    const zone = await core.timezone(guild);
+    return { ...NO_ACTIONS, messages: messages.map(message => {
+      const text = messageWords(message.content, names, zone);
+      // The current SDK drops components. An empty bot message is our best available sign of a layout card;
+      // keep the explicit components check for a host that supplies them. Stickers are not cards.
+      const card = !!message.embeds?.length || !!(message as FetchedMessage & { components?: unknown[] }).components?.length
+        || (message.author.bot && !message.content.trim() && !message.stickers?.length);
+      return { id: message.id, name: words(message.author.name, 100), avatar: message.author.avatar || avatarOf(message.author.id), at: message.at,
+        detail: message.author.bot ? PAGE.botWord : message.author.id === t.opener_id ? PAGE.role.opener : t.members.includes(message.author.id) ? PAGE.role.added : PAGE.staffWord,
+        ...(text || card ? { text: text || PAGE.card } : {}), ...(message.attachments?.length ? { files_line: PAGE.attached(message.attachments.length) } : {}) };
+    }), messages_line: PAGE.messages(messages.length) };
+  }
+  // The cards' rules (ruleOf): staff for its type for most; the opener also closes or reopens their own, and adds people
+  // with MEMBERS_MAY_ADD. A flag only hides a button: act checks again.
+  const staff = await pageBusy(who, staffNow(ctx, core, guild, who.user.id, t.type)), may = staff === "yes", opener = who.user.id === t.opener_id, open = t.status === "open";
+  const can = open && may, adds = open && (may || (opener && MEMBERS_MAY_ADD)), otherTypes = TICKET_TYPES.filter(type => type.id !== t.type), standing = state(t);
+  const people = new Map<string, string[]>();
+  const person = (id: string, role: string) => { if (id) { const roles = people.get(id) ?? []; if (!roles.includes(role)) roles.push(role); people.set(id, roles); } };
+  person(t.opener_id, PAGE.role.opener);
+  for (const id of t.members) if (id !== t.opener_id) person(id, PAGE.role.added);
+  person(t.claimed_by, PAGE.role.claimer);
+  for (const id of t.joined) person(id, PAGE.role.joined);
+  for (const id of t.helpers) person(id, PAGE.role.helper);
+  const files = [t.extra.files?.length ? PAGE.files(t.extra.files.length) : "", t.extra.tooBig?.length ? PAGE.tooBig(t.extra.tooBig.length) : ""].filter(Boolean).join(" ");
+  const first = t.first_reply_at ? PAGE.firstAfter(span(firstAnswer(t))) : "";
+  const result: Row = { can_join: can && !t.joined.includes(who.user.id) && !t.helpers.includes(who.user.id), can_claim: can && !t.claimed_by,
+    can_take: can && !!t.claimed_by && t.claimed_by !== who.user.id, can_unclaim: can && !!t.claimed_by,
+    can_note: can, can_priority: can, can_move: can && otherTypes.length > 0, can_close: open && (may || opener), can_add: adds,
+    can_reopen: !open && (may || opener) && inWindow(t, s, now) && !t.extra.gone && t.reopens < MAX_REOPENS,
+    state: PAGE.state[standing], state_tone: tone(standing), stands_line: stands(t, s, now, true, words(t.opener_name, 100)),
+    ...(open ? { priority: t.priority, priority_tag: PAGE.priority[t.priority] ?? PAGE.priority[1], priority_tone: PRIORITY_TONES[t.priority] ?? "default",
+      ...(t.claimed_by ? { claimer_id: t.claimed_by } : {}) } : {}),
+    first_line: first ? first[0]!.toUpperCase() + first.slice(1) : open ? PAGE.noFirstYet : PAGE.noFirst,
+    ...(gone ? { gone_line: t.extra.gone ? PAGE.gone : PAGE.channelDeleted } : { channel_id: t.channel_id }),
+    ...(t.extra.heading ? { heading: words(t.extra.heading, 300) } : {}),
+    answers: t.answers.map((answer, i) => ({ id: String(i), label: words(answer.label, 100), value: words(answer.value, 1000) })),
+    lines: (t.extra.lines ?? []).map((line, i) => ({ id: String(i), text: words(line, 300) })), ...(files ? { files_line: files } : {}),
+    wrote: !!(t.answers.length || t.extra.lines?.length || t.extra.heading || files),
+    // The newest NOTES_SHOWN notes, so a window stays under the result limit however many there are.
+    notes: t.notes.slice(-NOTES_SHOWN).map((note, i) => ({ id: String(t.notes.length - Math.min(t.notes.length, NOTES_SHOWN) + i), name: words(note.name, 100), avatar: avatarOf(note.by), at: note.at, text: words(note.text, 1000) })),
+    ...(t.notes.length > NOTES_SHOWN ? { notes_line: PAGE.notesMore(NOTES_SHOWN, t.notes.length) } : {}),
+    people: [...people].map(([id, roles]) => ({ id, number, ref: `#${number}`, user_id: id, member: id, role_line: roles.join(" · "), can_remove: adds && id !== t.opener_id && t.members.includes(id) })),
+    move_choices: otherTypes.map(type => ({ label: words(`${type.emoji} ${type.name}`, 120), value: type.id })),
+    close_choices: [{ label: PAGE.closeNow, value: "now" }, ...(may ? [{ label: PAGE.closeAsk(span(s.quietClose ? s.quietClose / 2 : DAY)), value: "ask" }] : [])],
+    close_line: PAGE.closeLine(span(t.kind === "channel" ? s.deleteAfter : CLOSED_WINDOW), s.ratings && t.rating >= 0),
+    reopen_line: PAGE.reopenLine(Math.max(0, MAX_REOPENS - t.reopens)), take_line: t.staff_channel_id ? PAGE.takeLine : PAGE.takeLineQuiet };
+  if (!open) Object.assign(result, { closed_at: t.closed_at, ...(t.closed_by ? { closed_by: t.closed_by } : {}), took: Math.max(0, t.closed_at - t.opened_at),
+    ...(t.rating > 0 ? { rating_line: PAGE.rating(t.rating) } : t.rating === -1 ? { rating_line: PAGE.notAsked } : {}),
+    ...(t.close_reason ? { reason: words(t.close_reason, 1000) } : {}), ...(t.outcome ? { outcome: words(t.outcome, 1000) } : {}),
+    ...(t.rating_note ? { rating_note: words(t.rating_note, 1000) } : {}), ...(t.summary ? { summary: words(t.summary, 1000) } : {}) });
+  if (t.transcript_message_id) {
+    result.transcript_message = t.transcript_message_id;
+    const channel = t.transcript_message_id === t.staff_message_id ? t.staff_channel_id : t.extra.transcriptChannel || s.transcriptChannel;
+    if (channel) result.transcript_channel = channel;
+  } else if (!open) result.transcript_line = !s.transcripts ? PAGE.noTranscriptOff : !s.transcriptChannel && !t.staff_message_id ? PAGE.noTranscriptPlace : PAGE.noTranscriptYet;
+  if (open || (!t.extra.gone && t.reopens < MAX_REOPENS)) {
+    const type = words(typeName(t), 100);
+    const missing = staff === "timedOut" ? PAGE.timedOut : !open && !inWindow(t, s, now) ? PAGE.closedForGood
+      : staff === "yes" ? "" : opener ? PAGE.own(type, open) : PAGE.notStaff(type);
+    if (missing) result.missing_line = missing;
+  }
+  return result;
+}
+
+/** No card or Discord error text crosses into a page response. */
+function pageResult(result: Result, who: PageCaller, type = "", action = ""): { done: string } {
+  if (!result.ok) {
+    if (result.why === "gone") who.refuse(PAGE.refusal.gone);
+    if (result.why === "timedOut") who.refuse(PAGE.refusal.timedOut);
+    if (result.why === "staff") who.refuse(result.said === "noTypes" ? PAGE.refusal.noTypes : PAGE.refusal.staff(type));
+    if (result.why === "discord") who.refuse(result.said === "cantAdd" && action === "add" ? PAGE.refusal.cantAddThread : PAGE.refusal.cantChange);
+    if (result.said === "closed" && action === "close") who.refuse(PAGE.refusal.alreadyClosed);
+    const refused: Record<string, string> = { closed: PAGE.refusal.closed, open: PAGE.refusal.open, alreadyClosed: PAGE.refusal.alreadyClosed,
+      closedForGood: PAGE.refusal.closedForGood, noReopenGone: PAGE.refusal.noReopenGone, noMoreReopens: PAGE.refusal.noMoreReopens,
+      hasIt: PAGE.refusal.hasIt, writeNote: PAGE.refusal.writeNote, pickPriority: PAGE.refusal.reload, pickType: PAGE.refusal.pickType, bot: PAGE.refusal.bot, isOpener: PAGE.refusal.isOpener };
+    who.refuse(refused[result.said] ?? PAGE.refusal.reload);
+  }
+  const done: Record<string, string> = { joined: PAGE.done.joined, alreadyIn: PAGE.done.alreadyIn, canSee: PAGE.done.canSee, claimed: PAGE.done.claimed, yours: PAGE.done.yours,
+    unclaimed: PAGE.done.unclaimed, noteSaved: PAGE.done.noteSaved, movedKeepsName: PAGE.done.movedKeepsName, closed: PAGE.done.closed,
+    reopened: PAGE.done.reopened, reopenedPrivately: PAGE.done.reopened, added: PAGE.done.added, removed: PAGE.done.removed, pingOff: PAGE.done.pingOff };
+  return { done: done[result.said] ?? PAGE.done.nothing };
+}
+/** Catch only the operation, never who.refuse: its timeout words are a refusal, not a busy Discord. */
+async function pageBusy<T>(who: PageCaller, work: Promise<T>): Promise<T> {
+  try { return await work; }
+  catch (error) {
+    if (isBusy(error)) who.refuse(PAGE.refusal.busy);
+    throw error;
+  }
+}
+/**
+ * Who may do each action, as the card or command it matches: the staff card's rule (staff for the ticket's type) for
+ * most; Close it now and Reopen also the opener (`/ticket close`, the welcome card, the closed card); Add and Remove the
+ * opener too with MEMBERS_MAY_ADD (`/ticket add-member`). No page-only rule: the page answers as Discord does.
+ */
+function ruleOf(action: string, how: string): TicketWho {
+  if ((action === "close" && how === "now") || action === "reopen") return "openerOrStaff";
+  return (action === "add" || action === "remove") && MEMBERS_MAY_ADD ? "openerOrStaff" : "staff";
+}
+async function act(args: Args, who: PageCaller, ctx: Ctx, core: TicketsCore): Promise<{ done: string }> {
+  const action = choice(args.action, ["join", "claim", "take", "unclaim", "note", "priority", "move", "close", "reopen", "add", "remove", "pings"], who), guild = who.guild.id;
+  if (action === "pings") {
+    if (typeof args.on !== "boolean") who.refuse(PAGE.refusal.reload);
+    const result = await pageBusy(who, setMyPings(ctx, core, guild, who.user.id, args.on));
+    if (!result.ok) return pageResult(result, who);
+    return result.said === "pingOff" ? { done: PAGE.done.pingOff } : { done: result.said === "pingOn" ? PAGE.done.pingOn(namesOf(result.types)) : PAGE.done.pingOffOwner(namesOf(result.types)) };
+  }
+  const number = numberArg(args.number, who), t = await getTicket(ctx, guild, number);
+  if (!t) who.refuse(PAGE.refusal.gone);
+  const how = action === "close" ? choice(args.how, ["now", "ask"], who, "now") : "now", type = words(typeName(t), 100);
+  // Who may and the ticket's state first, so a refusal names the real reason; the plain function checks both again.
+  const refused = await pageBusy(who, ticketAccess(ctx, core, t, who.user.id, action === "reopen" ? "closed" : "open", "", ruleOf(action, how)));
+  if (refused) return pageResult(refused, who, type, action);
+  let result: Result;
+  if (action === "join") result = await pageBusy(who, joinTicket(ctx, core, guild, who.user, number));
+  else if (action === "claim") result = await pageBusy(who, claimTicket(ctx, core, guild, who.user, number));
+  else if (action === "take") {
+    // The window showed someone else had it: if it's theirs now, there's nothing to take.
+    if (t.claimed_by === who.user.id) who.refuse(PAGE.refusal.yoursAlready);
+    result = await pageBusy(who, takeTicket(ctx, core, guild, who.user, number));
+  } else if (action === "unclaim") {
+    if (!t.claimed_by) who.refuse(PAGE.refusal.nobodyHasIt);
+    result = await pageBusy(who, unclaimTicket(ctx, core, guild, who.user, number));
+  } else if (action === "note") result = await pageBusy(who, noteTicket(ctx, core, guild, who.user, number, textArg(args.note, who)));
+  else if (action === "priority") {
+    const priority = args.priority;
+    if (typeof priority !== "number" || !Number.isInteger(priority) || priority < 0 || priority > 3) who.refuse(PAGE.refusal.reload);
+    if (priority === t.priority) who.refuse(PAGE.refusal.samePriority);
+    result = await pageBusy(who, prioritizeTicket(ctx, core, guild, who.user, number, priority));
+    if (result.ok) return { done: PAGE.done.priority(PAGE.priority[priority]!) };
+  } else if (action === "move") {
+    const to = typeOf(textArg(args.to, who));
+    if (!to || to.id === t.type) who.refuse(PAGE.refusal.pickType);
+    result = await pageBusy(who, moveTicket(ctx, core, guild, who.user, number, to.id));
+    if (result.ok && result.said === "moved") return { done: PAGE.done.moved(words(to.name, 100)) };
+  } else if (action === "close") {
+    const reason = textArg(args.reason, who).trim();
+    if (how === "ask") {
+      if (t.close_asked_at) who.refuse(PAGE.refusal.askedAlready);
+      const asked = await pageBusy(who, askToCloseTicket(ctx, core, guild, who.user, number, reason));
+      if (asked.ok) return { done: PAGE.done.asked(span(Math.max(0, asked.at - Date.now()))) };
+      result = asked;
+    } else result = await pageBusy(who, closeNow(ctx, core, guild, who.user, number, reason, ruleOf(action, how)));
+  } else if (action === "reopen") result = await pageBusy(who, reopenTicket(ctx, core, guild, who.user, number, null));
+  else {
+    // The free checks first, then one Discord read for the person (in the server, a bot, their name for the ticket's line).
+    const adding = action === "add", member = idArg(adding ? args.tickets_member : args.member, who);
+    if (!adding && member === t.opener_id) who.refuse(PAGE.refusal.isOpener);
+    if (!adding && !t.members.includes(member)) who.refuse(PAGE.refusal.notIn);
+    if (adding && (t.opener_id === member || t.members.includes(member))) who.refuse(PAGE.refusal.inAlready);
+    const found = await pageBusy(who, core.member(guild, member));
+    if (adding && !found) who.refuse(PAGE.refusal.notInServer);
+    if (adding && found?.bot) who.refuse(PAGE.refusal.bot);
+    result = await pageBusy(who, changeMember(ctx, core, guild, who.user, number, member, adding,
+      { reply: false, openerMay: MEMBERS_MAY_ADD, bot: adding ? found?.bot : undefined, name: found?.name }));
+  }
+  return pageResult(result, who, type, action);
+}
+
+type SettingKey = keyof typeof SETTINGS;
+/** Each settings Form on the page: the settings it saves, by the field that sends each (pickers and durations are tickets_). */
+const SETTING_FORMS = {
+  staff: { staffRoles: "tickets_staffRoles", logChannel: "tickets_logChannel", transcriptChannel: "tickets_transcriptChannel" },
+  opening: { where: "where", category: "tickets_category", deleteAfter: "tickets_deleteAfter", maxOpen: "maxOpen", blockedRole: "tickets_blockedRole" },
+  ping: { pingRole: "tickets_pingRole" },
+  quiet: { remindStaff: "tickets_remindStaff", quietClose: "tickets_quietClose" },
+  ratings: { ratings: "ratings" },
+  transcripts: { transcripts: "transcripts" },
+  ai: { ai: "ai" },
+} as const satisfies Record<string, Partial<Record<SettingKey, string>>>;
+/** Shown only while tickets are private channels: the server drops them from a form that hides them. */
+const CHANNEL_ONLY: readonly SettingKey[] = ["category", "deleteAfter"];
+
+/**
+ * Save settings as /settings does: each value checked by core.checkSettingIn (as /settings checks it, and a channel or
+ * role as being this server's; its words when one doesn't fit, and nothing saved), the module's hidden settings refused, then core.setSetting for each that changed and the module's own
+ * settingsChanged once with them. The keys that changed.
+ */
+async function saveSettings(who: PageCaller, ctx: Ctx, core: TicketsCore, values: Partial<Record<SettingKey, unknown>>): Promise<SettingKey[]> {
+  const guild = who.guild.id, unused = hidden(guild, ctx, core), current = await core.settings(guild), checked: Array<[SettingKey, unknown]> = [];
+  for (const [key, value] of Object.entries(values) as Array<[SettingKey, unknown]>) {
+    if (unused.includes(key)) who.refuse(PAGE.refusal.hidden);
+    const check = await pageBusy(who, core.checkSettingIn(guild, key, value));
+    if (!check.ok) who.refuse(check.words);
+    checked.push([key, check.value]);
+  }
+  const changed: SettingKey[] = [];
+  for (const [key, value] of checked) {
+    if (JSON.stringify(current[key]) === JSON.stringify(value)) continue;
+    await core.setSetting(guild, key, value as never);
+    changed.push(key);
+  }
+  if (changed.length) await settingsChanged(guild, changed, ctx, core);
+  return changed;
+}
+
+/**
+ * One settings Form. A picker left empty isn't sent, so in a form that shows it that means none. A number, duration,
+ * choice or switch not sent stays as it is, and so do the channel-only fields while tickets are threads.
+ */
+function formValues(form: keyof typeof SETTING_FORMS, args: Args, where: unknown): Partial<Record<SettingKey, unknown>> {
+  const values: Partial<Record<SettingKey, unknown>> = {};
+  for (const [key, field] of Object.entries(SETTING_FORMS[form]) as Array<[SettingKey, string]>) {
+    if (CHANNEL_ONLY.includes(key) && where !== "channel") continue;
+    const kind = SETTINGS[key].kind;
+    if (args[field] !== undefined) values[key] = args[field];
+    else if (kind === "channel" || kind === "role") values[key] = null;
+    else if (kind === "roles") values[key] = [];
+  }
+  return values;
+}
+
+async function setup(args: Args, who: PageCaller, ctx: Ctx, core: TicketsCore): Promise<{ done: string }> {
+  const action = choice(args.action, ["settings", "team", "panel", "faq"], who), guild = who.guild.id;
+  if (action === "settings") {
+    const form = choice(args.form, Object.keys(SETTING_FORMS) as Array<keyof typeof SETTING_FORMS>, who);
+    const where = args.where ?? (await core.settings(guild)).where;
+    const changed = await saveSettings(who, ctx, core, formValues(form, args, where));
+    return { done: changed.length ? PAGE.done.saved(joinList(changed.map(key => SETTINGS[key].label))) : PAGE.done.nothing };
+  }
+  if (action === "team") {
+    const type = typeOf(textArg(args.type, who));
+    if (!type) who.refuse(PAGE.refusal.typeGone);
+    // An empty role picker sends []: Ticket staff handle the type again.
+    const roles = args.tickets_team ?? [];
+    await saveSettings(who, ctx, core, { [teamKey(type.id)]: roles });
+    return { done: Array.isArray(roles) && roles.length ? PAGE.done.team(words(type.name, 100)) : PAGE.done.teamStaff(words(type.name, 100)) };
+  }
+  if (action === "faq") {
+    if (core.module("helpdesk")) who.refuse(PAGE.refusal.helpdesk);
+    await saveSettings(who, ctx, core, { faqChannel: args.tickets_faqChannel ?? null });
+    const text = fitText(textArg(args.faq, who).trim(), 4000), result = await saveFaqText(ctx, guild, text);
+    return { done: result.said === "faqSaved" ? PAGE.done.faqSaved(formatNumber(text.length)) : PAGE.done.faqCleared };
+  }
+  let channel: string, panel: Panel | undefined;
+  if (args.message !== undefined) {
+    if (args.panel !== undefined || args.tickets_channel !== undefined) who.refuse(PAGE.refusal.reload);
+    const message = idArg(args.message, who), posted = (await listPanels(ctx, guild)).find(row => row.message_id === message);
+    if (!posted) who.refuse(PAGE.refusal.panelGone);
+    panel = PANELS.find(panel => panel.id === posted.panel_id);
+    if (!panel) who.refuse(PAGE.refusal.panelGone);
+    channel = posted.channel_id;
+  } else {
+    panel = PANELS.find(panel => panel.id === textArg(args.panel, who));
+    if (!panel) who.refuse(PAGE.refusal.reload);
+    channel = idArg(args.tickets_channel, who);
+  }
+  const result = await pageBusy(who, postPanelNow(ctx, core, guild, channel, who.user.id, panel));
+  if (!result.ok) who.refuse(result.said === "notText" ? PAGE.refusal.notText : PAGE.refusal.cantPost);
+  return { done: result.warnings.includes(TEXT.warnThreads) ? PAGE.done.postedThreads : result.updated ? PAGE.done.updated : PAGE.done.posted };
+}
+
+// ─── Schemas: closed, every field the page reads; a field that doesn't apply is left out (no nulls) ───
+
+const string: JsonSchema = { type: "string" }, integer: JsonSchema = { type: "integer" }, number: JsonSchema = { type: "number" }, boolean: JsonSchema = { type: "boolean" };
+const fields = (schema: JsonSchema, names: string): Record<string, JsonSchema> => Object.fromEntries(names.split(" ").map(name => [name, schema]));
+const object = (properties: Record<string, JsonSchema>, required = Object.keys(properties)): JsonSchema => ({ type: "object", properties, required, additionalProperties: false });
+const oneOf = (...choices: string[]): JsonSchema => ({ type: "string", enum: choices });
+const list = (row: JsonSchema): JsonSchema => ({ type: "array", items: row });
+const ids: JsonSchema = { type: "array", items: { type: "string", maxLength: 20 }, maxItems: 25 };
+const id: JsonSchema = { type: "string", maxLength: 20 };
+const ticketNumber: JsonSchema = { type: "integer", minimum: 1 };
+const choiceSchema = object({ label: string, value: string });
+const needs = ["manageServer"] as const;
+
+/** `part` top: the tiles and intro. stats: the Stats tab. setup: the Settings tab (every setting's value, types, panels, pings). */
+const overviewOutput = object({
+  // top
+  ...fields(integer, "waiting unclaimed mine closed_today"), first_half: number, intro_line: string,
+  // stats
+  periods: list(object({ id: string, label: string, ...fields(integer, "opened closed"), ...fields(number, "first_half first_most close_half"), rating: string }, ["id", "label", "opened", "closed", "rating"])),
+  days: list(object({ id: string, day: string, ...fields(integer, "opened closed") })),
+  by_type: list(object({ id: string, type: string, open: integer })),
+  staff: list(object({ id: string, user_id: string, ...fields(integer, "helped closed"), rating: string })),
+  ...fields(string, "ai_line cap_line"),
+  // setup: the module's problems (core's words), then the settings' values as the Forms' defaults (a channel or role left out when none)
+  problems: list(object({ id: string, text: string, at: number, channel: string }, ["id", "text", "at"])),
+  staffRoles: ids, ...fields(string, "logChannel transcriptChannel where category blockedRole pingRole ai faqChannel"),
+  ...fields(integer, "maxOpen remindStaff quietClose deleteAfter"), ...fields(boolean, "ratings transcripts role_pings faq_here can_ping pinged"),
+  ...fields(string, "faq_text helpdesk_line ping_line no_ping_line ping_role_line"),
+  types: list(object({ id: string, type: string, form_line: string, handled_by: string, pinged: string, open: integer, team: ids })),
+  panels: list(object({ id: string, title: string, offers_line: string })),
+  posted: list(object({ id: string, message_id: string, channel_id: string, panel_title: string, posted_at: number, stale: boolean })),
+}, []);
+
+/** A row of a list: the window's head reads `title name avatar opened_at removed`, and sends `number` and `opener_id`. */
+const ticketRow = object({
+  id: integer, number: integer, ...fields(string, "ref title type_name name avatar opener_id"), opened_at: number, removed: boolean,
+  // open
+  ...fields(string, "stands stands_tone priority priority_tone claimer_id"),
+  // closed
+  closed_at: number, closed_by: string, took: number, stars: string,
+}, ["id", "number", "ref", "title", "type_name", "name", "avatar", "opener_id", "opened_at", "removed"]);
+
+const ticketFlags = fields(boolean, "can_join can_claim can_take can_unclaim can_note can_priority can_move can_close can_reopen can_add");
+
+const ticketOutput = object({
+  ...ticketFlags,
+  ...fields(string, "state state_tone priority_tag priority_tone stands_line claimer_id first_line channel_id gone_line heading files_line"),
+  wrote: boolean,
+  answers: list(object({ id: string, label: string, value: string })),
+  lines: list(object({ id: string, text: string })),
+  notes: list(object({ id: string, name: string, avatar: string, at: number, text: string })),
+  priority: integer, closed_at: number, took: number,
+  ...fields(string, "closed_by rating_line reason outcome rating_note summary transcript_channel transcript_message transcript_line"),
+  people: list(object({ id: string, number: integer, ref: string, user_id: string, member: string, role_line: string, can_remove: boolean })),
+  move_choices: list(choiceSchema), close_choices: list(choiceSchema),
+  ...fields(string, "close_line reopen_line take_line missing_line notes_line"),
+  // part messages
+  messages: list(object({ id: string, name: string, avatar: string, at: number, detail: string, text: string, files_line: string }, ["id", "name", "avatar", "at"])),
+  messages_line: string,
+}, Object.keys(ticketFlags));
+
+/** One method per permission boundary: `act` is ticket staff's (each action checks staff for that ticket's type), `setup` the server's settings. */
+const actInput = object({
+  action: oneOf("join", "claim", "take", "unclaim", "note", "priority", "move", "close", "reopen", "add", "remove", "pings"),
+  number: ticketNumber, note: { type: "string", maxLength: 1000 }, priority: { type: "integer", minimum: 0, maximum: 3 }, to: string, how: oneOf("now", "ask"),
+  reason: { type: "string", maxLength: 200 },
+  tickets_member: id, member: id, on: boolean,
+}, ["action"]);
+
+const setupInput = object({
+  action: oneOf("settings", "team", "panel", "faq"),
+  form: oneOf("staff", "opening", "ping", "quiet", "ratings", "transcripts", "ai"),
+  tickets_staffRoles: ids, ...fields(id, "tickets_logChannel tickets_transcriptChannel tickets_category tickets_blockedRole tickets_pingRole tickets_faqChannel tickets_channel"),
+  where: oneOf("thread", "channel"), maxOpen: integer, ai: oneOf("off", "sort", "answer"),
+  ...fields(integer, "tickets_remindStaff tickets_quietClose tickets_deleteAfter"), ...fields(boolean, "ratings transcripts"),
+  type: string, tickets_team: ids, panel: string, message: id, faq: { type: "string", maxLength: 4000 },
+}, ["action"]);
+
+const done = object({ done: string });
+
+export const dashboardUi: ModuleUi<typeof SETTINGS> = {
+  data: {
+    overview: {
+      needs, run: overview, output: overviewOutput, input: object({ part: oneOf("top", "stats", "setup") }, []),
+      empty: { waiting: 0, unclaimed: 0, mine: 0, closed_today: 0, periods: [], days: [], by_type: [], staff: [], problems: [], types: [], panels: [], posted: [] },
+    },
+    tickets: {
+      needs, run: tickets, empty: { rows: [], total: 0, type_choices: [] },
+      input: object({
+        view: oneOf("open", "closed", "member"), page: { type: "integer", minimum: 1, maximum: 1_000 }, limit: integer, q: string,
+        show: oneOf("all", "staff", "unclaimed", "mine", "member", "closing"), type: string, when: oneOf("all", "today", "7d", "30d"),
+        rating: oneOf("all", "rated", "low"), member: id, except: ticketNumber,
+      }, ["view"]),
+      output: object({ rows: list(ticketRow), total: integer, type_choices: list(choiceSchema) }, ["rows", "total", "type_choices"]),
+    },
+    ticket: {
+      needs, run: ticket, input: object({ number: ticketNumber, part: oneOf("messages") }, ["number"]), output: ticketOutput,
+      empty: Object.fromEntries(Object.keys(ticketFlags).map(key => [key, false])),
+    },
+  },
+  methods: {
+    act: { needs, input: actInput, output: done, run: act },
+    setup: { needs, input: setupInput, output: done, run: setup },
+  },
+};

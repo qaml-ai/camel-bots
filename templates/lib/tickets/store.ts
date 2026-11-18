@@ -53,6 +53,8 @@ export type Extra = {
   gone?: boolean;
   /** The AI's cards, by message id, so "I need a person" can take their buttons off. */
   ai?: Record<string, string>;
+  /** Where the transcript file was posted, even if the Transcripts setting changes later. */
+  transcriptChannel?: string;
 };
 
 export interface Ticket {
@@ -211,14 +213,14 @@ export async function statsRows(ctx: Ctx, guild: string, since: number): Promise
 /** The stats' counts and ratings, exact however many tickets there are (`statsRows` stops at 5,000): the types given, open now or opened or closed since `since`. */
 export interface Counts { opened: number; closed: number; open: number; solved: number; rated: number; stars: number }
 
-export async function statsCounts(ctx: Ctx, guild: string, types: readonly string[], since: number): Promise<Counts> {
+export async function statsCounts(ctx: Ctx, guild: string, types: readonly string[] | null, since: number): Promise<Counts> {
   // Only the fixed text and one `?` for each type are built into the statement; the values are all parameters.
   const closedSince = "status = 'closed' and closed_at >= ?";
   const statement = `select count(case when opened_at >= ? then 1 end) as opened, count(case when ${closedSince} then 1 end) as closed, count(case when status = 'open' then 1 end) as open,
       count(case when opened_at >= ? and solved_by_ai = 1 then 1 end) as solved, count(case when ${closedSince} and rating > 0 then 1 end) as rated,
       coalesce(sum(case when ${closedSince} and rating > 0 then rating end), 0) as stars
-    from tickets_tickets where guild_id = ? and type in (${types.map(() => "?").join(", ")}) and (status = 'open' or opened_at >= ? or closed_at >= ?)`;
-  const [row] = await ctx.sql.query<Counts>(statement, since, since, since, since, since, guild, ...types, since, since);
+    from tickets_tickets where guild_id = ?${types === null ? "" : ` and type in (${types.map(() => "?").join(", ")})`} and (status = 'open' or opened_at >= ? or closed_at >= ?)`;
+  const [row] = await ctx.sql.query<Counts>(statement, since, since, since, since, since, guild, ...(types ?? []), since, since);
   return row!;
 }
 

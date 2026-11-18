@@ -8,9 +8,9 @@ import { FORMS, ROLE_PINGS, TEXT, TICKET_TYPES, TRANSCRIPT_DM } from "./config.t
 import { SETTINGS, type TicketsCore } from "./settings.ts";
 import { MIGRATIONS, getTicket, type Ticket } from "./store.ts";
 import { formName, showPrivately, tell } from "./cards.ts";
-import { panelCommand, panelText, settingsChanged, setupClick, syncTimer } from "./setup.ts";
+import { panelCommand, panelText, settingsChanged, setupClick, syncTimer, hidden } from "./setup.ts";
 import { openClick, openCommand, staffCardTimer } from "./open.ts";
-import { claim, isTicketStaff, join, memberCommand, move, note, pingMe, prioritize, take, unclaim } from "./staff.ts";
+import { claim, ticketAccess, join, memberCommand, move, note, pingMe, prioritize, take, unclaim } from "./staff.ts";
 import { againTimer, closeCommand, closeForm, closeYes, getCopy, rate, reopen, solvedByAi, staffClose, stillNeed } from "./close.ts";
 import { afterTimer, checkTimer, onMessage, sweep } from "./timers.ts";
 import { aiJob, needPerson } from "./ai.ts";
@@ -18,6 +18,7 @@ import { transcriptJob } from "./transcript.ts";
 import { queueCard, statsCard } from "./queue.ts";
 import { LISTENERS } from "./events.ts";
 import { ticketsApi } from "./api.ts";
+import { dashboardUi } from "./dashboard.ts";
 
 const COMMANDS: Command[] = [
   { name: "panel", group: "ticket", description: "Post the ticket panel here and set up tickets", requires: ["manageServer"], ephemeral: true },
@@ -41,15 +42,15 @@ type Run = (event: InteractionEvent, ctx: Ctx, core: TicketsCore, t: Ticket, arg
  * A ticket's buttons, selects and forms (`tickets:<action>:<number>[:<arg>]`): who may press each (staff of its type,
  * the opener, either, or anyone in it), whether it must be open or closed, what others are told, and what it does.
  */
-const ACTIONS: Record<string, { who: Who; state?: "open" | "closed"; refusal: string; run: Run }> = {
-  join: { who: "staff", state: "open", refusal: TEXT.onlyStaffJoin, run: join },
-  claim: { who: "staff", state: "open", refusal: TEXT.onlyStaffClaim, run: claim },
-  take: { who: "staff", state: "open", refusal: TEXT.onlyStaffClaim, run: take },
-  unclaim: { who: "staff", state: "open", refusal: TEXT.onlyStaff, run: unclaim },
-  note: { who: "staff", state: "open", refusal: TEXT.onlyStaff, run: note },
-  move: { who: "staff", state: "open", refusal: TEXT.onlyStaff, run: move },
-  prio: { who: "staff", state: "open", refusal: TEXT.onlyStaff, run: prioritize },
-  sclose: { who: "staff", state: "open", refusal: TEXT.onlyStaff, run: staffClose },
+const ACTIONS: Record<string, { who: Who; state?: "open" | "closed"; refusal: string; plain?: boolean; run: Run }> = {
+  join: { plain: true, who: "staff", state: "open", refusal: TEXT.onlyStaffJoin, run: join },
+  claim: { plain: true, who: "staff", state: "open", refusal: TEXT.onlyStaffClaim, run: claim },
+  take: { plain: true, who: "staff", state: "open", refusal: TEXT.onlyStaffClaim, run: take },
+  unclaim: { plain: true, who: "staff", state: "open", refusal: TEXT.onlyStaff, run: unclaim },
+  note: { plain: true, who: "staff", state: "open", refusal: TEXT.onlyStaff, run: note },
+  move: { plain: true, who: "staff", state: "open", refusal: TEXT.onlyStaff, run: move },
+  prio: { plain: true, who: "staff", state: "open", refusal: TEXT.onlyStaff, run: prioritize },
+  sclose: { plain: true, who: "staff", state: "open", refusal: TEXT.onlyStaff, run: staffClose },
   close: { who: "openerOrStaff", state: "open", refusal: TEXT.mayNotClose, run: closeForm },
   solved: { who: "opener", state: "open", refusal: TEXT.onlyOpener, run: solvedByAi },
   human: { who: "openerOrStaff", state: "open", refusal: TEXT.onlyOpener, run: (event, ctx, core, t) => needPerson(ctx, core, t) },
@@ -57,27 +58,24 @@ const ACTIONS: Record<string, { who: Who; state?: "open" | "closed"; refusal: st
   keep: { who: "opener", state: "open", refusal: TEXT.onlyOpener, run: stillNeed },
   rate: { who: "opener", state: "closed", refusal: TEXT.onlyOpenerRate, run: (event, ctx, core, t, stars) => rate(event, ctx, core, t, Number(stars)) },
   rnote: { who: "opener", state: "closed", refusal: TEXT.onlyOpenerRate, run: (event, ctx, core, t) => rate(event, ctx, core, t, t.rating, event.fields?.comment ?? "") },
-  reopen: { who: "openerOrStaff", state: "closed", refusal: TEXT.onlyStaff, run: reopen },
+  reopen: { plain: true, who: "openerOrStaff", state: "closed", refusal: TEXT.onlyStaff, run: reopen },
   copy: { who: "inIt", refusal: TEXT.onlyStaff, run: getCopy },
 };
 
-/** Whether someone may press a ticket's button, by its rule. */
-async function mayPress(ctx: Ctx, core: TicketsCore, t: Ticket, user: string, who: Who): Promise<boolean> {
-  const theirs = user === t.opener_id || (who === "inIt" && t.members.includes(user));
-  if (who === "opener" || (theirs && who !== "staff")) return theirs;
-  return isTicketStaff(ctx, core, t.guild_id, user, t.type);
-}
-
-/** A click on a ticket's button: its rule checked once, then its action. */
+/**
+ * A click on a ticket's button. A `plain` action is a function the page shares (staff.ts, close.ts), which checks its
+ * own rule (staffTicket: the same who and state as its row here; keep the two the same). The others are checked here.
+ */
 async function ticketClick(event: InteractionEvent, ctx: Ctx, core: TicketsCore, action: string, number: string, arg: string): Promise<void> {
   const rule = ACTIONS[action];
   const t = rule ? await getTicket(ctx, event.guild!, Number(number)) : null;
   if (!rule) return;
   if (!t) return tell(ctx, TEXT.ticketGone);
-  if (!(await mayPress(ctx, core, t, event.user.id, rule.who))) return tell(ctx, rule.refusal);
-  // A closed ticket's old buttons say so; a reopened ticket's closed-card buttons are gone already.
-  if (rule.state === "open" && t.status !== "open") return tell(ctx, action === "close" || action === "sclose" ? TEXT.alreadyClosed : TEXT.ticketClosed);
-  if (rule.state === "closed" && t.status !== "closed") return;
+  const refused = rule.plain ? null : await ticketAccess(ctx, core, t, event.user.id, rule.state ?? null, rule.refusal, rule.who);
+  if (refused) {
+    const text = refused.said === "closed" && (action === "close" || action === "sclose") ? TEXT.alreadyClosed : refused.text;
+    return text ? tell(ctx, text) : undefined;
+  }
   await rule.run(event, ctx, core, t, arg);
 }
 
@@ -96,7 +94,7 @@ export default defineModule({
   description: "Private tickets from a panel: staff pings, AI first answers from your FAQ, ratings and transcripts.",
   migrations: MIGRATIONS,
   settings: SETTINGS,
-  // Staff buttons check isTicketStaff (staff.ts); transcripts use the server's time zone.
+  // Staff buttons check staffNow (staff.ts); transcripts use the server's time zone.
   staff: true,
   timezone: true,
   // channels: tickets' threads and channels. roles: adding people to them (and channel tickets' permissions).
@@ -146,7 +144,8 @@ export default defineModule({
   settingsChanged,
   panelText,
   // The FAQ channel isn't used when the help desk is in the bot (its notes are the FAQ), and Ping a role is off (ROLE_PINGS).
-  hidden: (guild, ctx, core) => [...(core.module("helpdesk") ? (["faqChannel"] as const) : []), ...(ROLE_PINGS ? [] : (["pingRole"] as const))],
+  hidden,
   on: LISTENERS,
   api: ticketsApi,
+  ui: dashboardUi,
 });
