@@ -4,7 +4,7 @@
 // in place and answers with a private line.
 import type { CommandEvent, Ctx, InteractionEvent, LayoutMessage } from "camel-bots";
 import { errorText, isBusy, joinList, privately, type GeneralKey } from "../core/index.ts";
-import { HANDLES, LIMITS, LOOKUPS, NOTIFY_ME, PING_EVERYONE, TWITCH } from "./config.ts";
+import { COOLDOWN, HANDLES, LIMITS, LOOKUPS, NOTIFY_ME, PING_EVERYONE, TWITCH } from "./config.ts";
 import type { SETTINGS, StreamsCore, StreamsSettings } from "./settings.ts";
 import { counts, deleteRow, getRow, newRow, OVER_SHARE, overShare, saveRow, serverRows, type Channel, type Platform } from "./store.ts";
 import { stopHearing, systemChannel, twitchTrouble } from "./deliver.ts";
