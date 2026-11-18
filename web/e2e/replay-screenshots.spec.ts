@@ -137,18 +137,32 @@ test.describe("pictures of a recorded page", () => {
           else await page.screenshot({ path: `${DIR}/${file}`, fullPage: false, animations: "disabled" });
           taken.push([file, `${what}, ${where}`]);
         };
+        /** The viewport grown until nothing in `scope` scrolls (a tall window shows whole), for `picture`, then back to normal. */
+        const whole = async (scope: Locator, picture: () => Promise<void>) => {
+          let height = normal(width).height;
+          for (let n = 0; n < 4; n++) {
+            const extra = await scope.evaluate(el => Math.max(0, ...[el, ...el.querySelectorAll("*")].filter(one => /auto|scroll/.test(getComputedStyle(one).overflowY)).map(one => one.scrollHeight - one.clientHeight)));
+            if (extra <= 1 || height >= 6400) break;
+            height = Math.min(6400, height + extra + 8);
+            await page.setViewportSize({ width, height });
+            await page.waitForTimeout(250);
+          }
+          await still(scope);
+          await picture();
+          await page.setViewportSize(normal(width));
+        };
         /** A confirm window, pictured, then closed with Escape. */
         const confirm = async (button: Locator, name: string, what: string) => {
           await button.click();
           const asks = page.getByRole("alertdialog");
           await expect(asks).toBeVisible();
           await still(asks);
-          await shot(name, what);
+          await whole(asks, () => shot(name, what));
           await page.keyboard.press("Escape");
           await expect(asks).toHaveCount(0);
         };
         /** Every closed fold in `scope` opened (and any it shows), pictured once, then closed again; nothing without folds. */
-        const folds = async (scope: Locator, name: string, what: string) => {
+        const folds = async (scope: Locator, name: string, what: string, inWindow = false) => {
           const closed = scope.locator('.dash-fold-head[aria-expanded="false"]');
           let opened = 0;
           while (opened < 60 && (await closed.count())) {
@@ -160,7 +174,8 @@ test.describe("pictures of a recorded page", () => {
           if (!opened) return;
           await still(scope);
           await page.waitForTimeout(400);
-          await shot(name, `${what}, every fold open`);
+          const picture = () => shot(name, `${what}, every fold open`);
+          await (inWindow ? whole(scope, picture) : picture());
           const open = scope.locator('.dash-fold-head[aria-expanded="true"]');
           for (let n = 0; n < 60 && (await open.count()); n++) await open.last().click();
         };
@@ -228,8 +243,8 @@ test.describe("pictures of a recorded page", () => {
             await loaded(dialog);
             await still(dialog);
             await page.waitForTimeout(300);
-            await shot(`${slug(part.name)}-window-${slug(title)}`, `the ${title} window, opened from the first row of ${part.name}`);
-            await folds(dialog, `${slug(part.name)}-window-${slug(title)}-folds-open`, `the ${title} window, opened from the first row of ${part.name}`);
+            await whole(dialog, () => shot(`${slug(part.name)}-window-${slug(title)}`, `the ${title} window, opened from the first row of ${part.name}`));
+            await folds(dialog, `${slug(part.name)}-window-${slug(title)}-folds-open`, `the ${title} window, opened from the first row of ${part.name}`, true);
             // Each Window's confirm windows once, from the first row that opens it.
             if (!pictured.has(list.opens)) {
               pictured.add(list.opens);
