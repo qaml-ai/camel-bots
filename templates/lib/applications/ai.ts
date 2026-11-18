@@ -10,6 +10,7 @@ import { isOpen, refuse, reviewerApp, reviewerCheck, type Actor, type Result } f
 import { refreshCard } from "./send.ts";
 import type { AppsCore } from "./settings.ts";
 import { copiesOf, getApp, listAnswers, listPositions, saveApp, type Answer, type App, type Notes } from "./store.ts";
+import { tell } from "./thread.ts";
 import { safe } from "./views.ts";
 
 const PER_ANSWER = {
@@ -95,7 +96,9 @@ export async function readNotes(ctx: Ctx, core: AppsCore, app: App, answers: Map
 export async function retryNotes(event: InteractionEvent, ctx: Ctx, core: AppsCore, number: number): Promise<void> {
   const app = await reviewerApp(event, ctx, core, number, true);
   if (!app) return;
-  await saveApp(ctx, app, { ai: { ...(app.ai ?? { fit: {}, flags: {} }), state: "reading" } });
+  // An old card's button, or a second press: only a failed reading is tried again.
+  if (app.ai?.state !== "failed") return tell(ctx, COPY.notesHere);
+  await saveApp(ctx, app, { ai: { ...app.ai, state: "reading" } });
   if (event.message) await refreshCard(ctx, core, app);
   await readAgain(ctx, core, app);
 }

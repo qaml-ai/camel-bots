@@ -44,7 +44,7 @@ const positionDetail = object({
   ...fields(string, "name emoji description criteria review_in origin_line undo_label undo_line remove_line"), ...fields(strings, "gives takes needs reviewers"),
   ...fields(integer, "min_account min_member"), own: boolean, questions_full: boolean,
 }, ["name", "description", "criteria", "gives", "takes", "needs", "reviewers", "min_account", "min_member", "own", "undo_label", "undo_line", "questions_full"]);
-const questionRow = object({ ...fields(string, "id position text kind kind_name help good choices_line help_line good_line"), choices: strings, required: boolean },
+const questionRow = object({ ...fields(string, "id position text kind kind_name help good choices_line"), choices: strings, required: boolean },
   ["id", "position", "text", "kind", "kind_name", "choices", "required"]);
 const settingsOutput = object({
   ...fields(string, "reviewChannel pingRole announceChannel atOnce panelTitle panelText announceText"), ...fields(strings, "reviewerRoles blockedRoles"),

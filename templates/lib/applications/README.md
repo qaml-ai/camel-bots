@@ -101,8 +101,12 @@ editors, in servers the bot reached without a public link. Acting is the cards' 
 `reviewerCheck` (`reviewers.ts`): in the server, not timed out, a reviewer of that application's position (`canReview`:
 the position's own reviewer roles, else Reviewer roles, else the General page's staff roles, else whoever posted the
 panel while they still hold Manage Server, else the server's owner), not their own application, and the application's
-state now. A manager who isn't a reviewer of that position reads and gets one `missing_line` saying why. Delete their
-records takes the staff roles or the owner, as on the cards.
+state now. A manager who isn't a reviewer of that position reads and gets one `missing_line` saying why. A manager's
+own application hides its votes, notes and AI notes from them (the list row, the window, the answers' marks), as the
+cards keep them from the applicant. Delete their records (`forgetRecords`, the card's and the page's) takes the staff
+roles or the owner, never one's own records and never while timed out, and deletes with one statement a table however
+many applications there are. A position's Needs and Reviewers instead refuse @everyone and a bot's or an
+integration's role, as Roles it gives and takes do.
 
 - **Waiting**: the waiting list first (filters Position, Show, Order; search by name, user ID or number), then a By
   position table when there are two or more, then Ping me for new ones (a Switch). **History**: every sent application
@@ -119,14 +123,15 @@ records takes the staff roles or the owner, as on the cards.
 Data (read-only, `guild_id = ?` first; a field that doesn't apply is left out, never null). Times on tiles and in the
 table are rounded down to whole days past a day, whole hours past an hour, else whole minutes. `empty` (what core
 serves before the tables are there) is `newServer()`: the answers of a server that changed nothing, from the code's
-positions and settings, with no command in the words (core can't know the bot's command names then).
+positions and settings, with no command in the words (core can't know the bot's command names then). Words people
+wrote go through one cleaner (`cleanText`: no control characters but line breaks, no direction marks).
 
 - `applications_overview`: no args. `waiting waiting_hint? oldest_ms? oldest_hint? accepted denied_hint? decide_ms?
   decide_hint`, `positions` (`id title waiting accepted oldest_ms? decide_ms?`), `many_positions`, `pinged`, `ping_hint`,
   `no_cards`, `no_cards_line?` (why: no review channel set, or the one set refused), `no_panel_line?`, `help_line`, `problems` (`id text
   at channel?`, from `core.problems`: the text says "the channel", and the page shows `channel` by name; the module's
   own `roles` and `thread` problems in `PAGE.problem`'s words, the roles one naming who was last accepted without
-  their role). No Discord read.
+  their role, and every post problem by its `kind`, never Discord's or the host's words). No Discord read.
 - `applications_list`: `view` (waiting, history), `page` (1,000 at most), `limit` (25 at most), `q`, `position`, `show`
   (open, waiting, interview), `order` (oldest, newest), `outcome` (all, open, accepted, denied, withdrawn), `when` (all,
   30d, 90d, year). `rows`, `total`, `positions` (the Position filter's choices). A row:
@@ -144,7 +149,9 @@ positions and settings, with no command in the words (core can't know the bot's 
   member (and the server and their permissions on the panel poster's path), and one listRoles when it names roles.
 - `applications_setup`: no args, the Positions and Settings tabs (`positions` with `id name title open facts_line
   who_line origin_line?`, `presets`, `full full_line?`, `settings` (every setting by key), `ping_line?`,
-  `general_line`, `panel_line panel_channel? panel_message?` (the newest panel)); `position` for its window (`position` with the form's defaults and lines, and `questions`); `part:
+  `general_line`, `panel_line panel_channel? panel_message?` (the newest panel)); `position` for its window (`position` with the form's defaults and lines, and `questions`: each text once, the
+  hint cut to 100 characters and the good answer to 300, and each question's choices while the answer stays under
+  60,000 characters, else none, which keeps them; new choices take 1,000 characters at most in all, as the card's box); `part:
   "panel"` or `"welcome"` with the forms' values for the live previews. At most one listRoles.
 
 Methods (all `needs` Manage Server; each plain function checks the cards' rule again, fresh). Done answers `{ done }`,

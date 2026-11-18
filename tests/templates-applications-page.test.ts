@@ -165,11 +165,37 @@ test("Overview counts decisions, waiting times, subscribers, missing cards and b
   assert.deepEqual(ov.problems.map((p: Row) => [p.id, p.at]), problems.map(p => [p.purpose, p.at]));
   assert.deepEqual(ov.problems.map((p: Row) => p.id), ["panel", "roles"]);
   assert.equal(ov.problems[0].channel, IDS.general);
-  assert.equal(ov.problems[0].text, "The bot can't post in the channel: its role needs Send Messages (and Embed Links) there.");
+  assert.equal(ov.problems[0].text, PAGE.problem.post("no_permission", "panel"));
   const [failed] = rig.query<Row>("select user_name from applications_apps where guild_id=? and status='accepted' and failed_roles != '[]' order by decided_at desc limit 1", G);
   assert.equal(ov.problems[1].text, PAGE.problem.roles(failed!.user_name, false));
   assert.equal(ov.problems[1].channel, undefined);
   sweep(ov);
+});
+
+test("Overview describes each post problem by its kind and channel purpose", options, async () => {
+  const { rig } = await board();
+  const where = "where guild=? and module='applications'";
+  const columns = "guild,module,purpose,channel_id,failures,kind,detail,at";
+  const saved = rig.query(`select ${columns} from core_problems ${where}`, G);
+  const write = `insert or replace into core_problems (${columns}) values (?,?,?,?,?,?,?,?)`;
+  const detail = "Discord said 50013: Missing Permissions";
+  const purposes = ["review", "announce", "panel"];
+  try {
+    rig.exec(write, G, "applications", "thread", IDS.general, 1, "other", detail, Date.now());
+    for (const kind of ["not_added", "no_permission", "no_access", "gone", "invalid", "other"]) {
+      for (const purpose of purposes) rig.exec(write, G, "applications", purpose, IDS.general, 1, kind, detail, Date.now());
+      const { problems } = await read(rig, "overview");
+      for (const purpose of purposes) {
+        const problem = problems.find((p: Row) => p.id === purpose);
+        assert.equal(problem?.text, PAGE.problem.post(kind, purpose), `${kind} in ${purpose}`);
+        assert.doesNotMatch(problem.text, /Missing Permissions|Discord said|50013/i);
+      }
+      assert.equal(problems.find((p: Row) => p.id === "thread")?.text, PAGE.problem.thread);
+    }
+  } finally {
+    rig.exec(`delete from core_problems ${where}`, G);
+    for (const row of saved) rig.exec(write, ...Object.values(row));
+  }
 });
 
 test("Waiting and History show the stored rows in every filter, order and search", options, async () => {
@@ -345,6 +371,33 @@ test("Decision details name refused takeaways, missing threads and reapplication
   }
 });
 
+test("Application reads strip direction marks and controls while keeping answer line breaks", options, async () => {
+  const { rig } = await board(), app = 41;
+  const marks = "\u202e\u2066\u061c\u200f\u0085";
+  const ai = { state: "done", overall: 2, fit: {}, flags: {}, summary: "Weekend" + marks + " cover." };
+  const question = { id: "shift", kind: "long", text: "Which shift?" };
+  try {
+    rig.exec(`insert into applications_apps (guild_id,number,position_id,position_name,user_id,user_name,status,questions,started_at,last_at,sent_at,ai)
+      values (?,?,'staff','Staff',?,?,'waiting',?,1,2,2,?)`, G, app, IDS.cy, "C" + marks + "y", JSON.stringify([question]), JSON.stringify(ai));
+    rig.exec("insert into applications_answers (guild_id,number,question_id,text,at) values (?,?,'shift',?,2)", G, app, "Friday" + marks + "\nSaturday");
+    rig.exec("insert into applications_notes values (?,?,1,?,?,3)", G, app, IDS.bo, "Call" + marks + " back.");
+    const waiting = await read(rig, "list", { view: "waiting", q: "#" + app });
+    rig.exec("update applications_apps set status='denied', decided_at=4, reason=? where guild_id=? and number=?", "Shift" + marks + " filled.", G, app);
+    const history = await read(rig, "list", { view: "history", q: "#" + app });
+    const head = await read(rig, "app", { app }), answers = await read(rig, "app", { app, part: "answers" }), notes = await read(rig, "app", { app, part: "notes" });
+    assert.deepEqual([waiting.rows[0].name, history.rows[0].name, history.rows[0].reason], ["Cy", "Cy", "Shift filled."]);
+    assert.deepEqual([head.records_line, head.reason, head.ai_summary], [PAGE.recordsLine("Cy", 1), "Shift filled.", "Weekend cover."]);
+    assert.equal(answers.rows[0].answer, "Friday\nSaturday");
+    assert.equal(notes.rows[0].text, "Call back.");
+    for (const result of [waiting, history, head, answers, notes]) {
+      assert.doesNotMatch(JSON.stringify(result), /[\u202e\u2066\u061c\u200f\u0085]/u);
+      sweep(result);
+    }
+  } finally {
+    for (const table of ["answers", "notes", "apps"]) rig.exec(`delete from applications_${table} where guild_id=? and number=?`, G, app);
+  }
+});
+
 test("Setup shows position defaults, questions, settings and live form previews", options, async () => {
   const { rig } = await board(), setup = await read(rig, "setup"), apps = allApps(rig);
   const review = appRow(rig).review_channel;
@@ -374,8 +427,8 @@ test("Setup shows position defaults, questions, settings and live form previews"
     });
     assert.deepEqual(detail.questions, c.questions.map((q: Question) => ({
       id: q.id, position: p.id, text: q.text, kind: q.kind, kind_name: PAGE.kindNames[q.kind],
-      choices: q.choices ?? [], required: !q.optional, ...(q.choices ? { choices_line: PAGE.choicesLine(q.choices) } : {}), ...(q.help ? { help: q.help, help_line: PAGE.hintLine(q.help) } : {}),
-      ...(q.good ? { good: q.good, good_line: PAGE.goodLine(q.good) } : {})
+      choices: q.choices ?? [], required: !q.optional, ...(q.choices ? { choices_line: PAGE.choicesLine(q.choices) } : {}),
+      ...(q.help ? { help: q.help } : {}), ...(q.good ? { good: q.good } : {})
     })));
     sweep(detail);
   }

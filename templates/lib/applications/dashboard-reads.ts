@@ -11,9 +11,9 @@ import { changedSince, defaultPositions, getApp, listAnswers, listPanels, listPo
 import { createdAt, safe } from "./views.ts";
 
 export type Args = Record<string, unknown>;
-export const cleanText = (text: string) => text.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, "");
-const bare = (text: string) => text.replace(/[\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, "");
-export const clean = (name: string) => fitText(bare(cleanText(name)).trim(), 100);
+/** The page's one cleaner for words people wrote: no control characters (line breaks stay) and no direction marks. */
+export const cleanText = (text: string) => text.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, "");
+export const clean = (name: string) => fitText(cleanText(name).trim(), 100);
 export const isId = (value: unknown): value is string => typeof value === "string" && /^\d{15,21}$/.test(value);
 const like = (q: string) => "%" + q.replace(/[\\%_]/g, "\\$&") + "%";
 /** A tile's or table's time, to whole days past a day, whole hours past an hour, else whole minutes ("26d", not "26d 30m"). */
@@ -97,8 +97,9 @@ export async function overview(_args: Args, who: PageCaller, ctx: Ctx, core: App
   // The module's own problems in the page's words: who the bot couldn't give a role to, and the thread it couldn't open.
   const [failed] = problems.some(p => p.purpose === "roles") ? await ctx.sql.query<{ user_name: string }>(
     "select user_name from applications_apps where guild_id = ? and status = 'accepted' and failed_roles != '[]' order by decided_at desc limit 1", guild) : [];
-  const words = (p: { purpose: string; text: string }) => p.purpose === "roles" ? PAGE.problem.roles(clean(failed?.user_name ?? "") || PAGE.someone, /^I couldn't take /.test(p.text))
-    : p.purpose === "thread" ? PAGE.problem.thread : fitText(p.text, 300);
+  // A post's problem by its kind, never Discord's or the host's words.
+  const words = (p: { purpose: string; kind: string; text: string }) => p.purpose === "roles" ? PAGE.problem.roles(clean(failed?.user_name ?? "") || PAGE.someone, /^I couldn't take /.test(p.text))
+    : p.purpose === "thread" ? PAGE.problem.thread : PAGE.problem.post(p.kind, p.purpose);
   return { waiting: open.reduce((n, r) => n + r.waiting, 0), ...(interview ? { waiting_hint: PAGE.inInterview(interview) } : {}),
     ...(Number.isFinite(oldest) ? { oldest_ms: round(now - oldest) } : {}),
     ...(!Number.isFinite(oldest) ? { oldest_hint: PAGE.noneWaiting(interview > 0) } : settings.remindAfter > 0 && now - oldest > settings.remindAfter ? { oldest_hint: PAGE.pastReminder } : {}),
@@ -182,8 +183,9 @@ export async function list(args: Args, who: PageCaller, ctx: Ctx, core: AppsCore
     if (waiting) {
       const v = votes.find(r => r.number === app.number), line = aiLine(app.ai ? JSON.parse(app.ai) : null, true);
       if (app.status === "waiting") Object.assign(row, waitingTag(app.sent_at, now, remindAfter, true));
-      return { ...row, votes_line: PAGE.votes(v?.up ?? 0, v?.down ?? 0, notes.find(r => r.number === app.number)?.n ?? 0),
-        ...(line ? { ai_line: line } : {}), ...(facts ? { history_line: beforeLine(facts, now, true) } : {}) };
+      // One's own application shows none of what reviewers say about it, as the cards keep it from the applicant.
+      const review = app.user_id === who.user.id ? {} : { votes_line: PAGE.votes(v?.up ?? 0, v?.down ?? 0, notes.find(r => r.number === app.number)?.n ?? 0), ...(line ? { ai_line: line } : {}) };
+      return { ...row, ...review, ...(facts ? { history_line: beforeLine(facts, now, true) } : {}) };
     }
     const line = decisionLine(app, now);
     return { ...row, ...(line ? { decided_line: line } : {}), ...(decided(app.status) && app.reason ? { reason: fitText(cleanText(app.reason), 500) } : {}),
@@ -223,11 +225,11 @@ function fitJson(text: string, room: number): string {
   return cut;
 }
 
-async function answersPart(ctx: Ctx, guild: string, app: App, args: Args) {
+async function answersPart(ctx: Ctx, guild: string, app: App, args: Args, own: boolean) {
   if (app.answers_deleted_at !== null || app.status === "withdrawn") return { rows: [], total: 0 };
   const { offset, limit } = pageOf(args, 10), answers = await listAnswers(ctx, guild, app.number);
   const rows = app.questions.slice(offset, offset + limit).map((q, i) => {
-    const a = answers.get(q.id), line = marks(app, q.id);
+    const a = answers.get(q.id), line = own ? "" : marks(app, q.id);
     const row = { id: q.id, question: PAGE.question(offset + i + 1, cleanText(q.text)), ...(line ? { marks_line: line } : {}) };
     if (!a) return { ...row, skipped: true };
     const words = cleanText(a.text).slice(0, 4_000);
@@ -245,9 +247,10 @@ export async function roleProblems(roles: ReturnType<typeof roleNames>, name: st
 }
 
 export async function application(args: Args, who: PageCaller, ctx: Ctx, core: AppsCore) {
-  const app = await pageApp(args, who, ctx), guild = who.guild.id, viewer = who.user.id;
+  const app = await pageApp(args, who, ctx), guild = who.guild.id, viewer = who.user.id, own = app.user_id === viewer;
   if (args.part !== undefined) {
-    if (choice(args.part, ["answers", "notes"], who) === "answers") return answersPart(ctx, guild, app, args);
+    if (choice(args.part, ["answers", "notes"], who) === "answers") return answersPart(ctx, guild, app, args, own);
+    if (own) return { total: 0, rows: [] };
     const { offset, limit } = pageOf(args, 10, 5);
     const [count] = await ctx.sql.query<{ n: number }>("select count(*) as n from applications_notes where guild_id = ? and number = ?", guild, app.number);
     const notes = await ctx.sql.query<Note>("select id, user_id, text, at from applications_notes where guild_id = ? and number = ? order by id desc limit ? offset ?", guild, app.number, limit, offset);
@@ -256,7 +259,7 @@ export async function application(args: Args, who: PageCaller, ctx: Ctx, core: A
   const now = Date.now(), settings = await core.settings(guild), roles = roleNames(ctx, guild);
   const position = (await listPositions(ctx, guild)).find(p => p.id === app.position_id);
   const state = await reviewState(ctx, core, guild, viewer, position?.reviewerRoles ?? []);
-  const own = app.user_id === viewer, may = state === "ok" && !own, open = isOpen(app);
+  const may = state === "ok" && !own, open = isOpen(app);
   const kept = app.answers_deleted_at === null && app.status !== "withdrawn";
   // A timed-out manager is refused at the page's door, so no button for them.
   const timedOut = state === "timedOut" || ((await core.member(guild, viewer))?.timedOutUntil ?? 0) > now;
@@ -269,10 +272,11 @@ export async function application(args: Args, who: PageCaller, ctx: Ctx, core: A
     : state === "timedOut" ? PAGE.missing.timedOut : !canForget ? PAGE.missing.notStaff : "";
   const [counts] = await ctx.sql.query<{ up: number; down: number; mine: number | null }>(
     "select count(case when vote = 1 then 1 end) as up, count(case when vote = -1 then 1 end) as down, max(case when user_id = ? then vote end) as mine from applications_votes where guild_id = ? and number = ?", viewer, guild, app.number);
-  const mine = counts?.mine, up = counts?.up ?? 0, down = counts?.down ?? 0;
-  const [noted] = await ctx.sql.query<{ n: number }>("select count(*) as n from applications_notes where guild_id = ? and number = ?", guild, app.number);
+  // One's own application hides its votes, notes and AI notes from them, as the cards keep them from the applicant.
+  const mine = counts?.mine, up = own ? 0 : counts?.up ?? 0, down = own ? 0 : counts?.down ?? 0;
+  const [noted] = own ? [] : await ctx.sql.query<{ n: number }>("select count(*) as n from applications_notes where guild_id = ? and number = ?", guild, app.number);
   const [made] = await ctx.sql.query<{ n: number }>("select count(*) as n from applications_apps where guild_id = ? and user_id = ?", guild, app.user_id);
-  const votes = await ctx.sql.query<Vote>("select user_id, vote from applications_votes where guild_id = ? and number = ? order by at, user_id limit 25", guild, app.number);
+  const votes = own ? [] : await ctx.sql.query<Vote>("select user_id, vote from applications_votes where guild_id = ? and number = ? order by at, user_id limit 25", guild, app.number);
   const voters = votes.map(v => ({ id: v.user_id, user_id: v.user_id, tag: v.vote === 1 ? PAGE.voteFor : PAGE.voteAgainst, tone: v.vote === 1 ? "success" : "danger" }));
   const others = await ctx.sql.query<{ position_name: string; emoji: string; status: string; decided_at: number | null }>(
     "select position_name, emoji, status, decided_at from applications_apps where guild_id = ? and user_id = ? and number != ? and sent_at is not null order by sent_at desc, number desc limit 5", guild, app.user_id, app.number);
@@ -280,7 +284,7 @@ export async function application(args: Args, who: PageCaller, ctx: Ctx, core: A
   const row: Record<string, Json> = {
     ...flags, number: app.number, user_id: app.user_id, position: titleOf(app), tag: PAGE.tag[app.status]!, tone: tone(app.status),
     ...(app.status === "waiting" && app.sent_at !== null ? waitingTag(app.sent_at, now, settings.remindAfter, false) : {}),
-    ai_done: app.ai?.state === "done", has_answers: kept, voters, vote_for_label: PAGE.forLabel(mine === 1), vote_against_label: PAGE.againstLabel(mine === -1),
+    ai_done: !own && app.ai?.state === "done", has_answers: kept, voters, vote_for_label: PAGE.forLabel(mine === 1), vote_against_label: PAGE.againstLabel(mine === -1),
     // Votes and notes show while there are some, or the viewer can add one: never "yet" on an application nobody can review now.
     has_review: up + down + (noted?.n ?? 0) > 0 || flags.can_vote || flags.can_note, has_notes: (noted?.n ?? 0) > 0,
     again_choices: wait ? PAGE.againChoices(inWords(wait)) : PAGE.againChoicesNoWait, again_default: wait ? "wait" : "now",
@@ -292,12 +296,12 @@ export async function application(args: Args, who: PageCaller, ctx: Ctx, core: A
   if (joined != null) row.joined_at = joined;
   row.about_line = sent === null ? before : `${before} ${PAGE.finished(inWords(sent - app.started_at), joined != null && joined <= sent && sent - joined < DAY)}`;
   if (sent !== null) row.sent_at = sent;
-  const ai = aiLine(app.ai);
+  const ai = own ? "" : aiLine(app.ai);
   if (ai) row.ai_line = ai;
-  if (app.ai?.state === "done" && app.ai.summary) row.ai_summary = cleanText(app.ai.summary);
+  if (ai && app.ai?.state === "done" && app.ai.summary) row.ai_summary = cleanText(app.ai.summary);
   if (app.answers_deleted_at !== null) row.deleted_line = PAGE.answersDeletedKept(now - app.answers_deleted_at, inWords(settings.keepAnswers));
   else if (app.status === "withdrawn") row.deleted_line = PAGE.withdrewKept;
-  if (mine) row.my_vote_line = PAGE.youVoted(mine > 0);
+  if (mine && !own) row.my_vote_line = PAGE.youVoted(mine > 0);
   const line = decisionLine(app, now);
   if (line) row.decided_line = line;
   if (decided(app.status)) {
@@ -331,27 +335,30 @@ export async function application(args: Args, who: PageCaller, ctx: Ctx, core: A
   return row;
 }
 
-const CHOICES_ROOM = 30_000;
+/** A position's window as JSON, under the 64,000-character answer with room to spare. */
+const WINDOW_ROOM = 60_000;
 
 function positionDetail(p: Position, waiting: number) {
   const changed = changedSince(p), own = p.origin === "own", name = clean(p.name);
   const origin = own ? changed ? PAGE.botChanged : PAGE.ownCopy : p.origin === "code" ? PAGE.cameWithBot : "";
-  // 25 questions of 25 long choices would pass the 64,000-character answer. Past CHOICES_ROOM a question's Change
-  // window starts with no choices, which keeps them (an empty Choices field changes nothing).
-  let room = CHOICES_ROOM;
-  const questions = p.questions.map(q => {
-    const all = (q.choices ?? []).map(cleanText), size = JSON.stringify(all).length;
-    const choices = size <= room ? all : [];
-    room -= choices.length ? size : 0;
-    return { id: q.id, position: p.id, text: cleanText(q.text), kind: q.kind, kind_name: PAGE.kindNames[q.kind]!, choices, required: !q.optional,
-      ...(q.kind === "one" || q.kind === "many" ? { choices_line: fitText(PAGE.choicesLine(all), 300) } : {}),
-      ...(q.help ? { help: cleanText(q.help), help_line: PAGE.hintLine(cleanText(q.help)) } : {}),
-      ...(q.good ? { good: cleanText(q.good), good_line: PAGE.goodLine(cleanText(q.good)) } : {}) };
-  });
-  return { position: { name, ...(p.emoji ? { emoji: p.emoji } : {}), description: cleanText(p.description), criteria: cleanText(p.criteria),
+  // Each text once, the hint and what a good answer says cut to what the card takes (the page words them around).
+  const questions = p.questions.map(q => ({ id: q.id, position: p.id, text: cleanText(q.text), kind: q.kind, kind_name: PAGE.kindNames[q.kind]!, choices: [] as string[],
+    required: !q.optional, ...(q.kind === "one" || q.kind === "many" ? { choices_line: fitText(PAGE.choicesLine((q.choices ?? []).map(cleanText)), 300) } : {}),
+    ...(q.help ? { help: fitText(cleanText(q.help), 100) } : {}), ...(q.good ? { good: fitText(cleanText(q.good), 300) } : {}) }));
+  const detail = { position: { name, ...(p.emoji ? { emoji: p.emoji } : {}), description: cleanText(p.description), criteria: cleanText(p.criteria),
     gives: p.giveRoles, takes: p.takeRoles, needs: p.requiredRoles, reviewers: p.reviewerRoles, ...(p.reviewChannel ? { review_in: p.reviewChannel } : {}),
     min_account: p.minAccountDays, min_member: p.minMemberDays, ...(origin ? { origin_line: origin } : {}), own,
     undo_label: changed ? PAGE.useNew : PAGE.undoMine, undo_line: PAGE.undoLine, ...(waiting ? { remove_line: PAGE.removeLine(waiting) } : {}), questions_full: questions.length >= MAX_QUESTIONS }, questions };
+  // The Change windows' choices go in while they fit. Past that a question's window starts with none, which keeps them
+  // (an empty Choices field changes nothing).
+  let room = WINDOW_ROOM - JSON.stringify(detail).length;
+  for (const [i, q] of p.questions.entries()) {
+    const all = (q.choices ?? []).map(cleanText), size = JSON.stringify(all).length;
+    if (!all.length || size > room) continue;
+    questions[i]!.choices = all;
+    room -= size;
+  }
+  return detail;
 }
 
 export async function setup(args: Args, who: PageCaller, ctx: Ctx, core: AppsCore) {

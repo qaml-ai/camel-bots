@@ -2,7 +2,7 @@
 // Pages edit one private message in place: the list, a position, who can apply, a question, and the asking steps.
 // Forms can't start filled in, so each page shows the current words above the button that opens a form, and an empty
 // box keeps what was there. Editing what a position that came with the bot says gives this server its own copy.
-import type { CommandEvent, Ctx, InteractionEvent, LayoutMessage } from "camel-bots";
+import type { CommandEvent, Ctx, GuildRole, InteractionEvent, LayoutMessage } from "camel-bots";
 import { COLORS, channelMention, fitText, roleMention } from "../core/index.ts";
 import { MAX_POSITIONS, MAX_QUESTIONS } from "./config.ts";
 import { COPY, inWords } from "./copy.ts";
@@ -18,15 +18,21 @@ type RobloxReads = { boundRoles(guild: string): Promise<string[]>; ranksFromDisc
 /** roblox's reads (roblox.md 8.5) when it is in the bot. Typed here until core's events.ts has roblox's lines. */
 const robloxOf = (core: AppsCore) => (core as unknown as { module(id: string): RobloxReads | null }).module("roblox");
 
-export type RoleProblem = { why: "everyone" | "managed" | "above" | "roblox"; role: string };
+/** `rule`: a role to apply or review with (Needs, Reviewers instead), which the bot never gives. */
+export type RoleProblem = { why: "everyone" | "managed" | "above" | "roblox"; role: string; rule?: boolean };
 
-/** Why these roles can't be a position's (to give, or take away), or null when they can. */
-export async function roleProblem(ctx: Ctx, core: AppsCore, guild: string, roles: readonly string[], giving: boolean): Promise<RoleProblem | null> {
-  if (roles.includes(guild)) return { why: "everyone", role: guild };
+/**
+ * Why these roles can't be a position's (to give, or take away), or null when they can. With `rule`, roles to apply or
+ * review with: never @everyone (everyone has it) nor a bot's or an integration's own role; role order doesn't matter.
+ */
+export async function roleProblem(ctx: Ctx, core: AppsCore, guild: string, roles: readonly string[], giving: boolean, rule = false,
+  list = () => ctx.discord.listRoles(guild)): Promise<RoleProblem | null> {
+  if (roles.includes(guild)) return { why: "everyone", role: guild, ...(rule ? { rule } : {}) };
   if (!roles.length) return null;
-  const all = await ctx.discord.listRoles(guild);
+  const all = await list();
   const managed = roles.find(id => all.find(role => role.id === id)?.managed);
-  if (managed) return { why: "managed", role: managed };
+  if (managed) return { why: "managed", role: managed, ...(rule ? { rule } : {}) };
+  if (rule) return null;
   // Discord gives and takes only roles below the bot's own: said when the role is picked, not at the first Accept.
   const mine = await ctx.discord.botRole(guild).catch(() => null);
   const above = mine ? roles.find(id => (all.find(role => role.id === id)?.position ?? -1) >= mine.position) : undefined;
@@ -43,8 +49,8 @@ export async function roleProblem(ctx: Ctx, core: AppsCore, guild: string, roles
 
 function roleWordsFor(problem: RoleProblem): string {
   switch (problem.why) {
-    case "everyone": return COPY.everyoneRole;
-    case "managed": return COPY.managedRole(roleMention(problem.role));
+    case "everyone": return problem.rule ? COPY.everyoneRule : COPY.everyoneRole;
+    case "managed": return problem.rule ? COPY.managedRule(roleMention(problem.role)) : COPY.managedRole(roleMention(problem.role));
     case "above": return COPY.roleAboveBot(roleMention(problem.role));
     case "roblox": return COPY.robloxRole(roleMention(problem.role));
   }
@@ -190,7 +196,8 @@ function questionFrom(fields: QuestionEdit, position: Position): PositionRefusal
   const lines = fields.choices?.map(line => fitText(line.trim(), 100)).filter(Boolean);
   const picks = lines?.length ? [...new Set(lines)] : before?.choices;
   const choices = kind === "one" || kind === "many" ? picks : undefined;
-  if ((kind === "one" || kind === "many") && (!choices || choices.length < 2 || choices.length > 25)) {
+  // New choices fit the card's box: 1,000 characters, one a line.
+  if ((kind === "one" || kind === "many") && (!choices || choices.length < 2 || choices.length > 25 || (lines?.length && choices.join("\n").length > 1_000))) {
     return { ...refuse("invalid", COPY.badChoices), question: "badChoices" };
   }
   const ids = new Set(position.questions.map(question => question.id));
@@ -227,10 +234,14 @@ export async function changePosition(ctx: Ctx, core: AppsCore, guild: string, po
         if (change[key]?.trim()) position[key] = change[key]!.trim();
       }
       break;
-    case "rules":
-      for (const key of ["gives", "takes"] as const) {
+    case "rules": {
+      // One role list for every field of the save.
+      let listed: Promise<GuildRole[]> | undefined;
+      for (const key of ["gives", "takes", "needs", "reviewers"] as const) {
         if (!change[key]) continue;
-        const problem = await roleProblem(ctx, core, guild, change[key]!, key === "gives");
+        // Roles to apply or review with: only the ones added are checked, so a role made managed since never blocks a save.
+        const rule = key === "needs" || key === "reviewers", had = rule ? (key === "needs" ? position.requiredRoles : position.reviewerRoles) : [];
+        const problem = await roleProblem(ctx, core, guild, change[key]!.filter(id => !had.includes(id)), key === "gives", rule, () => listed ??= ctx.discord.listRoles(guild));
         if (problem) return { ...refuse("invalid", roleWordsFor(problem)), problem };
       }
       if (change.gives) position.giveRoles = change.gives;
@@ -241,6 +252,7 @@ export async function changePosition(ctx: Ctx, core: AppsCore, guild: string, po
       if (change.minAccount !== undefined) position.minAccountDays = change.minAccount;
       if (change.minMember !== undefined) position.minMemberDays = change.minMember;
       break;
+    }
     case "q-add": case "q-edit": {
       if (change.kind === "q-add" && position.questions.length >= MAX_QUESTIONS) return refuse("full", COPY.tooManyQuestions(position.name));
       if (change.kind === "q-edit" && !position.questions[change.index ?? -1]) return refuse("gone", COPY.gone);

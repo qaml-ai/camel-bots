@@ -23,7 +23,7 @@ async function refused(result: Refused, action: string, app: App, who: PageCalle
   switch (result.why) {
     case "gone": return who.refuse(r.gone);
     case "reviewer": return who.refuse(r.reviewer(clean(app.position_name)));
-    case "own": return who.refuse(r.own);
+    case "own": return who.refuse(action === "forget" ? r.ownRecords : r.own);
     case "timedOut": return who.refuse(r.timedOut);
     case "decided": {
       const latest = await getApp(ctx, who.guild.id, app.number);
@@ -90,11 +90,9 @@ export async function review(args: Args, who: PageCaller, ctx: Ctx, core: AppsCo
       return done(result.vote === null ? PAGE.done.unvoted : PAGE.done.voted(result.vote > 0));
     }
     case "forget": {
-      // Not one's own records from the page (the window offers no button there).
-      if (app.user_id === actor.id) who.refuse(PAGE.refusal.own);
       const result = await forgetRecords(ctx, core, guild, actor, app.user_id);
       if (!result.ok) return refused(result, action, app, who, ctx);
-      return done(PAGE.done.forgot(clean(result.name) || PAGE.member));
+      return done(PAGE.done.forgot(clean(result.name) || PAGE.member, result.count));
     }
     case "note": case "join": case "ai": {
       // Withdraw clears the answers at once. A window left open can still submit its old form.
@@ -126,9 +124,10 @@ const sameSet = (a: readonly string[], b: readonly string[]) => {
 async function positionRefused(result: Extract<PositionResult, { ok: false }>, action: string, p: Position, who: PageCaller, ctx: Ctx): Promise<never> {
   const r = PAGE.refusal, name = clean(p.name);
   if (result.problem) {
-    const { why, role } = result.problem;
-    if (why === "everyone") return who.refuse(r.everyone);
-    return who.refuse(r[why](await roleNames(ctx, who.guild.id).name(role)));
+    const { why, role, rule } = result.problem;
+    if (why === "everyone") return who.refuse(rule ? r.everyoneRule : r.everyone);
+    const named = await roleNames(ctx, who.guild.id).name(role);
+    return who.refuse(rule && why === "managed" ? r.managedRule(named) : r[why](named));
   }
   if (result.question) return who.refuse(r[result.question]);
   if (result.why === "gone") return who.refuse(r.positionGone);

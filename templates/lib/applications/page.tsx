@@ -42,7 +42,7 @@ export default (
               <Person name={row.name} avatar={row.avatar} time={row.sent_at} />
               <Tag text={row.tag} tone={row.tone} />
               <Text size="sm">{row.position}</Text>
-              <Text size="sm" tone="muted">{row.votes_line}</Text>
+              <Text size="sm" tone="muted" when={row.votes_line}>{row.votes_line}</Text>
               <Text size="sm" tone="muted" when={row.ai_line}>{row.ai_line}</Text>
               <Text size="sm" tone="muted" when={row.history_line}>{row.history_line}</Text>
             </Section>
@@ -370,8 +370,8 @@ export default (
                   <Tag text={question.kind_name} />
                   <Tag text="Optional" tone="muted" when={!question.required} />
                   <Text size="sm" tone="muted" when={question.choices_line}>{question.choices_line}</Text>
-                  <Text size="sm" tone="muted" when={question.help_line}>{question.help_line}</Text>
-                  <Text size="sm" tone="muted" when={question.good_line}>{question.good_line}</Text>
+                  <Text size="sm" tone="muted" when={question.help}>Members see the hint “{question.help}”</Text>
+                  <Text size="sm" tone="muted" when={question.good}>Reviewers look for “{question.good}”</Text>
                   <Button action={bot.method("applications_position")} args={{ action: "q-edit", position: question.position, question: question.id }} label="Change question"
                     confirm="New applications ask it this way." submit="Save">
                     <Text title>Change question</Text>

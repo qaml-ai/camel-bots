@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { assembleTemplate, botTs } from "../src/templates/assemble.ts";
 import { PAGE_LIMITS } from "../src/shared/pages/tree.ts";
 import { IDS, TemplateRig } from "./template-harness.ts";
-import { DAY, G, ok, pageAs, pool, skip, type Args, type Row } from "./templates-applications-rig.ts";
+import { DAY, G, doneOf, ok, pageAs, pool, skip, type Args, type Row } from "./templates-applications-rig.ts";
 import { PAGE } from "../templates/lib/applications/copy.ts";
 import type { Question } from "../templates/lib/applications/positions.ts";
 
@@ -207,19 +207,43 @@ test("A full answers page fits the serialized limit when answers contain quotes 
   assert.deepEqual(ids, answers.map(a => a.question_id));
 });
 
-test("Position questions keep complete choice lists within their JSON budget", options, async () => {
+test("A full position window keeps whole choice lists that fit its JSON budget", options, async () => {
   const { rig } = await world(), position = posId(24);
-  const [{ custom }] = rig.queryIn<{ custom: string }>(B, "select custom from applications_positions where guild_id=? and id=?", B, position);
-  const choices = Array.from({ length: 25 }, (_, i) => String(i + 1).padEnd(100, '"\\'));
-  const questions: Question[] = Array.from({ length: 8 }, (_, i) => ({ id: "q" + i, text: "Pick a shift", kind: "one", choices }));
-  const keep = Math.floor(30_000 / JSON.stringify(choices).length);
+  const select = "select custom,updated_at from applications_positions where guild_id=? and id=?";
+  const [original] = rig.queryIn<{ custom: string; updated_at: number }>(B, select, B, position);
   const update = "update applications_positions set custom=? where guild_id=? and id=?";
   try {
-    rig.execIn(B, update, JSON.stringify({ ...JSON.parse(custom), questions }), B, position);
-    const detail = await timed(rig, B, "setup", { position });
-    assert.deepEqual(detail.questions.map((q: Row) => [q.id, q.choices]),
-      questions.map((q, i) => [q.id, i < keep ? choices : []]));
+    // Old positions may have longer choices, hints and good answers. Quotes and backslashes cost extra in JSON.
+    for (const [width, fill] of [[40, "x"], [100, "x"], [40, '"\\']] as const) {
+      const choices = Array.from({ length: 25 }, (_, i) => String(i + 1).padEnd(width, fill));
+      const text = "Pick a shift".padEnd(200, "?"), help = "h".repeat(100), good = "g".repeat(300);
+      const questions: Question[] = Array.from({ length: 25 }, (_, i) => ({
+        id: "q" + i, text, kind: "one", choices, help: fill === "x" ? help : help + "h", good: fill === "x" ? good : good + "g",
+      }));
+      rig.execIn(B, update, JSON.stringify({ ...JSON.parse(original.custom), questions }), B, position);
+      const detail = await timed(rig, B, "setup", { position });
+      const size = JSON.stringify(detail).length;
+      assert.ok(size < 60_000, `${size} characters with ${width}-character choices`);
+      assert.equal(detail.questions.length, 25);
+      const kept = detail.questions.filter((q: Row) => q.choices.length).length;
+      if (width === 40 && fill === "x") assert.equal(kept, 25);
+      else assert.ok(kept > 0 && kept < 25);
+      for (const [i, q] of detail.questions.entries()) {
+        assert.deepEqual([q.id, q.text, q.choices], ["q" + i, text, i < kept ? choices : []]);
+        assert.deepEqual([q.help, q.good], fill === "x" ? [help, good] : [help.slice(0, 99) + "…", good.slice(0, 299) + "…"]);
+      }
+      if (width === 100) {
+        const omitted = detail.questions[kept];
+        const edited = await pageAs(rig, "otherServer", "method", "position", {
+          action: "q-edit", position, question: omitted.id, text: "Which weekend shift?", applications_choices: omitted.choices,
+        });
+        assert.equal(doneOf(edited), PAGE.done.questionSaved);
+        const [saved] = rig.queryIn<{ custom: string }>(B, select, B, position);
+        const question = JSON.parse(saved.custom).questions[kept];
+        assert.deepEqual([question.id, question.text, question.choices], [omitted.id, "Which weekend shift?", choices]);
+      }
+    }
   } finally {
-    rig.execIn(B, update, custom, B, position);
+    rig.execIn(B, "update applications_positions set custom=?,updated_at=? where guild_id=? and id=?", original.custom, original.updated_at, B, position);
   }
 });

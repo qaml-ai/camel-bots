@@ -100,7 +100,7 @@ test("Card and page agree from application to deletion and obey Camel app rules"
     const records = await c.rig.command("apply records", { member: bo.id });
     ok(records);
     ok(await c.rig.click("applications:rec-del-yes:" + bo.id, { messageId: c.rig.lastMessageId(records) }));
-    assert.equal(doneOf(await method(p.rig, "review", d("forget"))), PAGE.done.forgot("Bo"));
+    assert.equal(doneOf(await method(p.rig, "review", d("forget"))), PAGE.done.forgot("Bo", 1));
     compare(c.rig, p.rig);
     for (const s of [c, p]) {
       assert.equal(appRow(s.rig), undefined);
@@ -121,6 +121,46 @@ test("Retrying AI notes queues a timer and produces the card's scores and summar
     publicReplies([await fire(p.rig, "notes")]);
     compare(c.rig, p.rig);
     assert.equal(JSON.parse(appRow(p.rig).ai).state, "done");
+  } finally { twins.reset(); }
+});
+
+test("The card and page each delete 300 applications in at most 30 calls", options, async () => {
+  const twins = await shared(), { card: c, page: p } = twins;
+  try {
+    const records = await c.rig.command("apply records", { member: bo.id });
+    ok(records);
+    const messageId = c.rig.lastMessageId(records);
+    ok(await c.rig.click("applications:rec-del:" + bo.id, { messageId }));
+    for (const { rig } of [c, p]) {
+      // Bo has one waiting application with a reminder. Add 299 finished ones and one of Cy's to keep.
+      const numbers = Array.from({ length: 300 }, (_, i) => i + 2);
+      rig.exec(`insert into applications_apps (guild_id,number,position_id,position_name,user_id,user_name,status,questions,
+        started_at,last_at,sent_at,decided_at,thread_id,review_channel,review_message_id)
+        select ?,value,'staff','Staff',case when value=301 then ? else ? end,case when value=301 then 'Cy' else 'Bo' end,
+        'accepted','[]',1,2,2,3,case when value%10=0 then '620000000000000' || value else '' end,?,
+        case when value%20=0 then '630000000000000' || value else '' end from json_each(?)`, G, cy.id, bo.id, IDS.general, JSON.stringify(numbers));
+      rig.exec(`insert into applications_answers (guild_id,number,question_id,text,at)
+        select guild_id,number,'q1','Weekends',1 from applications_apps where guild_id=? and number>1`, G);
+      rig.exec("insert into applications_votes select guild_id,number,?,1,2 from applications_apps where guild_id=?", ada.id, G);
+      rig.exec("insert into applications_notes select guild_id,number,1,?,'Can cover Sundays.',2 from applications_apps where guild_id=?", ada.id, G);
+
+      const run = rig === c.rig
+        ? await rig.click("applications:rec-del-yes:" + bo.id, { messageId })
+        : await method(rig, "review", { action: "forget", app: 1 });
+      ok(run);
+      if (rig === c.rig) assert.equal(said(run), COPY.deleted("Bo", 300));
+      else assert.equal(doneOf(run), PAGE.done.forgot("Bo", 300));
+      const calls = run.sql.length + run.calls.length;
+      assert.ok(calls <= 30, `deleting 300 applications took ${calls} SQL and Discord calls`);
+      for (const table of ["apps", "answers", "votes", "notes"]) {
+        assert.deepEqual(rig.query(`select number from applications_${table} where guild_id=?`, G), [{ number: 301 }], table);
+      }
+      assert.deepEqual(rig.query("select key from core_timers where guild=? and module='applications' and kind='remind' and key='1'", G), []);
+      assert.deepEqual(rig.query(`select kind,count(*) as n from core_queue where guild=? and module='applications'
+        and kind in ('drop-thread','drop-card') group by kind order by kind`, G), [
+        { kind: "drop-card", n: 16 }, { kind: "drop-thread", n: 31 },
+      ]);
+    }
   } finally { twins.reset(); }
 });
 
@@ -278,7 +318,7 @@ test("Position rules reject foreign roles before saving and use at most three ro
   try {
     const args = {
       action: "rules", position: "staff", applications_gives: [MODERATOR], applications_takes: [MEMBER],
-      applications_reviewers: [MEMBER], applications_reviewIn: IDS.spam
+      applications_needs: [MODERATOR], applications_reviewers: [MEMBER], applications_reviewIn: IDS.spam
     };
     const before = guildState(rig);
     const foreign = await method(rig, "position", { ...args, applications_reviewers: [MEMBER, OTHER_ROLE] });
@@ -305,6 +345,60 @@ test("Position rules reject foreign roles before saving and use at most three ro
       assert.ok(reads.length <= 3, `read roles ${reads.length} times`);
       for (const call of reads) assert.deepEqual(call.args, [G]);
     }
+  } finally { twins.reset(); }
+});
+
+test("Needs and Reviewers refuse newly added @everyone and managed roles on the card and page", options, async t => {
+  const twins = await shared(), { card: c, page: p } = twins;
+  discordDirectory(t);
+  try {
+    const menu = await c.rig.command("apply positions");
+    ok(menu);
+    const messageId = c.rig.lastMessageId(menu);
+    const cardBefore = guildState(c.rig), pageBefore = guildState(p.rig);
+    for (const [select, field] of [["need", "applications_needs"], ["revs", "applications_reviewers"]]) {
+      for (const [role, cardWords, pageWords] of [
+        [G, COPY.everyoneRule, PAGE.refusal.everyoneRule],
+        [IDS.roleC, COPY.managedRule(`<@&${IDS.roleC}>`), PAGE.refusal.managedRule("Integration")],
+      ]) {
+        const card = await c.rig.click(`applications:${select}:staff`, { messageId, values: [role] });
+        ok(card);
+        assert.equal(said(card), cardWords);
+        const page = await method(p.rig, "position", { action: "rules", position: "staff", [field]: [role] });
+        assert.equal(refused(page), pageWords);
+        assert.deepEqual(guildState(c.rig), cardBefore);
+        assert.deepEqual(guildState(p.rig), pageBefore);
+      }
+    }
+    const managed = JSON.stringify([IDS.roleC]);
+    for (const { rig } of [c, p]) {
+      rig.exec("update applications_positions set required_roles=?, reviewer_roles=? where guild_id=? and id='staff'", managed, managed, G);
+    }
+    const needs = [IDS.roleC, MEMBER], reviewers = [IDS.roleC, MODERATOR];
+    ok(await c.rig.click("applications:need:staff", { messageId, values: needs }));
+    ok(await c.rig.click("applications:revs:staff", { messageId, values: reviewers }));
+    assert.equal(doneOf(await method(p.rig, "position", {
+      action: "rules", position: "staff", applications_needs: needs, applications_reviewers: reviewers,
+    })), PAGE.done.saved);
+    for (const { rig } of [c, p]) {
+      const { position } = await read(rig, "setup", { position: "staff" });
+      assert.deepEqual([position.needs, position.reviewers], [needs, reviewers]);
+    }
+  } finally { twins.reset(); }
+});
+
+test("A new question counts line breaks toward the 1,000-character choice limit", options, async () => {
+  const twins = await shared(), { rig } = twins.page;
+  try {
+    const choices = Array.from({ length: 10 }, (_, i) => String(i).padEnd(i === 9 ? 92 : 100, "x"));
+    const add = () => method(rig, "position", { action: "q-add", position: "staff", text: "Which shift?", kind: "one", applications_choices: choices });
+    const before = guildState(rig);
+    assert.equal(choices.join("\n").length, 1001);
+    assert.equal(refused(await add()), PAGE.refusal.badChoices);
+    assert.deepEqual(guildState(rig), before);
+    choices[9] = choices[9]!.slice(0, -1);
+    assert.equal(doneOf(await add()), PAGE.done.questionAdded);
+    assert.deepEqual((await read(rig, "setup", { position: "staff" })).questions.at(-1).choices, choices);
   } finally { twins.reset(); }
 });
 

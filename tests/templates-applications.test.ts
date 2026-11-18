@@ -7,6 +7,7 @@ import { existsSync } from "node:fs";
 import { V8Exec, v8ExecBinary } from "../src/runtime/index.ts";
 import { assembleTemplate, botTs } from "../src/templates/assemble.ts";
 import type { DecisionItem, FetchedMessage } from "../src/types.ts";
+import { COPY } from "../templates/lib/applications/copy.ts";
 import { BUNDLE_BUDGET, bundleSize, checkBotClean, components, IDS, lastMessage, TemplateRig, textOf, type Person, type Run } from "./template-harness.ts";
 
 const skip = !existsSync(v8ExecBinary()) && !process.env.CI && "v8-exec is not built (npm run build:v8-exec)";
@@ -478,6 +479,28 @@ test("17. AI notes: the fit, the things to check, no account age in the state; a
     assert.match(card, /Try AI notes again/);
     assert.equal(appRow(second.rig).status, "waiting");
   } finally { second.rig.close(); }
+});
+
+test("Try AI notes again calls AI only after a failed reading", { skip, timeout: 60_000 }, async t => {
+  const { rig, review, card } = await sentApplication();
+  try {
+    const decide = t.mock.method(rig, "decide"), ai = t.mock.method(rig, "ai");
+    const before = appRow(rig).ai;
+    assert.equal(JSON.parse(before).state, "done");
+    const press = () => onCard(rig, review, card, "applications:reread:1");
+    const done = await press();
+    ok(done);
+    assert.equal(said(done), COPY.notesHere);
+    assert.equal(appRow(rig).ai, before);
+    assert.deepEqual([decide.mock.callCount(), ai.mock.callCount()], [0, 0]);
+
+    rig.exec("update applications_apps set ai=? where guild_id=? and number=1", JSON.stringify({ state: "failed", why: "budget", fit: {}, flags: {} }), G);
+    ok(await press());
+    assert.ok(decide.mock.callCount() > 0 && ai.mock.callCount() > 0);
+    const retried = JSON.parse(appRow(rig).ai);
+    assert.equal(retried.state, "done");
+    assert.equal(retried.summary, JSON.parse(before).summary);
+  } finally { rig.close(); }
 });
 
 test("18. a copied answer is flagged with whose and when", { skip, timeout: 60_000 }, async () => {

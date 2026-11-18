@@ -234,6 +234,9 @@ export const COPY = {
   needsName: "A new position needs a name.",
   managedRole: (role: string) => `${role} is a bot's or an integration's role, so nobody can give it.`,
   everyoneRole: "@everyone can't be given.",
+  /** Needs one of these roles, and Reviewers instead. */
+  everyoneRule: "Everyone has @everyone, so it can't be a role to apply or review with. Pick another role.",
+  managedRule: (role: string) => `${role} belongs to a bot or an integration, so it can't be a role to apply or review with. Pick another role.`,
   roleAboveBot: (role: string) => `${role} is above my role, so I can't give or take it. Drag my role above it in Server Settings › Roles, then pick it again.`,
   robloxRole: (role: string) => `${role} follows Roblox ranks. Turn on Rank from accepted applications on the Roblox page, or pick another role.`,
   removeAsk: (name: string) => `Remove ${name}? It leaves the panel. Applications already sent stay in records.`,
@@ -250,8 +253,10 @@ export const COPY = {
   openOne: "Open one",
   deleteRecords: (name: string) => `Delete ${name}'s records`,
   deleteAsk: (name: string) => `Delete everything about ${name}? Their applications, answers, votes, notes, review cards and threads go. This can't be undone.`,
-  deleted: (name: string) => `Deleted ${name}'s records. Their threads and review cards go over the next minutes.`,
+  deleted: (name: string, n: number) => `Deleted ${name}'s records, ${plural(n, "application")} in all. Their threads and review cards go over the next minutes.`,
   onlyStaffDelete: "Only the staff can delete records.",
+  ownRecords: "You can't delete your own records. Ask someone else on the staff.",
+  notesHere: "The AI notes are already here.",
   onlyReviewers: "Only reviewers can see records.",
   applicationsTitle: "Applications",
   waitingTitle: "Waiting",
@@ -304,8 +309,19 @@ export const PAGE = {
     : `The review channel refused ${n === 1 ? "it" : "them"}. Check the bot can post there, then post ${n === 1 ? "it" : "them"} again.`}`,
   pingHint: (most: number) => `The bot pings you by name for each new application you can review, and for its reminder. It pings ${most} people at most.`,
   removed: (title: string) => `${title} (removed)`,
-  // The module's own problems in the page's words (core's post problems keep core's).
+  // Problems in the page's words: the module's own, and core.post's by their kind.
   problem: {
+    /** A post core.post couldn't make, by its kind, in the page's words (never Discord's). */
+    post: (kind: string, purpose: string) => {
+      const there = purpose === "announce" ? "the welcome channel" : purpose === "panel" ? "the panel's channel" : "the review channel";
+      switch (kind) {
+        case "not_added": return `The bot isn't added to ${there}. Add it there, or pick another channel.`;
+        case "no_permission": return `The bot can't post in ${there}. Give its role Send Messages and Embed Links there.`;
+        case "no_access": return `The bot can't see ${there}. Give its role View Channel there.`;
+        case "gone": return `${upper(there)} was deleted. Pick another channel.`;
+        default: return `Discord refused a post in ${there}. Check the bot's permissions there, then try again.`;
+      }
+    },
     roles: (name: string, take: boolean) => `The bot couldn't ${take ? "take a role away from" : "give a role to"} ${name} when it accepted them. Move the bot's role above it in Server Settings, then open their application in History and press ${take ? "Take the role away again" : "Give the role again"}.`,
     thread: "The bot couldn't open a private thread for someone who pressed Apply in the channel. Give the bot's role Create Private Threads there, and they can apply again.",
   },
@@ -376,7 +392,7 @@ export const PAGE = {
   other: (title: string, outcome: string, ms?: number) => `${title} (${outcome}${ms === undefined ? "" : ` ${ago(ms)}`})`,
   missing: {
     reviewer: (position: string) => `You can read this, but only ${position} reviewers can act on it. Reviewer roles are on the Settings tab, and a position's own on the Positions tab.`,
-    own: "This is your own application, so you can't act on it.",
+    own: "This is your own application, so you can't act on it, and its votes, notes and AI notes are hidden from you.",
     timedOut: "You're timed out in this server, so you can't act on applications until it ends.",
     notStaff: "Only the staff roles and the server's owner can delete someone's records.",
   },
@@ -421,8 +437,6 @@ export const PAGE = {
   kindNames: { long: "Long answer", short: "Short answer", one: "Pick one", many: "Pick several", yesno: "Yes or no", file: "Picture or file" } as Record<string, string>,
   // A question's row.
   choicesLine: (choices: readonly string[]) => `The choices are ${joinList([...choices])}`,
-  hintLine: (hint: string) => `Members see the hint “${hint}”`,
-  goodLine: (good: string) => `Reviewers look for “${good}”`,
   /** `settings`: the settings command, left out where the page can't know it (a new server's first answer). */
   general: (settings?: string) => `Staff roles and the time zone are on the General page of ${settings ? `/${settings}` : "the bot's settings command"} in Discord.`,
   panelLine: (panels: number) => (panels ? `Members apply on the panel${panels > 1 ? ` in ${panels} channels` : ""}.` : "No panel yet. Post it so members can apply."),
@@ -445,7 +459,7 @@ export const PAGE = {
     pingsOn: "You'll be pinged for new applications.",
     pingsOff: "You won't be pinged any more.",
     posted: (n: number) => (n ? `Posted ${plural(n, "review card")}.` : "No card went up. The review channel still refuses them. Pick another on the Settings tab."),
-    forgot: (name: string) => `Deleted ${name}'s records. Their threads and review cards go over the next few minutes.`,
+    forgot: (name: string, n: number) => `Deleted ${name}'s ${plural(n, "application")}. Their threads and review cards go over the next few minutes.`,
     made: (name: string) => `Made ${name}. It's open on the panel.`,
     saved: "Saved.",
     savedOwn: "Saved. This server now has its own copy of this position.",
@@ -471,6 +485,7 @@ export const PAGE = {
     gone: "That application isn't kept any more. Reload the page.",
     reviewer: (position: string) => `Only ${position} reviewers can do that. Reviewer roles are on the Settings tab.`,
     own: "You can't review your own application.",
+    ownRecords: "You can't delete your own records. Ask someone else on the staff.",
     timedOut: "You're timed out in this server, so you can't review until it ends.",
     decided: (status: string, ms: number) => `It was ${status} ${ago(ms)}. Reload to see it.`,
     notWaiting: "It isn't waiting any more. Reload to see where it stands.",
@@ -487,12 +502,14 @@ export const PAGE = {
     needsName: "A position needs a name.",
     full: "25 positions is the most a server can have.",
     everyone: "@everyone can't be given or taken away. Pick another role.",
+    everyoneRule: "Everyone has @everyone, so it can't be a role to apply or review with. Pick another role.",
+    managedRule: (role: string) => `${role} belongs to a bot or an integration, so it can't be a role to apply or review with. Pick another role.`,
     managed: (role: string) => `${role} is a bot's or an integration's role, so nobody can give it. Pick another role.`,
     above: (role: string) => `${role} is above the bot's role, so it can't give or take it. Move the bot's role above it in Server Settings, then save again.`,
     roblox: (role: string) => `${role} follows Roblox ranks. Turn on Rank from accepted applications on the Roblox page, or pick another role.`,
     questionsFull: (name: string) => `${name} has 25 questions, the most it can have.`,
     needsWords: "A new question needs its words.",
-    badChoices: "Pick one and Pick several need 2 to 25 choices.",
+    badChoices: "Pick one and Pick several need 2 to 25 choices, 1,000 characters at most in all.",
     questionGone: "That question isn't there any more. Reload the page.",
     order: "The questions changed since this page loaded. Reload it and try again.",
     notCode: (name: string) => `${name} was made in this server, so there's no bot's version to go back to.`,

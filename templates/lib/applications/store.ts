@@ -351,10 +351,18 @@ export async function setState(ctx: Ctx, guild: string, changes: Partial<State>)
     guild, state.setup_by, state.made_channel);
 }
 
-/** Delete everything about a member: their applications, and the answers, votes and notes on them. Their numbers. */
-export async function forgetMember(ctx: Ctx, guild: string, user: string): Promise<App[]> {
-  const apps = await appsOf(ctx, guild, user);
-  for (const app of apps) await deleteWritten(ctx, guild, app.number);
+export type Forgotten = Pick<App, "number" | "status" | "user_name" | "thread_id" | "review_channel" | "review_message_id">;
+
+/**
+ * Delete everything about a member: their applications, and the answers, votes and notes on them. What was deleted.
+ * One statement a table, however many applications they have (each would otherwise cost calls of its own).
+ */
+export async function forgetMember(ctx: Ctx, guild: string, user: string): Promise<Forgotten[]> {
+  const apps = await ctx.sql.query<Forgotten>(
+    "select number, status, user_name, thread_id, review_channel, review_message_id from applications_apps where guild_id = ? and user_id = ? order by number desc", guild, user);
+  await ctx.sql.exec("delete from applications_answers where guild_id = ? and number in (select number from applications_apps where guild_id = ? and user_id = ?)", guild, guild, user);
+  await ctx.sql.exec("delete from applications_votes where guild_id = ? and number in (select number from applications_apps where guild_id = ? and user_id = ?)", guild, guild, user);
+  await ctx.sql.exec("delete from applications_notes where guild_id = ? and number in (select number from applications_apps where guild_id = ? and user_id = ?)", guild, guild, user);
   await ctx.sql.exec("delete from applications_apps where guild_id = ? and user_id = ?", guild, user);
   await ctx.sql.exec("delete from applications_pings where guild_id = ? and user_id = ?", guild, user);
   return apps;

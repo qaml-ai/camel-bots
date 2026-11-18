@@ -128,17 +128,23 @@ export async function repostCards(ctx: Ctx, core: AppsCore, guild: string, actor
   return { ok: true, text: COPY.postedAgain(posted), posted };
 }
 
+/** Delete records (the card's and the page's): staff, not timed out, never their own. Bounded however many there are. */
 export async function forgetRecords(ctx: Ctx, core: AppsCore, guild: string, actor: Actor, member: string): Promise<Result<{ count: number; name: string }>> {
+  if (member === actor.id) return refuse("own", COPY.ownRecords);
   if (!(await canReviewAny(ctx, core, guild, actor.id))) return refuse("reviewer", COPY.onlyReviewers);
   if (!(await core.isStaff(guild, actor.id))) return refuse("staff", COPY.onlyStaffDelete);
+  if (((await core.member(guild, actor.id))?.timedOutUntil ?? 0) > Date.now()) return refuse("timedOut", COPY.timedOut);
   const apps = await forgetMember(ctx, guild, member);
-  for (const app of apps) {
+  // Only unfinished ones have timers; a timer left behind finds nothing and stops.
+  for (const app of apps.filter(app => ["drafting", "waiting", "interview"].includes(app.status))) {
+    if (core.callsLeft() < 150) break;
     for (const kind of ["draft", "remind"]) await core.timers.cancel({ guild, kind, key: String(app.number) });
-    if (app.thread_id) await core.queue.add(guild, "drop-thread", [{ thread: app.thread_id }], "delete");
-    if (app.review_message_id) await core.queue.add(guild, "drop-card", [{ channel: app.review_channel, message: app.review_message_id }], "delete");
   }
+  // One queue add each: core writes many jobs in a statement.
+  await core.queue.add(guild, "drop-thread", apps.filter(app => app.thread_id).map(app => ({ thread: app.thread_id })), "delete");
+  await core.queue.add(guild, "drop-card", apps.filter(app => app.review_message_id).map(app => ({ channel: app.review_channel, message: app.review_message_id })), "delete");
   const name = apps[0]?.user_name ?? "";
-  return { ok: true, text: COPY.deleted(safe(apps[0]?.user_name ?? "That member")), count: apps.length, name };
+  return { ok: true, text: COPY.deleted(safe(name || "That member"), apps.length), count: apps.length, name };
 }
 
 /** Above an application's answers in records: its AI notes, votes and notes. */

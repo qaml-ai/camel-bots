@@ -9,7 +9,7 @@ import { COPY, PAGE } from "../templates/lib/applications/copy.ts";
 import { PRESETS, contentOf } from "../templates/lib/applications/positions.ts";
 import {
   DAY, G, OTHER_ROLE, answerAll, appRow, apply, bo, checkpoint, cy, dee, discordDirectory, doneOf, guildState, ok,
-  onCard, pageAs, read, refused, said, sendIt, sentApplication, setModule, skip, type Args
+  onCard, pageAs, read, refused, said, sendIt, sentApplication, setModule, skip, type Args, type Row
 } from "./templates-applications-rig.ts";
 
 const options = { skip, timeout: 240_000 }, B = IDS.guildB;
@@ -112,7 +112,7 @@ for (const storage of ["bot", "server"] as const) describe(`Applications permiss
         rig.exec("update applications_apps set review_message_id='',review_channel='' where guild_id=? and number=2", G);
         assert.equal(doneOf(await reviewAsManager({ action: "repost" })), PAGE.done.posted(1));
         assert.ok(appRow(rig, 2).review_message_id);
-        assert.equal(doneOf(await reviewAsManager({ action: "forget", app: 2 })), PAGE.done.forgot("Cy"));
+        assert.equal(doneOf(await reviewAsManager({ action: "forget", app: 2 })), PAGE.done.forgot("Cy", 1));
       }
     });
 
@@ -211,9 +211,68 @@ for (const storage of ["bot", "server"] as const) describe(`Applications permiss
     const before = guildState(rig), head = await read(rig, "app", { app: 1 }, "manager");
     assert.equal(head.missing_line, PAGE.missing.own);
     // Try Forget last so a regression there cannot hide any other refusal.
-    for (const [name, args] of applicationActions(1)) assert.equal(refused(await pageAs(rig, "manager", "method", name, args)), PAGE.refusal.own);
+    for (const [name, args] of applicationActions(1)) {
+      assert.equal(refused(await pageAs(rig, "manager", "method", name, args)), args.action === "forget" ? PAGE.refusal.ownRecords : PAGE.refusal.own);
+    }
     noButtons(head);
     assert.deepEqual(guildState(rig), before);
+  });
+
+  test("A manager's own application hides reviews that another manager can read", options, async () => {
+    rig.roles.set(bo.id, new Set([IDS.roleC]));
+    rig.inServer.set(G + ":" + dee.id, ["manageServer"]);
+    const summary = "Can cover the weekend.", note = "Ask about Sunday.";
+    const ai = { state: "done", overall: 3, summary, fit: { q1: 2 }, flags: {} };
+    rig.exec("update applications_apps set ai=? where guild_id=? and number=1", JSON.stringify(ai), G);
+    rig.exec("insert into applications_votes values (?,1,?,1,1)", G, dee.id);
+    rig.exec("insert into applications_notes values (?,1,1,?,?,2)", G, dee.id, note);
+    const as = (user: typeof bo, name: string, args: Args) => read(rig, name, args, "manager", { user });
+    const list = { view: "waiting", q: "#1" };
+    const { rows: [mine] } = await as(bo, "list", list), { rows: [theirs] } = await as(dee, "list", list);
+    assert.equal(mine.number, 1);
+    assert.equal(theirs.number, 1);
+    for (const key of ["votes_line", "ai_line"]) assert.ok(!Object.hasOwn(mine, key), key);
+    assert.deepEqual([theirs.votes_line, theirs.ai_line], [PAGE.votes(1, 0, 1), PAGE.aiRow(4, 0)]);
+
+    const own = await as(bo, "app", { app: 1 }), other = await as(dee, "app", { app: 1 });
+    for (const key of ["ai_line", "ai_summary", "votes_line", "my_vote_line"]) assert.ok(!Object.hasOwn(own, key), key);
+    assert.deepEqual([own.voters, own.has_review, own.has_notes, own.ai_done, own.missing_line], [[], false, false, false, PAGE.missing.own]);
+    assert.deepEqual([other.ai_line, other.ai_summary, other.votes_line, other.my_vote_line],
+      [PAGE.aiFit(4, 0), summary, PAGE.voteCount(1, 0), PAGE.youVoted(true)]);
+    assert.deepEqual([other.has_review, other.has_notes, other.ai_done], [true, true, true]);
+    assert.deepEqual(other.voters, [{ id: dee.id, user_id: dee.id, tag: PAGE.voteFor, tone: "success" }]);
+
+    const answers = { app: 1, part: "answers" }, notes = { app: 1, part: "notes" };
+    const visible = await as(dee, "app", answers);
+    assert.equal(visible.rows[0].marks_line, PAGE.marks(PAGE.fits[2]!, []));
+    assert.deepEqual(await as(bo, "app", answers), {
+      total: visible.total, rows: visible.rows.map(({ marks_line, ...answer }: Row) => answer),
+    });
+    assert.deepEqual(await as(bo, "app", notes), { total: 0, rows: [] });
+    assert.deepEqual(await as(dee, "app", notes), { total: 1, rows: [{ id: "1", user_id: dee.id, text: note, at: 2 }] });
+  });
+
+  test("Staff cannot delete their own records or delete another member's records while timed out", options, async t => {
+    rig.roles.set(bo.id, new Set([IDS.roleA, IDS.roleC]));
+    // Manage Server at the page door lets the method check the member's current timeout.
+    rig.inServer.set(G + ":" + bo.id, ["manageServer"]);
+    const before = guildState(rig);
+    const check = async (app: number, user: string, cardWords: string, pageWords: string) => {
+      const card = await rig.click("applications:rec-del-yes:" + user, { user: bo });
+      ok(card);
+      assert.equal(said(card), cardWords);
+      assert.deepEqual(guildState(rig), before);
+      assert.equal(refused(await pageAs(rig, "manager", "method", "review", { app, action: "forget" })), pageWords);
+      assert.deepEqual(guildState(rig), before);
+    };
+    await check(1, bo.id, COPY.ownRecords, PAGE.refusal.ownRecords);
+    const host = RecordingDiscordHost.prototype, fetch = host.fetchMember;
+    t.mock.method(host, "fetchMember", async function(this: RecordingDiscordHost, guild: string, user: string) {
+      const member = await fetch.call(this, guild, user);
+      return user === bo.id ? { ...member, timedOutUntil: Date.now() + DAY } : member;
+    });
+    await check(2, cy.id, COPY.timedOut, PAGE.refusal.timedOut);
+    await check(1, bo.id, COPY.ownRecords, PAGE.refusal.ownRecords);
   });
 
   test("An editor outside the guild can read but setup_by grants no action", options, async () => {
