@@ -1,7 +1,7 @@
 import { describe, test } from "node:test";
 import assert from "node:assert/strict";
 import { IDS, PAGE_PEOPLE, type PagePerson, type Run } from "./template-harness.ts";
-import { checkRunsAndClose, A, B, DAY, STAFF, TIMED_OUT, answer, configure, denyCard, general, method, ok, options, putMember, read, setUp, start, verifiedRole, type Answer, type Args } from "./templates-verification-rig.ts";
+import { checkRunsAndClose, A, B, DAY, HOUR, STAFF, TIMED_OUT, account, answer, answerQuestion, configure, decisions, denyCard, general, method, ok, options, press, putMember, read, setUp, start, tap, verifiedRole, type Answer, type Args } from "./templates-verification-rig.ts";
 import { currentUi } from "../src/templates/released-ui.ts";
 import { PAGE, TEXT } from "../templates/lib/verification/config.ts";
 
@@ -83,6 +83,10 @@ for (const storage of ["bot", "server"] as const) describe(`verification in ${st
       const person = await checked("person", { member: target.id }, kicks ? [fetch(target.id), permission] : [fetch(target.id)]);
       assert.equal(person.can_kick, kicks && holdsKick);
       assert.equal(person.missing_line, kicks && !holdsKick ? PAGE.missing.kick : undefined);
+      const remove = kicks ? (holdsKick ? undefined : PAGE.missing.kick) : PAGE.removeHow(false);
+      assert.equal(person.remove_line, remove);
+      assert.equal(waiting.rows.find((r: Answer) => r.id === target.id).remove_line, remove);
+      assert.equal(waiting.rows.find((r: Answer) => r.id === viewer.id).remove_line, undefined);
     }
     await checked("people", { view: "waiting", q: viewer.id }, []);
 
@@ -198,4 +202,66 @@ for (const storage of ["bot", "server"] as const) describe(`verification in ${st
       for (const [name, args] of methods) refused(await method(rig, name, args, "manager"), "The bot can't check your permissions in this server.");
     } finally { rig.refusals.delete("memberPermissions"); }
   });
+});
+
+test("without verification kicks, the Deny window points to the installed moderation commands", options, async () => {
+  const rig = await start({ modules: ["moderation"] });
+  putMember(rig, target, { status: "pending", at: Date.now() });
+  const { rows } = await read(rig, "people", { view: "waiting" });
+  const person = await read(rig, "person", { member: target.id });
+  for (const data of [rows[0], person]) {
+    assert.deepEqual([data.can_deny, data.can_kick, data.remove_line], [true, false, PAGE.removeHow(true)]);
+  }
+});
+
+test("Waiting shows whole years for older accounts and staff can still deny someone who left", options, async () => {
+  const rig = await start(), now = Date.now();
+  await setUp(rig);
+  const present = account(400, "Kit", 1, now), gone = account(800, "Mae", 2, now);
+  putMember(rig, present, { status: "pending", at: now - 2 * HOUR });
+  putMember(rig, gone, { status: "pending", at: now - HOUR });
+  // Discord can already report a departure before the bot hears the leave event.
+  rig.inServer.set(`${A}:${gone.id}`, null);
+  const person = await read(rig, "person", { member: gone.id });
+  assert.deepEqual([person.can_approve, person.can_deny], [false, true]);
+  ok(await rig.member("leave", { user: gone }));
+  const waiting = await read(rig, "people", { view: "waiting" });
+  assert.deepEqual(waiting.rows.map((r: Answer) => [r.id, r.account_line, r.tag, r.can_approve, r.can_deny]), [
+    [present.id, PAGE.account("1 year", null), undefined, true, true],
+    [gone.id, PAGE.account("2 years", null), PAGE.tag.left, false, true],
+  ]);
+});
+
+test("the Member window attributes real misses to the emoji and question until the member is on a break", options, async () => {
+  const rig = await start();
+  await setUp(rig);
+  configure(rig, { beforeSetup: false, checkNames: false });
+  decisions(rig, { genuine: 0.05 });
+  const user = account(400, "Kai"), other = account(800, "Min");
+  const person = (id: string) => read(rig, "person", { member: id });
+  const first = await press(rig, user);
+  ok(first);
+  const wrong = await tap(rig, user, first, { wrong: true });
+  ok(wrong);
+  assert.equal((await person(user.id)).misses_line, "Missed 1 time in the last 24 hours, at the emoji.");
+  const question = await tap(rig, user, wrong);
+  ok(question);
+  const missed = await answerQuestion(rig, user, question, "asdfgh");
+  ok(missed);
+  assert.ok(answer(missed).includes(TEXT.answerMiss));
+  assert.equal((await person(user.id)).misses_line, PAGE.misses(2) + PAGE.missesAt.mixedAll(1, 1));
+  // An earlier try still counts in the total, but only the open try records which steps they missed.
+  rig.exec("insert into verification_events (guild_id, user_id, kind, at) values (?, ?, 'miss', ?)", A, user.id, Date.now() - 20 * HOUR);
+  assert.equal((await person(user.id)).misses_line, PAGE.misses(3) + PAGE.missesAt.mixedLast(2, 1, 1));
+
+  let card = await press(rig, other);
+  ok(card);
+  for (let i = 0; i < 3; i++) {
+    card = await tap(rig, other, card, { wrong: true });
+    ok(card);
+  }
+  assert.ok(answer(card).includes(TEXT.threeMisses));
+  const paused = await person(other.id);
+  assert.equal(paused.misses_line, PAGE.misses(3) + PAGE.missesAt.unknown);
+  assert.match(paused.break_line, /^A break after too many misses\. They can try again in /);
 });

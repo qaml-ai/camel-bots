@@ -80,12 +80,13 @@ emoji pool, the AI's questions, every text) are in `config.ts`.
 ## Dashboard (`page.tsx`, `dashboard.ts`, words in `PAGE` in `config.ts`)
 
 `page.tsx` is a bot's `ui/verification.tsx`. Server managers open it (`access="guildAdmin"`, and every handler needs
-`manageServer`). From the top: a notice while setup isn't done, the module's problems (Needs fixing: what /settings
-shows, each with its channel), four tiles (Waiting for staff with the longest wait, then Got in, Didn't finish and
-Missed the check, each in the last 24 hours), a line saying volunteer staff keep using the cards, `/verify pending` and
-`/verify lookup`, the raid box (while raid mode is on: End raid mode, Keep it on for 2 hours, Deny everyone waiting) or
-the quiet box (new accounts verifying in the last 2 minutes against Raid mode at, Turn on raid mode for a length), and
-five tabs.
+`manageServer`). From the top: a notice while setup isn't done (never set up, or set up before and now missing its
+Verified role or its panel, each with its next step), the raid box while raid mode is on (first, as it can't wait: End
+raid mode, Keep it on for 2 hours, Deny all N waiting), the module's problems (Needs fixing: what /settings shows, each
+with its channel and when), four tiles (Waiting for staff with the longest wait, then Got in, Didn't finish and Missed
+the check, each in the last 24 hours), the quiet box on a calm day (new accounts verifying in the last 2 minutes
+against Raid mode at, Turn on raid mode for a length), and five tabs. That volunteer staff keep using the cards,
+`/verify pending` and `/verify lookup` is said in Waiting's empty words and under Settings' Staff part.
 
 A new server (no event since the module was added, so its tables aren't there yet) gets `empty` answers built from the
 code: the not-set-up notice and the help line in words that name no command path, the quiet box at the default Raid
@@ -103,30 +104,32 @@ can't act (the bot's owner or an editor without Manage Server) gets one line in 
 (`missing_line`).
 
 - **Waiting**: Deny all N waiting first (2 or more, raid mode off; its window says it's everyone waiting, whatever the
-  search or filter shows), then who waits for staff, oldest first, with their account's age, how often they were
-  turned away before, why staff look, their answer, the signals and their Roblox name; Approve and Deny (a reason
-  they'll see, and Also remove them with `KICKS`); Account age filter. What Deny all tells people follows raid mode at
+  search or filter shows, and that nobody is removed), then who waits for staff, oldest first, with their account's
+  age, how often they were turned away before, why staff look, their answer, the signals and their Roblox name;
+  Approve (not for someone who left) and Deny (a reason they'll see, and Also remove them with `KICKS`; without it, or
+  without Kick Members, the window says how to remove them); Account age filter. What Deny all tells people follows raid mode at
   the press, on the cards too (`DENY_ALL_REASON`). **Didn't finish**: who pressed Verify and stopped, and the step they
   stopped at (a step is kept a day, so an older row says so); Pressed Verify (24 hours first) and Stopped at filters; a
   line counting people who joined and never pressed Verify (with joins). **Turned away**: denied or verification
   removed, by whom, the reason they see, Reset. **Activity**: got in, missed and waited for staff each day for 14 days
   (shown once anything happened), and every event of the last 30 days (the default), with What and When filters; a new
   account's age in Details. **Settings**: every verification setting this bot shows, a part per Form, the panel with a
-  live preview, Post the Verify button again, and the staff roles read-only (General's, shared by the whole bot, changed
-  in /settings until core can check a page's staff roles as it checks a module's).
+  live preview, where the panel is posted and Post the Verify button again, and General's staff roles (shared by the
+  whole bot) in the Staff part.
 - **Member** window (a click on any row): where they stand (and where they stopped, while that's kept), the account's
   and joining dates, their ID, when they agreed to the rules, Roblox and Minecraft, the reason they see when turned
-  away, their answer and the question, why staff look, signals, misses and a break, and Approve, Deny, Verify now,
+  away, their answer and the question, why staff look, signals, misses (at which step, while their open step holds
+  this try's plan) and a break, and Approve, Deny, Verify now,
   Remove verification, Reset, Unlink Minecraft as they apply; their last 30 days, staff's decision on them first.
 
 Data (read-only, `guild_id = ?` first; a field that doesn't apply is left out, never null):
 
 - `verification_overview`: no args, or `part: "panel"` with `panelMessage` (the live preview: `panel` alone, the panel
-  as `panelCard` draws it with those words; one server read for its name and icon), or `part: "staff"` (`staff_line`
-  alone: General's staff roles by name, one roles read, when the Settings tab opens). Otherwise `waiting passed
+  as `panelCard` draws it with those words; one server read for its name and icon). Otherwise `waiting passed
   unfinished missed set_up`, `setup_line? panel_channel? oldest_line? newest_wait_at? help_line never_line?`,
-  `problems?` (`id text channel?`), `deny_all_title? deny_all_line? deny_all_label?`, `raid?` (`started_line mode_line
-  ends_line can_deny_all`) or `quiet` (`young raid_at hint_line? manual_line? start_line can_start`), `days` (`day
+  `problems?` (`id text at channel?`: a refused post in the page's words by its kind, the module's own in its words),
+  `deny_all_title? deny_all_line? deny_all_label?` (the label only off raid mode), `raid?` (`started_line mode_line
+  ends_line deny_all_label?`) or `quiet` (`young raid_at hint_line? manual_line? start_line can_start`), `days` (`day
   passed waited missed`, 14 UTC days, oldest first) and `active` (any of them non-zero), `settings` (what each Settings
   field starts on, by the Field's name; hidden settings left out) and `welcome_on roblox_on minecraft_on kicks_on
   channels_on`. No Discord call, but core.problems
@@ -135,13 +138,13 @@ Data (read-only, `guild_id = ?` first; a field that doesn't apply is left out, n
   most), `q` (a name or an ID), `age` (waiting), `since` and `step` (unfinished), `show` (turned), `what` and `when`
   (activity), `member` (member). `rows`, `total`, `steps` (unfinished) and `whats` (activity) for the filters. Each row
   has `id user_id name avatar at`; waiting `account_line tag? tone? denied_line? why_line? answer? signals_line?
-  roblox_line? can_approve can_deny can_kick`; unfinished `step_name account_age misses`; turned `by_line deny_reason?
+  roblox_line? remove_line? can_approve can_deny can_kick`; unfinished `step_name account_age misses`; turned `by_line deny_reason?
   denials_line? can_reset`; activity and member `what tone line?` (an event's `id` is `kind:at:user`; a member's
   decision row, first on page 1 and counted in `total`, is `decision:status:at`). Discord calls:
   the Roblox names once a page (with the roblox module), Kick Members once (waiting, with `KICKS`), up to 5 staff names
   (turned).
 - `verification_person`: `member`. `status_line account_at joined_at? rules_at? deny_reason? answer? question_line? why_line?
-  signals_line? misses_line? break_line? roblox_line? minecraft_line? missing_line?` and `can_approve can_deny can_kick
+  signals_line? misses_line? break_line? roblox_line? minecraft_line? missing_line? remove_line?` and `can_approve can_deny can_kick
   can_verify can_remove can_reset can_unlink` (each true only when the viewer may act and it applies). One member read,
   the Roblox account, and the role order only when Remove verification would show.
 
@@ -160,8 +163,11 @@ Methods (both need Manage Server, asked fresh; each answers `{ done }`, the word
   staff powers, that is a staff role or that an integration manages is refused first, in verification's words; then
   each field is checked as /settings checks it (`core.checkSettingIn`, which also checks a channel or role is this
   server's); the changed ones are saved, then the module's `settingsChanged` runs once with the keys that changed.
-  `verification_staffRoles` sent by hand is refused with nothing saved (staff roles are General's, set in /settings). A part this
-  bot hides is refused. A picker, duration or list Field's name starts `verification_` so it can't clash with another
+  The staff part's `verification_staffRoles` is General's: checked with `core.checkSettingIn(guild, "staffRoles", …)`
+  (this server's roles, never @everyone or a managed one), saved first with `core.setGeneral`, and `settingsChanged`
+  hears `core.staffRoles`. No staff role may be the Verified, an Also give or the Unverified role, checked on every save
+  of either part; when /settings' General page saves such staff roles anyway, `settingsChanged` shows it as a problem
+  ("staff-roles") until they no longer overlap. A part this bot hides is refused. A picker, duration or list Field's name starts `verification_` so it can't clash with another
   module's page in an all-in-one bot.
 
 Safe to change: the page's layout and fixed words (keep each true for every row it shows on), which tabs show and their

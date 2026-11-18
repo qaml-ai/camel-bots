@@ -250,27 +250,47 @@ function insertSeedRows(rig: TemplateRig, table: string, rows: SeedRow[]) {
   rig.exec(`insert into ${table} (guild_id,${columns.join(",")})
     select ?, ${columns.map(key => `json_extract(value, '$.${key}')`).join(",")} from json_each(?)`, A, JSON.stringify(rows));
 }
-/** `verified`: how many people got in besides Rowan (39 for the tests; the recordings take fewer, to stay under 512 KB). */
+/** The server's staff role (General's staff roles in the busy seed), held by Kato and Wren. */
+export const STAFF_ROLE = IDS.roleA;
+/**
+ * `verified`: how many people got in besides Rowan (39 for the tests; the recordings take fewer, to stay under 512 KB).
+ * Most staff decisions are Kato's and Wren's, who hold the staff role; Ada (the owner, who views the page) turned Inez
+ * away and let Rowan in from the cards. Noor is part-way at the emoji after two misses, after three misses yesterday.
+ * The newest event is a verified member getting in, so Activity's first row opens a verified person.
+ */
 export async function seedBusy(rig: TemplateRig, options: { verified?: number } = {}) {
   ok(await rig.command("help"));
   const { role } = await setUp(rig);
   assert.ok(role);
   configure(rig, { staffChannel: STAFF, logChannel: LOGS, beforeSetup: false, staffYounger: 7 * DAY });
+  general(rig, { staffRoles: [STAFF_ROLE] });
   decisions(rig, { genuine: 0.5 });
   const now = Date.now(), midnight = Math.floor(now / DAY) * DAY;
+  const kato = account(900, "Kato Reyes", 106, now), wren = account(700, "Wren Ali", 107, now);
+  for (const person of [kato, wren]) rig.roles.set(person.id, new Set([STAFF_ROLE]));
+  const staffBy = (i: number) => (i % 3 === 2 ? wren.id : kato.id);
   const people = Array.from({ length: 65 + (options.verified ?? 39) }, (_, i) => {
-    const name = i === 5 ? "June%_Park" : i === 6 ? `Ari${controls} Park` : i === 49 ? "" : `${first[i % 13]} ${last[Math.floor(i / 13)]}`;
     const days = i < 3 ? 2 + i / 10 : i < 32 ? [0.012, 2.25, 13.5, 370.5, 333.5][i % 5]! : 100.5 + i * 7;
+    // Varied surnames (a page of one surname reads like a raid). The name check's people have names that do look like staff.
+    const base = `${first[i % 13]} ${last[(5 * i + 2 * Math.floor(i / 13)) % 8]}`;
+    const staffLike = i >= 3 && i < 32 && i !== 4 && i % 5 >= 2 && i % 2 === 1;
+    const name = i === 5 ? "June%_Park" : i === 6 ? `Ari${controls} Park` : i === 49 ? "" : staffLike ? `${["Mod", "Admin", "Staff", "Support"][i % 4]} ${first[i % 13]}` : base;
     return account(days, name, i + 1, now);
   });
-  // Three people finish the check. Staff leave Mira waiting, let Rowan in and turn Inez away.
+  // Three people finish the check. Staff leave Mira waiting, let Rowan in and turn Inez away (Ada, from the cards).
   for (const [i, user] of people.slice(0, 3).entries()) {
-    JOINED.set(user.id, now - 8 * MINUTE);
+    JOINED.set(user.id, now - 12 * MINUTE);
     const card = await tap(rig, user, await press(rig, user));
     ok(await answerQuestion(rig, user, card, ["My friend is building here.", "I like the redstone workshops.", "I saw the castle tour."][i]!));
     const review = member(rig, user.id)!.review_message;
     if (i === 1) ok(await rig.click(`verification:ok:${user.id}`, { channel: STAFF, messageId: review }));
     if (i === 2) ok(await denyCard(rig, user.id, "Please read the rules first.", false, ada, review));
+  }
+  // Their press, wait and decision spread over the minutes the seed says they've been here (the flow ran just now).
+  for (const [user, pressed, decided] of [[people[0]!, 11, 10], [people[1]!, 9, 6], [people[2]!, 8, 4]] as const) {
+    rig.exec(`update verification_events set at = case kind when 'start' then ? when 'staff' then ? when 'pass' then ? else at end where guild_id = ? and user_id = ?`,
+      now - pressed * MINUTE, now - (pressed - 1) * MINUTE, now - decided * MINUTE, A, user.id);
+    rig.exec("update verification_members set at = ?, joined_at = ? where guild_id = ? and user_id = ?", now - decided * MINUTE, now - 12 * MINUTE, A, user.id);
   }
   const waiting = [people[0]!, ...people.slice(3, 32)], unfinished = people.slice(32, 52);
   const denied = [people[2]!, ...people.slice(52, 61)], removed = people.slice(61, 65), verified = [people[1]!, ...people.slice(65)];
@@ -280,6 +300,7 @@ export async function seedBusy(rig: TemplateRig, options: { verified?: number } 
     const accountAt = kind === "join" || kind === "start" ? made(user) : 0;
     history.push({ kind, user_id: user.id, at, account_at: accountAt, young: accountAt && at - accountAt < RAID_NEW_ACCOUNT_MS ? 1 : 0 });
   }
+  const verifiedRows = new Map<string, SeedRow>();
   for (const [index, user] of people.slice(3).entries()) {
     const i = index + 3, at = Math.max(made(user) + 2 * MINUTE, now - (34.5 - Math.min(i, 32)) * MINUTE);
     const joined = Math.max(made(user) + MINUTE, at - (i < 32 || i === 52 ? 5 * MINUTE : 30 * DAY));
@@ -306,29 +327,33 @@ export async function seedBusy(rig: TemplateRig, options: { verified?: number } 
         for (const minutes of [1, 3, 5]) event("miss", user, stopped + minutes * MINUTE);
         breakUntil = stopped + 5 * MINUTE + MISS_BREAK_MS;
       } else if (step !== "none") {
-        attempts.push({ user_id: user.id, id: `step${i}`, kind: step, made_at: stopped });
+        attempts.push({ user_id: user.id, id: `step${i}`, kind: step, expected: -1, data: "{}", made_at: stopped });
       }
       members.push({ ...common, joined_at: stopped - HOUR, status: "started", at: stopped, break_until: breakUntil });
     } else if (i < 65) {
-      members.push({ ...common, status: i < 61 ? "denied" : "removed", by: ada.id, denials: i === 52 ? 3 : i < 61 ? 1 : 0,
+      // Decisions spread over the last two days, by Kato and Wren.
+      const decided = now - (i < 61 ? (i - 51) * 3 * HOUR : (i - 60) * 5 * HOUR);
+      members.push({ ...common, at: decided, status: i < 61 ? "denied" : "removed", by: staffBy(i), denials: i === 52 ? 3 : i < 61 ? 1 : 0,
         deny_reason: i < 61 && i !== 53 ? "Please tell us which workshop you want to join." : null });
       if (i === 52) {
         // Three staff reviews. The oldest just passed 30 days and awaits the daily cleanup.
         for (const elapsed of [30 * DAY + HOUR, 8 * DAY, 0]) {
-          const start = at - elapsed - 5 * MINUTE;
+          const start = decided - elapsed - 5 * MINUTE;
           for (const [n, kind] of ["join", "start", "miss", "start", "staff"].entries()) event(kind, user, start + n * MINUTE);
         }
       }
     } else {
       const via = vias[i % vias.length]!;
-      members.push({ ...common, status: "verified", via, by: ["staff", "manual", "application"].includes(via) ? ada.id : "" });
+      const row = { ...common, status: "verified", via, by: ["staff", "manual", "application"].includes(via) ? staffBy(i) : "" };
+      members.push(row);
+      verifiedRows.set(user.id, row);
       rig.roles.set(user.id, new Set([role]));
     }
   }
   const visitor = account(400, "Robin Ash", 105, now);
   // Two weeks of a busy server, a different day each day: joins, presses, passes, staff waits and misses.
   for (let day = 0; day < 14; day++) {
-    const at = midnight - (13 - day) * DAY + Math.min(12 * HOUR, Math.max(0, now - midnight - MINUTE));
+    const at = midnight - (13 - day) * DAY + Math.min(12 * HOUR, Math.max(0, now - midnight - 10 * MINUTE));
     const passes = Array.from({ length: 3 + (day * 5) % 7 }, (_, n) => verified[1 + (day * 3 + n) % (verified.length - 1)]!);
     const waits = Array.from({ length: 1 + day % 3 }, (_, n) => verified[1 + (day * 5 + n + 20) % (verified.length - 1)]!);
     const misses = passes.slice(0, (day * 2) % 5);
@@ -338,9 +363,32 @@ export async function seedBusy(rig: TemplateRig, options: { verified?: number } 
       for (const [n, user] of users.entries()) event(kind, user, at + k * 100 + n);
     }
   }
+  // Noor: three misses at the emoji yesterday (a break), and today two more, part-way at the emoji again.
+  const noor = account(41.5, "Noor Haddad", 108, now);
+  JOINED.set(noor.id, now - 21 * HOUR);
+  event("join", noor, now - 21 * HOUR);
+  event("start", noor, now - 20 * HOUR);
+  for (const minutes of [1, 2, 4]) event("miss", noor, now - 20 * HOUR + minutes * MINUTE);
+  event("start", noor, now - 3 * MINUTE);
+  for (const minutes of [2, 1]) event("miss", noor, now - minutes * MINUTE);
+  members.push({ user_id: noor.id, name: noor.name, at: now - 3 * MINUTE, account_at: made(noor), joined_at: now - 21 * HOUR, left_at: null,
+    by: "", via: "", reason: "", answer: null, signals: "[]", denials: 0, deny_reason: null, break_until: 0, status: "started" });
+  attempts.push({ user_id: noor.id, id: "stepnoor", kind: "emoji", expected: 2,
+    data: JSON.stringify({ steps: [], agree: false, question: "missed", staff: [], wait: null, signals: [], challenge: "emoji", gate: null, named: true, answerMisses: 0 }),
+    made_at: now - MINUTE });
+  // The newest event: a verified member just got in by tapping the emoji.
+  const newest = verified[1]!;
+  for (const [kind, ago] of [["join", 4 * MINUTE], ["start", 50_000], ["pass", 20_000]] as const) event(kind, newest, now - ago);
+  // A verified member's record says when they got in: their last pass (else long before the fortnight).
+  for (const [id, row] of verifiedRows) {
+    const passes = history.filter(e => e.kind === "pass" && e.user_id === id).map(e => e.at as number);
+    row.at = passes.length ? Math.max(...passes) : now - 20 * DAY;
+    row.via = id === newest.id ? "emoji" : row.via;
+    row.by = id === newest.id ? "" : row.by;
+  }
   insertSeedRows(rig, "verification_members", members);
   insertSeedRows(rig, "verification_attempts", attempts);
   insertSeedRows(rig, "verification_events", history);
-  return { now, role, people, visitor, waiting, unfinished, denied, removed, verified,
-    users: Object.fromEntries([ada, ...people, visitor].map(p => [p.id, p.name.replace(controls, "") || "Unknown member"])) };
+  return { now, role, people, visitor, waiting, unfinished, denied, removed, verified, kato, wren, noor, newest,
+    users: Object.fromEntries([ada, kato, wren, noor, ...people, visitor].map(p => [p.id, p.name.replace(controls, "") || "Unknown member"])) };
 }

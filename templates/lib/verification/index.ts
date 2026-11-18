@@ -12,7 +12,7 @@ import { minecraftStep, robloxDone } from "./link.ts";
 import { grantFromApplication, roleJob } from "./gate.ts";
 import { cardJob, lookupCommand, pendingClick, pendingCommand, recordClick, reviewClick } from "./review.ts";
 import { raidClick, raidCommand, raidEnded, raidStarted, raidTick } from "./raid.ts";
-import { cleanupTimer, seesJoins, settingsChanged, setupClick, setupCommand } from "./setup.ts";
+import { cleanupTimer, recheck, seesJoins, settingsChanged, setupClick, setupCommand } from "./setup.ts";
 import { permJob } from "./channels.ts";
 import { kickJob, memberEvent, removeTimer } from "./join.ts";
 import { kickTimer } from "./kicks.ts";
@@ -131,6 +131,8 @@ export default defineModule({
   // Settings this bot doesn't use (settings.ts), and what a change does (setup.ts): the page's settings method too.
   hidden: (guild, ctx, core) => hiddenKeys(core),
   settingsChanged,
+  // /settings' Recheck: overlapping staff roles are read again (setup.ts).
+  recheck,
 
   async sweep(sweep, ctx) {
     if (sweep.daily) await tidy(ctx);

@@ -1,16 +1,31 @@
 // A busy server after a stream: people waiting for staff, people stuck part-way, people turned away, a month of
-// activity. The new server has verification added and nobody through it yet.
+// activity, most decisions by two staff members. The new server has verification added and nobody through it yet.
 import { TEXT } from "../../templates/lib/verification/config.ts";
 import type { ReplaySeed } from "../page-replay.ts";
-import { A, DAY, MINUTE, JOINED, LOGS, STAFF, account, answerQuestion, configure, decisions, ok, press, replayChannels, seedBusy, setUp, tap } from "../templates-verification-rig.ts";
+import { A, DAY, MINUTE, JOINED, LOGS, STAFF, STAFF_ROLE, account, answerQuestion, configure, decisions, general, ok, press, replayChannels, seedBusy, setUp, tap } from "../templates-verification-rig.ts";
+
+/**
+ * The recordings keep every row's window, so they stay under 512 KB with fewer people than the tests' seed: four who
+ * got in besides Rowan, and none part-way for more than 10 days (a longer filter shows the 3-day ones).
+ */
+async function leanBusy(rig: Parameters<ReplaySeed["seed"]>[0]) {
+  const seeded = await seedBusy(rig, { verified: 4 });
+  const old = "select user_id from verification_members where guild_id = ? and status = 'started' and at < ?";
+  rig.exec(`delete from verification_events where guild_id = ? and user_id in (${old})`, A, A, Date.now() - 10 * DAY);
+  rig.exec(`delete from verification_members where guild_id = ? and user_id in (${old})`, A, A, Date.now() - 10 * DAY);
+  return seeded;
+}
+
+/** The server's roles as the pictures name them: the Verified role setup made, and the staff role (as the help desk's). */
+const roles = (verified: string) => ({ [verified]: { name: "Verified", color: 0 }, [STAFF_ROLE]: { name: "Welcome hosts", color: 0x397969 } });
 
 const busy = {
   module: "verification",
-  search: ["zzzz"],
+  // Noor isn't waiting or turned away (no match there), and is part-way and in Activity (a match).
+  search: ["Noor"],
   async seed(rig) {
-    // Fewer people who got in than the tests' seed: every row's window is recorded, and the file stays under 512 KB.
-    const { users, role } = await seedBusy(rig, { verified: 4 });
-    return { names: { users, channels: replayChannels, roles: { [role]: { name: "Verified", color: 0 } } } };
+    const { users, role } = await leanBusy(rig);
+    return { names: { users, channels: replayChannels, roles: roles(role!) } };
   },
 } satisfies ReplaySeed;
 export default busy;
@@ -33,6 +48,7 @@ export const raid = {
     await rig.command("help");
     const { role } = await setUp(rig);
     configure(rig, { staffChannel: STAFF, logChannel: LOGS, beforeSetup: false, staffYounger: 7 * DAY });
+    general(rig, { staffRoles: [STAFF_ROLE] });
     decisions(rig, { genuine: 0.5 });
     rig.refuse.set(LOGS, "Missing Permissions");
     // One person through the check before the burst: the log post the bot can't make is the problem line.
@@ -57,16 +73,24 @@ export const raid = {
       JOINED.set(row.user_id, row.joined_at);
     }
     ok(await rig.pageAs("owner", "method", "verification_act", { action: "raid_on" }));
-    return { names: { users, channels: replayChannels, roles: { [role!]: { name: "Verified", color: 0 } } } };
+    return { names: { users, channels: replayChannels, roles: roles(role!) } };
   },
 } satisfies ReplaySeed;
 
-/** The server still has its people and Verified role after losing the panel. */
+/**
+ * The server still has its people and Verified role after losing the panel. Its newest event is someone getting in
+ * whose verification Wren took a moment later, so Activity's first row opens a removed person.
+ */
 export const unset = {
   ...busy,
+  search: [],
   async seed(rig) {
-    const result = await busy.seed(rig);
+    const { users, role, removed, wren } = await leanBusy(rig);
     rig.exec("update verification_servers set panel_channel = null, panel_message = null where guild_id = ?", A);
-    return result;
+    const now = Date.now(), gone = removed[0]!;
+    rig.exec("update verification_members set at = ?, by = ? where guild_id = ? and user_id = ?", now - 5_000, wren.id, A, gone.id);
+    rig.exec(`insert into verification_events (guild_id, user_id, kind, at, account_at, young) values (?, ?, 'start', ?, 0, 0), (?, ?, 'pass', ?, 0, 0)`,
+      A, gone.id, now - 40_000, A, gone.id, now - 15_000);
+    return { names: { users, channels: replayChannels, roles: roles(role!) } };
   },
 } satisfies ReplaySeed;
