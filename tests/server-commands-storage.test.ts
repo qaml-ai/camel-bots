@@ -138,27 +138,30 @@ test("an enqueue failure rolls back the set and rate, leaving no change-log line
   assert.equal((await db.query("select 1 from bot_changes where kind = 'server_commands'")).rowCount, 0);
 });
 
-test("new-name attempts are charged across retries and nodes, scoped to app/server/UTC day", async () => {
+test("new-name attempts charge once per desired set across retries and nodes, scoped to app/server/UTC day", async () => {
   const { db, pool, own, store } = await fixture();
   await own();
   await store.replace(BOT, GUILD, USER, "commands", [command]);
   assert.equal((await db.query("select 1 from server_command_name_attempts")).rowCount, 0); // Saves preflight; writes charge.
   const secondNode = pool();
-  await chargeServerCommandNames(db, BOT, APP, GUILD, Array.from({ length: 48 }, (_, i) => `n${i}`));
-  const results = await Promise.allSettled([db, secondNode, db].map(sql => chargeServerCommandNames(sql, BOT, APP, GUILD, ["retry"])));
-  assert.equal(results.filter(result => result.status === "fulfilled").length, 2);
+  await chargeServerCommandNames(db, BOT, APP, GUILD, Array.from({ length: 48 }, (_, i) => `n${i}`), "initial");
+  await Promise.all([db, secondNode, db].map(sql => chargeServerCommandNames(sql, BOT, APP, GUILD, ["retry"], "same-revision")));
+  assert.equal((await db.query("select names from server_command_name_attempts where app_id = $1 and guild_id = $2", [APP, GUILD])).rows[0].names, 49);
+  const results = await Promise.allSettled([db, secondNode].map((sql, i) => chargeServerCommandNames(sql, BOT, APP, GUILD, ["retry"], `changed-${i}`)));
+  assert.equal(results.filter(result => result.status === "fulfilled").length, 1);
   const failure = results.find(result => result.status === "rejected") as PromiseRejectedResult;
   assert.equal(failure.reason.name, "HostError");
   assert.equal(failure.reason.message, "This app can try at most 50 new command names in this server per day. Keep the current names or try again tomorrow (UTC).");
   assert.ok(takeLimitHits().some(hit => hit.limit === "server_commands" && hit.bot === BOT && hit.value === 50));
-  await chargeServerCommandNames(db, BOT, APP, GUILD, []);
+  await chargeServerCommandNames(secondNode, BOT, APP, GUILD, ["retry"], "same-revision"); // Retries are free even at 50.
+  await chargeServerCommandNames(db, BOT, APP, GUILD, [], "empty");
   await store.replace(BOT, GUILD, USER, "commands", [command]);
   await store.replace(BOT, GUILD, USER, "commands", [{ ...command, description: "Changed words" }]);
   await assert.rejects(store.replace(BOT, GUILD, USER, "commands", [{ ...command, name: "new" }]), { message: failure.reason.message });
-  await chargeServerCommandNames(db, BOT, APP, G2, ["retry"]);
-  await chargeServerCommandNames(db, BOT, "other-app", GUILD, ["retry"]);
+  await chargeServerCommandNames(db, BOT, APP, G2, ["retry"], "same-revision");
+  await chargeServerCommandNames(db, BOT, "other-app", GUILD, ["retry"], "same-revision");
   await db.query("update server_command_name_attempts set day = day - 1 where app_id = $1 and guild_id = $2", [APP, GUILD]);
-  await chargeServerCommandNames(db, BOT, APP, GUILD, ["retry"]);
+  await chargeServerCommandNames(db, BOT, APP, GUILD, ["retry"], "same-revision");
   assert.equal((await db.query("select names from server_command_name_attempts where app_id = $1 and guild_id = $2", [APP, GUILD])).rows[0].names, 1);
 });
 
@@ -650,6 +653,57 @@ test("the daily name refusal keeps the unchanged desired set queued for the next
   const tomorrow = new Date(); tomorrow.setUTCHours(24, 0, 0, 0);
   assert.equal(job.error, SERVER_COMMAND_DAY_REFUSAL);
   assert.ok(job.due_at >= tomorrow && job.due_at.getTime() < tomorrow.getTime() + 5000);
+});
+
+test("permanent Discord refusals finish jobs, retain errors, and queue again on a save or release", async () => {
+  const { ServerCommandWorker } = await import("../src/discord/server-command-sync.ts");
+  const { DiscordApiError } = await import("../src/discord/rest.ts");
+  for (const ownApp of [false, true]) {
+    const { db, directory, own } = await fixture();
+    if (ownApp) await own();
+    await db.query("delete from server_command_syncs");
+    const store = new ServerCommands(db);
+    await store.replace(BOT, GUILD, USER, "commands", [command]);
+    const failure = new DiscordApiError("PUT", "/commands", 400, { code: 50035, message: "Invalid command" });
+    let calls = 0;
+    const worker = new ServerCommandWorker(db, async () => { calls++; throw failure; });
+    const fail = async () => {
+      await db.query("update server_command_syncs set due_at = now() where due_at is not null");
+      assert.equal(await worker.runDue(), 1);
+      const job = (await db.query("select * from server_command_syncs")).rows[0];
+      assert.equal(job.due_at, null); assert.equal(job.retry_after, null);
+      assert.match(job.error, /Invalid command/);
+      assert.match((await store.get(BOT, GUILD))!.sync_error!, /Invalid command/);
+      assert.equal(await worker.runDue(), 0, "there is no timer retry");
+    };
+    await fail();
+    await store.replace(BOT, GUILD, USER, "commands", [{ ...command, description: "Corrected" }]);
+    await fail();
+    const { rest, apps } = discordCommands();
+    await releaseBot({ directory, apps, registrar: new CommandRegistrar({ directory, rest, applicationId: "shared" }) }, BOT, {});
+    await fail();
+    assert.equal(calls, 3);
+  }
+});
+
+test("failed own-app syncs charge the same desired revision only once, including on another node", async () => {
+  const { syncOwnGuildCommands } = await import("../src/discord/server-command-sync.ts");
+  const { DiscordApiError } = await import("../src/discord/rest.ts");
+  const { db, pool, directory, store, own } = await fixture();
+  await own(); await directory.setManifest(BOT, {});
+  const commands = Array.from({ length: 10 }, (_, i) => ({ name: `page${i}`, description: "Page" }));
+  await store.replace(BOT, GUILD, USER, "commands", commands);
+  const rest = { get: async () => [], put: async () => {
+    throw new DiscordApiError("PUT", "/commands", 400, { code: 50035, message: "Invalid command" });
+  } } as unknown as DiscordRest;
+  const secondNode = new PgBotDirectory(pool());
+  for (const node of [directory, secondNode, directory, secondNode, directory, secondNode]) {
+    await assert.rejects(syncOwnGuildCommands(rest, APP, GUILD, node), /Invalid command/);
+  }
+  assert.equal((await db.query("select names from server_command_name_attempts where app_id = $1 and guild_id = $2", [APP, GUILD])).rows[0].names, 10);
+  await store.replace(BOT, GUILD, USER, "commands", commands.slice(0, 9));
+  await assert.rejects(syncOwnGuildCommands(rest, APP, GUILD, directory), /Invalid command/);
+  assert.equal((await db.query("select names from server_command_name_attempts where app_id = $1 and guild_id = $2", [APP, GUILD])).rows[0].names, 19);
 });
 
 test("lifecycle queueing visits only page rows; joins are scoped and cleanup survives deletion", async () => {

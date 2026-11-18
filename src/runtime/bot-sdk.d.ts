@@ -114,7 +114,7 @@ declare module "camel-bots" {
     group?: string;
     /** A select's chosen values: a member, role, mentionable or channel select's are ids, which `resolved` names; a form a select opened: what was chosen. */
     values?: string[];
-    /** A form's submit: the name of the manifest modal its button or select opened. */
+    /** A form's name on submits opened by a button or select, a page command, or any command using a stored form; absent for manifest commands using manifest forms. */
     modal?: string;
     /** A form's text fields and radio groups' choices (absent when none was chosen), by field id. */
     fields?: Record<string, string>;

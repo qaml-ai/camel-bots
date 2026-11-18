@@ -96,11 +96,16 @@ test("guild canonical handles #279/#312, and sent/kept settlements expire with t
   assert.equal(puts, 4);
 });
 
-test("failed own-app writes charge each attempted new name, including a retry", async () => {
-  const charges: string[][] = [];
+test("failed own-app writes reuse the charge key for the same desired revision and change it with the set", async () => {
+  const charges: Array<{ names: string[]; desired: string }> = [];
   const rest = { get: async () => [], put: async () => { throw new Error("timeout"); } } as unknown as DiscordRest;
-  for (let i = 0; i < 2; i++) await assert.rejects(syncAppGuildCommands(rest, app, guild, page, "retry", async names => { charges.push(names); }), /timeout/);
-  assert.deepEqual(charges, [["rules", "ip"], ["rules", "ip"]]);
+  const charge = async (names: string[], desired: string) => { charges.push({ names, desired }); };
+  for (let i = 0; i < 2; i++) await assert.rejects(syncAppGuildCommands(rest, app, guild, page, "retry", charge), /timeout/);
+  assert.deepEqual(charges[0], charges[1]); assert.deepEqual(charges[0]!.names, ["rules", "ip"]);
+  await assert.rejects(syncAppGuildCommands(rest, app, guild, page, "new-revision", charge), /timeout/);
+  assert.notEqual(charges[2]!.desired, charges[0]!.desired);
+  await assert.rejects(syncAppGuildCommands(rest, app, guild, page.slice(0, 1), "retry", charge), /timeout/);
+  assert.notEqual(charges[3]!.desired, charges[0]!.desired);
 });
 
 test("shared registration PATCHes page commands and reads the desired set only after acquiring the lock", async () => {

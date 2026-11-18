@@ -4,7 +4,7 @@ import { test } from "node:test";
 import type { Db } from "../src/db.ts";
 import { CommandRegistrar, GuildSettlements, botCommand, commandRevision } from "../src/discord/commands.ts";
 import { MemoryBotDirectory, type BotDirectory } from "../src/discord/directory.ts";
-import { releaseBot, moveBot, removeBot, bindBot, unbindBot } from "../src/discord/admin.ts";
+import { releaseBot, moveBot, removeBot, bindBot, unbindBot, leaveGuild } from "../src/discord/admin.ts";
 import { AppUnavailable, type DiscordApps } from "../src/discord/apps.ts";
 import { DiscordApiError, RateLimitedError, type DiscordRest } from "../src/discord/rest.ts";
 import { ServerCommandWorker, syncOwnGuildCommands } from "../src/discord/server-command-sync.ts";
@@ -89,11 +89,31 @@ test("a rejected own page set retries once without guild commands, preserving gl
   assert.match(error, /Discord refused/);
 });
 
+test("a transient fallback failure still retries, while a daily limit keeps its cooldown", async () => {
+  for (const ownApp of [false, true]) for (const code of [50035, 30034]) {
+    const directory: BotDirectory = new MemoryBotDirectory();
+    await directory.createBot({ ...bot, ...(ownApp ? { app } : {}) });
+    await directory.bind(bot.id, guild, []); await directory.setManifest(bot.id, manifest);
+    directory.serverCommands = { get: async () => ({ commands: page, revision: 5 }),
+      charge: async () => {}, failed: async () => {}, synced: async () => {},
+    } as unknown as ServerCommands;
+    let writes = 0;
+    const write = async () => { throw ++writes === 1 ? apiError(400, code) : apiError(503, 0); };
+    const rest = { get: async () => ownApp ? [{ ...page[0], description: "Old", id: "existing" }]
+      : [{ ...botCommand(bot, manifest), id: "existing" }], put: write, patch: write } as unknown as DiscordRest;
+    await assert.rejects(ownApp ? syncOwnGuildCommands(rest, app, guild, directory)
+      : new CommandRegistrar({ directory, rest, applicationId: app }).syncPageCommands(guild),
+    error => error instanceof DiscordApiError && (code === 30034 ? error.code === 30034 : error.status === 503));
+    assert.equal(writes, 2);
+  }
+});
+
 test("the worker records unavailable clients, retries failures with bounded backoff, and waits until tomorrow for 30034", async () => {
   for (const [failure, attempts, delay] of [
     [new AppUnavailable(app, "needs_token"), 1, null],
     [apiError(403, 50001), 1, null], [apiError(404, 10004), 1, null],
-    [new TypeError("offline"), 1, 30_000], [apiError(400, 50035), 2, 60_000], [new Error("still offline"), 20, 300_000],
+    [apiError(400, 50035), 2, null], [apiError(401, 0), 1, null], [apiError(403, 50013), 1, null], [apiError(404, 10063), 1, null],
+    [new TypeError("offline"), 1, 30_000], [apiError(500, 0), 2, 60_000], [new Error("still offline"), 20, 300_000],
     [new RateLimitedError("/commands", 100, false), 1, 1_100], [apiError(400, 30034), 1, "tomorrow"],
   ] as const) {
     let updated: any[] | undefined, recorded = false;
@@ -139,6 +159,68 @@ test("a 300-server release and queued writes never occupy more than three pooled
   assert.equal(active, 0); assert.equal(peak, 1);
   await Promise.all(guilds.map(guild => registrar.syncPageCommands(guild)));
   assert.equal(reads, 300); assert.equal(active, 0); assert.equal(peak, 3);
+});
+
+test("interactive release and page syncs pass a 300-server bulk fan-out with at most three connections", async () => {
+  const directory: BotDirectory = new MemoryBotDirectory();
+  await directory.createBot(bot); await directory.createBot(other);
+  const guilds = Array.from({ length: 300 }, (_, i) => `bulk-${i}`);
+  directory.publicGuilds = async id => id === bot.id ? guilds : [];
+  directory.botGuilds = async id => id === bot.id ? guilds : ["interactive-release"];
+  directory.guildBots = async () => [];
+  let enqueues = 0, active = 0, peak = 0;
+  directory.serverCommands = { deferGuilds: async () => { enqueues++; return []; },
+    queueRevision: async () => null, defer: async () => false, requeueChanged: async () => {},
+  } as unknown as ServerCommands;
+  let release!: () => void, started!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  const occupied = new Promise<void>(resolve => { started = resolve; });
+  const reads: string[] = [];
+  const rest = { get: async (path: string) => {
+    const guild = path.split("/")[4]!;
+    reads.push(guild); peak = Math.max(peak, ++active);
+    if (reads.length === 3) started();
+    try { await gate; return []; } finally { active--; }
+  } } as unknown as DiscordRest;
+  const registrar = new CommandRegistrar({ directory, rest, applicationId: app });
+  const sync = registrar.syncGuild.bind(registrar), pending: Promise<unknown>[] = [];
+  registrar.syncGuild = (...args) => { const result = sync(...args); pending.push(result); return result; };
+  await releaseBot({ directory, registrar }, bot.id, manifest);
+  await occupied;
+  const interactive = releaseBot({ directory, registrar }, other.id, manifest);
+  const pageSave = registrar.syncPageCommands("bulk-299"); // Even when a release already queued this same server.
+  try {
+    await tick(); // Flush eligibility reads while every bulk slot is gated; no clock waits.
+    assert.equal(enqueues, 2, "a second release can enqueue while bulk Discord writes are blocked");
+    assert.equal(reads.length, 3);
+  } finally { release(); }
+  await Promise.all([interactive, pageSave, ...pending]);
+  assert.deepEqual(new Set(reads.slice(3, 5)), new Set(["interactive-release", "bulk-299"]));
+  assert.equal(reads.filter(guild => guild.startsWith("bulk-")).length, 301);
+  assert.equal(peak, 3); assert.equal(active, 0);
+});
+
+test("an own app keeps its binding if leaving fails, and unbinds only after leaving or a 404", async () => {
+  for (const failure of [new Error("offline"), apiError(403, 50013), apiError(404, 10004), null]) {
+    const directory = new MemoryBotDirectory();
+    await directory.createBot({ ...bot, app }); await directory.bind(bot.id, guild, []);
+    let called = false;
+    const rest = { delete: async (path: string) => {
+      called = true; assert.equal(path, `/users/@me/guilds/${guild}`);
+      assert.ok(await directory.binding(bot.id, guild), "binding survives until Discord accepts the leave");
+      if (failure) throw failure;
+    } } as unknown as DiscordRest;
+    const apps = { client: async () => ({ rest }) } as unknown as DiscordApps;
+    const admin = { directory, apps, registrar: new CommandRegistrar({ directory, rest, applicationId: app }) };
+    if (failure && !(failure instanceof DiscordApiError && failure.status === 404)) {
+      await assert.rejects(leaveGuild(admin, bot.id, guild), failure);
+      assert.ok(await directory.binding(bot.id, guild));
+    } else {
+      await leaveGuild(admin, bot.id, guild);
+      assert.equal(await directory.binding(bot.id, guild), null);
+    }
+    assert.ok(called);
+  }
 });
 
 test("guild settlements evict the least recently used entry and use a compact command revision", () => {

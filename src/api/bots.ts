@@ -37,6 +37,7 @@ import { ApiError, badRequest, notFound, tooMany } from "./http.ts";
 import { camelLookingName, PUBLIC_RESERVED_NAMES, PUBLIC_NAME_RESERVED } from "./public-links.ts";
 import { OWN_APP_PUBLIC_NAME_RESERVED } from "../shared/known-names.ts";
 import { publicStorageProblem } from "../discord/public-consent.ts";
+import type { CommandWorkLane } from "../discord/command-work.ts";
 import { botAccess, ownerOnly, workedBy, type BotRole } from "./sharing.ts";
 import { MadeWithCreditsShort, MadeWithPriceChanged, type MadeWithOff, type MadeWithPrice, type MadeWithView } from "../app/made-with-off.ts";
 import { labelProblem } from "../shared/version-label.ts";
@@ -3189,8 +3190,8 @@ export class Bots {
     };
   }
 
-  async syncServer(bot: string, guild: string): Promise<void> {
-    await this.deps.admin.registrar.syncGuild(guild, bot);
+  async syncServer(bot: string, guild: string, lane: CommandWorkLane = "interactive"): Promise<void> {
+    await this.deps.admin.registrar.syncGuild(guild, bot, lane);
   }
 
   async unbindServer(bot: string, guild: string): Promise<void> {

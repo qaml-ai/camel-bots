@@ -20,17 +20,21 @@ export async function syncOwnGuildCommands(rest: DiscordRest, app: string, guild
     const revision = commandRevision(bot?.id, row?.revision, manifest?.commands, commands);
     try {
       await syncAppGuildCommands(rest, app, guild, commands, revision,
-        names => bot ? directory.serverCommands?.charge(bot.id, app, guild, names) ?? Promise.resolve() : Promise.resolve());
+        (names, desired) => bot ? directory.serverCommands?.charge(bot.id, app, guild, names, desired) ?? Promise.resolve() : Promise.resolve());
     } catch (error) {
       let words = (error as Error).message;
+      let failure = error;
       if (!missingCommandGuild(error) && commands.length && refusedPageCommands(error)) {
         // Own-app manifests are global. An empty guild set lets those global commands remain available.
         try { await syncAppGuildCommands(rest, app, guild, [], `${revision}:manifest`); }
-        catch (failure) { words += `; without page commands: ${(failure as Error).message}`; }
+        catch (fallbackError) {
+          words += `; without page commands: ${(fallbackError as Error).message}`;
+          if (!(error instanceof DiscordApiError && error.code === 30034)) failure = fallbackError;
+        }
       }
       if (row && bot) await directory.serverCommands?.failed(bot.id, guild, row.revision, words);
       if (missingCommandGuild(error)) return;
-      throw error;
+      throw failure;
     }
     if (row && bot) await directory.serverCommands?.synced(bot.id, guild, row.revision, merged.error);
   };
@@ -81,7 +85,7 @@ export class ServerCommandWorker {
         const tomorrow = new Date(); tomorrow.setUTCHours(24, 0, 1, 0);
         retryMs = tomorrow.getTime() - Date.now();
       } else if (failure instanceof RateLimitedError) retryMs = failure.retryAfterMs + 1_000;
-      else if (!(failure instanceof AppUnavailable) && !missingCommandGuild(failure)) retryMs = Math.min(300_000, 30_000 * 2 ** Math.min(4, job.attempts - 1));
+      else if (!(failure instanceof AppUnavailable) && !refusedPageCommands(failure)) retryMs = Math.min(300_000, 30_000 * 2 ** Math.min(4, job.attempts - 1));
       for (const page of pages) await this.db.query(`update bot_server_commands set sync_error = $4
         where bot_id = $1 and guild_id = $2 and revision = $3
           and synced_at is not distinct from $5::timestamptz and sync_error is not distinct from $6::text
