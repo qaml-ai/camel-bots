@@ -898,7 +898,8 @@ export class RecordingDiscordHost implements DiscordHost {
   /**
    * A test person's permissions: the server's owner (the person) has all of them; Alex and Sam @everyone's
    * (PREVIEW_EVERYONE) and their roles' (those the bot gave them). The test server's channels set nothing of their own.
-   * As live, a page call reads its own caller's in its own server with no flag.
+   * As live, a page call reads its own caller's in its own server with no flag. Live, a channel other than the call's
+   * also passes a public link's consent (pageCallChannel); the test server is no public-link server, so here it passes.
    */
   async memberPermissions(guild: Snowflake, user: Snowflake, channel: Snowflake | null): Promise<CommandPermission[]> {
     if (!pageCaller(this.event, guild, user)) requireCapability(this.manifest, ["roles", "moderation"], "memberPermissions");

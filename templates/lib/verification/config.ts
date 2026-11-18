@@ -246,6 +246,8 @@ export const TEXT = {
     missedEmoji: (who: string, until: string) => `❌ ${who} missed the emoji 3 times. They can try again ${until}.`,
     denied: (staff: string, who: string, reason: string | null) => `🛑 ${staff} turned away ${who}.${reason ? ` They said ${quote(reason)}.` : ""}`,
     removed: (who: string, why: string) => `👢 ${who} was removed from the server. ${why}.`,
+    /** A removal Camel's app's limit stopped: `used` is core's words (kickBanLimit). */
+    notRemoved: (who: string, used: string) => `⚠️ ${who} wasn't removed from the server. ${used}`,
     noAi: "⚠️ The AI check was skipped because the bot's AI budget ran out. Answers get a simpler check for now.",
     raidMinute: (started: number, passed: number, waiting: number, missed: number) =>
       `In the last minute, ${started} started, ${passed} got in, ${waiting} ${they(waiting)} waiting for staff and ${missed} missed.`,

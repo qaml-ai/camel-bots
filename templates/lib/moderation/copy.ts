@@ -231,6 +231,8 @@ export const LIMITS_TEXT = {
   where: "The owner can raise this on the bot's page at bots.camelai.com (Settings, Safety limits).",
   rate: "Too many moderation actions this minute, so the bot will try again in a moment.",
   breaker: (until: number | null, what: string) => `camel paused this bot's deletes, bans and kicks${until ? ` until ${timestamp(until, "t")}` : " for a while"}, after more than ${what} in 10 minutes. Until then the bot leaves messages up and asks you here.`,
+  /** A strike's kick or ban that Camel's app's limit stopped, on its card before core's words (kickBanLimit). */
+  stepStopped: (ban: boolean) => (ban ? "They weren't banned." : "They weren't kicked."),
 };
 
 // ── Staff: commands ──
@@ -301,8 +303,10 @@ export const RAID_TEXT = {
   ended: (by: string) => `Ended by ${by}.`, endedQuiet: "It ended by itself, 15 minutes after the last sign.",
   notRaid: (by: string) => `${by} said it's not a raid. The raid's holds and timeouts are lifted.`,
   doneField: "Done so far",
-  done: (deleted: number, timedOut: number, held: number, banned: number, ban: number) =>
-    [`${plural(deleted, "message")} deleted`, `${plural(timedOut, "account")} timed out for 1 day`, `${plural(held, "new account")} held until it ends`, ...(ban ? [`Banned ${banned} of ${ban}`] : [])].join(" · "),
+  /** `left`: once Camel's app's limit stopped its bans, how many are left to ban (banned is then how many went before). */
+  done: (deleted: number, timedOut: number, held: number, banned: number, ban: number, left: number | null = null) =>
+    [`${plural(deleted, "message")} deleted`, `${plural(timedOut, "account")} timed out for 1 day`, `${plural(held, "new account")} held until it ends`,
+      ...(left !== null ? [banned ? `Banned ${banned}` : "None banned", `${plural(left, "account")} left to ban`] : ban ? [`Banned ${banned} of ${ban}`] : [])].join(" · "),
   elseField: "What else to do",
   pause: "Pause invites in Discord too. It's in Server Settings > Safety Setup.",
   lockByHand: "To stop everyone posting for a while, lock channels by hand.",
@@ -380,8 +384,8 @@ export const PAGE = {
   }[message]} How to report: dis.gd/report.`,
   help: (rules: string, settings: string) => `Change the rules with ${rules} and everything else with ${settings}, in Discord.`,
   raidStarted: (ago: string, signs: string) => `Started ${ago}.${signs ? ` ${signs}` : ""}`,
-  /** What raid mode did, the card's fragments joined by " · ": a small line of fragments takes no period. */
-  raidDone: (done: string) => done,
+  /** What raid mode did, the card's fragments joined by " · ": a small line of fragments takes no period, unless `stopped` (Camel's app's limit, core's words) follows. */
+  raidDone: (done: string, stopped = "") => (stopped ? `${done}. ${stopped}` : done),
   banTitle: (n: number) => `Ban ${plural(n, "account")}?`,
   /** Ban's window says who: up to five names, then how many more ("This bans J0, J1 and 32 more."). */
   raidWho: (names: readonly string[], more: number) => names.length

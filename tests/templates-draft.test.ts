@@ -1,11 +1,12 @@
 // use_template's plan (src/templates/draft.ts): what template modules write into a bot's draft from its files as read,
 // and what the tool answers. Pure: no camelRun, no v8-exec (tests/builder-tools.test.ts runs the tool itself).
-import { test } from "node:test";
+import { test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import { TEMPLATE } from "../src/api/bots.ts";
 import { assembleTemplate, botTs, isOffered, mergeNotes, offeredCatalog, readCatalog, templateFiles, type CatalogEntry } from "../src/templates/assemble.ts";
 import { builds, BUNDLE_LIMITS } from "../src/runtime/build.ts";
 import { isStarter, planTemplate, templateAnswer, templateIds, templateToolDescription } from "../src/templates/draft.ts";
+import { pagedTemplates } from "./templates-pages-rig.ts";
 
 // These tests plan with a catalog that offers every entry, whatever is hidden from the builder at the time ("offered":
 // false). The test of what the builder is refused hides three on purpose.
@@ -18,23 +19,38 @@ const core = () => templateFiles("core");
 const UNOFFERED = ["announce", "events", "leveling"];
 const hiding = everything.map((entry): CatalogEntry => UNOFFERED.includes(entry.id) ? { ...entry, offered: false } : entry);
 
-test("a bot still at the starter bot.ts is made from the templates whole: core, the modules, bot.ts, NOTES.md", async () => {
+/**
+ * A templates folder of the real lib/core and test-only modules (tests/templates-pages-rig.ts), every entry offered: for
+ * the tests that need a module without a page, which any catalog module may stop being.
+ */
+function plainTemplates(t: TestContext) {
+  const from = pagedTemplates();
+  t.after(() => from.close());
+  const catalog = from.catalog.map(({ offered: _, ...entry }): CatalogEntry => entry);
+  return {
+    plan: (files: Record<string, string>, ids: string[]) => planTemplate(files, ids, { starter: TEMPLATE, dir: from.dir, catalog }),
+    assemble: (ids: string[]) => assembleTemplate(ids, { dir: from.dir, catalog }),
+  };
+}
+
+test("a bot still at the starter bot.ts is made from the templates whole: core, the modules, bot.ts, NOTES.md", async t => {
   assert.equal(isStarter({ "bot.ts": TEMPLATE }, TEMPLATE), true);
   assert.equal(isStarter({ "bot.ts": TEMPLATE.replace(/\n/g, "\r\n") + "\n" }, TEMPLATE), true, "line endings and trailing space aside");
   assert.equal(isStarter({}, TEMPLATE), true, "no bot.ts at all");
   assert.equal(isStarter({ "bot.ts": TEMPLATE.replace("Say hello", "Wave") }, TEMPLATE), false);
-  const made = await plan({ "bot.ts": TEMPLATE }, [" Leveling ", "leveling"]);
-  const expected = await assembleTemplate(["leveling"]);
+  const { plan, assemble } = plainTemplates(t);
+  const made = await plan({ "bot.ts": TEMPLATE }, [" Plain ", "plain"]);
+  const expected = await assemble(["plain"]);
   assert.equal(made.mode, "new");
   assert.deepEqual(Object.keys(made.writes).sort(), Object.keys(expected.files).sort());
-  assert.equal(made.writes["bot.ts"], botTs(["leveling"]));
+  assert.equal(made.writes["bot.ts"], botTs(["plain"]));
   assert.equal(made.writes["NOTES.md"], expected.files["NOTES.md"]);
-  assert.deepEqual([made.added, made.modules, made.conflicts, made.botTs.rewritten], [["leveling"], ["leveling"], [], true]);
+  assert.deepEqual([made.added, made.modules, made.conflicts, made.botTs.rewritten], [["plain"], ["plain"], [], true]);
   // NOTES.md the bot had keeps its own sections.
-  const noted = await plan({ "bot.ts": TEMPLATE, "NOTES.md": "# Notes\n\n## Decisions\n\n- Purple is the brand colour.\n" }, ["leveling"]);
+  const noted = await plan({ "bot.ts": TEMPLATE, "NOTES.md": "# Notes\n\n## Decisions\n\n- Purple is the brand colour.\n" }, ["plain"]);
   assert.match(noted.writes["NOTES.md"]!, /^# Notes\n\n## Decisions\n\n- Purple is the brand colour\.\n\n## Modules\n/);
   // A file of the template there already, the same, isn't written again; one that differs is a conflict, left alone.
-  const partial = await plan({ "bot.ts": TEMPLATE, "lib/core/text.ts": core()["lib/core/text.ts"]!, "lib/core/ui.ts": "// mine\n" }, ["leveling"]);
+  const partial = await plan({ "bot.ts": TEMPLATE, "lib/core/text.ts": core()["lib/core/text.ts"]!, "lib/core/ui.ts": "// mine\n" }, ["plain"]);
   assert.equal(partial.writes["lib/core/text.ts"], undefined);
   assert.equal(partial.writes["lib/core/ui.ts"], undefined);
   assert.deepEqual(partial.conflicts, ["lib/core/ui.ts"]);
@@ -85,28 +101,29 @@ test("a bot made from the starter whose bot.ts changed meanwhile is told every m
   assert.equal((await templateAnswer(made, { written: Object.keys(made.writes), changed: [] })).botTs, "bot.ts composes tickets, dice");
 });
 
-test("a bot made from templates gets modules added: new files only, bot.ts rewritten only while it is as generated", async () => {
+test("a bot made from templates gets modules added: new files only, bot.ts rewritten only while it is as generated", async t => {
   // A bot of core alone, as assembled: its bot.ts is as generated (for no modules).
-  const { files } = await assembleTemplate([]);
-  const generated = await plan(files, ["leveling"]);
+  const { plan, assemble } = plainTemplates(t);
+  const { files } = await assemble([]);
+  const generated = await plan(files, ["plain"]);
   assert.equal(generated.mode, "add");
-  assert.equal(generated.writes["bot.ts"], botTs(["leveling"]));
-  assert.ok(generated.writes["lib/leveling/index.ts"] && !generated.writes["lib/core/index.ts"]);
-  assert.match(generated.writes["NOTES.md"]!, /## Modules[\s\S]*\*\*Leveling\*\*/);
+  assert.equal(generated.writes["bot.ts"], botTs(["plain"]));
+  assert.ok(generated.writes["lib/plain/index.ts"] && !generated.writes["lib/core/index.ts"]);
+  assert.match(generated.writes["NOTES.md"]!, /## Modules[\s\S]*\*\*Plain\*\*/);
   // bot.ts the builder changed: the lines to add, never a rewrite; a changed core file: a conflict.
   const own = { ...files, "bot.ts": files["bot.ts"]!.replace("compose([]", "compose([custom]"), "lib/core/text.ts": "// mine\n", "NOTES.md": `${files["NOTES.md"]}\n## Own notes\n\n- Kept.\n` };
-  const added = await plan(own, ["leveling"]);
+  const added = await plan(own, ["plain"]);
   assert.equal(added.writes["bot.ts"], undefined);
   assert.equal(added.writes["lib/core/text.ts"], undefined);
-  assert.deepEqual([added.conflicts, added.botTs.rewritten, added.botTs.composes, added.botTs.imports, added.botTs.compose], [["lib/core/text.ts"], false, true, ['import leveling from "./lib/leveling/index.ts";'], ["leveling"]]);
+  assert.deepEqual([added.conflicts, added.botTs.rewritten, added.botTs.composes, added.botTs.imports, added.botTs.compose], [["lib/core/text.ts"], false, true, ['import plain from "./lib/plain/index.ts";'], ["plain"]]);
   // NOTES.md: its Modules section made again for every module, its own section kept as it was.
-  assert.match(added.writes["NOTES.md"]!, /## Modules[\s\S]*\*\*Leveling\*\*[\s\S]*\n## Own notes\n\n- Kept\.\n$/);
+  assert.match(added.writes["NOTES.md"]!, /## Modules[\s\S]*\*\*Plain\*\*[\s\S]*\n## Own notes\n\n- Kept\.\n$/);
   const answer = await templateAnswer(added, { written: Object.keys(added.writes), changed: [] });
-  assert.deepEqual(answer.botTs, { add: 'import leveling from "./lib/leveling/index.ts";\n// and in compose([...]), before the bot\'s own module: leveling' });
+  assert.deepEqual(answer.botTs, { add: 'import plain from "./lib/plain/index.ts";\n// and in compose([...]), before the bot\'s own module: plain' });
   assert.deepEqual(answer.conflicts?.files, ["lib/core/text.ts"]);
   // Already there: nothing to add, nothing written.
-  const again = await plan({ ...files, ...generated.writes }, ["leveling"]);
-  assert.deepEqual([again.added, again.already, Object.keys(again.writes)], [[], ["leveling"], []]);
+  const again = await plan({ ...files, ...generated.writes }, ["plain"]);
+  assert.deepEqual([again.added, again.already, Object.keys(again.writes)], [[], ["plain"], []]);
   assert.equal((await templateAnswer(again, { written: [], changed: [] })).botTs, "bot.ts is as it was");
 });
 

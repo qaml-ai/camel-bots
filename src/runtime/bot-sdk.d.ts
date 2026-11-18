@@ -1233,7 +1233,8 @@ export type ConfigOverrides = Record<string, { type: ConfigOption["type"]; value
      * are its channel's): every one for the server's owner or an Administrator (check `includes("administrator")`
      * before acting on someone), none in a channel they can't view, only `view` and `history` while they are timed out
      * (as Discord leaves a timed-out member). null when they aren't in the server. Needs `roles` or `moderation`, except
-     * in a page call for its own caller in its own server (`call.user.id` in `call.guild.id`).
+     * in a page call for its own caller in its own server (`call.user.id` in `call.guild.id`). That one, in a channel but
+     * the call's own (`call.channel`), still needs a server reached by a public link to have allowed roles or moderation.
      */
     memberPermissions(guild: Snowflake, user: Snowflake, channel?: Snowflake): Promise<CommandPermission[] | null>;
   }

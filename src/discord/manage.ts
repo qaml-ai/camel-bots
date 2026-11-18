@@ -130,6 +130,14 @@ export function pageCaller(event: BotEvent, guild: unknown, user: unknown): bool
   return event.kind === "page" && guild === event.call.guild.id && user === event.call.user.id;
 }
 
+/**
+ * Whether the caller's own read (pageCaller) names no channel, or the page call's own (an Activity's): what Discord
+ * gives a bot of its presser in an interaction. Any other channel of the server still passes a public link's consent.
+ */
+export function pageCallChannel(event: BotEvent, channel: unknown): boolean {
+  return channel === null || channel === undefined || (event.kind === "page" && channel === event.call.channel);
+}
+
 /** What each named permission is in Discord's bits: never Administrator, Manage Server or Manage Webhooks. */
 export const ROLE_PERMISSION_BITS: Readonly<Record<RolePermission, bigint>> = Object.freeze({
   view: Permissions.VIEW_CHANNEL,
