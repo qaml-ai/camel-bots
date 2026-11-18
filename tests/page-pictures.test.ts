@@ -6,7 +6,7 @@ import { createApi } from "../src/api/api.ts";
 import { Bots, PREVIEW_GUILD } from "../src/api/bots.ts";
 import { GuildAccess } from "../src/api/guild-access.ts";
 import { CamelRun } from "../src/app/camelrun.ts";
-import { checkPictureId, findPicture, newPictureId, PagePictures, pictureKey, PICTURE_RETENTION_MS, type PictureRow, type PictureScope } from "../src/api/page-pictures.ts";
+import { checkPictureId, findPicture, newPictureId, PagePictures, pictureKey, PICTURE_RETENTION_MS, PICTURE_REMOVAL_RETENTION_MS, type PictureRow, type PictureScope } from "../src/api/page-pictures.ts";
 import { PICTURE_LIMITS, PICTURE_WORDS, PictureError } from "../src/runtime/picture.ts";
 import { MemoryObjectStore } from "../src/storage/object-store.ts";
 import { takeLimitHits } from "../src/ops/limit-hits.ts";
@@ -17,7 +17,7 @@ const G = "100000000000000001", H = "100000000000000002";
 const U = "300000000000000001", E = "300000000000000002", M = "300000000000000003", MEMBER = "300000000000000004";
 const scope: PictureScope = { bot: "pictures", guild: G, preview: false };
 
-async function fixture(configured = true, now?: Date) {
+async function fixture(configured = true, now?: Date, scanTimeoutMs = 5) {
   const { pool } = await testDatabase({ now }), db = pool();
   await db.query("insert into users (id, name) select u, u from unnest($1::text[]) u", [[U, E, M, MEMBER]]);
   await db.query("insert into discord_bots (bot, name) values ('pictures', 'Welcome Bot'), ('other', 'Other Bot')");
@@ -34,7 +34,7 @@ async function fixture(configured = true, now?: Date) {
   const bots = new Bots({ db, dispatcher: {}, rest: {}, copies: { read: async () => state.previewGuild === PREVIEW_GUILD
     ? null : { copy: { guild: state.previewGuild, server: { name: "Copied server" } } } } } as any);
   const access = new GuildAccess({ db, auth: auth as any, targets: bots });
-  const pictures = new PagePictures({ db, objects, host: "pictures.s3.us-west-2.amazonaws.com", scanTimeoutMs: 5,
+  const pictures = new PagePictures({ db, objects, host: "pictures.s3.us-west-2.amazonaws.com", scanTimeoutMs,
     sign: async (key, type, seconds) => { state.signed.push(key); assert.equal(seconds, 600); assert.equal(type, "image/jpeg"); return `https://pictures.s3.us-west-2.amazonaws.com/${key}?expires=600`; },
     redraw: async () => { if (state.redrawError) throw state.redrawError; return { bytes, width: 2, height: 3, format: "jpg" }; }, camelRun: configured ? new CamelRun({ url: "https://camelrun.example", apiKey: "test", fetch: (url, init) => state.moderate(url, init) }) : undefined });
   const api = (options: { pagesEnabled?: boolean; off?: boolean } = {}) => createApi({ publicUrl: "https://example.test", auth, bots,
@@ -162,6 +162,49 @@ test("preview belongs to the owner/editor's selected test server and never mixes
   }
 });
 
+test("blocked and closed servers refuse picture upload, list and delete for non-owners", async () => {
+  for (const blocked of [true, false]) {
+    const w = await fixture(true, undefined, 1000), [id] = await w.seed(1);
+    w.state.user = M;
+    if (blocked) {
+      await w.db.query("insert into bot_public_servers (bot, guild) values ('pictures',$1)", [G]);
+      await w.db.query("insert into bot_public_links (bot, code, made_by, blocked_at) values ('pictures','pictures-test',$1,now())", [U]);
+    } else {
+      const app = "500000000000000001";
+      await w.db.query("insert into discord_apps (application_id, owner, bot_user_id, name, public_key, token, status) values ($1,$2,$1,'pictures','test','test','ready')", [app, U]);
+      await w.db.query("update discord_bots set app = $1 where bot = 'pictures'", [app]);
+      await w.db.query("insert into app_guilds (app, guild, name, installed, owner_id) values ($1,$2,'Server',true,$3)", [app, G, M]);
+      // Closed managers can open generated Settings, but cannot manage pictures even with a server field.
+      await w.db.query("insert into bot_versions (bot, version, script, manifest) values ('pictures',1,'',$1)",
+        [{ config: { enabled: { type: "boolean", label: "Enabled", scope: "guild", default: true } } }]);
+      await w.db.query("insert into bot_releases (bot, version) values ('pictures',1)");
+      const session = { id: "manager", user: { id: M, name: "Manager", avatarUrl: null } };
+      assert.equal((await w.access.pageRights(session, "pictures", G)).closed, true);
+    }
+    for (const method of ["POST", "GET", "DELETE"]) {
+      const denied = await w.request(method, method === "DELETE" ? `/${id}` : "");
+      assert.equal(denied.status, 403);
+      assert.equal(denied.body.error.code, "page_forbidden");
+    }
+    assert.deepEqual(w.state.signed, []);
+    assert.ok(await findPicture(w.db, scope, id));
+    if (blocked) {
+      await w.db.query("update bot_public_links set blocked_at = null where bot = 'pictures'");
+      assert.equal((await w.request("GET")).status, 200);
+      w.state.moderate = async () => {
+        await w.db.query("update bot_public_links set blocked_at = now() where bot = 'pictures'");
+        return Response.json(pictureModeration());
+      };
+      assert.equal((await w.request("POST")).status, 403, "rights are fresh after scanning too");
+    } else {
+      for (const user of [U, E]) {
+        w.state.user = user;
+        assert.equal((await w.request("GET")).status, 200, "owners and editors keep their membership rules");
+      }
+    }
+  }
+});
+
 test("route gating and every processing refusal leave no object or row", async () => {
   const w = await fixture();
   for (const method of ["POST", "GET", "DELETE"]) {
@@ -212,6 +255,8 @@ test("route gating and every processing refusal leave no object or row", async (
   assert.equal(w.objects.objects.size, 0);
   assert.equal((await w.db.query("select * from page_pictures")).rowCount, 0);
   assert.equal(w.state.signed.length, 0);
+  assert.equal((await w.db.query("select count(*)::int as n from page_picture_attempts")).rows[0].n, 18,
+    "type, size, decoder, worker, scan unavailable/timeout/refused all keep an attempt");
   const hits = takeLimitHits().map(hit => hit.limit);
   for (const limit of ["picture_input", "picture_pixels", "picture_output", "picture_busy", "picture_worker", "picture_scan"]) assert.ok(hits.includes(limit));
 });
@@ -294,18 +339,34 @@ test("preview quota counts and lists only its own test server, including after s
   assert.ok(takeLimitHits().some(hit => hit.limit === "pictures_preview"));
 });
 
-test("person's rolling hour spans bots and includes removed uploads; no daily cap", async () => {
+test("person's rolling hour counts attempts across bots; stored and removed rows no longer decide it", async () => {
   const w = await fixture();
-  await w.seed(29, { scope: { ...scope, bot: "other" }, ago: "1 minute", removed: true });
+  await w.seed(40, { scope: { ...scope, bot: "other" }, ago: "1 minute", removed: true });
+  await w.db.query("insert into page_picture_attempts (uploader, attempted_at) select $1, now() - interval '1 minute' from generate_series(1,29)", [U]);
   const concurrent = await Promise.all([w.request("POST"), w.request("POST", "", { bot: "other" })]);
   assert.deepEqual(concurrent.map(r => r.status).sort(), [200, 429]);
   const hourly = concurrent.find(r => r.status === 429)!;
   assert.deepEqual(hourly.body.error, { code: "pictures_hour_limit", message: "You've uploaded a lot of pictures. Try again in an hour.", retryAfter: 3600 });
-  await w.db.query("update page_pictures set created_at = now() - interval '2 hours'");
+  assert.equal((await w.db.query("select count(*)::int as n from page_picture_attempts")).rows[0].n, 30);
+  await w.db.query("update page_picture_attempts set attempted_at = now() - interval '2 hours'");
   await w.seed(170, { scope: { ...scope, bot: "other" }, ago: "2 hours", removed: true });
   assert.equal((await w.request("POST")).status, 200);
   const hits = takeLimitHits().map(hit => hit.limit);
   assert.ok(hits.includes("pictures_person_hour"));
+});
+
+test("parallel refused uploads across bots and previews admit only 30 attempts before decoding", async () => {
+  const w = await fixture();
+  const requests = await Promise.allSettled(Array.from({ length: 40 }, (_, i) => w.pictures.upload({
+    ...scope, bot: i % 2 ? "other" : "pictures", preview: i % 3 === 0,
+  }, U, Buffer.from("not a picture"), async () => {})));
+  const reasons = requests.map(result => { assert.equal(result.status, "rejected"); return result.reason.code; });
+  assert.equal(reasons.filter(reason => reason === "picture_type").length, 30);
+  assert.equal(reasons.filter(reason => reason === "pictures_hour_limit").length, 10);
+  assert.equal((await w.db.query("select count(*)::int as n from page_picture_attempts")).rows[0].n, 30);
+  assert.equal((await w.db.query("select 1 from page_pictures")).rowCount, 0);
+  // Another person has a separate allowance.
+  await assert.rejects(w.pictures.upload(scope, E, Buffer.from("not a picture"), async () => {}), { code: "picture_type" });
 });
 
 test("foreign, missing and removed ids are never valid, signed or read; removal does not block reupload", async () => {
@@ -377,6 +438,38 @@ test("previews expire at 30 days and cleanup stops deleting when its lease is lo
   w.objects.delete = remove;
   assert.equal(await w.pictures.cleanup(new Date(deadline)), 1);
   assert.equal(w.objects.objects.size, 0);
+});
+
+test("second removal keeps the first audit and removed rows last 90 days, even after departure", async () => {
+  const now = new Date("2026-11-01T00:00:00.000Z"), w = await fixture(true, now);
+  const ids = [...(await w.seed(1)), ...(await w.seed(1, { scope: { ...scope, bot: "other" } })),
+    ...(await w.seed(1, { scope: { ...scope, preview: true }, ago: "31 days" }))];
+  for (const [index, id] of ids.entries()) {
+    const reason = index === 0 ? null : "first reason";
+    await w.pictures.removeById(id, M, reason);
+    const first = (await w.db.query<PictureRow>("select * from page_pictures where id = $1", [id])).rows[0];
+    await w.pictures.removeById(id, "operator", "second reason");
+    const second = (await w.db.query<PictureRow>("select * from page_pictures where id = $1", [id])).rows[0];
+    assert.deepEqual([second.removed_at, second.removed_by, second.removed_reason], [first.removed_at, M, reason]);
+    assert.equal(await w.objects.get(pictureKey(first)), undefined);
+    assert.equal((await w.db.query("select 1 from bot_changes where kind = 'picture_removed' and detail->>'id' = $1", [id])).rowCount, 1);
+  }
+  await w.db.query("update page_pictures set removed_at = $1", [now]);
+  await w.db.query("delete from app_bots where bot = 'pictures'");
+  assert.equal(await w.pictures.cleanup(new Date(now.getTime() + PICTURE_RETENTION_MS)), 0);
+  assert.equal(await w.pictures.cleanup(new Date(now.getTime() + PICTURE_REMOVAL_RETENTION_MS - 1)), 0);
+  assert.equal(await w.pictures.cleanup(new Date(now.getTime() + PICTURE_REMOVAL_RETENTION_MS)), 3,
+    "removal expiry also applies to still-installed bots and previews");
+});
+
+test("daily cleanup removes expired attempts and retains the current rolling hour", async () => {
+  const now = new Date("2026-11-01T00:00:00.000Z"), w = await fixture(true, now);
+  await w.db.query("insert into page_picture_attempts (uploader, attempted_at) values ($1,$2),($1,$3)",
+    [U, new Date(now.getTime() - 3600_000), new Date(now.getTime() - 3600_000 + 1)]);
+  assert.equal(await w.pictures.cleanup(now, () => false), 0);
+  assert.equal((await w.db.query("select 1 from page_picture_attempts")).rowCount, 2);
+  assert.equal(await w.pictures.cleanup(now), 0);
+  assert.equal((await w.db.query("select 1 from page_picture_attempts")).rowCount, 1);
 });
 
 test("a failed object write leaves no picture; a failed removal leaves a retryable row", async () => {

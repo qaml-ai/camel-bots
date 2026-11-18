@@ -101,8 +101,15 @@ locals {
 
 # Page pictures (PAGES_PICTURE_BUCKET): only redrawn, checked images. No versioning: removing a picture deletes its
 # bytes at once. The app collects previews and pictures detached from their server after 30 days.
+# Operator: apply with infra/apply.sh before enabling uploads. The plan adds the random suffix, private bucket,
+# object and bucket-list permissions, and task environment. If the account-named bucket was already applied,
+# stop: renaming would replace it, and prevent_destroy must stay in place until its pictures are migrated.
+resource "random_id" "pictures" {
+  byte_length = 8
+}
+
 resource "aws_s3_bucket" "pictures" {
-  bucket = "${var.name}-pictures-${var.account_id}"
+  bucket = "${var.name}-pictures-${random_id.pictures.hex}"
 
   lifecycle {
     prevent_destroy = true
@@ -169,5 +176,11 @@ locals {
     Effect   = "Allow"
     Action   = ["s3:GetObject", "s3:PutObject", "s3:DeleteObject"]
     Resource = "${aws_s3_bucket.pictures.arn}/*"
+  }, {
+    # As for snapshots: a missing key must be NoSuchKey, not AccessDenied.
+    Sid      = "ListPictures"
+    Effect   = "Allow"
+    Action   = "s3:ListBucket"
+    Resource = aws_s3_bucket.pictures.arn
   }]
 }

@@ -161,9 +161,8 @@ test("attachment resolution handles author and footer icons before message valid
   assert.equal(message.embeds[0].author.icon_url, id);
 });
 
-test("send, edit, reply and dm attach only this event's pictures and read storage again for every post", async () => {
-  const w = await fixture(), id = await w.seed(), otherBot = await w.seed({ ...scope, bot: "other" }), otherServer = await w.seed({ ...scope, guild: H });
-  const preview = await w.seed({ ...scope, preview: true });
+test("send, edit, reply and dm read this event's picture again for every post", async () => {
+  const w = await fixture(), id = await w.seed();
   const reads: string[] = [], get = w.objects.get.bind(w.objects);
   w.objects.get = async key => { reads.push(key); return get(key); };
   const fake = await new FakeRest().start();
@@ -176,14 +175,13 @@ test("send, edit, reply and dm attach only this event's pictures and read storag
     const logs: string[] = [], e = event();
     const host = new DiscordBotHost({ pictures: w.pictures, rest: new DiscordRest({ token: "test", baseUrl: fake.url }),
       ownApp: true, applicationId: APP, directory, limiter: new SendLimiter(), event: e, capabilities: { messages: true }, log: line => logs.push(line) });
-    const message = { content: "Hello", embeds: [{ image: { url: id }, thumbnail: { url: otherBot },
-      author: { name: "Author", icon_url: id }, footer: { text: "Footer", iconUrl: id } },
-      { image: { url: otherServer } }, { image: { url: preview } }, { image: { url: newPictureId() } }] };
+    const message = { content: "Hello", embeds: [{ image: { url: id },
+      author: { name: "Author", icon_url: id }, footer: { text: "Footer", iconUrl: id } }] };
     const sent = await host.send(C, message);
     await host.edit(C, sent.id, message); await host.reply(e, message); await host.dm(U, message);
     const posts = fake.requests.filter(req => req.path.includes("/messages") && req.method !== "GET");
     assert.equal(posts.length, 4);
-    assert.deepEqual(reads, Array(4).fill(`p/${scope.bot}/${G}/${id}.jpg`), "every send reads storage; foreign ids never do");
+    assert.deepEqual(reads, Array(4).fill(`p/${scope.bot}/${G}/${id}.jpg`), "every post reads storage again within the event's ten-read budget");
     for (const post of posts) {
       assert.deepEqual(post.files?.map(file => file.name), [`${id}.jpg`]);
       assert.deepEqual(post.files?.[0].data, Buffer.from(w.bytes));

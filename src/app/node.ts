@@ -37,7 +37,8 @@ import { BotStore, Ownership, SnapshotGc, S3ObjectStore, type ObjectStore } from
 import { S3Client } from "@aws-sdk/client-s3";
 import { PagePictures, PictureCleanup } from "../api/page-pictures.ts";
 import { PictureWorker } from "../runtime/pictures.ts";
-import { pictureBodyLimit, PICTURE_LIMITS, PICTURE_WORDS } from "../runtime/picture.ts";
+import { pictureBodyLimit } from "../runtime/picture.ts";
+import { refuseLargePicture } from "../api/picture-upload.ts";
 import { AiCallStats, CamelRunAi } from "./ai.ts";
 import { BotAgents, type PreviewTurn } from "./agents.ts";
 import { Turns } from "./turns.ts";
@@ -1115,11 +1116,8 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
   // more than a megabyte. The public preview takes only an event.
   const previewForwardBytes = 6 * BUNDLE_LIMITS.scriptBytes + (1 << 20);
   // A test channel's file uploads take up to a file's limit, a dictation its recording, a webhook its body's; other routes a megabyte.
-  const server: Server = createServer(nodeListener(handler, { maxBodyBytes: (url, headers) => url === "/internal/preview" && sameSecret(headers.get(INTERNAL_SECRET_HEADER), config.internalSecret) ? previewForwardBytes : pictureBodyLimit(url, headers) ?? (PREVIEW_UPLOAD.test(url) ? PREVIEW_FILE_LIMITS.bytes + 65_536 : url === "/api/dictation" ? DICTATION_LIMITS.bytes : url.startsWith("/hooks/") ? WEBHOOK_LIMITS.bodyBytes : 1 << 20), bodyTooLarge: (url, headers) => {
-    if (pictureBodyLimit(url, headers) === undefined) return undefined;
-    limitHit("picture_input", null, null, PICTURE_LIMITS.inputBytes);
-    return json({ error: { code: "picture_input", message: PICTURE_WORDS.input } }, 413);
-  }, closing: () => !accepting }));
+  const server: Server = createServer(nodeListener(handler, { maxBodyBytes: (url, headers) => url === "/internal/preview" && sameSecret(headers.get(INTERNAL_SECRET_HEADER), config.internalSecret) ? previewForwardBytes : pictureBodyLimit(url, headers) ?? (PREVIEW_UPLOAD.test(url) ? PREVIEW_FILE_LIMITS.bytes + 65_536 : url === "/api/dictation" ? DICTATION_LIMITS.bytes : url.startsWith("/hooks/") ? WEBHOOK_LIMITS.bodyBytes : 1 << 20),
+    bodyTooLarge: (url, headers, method) => refuseLargePicture(handler, url, headers, method), closing: () => !accepting }));
   // Idle keep-alive sockets outlive the load balancer's (its idle timeout is 120 s): it closes them, never this node
   // under a request it just sent (an ELB 502). Headers' timeout past it, as Node requires.
   server.keepAliveTimeout = HTTP_KEEP_ALIVE_MS;

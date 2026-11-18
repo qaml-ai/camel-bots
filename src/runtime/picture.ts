@@ -63,7 +63,8 @@ export function checkPictureInput(bytes: Uint8Array): void {
 }
 
 /** The HTTP listener's larger body allowance applies only to this raw image route. */
+export const PICTURE_UPLOAD = /^\/api\/servers\/[^/?]+\/bots\/[^/?]+\/pictures(?:\?|$)/;
 export function pictureBodyLimit(url: string, headers: Headers): number | undefined {
-  return /^\/api\/servers\/[^/?]+\/bots\/[^/?]+\/pictures(?:\?|$)/.test(url)
+  return PICTURE_UPLOAD.test(url)
     && pictureContentType(headers.get("content-type")) ? PICTURE_LIMITS.inputBytes : undefined;
 }

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { attachPictures } from "../src/discord/pictures.ts";
+import { attachPictures, PictureReads, PICTURE_READ_WARNING } from "../src/discord/pictures.ts";
 import { toDiscordMessage } from "../src/discord/validate.ts";
 import type { OutgoingMessage } from "../src/types.ts";
 
@@ -41,4 +41,16 @@ test("the picture hook resolves icons and media without depending on embed valid
   assert.deepEqual(reads, [id, gone]);
   assert.deepEqual(warnings, ["A picture was removed."]);
   assert.equal(message.embeds[0].author!.icon_url, id);
+});
+
+test("missing ids consume the event budget too; repeated slots within a message read once", async () => {
+  const budget = new PictureReads(), warnings: string[] = [], read: unknown[] = [];
+  const id = "pic_" + "a".repeat(26);
+  const pictures = { read: async (_scope: unknown, id: unknown) => { read.push(id); return null; } };
+  for (let i = 0; i < 11; i++) {
+    await attachPictures({ content: "Hello", embeds: [{ image: { url: id }, thumbnail: { url: id } }] },
+      pictures, scope, line => warnings.push(line), { reads: budget });
+  }
+  assert.equal(read.length, 10);
+  assert.equal(warnings.at(-1), PICTURE_READ_WARNING);
 });

@@ -153,12 +153,15 @@ sexual-category image coverage. A sexual flag or score of at least 0.2 refuses t
 launcher's parse sandbox. Uploads are limited to 16,777,216 input pixels and flattened onto #2b2d31 before encoding
 as JPEG; moderation sees exactly those stored bytes. Pictures get private S3 GET links lasting 10 minutes. Removal
 deletes the object immediately. Daily cleanup deletes previews older than 30 days and live pictures 30 days after
-their bot leaves the server or is deleted.
-Live uploads, listings and removal use the same rights as `/roles`: the bot's owner or editors must be in that
-server, or the person must manage it. Previews belong to the owner/editor's selected test server. Each bot keeps
+their bot leaves the server or is deleted. Removed rows keep the first remover and reason for 90 days after removal.
+Live uploads, listings and removal require the bot's owner or editors to be in that server, or the person to manage
+it with open, unblocked page rights. Previews belong to the owner/editor's selected test server. Each bot keeps
 50 pictures (100 MB) per server, with live and preview pictures counted and listed separately; a different test
-server's previews use none of the selected server's quota. A person can upload 30 pictures in a rolling hour,
-including removed uploads across their bots. There is no daily cap or picture block list.
+server's previews use none of the selected server's quota. A person can attempt 30 uploads in a rolling hour across
+bots, including refusals before decoding or scanning. Daily cleanup removes expired attempt rows. Every refusal logs
+its reason and scope; scan refusals also log the moderation id and sexual score, never bytes or links.
+Pictures attach only in their own server (DMs use the event's server). Each event, including a preview, reads at most
+10 pictures; extras are left out with an activity warning. There is no daily cap or picture block list.
 
 Page reads use the released version, or only the current draft and preview generation when `preview=true`.
 Choose an installed server with `guild`; a preview can omit it to select the test server. A preview version is a
