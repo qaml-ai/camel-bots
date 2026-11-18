@@ -594,7 +594,7 @@ test("invalid settings, hidden parts, and unsafe Verified, Also give and Unverif
   }
   await no(rig, "retired_section", {}, reload);
   await no(rig, "raid", { raidAt: -1, raidMode: "pause" }, "Raid mode at takes a whole number from 0 to 100.");
-  await no(rig, "check", { challenge: "unknown" }, "Challenge: one of emoji, button, question.");
+  await no(rig, "check", { challenge: "unknown" }, "Challenge takes one of emoji, button, question.");
   await no(rig, "staff", { verification_staffRoles: ["gone"], review: "never" }, "Those staff roles couldn't be saved. Reload the page and pick them again.");
   const hidden = "This setting isn't used in this bot. Reload the page.";
   for (const part of ["roblox", "minecraft", "kicks", "channels"]) await no(rig, part, {}, hidden);
