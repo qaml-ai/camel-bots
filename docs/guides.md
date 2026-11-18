@@ -297,6 +297,8 @@ channel) or a private channel (`createChannel` with `members`, `roles`, `permiss
 - Only in a method, always for `call.guild.id`. Save your rows, then call. An unchanged set costs nothing; at most 20
   changes an hour a server. Discord may say "This command is outdated" until people reload.
 - The manifest's commands always win: a page command with one of their names, or past Discord's room, is left out.
+  Own apps' page commands replace that server's commands made outside camelBots. Previews keep their own sets and send
+  nothing to Discord.
 - `<Modal of={bot.data("form", { id: row.id })} />` draws a form as Discord will; with `live` inside a Form it follows
   the typing, like `<Message live>`.
 - Tickets: a panel's Window lists its categories (`opens="category"`); the category's Window edits its questions
