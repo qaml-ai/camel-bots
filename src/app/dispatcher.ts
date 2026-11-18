@@ -520,10 +520,10 @@ export class Dispatcher {
   /**
    * Resolve a displayed user through the bot's own Discord host (and its installation). A page's lookups (names,
    * mentions, member picks) count in the bot's action window on this node, but only while it is under half full
-   * (PAGE_LOOKUP_SHARE): the bot's own events always keep the other half, in every server. That half is one for all of
-   * a public bot's other servers (its `<bot>:public` key, docs/design/pages.md §10). The lookups of one call or fetch
-   * (one `event`) read the bot's release and its other servers (bot_public_servers) once, together: the consent stays
-   * that one event's, as every host's does.
+   * (PAGE_LOOKUP_SHARE, as its calls' own actions: `pageShare`): the bot's own events always keep the other half, in
+   * every server. That half is one for all of a public bot's other servers (its `<bot>:public` key, docs/design/pages.md
+   * §10). The lookups of one call or fetch (one `event`) read the bot's release and its other servers
+   * (bot_public_servers) once, together: the consent stays that one event's, as every host's does.
    */
   async pageMember(event: PageEvent, manifest: BotManifest, user: string): Promise<string | null> {
     if (event.call.preview) return Object.values(PREVIEW_PEOPLE).find(person => person.id === user)?.name ?? null;
@@ -539,9 +539,18 @@ export class Dispatcher {
       read.catch(() => { if (this.pageLookups.get(event) === read) this.pageLookups.delete(event); });
     }
     const { metadata, consent } = await read;
-    const share = { most: Math.floor(this.options.discord.limiter.limit * PAGE_LOOKUP_SHARE), name: "page_lookups" };
-    const { host } = await this.discordHost(event, manifest, [], clock, undefined, undefined, metadata?.hasOtherServers === true, metadata?.publicLinkOn === true, share, consent);
+    const { host } = await this.discordHost(event, manifest, [], clock, undefined, undefined, metadata?.hasOtherServers === true, metadata?.publicLinkOn === true, this.pageShare("page_lookups"), consent);
     return (await host.fetchMember(event.guild, user))?.name ?? null;
+  }
+
+  /**
+   * Pages' share of the bot's action window (PAGE_LOOKUP_SHARE of SendLimiter's 200 per 10 s: 100), for a page's
+   * lookups and its calls' own actions alike: one of them takes room only while the window, the bot's own events'
+   * actions included, holds fewer than that. So all of a bot's pages together, whoever has them open, fill at most half,
+   * and its own events always keep the rest. Its refusals count as the limit `name`.
+   */
+  private pageShare(name: string): NonNullable<DiscordHostOptions["share"]> {
+    return { most: Math.floor(this.options.discord.limiter.limit * PAGE_LOOKUP_SHARE), name };
   }
 
   /** Set by the page API on every web node; called after queueing, before dedupe or bot code. */
@@ -939,7 +948,10 @@ export class Dispatcher {
       mayWait: () => event.kind !== "page" && !this.draining && (eventLane(event) !== "background" || backlog.backlog < BACKLOGGED),
     });
     const moderationWaitMs = () => moderationWaitAllowed(backlog.backlog, backlog.waitingIn("background"));
-    const { host: discord, shared } = await this.discordHost(event, version.manifest, hostLogs, clock, rateWaitMs, moderationWaitMs, metadata.hasOtherServers === true, metadata.publicLinkOn === true);
+    // A page call's Discord actions, as its lookups, take room only while the bot's window is under half full: however
+    // many people loop a page's reads and presses, the bot's own events keep the other half.
+    const { host: discord, shared } = await this.discordHost(event, version.manifest, hostLogs, clock, rateWaitMs, moderationWaitMs, metadata.hasOtherServers === true, metadata.publicLinkOn === true,
+      event.kind === "page" ? this.pageShare("page_actions") : undefined);
     // An alarm runs only for the claim that still holds it, which this marks taken: once, whichever node claimed it. It
     // is deleted (`done`) once the handler has run, so a retry after this node died mid-handler runs it again. One whose
     // handler failed on the platform's side (the sandbox or host, its writes not saved by us, Postgres refusing a host
@@ -1089,6 +1101,9 @@ export class Dispatcher {
       await stores.abort();
       throw error;
     }
+    // A page call that failed once its share of the window was used up is told the bot is busy, as when too many page
+    // calls wait (page_calls_queued: 429, try again in a second): its bot's own events came first, its code didn't fail.
+    if (event.kind === "page" && !outcome.ok && outcome.reason === "code" && !outcome.platform && discord.pastShare) outcome = { ...outcome, reason: "page_calls_queued" };
     try { if (await stores.finish(outcome.ok)) worked = true; }
     catch (error) { outcome = { ...outcome, ok: false, reason: "code", error: (error as Error).message }; }
     if (pageRead(event)) database.abortEvent();
@@ -1119,8 +1134,9 @@ export class Dispatcher {
     // A page's reads come at page-load and refresh rates: only a failed one is recorded, as every method call is.
     // The bot's own no (call.refuse) is neither a failure nor work done: it leaves no row, so nothing that counts
     // failures (alerts, error rates, self-heal) or successes can count it, and its words stay out of Postgres. Nor
-    // does a viewer's call that its `input` refused ("request"): a member sending bad args is not the bot failing.
-    const quiet = event.kind === "page" && (outcome.reason === "refused" || outcome.reason === "request");
+    // does a viewer's call that its `input` refused ("request"): a member sending bad args is not the bot failing. Nor
+    // one told the bot is busy ("page_calls_queued"): `limit_hit` `page_actions` and `page_lookups` count those.
+    const quiet = event.kind === "page" && (outcome.reason === "refused" || outcome.reason === "request" || outcome.reason === "page_calls_queued");
     if (!quiet && (!pageRead(event) || !outcome.ok)) await this.record(version, event, outcome, acted, worked).catch(error => console.error(JSON.stringify({ type: "event_record_failed", bot: event.bot, error: (error as Error).message })));
     // A person's DM it ran on: failed, or nothing posted (heard).
     if (!outcome.ok) await this.countDm(event, "failed", shared);

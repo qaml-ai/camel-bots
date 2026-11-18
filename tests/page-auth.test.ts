@@ -319,6 +319,20 @@ test("the words are cleaned once more where they leave, and refused without word
   }
 });
 
+test("a call stopped by the bot's busy action window (page_calls_queued: tests/page-action-share.test.ts) is the page's busy answer to everyone: 429, asked again in a second", async () => {
+  const { next, press, fetch } = answeringRoutes();
+  const error = "Error: slow down: the bot's own Discord actions come first. Try again in a few seconds\n    at run (bot.js:3:9)";
+  next.outcome = { ok: false, reason: "page_calls_queued", error, wallMs: 1, logs: [] };
+  // The owner's detail is the handler's error, as for a crash, others get the general line; for any 429 the page says
+  // "Too many updates; trying again in 1 s", and a fetch asks once more by itself (web/src/pages/discord/bot/page/host.ts).
+  assert.deepEqual(await press(), { status: 429, code: "page_calls_queued", message: error });
+  assert.deepEqual(await fetch(), { ok: false, error: { status: 429, code: "page_calls_queued", message: error, retryAfterMs: 1000 } });
+  for (const as of ["admin", "member"] as const) {
+    assert.deepEqual(await press(as), { status: 429, code: "page_calls_queued", message: GENERAL }, `a method, as ${as}`);
+    assert.deepEqual(await fetch(as), { ok: false, error: { status: 429, code: "page_calls_queued", message: GENERAL, retryAfterMs: 1000 } }, `a data fetch, as ${as}`);
+  }
+});
+
 test("no log line holds a refusal's words or a list's search text: the page call's line says who, what and how it ended", async t => {
   const { next, events, press, fetch } = answeringRoutes();
   const words = "Only the host can add notes", q = "zebra-search-9921";

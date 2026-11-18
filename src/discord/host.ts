@@ -141,8 +141,9 @@ export interface DiscordHostOptions {
   limiter: SendLimiter;
   /**
    * This host's actions may fill the bot's action window (`limiter`) only up to `most`; past it they are refused, as
-   * the limit `name` (limitHit). A page's member lookups (Dispatcher.pageMember) get half of the window, so whatever
-   * pages ask, the bot's own events keep the other half. Unset: the whole window.
+   * the limit `name` (limitHit), and `pastShare` says so. A page call's actions and a page's member lookups
+   * (src/app/dispatcher.ts) get half of the window, so whatever pages ask, the bot's own events keep the other half.
+   * Unset: the whole window.
    */
   share?: { most: number; name: string };
   /** The event being handled: `reply` answers it, and its channel is open to the bot. */
@@ -269,7 +270,10 @@ export const PAGE_CHANNEL_ELSEWHERE = "A page call made with a server admin's or
 export const PAGE_DM_ELSEWHERE = "A page call made with a server admin's or member's rights (call.rights) DMs only members of its own server (call.guild.id).";
 export const PAGE_DM_LINKED = "In a server that added the bot through its link, a page call DMs only the person who opened the page.";
 export const PAGE_UNCHECKED = "Couldn't check which server that channel is in. Try again shortly.";
-/** The part of a bot's action window (SendLimiter, 200 per 10 s) a page's lookups may fill: half (docs/design/pages.md §10). */
+/**
+ * The part of a bot's action window (SendLimiter, 200 per 10 s) pages may fill: half, for a page's lookups and its
+ * calls' own actions together (docs/design/pages.md §10).
+ */
 export const PAGE_LOOKUP_SHARE = 0.5;
 
 /** A role in Discord's REST API, as far as this reads it. */
@@ -436,6 +440,8 @@ export class DiscordBotHost implements DiscordHost {
   #answered = false;
   /** See `acted`. */
   #acted = false;
+  /** See `pastShare`. */
+  #pastShare = false;
   /** See `spent`. */
   readonly #spent: DiscordBotHost["spent"] = { calls: 0, ms: 0, sentMs: 0, slowestRoute: null, slowestMs: 0, limiterMs: 0 };
   /**
@@ -626,6 +632,7 @@ export class DiscordBotHost implements DiscordHost {
     const most = Math.floor(this.#limiter.limit * PAGE_LOOKUP_SHARE);
     if (this.#limiter.tryTake(await this.#rateKey(), most)) return;
     limitHit("page_lookups", this.#bot, null, most);
+    this.#pastShare = true;
     throw new HostError("slow down: the bot's own Discord actions come first. Try again in a few seconds");
   }
   async #permissionBits(guild: Snowflake, bits: bigint, refuse = false): Promise<bigint> {
@@ -679,6 +686,15 @@ export class DiscordBotHost implements DiscordHost {
    */
   get acted(): boolean {
     return this.#acted;
+  }
+
+  /**
+   * Whether one of the event's Discord actions or lookups was refused for its share of the bot's action window
+   * (`share`, or a page lookup's PAGE_LOOKUP_SHARE): a page call that then failed is answered "busy", not as the
+   * bot's failure (src/app/dispatcher.ts).
+   */
+  get pastShare(): boolean {
+    return this.#pastShare;
   }
 
   /** Where the event's Discord time went so far, for the dispatcher's log line (no ids of people, no content). */
@@ -744,6 +760,7 @@ export class DiscordBotHost implements DiscordHost {
   #noRoom(key: string): never {
     if (!this.#share) return this.#limiter.refuse(key);
     limitHit(this.#share.name, this.#bot, null, this.#share.most);
+    this.#pastShare = true;
     throw new HostError("slow down: the bot's own Discord actions come first. Try again in a few seconds");
   }
 

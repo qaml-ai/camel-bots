@@ -949,6 +949,18 @@ is one for all of a public bot's public servers on the node, not one per server:
 them can make names and picks wait a few seconds in the others. The lookups of one call or fetch read the bot's public
 servers once between them.
 
+A page call's own Discord actions (a data handler's reads, a method's posts, edits and role grants) are held to the same
+half (since 2026-11-18; `limit_hit` `page_actions`). Calls run on the node that owns the bot, in the same window as its
+own events, and an action takes room only while that window, the bot's own actions included, holds fewer than 100. So
+all its pages' calls and lookups together, every viewer's and every server's in that window, fill at most half of it:
+someone looping a page read or a button can't make the bot's own posts and role grants "slow down". The action past the
+share throws "slow down: the bot's own Discord actions come first. Try again in a few seconds" in the handler, without
+asking Discord. A handler that catches it goes on with what it has (moderation's dashboard shows fewer details). One
+that fails for it is the page's busy answer, as when too many page calls wait: 429 `page_calls_queued` with a second's
+retry, "Too many updates; trying again in 1 s" (a fetch asks once more by itself). It is not the bot failing, so it
+leaves no event row. A method's writes are rolled back as for any failure; what it did in Discord before the refusal
+stays done.
+
 ### Message
 
 `<Message of={bot.data("welcome")} />` takes what `ctx.discord.send` takes (`Message` in `src/runtime/bot-sdk.d.ts`):
