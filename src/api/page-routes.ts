@@ -382,7 +382,11 @@ export class PageRoutes {
     if (loaded.closed) throw new ApiError(403, "page_forbidden", "You no longer have access");
     if (version !== loaded.build.version) throw new ApiError(409, "version_changed", "This page was updated. Reload");
     const spec = (op === "data" ? loaded.build.manifest.ui?.data : loaded.build.manifest.ui?.methods)?.[name];
-    if (!spec || !mayAccess(loaded.level, spec.access ?? "owner")) throw new ApiError(403, "page_forbidden", "You no longer have access");
+    // A method runs only as one of the bot's pages offers it (a Button, Form, Switch or reorder in any of its trees,
+    // whoever may see that page): the Field checks below come from those pages, so one no page offers (a module's
+    // method whose page the bot never got, or whose page was deleted) is missing. Rights are the access check's.
+    const offered = op === "data" || loaded.all.some(tree => tree.methods.includes(name));
+    if (!spec || !offered || !mayAccess(loaded.level, spec.access ?? "owner")) throw new ApiError(403, "page_forbidden", "You no longer have access");
     if (!scope.preview) {
       const current = await this.rights(session, bot, loaded.guild.id, judgedServers(loaded.servers));
       if (current.closed || !mayAccess(current.rights === "manager" ? "guildAdmin" : current.rights, spec.access ?? "owner")) throw new ApiError(403, "page_forbidden", "You no longer have access");
