@@ -306,6 +306,10 @@ test("persona and log text lose Discord markup and invisible controls; malformed
     const rows = [null, [], "bad", { n: "1", at: 10 }, { n: 2, at: "10" },
       { n: 3, at: 10, by: "<@\u202e123>\u0001", what: "Changed  \t a <#\u0001123>setting.<t:\u2066123:R>", member: IDS.bo, by_id: IDS.ada, extra: "never returned" },
       { n: 4, at: 11, by: "Bo", what: "x".repeat(250), member: "abc" },
+      { n: 5, at: 12, by: "<<@1>@123456789012345678>", what: "Changed a setting." },
+      { n: 6, at: 13, by: "<<#1>t:1700000000:R>", what: "Changed a setting." },
+      { n: 7, at: 14, by: "123456789012345678", what: "Changed a setting." },
+      { n: 8, at: 15, by: "\u061c\u200b\u200cAda\u200d\u2060\ufeff", what: "Changed a setting." },
     ];
     rig.exec("create table if not exists kv (key text primary key not null, value text not null)");
     rig.exec("insert into kv (key, value) values (?, ?) on conflict (key) do update set value = excluded.value", `character:log:${IDS.guildA}`, JSON.stringify(rows));
@@ -314,6 +318,10 @@ test("persona and log text lose Discord markup and invisible controls; malformed
     assert.deepEqual(overview.changes, [
       { id: 3, at: 10, by: PAGE.log.someone, what: "Changed a setting.", member: IDS.bo },
       { id: 4, at: 11, by: "Bo", what: fitText("x".repeat(250), 200) },
+      { id: 5, at: 12, by: PAGE.log.someone, what: "Changed a setting." },
+      { id: 6, at: 13, by: PAGE.log.someone, what: "Changed a setting." },
+      { id: 7, at: 14, by: PAGE.log.someone, what: "Changed a setting." },
+      { id: 8, at: 15, by: "Ada", what: "Changed a setting." },
     ]);
     rig.exec("update kv set value = ? where key = ?", JSON.stringify({ invalid: true }), `character:log:${IDS.guildA}`);
     assert.deepEqual((await read(rig, "overview")).changes, []);

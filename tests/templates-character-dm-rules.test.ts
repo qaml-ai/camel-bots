@@ -10,7 +10,7 @@ import { CHARACTER } from "../templates/lib/character/persona.ts";
 import { SETTINGS } from "../templates/lib/character/settings.ts";
 import { utcDay } from "../templates/lib/character/store.ts";
 import { IDS, textOf, type Run, type TemplateRig } from "./template-harness.ts";
-import { characterRig, DM, dm, ok, options, person, ready, readyDms, send } from "./templates-character-page-rig.ts";
+import { characterFiles, characterRig, DM, dm, ok, options, person, place, ready, readyDms, send } from "./templates-character-page-rig.ts";
 
 const PAUSED = "Not sent: Discord isn't letting Camel's app send DMs right now. Try again later.";
 const LOG = "[character] a DM line wasn't sent: ";
@@ -116,6 +116,32 @@ test("a queued DM's rest line when its turn ends goes through core.post, which n
   } finally { rig.close(); }
 });
 
+for (const storage of ["bot", "server"] as const) for (const mode of ["on", "off", "off while resting"] as const) {
+  test(`a queued DM when its turn ends with DM_CHAT ${mode}, ${storage} storage`, options, async () => {
+    const rig = await characterRig(storage);
+    try {
+      await readyDms(rig);
+      const first = await dm(rig); ok(first);
+      assert.equal(first.agentSends.length, 1);
+      const queued = await dm(rig, "and one more thing"); ok(queued);
+      assert.deepEqual(queued.agentSends, []);
+      const pending = () => rig.queryIn(place(rig, null), "select id from character_pending where guild_id = ''");
+      assert.equal(pending().length, 1);
+      // A release can disable DM chat while the first turn is still running.
+      if (mode !== "on") await rig.update(await characterFiles(storage, [["export const DM_CHAT: boolean = true;", "export const DM_CHAT: boolean = false;"]]));
+      if (mode === "off while resting") rest(rig);
+      const ended = await rig.agent({ text: "Hello!" }); ok(ended);
+      assert.deepEqual(ended.actions, []);
+      assert.ok(!ended.calls.some(call => ["send", "reply", "dm"].includes(call.method)), "no DM line");
+      if (mode === "on") {
+        assert.equal(ended.agentSends.length, 1);
+        assert.ok(ended.agentSends[0]!.text.includes("and one more thing"));
+      } else assert.deepEqual(ended.agentSends, []);
+      assert.deepEqual(pending(), []);
+    } finally { rig.close(); }
+  });
+}
+
 test("Chat in DMs answers privately when Camel refuses the DM, but other errors still fail", options, async () => {
   const rig = await characterRig("server");
   try {
@@ -180,6 +206,7 @@ test("the intro card and every PAGE and SAY line contain no DM invite link", () 
     forgetServerLine: counts.flatMap(n => [false, true].map(memoryOn => PAGE.forgetServerLine(n, n, memoryOn))),
     forgotServer: counts.map(n => PAGE.forgotServer(n, n)),
     changedServer: counts.map(n => PAGE.changedServer(n, n)),
+    othersDailyReplies: PAGE.othersDailyReplies(800),
     log: { ...PAGE.log,
       turned: [PAGE.log.turned("Memory", true), PAGE.log.turned("Memory", false)],
       changed: PAGE.log.changed(Object.values(SETTINGS).map(setting => setting.label)),

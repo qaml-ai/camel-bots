@@ -1,9 +1,39 @@
 // The character page's seeded server, with no test runner or pool of its own, so the page tests
 // (templates-character-page-rig.ts re-exports it) and the replay mock's seed (page-replay-seeds/character.ts) share
 // it. Notes and people are written as the character writes them; one command makes the module's tables first.
-import type { BotEvent } from "../src/types.ts";
+import { RecordingDiscordHost } from "../src/app/preview.ts";
+import type { BotEvent, ChannelInfo } from "../src/types.ts";
 import { BOT, IDS, type Run, type TemplateRig } from "./template-harness.ts";
 import { DAY, utcDay } from "../templates/lib/character/store.ts";
+
+/** The test servers' channels as a real server lists them: what core.checkSettingIn reads to save channel settings. */
+const CHANNELS: Record<string, ReadonlyArray<readonly [string, string, ChannelInfo["type"]]>> = {
+  [IDS.guildA]: [[IDS.general, "general", "text"], [IDS.levels, "mochi-chat", "text"], [IDS.spam, "announcements", "text"], [IDS.lounge, "lounge", "voice"]],
+  [IDS.guildB]: [[IDS.otherGeneral, "general", "text"]],
+};
+/**
+ * The preview host isn't per server: it lists every channel it has seen (guild B's in guild A too), and getChannel
+ * answers any id as a stand-in channel of the event's server. So each test server lists exactly its own channels, and
+ * getChannel gives a known channel's own server; anything else keeps the host's answers. Restore when done.
+ */
+export function listServerChannels(): () => void {
+  const proto = RecordingDiscordHost.prototype;
+  const list = proto.listChannels, get = proto.getChannel;
+  const info = (guild: string, [id, name, type]: readonly [string, string, ChannelInfo["type"]], position: number): ChannelInfo =>
+    ({ id, guild, name, type, topic: null, category: null, slowmode: 0, nsfw: false, position, overwrites: [] });
+  proto.listChannels = async function (this: RecordingDiscordHost, guild: string | null) {
+    const ours = CHANNELS[String(guild)];
+    return ours ? ours.map((channel, position) => info(String(guild), channel, position)) : list.call(this, guild);
+  };
+  proto.getChannel = async function (this: RecordingDiscordHost, id: string) {
+    for (const [guild, channels] of Object.entries(CHANNELS)) {
+      const at = channels.findIndex(([known]) => known === id);
+      if (at >= 0) return info(guild, channels[at]!, at);
+    }
+    return get.call(this, id);
+  };
+  return () => { proto.listChannels = list; proto.getChannel = get; };
+}
 
 /** DMs live in the shared store on server-storage bots, in the one database on legacy bots. */
 export const place = (rig: TemplateRig, guild: string | null) => guild || (rig.version.manifest.storage === "server" ? null : IDS.guildA);

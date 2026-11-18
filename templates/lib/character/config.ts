@@ -47,6 +47,8 @@ export const PER_PERSON = { hour: 60, day: 200 } as const;
 export const PICTURE_CAPS = { person: 5, server: 40 } as const;
 /** The founder's reply cap: what Replies a day starts at in every server. */
 export const DAILY_REPLIES = 800;
+/** In a server someone else added the bot to (a public link, or a stranger's server on its own app), the most Replies a day can be. */
+export const OTHERS_DAILY_REPLIES = 800;
 
 /** A conversation starts fresh after this many days (notes stay). */
 export const FRESH_DAYS = 30;

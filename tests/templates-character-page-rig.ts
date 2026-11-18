@@ -7,7 +7,7 @@ import { V8Exec, v8ExecBinary } from "../src/runtime/index.ts";
 import { assembleTemplate, botTs } from "../src/templates/assemble.ts";
 import { jsonValueProblem } from "../src/shared/bot-ui.ts";
 import { IDS, TemplateRig, type PageAs, type PagePerson, type Run } from "./template-harness.ts";
-import { freshId, place, send } from "./templates-character-page-seed.ts";
+import { freshId, listServerChannels, place, send } from "./templates-character-page-seed.ts";
 
 export { notes, person, place, ready, seedRichServer, send, SEED_NAMES, type PersonFields, type SeededPerson } from "./templates-character-page-seed.ts";
 
@@ -30,7 +30,12 @@ export async function characterFiles(storage: Storage, configChanges: Array<[str
   }
   return { ...files, "lib/character/config.ts": config, "bot.ts": botTs(modules, true, storage) };
 }
-export const characterRig = async (storage: Storage, changes: Array<[string, string]> = []) => TemplateRig.start(await characterFiles(storage, changes), pool);
+let restoreChannels: (() => void) | undefined;
+test.after(() => restoreChannels?.());
+export const characterRig = async (storage: Storage, changes: Array<[string, string]> = []) => {
+  restoreChannels ??= listServerChannels();
+  return TemplateRig.start(await characterFiles(storage, changes), pool);
+};
 
 export const dm = (rig: TemplateRig, content = "mochi, hello", user = { id: IDS.bo as string, name: "Bo" }) =>
   send(rig, { kind: "message", guild: null, channel: DM, user, message: { id: freshId(), content, mentionsBot: true } });

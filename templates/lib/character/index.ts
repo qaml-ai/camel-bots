@@ -9,7 +9,7 @@ import { CHARACTER } from "./persona.ts";
 import { INSTRUCTIONS } from "./instructions.ts";
 import { SETTINGS, settingsChanged } from "./settings.ts";
 import { dashboardUi } from "./dashboard.ts";
-import { DAY, MIGRATIONS, nextMidnight, sweepTables, utcDay } from "./store.ts";
+import { DAY, MIGRATIONS, dailyCap, nextMidnight, sweepTables, utcDay } from "./store.ts";
 import { TOOLS, forgetNotes, notesForDms, notesOf, saveNote, whyNoMemory } from "./memory.ts";
 import { AGENT, drain, restingUntil, turnEnded } from "./converse.ts";
 import { listen } from "./listen.ts";
@@ -86,7 +86,7 @@ export default defineModule({
     const restingTill = await restingUntil(ctx, Date.now());
     return [
       ...(restingTill ? [`It is resting. Today's AI budget is used up, and it will be back ${timestamp(nextMidnight(Date.now()))}.`] : []),
-      `It has answered ${plural(today?.replies ?? 0, "time")} here today, out of ${formatNumber(settings.dailyReplies)}.`,
+      `It has answered ${plural(today?.replies ?? 0, "time")} here today, out of ${formatNumber(dailyCap(ctx, settings))}.`,
       people ? `${plural(people, "person", "people")} talked with it this week. ${formatNumber(week?.back ?? 0)} of them had talked with it before.` : "Nobody talked with it this week.",
       `It keeps notes about ${plural(kept?.n ?? 0, "person", "people")} here.`,
     ].join("\n");
