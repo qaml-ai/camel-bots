@@ -142,9 +142,9 @@ describe.each(Object.keys(REPLAYS))("the recorded %s page", name => {
     expect(untimed(found)).toEqual(untimed(paged.value));
     expect(warn).toHaveBeenCalledTimes(1);
     expect(String(warn.mock.calls[0]![0])).toMatch(/^replay: no recording for /);
-    const [name] = Object.keys(replay.empty);
-    const [empty] = values(await api.botPageData("bot_mochi", { ...live, version: 1, fetches: [{ name: name!, args: { nothing: "recorded" } }] }));
-    expect(empty).toEqual(replay.empty[name!]);
+    const [handler] = Object.keys(replay.empty);
+    const [empty] = values(await api.botPageData("bot_mochi", { ...live, version: 1, fetches: [{ name: handler!, args: { nothing: "recorded" } }] }));
+    expect(empty).toEqual(replay.empty[handler!]);
     expect(warn).toHaveBeenCalledTimes(2);
   });
 
