@@ -1,6 +1,6 @@
 {
   "module": "helpdesk",
-  "recordedAt": 1795036496982,
+  "recordedAt": 1795037576616,
   "tree": {
     "v": 1,
     "kit": 4,
@@ -91,7 +91,7 @@
       "helpdesk_note"
     ],
     "configKeys": [],
-    "sourceHash": "c7613d4a7f04477e",
+    "sourceHash": "acd66403af58b1ea",
     "root": {
       "t": "Page",
       "p": {
@@ -1116,21 +1116,6 @@
                             ]
                           },
                           {
-                            "t": "Person",
-                            "p": {
-                              "name": {
-                                "row": [
-                                  "name"
-                                ]
-                              },
-                              "time": {
-                                "row": [
-                                  "at"
-                                ]
-                              }
-                            }
-                          },
-                          {
                             "t": "Text",
                             "p": {
                               "quote": {
@@ -1226,7 +1211,9 @@
                                 "lit": "boolean"
                               },
                               "default": {
-                                "lit": true
+                                "row": [
+                                  "save_default"
+                                ]
                               },
                               "hint": {
                                 "lit": "Everyone can get a note's answer, so leave out anything private."
@@ -1260,7 +1247,7 @@
                                 }
                               },
                               "hint": {
-                                "lit": "Their question, unless you write a shorter one."
+                                "lit": "What the note answers, in a few words."
                               }
                             }
                           },
@@ -3496,21 +3483,6 @@
                     ]
                   },
                   {
-                    "t": "Person",
-                    "p": {
-                      "name": {
-                        "row": [
-                          "name"
-                        ]
-                      },
-                      "time": {
-                        "row": [
-                          "at"
-                        ]
-                      }
-                    }
-                  },
-                  {
                     "t": "Text",
                     "p": {
                       "quote": {
@@ -3606,7 +3578,9 @@
                         "lit": "boolean"
                       },
                       "default": {
-                        "lit": true
+                        "row": [
+                          "save_default"
+                        ]
                       },
                       "hint": {
                         "lit": "Everyone can get a note's answer, so leave out anything private."
@@ -3640,7 +3614,7 @@
                         }
                       },
                       "hint": {
-                        "lit": "Their question, unless you write a shorter one."
+                        "lit": "What the note answers, in a few words."
                       }
                     }
                   },
