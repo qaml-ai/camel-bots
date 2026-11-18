@@ -216,7 +216,7 @@ export default (
             <Tag text={row.status} tone={row.status_tone} />
           </Section>
           <Section title="Member" fact>
-            <Text format="user">{row.member}</Text>
+            <Text>{row.member}</Text>
           </Section>
           <Section title="Posts in" fact when={row.post_channel}>
             <Text format="channel">{row.post_channel}</Text>
