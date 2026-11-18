@@ -391,7 +391,8 @@ test("Camel's app can stop removal on either surface after the denial stands", o
   done(byPage, PAGE.done.deniedNotRemoved(used));
   assert.deepEqual(byCard.actions.flatMap(a => a.type === "reply" ? [[textOf(a.message), a.message.ephemeral]] : []), [[TEXT.deniedNotRemoved(used), true]]);
   assert.equal(answer(byCard), `Turned away, but not removed from the server. ${used}`);
-  assert.equal(answer(byCard), (byPage.outcome.result as { done: string }).done);
+  // The page's toast is the card's sentence a little shorter, so it stays under 200 characters.
+  assert.equal((byPage.outcome.result as { done: string }).done, `Turned away, but not removed. ${used}`);
   assert.deepEqual(effects(left, byCard), effects(right, byPage));
   for (const [rig, run] of [[left, byCard], [right, byPage]] as const) {
     const row = member(rig, target.id)!;

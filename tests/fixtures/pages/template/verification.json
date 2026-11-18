@@ -124,7 +124,7 @@
     "verification_settings"
   ],
   "configKeys": [],
-  "sourceHash": "3a26d9dce7fd0267",
+  "sourceHash": "d411e21d4d45209c",
   "root": {
     "t": "Page",
     "p": {
@@ -535,7 +535,7 @@
                 ]
               },
               "confirm": {
-                "lit": "They can press Verify and try again later."
+                "lit": "Staff can let any of them try again with Reset, in Turned away."
               }
             },
             "c": [
@@ -799,7 +799,7 @@
                     ]
                   },
                   "confirm": {
-                    "lit": "They can press Verify and try again later."
+                    "lit": "Staff can let any of them try again with Reset, in Turned away."
                   }
                 },
                 "c": [
@@ -1223,7 +1223,7 @@
                 },
                 "c": [
                   {
-                    "lit": "People who pressed Verify and stopped part-way, and where they stopped. Where they stopped is kept for a day."
+                    "lit": "People who pressed Verify and stopped part-way. Where they stopped is kept for a day."
                   }
                 ]
               },
