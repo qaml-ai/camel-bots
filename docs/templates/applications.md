@@ -921,14 +921,15 @@ edited answers), `send.ts`, `views.ts` (cards), `votes.ts`, `pings.ts` (the ping
 
 - **Joining the server.** Discord's Apply to Join does that before someone is a member; a bot can't see them.
 - **Ban appeals.** The banned person isn't in the server. Tickets has an appeal type for warnings and mutes.
-- **Web forms, dashboards and CSV exports.** camel-bots has no web dashboards; records live in Discord (a CSV file
-  from records is a later item).
+- **CSV exports.** A CSV file from records is a later item.
 - **Automatic decisions.** No AI or score accepts or denies, by design.
 - **Staff management after hiring.** Promotions, strikes, shifts and leave belong to the rp-community and staff
   tools, which listen to `applications:decided`.
 - **Interview scheduling.** Times and reminders are the events template's.
 - **DMs by default.** They cost Manage Messages and fail when DMs are closed; the thread does the job.
 - **Edits after Send.** The review card is the record; the check card says answers can't change after Send.
+
+The module has a web dashboard for server managers with Waiting, History, Positions and Settings.
 
 **Seams with other templates.**
 

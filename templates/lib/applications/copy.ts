@@ -287,6 +287,7 @@ const upper = (text: string) => text.replace(/^./, first => first.toUpperCase())
  * or slash-command markup, as the page shows words as written. Names come cleaned (dashboard.ts), times as lengths.
  */
 export const PAGE = {
+  allPositions: "All positions", member: "Member", role: "a role", deletedRole: "a deleted role",
   // The tiles, the line under them, the notice and Waiting's switch.
   inInterview: (n: number) => `${n} in interview`,
   pastReminder: (wait: string) => `Past the ${wait} reminder`,
@@ -467,6 +468,8 @@ export const PAGE = {
     unchanged: (name: string) => `${name} already uses the bot's version.`,
     panel: "The bot couldn't post there. Check it can see that channel and send messages in it, or pick another.",
     setting: (label: string) => `That doesn't fit ${label}. Change it and save again.`,
+    roleGone: "That role isn't in this server. Pick another and save again.",
+    channelGone: "That channel isn't in this server. Pick another and save again.",
     discord: "Discord didn't answer. Try again in a minute.",
   },
 };

@@ -287,9 +287,9 @@ export async function setVote(ctx: Ctx, guild: string, number: number, user: str
   else await ctx.sql.exec("insert or replace into applications_votes (guild_id, number, user_id, vote, at) values (?, ?, ?, ?, ?)", guild, number, user, vote, Date.now());
 }
 
-export type Note = { user_id: string; text: string; at: number };
+export type Note = { id: number; user_id: string; text: string; at: number };
 export async function listNotes(ctx: Ctx, guild: string, number: number): Promise<Note[]> {
-  return ctx.sql.query("select user_id, text, at from applications_notes where guild_id = ? and number = ? order by id desc", guild, number);
+  return ctx.sql.query("select id, user_id, text, at from applications_notes where guild_id = ? and number = ? order by id desc", guild, number);
 }
 
 export async function addNote(ctx: Ctx, guild: string, number: number, user: string, text: string): Promise<void> {

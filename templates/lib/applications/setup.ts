@@ -2,11 +2,12 @@
 // makes the rest take two minutes. With no review channel set, the bot makes a private #staff-applications that only
 // the reviewers see (MAKE_REVIEW_CHANNEL). Whoever ran it goes on the ping list, and reviews until roles are picked.
 import type { CommandEvent, Ctx, InteractionEvent, LayoutMessage } from "camel-bots";
-import { COLORS, channelMention, errorText, fitText } from "../core/index.ts";
+import { COLORS, channelMention, errorText, fitText, type GeneralKey } from "../core/index.ts";
 import { roleRefusal } from "./builder.ts";
 import { MAKE_REVIEW_CHANNEL } from "./config.ts";
 import { COPY } from "./copy.ts";
-import { keepPanel, panelMessage, panelVersion } from "./panel.ts";
+import { keepPanel, panelMessage, panelVersion, refreshPanels } from "./panel.ts";
+import { refuse, type Actor, type Result } from "./reviewers.ts";
 import { postMissingCards } from "./send.ts";
 import type { AppsCore, AppsSettings } from "./settings.ts";
 import { getState, listPositions, savePosition, setPing, setState } from "./store.ts";
@@ -17,19 +18,25 @@ import { box, button, inPlace, roleList, row, small, text } from "./views.ts";
 type Notes = { made?: boolean; failed?: string; noThreads?: boolean };
 
 export async function postPanel(event: CommandEvent, ctx: Ctx, core: AppsCore): Promise<void> {
-  const guild = event.guild!;
+  const result = await postPanelIn(ctx, core, event.guild!, event.user, event.channel);
+  if (!result.ok) return tell(ctx, result.text);
+  await ctx.reply(await setupCard(ctx, core, event.guild!, event.user.id, result.firstId, result));
+}
+
+export async function postPanelIn(ctx: Ctx, core: AppsCore, guild: string, actor: Actor, channel: string):
+  Promise<Result<{ made: boolean; noThreads: boolean; firstId?: string; failed?: string }>> {
   const settings = await core.settings(guild);
   const positions = await listPositions(ctx, guild);
   const panel = panelMessage(positions, settings);
-  const posted = await core.post({ guild, channel: event.channel, purpose: "panel" }, panel);
-  if (!posted.ok) return tell(ctx, COPY.panelNotPosted(posted.text));
-  await keepPanel(ctx, guild, event.channel, posted.id, panelVersion(panel));
-  if (!(await getState(ctx, guild)).setup_by) await setState(ctx, guild, { setup_by: event.user.id });
-  await setPing(ctx, guild, event.user.id, true);
-  const notes: Notes = { noThreads: await threadsClosed(ctx, guild, event.channel) };
-  if (!settings.reviewChannel && MAKE_REVIEW_CHANNEL) Object.assign(notes, await makeReviewChannel(ctx, core, guild, event.user.id, settings));
+  const posted = await core.post({ guild, channel, purpose: "panel" }, panel);
+  if (!posted.ok) return refuse("discord", COPY.panelNotPosted(posted.text));
+  await keepPanel(ctx, guild, channel, posted.id, panelVersion(panel));
+  if (!(await getState(ctx, guild)).setup_by) await setState(ctx, guild, { setup_by: actor.id });
+  await setPing(ctx, guild, actor.id, true);
+  const notes: Notes = { noThreads: await threadsClosed(ctx, guild, channel) };
+  if (!settings.reviewChannel && MAKE_REVIEW_CHANNEL) Object.assign(notes, await makeReviewChannel(ctx, core, guild, actor.id, settings));
   const first = positions.find(position => position.open && !position.removed && !position.giveRoles.length);
-  await ctx.reply(await setupCard(ctx, core, guild, event.user.id, first?.id, notes));
+  return { ok: true, text: "", made: !!notes.made, noThreads: !!notes.noThreads, ...(notes.failed ? { failed: notes.failed } : {}), ...(first ? { firstId: first.id } : {}) };
 }
 
 /** Whether @everyone is denied Send Messages in Threads in the panel's channel (then nobody could answer). */
@@ -106,4 +113,10 @@ export async function setupPick(event: InteractionEvent, ctx: Ctx, core: AppsCor
   const card = await setupCard(ctx, core, guild, event.user.id, positionId);
   if (event.message) await ctx.discord.edit(event.message.id, inPlace(card));
   else await ctx.reply(card);
+}
+
+export async function settingsChanged(guild: string, changed: readonly (keyof AppsSettings | GeneralKey)[], ctx: Ctx, core: AppsCore): Promise<void> {
+  if (changed.includes("reviewChannel")) await postMissingCards(ctx, core, guild);
+  if (changed.includes("reviewerRoles")) await letReviewersIn(ctx, core, guild, (await core.settings(guild)).reviewerRoles);
+  if (changed.some(key => key === "panelTitle" || key === "panelText" || key === "atOnce")) await refreshPanels(ctx, core, guild);
 }

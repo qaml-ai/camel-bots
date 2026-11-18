@@ -10,6 +10,16 @@ export default (
     </Section>
     <Text tone="muted" when={bot.data("applications_overview").help_line}>{bot.data("applications_overview").help_line}</Text>
 
+    <List of={bot.data("applications_overview").problems} when={bot.data("applications_overview").problems}>
+      {(problem) => (
+        <Section>
+          <Text tone="warning">{problem.text}</Text>
+          <Text size="sm" format="channel" when={problem.channel}>{problem.channel}</Text>
+          <Text size="sm" tone="muted" format="relative">{problem.at}</Text>
+        </Section>
+      )}
+    </List>
+
     <Section title="Review cards missing" tone="warning" when={bot.data("applications_overview").no_cards}>
       <Text>{bot.data("applications_overview").no_cards_line}</Text>
       <Button action={bot.method("applications_review")} args={{ action: "repost" }} label="Post the review cards" />
@@ -303,9 +313,9 @@ export default (
       {(row) => (
         <Section>
           <Text title>{row.title}</Text>
-          <Text size="sm" tone="muted" when={bot.data("applications_setup", { position: row.id }).position.origin_line}>{bot.data("applications_setup", { position: row.id }).position.origin_line}</Text>
 
           <Section title="What it says">
+            <Text size="sm" tone="muted" when={bot.data("applications_setup", { position: row.id }).position.origin_line}>{bot.data("applications_setup", { position: row.id }).position.origin_line}</Text>
             <Form action={bot.method("applications_position")} args={{ action: "words", position: row.id }} submit="Save">
               <Field name="name" label="Name" type="text" max={40} required default={bot.data("applications_setup", { position: row.id }).position.name} />
               <Field name="applications_emoji" label="Emoji" type="emoji" default={bot.data("applications_setup", { position: row.id }).position.emoji} />

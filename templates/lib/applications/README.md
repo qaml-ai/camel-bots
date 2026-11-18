@@ -4,9 +4,6 @@ Staff and role applications. Staff make positions with their own questions in Di
 answer one question at a time in a private thread, and hear the result there. Reviewers get one card per application
 (answers, facts, AI notes, votes, notes) and decide with a reason; accepting gives the position's roles.
 
-Not offered by camel-builder yet: the catalog entry is `"offered": false` until the module's size is settled
-("Size" at the end).
-
 ## How it works
 
 - `apply post-panel` posts the panel. With no review channel set, the bot makes a private `#staff-applications` for the
