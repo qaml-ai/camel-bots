@@ -70,7 +70,14 @@ locals {
     var.inject_erlc_api_key ? { ERLC_API_KEY = aws_secretsmanager_secret.optional["ERLC_API_KEY"].arn } : {},
     # Twitch for bots: the three together; without them a node runs with Twitch off.
     var.inject_twitch ? { for name in local.twitch_secrets : name => aws_secretsmanager_secret.optional[name].arn } : {},
+    var.builder_canary_secret_arn != "" ? { BUILDER_V2_CANARY = var.builder_canary_secret_arn } : {},
   )
+}
+
+variable "builder_canary_secret_arn" {
+  description = "Secrets Manager ARN for one isolated builder v2 config. Empty keeps the canary disabled."
+  type        = string
+  default     = ""
 }
 
 resource "aws_secretsmanager_secret" "manual" {

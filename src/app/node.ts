@@ -77,6 +77,7 @@ import { BotAuthorizations } from "../discord/authorizations.ts";
 import { Bots } from "../api/bots.ts";
 import { Agents } from "@camelai/run";
 import { BUILDER_LIMITS, Builder, PRODUCTION_URL, draftKey, type BuilderLimits, type BuilderThinking } from "../api/builder.ts";
+import type { BuilderV2Config } from "./builder-v2.ts";
 import type { PromptMode } from "../api/guides.ts";
 import { Drafts } from "../api/drafts.ts";
 import { IssueReports, type Mailer, type IssueReportsConfig } from "../api/issue-reports.ts";
@@ -120,6 +121,7 @@ import { limitHit } from "../ops/limit-hits.ts";
 const PREVIEW_UPLOAD = /^\/api\/(bots\/[^/?]+\/preview|builder)\/files(\?|$)/;
 
 export interface NodeConfig {
+  builderV2Canary?: BuilderV2Config;
   /** The AZ this node runs in, on ECS: its NAT gateway's, so the address Discord sees (src/discord/invalid-requests.ts). */
   az?: string;
   /** This node's name in the cluster (ownership, events). */
@@ -841,6 +843,7 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
       get templateUpdates() { return templateUpdates; },
       db, bots, auth, serverCopies: copies, testServers, publicUrl: config.web.publicUrl, ...(config.web.publicAliases ? { publicAliases: config.web.publicAliases } : {}),
       camelRun: { url: config.camelRun.url, apiKey: config.camelRun.apiKey, ...(config.camelRun.fetch ? { fetch: config.camelRun.fetch } : {}) },
+      ...(config.builderV2Canary ? { v2Canary: config.builderV2Canary } : {}),
       ...(config.camelRun.builderModel ? { model: config.camelRun.builderModel } : {}),
       ...(config.camelRun.builderVisionModel ? { visionModel: config.camelRun.builderVisionModel } : {}),
       outbound,
@@ -879,7 +882,7 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
     };
     const managers = builder.managers;
     sweepManagers = () => managers.sweep();
-    const builderCamelRun = new CamelRun(camelRunConfig);
+    const builderCamelRun = new CamelRun({ ...camelRunConfig, ...(builder.v2 ? { builderV2: builder.v2 } : {}) });
     stopTips = user => tipsStopUrl(publicUrl, user, value => auth.seal(value));
     builderDm = new BuilderDm({
       db, node: config.node, builder, bots, referrals: config.referrals?.mode === "on", camelRun: builderCamelRun, rest, applicationId: config.discord.applicationId, directory, publicUrl, dmChat, firstUsers: hellos,
