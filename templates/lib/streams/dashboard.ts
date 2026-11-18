@@ -6,8 +6,9 @@ import { SETTINGS, type StreamsCore, type StreamsSettings } from "./settings.ts"
 import { getRow, newRow, saveRow, serverRows, type Channel, type Platform } from "./store.ts";
 import { readLog, readTested, type LogEntry, type LogKind } from "./history.ts";
 import type { FeedState } from "./youtube.ts";
-import { joinRole, notifyRole, readRoles } from "./pings.ts";
-import { addMany, createPingRole, NOT_LISTED, onSettingsChanged, removeChannel, runTest } from "./setup.ts";
+import { joinRole, notifyRole } from "./pings.ts";
+import { addMany, createPingRole, NOT_LISTED, onSettingsChanged, removeChannel, roleCause, runTest, shortsOverShare } from "./setup.ts";
+import { ALERT_FAILED, NO_ALERTS_CHANNEL } from "./deliver.ts";
 import { fillLine, safe } from "./links.ts";
 import { viewOf } from "./live.ts";
 import { endedAlert, liveAlert, PAGE, videoPost, type ChannelPick } from "./views.ts";
@@ -21,10 +22,13 @@ const TESTABLE = ["not_added", "no_permission", "no_access", "stopped", "other",
 type Args = Record<string, unknown>;
 type Entry = LogEntry & { id: string };
 type SettingKey = keyof typeof SETTINGS;
-const cleanText = (text: string) => text.replace(/\n/g, " ").replace(/[\u0000-\u001f\u007f​-‏‪-‮⁠⁦-⁩﻿]/g, "");
+const cleanText = (text: string) => text.replace(/\n/g, " ").replace(/[\u0000-\u001f\u007f\u061c​-‏‪-‮⁠⁦-⁩﻿]/g, "");
+const MARKUP = /<(?:@[!&]?\d+|#\d+|t:-?\d+(?::[a-zA-Z])?|\/[^>\s]{1,64}:\d+|a?:\w{1,32}:\d+)>/g;
 function outside(text: string | null | undefined, max: number): string {
-  return fitText(cleanText(text ?? "").replace(/<(?:@[!&]?\d+|#\d+|t:-?\d+(?::[a-zA-Z])?|\/[^>\s]{1,64}:\d+|a?:\w{1,32}:\d+)>/g, "")
-    .replace(/\d{15,}/g, "…").replace(/\s+/g, " ").trim(), max);
+  // Until nothing changes: taking out one mention can join two halves into another ("<<#1>t:1700000000:R>").
+  let words = cleanText(text ?? ""), before;
+  do { before = words; words = words.replace(MARKUP, ""); } while (words !== before);
+  return fitText(words.replace(/\d{15,}/g, "…").replace(/\s+/g, " ").trim(), max);
 }
 
 /** A whole sentence when one fits, otherwise the last whole word. */
@@ -177,11 +181,14 @@ async function noticesOf(state: State, problems: Awaited<ReturnType<StreamsCore[
     if (purpose.startsWith("youtube ")) continue;
     // A kind of alert that failed is said by the channels whose last alert did: they name the streamers.
     if (((purpose === "live" || purpose === "member-live") && failing("twitch")) || (purpose === "video" && failing("youtube"))) continue;
-    // A test clears these three (runTest), when it posts in their channel.
-    const test = ["live", "member-live", "test", "member-test"].includes(purpose) && (kind === "other" || TESTABLE.includes(kind)) && (channel ? state.testsIn(channel) : Boolean(settings.channel));
+    // Fixed words by purpose and kind, never the stored text: for kind other, the module's own two sentences are known
+    // (deliver.ts), and anything else is Discord's or a host's words.
+    const why = kind !== "other" ? kind : text === NO_ALERTS_CHANNEL ? "no_channel" : text === ALERT_FAILED ? "error" : "other";
+    // A test clears these (runTest), when it posts in their channel.
+    const test = ["live", "member-live", "test", "member-test"].includes(purpose) && TESTABLE.includes(why) && (channel ? state.testsIn(channel) : Boolean(settings.channel));
     const pick: ChannelPick = channel && channel === settings.memberChannel ? "members" : !channel || channel === settings.channel ? "alerts" : "any";
-    const line = ["live", "member-live", "video", "test", "member-test", "panel"].includes(purpose) ? PAGE.postProblem(purpose, kind, plain(text), { test, pick })
-      : plain(text) || (purpose === "ping-role" ? PAGE.pingRole : purpose === "notify-role" ? PAGE.notifyRole : PAGE.otherProblem);
+    const line = ["live", "member-live", "video", "test", "member-test", "panel"].includes(purpose) ? PAGE.postProblem(purpose, why, { test, pick })
+      : purpose === "ping-role" ? PAGE.pingRole : purpose === "notify-role" ? PAGE.notifyRole : purpose === "shorts" ? PAGE.shortsOver : PAGE.otherProblem;
     if (!server.some(found => found.line === line)) server.push({ id: `problem:${purpose}`, line, ...(channel ? { channel_id: channel } : {}), ...(test ? { can_test: true } : {}) });
   }
   return { server, channels };
@@ -253,7 +260,9 @@ async function channels(args: Args, who: PageCaller, ctx: Ctx, core: StreamsCore
       const held = row.state === "on" && row.skipped ? latest(log, row, ["held"]) : undefined;
       page.push({ ...result, ...bare({ member: row.member_id, member_id: row.member_id,
         held_line: row.state === "on" && row.skipped ? PAGE.heldLine(row.skipped) : undefined,
-        held_title: held?.title && row.skipped !== "unsafe" ? outside(held.title, 140) : undefined }),
+        // Only a title the AI checked (a topic hold); a role or 18+ hold says it isn't shown.
+        held_title: held?.title && row.skipped === "topic" ? outside(held.title, 140) : undefined,
+        held_title_line: row.state === "on" && row.skipped ? PAGE.titleHidden(row.skipped) || undefined : undefined }),
         ...(row.state === "blocked" ? { blocked: true, blocked_line: PAGE.blockedLine(Math.max(1, Math.ceil((row.added_at + BLOCK_MS - now) / DAY))) } : {}) });
       continue;
     }
@@ -289,7 +298,7 @@ async function history(args: Args, who: PageCaller, ctx: Ctx) {
     id: entry.id, at: entry.at, kind: entry.kind, tag: PAGE.tag[entry.kind === "video" && entry.short ? "short" : entry.kind], tone: tone[entry.kind],
     name: outside(entry.name || entry.key, 60), detail: entry.member ? PAGE.memberDetail : PAGE.platform[entry.platform], line: historyLine(entry),
     // A held stream's title shows too, so staff can judge the call, but not one held as against the rules.
-    title: (["live", "ended", "video"].includes(entry.kind) || (entry.kind === "held" && entry.why !== "unsafe")) && entry.title ? outside(entry.title, 140) : undefined,
+    title: (["live", "ended", "video"].includes(entry.kind) || (entry.kind === "held" && entry.why === "topic")) && entry.title ? outside(entry.title, 140) : undefined,
     channel_id: entry.kind === "failed" ? entry.channel : undefined,
     ...(["live", "video"].includes(entry.kind) && entry.channel && entry.alert ? { alert_channel: entry.channel, alert_id: entry.alert } : {}),
   })) };
@@ -345,9 +354,9 @@ const ping = (role: string | null) => role ? roleMention(role) : PING_EVERYONE ?
 // Every channel and role a method takes is checked here, to be this server's: the page API checks a picker Field's
 // value only where the bot's page declares that Field, and a bot can have these methods without the page (an owner can
 // delete it). core.checkSettingIn against the setting of that kind: an id it holds costs no read, a new one one listing.
-async function serverIds(who: PageCaller, core: StreamsCore, channel: string | null, role: string | null, held: readonly (string | null)[] = []) {
-  if (channel && !held.includes(channel) && !(await core.checkSettingIn(who.guild.id, "channel", channel)).ok) who.refuse(PAGE.pickChannel);
-  if (role && !held.includes(role) && !(await core.checkSettingIn(who.guild.id, "pingRole", role)).ok) who.refuse(PAGE.pickRole);
+async function serverIds(who: PageCaller, core: StreamsCore, channel: string | null, role: string | null, held: { channel?: string | null; role?: string | null } = {}) {
+  if (channel && channel !== held.channel && !(await core.checkSettingIn(who.guild.id, "channel", channel)).ok) who.refuse(PAGE.pickChannel);
+  if (role && role !== held.role && !(await core.checkSettingIn(who.guild.id, "pingRole", role)).ok) who.refuse(PAGE.pickRole);
 }
 async function add(args: Args, who: PageCaller, ctx: Ctx, core: StreamsCore) {
   if (typeof args.links !== "string" || args.links.length > 1_500) who.refuse(PAGE.reload);
@@ -368,7 +377,7 @@ async function edit(args: Args, who: PageCaller, ctx: Ctx, core: StreamsCore) {
   if (row.source === "member") who.refuse(PAGE.memberRow);
   const channel = snowflake(args.streams_where, who) ?? null, role = snowflake(args.streams_ping, who) ?? null, given = messageArg(args.message, who);
   // The row's own, saved before, were checked then.
-  await serverIds(who, core, channel, role, [row.post_channel, row.ping_role]);
+  await serverIds(who, core, channel, role, { channel: row.post_channel, role: row.ping_role });
   // The field starts with the server's line: left as it is, the channel keeps following the server's.
   const message = given === serverLine(row, await core.settings(guild)).trim() ? null : given;
   await saveRow(ctx, { ...row, post_channel: channel, ping_role: role, message });
@@ -389,9 +398,16 @@ async function run(args: Args, who: PageCaller, ctx: Ctx, core: StreamsCore) {
   const action = choice(args.action, ["test", "make_role"] as const, who), guild = who.guild.id;
   if (action === "make_role") {
     if (!NOTIFY_ME) who.refuse(PAGE.noMakeRole);
-    const made = await joinRole(ctx, guild), role = made ? (await readRoles(ctx, guild)).find(role => role.id === made) : undefined;
-    if (role) who.refuse(PAGE.roleThere(outside(role.name, 60)));
-    if (!(await createPingRole(ctx, core, guild)).ok) who.refuse(PAGE.roleFailed);
+    // Whether the role it made is still there: when the roles can't be read, no second one (it fails closed).
+    const made = await joinRole(ctx, guild);
+    if (made) {
+      let roles;
+      try { roles = await ctx.discord.listRoles(guild); } catch (error) { who.refuse(PAGE.roleFailed[roleCause(error)]!); }
+      const role = roles.find(found => found.id === made);
+      if (role) who.refuse(PAGE.roleThere(outside(role.name, 60)));
+    }
+    const result = await createPingRole(ctx, core, guild);
+    if (!result.ok) who.refuse(PAGE.roleFailed[result.cause]!);
     return { done: PAGE.roleMade };
   }
   // The only refusal: a refusal undoes the method's writes, and a test that ran keeps its own (the wait, core's count
@@ -436,6 +452,8 @@ async function settings(args: Args, who: PageCaller, ctx: Ctx, core: StreamsCore
     if (!checked.ok) who.refuse(plain(checked.words) || PAGE.settingBad(setting.label));
     if (JSON.stringify(checked.value) !== JSON.stringify(current[key])) { values[key] = checked.value; changed.push(key); }
   }
+  // In an others' server, Shorts count against others' half (setup.ts shortsOverShare): refused past it, before a save.
+  if (changed.includes("shorts") && values.shorts === true && await shortsOverShare(ctx, guild)) who.refuse(PAGE.shortsOver);
   for (const key of changed) {
     try { await core.setSetting(guild, key, values[key] as StreamsSettings[SettingKey]); }
     catch { who.refuse(PAGE.settingBad(SETTINGS[key].label)); }
@@ -455,7 +473,7 @@ const text300: JsonSchema = { type: "string", maxLength: 300 }, text200: JsonSch
 const paging: Record<string, JsonSchema> = { page: { type: "integer", minimum: 1, maximum: 1_000 }, limit: { type: "integer", minimum: 1, maximum: 50 }, q: { type: "string", maxLength: 100 } };
 const listOutput = (row: JsonSchema) => object({ rows: array(row), total: integer });
 const emptyList = { rows: [], total: 0 };
-const channelRow: JsonSchema = object({ ...fields(string, "id key name platform platform_name handle_line status status_tone post_channel ping_role trouble_line alert_channel alert_id title game last_title message_hint member member_id held_line held_title blocked_line"),
+const channelRow: JsonSchema = object({ ...fields(string, "id key name platform platform_name handle_line status status_tone post_channel ping_role trouble_line alert_channel alert_id title game last_title message_hint member member_id held_line held_title held_title_line blocked_line"),
   last_at: integer, live: boolean, blocked: boolean }, ["id", "key", "name", "platform", "platform_name", "handle_line", "status", "status_tone"]);
 const historyRow: JsonSchema = object({ ...fields(string, "id kind tag tone name detail line title channel_id alert_channel alert_id"), at: integer },
   ["id", "at", "kind", "tag", "tone", "name", "detail", "line"]);

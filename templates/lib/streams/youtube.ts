@@ -8,7 +8,7 @@ import { errorText, isBusy } from "../core/index.ts";
 import { FEATURED, YT_BURST_MS, YT_FRESH, YT_MAX_POSTS } from "./config.ts";
 import { SETTINGS, type StreamsCore } from "./settings.ts";
 import { anyFollow, anyShorts, followedKeys, rowsFor, saveRow, type Channel } from "./store.ts";
-import { fanOut, featuredRows, later, stopHearing, systemChannel, type Video } from "./deliver.ts";
+import { fanOut, featuredRows, later, NO_ALERTS_CHANNEL, stopHearing, systemChannel, type Video } from "./deliver.ts";
 import { checkPingRole, joinRole, notifyRole, pingFor } from "./pings.ts";
 import { feedUrl, fillLine, readFeedUrl, safe, videoOf, type FeedKind } from "./links.ts";
 import { moreVideos, videoPost } from "./views.ts";
@@ -68,7 +68,7 @@ export async function postVideo(ctx: Ctx, core: StreamsCore, row: Channel, video
   if (!posted.ok && posted.problem === "busy") return later(core, guild, { action: "video", channel: row.key, video }, 30_000);
   // The bot was removed from the server: its rows and watches go, and there is no row left to save.
   if (!posted.ok && await leftServer(ctx, guild, posted.problem)) return;
-  if (!posted.ok && posted.problem === "no_channel") await core.problem(guild, "video", "Pick an Alerts channel on this page.");
+  if (!posted.ok && posted.problem === "no_channel") await core.problem(guild, "video", NO_ALERTS_CHANNEL);
   if (posted.ok && mention) row.last_ping_at = now;
   await saveRow(ctx, row);
   await logEvent(ctx, guild, { platform: "youtube", key: row.key, name: row.name, channel: channel ?? undefined,
@@ -102,8 +102,11 @@ async function moreLine(ctx: Ctx, core: StreamsCore, row: Channel, channel: stri
  * the channel feed when that 404s, then a watch. A channel the bot watches already needs neither. Its name, or what to
  * say instead.
  */
-export async function startWatching(ctx: Ctx, id: string): Promise<{ name: string | null } | { refused: string }> {
+export async function startWatching(ctx: Ctx, id: string, spend?: () => Promise<string | null>): Promise<{ name: string | null } | { refused: string }> {
   if (await ctx.shared.kv.get(stateKey(id))) return { name: null };
+  // The reads below are a lookup of the server's (Add channels counts them): the words when they're used up.
+  const wait = spend ? await spend() : null;
+  if (wait) return { refused: wait };
   let feed: FeedState["feed"] = "uploads";
   let items;
   try {
@@ -134,6 +137,8 @@ function youtubeDown(error: unknown): string {
 /** Why a watch was refused: camel's 20 feeds a bot, its owner's 100, or YouTube being down. */
 async function feedCapText(ctx: Ctx, error: unknown): Promise<string> {
   if (!/Feed limit/i.test(errorText(error))) return youtubeDown(error);
+  // In a server the owner doesn't run, without the owner's counts.
+  if (ctx.othersServer === true) return "The bot can't follow more channels right now. Ask its owner.";
   const watched = await ctx.feeds.list().catch(() => []);
   return watched.length >= 20 ? "This bot follows 20 YouTube feeds, the most camel allows. Remove a YouTube channel first."
     : "Your bots follow 100 feeds together, the most camel allows.";
@@ -291,6 +296,11 @@ export async function channelOfHandle(ctx: Ctx, handle: string): Promise<{ id: s
   const key = ctx.secrets.YOUTUBE_KEY;
   if (!key) return undefined;
   const response = await ctx.fetch(`https://www.googleapis.com/youtube/v3/channels?part=snippet&forHandle=${encodeURIComponent(`@${handle}`)}&key=${key}`);
+  if (response.status === 403) {
+    // A day's quota spent is a 403 too: it isn't the key's fault, and it comes back tomorrow.
+    const said = await response.json<{ error?: { errors?: Array<{ reason?: string }> } }>().catch(() => null);
+    if (said?.error?.errors?.some(one => /quotaExceeded|dailyLimitExceeded/.test(one.reason ?? ""))) throw new Error("the YouTube key's quota for today is used up");
+  }
   if (response.status === 400 || response.status === 401 || response.status === 403) throw new Error(`YouTube refused the YOUTUBE_KEY (${response.status}): its owner can save a new one, or paste the channel's ID`);
   if (!response.ok) throw new Error(`YouTube answered ${response.status}`);
   const found = (await response.json<{ items?: Array<{ id: string; snippet?: { title?: string } }> }>()).items?.[0];

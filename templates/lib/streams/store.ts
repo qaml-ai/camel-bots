@@ -30,7 +30,7 @@ export interface Channel {
   /** The live alert: its message, channel and first line (kept as posted, so edits never ping). */
   alert_id: string | null; alert_channel: string | null; alert_line: string | null;
   last_ping_at: number | null; burst_at: number | null; burst_n: number; burst_message: string | null;
-  skipped: "unsafe" | "topic" | "mature" | "role" | null; shorts: number;
+  skipped: "unsafe" | "topic" | "mature" | "role" | "unchecked" | null; shorts: number;
 }
 
 /** A new row, before it is saved. */
@@ -103,15 +103,6 @@ export async function counts(ctx: Ctx, guild: string): Promise<{ server: number;
   return row ?? { server: 0, members: 0 };
 }
 
-/**
- * Whether this event's server is one the bot's owner doesn't run: camel's `othersServer` (a public link's server, or a
- * stranger's on the owner's own app), or `addedByPublicLink` until that name lands (roblox reads it the same way).
- */
-export function othersServer(ctx: Ctx): boolean {
-  const flags = ctx as Ctx & { othersServer?: unknown; addedByPublicLink?: unknown };
-  return typeof flags.othersServer === "boolean" ? flags.othersServer : flags.addedByPublicLink === true;
-}
-
 /** Others' servers that added a follow (`streams:others:<guild>`, shared kv): their rows share one pool. */
 const othersPrefix = "streams:others:";
 /** What all others' servers follow together: YouTube feeds (a channel with Shorts is 2) and Twitch channels. */
@@ -129,7 +120,7 @@ async function othersPool(ctx: Ctx): Promise<{ feeds: number; twitch: number }> 
  * server as one, for the pool's count, before it counts.
  */
 export async function overShare(ctx: Ctx, guild: string, platform: Platform, cost = 1): Promise<boolean> {
-  if (!othersServer(ctx)) return false;
+  if (ctx.othersServer !== true) return false;
   if (!(await ctx.shared.kv.get(`${othersPrefix}${guild}`))) await ctx.shared.kv.set(`${othersPrefix}${guild}`, { at: Date.now() });
   const pool = await othersPool(ctx);
   return platform === "twitch" ? pool.twitch + cost > OTHERS_SHARE.twitch : pool.feeds + cost > OTHERS_SHARE.feeds;

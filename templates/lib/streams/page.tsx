@@ -209,13 +209,14 @@ export default (
           <Person name={row.name} detail={row.handle_line} />
           <Text tone="warning" when={row.held_line}>{row.held_line}</Text>
           <Text quote when={row.held_title}>{row.held_title}</Text>
+          <Text size="sm" tone="muted" when={row.held_title_line}>{row.held_title_line}</Text>
           <Text tone="muted" when={row.blocked_line}>{row.blocked_line}</Text>
           <Text tone="warning" when={row.trouble_line}>{row.trouble_line}</Text>
           <Section title="Status" fact>
             <Tag text={row.status} tone={row.status_tone} />
           </Section>
           <Section title="Member" fact>
-            <Text>{row.member}</Text>
+            <Text format="user">{row.member}</Text>
           </Section>
           <Section title="Posts in" fact when={row.post_channel}>
             <Text format="channel">{row.post_channel}</Text>

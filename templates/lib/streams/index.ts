@@ -98,7 +98,9 @@ export default defineModule({
 
   async sweep(sweep, ctx, core) {
     if (TWITCH) await liveSafetyNet(ctx, core);
-    if (!sweep.daily) return;
+    // The daily work is bot-wide, all in the shared store: once a day, in the shared sweep (a one-database bot's only
+    // sweep), never again in each server's under per-server storage.
+    if (!sweep.daily || ctx.shared.sql !== ctx.sql) return;
     await ctx.shared.sql.exec("delete from streams_channels where state = 'blocked' and added_at < ?", Date.now() - BLOCK_MS);
     // A code's kv row is one delete each: a pile started by a raid waits for the next day rather than eat the sweep.
     for (const { key, value } of await ctx.shared.kv.list<{ at?: number }>("streams:proof:")) {
@@ -107,12 +109,9 @@ export default defineModule({
     }
     if (TWITCH) await dailyTwitch(ctx, core);
     await dailyFeeds(ctx, core);
-    // The history log is every server's, in the shared store: cut once a day, in the shared sweep (a one-database bot's
-    // only sweep), not again in each server's. Last and on its own, so a failure here undoes only the cut.
-    if (ctx.shared.sql === ctx.sql) {
-      try { await ctx.shared.sql.transaction(() => pruneLog(ctx, Date.now())); }
-      catch (error) { core.log(`couldn't cut the history log: ${errorText(error)}`); }
-    }
+    // The history log's cut: last and on its own, so a failure here undoes only the cut.
+    try { await ctx.shared.sql.transaction(() => pruneLog(ctx, Date.now())); }
+    catch (error) { core.log(`couldn't cut the history log: ${errorText(error)}`); }
   },
 
   // The four member settings hide while members can't link their own channels.
