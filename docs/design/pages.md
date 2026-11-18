@@ -953,10 +953,12 @@ every kind but threads, as before, and a bot config setting's kinds never includ
   with the usual words. The read keeps the list's rule: at most once per id, app and server every 5 seconds however many
   ask, a read under way or one that ended in that time answering the others, its failure too; the same waits. A call's
   thread fields may name at most 25 ids the list lacks between them (all one Field's `multiple` holds; past it, the
-  field that passed 25 has the usual refusal and nothing is read, `limit_hit` `page_thread_checks`), and they cost the
-  viewer one of their page budget each, taken before any is read, as people are (security review of threads, M1). The
-  ids are read one at a time, and the first that isn't a thread stops the check. A preview checks against the test
-  server's channels only.
+  field that passed 25 has the usual refusal and nothing is read, `limit_hit` `page_thread_checks`). Each one the
+  check can't answer from memory (a read of the last 5 seconds, or a refusal kept a minute) costs the viewer one of
+  their page budget, taken before any is read (security review of threads, M1); one it can is free, as a person already
+  found is, so a live preview read again every half second doesn't run the budget out (code review, M1). The ids are
+  read one at a time, and the first that isn't a thread stops the check. A preview checks against the test server's
+  channels only.
 - **Its refusals** (security review of threads, H1). Another server's channel, or a thread under a channel the app
   can't view, is Discord's 403 Missing Access (code 50001): the usual refusal, and it counts against the node's
   address (`src/discord/invalid-requests.ts`). The read is the bot's page traffic (`<bot>:page`, as the host's page

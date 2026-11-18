@@ -503,6 +503,7 @@ export class PageRoutes {
       const emojis = fields.flatMap(({ field, value }) => field.type === "emoji" && pageEmojiId(value) ? [pageEmojiId(value)!] : []);
       const takesThreads = (field: (typeof fields)[number]["field"]) => !scope.preview && field.type === "channel" && !!field.channelTypes?.includes("thread");
       let threadsPaid = false;
+      const paid = new Set<string>();
       for (const { field, value } of fields) {
         const empty = field.multiple && !(value as unknown[]).length;
         if (field.type === "channel" && !empty) {
@@ -512,7 +513,8 @@ export class PageRoutes {
           // follows. A preview's channels are the test server's.
           if (takesThreads(field) && !threadsPaid) {
             // Once a call, before any is read: the ids its thread fields name that the list lacks, at most
-            // PICKER_THREAD_CHECKS (past it, that field's usual refusal), each paid for from the viewer's page budget.
+            // PICKER_THREAD_CHECKS (past it, that field's usual refusal). Each one the check's memory can't answer is
+            // paid for from the viewer's page budget; one it can is free, as people already known are (`present`).
             threadsPaid = true;
             const unlisted = new Set<string>();
             for (const { field: other, value: held } of fields) if (takesThreads(other)) {
@@ -522,11 +524,16 @@ export class PageRoutes {
                 refuse(pagePickerProblem(other, held, targets), other.name);
               }
             }
-            if (unlisted.size) this.guard.take(bot, session.user.id, unlisted.size);
+            if (unlisted.size) {
+              const known = await serverList(() => this.bots.pickerThreadsKnown(event.guild, bot, [...unlisted]));
+              for (const id of unlisted) if (!known.has(id)) paid.add(id);
+              if (paid.size) this.guard.take(bot, session.user.id, paid.size);
+            }
           }
           if (takesThreads(field)) for (const id of field.multiple ? value as string[] : [value as string]) {
             if (channels.some(channel => channel.id === id)) continue;
-            if (!await serverList(() => this.bots.pickerThread(event.guild, bot, id, waiting))) break;
+            // A free one whose memory ended since is charged as its request goes out, as before.
+            if (!await serverList(() => this.bots.pickerThread(event.guild, bot, id, waiting, paid.has(id) ? undefined : spend))) break;
             targets.channels = channels = [...channels, { id, kind: "thread" }];
           }
         }

@@ -660,7 +660,7 @@ test("a saved thread passes a page call where the Field takes threads, and the m
   const reads = threadDiscord(fake, { [THREAD]: [11, G], [ARCHIVED]: [12, G], [ELSEWHERE]: [11, OTHER_G], [TEXT]: [0, G], [FRESH]: [11, G], [FIRST]: [11, G], [SECOND]: [10, G], [AFTER]: [11, G] });
   const real = new Bots({ db: {}, rest: new DiscordRest({ token: "t", baseUrl: fake.url, maxRetries: 0 }), admin: { directory: { bot: async () => ({}) } } } as any);
   const { state, bots, call } = serving();
-  Object.assign(bots, { pickerThread: real.pickerThread.bind(real) });
+  Object.assign(bots, { pickerThread: real.pickerThread.bind(real), pickerThreadsKnown: real.pickerThreadsKnown.bind(real) });
   const takes = { channelTypes: { lit: ["text", "thread"] } };
   state.pages = [tree({ t: "Page", c: [form(field("chat", "channel", takes), field("many", "channel", { ...takes, multiple: { lit: true } }),
     field("only", "channel", { channelTypes: { lit: ["thread"] } }), field("plain", "channel"), field("texts", "channel", { channelTypes: { lit: ["text"] } }),
@@ -770,7 +770,7 @@ test("a thread check's refusals are the bot's page traffic for the invalid-reque
   assert.equal(reads(), 41);
   // Through the page routes, a held check is today's refusal on its field, and the method doesn't run.
   const { state, bots, call } = serving();
-  Object.assign(bots, { pickerThread: real.pickerThread.bind(real) });
+  Object.assign(bots, { pickerThread: real.pickerThread.bind(real), pickerThreadsKnown: real.pickerThreadsKnown.bind(real) });
   state.pages = [tree({ t: "Page", c: [form(field("chat", "channel", { channelTypes: { lit: ["text", "thread"] } }))] })];
   state.rights = "manager";
   const answer = await call({ chat: "300000000000000597" });
@@ -788,7 +788,7 @@ test("a call checks at most 25 ids as threads, each paid for from the viewer's p
   const real = new Bots({ db: {}, rest: new DiscordRest({ token: "t", baseUrl: fake.url, maxRetries: 0 }), admin: { directory: { bot: async () => ({}) } } } as any);
   const serve = () => {
     const served = serving();
-    Object.assign(served.bots, { pickerThread: real.pickerThread.bind(real) });
+    Object.assign(served.bots, { pickerThread: real.pickerThread.bind(real), pickerThreadsKnown: real.pickerThreadsKnown.bind(real) });
     const takes = { channelTypes: { lit: ["text", "thread"] } };
     served.state.pages = [tree({ t: "Page", c: [form(field("many", "channel", { ...takes, multiple: { lit: true } }), field("chat", "channel", takes))] })];
     served.state.rights = "manager";
@@ -901,7 +901,7 @@ test("Discord's 403 Missing Access, for another server's channel or a thread und
   t.mock.method(Date, "now", () => realNow() + offset);
   const real = new Bots({ db: {}, rest: new DiscordRest({ token: "t", baseUrl: fake.url, maxRetries: 0 }), admin: { directory: { bot: async () => ({}) } } } as any);
   const { state, bots, call } = serving();
-  Object.assign(bots, { pickerThread: real.pickerThread.bind(real) });
+  Object.assign(bots, { pickerThread: real.pickerThread.bind(real), pickerThreadsKnown: real.pickerThreadsKnown.bind(real) });
   const takes = { channelTypes: { lit: ["text", "thread"] } };
   state.pages = [tree({ t: "Page", c: [form(field("chat", "channel", takes), field("many", "channel", { ...takes, multiple: { lit: true } }))] })];
   state.rights = "manager";
@@ -918,4 +918,34 @@ test("Discord's 403 Missing Access, for another server's channel or a thread und
   offset += 60_000;
   assert.deepEqual(said(await call({ chat: FOREIGN })), refusal("chat"));
   assert.equal(asked(FOREIGN), 2, "then once more");
+});
+
+test("a call pays only for the thread ids the check's memory can't answer: a Form with a live preview and 10 saved threads edits for 10 seconds without a 429 (code review M1)", async t => {
+  const fake = await new FakeRest().start();
+  t.after(() => fake.stop());
+  const saved = Array.from({ length: 10 }, (_, i) => String(200000000000003000n + BigInt(i)));
+  const reads = threadDiscord(fake, Object.fromEntries(saved.map(id => [id, [11, G] as [number, string]])));
+  // The clock moves only as the test says, so the 5 seconds' edges and the budget's refill are exact.
+  const base = Date.now();
+  let offset = 0;
+  t.mock.method(Date, "now", () => base + offset);
+  const real = new Bots({ db: {}, rest: new DiscordRest({ token: "t", baseUrl: fake.url, maxRetries: 0 }), admin: { directory: { bot: async () => ({}) } } } as any);
+  const { state, bots, call, read } = serving();
+  Object.assign(bots, { pickerThread: real.pickerThread.bind(real), pickerThreadsKnown: real.pickerThreadsKnown.bind(real) });
+  // The Form's live preview: its fetch gets the Form's field checks (pageLiveMethods), and is read again as people edit.
+  const live = { t: "Message", p: { of: { data: 0, path: [] }, live: { lit: true } } } as unknown as PageNode;
+  state.pages = [tree({ t: "Page", c: [form(field("chat", "channel", { channelTypes: { lit: ["text", "thread"] }, multiple: { lit: true } }), live)] })];
+  state.rights = "manager";
+  // Every half second for 10 seconds, then Save: each thread is new to the check's memory once every 5 seconds.
+  for (let i = 0; i < 20; i++, offset += 500) {
+    const answer = await read({ fetches: [{ name: "messages", args: { chat: saved } }] });
+    assert.deepEqual([answer.status, answer.body[0]?.ok], [200, true], `refresh ${i}: ${JSON.stringify(answer.body)}`);
+  }
+  assert.equal((await call({ chat: saved })).status, 200, "and Save");
+  assert.equal(reads().length, saved.length * 3, "Discord was asked about each once in each 5 seconds");
+  // What the memory answers: a read of the last few seconds, or a refusal lookupChannel keeps for a minute.
+  const MISSING = "200000000000003099";
+  assert.equal(await real.pickerThread(G, "pages", MISSING), false);
+  offset += PICKER_REREAD_MS + 1;
+  assert.deepEqual([...await real.pickerThreadsKnown(G, "pages", [MISSING, saved[0]!])], [MISSING], "a found thread only for a few seconds");
 });

@@ -16,7 +16,7 @@ import {
   type AppProfileInput, type ProfileInput, type AppRecord, type DiscordAdmin, type DiscordRest, type MadeWithRemoval, type PgBotDirectory,
 } from "../discord/index.ts";
 import { bundleBot, BundleError, BUNDLE_LIMITS, loadScript, typecheck, type CodeExecutor } from "../runtime/index.ts";
-import { lookupChannel } from "../discord/channel-lookups.ts";
+import { lookupChannel, lookupRefused } from "../discord/channel-lookups.ts";
 import { AgentRefusedError, DefinitionLimitError, type PreviewTurn } from "../app/agents.ts";
 import { Feeds } from "../app/feeds.ts";
 import type { Dispatched, Dispatcher, PreviewQueryResult } from "../app/dispatcher.ts";
@@ -3387,17 +3387,19 @@ export class Bots {
    * of the channel, through the bot's app as `listGuildChannels` reads, under the lists' rule (`reread`): at most once
    * per id, app and server in PICKER_REREAD_MS whoever asks, a read under way or one that ended in that time answering
    * the others, its failure too. Gone, not the app's to see, or not an id: false. Discord failing is channelsError's
-   * answer. The caller pays for it before it asks (PageRoutes.checkFields, PICKER_THREAD_CHECKS).
+   * answer. The caller pays before it asks for an id `pickerThreadsKnown` can't answer (PageRoutes.checkFields,
+   * PICKER_THREAD_CHECKS); `spend`, for one it could, is told of a request its read sends after all (that memory ended
+   * between the two).
    *
    * Another server's channel is a 403, which counts against the node's address (invalid-requests.ts). So the read is the
    * bot's page traffic (`<bot>:page`, as the host's page lookups are), and the guard holds that bot's checks long before
    * the node's ceiling; a held read is false too. And it goes through `lookupChannel`, which remembers a 403 or 404 for
    * a minute, whoever asks: an id refused once isn't asked again in that time.
    */
-  async pickerThread(guild: string, bot: string, id: string, waiting?: () => void): Promise<boolean> {
+  async pickerThread(guild: string, bot: string, id: string, waiting?: () => void, spend?: () => void): Promise<boolean> {
     const app = (await this.deps.admin.directory.bot(bot))?.app ?? null;
-    return this.reread(`thread:${app ?? ""}:${guild}:${id}`, async () => {
-      const rest = pickerRest(await this.restOf(app)).within({ who: () => `${bot}:page` });
+    return this.reread(threadKey(app, guild, id), async () => {
+      const rest = pickerRest(await this.restOf(app), spend).within({ who: () => `${bot}:page` });
       let channel: { type?: number; guild_id?: string };
       try { channel = await lookupChannel<{ type?: number; guild_id?: string }>(rest, bot, id); }
       catch (error) {
@@ -3406,6 +3408,17 @@ export class Bots {
       }
       return channel.type !== undefined && THREAD_TYPES.has(channel.type) && channel.guild_id === guild;
     }, waiting);
+  }
+
+  /**
+   * Which of `ids` `pickerThread` can answer now without asking Discord: a read of the last PICKER_REREAD_MS, under way
+   * or ended (`reread`), or a refusal `lookupChannel` remembers. A page call pays only for the others, as `present`
+   * pays only for people it doesn't know.
+   */
+  async pickerThreadsKnown(guild: string, bot: string, ids: readonly string[]): Promise<Set<string>> {
+    const app = (await this.deps.admin.directory.bot(bot))?.app ?? null;
+    const { baseUrl } = await this.restOf(app), now = Date.now();
+    return new Set(ids.filter(id => (this.pickerReads.get(threadKey(app, guild, id))?.at ?? -Infinity) > now - PICKER_REREAD_MS || lookupRefused(baseUrl, bot, id, now)));
   }
 
   /**
@@ -3778,6 +3791,8 @@ async function offeredEmojis(guild: string, rest: DiscordRest, own: boolean): Pr
   return emojis.flatMap(emoji => emoji.name === null ? [] : [{ id: emoji.id, name: emoji.name, animated: emoji.animated === true }]);
 }
 export interface ConfigEmoji { id: string; name: string; animated: boolean }
+/** A thread check's key in `reread`: its id, app and server. */
+const threadKey = (app: string | null, guild: string, id: string) => `thread:${app ?? ""}:${guild}:${id}`;
 /** An active thread a page's channel field may offer (`configThreads`), under its parent channel. */
 export interface ConfigThread { id: string; name: string; parent: string }
 /** Discord's private thread type, among THREAD_TYPES. */
