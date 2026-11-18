@@ -88,11 +88,11 @@ export function checkSetting(module: AnyModule, key: string, value: unknown): Se
   if (!setting) return { ok: false, words: "That setting is gone." };
   if (typeof value === "string" && (TYPED.includes(setting.kind) || !value.trim())) {
     const typed = parseTyped(setting, value);
-    return "error" in typed ? { ok: false, words: typed.error } : { ok: true, value: typed.value };
+    return "error" in typed ? { ok: false, words: takes(setting.label, allowed(setting)) } : { ok: true, value: typed.value };
   }
   const many = setting.kind === "channels" || setting.kind === "roles";
   const clean = many && Array.isArray(value) && new Set(value).size > Math.min(setting.max ?? 25, 25) ? undefined : cleanValue(setting, value);
-  return clean === undefined ? { ok: false, words: `${setting.label}: ${allowed(setting)}.` } : { ok: true, value: clean };
+  return clean === undefined ? { ok: false, words: takes(setting.label, allowed(setting)) } : { ok: true, value: clean };
 }
 
 /**
@@ -109,7 +109,7 @@ export async function checkSettingIn(scope: Scope, module: AnyModule, guild: str
   const ids = Array.isArray(picked) ? picked as string[] : typeof picked === "string" ? [picked] : [];
   if (!ids.length) return checked;
   const discord = scope.ctx.discord;
-  const no: SettingCheck = { ok: false, words: `${setting.label}: ${allowedIn(setting)}.` };
+  const no: SettingCheck = { ok: false, words: takes(setting.label, allowedIn(setting)) };
   if (setting.kind === "channel" || setting.kind === "channels") {
     const types = setting.channelTypes?.length ? setting.channelTypes : null;
     const there = new Map((await discord.listChannels(guild)).map(channel => [channel.id, channel.type]));
@@ -139,6 +139,9 @@ function allowedIn(setting: Setting): string {
     default: return allowed(setting);
   }
 }
+
+/** A page's refusal for a setting, one plain sentence (no colon join): "Log channel takes a channel, or none." */
+const takes = (label: string, what: string) => `${label} takes ${what}.`;
 
 /** What a setting takes, as the end of a sentence for the person: "a channel, or none". */
 function allowed(setting: Setting): string {
