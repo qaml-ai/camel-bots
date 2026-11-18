@@ -985,3 +985,27 @@ test("a guard hold is no answer: it isn't kept for the next asker, and the node'
   assert.equal(await real.pickerThread(G, "other", OTHER), true);
   assert.deepEqual(reads(), [THREAD, OTHER]);
 });
+
+test("a FieldList's cells count toward a call's 25 thread checks, and their threads are checked as a Field's are (code review)", async t => {
+  t.mock.method(console, "log", () => {});
+  const fake = await new FakeRest().start();
+  t.after(() => fake.stop());
+  const threads = Array.from({ length: 26 }, (_, i) => String(200000000000004000n + BigInt(i)));
+  const reads = threadDiscord(fake, Object.fromEntries(threads.map(id => [id, [11, G] as [number, string]])));
+  const real = new Bots({ db: {}, rest: new DiscordRest({ token: "t", baseUrl: fake.url, maxRetries: 0 }), admin: { directory: { bot: async () => ({}) } } } as any);
+  const { state, bots, call } = serving();
+  Object.assign(bots, { pickerThread: real.pickerThread.bind(real), pickerThreadsKnown: real.pickerThreadsKnown.bind(real) });
+  const takes = { channelTypes: { lit: ["text", "thread"] } };
+  const rows: PageNode = { t: "FieldList", p: { name: { lit: "rows" } }, c: [field("where", "channel", takes)] };
+  state.pages = [tree({ t: "Page", c: [form(field("many", "channel", { ...takes, multiple: { lit: true } }), rows)] })];
+  state.rights = "manager";
+  // 24 in the Field and one in each of two rows: the cell that passes 25 has today's refusal, and nothing is read.
+  const over = await call({ many: threads.slice(0, 24), rows: [{ where: threads[24] }, { where: threads[25] }] });
+  assert.deepEqual([over.status, over.body.error.code, over.body.error.message, over.body.error.field], [400, "field_invalid", "That channel isn't in this server. Pick another.", "rows.1.where"]);
+  assert.deepEqual([reads().length, state.events.length], [0, 0]);
+  // 25 between them pass, each read once, and the method gets the rows as sent.
+  const args = { many: threads.slice(0, 23), rows: [{ where: threads[23] }, { where: threads[24] }] };
+  assert.deepEqual(await call(args), { status: 200, body: { ok: true, result: args } });
+  assert.deepEqual(new Set(reads()), new Set(threads.slice(0, 25)));
+  assert.equal(reads().length, 25);
+});
