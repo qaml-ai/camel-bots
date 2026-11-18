@@ -3,15 +3,21 @@
 // Actions check and change settings as /settings does and post as the log does (entries.ts).
 // copy.ts keeps the page's words (PAGE). The page never shows what a message said or a staff reason.
 import type { Ctx, Embed, JsonSchema } from "camel-bots";
-import { fitMessage, userMention, type ModuleUi, type PageCaller } from "../core/index.ts";
+import { fitMessage, plural, userMention, type ModuleUi, type PageCaller } from "../core/index.ts";
 import { LOG, PAGE, SERVER_CHANGES, agoWords } from "./copy.ts";
-import { ENTRY, GROUPS, GROUP_CHANNEL, accountMadeAt, messageLink, postWaiting, sendTest, settingsChanged, targetOf, waiting, type Group } from "./entries.ts";
+import { ENTRY, GROUPS, GROUP_CHANNEL, accountMadeAt, groupOn, messageLink, postWaiting, sendTest, settingsChanged, targetOf, waiting, type Group } from "./entries.ts";
 import { SETTINGS, type LogsCore, type LogsSettings } from "./settings.ts";
 
 const needs = ["manageServer"] as const;
-const MINUTE = 60_000, DAY = 86_400_000;
+const MINUTE = 60_000, HOUR = 3_600_000, DAY = 86_400_000;
 /** An entry posts within 5 seconds, or 30 when Discord is busy: one waiting a minute is stuck. */
 const STUCK_MS = MINUTE;
+/**
+ * Send a test entry, once a minute per server: one press posts in every log channel (up to 5), so a held-down button
+ * can't fill them. The cooldown is the server's (core.cooldown's person is this fixed key), so another manager waits
+ * too. A test that posts nothing is refused, which undoes the cooldown as well: after a fix, a manager can try at once.
+ */
+const TEST_COOLDOWN = MINUTE, TEST_KEY = "server";
 const SNOWFLAKE = /^\d{15,21}$/;
 /** The switches, each one setting. */
 const TOGGLES = ["logDeletes", "logEdits", "logRoles", "logServer"] as const;
@@ -32,50 +38,79 @@ function choice<T extends string>(value: unknown, choices: readonly T[], who: Pa
 const posted = (embeds: Embed[]) => JSON.parse(JSON.stringify(fitMessage({ embeds }))) as { embeds: Embed[] };
 
 /**
- * What each group's entries look like in the log: built by the log's own code (ENTRY), with the viewer as the person
- * and sample words (PAGE.sample). A join is a new account's unless the log takes everyone.
+ * What each group's entries look like in the log: built by the log's own code (ENTRY), with the viewer as the one who
+ * acts, a plain name (PAGE.sample.member) as the one acted on, and sample words. A join is a new account's unless the
+ * log takes everyone.
  */
 function samples(who: PageCaller, settings: LogsSettings, now: number): Record<Group, { embeds: Embed[] }> {
   const me = { id: SNOWFLAKE.test(who.user.id) ? who.user.id : idAt(now - 400 * DAY), name: bare(who.user.name) || LOG.someone };
-  const you = userMention(me.id), at = now - 5 * MINUTE, message = idAt(at), where = PAGE.sample.channel;
+  const you = userMention(me.id), them = PAGE.sample.member, at = now - 5 * MINUTE, message = idAt(at), where = PAGE.sample.channel;
   return {
     messages: posted([
       ENTRY.deleted({ id: message, user: me.id, name: me.name, text: PAGE.sample.deleted, at }, where),
       ENTRY.edited(messageLink(who.guild.id, who.guild.id, message), { user: me.id, name: me.name }, PAGE.sample.before, PAGE.sample.after, where),
     ]),
     joins: posted([ENTRY.member("join", me, settings.logJoins === "all" ? accountMadeAt(me.id) : now - 2 * DAY)]),
-    roles: posted([ENTRY.roles([LOG.gave(you, you, PAGE.sample.role)]), ENTRY.staff(PAGE.sample.timedOut, you, you, PAGE.sample.reason)]),
+    roles: posted([ENTRY.roles([LOG.gave(you, them, PAGE.sample.role)]), ENTRY.staff(PAGE.sample.timedOut, them, you, PAGE.sample.reason)]),
     server: posted([ENTRY.server(SERVER_CHANGES.channelCreate!, PAGE.sample.channelName, you)]),
   };
 }
 
-/** Every setting the page edits, where each group posts, why entries are stuck waiting, and the samples. SQL only. */
-async function overview(_args: Args, who: PageCaller, ctx: Ctx, core: LogsCore) {
-  const guild = who.guild.id, settings = await core.settings(guild), now = Date.now();
-  const alone = !core.module("moderation"), buffer = await waiting(ctx, guild);
-  const lines: { waiting_line?: string; problem_line?: string } = {};
-  if (settings.logChannel && buffer.count && now - buffer.oldest > STUCK_MS) {
-    lines.waiting_line = PAGE.waiting(buffer.count, agoWords(now - buffer.oldest));
-    // Why, under the waiting line: each channel the log posts in now, by its place on this page ("the channel for
-    // messages"), never core's text. A problem's channel id isn't needed: a channel change clears them (settingsChanged).
-    const purposes = new Set(["log", ...GROUPS.map(group => targetOf(settings, group)?.purpose)]);
-    const why = (await core.problems(guild))
-      .filter(problem => purposes.has(problem.purpose) && problem.kind !== "invalid")
-      .map(problem => PAGE.why(problem.kind, problem.purpose)).join(" ");
-    if (why) lines.problem_line = why;
-  }
+/**
+ * Every setting the page edits and where each group posts: the part of the overview a new server's page gets too
+ * (EMPTY, at the settings' defaults). A group's Post in shows only while the group is on: the Messages form with Keep
+ * message text for while logs is alone (`keep_shown`), else the one without it, under moderation's line (`keep_line`).
+ */
+function settingsPart(settings: LogsSettings, alone: boolean) {
   const own = Object.fromEntries(GROUPS.flatMap(group => {
     const channel = settings[GROUP_CHANNEL[group]];
     return channel ? [[GROUP_CHANNEL[group], channel]] : [];
   }));
+  const messages = groupOn(settings, "messages");
   return {
-    ready: true,
     ...(settings.logChannel ? { logChannel: settings.logChannel } : { unset_line: PAGE.unset }),
     logDeletes: settings.logDeletes, logEdits: settings.logEdits, logRoles: settings.logRoles, logServer: settings.logServer,
     logJoins: settings.logJoins, logSkip: settings.logSkip, keepText: settings.keepText,
-    keep_shown: alone, ...(alone ? {} : { keep_line: PAGE.keepModeration }),
+    keep_shown: messages && alone, ...(messages && !alone ? { keep_line: PAGE.keepModeration } : {}),
+    joins_on: groupOn(settings, "joins"),
     ...Object.fromEntries(GROUPS.map(group => [`${group}_to`, settings[GROUP_CHANNEL[group]] ? "own" : "log"])), ...own,
-    waiting: buffer.count, ...lines,
+  };
+}
+
+/** A setting's default, as core.settings gives it before anything is saved. */
+const defaultOf = (setting: (typeof SETTINGS)[Key]): unknown => "default" in setting ? setting.default : setting.kind === "channels" ? [] : null;
+/** Logs' settings before anything is saved. */
+const DEFAULTS = Object.fromEntries(Object.entries(SETTINGS).map(([key, setting]) => [key, defaultOf(setting)])) as LogsSettings;
+/**
+ * A new server's page, before the log's tables exist (nothing happened there yet): every setting at its default, no
+ * log channel with what to do, nothing waiting. Logs alone is assumed (both Keep message text for start at a day; with
+ * moderation the method refuses only a change to logs' own). No samples: they show the viewer, unknown here.
+ */
+const EMPTY = { waiting: 0, ...settingsPart(DEFAULTS, true) };
+
+/**
+ * Every setting the page edits, where each group posts, what the log's channels refused (core.problems, each with its
+ * channel's id), entries stuck waiting, and the samples. SQL only.
+ */
+async function overview(_args: Args, who: PageCaller, ctx: Ctx, core: LogsCore) {
+  const guild = who.guild.id, settings = await core.settings(guild), now = Date.now();
+  const buffer = await waiting(ctx, guild);
+  const lines: { waiting_line?: string } = {};
+  if (settings.logChannel && buffer.count && now - buffer.oldest > STUCK_MS) lines.waiting_line = PAGE.waiting(buffer.count, agoWords(now - buffer.oldest));
+  // What to fix, while entries wait or not: the channels the log posts in now (the server log, each group's that is on),
+  // in PAGE.why words by their place on this page, never core's text. An invalid message isn't the channel's fault
+  // (flush clears those). The channel shows by its id (format="channel": its name only to a viewer who may see it).
+  const problems: Array<{ text: string; channel?: string }> = [];
+  if (settings.logChannel) {
+    const purposes = new Set(["log", ...GROUPS.filter(group => groupOn(settings, group)).map(group => targetOf(settings, group)!.purpose)]);
+    for (const problem of await core.problems(guild)) {
+      if (!purposes.has(problem.purpose) || problem.kind === "invalid") continue;
+      problems.push({ text: PAGE.why(problem.kind, problem.purpose), ...(problem.channel ? { channel: problem.channel } : {}) });
+    }
+  }
+  return {
+    ...settingsPart(settings, !core.module("moderation")),
+    waiting: buffer.count, ...lines, ...(problems.length ? { problems } : {}),
     samples: samples(who, settings, now),
   };
 }
@@ -111,19 +146,24 @@ async function settingsMethod(args: Args, who: PageCaller, ctx: Ctx, core: LogsC
       values.logChannel = args.logs_logChannel;
       done = settings.logChannel ? PAGE.logMoved : PAGE.logStarted;
     } else {
-      // A channel hidden by "Post in" isn't sent (showIf): the server log then.
-      const ownChannel = choice(args.post, ["log", "own"] as const, who) === "own";
-      const picked = args[`logs_${GROUP_CHANNEL[group]}`];
-      if (ownChannel && typeof picked !== "string") who.refuse(PAGE.refusal.pickChannel);
-      values[GROUP_CHANNEL[group]] = ownChannel ? picked : null;
-      if (group === "joins") values.logJoins = choice(args.logJoins, ["new", "all", "off"] as const, who);
-      if (group === "messages" && args.logs_logSkip !== undefined) values.logSkip = args.logs_logSkip;
-      if (group === "messages" && args.logs_keepText !== undefined) {
-        // With moderation in the bot, its own Keep message text for is used, and the page doesn't offer this one.
-        if (core.module("moderation")) who.refuse(PAGE.refusal.keepModeration);
-        values.keepText = args.logs_keepText;
+      // A group's Post in (`post`, and its channel unless "The server log": a channel hidden by showIf isn't sent).
+      // The joins choice is a form of its own, which sends no `post`; an older tab sent both together.
+      const joins = group === "joins" && args.logJoins !== undefined ? choice(args.logJoins, ["new", "all", "off"] as const, who) : undefined;
+      const post = args.post === undefined && joins ? undefined : choice(args.post, ["log", "own"] as const, who);
+      if (post) {
+        const picked = args[`logs_${GROUP_CHANNEL[group]}`];
+        if (post === "own" && typeof picked !== "string") who.refuse(PAGE.refusal.pickChannel);
+        values[GROUP_CHANNEL[group]] = post === "own" ? picked : null;
       }
-      done = group === "joins" && values.logJoins === "off" ? PAGE.savedOff : PAGE.saved(group, ownChannel);
+      if (joins) values.logJoins = joins;
+      if (group === "messages" && args.logs_logSkip !== undefined) values.logSkip = args.logs_logSkip;
+      // With moderation in the bot, its own Keep message text for is used: a change to logs' own is refused (a tab from
+      // before moderation, or a new server's page, still sends it unchanged).
+      if (group === "messages" && args.logs_keepText !== undefined) {
+        if (core.module("moderation") && args.logs_keepText !== settings.keepText) who.refuse(PAGE.refusal.keepModeration);
+        if (!core.module("moderation")) values.keepText = args.logs_keepText;
+      }
+      done = joins === "off" ? PAGE.savedOff : post ? PAGE.saved(group, post === "own") : PAGE.joinsSaved(joins!, settings.logChannel !== null);
     }
   }
   const changed = new Map<Key, LogsSettings[Key]>();
@@ -131,12 +171,21 @@ async function settingsMethod(args: Args, who: PageCaller, ctx: Ctx, core: LogsC
     // A channel is checked to be one of this server's too (checkSettingIn); the rest by shape, as /settings checks them.
     const kind = SETTINGS[key].kind;
     const checked = kind === "channel" || kind === "channels" ? await core.checkSettingIn(guild, key, value) : core.checkSetting(key, value);
-    if (!checked.ok) return who.refuse(PAGE.refusal.value(SETTINGS[key].label));
+    if (!checked.ok) return who.refuse(refusalFor(key));
     if (JSON.stringify(settings[key]) !== JSON.stringify(checked.value)) changed.set(key, checked.value);
   }
   for (const [key, value] of changed) await core.setSetting(guild, key, value);
   if (changed.size) await settingsChanged(guild, [...changed.keys()], ctx, core);
   return { done: action === "save" && !changed.size ? PAGE.nothing : done };
+}
+
+/** Why a value was refused, in the page's words: a channel the bot can't find, a time out of range, else an old tab's. */
+function refusalFor(key: Key): string {
+  const kind = SETTINGS[key].kind;
+  if (kind === "channel") return PAGE.refusal.channel;
+  if (kind === "channels") return PAGE.refusal.channels;
+  if (key === "keepText") return PAGE.refusal.keep(plural(SETTINGS.keepText.min / HOUR, "hour"), plural(SETTINGS.keepText.max / DAY, "day"));
+  return PAGE.refusal.reload;
 }
 
 /** Post them now (`now`) or Send a test entry (`test`), as the log posts (entries.ts). Never Discord's own words. */
@@ -145,6 +194,9 @@ async function postMethod(args: Args, who: PageCaller, ctx: Ctx, core: LogsCore)
   const guild = who.guild.id, action = choice(args.action, ["now", "test"] as const, who);
   if (!(await core.settings(guild)).logChannel) who.refuse(PAGE.refusal.noLog);
   if (action === "test") {
+    // Before anything posts: within the minute, the done words say when, and nothing is sent.
+    const wait = await core.cooldown(guild, TEST_KEY, "test", TEST_COOLDOWN);
+    if (wait > 0) return { done: PAGE.testWait(Math.max(1, Math.ceil(wait / 1000))) };
     const result = await sendTest(core, guild, who.user.id), first = result.refused[0];
     // Nothing sent: refused, which undoes the counted refusals (a test changes nothing).
     if (!result.sent) who.refuse(first ? PAGE.why(first.problem, first.purpose) : PAGE.refusal.busy);
@@ -180,13 +232,14 @@ const done = object({ done: string });
 export const dashboardUi: ModuleUi<typeof SETTINGS> = {
   data: {
     overview: {
-      needs, run: overview, empty: { ready: false, waiting: 0 },
+      needs, run: overview, empty: EMPTY,
       output: object({
-        ready: boolean, waiting: integer, logChannel: channel, unset_line: string, waiting_line: string, problem_line: string,
+        waiting: integer, logChannel: channel, unset_line: string, waiting_line: string,
+        problems: { type: "array", maxItems: GROUPS.length + 1, items: object({ text: string, channel }, ["text"]) },
         ...Object.fromEntries(TOGGLES.map(key => [key, boolean])), logJoins: oneOf("new", "all", "off"),
-        logSkip: { type: "array", items: channel }, keepText: integer, keep_shown: boolean, keep_line: string,
+        logSkip: { type: "array", items: channel }, keepText: integer, keep_shown: boolean, keep_line: string, joins_on: boolean,
         ...toEach, ...ownEach, samples: object(Object.fromEntries(GROUPS.map(group => [group, message]))),
-      }, ["ready", "waiting"]),
+      }, ["waiting", "logDeletes", "logEdits", "logRoles", "logServer", "logJoins", "logSkip", "keepText", "keep_shown", "joins_on", ...Object.keys(toEach)]),
     },
   },
   methods: {

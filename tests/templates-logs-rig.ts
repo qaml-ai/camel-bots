@@ -75,9 +75,10 @@ export async function rigWith(ids: string[] | Record<string, string> = ["logs"])
 
 export const ok = (run: Run) => assert.equal(run.outcome.ok, true, `${run.outcome.reason ?? ""}: ${run.outcome.error ?? ""}\n${run.logs.join("\n")}`);
 export type Overview = {
-  ready: boolean; waiting: number; logChannel?: string; unset_line?: string; waiting_line?: string; problem_line?: string;
+  waiting: number; logChannel?: string; unset_line?: string; waiting_line?: string;
+  problems?: Array<{ text: string; channel?: string }>;
   logDeletes: boolean; logEdits: boolean; logRoles: boolean; logServer: boolean;
-  logJoins: "new" | "all" | "off"; logSkip: string[]; keepText: number; keep_shown: boolean; keep_line?: string;
+  logJoins: "new" | "all" | "off"; joins_on: boolean; logSkip: string[]; keepText: number; keep_shown: boolean; keep_line?: string;
   messages_to: "log" | "own"; joins_to: "log" | "own"; roles_to: "log" | "own"; server_to: "log" | "own";
   messagesChannel?: string; joinsChannel?: string; rolesChannel?: string; serverChannel?: string;
   samples: Record<"messages" | "joins" | "roles" | "server", Sent>;
@@ -90,16 +91,16 @@ function remember(run: Run): void {
   const answer = run.outcome.result;
   if (answer && typeof answer === "object" && !Array.isArray(answer)) {
     for (const [key, value] of Object.entries(answer)) if ((key === "done" || key.endsWith("_line")) && typeof value === "string") pageWords.add(value);
+    for (const problem of (answer as Partial<Overview>).problems ?? []) pageWords.add(problem.text);
   }
 }
 
-/** The overview as camel calls it. A successful read asks Discord nothing, and reads problems only while entries are stuck. */
+/** The overview as camel calls it. A successful read asks Discord nothing. */
 export async function read(rig: TemplateRig, args: Record<string, unknown> = {}, who: PagePerson = "owner", as: PageAs = {}): Promise<Overview> {
   const run = await rig.pageAs(who, "data", "logs_overview", args, as);
   ok(run);
   const overview = run.outcome.result as Overview;
   assert.deepEqual(run.calls, [], "the overview is SQL only");
-  if (!overview.waiting_line) assert.ok(!run.sql.some(sql => /\bcore_problems\b/i.test(sql)), "only stuck entries need a problem lookup");
   remember(run);
   return overview;
 }
@@ -110,6 +111,10 @@ export async function act(rig: TemplateRig, method: "settings" | "post", args: R
   remember(run);
   return run;
 }
+
+/** Send a test entry's minute (one per server) over, so a test can press it again at once. */
+export const endTestCooldown = (rig: TemplateRig, guild: string = IDS.guildA) =>
+  rig.execIn(guild, "update core_cooldowns set until = 0 where guild = ? and module = 'logs' and name = 'test'", guild);
 
 /** The flush timer made due and fired once, including sends to groups' own channels. */
 export async function flushRun(rig: TemplateRig): Promise<Run> {
