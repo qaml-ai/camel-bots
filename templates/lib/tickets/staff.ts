@@ -96,10 +96,40 @@ export async function stillStaff(ctx: Ctx, core: TicketsCore, guild: string, ids
  * reaches someone. Only people who are staff for the type right now (the list can be out of date).
  */
 export async function pingedFor(ctx: Ctx, core: TicketsCore, guild: string, type: string, staffChannel: boolean): Promise<{ ids: string[]; owner: boolean }> {
-  const listed = [...new Set([...PING_USERS, ...(await pingList(ctx, guild, type))])].slice(0, PING_MAX);
-  const ids = await stillStaff(ctx, core, guild, listed, type, PING_MAX);
+  const ids = await stillStaff(ctx, core, guild, await pingListed(ctx, guild, type), type, PING_MAX);
   if (ids.length || (OWNER_FALLBACK === "no-staff-channel" && staffChannel)) return { ids, owner: false };
   return { ids: [(await ctx.discord.getServer(guild)).owner], owner: true };
+}
+
+/** Whom pingedFor looks at for a type: PING_USERS, then its ping list, PING_MAX at most. */
+const pingListed = async (ctx: Ctx, guild: string, type: string) => [...new Set([...PING_USERS, ...(await pingList(ctx, guild, type))])].slice(0, PING_MAX);
+
+/**
+ * pingedFor for every type, read only, for the page's Pinged column: who a new ticket of each type pings now (staff for
+ * it right now, never someone on a list who isn't), and `owner` when it's the server's owner instead. The lists aren't
+ * trimmed here. One typesHandled per person on a list (its member read is once per event).
+ */
+export async function pingedNow(ctx: Ctx, core: TicketsCore, guild: string, staffChannel: boolean): Promise<Record<string, { ids: string[]; owner: boolean }>> {
+  const handled = new Map<string, string[]>();
+  const handles = async (id: string, type: string) => {
+    let types = handled.get(id);
+    if (!types) {
+      types = await typesHandled(ctx, core, guild, id);
+      // With a team role for only some types, each other type as isTicketStaff answers it: only the panel poster's power differs.
+      if (types.length && types.length < ALL_TYPES.length) {
+        for (const other of ALL_TYPES) if (!types.includes(other) && (await isTicketStaff(ctx, core, guild, id, other))) types = [...types, other];
+      }
+      handled.set(id, types);
+    }
+    return types.includes(type);
+  };
+  const pinged: Record<string, { ids: string[]; owner: boolean }> = {};
+  for (const type of ALL_TYPES) {
+    const ids: string[] = [];
+    for (const id of await pingListed(ctx, guild, type)) if (await handles(id, type)) ids.push(id);
+    pinged[type] = { ids, owner: !ids.length && !(OWNER_FALLBACK === "no-staff-channel" && staffChannel) };
+  }
+  return pinged;
 }
 
 /** The Ping a role setting's mention, or "" (ROLE_PINGS off, none set, or a role the server doesn't let anyone mention). */
@@ -144,8 +174,11 @@ export async function notify(ctx: Ctx, core: TicketsCore, t: Ticket, say: (here:
   await sendIn(ctx, core, t, say(await reach(ctx, core, t, true, claimer, role)));
 }
 
-/** What staff are told, or done, again later from a timer (its data): the bus's ping and close, a move, a reopen, and the lock on a closed ticket. */
-export interface Again { do: "ping" | "moved" | "reopened" | "lock" | "close"; user?: string; old?: string; text?: string; reason?: string; outcome?: string }
+/**
+ * What staff are told, or done, again later from a timer (its data): the bus's ping and close, a move, a reopen, and the
+ * lock on a closed ticket; and what a claim ("helping", `user`) or a move ("movedLine", `type`) says in the ticket.
+ */
+export interface Again { do: "ping" | "moved" | "reopened" | "lock" | "close" | "helping" | "movedLine"; user?: string; type?: string; old?: string; text?: string; reason?: string; outcome?: string }
 
 /** The words to staff for an `Again`, for the people they may name. */
 export function saying(t: Ticket, again: Again): (here: Reach) => Message {
@@ -168,6 +201,29 @@ export async function notifyAfter(ctx: Ctx, core: TicketsCore, t: Ticket, again:
   } catch (error) {
     if (!isBusy(error)) throw error;
     await core.timers.set({ guild: t.guild_id, kind: "again", key: `${t.number}:${again.do}${again.do === "ping" ? `:${tag(again.text ?? "")}` : ""}`, when: 60_000, data: again });
+  }
+}
+
+/** What a claim or a move says in the ticket, or null once it isn't true any more (closed, someone else has it, moved again). */
+export function ticketLine(t: Ticket, again: Again): string | null {
+  if (t.status !== "open") return null;
+  if (again.do === "helping") return again.user && t.claimed_by === again.user ? fill(TEXT.helpingNow, { opener: userMention(t.opener_id), staff: named(t, again.user) }) : null;
+  return again.do === "movedLine" && t.type === again.type ? fill(TEXT.moved, { type: typeName(t) }) : null;
+}
+
+/**
+ * Say a claim's or a move's line in the ticket after Discord was changed in a way core can't undo. A busy Discord then
+ * must not throw: core would undo the ticket's writes, the change would stay, and a press again would do it twice. A
+ * timer (`again`) says it a minute later instead.
+ */
+async function sayAfter(ctx: Ctx, core: TicketsCore, t: Ticket, again: Again): Promise<void> {
+  const line = ticketLine(t, again);
+  if (!line) return;
+  try {
+    await sendIn(ctx, core, t, line);
+  } catch (error) {
+    if (!isBusy(error)) throw error;
+    await core.timers.set({ guild: t.guild_id, kind: "again", key: `${t.number}:${again.do}`, when: 60_000, data: again });
   }
 }
 
@@ -247,11 +303,16 @@ async function lockClaim(ctx: Ctx, core: TicketsCore, t: Ticket, claimer: string
   if (claimer) await ctx.discord.setPermissions(t.channel_id, { user: claimer }, { allow: ["view", "send", "history"] }).catch(() => undefined);
 }
 
-/** Someone has the ticket now: in its thread, both cards say so, and the member is told. A channel is locked last: a busy Discord before that undoes the claim, and a lock would stay. */
+/**
+ * Someone has the ticket now: in its thread, both cards say so, and the member is told. A busy Discord while they're
+ * let into the thread throws before anything else changed, so the claim is undone and pressed again. Once the cards say
+ * it, the claim stands: with Discord busy the member is told a minute later (sayAfter), so nothing is said twice. A
+ * channel is locked last (that never throws).
+ */
 async function haveIt(ctx: Ctx, core: TicketsCore, t: Ticket, user: string): Promise<void> {
   if (t.kind === "thread") await letIn(ctx, t, user);
   await refreshCards(ctx, core, t);
-  await sendIn(ctx, core, t, fill(TEXT.helpingNow, { opener: userMention(t.opener_id), staff: named(t, user) }));
+  await sayAfter(ctx, core, t, { do: "helping", user });
   await lockClaim(ctx, core, t, user);
 }
 
@@ -345,19 +406,21 @@ export async function moveTicket(ctx: Ctx, core: TicketsCore, guild: string, act
   const renamedBefore = t.renamed_at;
   await save(ctx, t, { type: to.id, type_name: to.name, pinged: ids, claimed_by: claimed, renamed_at: rename ? now : t.renamed_at });
   // First what is safe to repeat, so a busy Discord throws and the move is pressed again: with no staff channel the new
-  // team is let into a thread (as a new ticket does, or the ping below names only "Staff"), a channel's access.
+  // team is let into a thread (as a new ticket does, or the ping below names only "Staff"), a channel's access. The new
+  // team is let in before the old one is taken out, so a busy Discord between them leaves both able to see it.
   if (t.kind === "thread" && !t.staff_channel_id) for (const id of ids.slice(0, 9).filter(found => !isIn(t, found))) await letIn(ctx, t, id);
-  const name = fill(NAME_FORMAT, { type: to.id, number: t.number, user: t.opener_name }).slice(0, 100);
-  // Discord limits renames (two in 10 minutes, by anyone): if it won't, in any way, the old name stays and the move goes on.
-  const renamed = rename && await (t.kind === "thread" ? ctx.discord.editThread(t.channel_id, { name }) : ctx.discord.editChannel(t.channel_id, { name })).then(() => true, () => false);
-  if (rename && !renamed) await save(ctx, t, { renamed_at: renamedBefore });
   if (t.kind === "channel") {
     const allow: ChannelPermissions = { allow: ["view", "send", "history"] };
-    const changes: Array<[string, ChannelPermissions | null]> = [...oldHandlers.filter(role => !newHandlers.includes(role)).map(role => [role, null] as [string, null]), ...newHandlers.map(role => [role, allow] as [string, ChannelPermissions])];
+    const changes: Array<[string, ChannelPermissions | null]> = [...newHandlers.map(role => [role, allow] as [string, ChannelPermissions]), ...oldHandlers.filter(role => !newHandlers.includes(role)).map(role => [role, null] as [string, null])];
     await setAccess(ctx, core, t.guild_id, t.channel_id, changes, "move");
   }
-  // Then what is said: the first of it can't be taken back, so after it nothing throws busy.
-  await sendIn(ctx, core, t, fill(TEXT.moved, { type: to.name }));
+  // Then the rename, which can't be taken back (Discord counts it). From here the move stands and nothing throws busy, so
+  // a press again never renames it or says it twice. Discord limits renames (two in 10 minutes, by anyone): if it won't,
+  // in any way, the old name stays and the move goes on.
+  const name = fill(NAME_FORMAT, { type: to.id, number: t.number, user: t.opener_name }).slice(0, 100);
+  const renamed = rename && await (t.kind === "thread" ? ctx.discord.editThread(t.channel_id, { name }) : ctx.discord.editChannel(t.channel_id, { name })).then(() => true, () => false);
+  if (rename && !renamed) await save(ctx, t, { renamed_at: renamedBefore });
+  await sayAfter(ctx, core, t, { do: "movedLine", type: to.id });
   await refreshCards(ctx, core, t);
   await notifyAfter(ctx, core, t, { do: "moved", old });
   return done(renamed ? "moved" : "movedKeepsName", renamed ? fill(TEXT.movedAnswer, { type: to.name }) : TEXT.movedKeepsName);

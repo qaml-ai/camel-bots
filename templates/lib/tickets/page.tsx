@@ -334,7 +334,9 @@ export default (
 
           <Section title="Notes for staff">
             <Text size="sm" tone="muted" when={bot.data("tickets_ticket", { number: row.number }).notes_line}>{bot.data("tickets_ticket", { number: row.number }).notes_line}</Text>
-            <List of={bot.data("tickets_ticket", { number: row.number }).notes} empty="No notes. The member never sees notes.">
+            <Text tone="muted" when={bot.data("tickets_ticket", { number: row.number }).notes_hidden_line}>{bot.data("tickets_ticket", { number: row.number }).notes_hidden_line}</Text>
+            <List of={bot.data("tickets_ticket", { number: row.number }).notes} when={!bot.data("tickets_ticket", { number: row.number }).notes_hidden_line}
+              empty="No notes. The member never sees notes.">
               {(note) => (
                 <Section>
                   <Person name={note.name} avatar={note.avatar} time={note.at} />

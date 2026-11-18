@@ -69,7 +69,9 @@ FAQ channel, Remind staff after, Close quiet tickets after, Delete closed channe
 within this, last 7 days), a line saying the ticket staff keep working in Discord, and four tabs.
 
 Who sees what: everyone with Manage Server in the server reads every ticket of every type, staff notes included (a
-manager can make themselves ticket staff under Settings anyway). So can the bot's owner and its editors, in servers
+manager can make themselves ticket staff under Settings anyway), except their own: on a ticket they opened or were
+added to, the window leaves out its staff notes and the AI's summary (written from them) and says so in one line
+(`notes_hidden_line`), as the cards keep them from the member. So can the bot's owner and its editors, in servers
 the bot reached without a public link. Acting on a ticket follows the same rule as Discord, read fresh on every press,
 through the same plain function as the card: staff for that ticket's type (the owner, General's staff roles, the
 type's team or else Ticket staff, and the panel's poster while Ticket staff is empty and they still have Manage
@@ -104,13 +106,19 @@ Data (read-only, `guild_id = ?` first; a field that doesn't apply is left out, n
     closed`), `by_type` (`id type open waiting unclaimed`: every type, then a removed one with open tickets), `staff`
     (`id user_id helped closed rating`), `ai_line`, `cap_line`, `stats_line` (only before the first ticket). No
     Discord call.
-  - `setup`: `problems` (`id text at channel?`: core's plain words, and the channel's id to show as a mention), each
+  - `setup`: `problems` (`id text at channel?`: tickets' own words by the problem's kind and purpose, never Discord's
+    or the host's; core's own words only for a post the bot isn't added to, may not post in, can't see, or whose
+    channel is gone; and the channel's id to show as a mention), each
     setting by its key (`staffRoles logChannel transcriptChannel where category maxOpen blockedRole pingRole ai
     faqChannel remindStaff quietClose deleteAfter ratings transcripts`), `role_pings faq_here faq_text helpdesk_line`,
     the viewer's pings (`can_ping pinged ping_line no_ping_line`), `ping_role_line`, `types` (`id type form_line
     handled_by pinged team`; `handled_by` and `pinged` are Discord markdown of role and user mentions, the only
-    fields that hold any), `panels` (`id title offers_line`), `posted` (`id message_id channel_id panel_title posted_at
-    stale`). One fetchMember (the viewer's pings), and a listRoles while Ping a role is set.
+    fields that hold any; `pinged` is whom a new ticket of the type pings now, as the ping finds them: people on its
+    ping list or `PING_USERS` who are staff for the type right now, else the server's owner, or nobody with
+    `OWNER_FALLBACK` "no-staff-channel" and a staff channel), `panels` (`id title offers_line`), `posted` (`id
+    message_id channel_id panel_title posted_at stale`). One fetchMember for the viewer and one for each person on a
+    ping list (each read once), the panel poster's Manage Server while Ticket staff is empty, and a listRoles while
+    Ping a role is set.
 - `tickets_tickets`: `view` (open, closed, member), `page` (1,000 at most), `limit` (25 at most), `q`, `show`, `type`,
   `when`, `rating`, `member`, `except`. `rows`, `total`, `type_choices`. Each row has `id number ref title type_name
   name avatar opener_id opened_at removed`; open rows `stands stands_tone priority priority_tone claimer_id?`; closed
@@ -119,9 +127,13 @@ Data (read-only, `guild_id = ?` first; a field that doesn't apply is left out, n
   whole list: `stands_line priority_tag has_line` only while open, `closed_at took_line` and the ending only once
   closed), `move_choices close_choices`, the window lines (`close_line reopen_line take_line missing_line`) and
   `can_join can_claim can_take can_unclaim can_note can_priority can_move can_close can_reopen can_add` (each true
-  only when the viewer may act and it applies; a flag only hides a button). One fetchMember (the viewer's staff
-  check). `part: "messages"`: `messages messages_line`, one fetchMessages, cleaned (no mentions, links, timestamps or
-  ids).
+  only when the viewer may act and it applies; a flag only hides a button), and on one's own ticket
+  `notes_hidden_line` in place of `notes` and `summary`. One fetchMember (the viewer's staff check). `part:
+  "messages"`: `messages messages_line`, one fetchMessages, cleaned (no mentions, links, timestamps or ids).
+
+Every word the page shows that a person, a module or Discord wrote goes through one cleaner (`words` in
+`dashboard.ts`): no control, direction or zero-width characters; a person, role or channel mention, a time, a command
+and an emoji become words, and a bare id of 15 digits or more becomes "someone".
 
 Methods (both need Manage Server, asked fresh; each answers `{ done }`, the words to show after the press). Tickets'
 share of the all-in-one is 3 data and 3 methods, so one method is free.
@@ -131,13 +143,21 @@ share of the all-in-one is 3 data and 3 methods, so one method is free.
   `claim`, `take`, `unclaim`, `note` (`note`), `priority` (`priority` 0-3), `move` (`to`: a type id), `close` (`how`:
   now or ask, `reason`), `reopen`, `add` (`tickets_member`, a member picker: `/ticket add-member`), `remove` (`member`:
   `/ticket remove-member`), and `pings` (`on`: the state wanted, never a toggle: the Ping me button's). The page also
-  re-checks the state its window showed (it's yours already, nobody has it, a close request already out).
+  re-checks the state its window showed (it's yours already, nobody has it, a close request already out, it's that
+  type already). A busy Discord before a claim or move changed anything in Discord is a refusal ("try again"), and the
+  press again does it all once; after a step Discord can't take back (the cards say who has it, a rename), the claim
+  or move stands and what's left to say in the ticket is said a minute later (an `again` timer), so a press again
+  never says or renames it twice. The card's buttons behave the same.
 - `tickets_setup`: `action`: `settings` (`form`: staff, opening, ping, quiet, ratings, transcripts or ai, and its
   fields: each value checked as /settings checks it, `core.checkSettingIn` for a channel or role, nothing saved when
   one doesn't fit, `core.setSetting` for each that changed, then the module's own `settingsChanged` once with them),
   `team` (`type`, `tickets_team`: its "{Type} team" setting), `panel` (`panel` and `tickets_channel` to post a panel,
   or `message` to update a posted one: `/ticket panel`'s post, which also puts the poster on the ping lists), `faq`
-  (`faq`, `tickets_faqChannel`: the setup card's FAQ and the FAQ channel setting; refused with the help desk). A picker
+  (`faq`, `tickets_faqChannel`: the setup card's FAQ and the FAQ channel setting; refused with the help desk). A new
+  FAQ channel is saved only when the caller can read it (View Channel and Read Message History there, read fresh): the
+  AI reads its messages and answers ticket openers from them. Refused in plain words when they can't, or when Discord
+  won't say (then /settings in Discord, whose picker shows only the channels they see). The FAQ box sent back
+  unchanged keeps the FAQ as it was typed. A picker
   field's name starts `tickets_` so it can't clash with another module's page in an all-in-one bot.
 
 Camel's app (docs/operations/camel-app-rules.md): tickets kicks and bans nobody and sends no invites. Its one DM is

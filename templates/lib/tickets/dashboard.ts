@@ -2,11 +2,11 @@
 // Cards and pages share staff.ts, close.ts and setup.ts. Only PAGE supplies the page's words.
 import type { Ctx, FetchedMessage, JsonSchema } from "camel-bots";
 import { fitText, formatNumber, isBusy, joinList, localDate, roleMention, userMention, zonedParts, zonedTime, type ModuleUi, type PageCaller } from "../core/index.ts";
-import { CLOSED_WINDOW, MAX_REOPENS, MEMBERS_MAY_ADD, PAGE, PANELS, PING_USERS, ROLE_PINGS, TEXT, TICKET_TYPES, type Panel } from "./config.ts";
+import { CLOSED_WINDOW, MAX_REOPENS, MEMBERS_MAY_ADD, PAGE, PANELS, ROLE_PINGS, TEXT, TICKET_TYPES, type Panel } from "./config.ts";
 import { SETTINGS, teamKey, teamOf, type TicketSettings, type TicketsCore } from "./settings.ts";
-import { getFaq, getTicket, listPanels, pingList, pingRows, type Ticket } from "./store.ts";
+import { getFaq, getTicket, listPanels, pingRows, type Ticket } from "./store.ts";
 import { closesAt, firstAnswer, inWindow, panelVersion, span, typeName, typeOf, waitsOnStaff } from "./cards.ts";
-import { changeMember, claimTicket, joinTicket, moveTicket, noteTicket, prioritizeTicket, rolePing, setMyPings, staffNow, takeTicket, ticketAccess, typesHandled, unclaimTicket, type Result, type TicketWho } from "./staff.ts";
+import { changeMember, claimTicket, joinTicket, moveTicket, noteTicket, pingedNow, prioritizeTicket, rolePing, setMyPings, staffNow, takeTicket, ticketAccess, typesHandled, unclaimTicket, type Result, type TicketWho } from "./staff.ts";
 import { askToCloseTicket, closeNow, reopenTicket } from "./close.ts";
 import { hidden, postPanelNow, saveFaqText, settingsChanged } from "./setup.ts";
 import { statsOf, type Stats } from "./queue.ts";
@@ -14,10 +14,28 @@ import { statsOf, type Stats } from "./queue.ts";
 type Args = Record<string, unknown>;
 type Row = Record<string, unknown>;
 const DAY = 86_400_000;
-const cleanText = (text: string) => text.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f]/g, "");
-const bare = (text: string) => text.replace(/[\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, "");
-/** Only the two Settings markdown fields may contain live Discord mentions. */
-const words = (text: string, max = 1000) => fitText(bare(cleanText(text)).replace(/<@!?\d+>/g, `@${PAGE.someone}`).replace(/<@&\d+>/g, `@${PAGE.roleWord}`), max);
+/** Control, direction and zero-width characters (tabs and line breaks stay). */
+const HIDDEN = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\u061c\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]/g;
+/** A Discord time (`<t:…>`) in words, in the server's time zone (UTC when it isn't known). */
+function timeWords(seconds: string, zone: string): string {
+  const at = Number(seconds) * 1000;
+  if (!Number.isFinite(at) || Math.abs(at) > 8.64e15) return "";
+  const p = zonedParts(at, zone), two = (n: number) => String(n).padStart(2, "0");
+  return `${p.year}-${two(p.month)}-${two(p.day)} ${two(p.hour)}:${two(p.minute)} ${zone}`;
+}
+/**
+ * The page's one cleaner for words a person, a module or Discord wrote (answers, notes, reasons, names, problems,
+ * messages): no control, direction or zero-width characters, and Discord's markup as words, never as markup or a bare
+ * id: a person "@someone" (or their name, from `names`), a role "@role", a channel "#channel", a time as a date, a
+ * command "/name", an emoji ":name:". Only the two Settings markdown fields may contain live Discord mentions.
+ */
+function words(text: string, max = 1000, how: { names?: ReadonlyMap<string, string>; zone?: string } = {}): string {
+  return fitText(text.replace(HIDDEN, "").replace(/<@!?(\d+)>/g, (_, id: string) => `@${how.names?.get(id) || PAGE.someone}`)
+    .replace(/<@&\d+>/g, `@${PAGE.roleWord}`).replace(/<#\d+>/g, `#${PAGE.channelWord}`)
+    .replace(/<t:(-?\d+)(?::[a-zA-Z])?>/g, (_, seconds: string) => timeWords(seconds, how.zone ?? "UTC"))
+    .replace(/<\/([^:>]+):\d+>/g, "/$1").replace(/<a?:([^:>]+):\d+>/g, ":$1:")
+    .replace(/\d{15,}/g, PAGE.someone), max);
+}
 const namesOf = (types: readonly string[]) => joinList(types.map(id => words(typeOf(id)?.name ?? id, 100)));
 const like = (q: string) => `%${q.replace(/[\\%_]/g, char => `\\${char}`)}%`;
 const search = (q: string) => q.trim().slice(0, 100);
@@ -90,6 +108,13 @@ const capital = (text: string) => text ? text[0]!.toUpperCase() + text.slice(1) 
 const typeRow = (type: (typeof TICKET_TYPES)[number], handledBy: string, pinged: string, team: string[]) =>
   ({ id: type.id, type: words(`${type.emoji} ${type.name}`, 120), form_line: PAGE.formLine(type.questions?.length ?? 0), handled_by: handledBy, pinged, team });
 const panelRow = (panel: Panel) => ({ id: panel.id, title: words(panel.title, 200), offers_line: PAGE.offers(namesOf(panel.types)) });
+/**
+ * A problem's line: core's own words for the kinds of a post's refusal it words itself (the bot isn't added, may not
+ * post, can't see, the channel is gone), else tickets' own by its purpose, never Discord's or the host's text.
+ */
+const problemLine = (problem: { purpose: string; kind: string; text: string }) =>
+  /^(not_added|no_permission|no_access|gone)$/.test(problem.kind) ? words(problem.text, 300)
+    : problem.kind === "invalid" ? PAGE.problemInvalid : PAGE.problem[problem.purpose] ?? PAGE.problemOther;
 /** Stats' "Open now, by type": every type of this bot, then any removed type that still has open tickets. */
 function openByType(read: Array<{ type: string; type_name: string; open: number; waiting: number; unclaimed: number }>) {
   const known = TICKET_TYPES.map(type => read.find(t => t.type === type.id) ?? { type: type.id, type_name: type.name, open: 0, waiting: 0, unclaimed: 0 });
@@ -152,17 +177,18 @@ async function overview(args: Args, who: PageCaller, ctx: Ctx, core: TicketsCore
   }
   const s = await core.settings(guild), helpdesk = core.module("helpdesk"), types = await pageBusy(who, typesHandled(ctx, core, guild, who.user.id));
   const pinged = (await pingRows(ctx, guild, who.user.id)).some(found => found.on === 1 && types.includes(found.type));
-  const typeRows: Row[] = [];
+  // Pinged: whom a new ticket of each type pings now, as the ping finds them (staff for the type right now).
+  const pingedByType = await pageBusy(who, pingedNow(ctx, core, guild, !!s.logChannel)), typeRows: Row[] = [];
   for (const type of TICKET_TYPES) {
-    const team = teamOf(s, type.id), pinged = [...new Set([...(await pingList(ctx, guild, type.id)), ...PING_USERS])];
+    const team = teamOf(s, type.id), pinged = pingedByType[type.id]!;
     typeRows.push(typeRow(type, team.length ? team.map(roleMention).join(" ") : s.staffRoles.length ? PAGE.sameAsStaff : PAGE.noRoles,
-      pinged.length ? pinged.map(userMention).join(" ") : PAGE.ownerPinged, team));
+      pinged.ids.length ? pinged.ids.map(userMention).join(" ") : pinged.owner ? PAGE.ownerPinged : PAGE.nobodyPinged, team));
   }
   const posted = await listPanels(ctx, guild);
-  // The module's problems as /settings shows them at the top of its page (core's plain words).
+  // The module's problems, as /settings lists them at the top of its page, each in tickets' own words (problemLine).
   // A problem about a channel says "the channel" and carries its id, shown as a mention beside it.
   const problems = (await core.problems(guild)).map(problem =>
-    ({ id: problem.purpose, text: words(problem.text, 300), at: problem.at, ...(problem.channel ? { channel: problem.channel } : {}) }));
+    ({ id: problem.purpose, text: problemLine(problem), at: problem.at, ...(problem.channel ? { channel: problem.channel } : {}) }));
   return { problems, staffRoles: s.staffRoles, where: s.where, maxOpen: s.maxOpen, ai: s.ai, remindStaff: s.remindStaff, quietClose: s.quietClose, deleteAfter: s.deleteAfter,
     ratings: s.ratings, transcripts: s.transcripts, role_pings: ROLE_PINGS, faq_here: !helpdesk, can_ping: types.length > 0, pinged,
     ...Object.fromEntries((["logChannel", "transcriptChannel", "category", "blockedRole", "pingRole", "faqChannel"] as const).filter(key => s[key] !== null).map(key => [key, s[key]])),
@@ -233,19 +259,9 @@ async function tickets(args: Args, who: PageCaller, ctx: Ctx, core: TicketsCore)
 
 const NOTES_SHOWN = 15;
 const NO_ACTIONS = { can_join: false, can_claim: false, can_take: false, can_unclaim: false, can_note: false, can_priority: false, can_move: false, can_close: false, can_reopen: false, can_add: false };
-/** Discord's notation becomes words, with no markup or bare snowflakes in a message preview. */
+/** A message preview: words(), with its people named, its times in the server's zone, and Discord's formatting taken out. */
 function messageWords(text: string, names: Map<string, string>, zone: string): string {
-  const name = (id: string) => names.get(id) || PAGE.someone;
-  const date = (seconds: string) => {
-    const at = Number(seconds) * 1000;
-    if (!Number.isFinite(at) || Math.abs(at) > 8.64e15) return "";
-    const p = zonedParts(at, zone), two = (n: number) => String(n).padStart(2, "0");
-    return `${p.year}-${two(p.month)}-${two(p.day)} ${two(p.hour)}:${two(p.minute)} ${zone}`;
-  };
-  return fitText(bare(cleanText(text)).replace(/<@!?(\d+)>/g, (_, id: string) => `@${name(id)}`)
-    .replace(/<@&\d+>/g, `@${PAGE.roleWord}`).replace(/<#\d+>/g, `#${PAGE.channelWord}`)
-    .replace(/<t:(-?\d+)(?::[a-zA-Z])?>/g, (_, seconds: string) => date(seconds))
-    .replace(/<\/([^:>]+):\d+>/g, "/$1").replace(/<a?:([^:>]+):\d+>/g, ":$1:")
+  return fitText(words(text, 4000, { names, zone })
     .replace(/\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/<[^>]*>/g, "")
     .replace(/\\([\\`*_~|\[\]()>#])/g, "$1").replace(/[`*_~|]/g, "").replace(/^\s*(?:#{1,6}\s+|>\s*|[-+]\s+|\d+\.\s+)/gm, "")
     .replace(/\d{15,}/g, PAGE.someone).trim(), 400);
@@ -281,6 +297,9 @@ async function ticket(args: Args, who: PageCaller, ctx: Ctx, core: TicketsCore):
   // The cards' rules (ruleOf): staff for its type for most; the opener also closes or reopens their own, and adds people
   // with MEMBERS_MAY_ADD. A flag only hides a button: act checks again.
   const staff = await pageBusy(who, staffNow(ctx, core, guild, who.user.id, t.type)), may = staff === "yes", opener = who.user.id === t.opener_id, open = t.status === "open";
+  // One's own ticket (opened or added to) keeps its staff notes, and the AI's summary written from them, from them, as the
+  // cards keep them from the member: "The member never sees notes." stays true.
+  const own = opener || t.members.includes(who.user.id);
   const can = open && may, adds = open && (may || (opener && MEMBERS_MAY_ADD)), otherTypes = TICKET_TYPES.filter(type => type.id !== t.type);
   const people = new Map<string, string[]>();
   const person = (id: string, role: string) => { if (id) { const roles = people.get(id) ?? []; if (!roles.includes(role)) roles.push(role); people.set(id, roles); } };
@@ -305,8 +324,8 @@ async function ticket(args: Args, who: PageCaller, ctx: Ctx, core: TicketsCore):
     lines: (t.extra.lines ?? []).map((line, i) => ({ id: String(i), text: words(line, 300) })), ...(files ? { files_line: files } : {}),
     wrote: !!(t.answers.length || t.extra.lines?.length || t.extra.heading || files),
     // The newest NOTES_SHOWN notes, so a window stays under the result limit however many there are.
-    notes: t.notes.slice(-NOTES_SHOWN).map((note, i) => ({ id: String(t.notes.length - Math.min(t.notes.length, NOTES_SHOWN) + i), name: words(note.name, 100), avatar: avatarOf(note.by), at: note.at, text: words(note.text, 1000) })),
-    ...(t.notes.length > NOTES_SHOWN ? { notes_line: PAGE.notesMore(NOTES_SHOWN, t.notes.length) } : {}),
+    notes: own ? [] : t.notes.slice(-NOTES_SHOWN).map((note, i) => ({ id: String(t.notes.length - Math.min(t.notes.length, NOTES_SHOWN) + i), name: words(note.name, 100), avatar: avatarOf(note.by), at: note.at, text: words(note.text, 1000) })),
+    ...(own ? { notes_hidden_line: opener ? PAGE.notesHidden.opener : PAGE.notesHidden.added } : t.notes.length > NOTES_SHOWN ? { notes_line: PAGE.notesMore(NOTES_SHOWN, t.notes.length) } : {}),
     people: [...people].map(([id, roles]) => ({ id, number, ref: `#${number}`, user_id: id, member: id, role_line: roles.join(" · "), can_remove: adds && id !== t.opener_id && t.members.includes(id) })),
     move_choices: otherTypes.map(type => ({ label: words(`${type.emoji} ${type.name}`, 120), value: type.id })),
     close_choices: [{ label: PAGE.closeNow, value: "now" }, ...(may ? [{ label: PAGE.closeAsk(span(s.quietClose ? s.quietClose / 2 : DAY)), value: "ask" }] : [])],
@@ -315,7 +334,7 @@ async function ticket(args: Args, who: PageCaller, ctx: Ctx, core: TicketsCore):
   if (!open) Object.assign(result, { closed_at: t.closed_at, ...(t.closed_by ? { closed_by: t.closed_by } : {}), took_line: capital(span(Math.max(0, t.closed_at - t.opened_at))),
     ...(t.rating > 0 ? { rating_line: PAGE.rating(t.rating) } : t.rating === -1 ? { rating_line: PAGE.notAsked } : {}),
     ...(t.close_reason ? { reason: words(t.close_reason, 1000) } : {}), ...(t.outcome ? { outcome: words(t.outcome, 1000) } : {}),
-    ...(t.rating_note ? { rating_note: words(t.rating_note, 1000) } : {}), ...(t.summary ? { summary: words(t.summary, 1000) } : {}) });
+    ...(t.rating_note ? { rating_note: words(t.rating_note, 1000) } : {}), ...(t.summary && !own ? { summary: words(t.summary, 1000) } : {}) });
   if (t.transcript_message_id) {
     result.transcript_message = t.transcript_message_id;
     const channel = t.transcript_message_id === t.staff_message_id ? t.staff_channel_id : t.extra.transcriptChannel || s.transcriptChannel;
@@ -347,6 +366,20 @@ function pageResult(result: Result, who: PageCaller, type = "", action = ""): { 
     unclaimed: PAGE.done.unclaimed, noteSaved: PAGE.done.noteSaved, movedKeepsName: PAGE.done.movedKeepsName, closed: PAGE.done.closed,
     reopened: PAGE.done.reopened, reopenedPrivately: PAGE.done.reopened, added: PAGE.done.added, removed: PAGE.done.removed, pingOff: PAGE.done.pingOff };
   return { done: done[result.said] ?? PAGE.done.nothing };
+}
+/**
+ * Whether the caller may read a channel's messages, read fresh from Discord: View Channel and Read Message History
+ * there. Refused in tickets' words when they can't, or when Discord won't say (a server that added the bot by link and
+ * didn't allow it to read roles).
+ */
+async function mayRead(who: PageCaller, ctx: Ctx, channel: string): Promise<void> {
+  let held: string[] | null;
+  try { held = await ctx.discord.memberPermissions(who.guild.id, who.user.id, channel); }
+  catch (error) {
+    if (isBusy(error)) who.refuse(PAGE.refusal.busy);
+    who.refuse(PAGE.refusal.faqUnchecked);
+  }
+  if (!held?.includes("view") || !held.includes("history")) who.refuse(PAGE.refusal.faqHidden);
 }
 /** Catch only the operation, never who.refuse: its timeout words are a refusal, not a busy Discord. */
 async function pageBusy<T>(who: PageCaller, work: Promise<T>): Promise<T> {
@@ -398,7 +431,9 @@ async function act(args: Args, who: PageCaller, ctx: Ctx, core: TicketsCore): Pr
     if (result.ok) return { done: PAGE.done.priority(PAGE.priority[priority]!) };
   } else if (action === "move") {
     const to = typeOf(textArg(args.to, who));
-    if (!to || to.id === t.type) who.refuse(PAGE.refusal.pickType);
+    if (!to) who.refuse(PAGE.refusal.pickType);
+    // Already there (a press again, or a window from before): done, and nothing is renamed or said again.
+    if (to.id === t.type) return { done: PAGE.done.movedAlready(words(to.name, 100)) };
     result = await pageBusy(who, moveTicket(ctx, core, guild, who.user, number, to.id));
     if (result.ok && result.said === "moved") return { done: PAGE.done.moved(words(to.name, 100)) };
   } else if (action === "close") {
@@ -441,10 +476,12 @@ const CHANNEL_ONLY: readonly SettingKey[] = ["category", "deleteAfter"];
 
 /**
  * Save settings as /settings does: each value checked by core.checkSettingIn (as /settings checks it, and a channel or
- * role as being this server's; its words when one doesn't fit, and nothing saved), the module's hidden settings refused, then core.setSetting for each that changed and the module's own
- * settingsChanged once with them. The keys that changed.
+ * role as being this server's; its words when one doesn't fit, and nothing saved), the module's hidden settings refused,
+ * then `confirm` with the checked values (a page-only check, which refuses before anything is saved), then
+ * core.setSetting for each that changed and the module's own settingsChanged once with them. The keys that changed.
  */
-async function saveSettings(who: PageCaller, ctx: Ctx, core: TicketsCore, values: Partial<Record<SettingKey, unknown>>): Promise<SettingKey[]> {
+async function saveSettings(who: PageCaller, ctx: Ctx, core: TicketsCore, values: Partial<Record<SettingKey, unknown>>,
+  confirm?: (checked: ReadonlyMap<SettingKey, unknown>, current: TicketSettings) => Promise<void>): Promise<SettingKey[]> {
   const guild = who.guild.id, unused = hidden(guild, ctx, core), current = await core.settings(guild), checked: Array<[SettingKey, unknown]> = [];
   for (const [key, value] of Object.entries(values) as Array<[SettingKey, unknown]>) {
     if (unused.includes(key)) who.refuse(PAGE.refusal.hidden);
@@ -452,6 +489,7 @@ async function saveSettings(who: PageCaller, ctx: Ctx, core: TicketsCore, values
     if (!check.ok) who.refuse(check.words);
     checked.push([key, check.value]);
   }
+  if (confirm) await confirm(new Map(checked), current);
   const changed: SettingKey[] = [];
   for (const [key, value] of checked) {
     if (JSON.stringify(current[key]) === JSON.stringify(value)) continue;
@@ -496,8 +534,15 @@ async function setup(args: Args, who: PageCaller, ctx: Ctx, core: TicketsCore): 
   }
   if (action === "faq") {
     if (core.module("helpdesk")) who.refuse(PAGE.refusal.helpdesk);
-    await saveSettings(who, ctx, core, { faqChannel: args.tickets_faqChannel ?? null });
-    const text = fitText(textArg(args.faq, who).trim(), 4000), result = await saveFaqText(ctx, guild, text);
+    const typed = fitText(textArg(args.faq, who).trim(), 4000);
+    // The AI reads a new FAQ channel's messages and answers ticket openers from them: only one the caller can read.
+    await saveSettings(who, ctx, core, { faqChannel: args.tickets_faqChannel ?? null }, async (checked, current) => {
+      const channel = checked.get("faqChannel");
+      if (typeof channel === "string" && channel !== current.faqChannel) await mayRead(who, ctx, channel);
+    });
+    // The box shows the FAQ cleaned (words()); sent back unchanged, the FAQ stays as it was typed, mentions and all.
+    const saved = (await getFaq(ctx, guild)).text, text = typed === words(saved, 4000).trim() ? saved : typed;
+    const result = await saveFaqText(ctx, guild, text);
     return { done: result.said === "faqSaved" ? PAGE.done.faqSaved(formatNumber(text.length)) : PAGE.done.faqCleared };
   }
   let channel: string, panel: Panel | undefined;
@@ -573,7 +618,7 @@ const ticketOutput = object({
   ...fields(string, "took_line closed_by rating_line reason outcome rating_note summary transcript_channel transcript_message transcript_line"),
   people: list(object({ id: string, number: integer, ref: string, user_id: string, member: string, role_line: string, can_remove: boolean })),
   move_choices: list(choiceSchema), close_choices: list(choiceSchema),
-  ...fields(string, "close_line reopen_line take_line missing_line notes_line"),
+  ...fields(string, "close_line reopen_line take_line missing_line notes_line notes_hidden_line"),
   // part messages
   messages: list(object({ id: string, name: string, avatar: string, at: number, detail: string, text: string, files_line: string }, ["id", "name", "avatar", "at"])),
   messages_line: string,
@@ -609,7 +654,8 @@ const NEW_SERVER = {
   periods: [["7d", PAGE.periods.week], ["30d", PAGE.periods.month], ["all", PAGE.periods.all]].map(([id, label]) => ({ id, label, opened: 0, closed: 0, rating: PAGE.noRating })),
   days: [], by_type: openByType([]), staff: [], stats_line: PAGE.statsStart,
   problems: [], staffRoles: [], ...defaults, role_pings: ROLE_PINGS, faq_here: true, can_ping: false, pinged: false,
-  types: TICKET_TYPES.map(type => typeRow(type, PAGE.noRoles, PING_USERS.length ? PING_USERS.map(userMention).join(" ") : PAGE.ownerPinged, [])),
+  // Nobody is staff yet and there's no staff channel, so a new ticket pings the server's owner (never PING_USERS unchecked).
+  types: TICKET_TYPES.map(type => typeRow(type, PAGE.noRoles, PAGE.ownerPinged, [])),
   panels: PANELS.map(panelRow), posted: [],
 };
 
