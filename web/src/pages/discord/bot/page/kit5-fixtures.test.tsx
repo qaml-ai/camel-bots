@@ -1,6 +1,5 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { describe, expect, it, vi } from "vitest";
-import { compilePage } from "@shared/pages/compile";
 import { prunePage, type PageTree } from "@shared/pages";
 import type { DataState, PictureSource } from "./host";
 import { html, ready } from "./test-host";
@@ -12,8 +11,8 @@ vi.mock("@/i18n", async () => {
 });
 
 /**
- * The compiler's own kit 5 trees (tests/fixtures/pages/kit5/*.tsx.txt, compiled here by src/shared/pages/compile.ts, as
- * the server compiles a bot's page), drawn by this renderer: every one draws, and each new part shows as it should.
+ * The compiler's own kit 5 trees (tests/fixtures/pages/kit5/*.json, written by src/shared/pages/compile.ts from their
+ * `.tsx.txt`, as the server compiles a bot's page), drawn by this renderer: every one draws, and each new part shows as it should.
  * Not only hand-written mocks: a shape the compiler writes that the renderer reads otherwise fails here.
  */
 
@@ -39,11 +38,14 @@ const ANSWERS: Record<string, unknown> = {
 };
 const LINKS = { [PIC]: "https://pics.example/p/1.png?sig=a" };
 
-/** A fixture's tree, as the server serves it to the bot's owner. */
+/**
+ * A fixture's tree, as the server serves it to the bot's owner. The compiler wrote `<name>.json` from `<name>.tsx.txt`,
+ * and tests/pages-compiler.test.ts holds it to the compiler's bytes; the web project doesn't import the compiler, whose
+ * `typescript` dependency is the server's.
+ */
 function compiled(file: string): PageTree {
-  const result = compilePage("ui/index.tsx", readFileSync(new URL(file, DIR), "utf8"), {});
-  if (!result.ok) throw new Error(`${file}: ${JSON.stringify(result.problems)}`);
-  return prunePage(result.tree, "owner")!;
+  const tree = JSON.parse(readFileSync(new URL(file.replace(/\.tsx\.txt$/, ".json"), DIR), "utf8")) as PageTree;
+  return prunePage({ ...tree, sourceHash: "fixture" }, "owner")!;
 }
 const pictures: PictureSource = { on: true, useList: () => ({ loading: false, error: null, retry: () => {} }), upload: async () => { throw new Error("no"); }, remove: async () => {} };
 function drawn(file: string): string {

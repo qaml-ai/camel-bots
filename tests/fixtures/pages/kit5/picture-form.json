@@ -1,0 +1,138 @@
+{
+  "v": 1,
+  "kit": 5,
+  "id": "picture-form",
+  "title": {
+    "lit": "Pictures"
+  },
+  "access": "owner",
+  "refresh": "live",
+  "data": [
+    {
+      "name": "welcome",
+      "args": {}
+    }
+  ],
+  "methods": [
+    "save",
+    "post"
+  ],
+  "configKeys": [
+    "banner",
+    "help"
+  ],
+  "root": {
+    "t": "Page",
+    "p": {
+      "title": {
+        "lit": "Pictures"
+      }
+    },
+    "c": [
+      {
+        "t": "Form",
+        "p": {
+          "action": {
+            "lit": "save"
+          }
+        },
+        "c": [
+          {
+            "t": "Field",
+            "p": {
+              "name": {
+                "lit": "banner"
+              },
+              "label": {
+                "lit": "Banner"
+              },
+              "type": {
+                "lit": "picture"
+              },
+              "default": {
+                "data": 0,
+                "path": [
+                  "banner"
+                ]
+              },
+              "hint": {
+                "lit": "Choose a banner."
+              },
+              "required": {
+                "lit": true
+              }
+            }
+          },
+          {
+            "t": "Field",
+            "p": {
+              "name": {
+                "lit": "fallback"
+              },
+              "label": {
+                "lit": "Fallback"
+              },
+              "type": {
+                "lit": "picture"
+              },
+              "default": {
+                "config": "banner"
+              },
+              "hint": {
+                "config": "help"
+              }
+            }
+          },
+          {
+            "t": "Field",
+            "p": {
+              "name": {
+                "lit": "enabled"
+              },
+              "label": {
+                "lit": "Show picture"
+              },
+              "type": {
+                "lit": "boolean"
+              }
+            }
+          },
+          {
+            "t": "Field",
+            "p": {
+              "name": {
+                "lit": "extra"
+              },
+              "label": {
+                "lit": "Extra picture"
+              },
+              "type": {
+                "lit": "picture"
+              },
+              "showIf": {
+                "lit": {
+                  "key": "enabled",
+                  "equals": true
+                }
+              },
+              "required": {
+                "lit": true
+              }
+            }
+          },
+          {
+            "t": "Submit",
+            "p": {
+              "action": {
+                "lit": "post"
+              },
+              "label": {
+                "lit": "Save and post"
+              }
+            }
+          }
+        ]
+      }
+    ]
+  }
+}

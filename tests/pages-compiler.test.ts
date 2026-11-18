@@ -1629,9 +1629,12 @@ test("all kit 2, kit 3 and kit 4 fixtures keep their exact bytes and only known 
   }
 });
 
-test("kit 5 fixtures use only the known wire shapes", () => {
+test("kit 5 fixtures keep their exact bytes and use only the known wire shapes", () => {
   for (const file of readdirSync(new URL("./fixtures/pages/kit5/", import.meta.url)).filter(file => file.endsWith(".tsx.txt") && !file.startsWith("refuse-"))) {
-    const result = compiled(fixtureText(`kit5/${file}`));
+    const name = file.slice(0, -8);
+    // The web's renderer tests draw these same `.json` trees (web/src/pages/discord/bot/page/kit5-fixtures.test.tsx).
+    const result = compiled(fixtureText(`kit5/${file}`), {}, `ui/${name}.tsx`);
+    assert.equal(bytesOf(result.tree), fixtureText(`kit5/${name}.json`), file);
     onlyKnownShapes(result.tree);
     assert.equal(result.tree.v, 1);
     assert.equal(result.tree.kit, file === "kit4-only.tsx.txt" ? 4 : 5);
