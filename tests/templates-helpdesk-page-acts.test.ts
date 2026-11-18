@@ -246,7 +246,7 @@ test("each settings form validates its own fields, persists changes and recogniz
     ["where", { helpdesk_helpChannels: [HELP, FAQ], answerAddressed: false, whenUnknown: "say" }, { helpChannels: [HELP, FAQ], answerAddressed: false, whenUnknown: "say" }],
     ["how", { topic: "Art walks", confidence: "careful", dailyAnswers: 20, perPerson: 5 }, { topic: "Art walks", confidence: "careful", dailyAnswers: 20, perPerson: 5 }],
     ["requests", { helpdesk_staffChannel: FAQ, unknownToStaff: "each" }, { staffChannel: FAQ, unknownToStaff: "each" }],
-    ["staff", { helpdesk_staffRoles: [IDS.roleA], timezone: "Asia/Tokyo" }, { staffRoles: [IDS.roleA], timezone: "Asia/Tokyo" }],
+    ["staff", { timezone: "Asia/Tokyo" }, { timezone: "Asia/Tokyo" }],
   ];
   const timer = () => rig.query<{ due: number }>("select due from core_timers where guild = ? and module = 'helpdesk' and kind = 'weekly' and key = 'summary'", guild)[0]!.due;
   const initial = timer();
@@ -266,11 +266,16 @@ test("each settings form validates its own fields, persists changes and recogniz
   }
   assert.notEqual(timer(), initial);
   const tokyo = timer();
-  await done(rig, "settings", save("staff", { helpdesk_staffRoles: [IDS.roleA], timezone: "london" }), PAGE.done.saved);
+  await done(rig, "settings", save("staff", { timezone: "london" }), PAGE.done.saved);
   assert.notEqual(timer(), tokyo);
   assert.equal(new Date(timer()).toLocaleTimeString("en-GB", { timeZone: "Europe/London", hour: "2-digit", minute: "2-digit" }), "10:00");
   assert.equal(savedSettings(rig, "core").timezone, "Europe/London");
-  await no(rig, "settings", save("staff", { helpdesk_staffRoles: [IDS.roleB], timezone: "Somewhere/Moon" }), PAGE.refusal.zone);
+  await no(rig, "settings", save("staff", { timezone: "Somewhere/Moon" }), PAGE.refusal.zone);
+  // Staff roles are General's and shared: a hand-made call with any value (another server's role, @everyone, a managed role) is refused.
+  for (const bad of [[IDS.roleB], ["400000000000000099"], [guild], []]) {
+    await no(rig, "settings", save("staff", { helpdesk_staffRoles: bad, timezone: "london" }), PAGE.refusal.staffRoles);
+  }
+  assert.deepEqual(savedSettings(rig, "core").staffRoles, [IDS.roleA]);
   await no(rig, "settings", save("how", { ...parts[1]![1], dailyAnswers: -1 }), "AI answers a day takes a whole number from 0 to 2,000.");
   await no(rig, "settings", save("requests", { ...parts[2]![1], helpdesk_pingRole: IDS.roleA }), PAGE.refusal.reload);
   await no(rig, "settings", save("how", { ...parts[1]![1], helpdesk_staffChannel: RULES }), PAGE.refusal.reload);
