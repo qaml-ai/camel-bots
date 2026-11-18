@@ -103,7 +103,10 @@ the position's own reviewer roles, else Reviewer roles, else the General page's 
 panel while they still hold Manage Server, else the server's owner), not their own application, and the application's
 state now. A manager who isn't a reviewer of that position reads and gets one `missing_line` saying why. A manager's
 own application hides its votes, notes and AI notes from them (the list row, the window, the answers' marks), as the
-cards keep them from the applicant. Delete their records (`forgetRecords`, the card's and the page's) takes the staff
+cards keep them from the applicant. The review card can't: a reviewer who applies sees their own card in the review
+channel, votes and notes included, as a channel message shows the same to everyone who can read it. Reopen takes back
+the roles an acceptance gave and gives back the ones it took, so it checks role order first (`core.mayActOn`, on the
+card and the page), when it changes any. Delete their records (`forgetRecords`, the card's and the page's) takes the staff
 roles or the owner, never one's own records and never while timed out, and deletes with one statement a table however
 many applications there are. A position's Needs and Reviewers instead refuse @everyone and a bot's or an
 integration's role, as Roles it gives and takes do.
@@ -115,16 +118,20 @@ integration's role, as Roles it gives and takes do.
   **Settings**: the 14 settings of /settings' Applications page in five forms, with live previews of the panel and the
   welcome post. Staff roles and the time zone stay on /settings' General page.
 - **Application** window (a click on a row): its facts, AI notes, the whole answers (10 a page), votes and notes (while
-  there are some, or the viewer can add one), the decision, links to the thread and the card, Their records (how many
-  it keeps, their other applications, Delete their records), and Accept, Deny, Interview, Join their thread, Reopen,
-  Give the role again at its foot. **Position** window: what it says, roles and reviewers,
-  the questions (Add, Change, Remove, Required, drag to reorder), Use the bot's version, Remove position.
+  there are some, or the viewer can add one), the outcome, links to the thread and the card, Their records in a fold
+  (how many it keeps, their other applications, Delete their records), and Accept, Deny, Interview, Join their thread,
+  Reopen, Give the role again at its foot. **Position** window: what it says, roles and reviewers,
+  the questions (Add, Change, Remove, Required, drag by the dots at a row's left to reorder), Use the bot's version,
+  Remove position.
 
 Data (read-only, `guild_id = ?` first; a field that doesn't apply is left out, never null). Times on tiles and in the
 table are rounded down to whole days past a day, whole hours past an hour, else whole minutes. `empty` (what core
 serves before the tables are there) is `newServer()`: the answers of a server that changed nothing, from the code's
-positions and settings, with no command in the words (core can't know the bot's command names then). Words people
-wrote go through one cleaner (`cleanText`: no control characters but line breaks, no direction marks).
+positions and settings, with no command in the words (core can't know the bot's command names then), and previews of
+the panel and the welcome post from the defaults. Words the page shows go through one cleaner (`cleanText`: no control
+characters but line breaks, no direction or zero-width marks, and Discord's mentions, times, commands, custom emoji and
+bare ids as words). A position's own words, which its window's forms edit, keep their markup (`cleanSource`), and its
+emoji goes out only as one the emoji Field takes.
 
 - `applications_overview`: no args. `waiting waiting_hint? oldest_ms? oldest_hint? accepted denied_hint? decide_ms?
   decide_hint`, `positions` (`id title waiting accepted oldest_ms? decide_ms?`), `many_positions`, `pinged`, `ping_hint`,
@@ -136,20 +143,21 @@ wrote go through one cleaner (`cleanText`: no control characters but line breaks
   (open, waiting, interview), `order` (oldest, newest), `outcome` (all, open, accepted, denied, withdrawn), `when` (all,
   30d, 90d, year). `rows`, `total`, `positions` (the Position filter's choices). A row:
   `id number user_id name avatar sent_at tag tone position` (a waiting row's tag is how long it has waited);
-  waiting `votes_line ai_line? history_line?` (phrases); history `decided_line? reason? deleted_line?`. No Discord
-  read.
+  waiting `votes_line ai_line? history_line?` (phrases; the history line only when they applied before); history
+  `decided_line? reason? deleted_line?` (phrases; a waiting row's tag is how long, as on Waiting). No Discord read.
 - `applications_app`: `app` (the number), `part` (answers, notes), `page`, `limit`. With no part, the window: `number
   user_id tag tone position sent_at account_at joined_at? about_line`, `ai_line? ai_summary? ai_done`, `has_answers
   deleted_line?`, `has_review has_notes votes_line? my_vote_line? voters vote_for_label vote_against_label`,
   `decided_line? decided_by? reason? again_line? roles_line? problem_line?`, `records_line others_line?`, `thread_id? review_channel?
   review_message_id?`, the `can_*` flags (`accept deny interview vote note join reopen roles retry_ai forget`),
   `missing_line?`, and the windows' lines (`accept_line deny_line interview_line reopen_line forget_line roles_label
-  again_choices again_default`). `part: "answers"`: one row a question (`question marks_line? answer? skipped?
+  again_choices again_default`). `part: "answers"`: one row a question (`question fit_line? flags_line? answer? skipped?
   files_line? thread_id? message_id?`). `part: "notes"`: newest first (`user_id text at`). Discord: the viewer's
   member (and the server and their permissions on the panel poster's path), and one listRoles when it names roles.
 - `applications_setup`: no args, the Positions and Settings tabs (`positions` with `id name title open facts_line
   who_line origin_line?`, `presets`, `full full_line?`, `settings` (every setting by key), `ping_line?`,
-  `general_line`, `panel_line panel_channel? panel_message?` (the newest panel)); `position` for its window (`position` with the form's defaults and lines, and `questions`: each text once, the
+  `general_line`, `panel_line?` (none with one panel, whose link says it), `panel_channel? panel_message?` (the newest
+  panel)); `position` for its window (`position` with the form's defaults and lines, and `questions`: `kind_line`, each text once, the
   hint cut to 100 characters and the good answer to 300, and each question's choices while the answer stays under
   60,000 characters, else none, which keeps them; new choices take 1,000 characters at most in all, as the card's box); `part:
   "panel"` or `"welcome"` with the forms' values for the live previews. At most one listRoles.

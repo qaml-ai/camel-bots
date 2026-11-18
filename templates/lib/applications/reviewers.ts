@@ -8,7 +8,7 @@ import type { AppsCore } from "./settings.ts";
 import { getApp, getState, listPositions, type App, type Position } from "./store.ts";
 
 export type Actor = { id: string; name: string };
-export type Why = "gone" | "reviewer" | "own" | "timedOut" | "decided" | "state" | "staff" | "invalid" | "full" | "discord" | "nothing";
+export type Why = "gone" | "reviewer" | "own" | "timedOut" | "decided" | "state" | "staff" | "invalid" | "full" | "discord" | "nothing" | "rank";
 export type Refused = { ok: false; why: Why; text: string };
 export type Result<T = unknown> = ({ ok: true; text: string } & T) | Refused;
 export const refuse = (why: Why, text: string): Refused => ({ ok: false, why, text });

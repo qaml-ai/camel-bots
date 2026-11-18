@@ -36,7 +36,7 @@ export default (
               { label: "Waiting and interviews", value: "open" }, { label: "Waiting", value: "waiting" }, { label: "Interviews", value: "interview" }] },
             { name: "order", label: "Order", choices: [{ label: "Oldest first", value: "oldest" }, { label: "Newest first", value: "newest" }] },
           ]}
-          empty="Nothing waits here. New applications show up here and in your review channel.">
+          empty="Nothing waits here. New applications show up here and in the review channel.">
           {(row) => (
             <Section>
               <Person name={row.name} avatar={row.avatar} time={row.sent_at} />
@@ -103,7 +103,7 @@ export default (
           <Text title>Post the panel</Text>
           <Field name="applications_panelChannel" label="Channel" type="channel" channelTypes={["text"]} required />
         </Button>
-        <Text size="sm" tone="muted">{bot.data("applications_setup").panel_line}</Text>
+        <Text size="sm" tone="muted" when={bot.data("applications_setup").panel_line}>{bot.data("applications_setup").panel_line}</Text>
         <DiscordLink channel={bot.data("applications_setup").panel_channel} message={bot.data("applications_setup").panel_message} label="Open the panel"
           when={bot.data("applications_setup").panel_message} />
         <List of={bot.data("applications_setup").positions} opens="position" empty="No positions. Make one with New position so members can apply.">
@@ -126,11 +126,11 @@ export default (
             <Field name="applications_reviewChannel" label="Review channel" type="channel" channelTypes={["text"]}
               default={bot.data("applications_setup").settings.reviewChannel} hint="New applications go here. Keep it staff-only. With none, posting the panel makes one." />
             <Field name="applications_reviewerRoles" label="Reviewer roles" type="role" multiple max={10}
-              default={bot.data("applications_setup").settings.reviewerRoles} hint="They may vote, decide and see records. A position can have its own." />
+              default={bot.data("applications_setup").settings.reviewerRoles} hint="They may vote, decide and see records. A position can have its own. With none, the staff roles review, and with no staff roles either, the server's owner and whoever posted the panel." />
             <Field name="applications_pingRole" label="Ping a role" type="role"
               default={bot.data("applications_setup").settings.pingRole} hint="Pinged for each new application and its reminder. Off until you pick one." />
             <Field name="applications_remindAfter" label="Remind reviewers after" type="duration" min={0} max={2592000000}
-              default={bot.data("applications_setup").settings.remindAfter} hint="When an application waits this long, the bot reminds the reviewers who asked for pings, and the Ping a role, once. 0 turns it off." />
+              default={bot.data("applications_setup").settings.remindAfter} hint="When an application waits this long, the bot reminds the reviewers who asked for pings, and the role you ping, once. 0 turns it off." />
           </Form>
           <Text tone="warning" when={bot.data("applications_setup").ping_line}>{bot.data("applications_setup").ping_line}</Text>
           <Switch label="AI notes" value={bot.data("applications_setup").settings.aiNotes} action={bot.method("applications_settings")} name="aiNotes"
@@ -163,7 +163,7 @@ export default (
             <Field name="applications_announceChannel" label="Welcome accepted members in" type="channel" channelTypes={["text", "announcement"]}
               default={bot.data("applications_setup").settings.announceChannel} hint="No welcome post until you pick a channel." />
             <Field name="announceText" label="Welcome message" type="text" multiline max={300} required
-              default={bot.data("applications_setup").settings.announceText} hint="{user} mentions them, {name} is their name, {position} the position." />
+              default={bot.data("applications_setup").settings.announceText} hint="{user} mentions them, {name} is their name, {position} the position. Words between ** and ** show in bold." />
             <Message live of={bot.data("applications_setup", { part: "welcome" }).welcome} />
           </Form>
         </Section>
@@ -215,7 +215,8 @@ export default (
             <List of={bot.data("applications_app", { app: row.number, part: "answers" }).rows} paged limit={10} empty="No answers.">
               {(answer) => (
                 <Section title={answer.question}>
-                  <Text size="sm" tone="muted" when={answer.marks_line}>{answer.marks_line}</Text>
+                  <Text size="sm" tone="muted" when={answer.fit_line}>{answer.fit_line}</Text>
+                  <Text size="sm" tone="warning" when={answer.flags_line}>{answer.flags_line}</Text>
                   <Text quote when={answer.answer}>{answer.answer}</Text>
                   <Text size="sm" tone="muted" when={answer.skipped}>Skipped.</Text>
                   <Text size="sm" tone="muted" when={answer.files_line}>{answer.files_line}</Text>
@@ -237,15 +238,6 @@ export default (
                 </Section>
               )}
             </List>
-            <Button action={bot.method("applications_review")} args={{ app: row.number, action: "for" }} label={bot.data("applications_app", { app: row.number }).vote_for_label}
-              when={bot.data("applications_app", { app: row.number }).can_vote} />
-            <Button action={bot.method("applications_review")} args={{ app: row.number, action: "against" }} label={bot.data("applications_app", { app: row.number }).vote_against_label}
-              when={bot.data("applications_app", { app: row.number }).can_vote} />
-            <Button action={bot.method("applications_review")} args={{ app: row.number, action: "note" }} label="Add a note"
-              when={bot.data("applications_app", { app: row.number }).can_note} confirm="Only reviewers see notes." submit="Add note">
-              <Text title>Note for the staff</Text>
-              <Field name="note" label="Your note" type="text" multiline max={1000} required />
-            </Button>
             <List of={bot.data("applications_app", { app: row.number, part: "notes" }).rows} paged limit={5} when={bot.data("applications_app", { app: row.number }).has_notes}>
               {(note) => (
                 <Section>
@@ -255,9 +247,18 @@ export default (
                 </Section>
               )}
             </List>
+            <Button action={bot.method("applications_review")} args={{ app: row.number, action: "for" }} label={bot.data("applications_app", { app: row.number }).vote_for_label}
+              when={bot.data("applications_app", { app: row.number }).can_vote} />
+            <Button action={bot.method("applications_review")} args={{ app: row.number, action: "against" }} label={bot.data("applications_app", { app: row.number }).vote_against_label}
+              when={bot.data("applications_app", { app: row.number }).can_vote} />
+            <Button action={bot.method("applications_review")} args={{ app: row.number, action: "note" }} label="Add a note"
+              when={bot.data("applications_app", { app: row.number }).can_note} confirm="The applicant never sees notes. Reviewers and the server's managers do." submit="Add note">
+              <Text title>Note for the staff</Text>
+              <Field name="note" label="Your note" type="text" multiline max={1000} required />
+            </Button>
           </Section>
 
-          <Section title="Decision" when={bot.data("applications_app", { app: row.number }).decided_line}>
+          <Section title="Outcome" when={bot.data("applications_app", { app: row.number }).decided_line}>
             <Text>{bot.data("applications_app", { app: row.number }).decided_line}</Text>
             <Section title="By" fact when={bot.data("applications_app", { app: row.number }).decided_by}>
               <Text format="user">{bot.data("applications_app", { app: row.number }).decided_by}</Text>
@@ -273,14 +274,16 @@ export default (
           <DiscordLink channel={bot.data("applications_app", { app: row.number }).review_channel} message={bot.data("applications_app", { app: row.number }).review_message_id}
             label="Open the review card" when={bot.data("applications_app", { app: row.number }).review_message_id} />
 
-          <Section title="Their records">
-            <Text size="sm" tone="muted">{bot.data("applications_app", { app: row.number }).records_line}</Text>
-            <Text size="sm" tone="muted" when={bot.data("applications_app", { app: row.number }).others_line}>{bot.data("applications_app", { app: row.number }).others_line}</Text>
-            <Button action={bot.method("applications_review")} args={{ app: row.number, action: "forget" }} label="Delete their records" tone="danger"
-              when={bot.data("applications_app", { app: row.number }).can_forget} confirm="This can't be undone." submit="Delete">
-              <Text title>Delete everything about {row.name}?</Text>
-              <Text>{bot.data("applications_app", { app: row.number }).forget_line}</Text>
-            </Button>
+          <Section>
+            <Section title="Their records" fold>
+              <Text size="sm" tone="muted">{bot.data("applications_app", { app: row.number }).records_line}</Text>
+              <Text size="sm" tone="muted" when={bot.data("applications_app", { app: row.number }).others_line}>{bot.data("applications_app", { app: row.number }).others_line}</Text>
+              <Button action={bot.method("applications_review")} args={{ app: row.number, action: "forget" }} label="Delete their records" tone="danger"
+                when={bot.data("applications_app", { app: row.number }).can_forget} confirm="This can't be undone." submit="Delete">
+                <Text title>Delete everything about {row.name}?</Text>
+                <Text>{bot.data("applications_app", { app: row.number }).forget_line}</Text>
+              </Button>
+            </Section>
           </Section>
           <Text tone="muted" when={bot.data("applications_app", { app: row.number }).missing_line}>{bot.data("applications_app", { app: row.number }).missing_line}</Text>
 
@@ -350,7 +353,7 @@ export default (
           </Section>
 
           <Section title="Questions">
-            <Text size="sm" tone="muted">Changes reach new applications only. Drag a question to move it.</Text>
+            <Text size="sm" tone="muted">Changes reach new applications only. To move a question, drag the dots at its left.</Text>
             <Button action={bot.method("applications_position")} args={{ action: "q-add", position: row.id }} label="Add a question"
               disabled={bot.data("applications_setup", { position: row.id }).position.questions_full} confirm="New applications ask it." submit="Add it">
               <Text title>New question</Text>
@@ -367,12 +370,11 @@ export default (
               {(question) => (
                 <Section>
                   <Text>{question.text}</Text>
-                  <Tag text={question.kind_name} />
-                  <Tag text="Optional" tone="muted" when={!question.required} />
+                  <Text size="sm" tone="muted">{question.kind_line}</Text>
                   <Text size="sm" tone="muted" when={question.choices_line}>{question.choices_line}</Text>
                   <Text size="sm" tone="muted" when={question.help}>Members see the hint “{question.help}”</Text>
                   <Text size="sm" tone="muted" when={question.good}>Reviewers look for “{question.good}”</Text>
-                  <Button action={bot.method("applications_position")} args={{ action: "q-edit", position: question.position, question: question.id }} label="Change question"
+                  <Button action={bot.method("applications_position")} args={{ action: "q-edit", position: question.position, question: question.id }} label="Change"
                     confirm="New applications ask it this way." submit="Save">
                     <Text title>Change question</Text>
                     <Field name="text" label="Question" type="text" multiline max={200} required default={question.text} />
@@ -383,7 +385,7 @@ export default (
                     <Field name="help" label="A hint under it" type="text" max={100} default={question.help} hint="Optional." />
                     <Field name="good" label="What a good answer says" type="text" multiline max={300} default={question.good} hint="Optional. Only reviewers and the AI notes use it." />
                   </Button>
-                  <Button action={bot.method("applications_position")} args={{ action: "q-remove", position: question.position, question: question.id }} label="Remove question" tone="danger"
+                  <Button action={bot.method("applications_position")} args={{ action: "q-remove", position: question.position, question: question.id }} label="Remove" tone="danger"
                     confirm="Applications already sent keep it." submit="Remove">
                     <Text title>Remove this question?</Text>
                     <Text>{question.text}</Text>

@@ -142,6 +142,11 @@ export async function reopenApp(ctx: Ctx, core: AppsCore, guild: string, actor: 
   const { app } = checked;
   const was = app.status;
   if ((was !== "accepted" && was !== "denied") || app.answers_deleted_at) return refuse("state", COPY.cantReopen);
+  // Reopening takes back the roles it gave and gives back the ones it took: role order, as acting on a member.
+  if (app.given_roles.length || app.taken_roles.length) {
+    const rank = await core.mayActOn(guild, actor.id, app.user_id, "change the roles of");
+    if (rank) return refuse("rank", rank);
+  }
   const now = Date.now();
   const undo = { given: app.given_roles, taken: app.taken_roles, announce: [app.announce_message_id, app.announce_channel] as const };
   const changes = {
