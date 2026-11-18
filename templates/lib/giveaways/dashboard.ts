@@ -250,10 +250,14 @@ async function ended(args: Args, who: PageCaller, ctx: Ctx) {
   const channels = await shownChannels(ctx, who, "ended", channelViews(ctx, who));
   if (!channels.length) return { rows: [], total: 0 };
   const digits = /^#?\d{1,9}$/.test(q) ? Number(q.replace("#", "")) : -1;
-  const where = `guild_id = ? and status = 'ended' and step = '' and channel_id in (select value from json_each(?)) and (? = '' or number = ? or prize like ? escape '\\' collate nocase)`;
   const values = [guild, ids(channels), q, digits, like(q)];
-  const found = await ctx.sql.query<Giveaway>(`select * from giveaways_giveaways where ${where} order by ended_at desc, number desc limit ? offset ?`, ...values, limit, offset);
-  const [count] = await ctx.sql.query<{ n: number }>(`select count(*) as n from giveaways_giveaways where ${where}`, ...values);
+  // The same filter twice, written out (a query's text is fixed words; everything else is a `?`).
+  const found = await ctx.sql.query<Giveaway>(
+    `select * from giveaways_giveaways where guild_id = ? and status = 'ended' and step = '' and channel_id in (select value from json_each(?))
+     and (? = '' or number = ? or prize like ? escape '\\' collate nocase) order by ended_at desc, number desc limit ? offset ?`, ...values, limit, offset);
+  const [count] = await ctx.sql.query<{ n: number }>(
+    `select count(*) as n from giveaways_giveaways where guild_id = ? and status = 'ended' and step = '' and channel_id in (select value from json_each(?))
+     and (? = '' or number = ? or prize like ? escape '\\' collate nocase)`, ...values);
   if (!found.length) return { rows: [], total: count?.n ?? 0 };
   const numbers = ids(found.map(g => g.number));
   const drawn = await ctx.sql.query<Winner & { number: number }>("select * from giveaways_winners where guild_id = ? and number in (select value from json_each(?)) order by number, round, drawn_at, user_id", guild, numbers);
@@ -362,11 +366,12 @@ function settingsOf(s: GiveawaySettings) {
 async function list(args: Args, who: PageCaller, ctx: Ctx) {
   const show = choice(args.show, ["all", "running", "ended", "cancelled"] as const, who, "all"), q = search(args, who), { limit, offset } = pageOf(args, 50), now = Date.now();
   const digits = /^#?\d{1,9}$/.test(q) ? Number(q.replace("#", "")) : -1;
-  const where = "guild_id = ? and (? = 'all' or status = ?) and (? = '' or number = ? or prize like ? escape '\\' collate nocase)";
   const values = [who.guild.id, show, show, q, digits, like(q)];
   const found = await ctx.sql.query<Giveaway>(
-    `select * from giveaways_giveaways where ${where} order by status = 'running' desc, case when status = 'running' then ends_at end, number desc limit ? offset ?`, ...values, limit, offset);
-  const [count] = await ctx.sql.query<{ n: number }>(`select count(*) as n from giveaways_giveaways where ${where}`, ...values);
+    `select * from giveaways_giveaways where guild_id = ? and (? = 'all' or status = ?) and (? = '' or number = ? or prize like ? escape '\\' collate nocase)
+     order by status = 'running' desc, case when status = 'running' then ends_at end, number desc limit ? offset ?`, ...values, limit, offset);
+  const [count] = await ctx.sql.query<{ n: number }>(
+    "select count(*) as n from giveaways_giveaways where guild_id = ? and (? = 'all' or status = ?) and (? = '' or number = ? or prize like ? escape '\\' collate nocase)", ...values);
   return {
     rows: found.map(g => ({ id: String(g.number), number: g.number, title: PAGE.title(g.number, prizeOf(g)), prize: prizeOf(g), channel_id: g.channel_id, message_id: g.message_id,
       ...statusTag(g, now), at: g.status === "running" ? g.ends_at : g.ended_at ?? g.ends_at, entries: g.entries })),
@@ -417,12 +422,15 @@ async function one(args: Args, who: PageCaller, ctx: Ctx) {
   return { ...row, reroll_choices: choices };
 }
 
-/** Who was drawn, in the order of the draw: what happened to each, and a warning for new accounts. */
+/**
+ * Who was drawn, in the order of the draw, paged: what happened to each, and a warning for new accounts. A round that
+ * stopped at its skip cap drew 2,000 people or more, so the list pages (each row needs the whole draw for its names).
+ */
 async function drawn(args: Args, who: PageCaller, ctx: Ctx) {
-  const g = await getGiveaway(ctx, who.guild.id, numberArg(args.giveaway, who));
+  const g = await getGiveaway(ctx, who.guild.id, numberArg(args.giveaway, who)), { limit, offset } = pageOf(args, 50);
   if (!g) return { rows: [], total: 0 };
   const winners = await winnersOf(ctx, g), names = new Map(winners.map(w => [w.user_id, nameOf(w.name)]));
-  const rows = winners.map(w => {
+  const rows = winners.slice(offset, offset + limit).map(w => {
     const by = winners.find(o => o.replaces === w.user_id);
     const reason = w.status === "skipped" ? PAGE.skipReason[w.reason] ?? PAGE.skipReason.other!
       : (w.status === "replaced" || w.status === "expired") && by ? PAGE.replacedBy(names.get(by.user_id)!) : w.reason === "unchecked" ? PAGE.unchecked : "";
@@ -432,17 +440,18 @@ async function drawn(args: Args, who: PageCaller, ctx: Ctx) {
     return { id: w.user_id, user_id: w.user_id, name: names.get(w.user_id)!, tag: PAGE.drawn[w.status] ?? w.status,
       tone: w.status === "won" || w.status === "claimed" ? "success" : "muted", drawn_at: w.drawn_at, ...(reason ? { reason_line: reason } : {}), ...(warn ? { warn_line: warn } : {}) };
   });
-  return { rows, total: rows.length };
+  return { rows, total: winners.length };
 }
 
 /** Who entered, first in first, paged, by name or user ID. Gone 30 days after the end. */
 async function entries(args: Args, who: PageCaller, ctx: Ctx) {
   const number = numberArg(args.giveaway, who), q = search(args, who), { limit, offset } = pageOf(args, 50);
-  const where = "guild_id = ? and number = ? and (? = '' or user_id = ? or name like ? escape '\\' collate nocase)";
   const values = [who.guild.id, number, q, q, like(q)];
   const found = await ctx.sql.query<{ user_id: string; name: string; tickets: number; entered_at: number }>(
-    `select user_id, name, tickets, entered_at from giveaways_entries where ${where} order by entered_at, user_id limit ? offset ?`, ...values, limit, offset);
-  const [count] = await ctx.sql.query<{ n: number }>(`select count(*) as n from giveaways_entries where ${where}`, ...values);
+    `select user_id, name, tickets, entered_at from giveaways_entries where guild_id = ? and number = ? and (? = '' or user_id = ? or name like ? escape '\\' collate nocase)
+     order by entered_at, user_id limit ? offset ?`, ...values, limit, offset);
+  const [count] = await ctx.sql.query<{ n: number }>(
+    "select count(*) as n from giveaways_entries where guild_id = ? and number = ? and (? = '' or user_id = ? or name like ? escape '\\' collate nocase)", ...values);
   return { rows: found.map(e => ({ id: e.user_id, user_id: e.user_id, name: nameOf(e.name), tickets: e.tickets, entered_at: e.entered_at })), total: count?.n ?? 0 };
 }
 

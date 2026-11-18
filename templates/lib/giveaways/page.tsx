@@ -267,7 +267,7 @@ export default (
 
           <Section title="Who was drawn" when={bot.data("giveaways_admin", { view: "one", giveaway: row.number }).has_drawn}>
             <Text size="sm" tone="muted" when={bot.data("giveaways_admin", { view: "one", giveaway: row.number }).dm_line}>{bot.data("giveaways_admin", { view: "one", giveaway: row.number }).dm_line}</Text>
-            <List of={bot.data("giveaways_admin", { view: "drawn", giveaway: row.number }).rows}>
+            <List of={bot.data("giveaways_admin", { view: "drawn", giveaway: row.number }).rows} paged limit={10}>
               {(row) => (
                 <Section>
                   <Text>{row.name}</Text>

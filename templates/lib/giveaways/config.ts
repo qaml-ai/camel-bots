@@ -352,7 +352,7 @@ export const PAGE = {
     drawing: "That giveaway has ended. The winners are being drawn.",
   },
   cantSee: "You can't see that giveaway's channel, so you can't join it.",
-  cantCheck: "The bot can't check your roles in this server, so join this one in Discord.",
+  cantCheck: "The bot can't check which channels you can see in this server, so join this one in Discord.",
   checkFailed: "I couldn't check that you can see that giveaway's channel. Try again in a minute.",
   accountSoonIn: (wait: string) => `Your Discord account is too new to enter yet. You can enter in ${wait}.`,
   memberSoonIn: (wait: string) => `You joined this server too recently to enter. You can enter in ${wait}.`,

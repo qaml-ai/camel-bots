@@ -14,6 +14,9 @@ const skip = !existsSync(v8ExecBinary()) && !process.env.CI && "v8-exec is not b
 const pool = new V8Exec({ prespawn: skip ? 0 : 1 });
 test.after(() => pool.close());
 
+/** check's warning for the dashboard's member method (Join, Leave and Claim for the presser alone), until the catalog lists it. */
+const MEMBER_METHOD = "ui.methods.giveaways_entry: members can call this: make sure it only touches the caller's rows (call.user.id) and this server's (call.guild.id)";
+const otherWarnings = (warnings: readonly string[]) => warnings.filter(warning => warning !== MEMBER_METHOD);
 const DAY = 86_400_000;
 const bo = { id: IDS.bo, name: "Bo" };
 const cy = { id: IDS.cy, name: "Cy" };
@@ -840,7 +843,8 @@ test("composition and limits: giveaways alone and with other modules check clean
     assert.deepEqual(problems, []);
     const checked = await checkBotClean(made, { pool });
     assert.deepEqual(checked.problems, [], ids.join(" "));
-    assert.deepEqual(checked.warnings, [], ids.join(" "));
+    // Past the dashboard's member method (giveaways_entry, proven in templates-giveaways-page-who.test.ts), nothing.
+    assert.deepEqual(otherWarnings(checked.warnings), [], ids.join(" "));
     assert.ok(!checked.handlers!.includes("message") || ids.length > 1, "no message handler of its own");
     console.log(JSON.stringify({ ids, bundleBytes: checked.bundleBytes, typecheckMs: checked.typecheckMs, commands: checked.commands?.characters }));
   }
@@ -1004,7 +1008,7 @@ test("the README's recipes as camel-builder would follow them: Manage Server onl
   required.push(["index.ts", "    if (!(await core.isStaff(guild, event.user.id))) return ctx.reply(privately(TEXT.notStaff));\n", ""]);
   const made = await files([], required);
   const checked = await checkBotClean(made, { pool });
-  assert.deepEqual([checked.problems, checked.warnings], [[], []]);
+  assert.deepEqual([checked.problems, otherWarnings(checked.warnings)], [[], []]);
   const rig = await TemplateRig.start(made, pool);
   try {
     for (const name of ["start", "end", "reroll", "cancel"]) {

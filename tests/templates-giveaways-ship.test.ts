@@ -9,6 +9,9 @@ import { assembleTemplate } from "../src/templates/assemble.ts";
 import { checkBot, checkBotClean, components, IDS, TemplateRig, textOf, type Run } from "./template-harness.ts";
 import { generator } from "../templates/lib/giveaways/draw.ts";
 
+/** check's warning for the dashboard's member method (Join, Leave and Claim for the presser alone), until the catalog lists it. */
+const MEMBER_METHOD = "ui.methods.giveaways_entry: members can call this: make sure it only touches the caller's rows (call.user.id) and this server's (call.guild.id)";
+const otherWarnings = (warnings: readonly string[]) => warnings.filter(warning => warning !== MEMBER_METHOD);
 const skip = !existsSync(v8ExecBinary()) && !process.env.CI && "v8-exec is not built (npm run build:v8-exec)";
 const pool = new V8Exec({ prespawn: skip ? 0 : 1 });
 test.after(() => pool.close());
@@ -189,7 +192,8 @@ test("SF2 the README and index.ts name both staff checks in the Manage Server re
     return { ...files, "lib/giveaways/index.ts": text };
   };
   const checked = await checkBotClean(recipe(true), { pool });
-  assert.deepEqual([checked.problems, checked.warnings], [[], []], "the recipe's bot checks clean");
+  // Past the dashboard's member method (giveaways_entry, proven in templates-giveaways-page-who.test.ts), nothing.
+  assert.deepEqual([checked.problems, otherWarnings(checked.warnings)], [[], []], "the recipe's bot checks clean");
   const rig = await TemplateRig.start(recipe(true), pool);
   try {
     const mod = { user: bo, permissions: ["manageServer" as const] };
