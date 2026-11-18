@@ -1468,9 +1468,9 @@
   .dash-modal-title { display: -webkit-box; padding-right: 28px; overflow: hidden; color: var(--dc-strong); font-size: 20px; line-height: 24px; font-weight: 600; overflow-wrap: anywhere; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
   /* A last line of one word takes another with it (the boards' `.m-win-text`). */
   .dash-modal-text { margin-top: 8px; color: var(--muted-foreground); font-size: 16px; line-height: 20px; overflow-wrap: anywhere; text-wrap: pretty; }
-  /* The buttons at their own widths, packed right. When the two don't fit one line, nothing shrinks: the action goes
-     over Cancel (wrap-reverse; Cancel stays first for the keyboard). */
-  .dash-modal-foot { display: flex; flex-wrap: wrap-reverse; justify-content: flex-end; gap: 8px; margin-top: 24px; }
+  /* Two equal buttons. When the action's words need more than half the line, nothing shrinks: the two stack at full
+     width, the action on top (wrap-reverse; Cancel stays first for the keyboard). */
+  .dash-modal-foot { display: flex; flex-wrap: wrap-reverse; gap: 8px; margin-top: 24px; }
   /* Cancel is dark grey with a lighter edge. The one that acts is blurple, or red when it can't be taken back. A button
      is never narrower than its words (`fit-content`: as wide as them, the whole line at most), so a name too long for
      half the line stacks the two as the foot says; only one longer than the whole line wraps. While the action's call
@@ -1478,11 +1478,10 @@
   .dash-modal-btn {
     position: relative;
     display: inline-flex;
-    flex: 0 0 auto;
+    flex: 1 1 calc(50% - 4px);
     align-items: center;
     justify-content: center;
-    min-width: 96px;
-    max-width: 100%;
+    min-width: fit-content;
     min-height: 40px;
     padding: 9px 16px;
     border: 1px solid var(--secondary);

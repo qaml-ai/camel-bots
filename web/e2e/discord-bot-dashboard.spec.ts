@@ -114,19 +114,15 @@ test("a danger button confirms first, then calls the method and the table refetc
   await page.getByRole("button", { name: "Reset this week" }).click();
   const dialog = page.getByRole("alertdialog");
   await expect(dialog).toContainText("Clear every score in this server?");
-  // The window is Discord's: 400px wide, the keyboard on Cancel.
+  // The window is Discord's: 400px wide, its two buttons one width, the keyboard on Cancel.
   const cancel = dialog.getByRole("button", { name: "Cancel" });
   await expect(cancel).toBeFocused();
   // Its width as laid out: the window is still growing in as this reads it.
   const width = (control: Locator) => control.evaluate((el: HTMLElement) => el.offsetWidth);
   expect(await width(dialog)).toBe(400);
-  // Round 5 (critic 2, item 9): its two buttons at their own widths, packed right inside its 24px of padding and 1px
-  // border, 8px between them, as Discord's windows have them.
-  const place = (control: Locator) => control.evaluate((el: HTMLElement) => [el.offsetLeft, el.offsetWidth]);
-  const [[cancelLeft, cancelWidth], [actLeft, actWidth]] = await Promise.all([place(cancel), place(dialog.getByRole("button", { name: "Reset this week" }))]);
-  expect(actLeft + actWidth).toBe(400 - 2 - 24);
-  expect(cancelLeft + cancelWidth + 8).toBe(actLeft);
-  expect(cancelWidth).toBeLessThan(171);
+  // 24px of padding inside its 1px border, and 8px between the two: 171px each.
+  expect(await width(cancel)).toBe(171);
+  expect(await width(dialog.getByRole("button", { name: "Reset this week" }))).toBe(171);
   await cancel.click();
   await expect(dialog).toHaveCount(0);
   // The cross at its top right does what Cancel does. A 32px box to press with a 16px drawing in it (the cross itself

@@ -125,9 +125,9 @@ describe("a window's footer (the kit 4 regressions, critic 2 item 3, the probe)"
 });
 
 describe("the desktop confirm (critic 2, item 9)", () => {
-  it("keeps its buttons' own widths, packed right, over an 85% dim", () => {
-    expect(css).toContain(".dash-modal-foot { display: flex; flex-wrap: wrap-reverse; justify-content: flex-end; gap: 8px; margin-top: 24px; }");
-    expect(css).toMatch(/\.dash-modal-btn \{\n {4}position: relative;\n {4}display: inline-flex;\n {4}flex: 0 0 auto;/);
+  it("keeps the approved two equal buttons that stack when long, over an 85% dim", () => {
+    expect(css).toContain(".dash-modal-foot { display: flex; flex-wrap: wrap-reverse; gap: 8px; margin-top: 24px; }");
+    expect(css).toMatch(/\.dash-modal-btn \{\n {4}position: relative;\n {4}display: inline-flex;\n {4}flex: 1 1 calc\(50% - 4px\);/);
     const actions = readFileSync(new URL("./actions.tsx", import.meta.url), "utf8");
     expect(actions).toContain('"dash-dim bg-black/85"');
   });
