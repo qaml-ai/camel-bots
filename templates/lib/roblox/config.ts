@@ -561,5 +561,5 @@ export const PAGE = {
   gameNotFound: TEXT.gameNotFound,
   gameErlc: "That's ER:LC itself, which thousands play at once, so it can't be this server's game.",
   notUsed: "That setting isn't used in this bot. Reload the page.",
-  badSetting: (label: string) => `${label}: that value doesn't fit. Reload the page and try again.`,
+  badSetting: (label: string) => `That value doesn't fit ${label}. Reload the page and try again.`,
 } as const;
