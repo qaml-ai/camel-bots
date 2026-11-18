@@ -85,19 +85,33 @@ const shownType = (t: Pick<Ticket, "type" | "type_name">) => typeOf(t.type) ? wo
 const ratingCell = (stats: Stats) => stats.rating === undefined ? PAGE.noRating : PAGE.ratingCell(stats.rating.toFixed(1), stats.rated);
 const channelGone = (t: Ticket, s: TicketSettings, now: number) => !!t.extra.gone || (t.status === "closed" && t.kind === "channel" && now >= t.closed_at + s.deleteAfter);
 
+const capital = (text: string) => text ? text[0]!.toUpperCase() + text.slice(1) : text;
+/** Settings' Ticket types row. Types and panels are code, so a new server's page shows them too. */
+const typeRow = (type: (typeof TICKET_TYPES)[number], handledBy: string, pinged: string, team: string[]) =>
+  ({ id: type.id, type: words(`${type.emoji} ${type.name}`, 120), form_line: PAGE.formLine(type.questions?.length ?? 0), handled_by: handledBy, pinged, team });
+const panelRow = (panel: Panel) => ({ id: panel.id, title: words(panel.title, 200), offers_line: PAGE.offers(namesOf(panel.types)) });
+/** Stats' "Open now, by type": every type of this bot, then any removed type that still has open tickets. */
+function openByType(read: Array<{ type: string; type_name: string; open: number; waiting: number; unclaimed: number }>) {
+  const known = TICKET_TYPES.map(type => read.find(t => t.type === type.id) ?? { type: type.id, type_name: type.name, open: 0, waiting: 0, unclaimed: 0 });
+  return [...known, ...read.filter(t => !typeOf(t.type))].map(t => ({ id: t.type, type: shownType(t), open: t.open, waiting: t.waiting, unclaimed: t.unclaimed }));
+}
+
 async function overview(args: Args, who: PageCaller, ctx: Ctx, core: TicketsCore): Promise<Row> {
   const part = choice(args.part, ["top", "stats", "setup"], who, "top"), guild = who.guild.id, now = Date.now();
   if (part === "top") {
     const today = midnight(await core.timezone(guild), now);
     // Only the fixed fragments above are built into the statement; every value is a parameter.
     const statement = `select count(case when ${STAFF} then 1 end) as waiting, count(case when ${UNCLAIMED} then 1 end) as unclaimed,
-        count(case when ${MINE} then 1 end) as mine, count(case when status = 'closed' and closed_at >= ? then 1 end) as closed_today
+        count(case when status = 'closed' and closed_at >= ? then 1 end) as closed_today, count(*) as total
        from tickets_tickets where guild_id = ?`;
-    const [counts] = await ctx.sql.query<{ waiting: number; unclaimed: number; mine: number; closed_today: number }>(statement, who.user.id, today, guild);
+    const [counts] = await ctx.sql.query<{ waiting: number; unclaimed: number; closed_today: number; total: number }>(statement, today, guild);
     const answered = await ctx.sql.query<Pick<Ticket, "first_reply_at" | "asked_at" | "opened_at">>(
       "select first_reply_at, asked_at, opened_at from tickets_tickets where guild_id = ? and opened_at >= ? and first_reply_at > 0 order by number desc limit 5000", guild, now - 7 * DAY);
     const firsts = answered.map(firstAnswer).sort((a, b) => a - b);
-    return { ...counts, ...(firsts.length ? { first_half: firsts[Math.ceil(firsts.length / 2) - 1]! } : {}), intro_line: PAGE.intro(`/${core.command("queue", "ticket")}`) };
+    // A new server's next step: no ticket yet and no panel to open one from.
+    const started = !!counts?.total || (await listPanels(ctx, guild)).length > 0;
+    return { waiting: counts?.waiting ?? 0, unclaimed: counts?.unclaimed ?? 0, closed_today: counts?.closed_today ?? 0,
+      first_answer: firsts.length ? capital(span(firsts[Math.ceil(firsts.length / 2) - 1]!)) : PAGE.noAnswers, ...(started ? {} : { start_line: PAGE.startLine }) };
   }
   if (part === "stats") {
     // Each period reads as /ticket queue's Stats does, so the page and the card agree.
@@ -123,11 +137,14 @@ async function overview(args: Args, who: PageCaller, ctx: Ctx, core: TicketsCore
       const i = dayOf(at);
       if (i >= 0) days[i]!.closed++;
     }
-    const byType = await ctx.sql.query<{ type: string; type_name: string; open: number }>(
-      "select type, substr(max(type_name), 1, 100) as type_name, count(*) as open from tickets_tickets where guild_id = ? and status = 'open' group by type order by type", guild);
+    // Only the fixed fragments above are built into the statement; every value is a parameter.
+    const grouped = `select type, substr(max(type_name), 1, 100) as type_name, count(*) as open, count(case when ${STAFF} then 1 end) as waiting,
+        count(case when ${UNCLAIMED} then 1 end) as unclaimed from tickets_tickets where guild_id = ? and status = 'open' group by type order by type`;
+    const byType = await ctx.sql.query<{ type: string; type_name: string; open: number; waiting: number; unclaimed: number }>(grouped, guild);
     const s = await core.settings(guild);
     return { periods: [period("7d", PAGE.periods.week, week), period("30d", PAGE.periods.month, month), period("all", PAGE.periods.all, all)], days,
-      by_type: byType.map(t => ({ id: t.type, type: shownType(t), open: t.open })),
+      by_type: openByType(byType),
+      ...(all.opened ? {} : { stats_line: PAGE.statsStart }),
       staff: month.staff.map(person => ({ id: person.id, user_id: person.id, helped: person.helped, closed: person.closed,
         rating: person.ratings.length ? PAGE.ratingCell((person.ratings.reduce((sum, n) => sum + n, 0) / person.ratings.length).toFixed(1), person.ratings.length) : PAGE.noRating })),
       ...(s.ai === "answer" ? { ai_line: PAGE.aiSolved(formatNumber(month.solved), formatNumber(month.opened)) } : {}),
@@ -135,13 +152,11 @@ async function overview(args: Args, who: PageCaller, ctx: Ctx, core: TicketsCore
   }
   const s = await core.settings(guild), helpdesk = core.module("helpdesk"), types = await pageBusy(who, typesHandled(ctx, core, guild, who.user.id));
   const pinged = (await pingRows(ctx, guild, who.user.id)).some(found => found.on === 1 && types.includes(found.type));
-  const open = await ctx.sql.query<{ type: string; n: number }>("select type, count(*) as n from tickets_tickets where guild_id = ? and status = 'open' group by type", guild);
   const typeRows: Row[] = [];
   for (const type of TICKET_TYPES) {
     const team = teamOf(s, type.id), pinged = [...new Set([...(await pingList(ctx, guild, type.id)), ...PING_USERS])];
-    typeRows.push({ id: type.id, type: words(`${type.emoji} ${type.name}`, 120), form_line: PAGE.formLine(type.questions?.length ?? 0),
-      handled_by: team.length ? team.map(roleMention).join(" ") : s.staffRoles.length ? `${s.staffRoles.map(roleMention).join(" ")} ${PAGE.ticketStaff}` : PAGE.noRoles,
-      pinged: pinged.length ? pinged.map(userMention).join(" ") : PAGE.ownerPinged, open: open.find(row => row.type === type.id)?.n ?? 0, team });
+    typeRows.push(typeRow(type, team.length ? team.map(roleMention).join(" ") : s.staffRoles.length ? PAGE.sameAsStaff : PAGE.noRoles,
+      pinged.length ? pinged.map(userMention).join(" ") : PAGE.ownerPinged, team));
   }
   const posted = await listPanels(ctx, guild);
   // The module's problems as /settings shows them at the top of its page (core's plain words).
@@ -154,7 +169,7 @@ async function overview(args: Args, who: PageCaller, ctx: Ctx, core: TicketsCore
     ...(helpdesk ? { helpdesk_line: PAGE.helpdesk(await helpdesk.noteCount(guild)) } : { faq_text: words((await getFaq(ctx, guild)).text, 4000) }),
     ...(types.length ? { ping_line: PAGE.pingLine(namesOf(types)) } : { no_ping_line: PAGE.noPing }),
     ...(ROLE_PINGS && s.pingRole && !(await rolePing(ctx, guild, s)) ? { ping_role_line: PAGE.pingRoleOff } : {}), types: typeRows,
-    panels: PANELS.map(panel => ({ id: panel.id, title: words(panel.title, 200), offers_line: PAGE.offers(namesOf(panel.types)) })),
+    panels: PANELS.map(panelRow),
     posted: posted.map(row => { const panel = PANELS.find(panel => panel.id === row.panel_id); return {
       id: row.message_id, message_id: row.message_id, channel_id: row.channel_id, panel_title: panel ? words(panel.title, 200) : PAGE.panelGone,
       posted_at: row.posted_at, stale: !!panel && row.version !== panelVersion(panel) }; }) };
@@ -213,7 +228,7 @@ async function tickets(args: Args, who: PageCaller, ctx: Ctx, core: TicketsCore)
     ...(t.claimed_by ? { claimer_id: t.claimed_by } : {}) } : view === "closed" ? {
     closed_at: t.closed_at, ...(t.closed_by ? { closed_by: t.closed_by } : {}), took: Math.max(0, t.closed_at - t.opened_at), ...(t.rating > 0 ? { stars: PAGE.stars(t.rating) } : {})
   } : { stands: t.status === "closed" ? PAGE.stands.closed(span(Math.max(0, now - t.closed_at))) : PAGE.state[state(t)] }) }));
-  return { rows, total: count?.total ?? 0, type_choices: [{ label: PAGE.everyType, value: "all" }, ...TICKET_TYPES.map(type => ({ label: words(type.name, 100), value: type.id }))] };
+  return { rows, total: count?.total ?? 0, type_choices: typeChoices() };
 }
 
 const NOTES_SHOWN = 15;
@@ -266,7 +281,7 @@ async function ticket(args: Args, who: PageCaller, ctx: Ctx, core: TicketsCore):
   // The cards' rules (ruleOf): staff for its type for most; the opener also closes or reopens their own, and adds people
   // with MEMBERS_MAY_ADD. A flag only hides a button: act checks again.
   const staff = await pageBusy(who, staffNow(ctx, core, guild, who.user.id, t.type)), may = staff === "yes", opener = who.user.id === t.opener_id, open = t.status === "open";
-  const can = open && may, adds = open && (may || (opener && MEMBERS_MAY_ADD)), otherTypes = TICKET_TYPES.filter(type => type.id !== t.type), standing = state(t);
+  const can = open && may, adds = open && (may || (opener && MEMBERS_MAY_ADD)), otherTypes = TICKET_TYPES.filter(type => type.id !== t.type);
   const people = new Map<string, string[]>();
   const person = (id: string, role: string) => { if (id) { const roles = people.get(id) ?? []; if (!roles.includes(role)) roles.push(role); people.set(id, roles); } };
   person(t.opener_id, PAGE.role.opener);
@@ -280,10 +295,10 @@ async function ticket(args: Args, who: PageCaller, ctx: Ctx, core: TicketsCore):
     can_take: can && !!t.claimed_by && t.claimed_by !== who.user.id, can_unclaim: can && !!t.claimed_by,
     can_note: can, can_priority: can, can_move: can && otherTypes.length > 0, can_close: open && (may || opener), can_add: adds,
     can_reopen: !open && (may || opener) && inWindow(t, s, now) && !t.extra.gone && t.reopens < MAX_REOPENS,
-    state: PAGE.state[standing], state_tone: tone(standing), stands_line: stands(t, s, now, true, words(t.opener_name, 100)),
-    ...(open ? { priority: t.priority, priority_tag: PAGE.priority[t.priority] ?? PAGE.priority[1], priority_tone: PRIORITY_TONES[t.priority] ?? "default",
-      ...(t.claimed_by ? { claimer_id: t.claimed_by } : {}) } : {}),
-    first_line: first ? first[0]!.toUpperCase() + first.slice(1) : open ? PAGE.noFirstYet : PAGE.noFirst,
+    // An open ticket's state is its own line; a closed one's is How it ended.
+    ...(open ? { stands_line: stands(t, s, now, true, words(t.opener_name, 100)), priority: t.priority, priority_tag: PAGE.priority[t.priority] ?? PAGE.priority[1],
+      priority_tone: PRIORITY_TONES[t.priority] ?? "default", ...(t.claimed_by ? { claimer_id: t.claimed_by } : { has_line: PAGE.nobodyYet }) } : {}),
+    first_line: first || (open ? PAGE.noFirstYet : PAGE.noFirst),
     ...(gone ? { gone_line: t.extra.gone ? PAGE.gone : PAGE.channelDeleted } : { channel_id: t.channel_id }),
     ...(t.extra.heading ? { heading: words(t.extra.heading, 300) } : {}),
     answers: t.answers.map((answer, i) => ({ id: String(i), label: words(answer.label, 100), value: words(answer.value, 1000) })),
@@ -296,8 +311,8 @@ async function ticket(args: Args, who: PageCaller, ctx: Ctx, core: TicketsCore):
     move_choices: otherTypes.map(type => ({ label: words(`${type.emoji} ${type.name}`, 120), value: type.id })),
     close_choices: [{ label: PAGE.closeNow, value: "now" }, ...(may ? [{ label: PAGE.closeAsk(span(s.quietClose ? s.quietClose / 2 : DAY)), value: "ask" }] : [])],
     close_line: PAGE.closeLine(span(t.kind === "channel" ? s.deleteAfter : CLOSED_WINDOW), s.ratings && t.rating >= 0),
-    reopen_line: PAGE.reopenLine(Math.max(0, MAX_REOPENS - t.reopens)), take_line: t.staff_channel_id ? PAGE.takeLine : PAGE.takeLineQuiet };
-  if (!open) Object.assign(result, { closed_at: t.closed_at, ...(t.closed_by ? { closed_by: t.closed_by } : {}), took: Math.max(0, t.closed_at - t.opened_at),
+    reopen_line: PAGE.reopenLine(Math.max(0, MAX_REOPENS - t.reopens - 1)), take_line: t.staff_channel_id ? PAGE.takeLine : PAGE.takeLineQuiet };
+  if (!open) Object.assign(result, { closed_at: t.closed_at, ...(t.closed_by ? { closed_by: t.closed_by } : {}), took_line: capital(span(Math.max(0, t.closed_at - t.opened_at))),
     ...(t.rating > 0 ? { rating_line: PAGE.rating(t.rating) } : t.rating === -1 ? { rating_line: PAGE.notAsked } : {}),
     ...(t.close_reason ? { reason: words(t.close_reason, 1000) } : {}), ...(t.outcome ? { outcome: words(t.outcome, 1000) } : {}),
     ...(t.rating_note ? { rating_note: words(t.rating_note, 1000) } : {}), ...(t.summary ? { summary: words(t.summary, 1000) } : {}) });
@@ -519,19 +534,19 @@ const needs = ["manageServer"] as const;
 /** `part` top: the tiles and intro. stats: the Stats tab. setup: the Settings tab (every setting's value, types, panels, pings). */
 const overviewOutput = object({
   // top
-  ...fields(integer, "waiting unclaimed mine closed_today"), first_half: number, intro_line: string,
+  ...fields(integer, "waiting unclaimed closed_today"), ...fields(string, "first_answer start_line"),
   // stats
   periods: list(object({ id: string, label: string, ...fields(integer, "opened closed"), ...fields(number, "first_half first_most close_half"), rating: string }, ["id", "label", "opened", "closed", "rating"])),
   days: list(object({ id: string, day: string, ...fields(integer, "opened closed") })),
-  by_type: list(object({ id: string, type: string, open: integer })),
+  by_type: list(object({ id: string, type: string, ...fields(integer, "open waiting unclaimed") })),
   staff: list(object({ id: string, user_id: string, ...fields(integer, "helped closed"), rating: string })),
-  ...fields(string, "ai_line cap_line"),
+  ...fields(string, "ai_line cap_line stats_line"),
   // setup: the module's problems (core's words), then the settings' values as the Forms' defaults (a channel or role left out when none)
   problems: list(object({ id: string, text: string, at: number, channel: string }, ["id", "text", "at"])),
   staffRoles: ids, ...fields(string, "logChannel transcriptChannel where category blockedRole pingRole ai faqChannel"),
   ...fields(integer, "maxOpen remindStaff quietClose deleteAfter"), ...fields(boolean, "ratings transcripts role_pings faq_here can_ping pinged"),
   ...fields(string, "faq_text helpdesk_line ping_line no_ping_line ping_role_line"),
-  types: list(object({ id: string, type: string, form_line: string, handled_by: string, pinged: string, open: integer, team: ids })),
+  types: list(object({ id: string, type: string, form_line: string, handled_by: string, pinged: string, team: ids })),
   panels: list(object({ id: string, title: string, offers_line: string })),
   posted: list(object({ id: string, message_id: string, channel_id: string, panel_title: string, posted_at: number, stale: boolean })),
 }, []);
@@ -549,13 +564,13 @@ const ticketFlags = fields(boolean, "can_join can_claim can_take can_unclaim can
 
 const ticketOutput = object({
   ...ticketFlags,
-  ...fields(string, "state state_tone priority_tag priority_tone stands_line claimer_id first_line channel_id gone_line heading files_line"),
+  ...fields(string, "priority_tag priority_tone stands_line claimer_id has_line first_line channel_id gone_line heading files_line"),
   wrote: boolean,
   answers: list(object({ id: string, label: string, value: string })),
   lines: list(object({ id: string, text: string })),
   notes: list(object({ id: string, name: string, avatar: string, at: number, text: string })),
-  priority: integer, closed_at: number, took: number,
-  ...fields(string, "closed_by rating_line reason outcome rating_note summary transcript_channel transcript_message transcript_line"),
+  priority: integer, closed_at: number,
+  ...fields(string, "took_line closed_by rating_line reason outcome rating_note summary transcript_channel transcript_message transcript_line"),
   people: list(object({ id: string, number: integer, ref: string, user_id: string, member: string, role_line: string, can_remove: boolean })),
   move_choices: list(choiceSchema), close_choices: list(choiceSchema),
   ...fields(string, "close_line reopen_line take_line missing_line notes_line"),
@@ -583,14 +598,29 @@ const setupInput = object({
 
 const done = object({ done: string });
 
+const typeChoices = () => [{ label: PAGE.everyType, value: "all" }, ...TICKET_TYPES.map(type => ({ label: words(type.name, 100), value: type.id }))];
+const defaults = Object.fromEntries(Object.entries(SETTINGS).flatMap(([key, setting]) => "default" in setting ? [[key, setting.default]] : []));
+/**
+ * What `overview` answers before the module's tables exist: every part at once, from the code's own defaults (the
+ * settings, the ticket types and panels), so a new server's page shows what the bot does and the next step.
+ */
+const NEW_SERVER = {
+  waiting: 0, unclaimed: 0, closed_today: 0, first_answer: PAGE.noAnswers, start_line: PAGE.startLine,
+  periods: [["7d", PAGE.periods.week], ["30d", PAGE.periods.month], ["all", PAGE.periods.all]].map(([id, label]) => ({ id, label, opened: 0, closed: 0, rating: PAGE.noRating })),
+  days: [], by_type: openByType([]), staff: [], stats_line: PAGE.statsStart,
+  problems: [], staffRoles: [], ...defaults, role_pings: ROLE_PINGS, faq_here: true, can_ping: false, pinged: false,
+  types: TICKET_TYPES.map(type => typeRow(type, PAGE.noRoles, PING_USERS.length ? PING_USERS.map(userMention).join(" ") : PAGE.ownerPinged, [])),
+  panels: PANELS.map(panelRow), posted: [],
+};
+
 export const dashboardUi: ModuleUi<typeof SETTINGS> = {
   data: {
     overview: {
       needs, run: overview, output: overviewOutput, input: object({ part: oneOf("top", "stats", "setup") }, []),
-      empty: { waiting: 0, unclaimed: 0, mine: 0, closed_today: 0, periods: [], days: [], by_type: [], staff: [], problems: [], types: [], panels: [], posted: [] },
+      empty: NEW_SERVER,
     },
     tickets: {
-      needs, run: tickets, empty: { rows: [], total: 0, type_choices: [] },
+      needs, run: tickets, empty: { rows: [], total: 0, type_choices: typeChoices() },
       input: object({
         view: oneOf("open", "closed", "member"), page: { type: "integer", minimum: 1, maximum: 1_000 }, limit: integer, q: string,
         show: oneOf("all", "staff", "unclaimed", "mine", "member", "closing"), type: string, when: oneOf("all", "today", "7d", "30d"),

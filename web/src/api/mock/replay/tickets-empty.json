@@ -1,6 +1,6 @@
 {
   "module": "tickets",
-  "recordedAt": 1795033430397,
+  "recordedAt": 1795036252267,
   "tree": {
     "v": 1,
     "kit": 4,
@@ -126,7 +126,7 @@
       "tickets_setup"
     ],
     "configKeys": [],
-    "sourceHash": "21a2050e6d1534bc",
+    "sourceHash": "a4626db55ad0e27c",
     "root": {
       "t": "Page",
       "p": {
@@ -212,14 +212,11 @@
                 "value": {
                   "data": 0,
                   "path": [
-                    "first_half"
+                    "first_answer"
                   ]
                 },
-                "format": {
-                  "lit": "duration"
-                },
                 "hint": {
-                  "lit": "Half got one within this, last 7 days"
+                  "lit": "Half of those answered, 7 days"
                 }
               }
             }
@@ -234,10 +231,7 @@
           },
           "c": [
             {
-              "data": 0,
-              "path": [
-                "intro_line"
-              ]
+              "lit": "Staff keep handling tickets in Discord with the staff cards. Only people with Manage Server see this page."
             }
           ]
         },
@@ -260,6 +254,25 @@
               },
               "c": [
                 {
+                  "t": "Text",
+                  "p": {
+                    "when": {
+                      "data": 0,
+                      "path": [
+                        "start_line"
+                      ]
+                    }
+                  },
+                  "c": [
+                    {
+                      "data": 0,
+                      "path": [
+                        "start_line"
+                      ]
+                    }
+                  ]
+                },
+                {
                   "t": "Table",
                   "p": {
                     "of": {
@@ -276,6 +289,12 @@
                     },
                     "opens": {
                       "lit": "ticket"
+                    },
+                    "unless": {
+                      "data": 0,
+                      "path": [
+                        "start_line"
+                      ]
                     },
                     "search": {
                       "lit": "Search by name, ID or ticket number"
@@ -326,18 +345,14 @@
                           "label": "Ticket"
                         },
                         {
-                          "key": "type_name",
-                          "label": "Type"
+                          "key": "stands",
+                          "label": "Where it stands",
+                          "tag": "stands_tone"
                         },
                         {
                           "key": "name",
                           "label": "Member",
                           "avatar": "avatar"
-                        },
-                        {
-                          "key": "stands",
-                          "label": "Where it stands",
-                          "tag": "stands_tone"
                         },
                         {
                           "key": "priority",
@@ -348,11 +363,15 @@
                           "key": "claimer_id",
                           "label": "Has it",
                           "format": "user"
+                        },
+                        {
+                          "key": "type_name",
+                          "label": "Type"
                         }
                       ]
                     },
                     "empty": {
-                      "lit": "No open tickets here."
+                      "lit": "No open tickets here. New ones show up as members open them."
                     }
                   }
                 }
@@ -366,6 +385,25 @@
                 }
               },
               "c": [
+                {
+                  "t": "Text",
+                  "p": {
+                    "when": {
+                      "data": 0,
+                      "path": [
+                        "start_line"
+                      ]
+                    }
+                  },
+                  "c": [
+                    {
+                      "data": 0,
+                      "path": [
+                        "start_line"
+                      ]
+                    }
+                  ]
+                },
                 {
                   "t": "Table",
                   "p": {
@@ -383,6 +421,12 @@
                     },
                     "opens": {
                       "lit": "ticket"
+                    },
+                    "unless": {
+                      "data": 0,
+                      "path": [
+                        "start_line"
+                      ]
                     },
                     "search": {
                       "lit": "Search by name, ID or ticket number"
@@ -443,8 +487,9 @@
                           "label": "Ticket"
                         },
                         {
-                          "key": "type_name",
-                          "label": "Type"
+                          "key": "closed_at",
+                          "label": "Closed",
+                          "format": "relative"
                         },
                         {
                           "key": "name",
@@ -452,9 +497,8 @@
                           "avatar": "avatar"
                         },
                         {
-                          "key": "closed_at",
-                          "label": "Closed",
-                          "format": "relative"
+                          "key": "stars",
+                          "label": "Rating"
                         },
                         {
                           "key": "closed_by",
@@ -467,8 +511,8 @@
                           "format": "duration"
                         },
                         {
-                          "key": "stars",
-                          "label": "Rating"
+                          "key": "type_name",
+                          "label": "Type"
                         }
                       ]
                     },
@@ -488,68 +532,15 @@
               },
               "c": [
                 {
-                  "t": "Table",
-                  "p": {
-                    "of": {
-                      "data": 3,
-                      "path": [
-                        "periods"
-                      ]
-                    },
-                    "columns": {
-                      "lit": [
-                        {
-                          "key": "label",
-                          "label": "When"
-                        },
-                        {
-                          "key": "opened",
-                          "label": "Opened",
-                          "format": "number",
-                          "align": "end"
-                        },
-                        {
-                          "key": "closed",
-                          "label": "Closed",
-                          "format": "number",
-                          "align": "end"
-                        },
-                        {
-                          "key": "first_half",
-                          "label": "Half answered within",
-                          "format": "duration"
-                        },
-                        {
-                          "key": "first_most",
-                          "label": "Nine in ten answered within",
-                          "format": "duration"
-                        },
-                        {
-                          "key": "close_half",
-                          "label": "Half closed within",
-                          "format": "duration"
-                        },
-                        {
-                          "key": "rating",
-                          "label": "Rating"
-                        }
-                      ]
-                    }
-                  }
-                },
-                {
                   "t": "Text",
                   "p": {
-                    "size": {
-                      "lit": "sm"
-                    },
                     "tone": {
                       "lit": "muted"
                     },
                     "when": {
                       "data": 3,
                       "path": [
-                        "ai_line"
+                        "stats_line"
                       ]
                     }
                   },
@@ -557,24 +548,106 @@
                     {
                       "data": 3,
                       "path": [
-                        "ai_line"
+                        "stats_line"
                       ]
                     }
                   ]
                 },
                 {
-                  "t": "Text",
+                  "t": "Section",
                   "p": {
-                    "size": {
-                      "lit": "sm"
+                    "title": {
+                      "lit": "Tickets and answer times"
                     },
-                    "tone": {
-                      "lit": "muted"
+                    "description": {
+                      "lit": "Answer times start when a ticket reached staff, after the AI if it answered first."
+                    },
+                    "unless": {
+                      "data": 3,
+                      "path": [
+                        "stats_line"
+                      ]
                     }
                   },
                   "c": [
                     {
-                      "lit": "Answer times count from when staff were asked."
+                      "t": "Table",
+                      "p": {
+                        "of": {
+                          "data": 3,
+                          "path": [
+                            "periods"
+                          ]
+                        },
+                        "columns": {
+                          "lit": [
+                            {
+                              "key": "label",
+                              "label": "When"
+                            },
+                            {
+                              "key": "opened",
+                              "label": "Opened",
+                              "format": "number",
+                              "align": "end"
+                            },
+                            {
+                              "key": "closed",
+                              "label": "Closed",
+                              "format": "number",
+                              "align": "end"
+                            },
+                            {
+                              "key": "first_half",
+                              "label": "Half answered in",
+                              "format": "duration",
+                              "align": "end"
+                            },
+                            {
+                              "key": "first_most",
+                              "label": "9 in 10 answered in",
+                              "format": "duration",
+                              "align": "end"
+                            },
+                            {
+                              "key": "close_half",
+                              "label": "Half closed in",
+                              "format": "duration",
+                              "align": "end"
+                            },
+                            {
+                              "key": "rating",
+                              "label": "Rating",
+                              "align": "end"
+                            }
+                          ]
+                        }
+                      }
+                    },
+                    {
+                      "t": "Text",
+                      "p": {
+                        "size": {
+                          "lit": "sm"
+                        },
+                        "tone": {
+                          "lit": "muted"
+                        },
+                        "when": {
+                          "data": 3,
+                          "path": [
+                            "ai_line"
+                          ]
+                        }
+                      },
+                      "c": [
+                        {
+                          "data": 3,
+                          "path": [
+                            "ai_line"
+                          ]
+                        }
+                      ]
                     }
                   ]
                 },
@@ -607,34 +680,12 @@
                     },
                     "label": {
                       "lit": "Tickets a day, last 30 days"
-                    }
-                  }
-                },
-                {
-                  "t": "Chart",
-                  "p": {
-                    "of": {
+                    },
+                    "unless": {
                       "data": 3,
                       "path": [
-                        "by_type"
+                        "stats_line"
                       ]
-                    },
-                    "kind": {
-                      "lit": "bar"
-                    },
-                    "x": {
-                      "lit": "type"
-                    },
-                    "y": {
-                      "lit": "open"
-                    },
-                    "names": {
-                      "lit": {
-                        "open": "Open"
-                      }
-                    },
-                    "label": {
-                      "lit": "Open now, by type"
                     }
                   }
                 },
@@ -642,7 +693,66 @@
                   "t": "Section",
                   "p": {
                     "title": {
+                      "lit": "Open now, by type"
+                    },
+                    "unless": {
+                      "data": 3,
+                      "path": [
+                        "stats_line"
+                      ]
+                    }
+                  },
+                  "c": [
+                    {
+                      "t": "Table",
+                      "p": {
+                        "of": {
+                          "data": 3,
+                          "path": [
+                            "by_type"
+                          ]
+                        },
+                        "columns": {
+                          "lit": [
+                            {
+                              "key": "type",
+                              "label": "Type"
+                            },
+                            {
+                              "key": "open",
+                              "label": "Open",
+                              "format": "number",
+                              "align": "end"
+                            },
+                            {
+                              "key": "waiting",
+                              "label": "Waiting on staff",
+                              "format": "number",
+                              "align": "end"
+                            },
+                            {
+                              "key": "unclaimed",
+                              "label": "Unclaimed",
+                              "format": "number",
+                              "align": "end"
+                            }
+                          ]
+                        }
+                      }
+                    }
+                  ]
+                },
+                {
+                  "t": "Section",
+                  "p": {
+                    "title": {
                       "lit": "Staff, last 30 days"
+                    },
+                    "unless": {
+                      "data": 3,
+                      "path": [
+                        "stats_line"
+                      ]
                     }
                   },
                   "c": [
@@ -676,7 +786,8 @@
                             },
                             {
                               "key": "rating",
-                              "label": "Rating"
+                              "label": "Rating",
+                              "align": "end"
                             }
                           ]
                         },
@@ -902,7 +1013,7 @@
                       "lit": "Who handles tickets"
                     },
                     "description": {
-                      "lit": "The server's owner and General's staff roles can handle every ticket too."
+                      "lit": "The server's owner and the staff roles in General settings can handle every ticket too."
                     }
                   },
                   "c": [
@@ -980,7 +1091,7 @@
                               ]
                             },
                             "hint": {
-                              "lit": "Keep it staff-only. New tickets show up here with buttons to join them. Empty: pinged staff are added to each ticket."
+                              "lit": "Keep it staff-only. New tickets show up here with buttons to join them. If it's empty, pinged staff are added to each ticket."
                             }
                           }
                         },
@@ -1008,7 +1119,7 @@
                               ]
                             },
                             "hint": {
-                              "lit": "Keep it staff-only. Empty: the staff channel."
+                              "lit": "Keep it staff-only. If it's empty, transcripts go to the staff channel."
                             }
                           }
                         }
@@ -1052,12 +1163,6 @@
                               "key": "pinged",
                               "label": "Pinged",
                               "format": "markdown"
-                            },
-                            {
-                              "key": "open",
-                              "label": "Open now",
-                              "format": "number",
-                              "align": "end"
                             }
                           ]
                         }
@@ -1162,7 +1267,7 @@
                       "lit": "Panels"
                     },
                     "description": {
-                      "lit": "Members open tickets from a panel."
+                      "lit": "Members press a button on a panel to open a ticket. Post it in a channel they can see."
                     }
                   },
                   "c": [
@@ -1247,15 +1352,18 @@
                                 },
                                 "c": [
                                   {
-                                    "lit": "Post "
-                                  },
+                                    "lit": "Post this panel?"
+                                  }
+                                ]
+                              },
+                              {
+                                "t": "Text",
+                                "p": {},
+                                "c": [
                                   {
                                     "row": [
                                       "title"
                                     ]
-                                  },
-                                  {
-                                    "lit": "?"
                                   }
                                 ]
                               },
@@ -1285,152 +1393,152 @@
                           }
                         ]
                       }
-                    },
+                    }
+                  ]
+                },
+                {
+                  "t": "Section",
+                  "p": {
+                    "title": {
+                      "lit": "Posted panels"
+                    }
+                  },
+                  "c": [
                     {
-                      "t": "Section",
+                      "t": "List",
                       "p": {
-                        "title": {
-                          "lit": "Posted"
+                        "of": {
+                          "data": 4,
+                          "path": [
+                            "posted"
+                          ]
+                        },
+                        "empty": {
+                          "lit": "No panel is posted yet. Post one above."
                         }
                       },
-                      "c": [
-                        {
-                          "t": "List",
-                          "p": {
-                            "of": {
-                              "data": 4,
-                              "path": [
-                                "posted"
-                              ]
+                      "row": {
+                        "t": "Section",
+                        "p": {},
+                        "c": [
+                          {
+                            "t": "Text",
+                            "p": {
+                              "format": {
+                                "lit": "channel"
+                              }
                             },
-                            "empty": {
-                              "lit": "No panel is posted yet."
-                            }
-                          },
-                          "row": {
-                            "t": "Section",
-                            "p": {},
                             "c": [
                               {
-                                "t": "Text",
-                                "p": {
-                                  "format": {
-                                    "lit": "channel"
-                                  }
-                                },
-                                "c": [
-                                  {
-                                    "row": [
-                                      "channel_id"
-                                    ]
-                                  }
+                                "row": [
+                                  "channel_id"
+                                ]
+                              }
+                            ]
+                          },
+                          {
+                            "t": "Text",
+                            "p": {
+                              "size": {
+                                "lit": "sm"
+                              },
+                              "tone": {
+                                "lit": "muted"
+                              }
+                            },
+                            "c": [
+                              {
+                                "row": [
+                                  "panel_title"
+                                ]
+                              }
+                            ]
+                          },
+                          {
+                            "t": "Text",
+                            "p": {
+                              "size": {
+                                "lit": "sm"
+                              },
+                              "tone": {
+                                "lit": "muted"
+                              },
+                              "format": {
+                                "lit": "relative"
+                              }
+                            },
+                            "c": [
+                              {
+                                "row": [
+                                  "posted_at"
+                                ]
+                              }
+                            ]
+                          },
+                          {
+                            "t": "Tag",
+                            "p": {
+                              "text": {
+                                "lit": "Out of date"
+                              },
+                              "tone": {
+                                "lit": "warning"
+                              },
+                              "when": {
+                                "row": [
+                                  "stale"
+                                ]
+                              }
+                            }
+                          },
+                          {
+                            "t": "DiscordLink",
+                            "p": {
+                              "channel": {
+                                "row": [
+                                  "channel_id"
                                 ]
                               },
-                              {
-                                "t": "Text",
-                                "p": {
-                                  "size": {
-                                    "lit": "sm"
-                                  },
-                                  "tone": {
-                                    "lit": "muted"
-                                  }
-                                },
-                                "c": [
-                                  {
-                                    "row": [
-                                      "panel_title"
-                                    ]
-                                  }
+                              "message": {
+                                "row": [
+                                  "message_id"
                                 ]
                               },
-                              {
-                                "t": "Text",
-                                "p": {
-                                  "size": {
-                                    "lit": "sm"
-                                  },
-                                  "tone": {
-                                    "lit": "muted"
-                                  },
-                                  "format": {
-                                    "lit": "relative"
-                                  }
-                                },
-                                "c": [
-                                  {
-                                    "row": [
-                                      "posted_at"
-                                    ]
-                                  }
-                                ]
+                              "label": {
+                                "lit": "Go to the panel"
+                              }
+                            }
+                          },
+                          {
+                            "t": "Button",
+                            "p": {
+                              "action": {
+                                "lit": "tickets_setup"
                               },
-                              {
-                                "t": "Tag",
-                                "p": {
-                                  "text": {
-                                    "lit": "Out of date"
-                                  },
-                                  "tone": {
-                                    "lit": "warning"
-                                  },
-                                  "when": {
-                                    "row": [
-                                      "stale"
-                                    ]
-                                  }
-                                }
-                              },
-                              {
-                                "t": "DiscordLink",
-                                "p": {
-                                  "channel": {
-                                    "row": [
-                                      "channel_id"
-                                    ]
+                              "args": {
+                                "args": {
+                                  "action": {
+                                    "lit": "panel"
                                   },
                                   "message": {
                                     "row": [
                                       "message_id"
                                     ]
-                                  },
-                                  "label": {
-                                    "lit": "Go to the panel"
                                   }
                                 }
                               },
-                              {
-                                "t": "Button",
-                                "p": {
-                                  "action": {
-                                    "lit": "tickets_setup"
-                                  },
-                                  "args": {
-                                    "args": {
-                                      "action": {
-                                        "lit": "panel"
-                                      },
-                                      "message": {
-                                        "row": [
-                                          "message_id"
-                                        ]
-                                      }
-                                    }
-                                  },
-                                  "label": {
-                                    "lit": "Update panel"
-                                  },
-                                  "when": {
-                                    "row": [
-                                      "stale"
-                                    ]
-                                  }
-                                }
+                              "label": {
+                                "lit": "Update panel"
+                              },
+                              "when": {
+                                "row": [
+                                  "stale"
+                                ]
                               }
-                            ]
+                            }
                           }
-                        }
-                      ]
+                        ]
+                      }
                     }
                   ]
                 },
@@ -1494,7 +1602,7 @@
                               ]
                             },
                             "hint": {
-                              "lit": "Open tickets keep their own."
+                              "lit": "Changing this doesn't move tickets already open."
                             }
                           }
                         },
@@ -1528,7 +1636,7 @@
                               }
                             },
                             "hint": {
-                              "lit": "Empty: at the top of the channel list."
+                              "lit": "If it's empty, they go at the top of the channel list."
                             }
                           }
                         },
@@ -1888,6 +1996,9 @@
                   "p": {
                     "title": {
                       "lit": "AI"
+                    },
+                    "description": {
+                      "lit": "The AI reads new tickets. It answers only from your FAQ, and a person is always one press away."
                     }
                   },
                   "c": [
@@ -1919,7 +2030,7 @@
                               "lit": "ai"
                             },
                             "label": {
-                              "lit": "AI"
+                              "lit": "What the AI does"
                             },
                             "type": {
                               "lit": "select"
@@ -1945,101 +2056,8 @@
                                   "value": "answer"
                                 }
                               ]
-                            },
-                            "hint": {
-                              "lit": "It answers only from your FAQ, and a person is always one press away."
                             }
                           }
-                        }
-                      ]
-                    },
-                    {
-                      "t": "Section",
-                      "p": {
-                        "when": {
-                          "data": 4,
-                          "path": [
-                            "faq_here"
-                          ]
-                        }
-                      },
-                      "c": [
-                        {
-                          "t": "Form",
-                          "p": {
-                            "action": {
-                              "lit": "tickets_setup"
-                            },
-                            "args": {
-                              "args": {
-                                "action": {
-                                  "lit": "faq"
-                                }
-                              }
-                            },
-                            "submit": {
-                              "lit": "Save FAQ"
-                            }
-                          },
-                          "c": [
-                            {
-                              "t": "Field",
-                              "p": {
-                                "name": {
-                                  "lit": "faq"
-                                },
-                                "label": {
-                                  "lit": "Your FAQ"
-                                },
-                                "type": {
-                                  "lit": "text"
-                                },
-                                "multiline": {
-                                  "lit": true
-                                },
-                                "max": {
-                                  "lit": 4000
-                                },
-                                "default": {
-                                  "data": 4,
-                                  "path": [
-                                    "faq_text"
-                                  ]
-                                },
-                                "hint": {
-                                  "lit": "The AI answers only from this. Write it as you'd tell a new member."
-                                }
-                              }
-                            },
-                            {
-                              "t": "Field",
-                              "p": {
-                                "name": {
-                                  "lit": "tickets_faqChannel"
-                                },
-                                "label": {
-                                  "lit": "FAQ channel"
-                                },
-                                "type": {
-                                  "lit": "channel"
-                                },
-                                "channelTypes": {
-                                  "lit": [
-                                    "text"
-                                  ]
-                                },
-                                "default": {
-                                  "data": 4,
-                                  "path": [
-                                    "faqChannel"
-                                  ]
-                                },
-                                "hint": {
-                                  "lit": "The AI also reads its newest 50 messages. Add the bot to it. Embeds can't be read."
-                                }
-                              }
-                            }
-                          ]
                         }
                       ]
                     },
@@ -2062,6 +2080,99 @@
                           "path": [
                             "helpdesk_line"
                           ]
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "t": "Section",
+                  "p": {
+                    "title": {
+                      "lit": "Your FAQ"
+                    },
+                    "description": {
+                      "lit": "The AI answers only from this. Write it as you'd tell a new member."
+                    },
+                    "when": {
+                      "data": 4,
+                      "path": [
+                        "faq_here"
+                      ]
+                    }
+                  },
+                  "c": [
+                    {
+                      "t": "Form",
+                      "p": {
+                        "action": {
+                          "lit": "tickets_setup"
+                        },
+                        "args": {
+                          "args": {
+                            "action": {
+                              "lit": "faq"
+                            }
+                          }
+                        },
+                        "submit": {
+                          "lit": "Save FAQ"
+                        }
+                      },
+                      "c": [
+                        {
+                          "t": "Field",
+                          "p": {
+                            "name": {
+                              "lit": "faq"
+                            },
+                            "label": {
+                              "lit": "Questions and answers"
+                            },
+                            "type": {
+                              "lit": "text"
+                            },
+                            "multiline": {
+                              "lit": true
+                            },
+                            "max": {
+                              "lit": 4000
+                            },
+                            "default": {
+                              "data": 4,
+                              "path": [
+                                "faq_text"
+                              ]
+                            }
+                          }
+                        },
+                        {
+                          "t": "Field",
+                          "p": {
+                            "name": {
+                              "lit": "tickets_faqChannel"
+                            },
+                            "label": {
+                              "lit": "FAQ channel"
+                            },
+                            "type": {
+                              "lit": "channel"
+                            },
+                            "channelTypes": {
+                              "lit": [
+                                "text"
+                              ]
+                            },
+                            "default": {
+                              "data": 4,
+                              "path": [
+                                "faqChannel"
+                              ]
+                            },
+                            "hint": {
+                              "lit": "The AI also reads its newest 50 messages. Add the bot to it. Embeds can't be read."
+                            }
+                          }
                         }
                       ]
                     }
@@ -2140,50 +2251,16 @@
                 }
               },
               {
-                "t": "Tag",
-                "p": {
-                  "text": {
-                    "data": 5,
-                    "path": [
-                      "state"
-                    ]
-                  },
-                  "tone": {
-                    "data": 5,
-                    "path": [
-                      "state_tone"
-                    ]
-                  }
-                }
-              },
-              {
-                "t": "Tag",
-                "p": {
-                  "text": {
-                    "data": 5,
-                    "path": [
-                      "priority_tag"
-                    ]
-                  },
-                  "tone": {
-                    "data": 5,
-                    "path": [
-                      "priority_tone"
-                    ]
-                  },
-                  "when": {
-                    "data": 5,
-                    "path": [
-                      "priority_tag"
-                    ]
-                  }
-                }
-              },
-              {
                 "t": "Section",
                 "p": {
                   "columns": {
                     "lit": 1
+                  },
+                  "when": {
+                    "data": 5,
+                    "path": [
+                      "stands_line"
+                    ]
                   }
                 },
                 "c": [
@@ -2218,6 +2295,42 @@
                 "t": "Section",
                 "p": {
                   "title": {
+                    "lit": "Priority"
+                  },
+                  "fact": {
+                    "lit": true
+                  },
+                  "when": {
+                    "data": 5,
+                    "path": [
+                      "priority_tag"
+                    ]
+                  }
+                },
+                "c": [
+                  {
+                    "t": "Tag",
+                    "p": {
+                      "text": {
+                        "data": 5,
+                        "path": [
+                          "priority_tag"
+                        ]
+                      },
+                      "tone": {
+                        "data": 5,
+                        "path": [
+                          "priority_tone"
+                        ]
+                      }
+                    }
+                  }
+                ]
+              },
+              {
+                "t": "Section",
+                "p": {
+                  "title": {
                     "lit": "Has it"
                   },
                   "fact": {
@@ -2243,6 +2356,37 @@
                         "data": 5,
                         "path": [
                           "claimer_id"
+                        ]
+                      }
+                    ]
+                  }
+                ]
+              },
+              {
+                "t": "Section",
+                "p": {
+                  "title": {
+                    "lit": "Has it"
+                  },
+                  "fact": {
+                    "lit": true
+                  },
+                  "when": {
+                    "data": 5,
+                    "path": [
+                      "has_line"
+                    ]
+                  }
+                },
+                "c": [
+                  {
+                    "t": "Text",
+                    "p": {},
+                    "c": [
+                      {
+                        "data": 5,
+                        "path": [
+                          "has_line"
                         ]
                       }
                     ]
@@ -2312,300 +2456,6 @@
                     "data": 5,
                     "path": [
                       "gone_line"
-                    ]
-                  }
-                ]
-              },
-              {
-                "t": "Section",
-                "p": {
-                  "title": {
-                    "lit": "What they wrote"
-                  },
-                  "when": {
-                    "data": 5,
-                    "path": [
-                      "wrote"
-                    ]
-                  }
-                },
-                "c": [
-                  {
-                    "t": "Text",
-                    "p": {
-                      "size": {
-                        "lit": "sm"
-                      },
-                      "tone": {
-                        "lit": "muted"
-                      },
-                      "when": {
-                        "data": 5,
-                        "path": [
-                          "heading"
-                        ]
-                      }
-                    },
-                    "c": [
-                      {
-                        "data": 5,
-                        "path": [
-                          "heading"
-                        ]
-                      }
-                    ]
-                  },
-                  {
-                    "t": "List",
-                    "p": {
-                      "of": {
-                        "data": 5,
-                        "path": [
-                          "answers"
-                        ]
-                      }
-                    },
-                    "row": {
-                      "t": "Section",
-                      "p": {
-                        "title": {
-                          "row": [
-                            "label"
-                          ]
-                        }
-                      },
-                      "c": [
-                        {
-                          "t": "Text",
-                          "p": {
-                            "quote": {
-                              "lit": true
-                            }
-                          },
-                          "c": [
-                            {
-                              "row": [
-                                "value"
-                              ]
-                            }
-                          ]
-                        }
-                      ]
-                    }
-                  },
-                  {
-                    "t": "List",
-                    "p": {
-                      "of": {
-                        "data": 5,
-                        "path": [
-                          "lines"
-                        ]
-                      }
-                    },
-                    "row": {
-                      "t": "Text",
-                      "p": {},
-                      "c": [
-                        {
-                          "row": [
-                            "text"
-                          ]
-                        }
-                      ]
-                    }
-                  },
-                  {
-                    "t": "Text",
-                    "p": {
-                      "size": {
-                        "lit": "sm"
-                      },
-                      "tone": {
-                        "lit": "muted"
-                      },
-                      "when": {
-                        "data": 5,
-                        "path": [
-                          "files_line"
-                        ]
-                      }
-                    },
-                    "c": [
-                      {
-                        "data": 5,
-                        "path": [
-                          "files_line"
-                        ]
-                      }
-                    ]
-                  }
-                ]
-              },
-              {
-                "t": "Section",
-                "p": {
-                  "title": {
-                    "lit": "Notes for staff"
-                  }
-                },
-                "c": [
-                  {
-                    "t": "Text",
-                    "p": {
-                      "size": {
-                        "lit": "sm"
-                      },
-                      "tone": {
-                        "lit": "muted"
-                      },
-                      "when": {
-                        "data": 5,
-                        "path": [
-                          "notes_line"
-                        ]
-                      }
-                    },
-                    "c": [
-                      {
-                        "data": 5,
-                        "path": [
-                          "notes_line"
-                        ]
-                      }
-                    ]
-                  },
-                  {
-                    "t": "List",
-                    "p": {
-                      "of": {
-                        "data": 5,
-                        "path": [
-                          "notes"
-                        ]
-                      },
-                      "empty": {
-                        "lit": "No notes. The member never sees notes."
-                      }
-                    },
-                    "row": {
-                      "t": "Section",
-                      "p": {},
-                      "c": [
-                        {
-                          "t": "Person",
-                          "p": {
-                            "name": {
-                              "row": [
-                                "name"
-                              ]
-                            },
-                            "avatar": {
-                              "row": [
-                                "avatar"
-                              ]
-                            },
-                            "time": {
-                              "row": [
-                                "at"
-                              ]
-                            }
-                          }
-                        },
-                        {
-                          "t": "Text",
-                          "p": {
-                            "quote": {
-                              "lit": true
-                            }
-                          },
-                          "c": [
-                            {
-                              "row": [
-                                "text"
-                              ]
-                            }
-                          ]
-                        }
-                      ]
-                    }
-                  },
-                  {
-                    "t": "Button",
-                    "p": {
-                      "action": {
-                        "lit": "tickets_act"
-                      },
-                      "args": {
-                        "args": {
-                          "action": {
-                            "lit": "note"
-                          },
-                          "number": {
-                            "row": [
-                              "number"
-                            ]
-                          }
-                        }
-                      },
-                      "label": {
-                        "lit": "Add a note"
-                      },
-                      "when": {
-                        "data": 5,
-                        "path": [
-                          "can_note"
-                        ]
-                      },
-                      "confirm": {
-                        "lit": "The member never sees notes."
-                      },
-                      "submit": {
-                        "lit": "Save note"
-                      }
-                    },
-                    "c": [
-                      {
-                        "t": "Text",
-                        "p": {
-                          "title": {
-                            "lit": true
-                          }
-                        },
-                        "c": [
-                          {
-                            "lit": "Note on ticket "
-                          },
-                          {
-                            "row": [
-                              "ref"
-                            ]
-                          }
-                        ]
-                      },
-                      {
-                        "t": "Field",
-                        "p": {
-                          "name": {
-                            "lit": "note"
-                          },
-                          "label": {
-                            "lit": "Your note"
-                          },
-                          "type": {
-                            "lit": "text"
-                          },
-                          "multiline": {
-                            "lit": true
-                          },
-                          "max": {
-                            "lit": 1000
-                          },
-                          "required": {
-                            "lit": true
-                          }
-                        }
-                      }
                     ]
                   }
                 ]
@@ -2701,16 +2551,12 @@
                     "c": [
                       {
                         "t": "Text",
-                        "p": {
-                          "format": {
-                            "lit": "duration"
-                          }
-                        },
+                        "p": {},
                         "c": [
                           {
                             "data": 5,
                             "path": [
-                              "took"
+                              "took_line"
                             ]
                           }
                         ]
@@ -2943,6 +2789,304 @@
                 "t": "Section",
                 "p": {
                   "title": {
+                    "lit": "What they wrote"
+                  },
+                  "when": {
+                    "data": 5,
+                    "path": [
+                      "wrote"
+                    ]
+                  }
+                },
+                "c": [
+                  {
+                    "t": "Text",
+                    "p": {
+                      "size": {
+                        "lit": "sm"
+                      },
+                      "tone": {
+                        "lit": "muted"
+                      },
+                      "when": {
+                        "data": 5,
+                        "path": [
+                          "heading"
+                        ]
+                      }
+                    },
+                    "c": [
+                      {
+                        "data": 5,
+                        "path": [
+                          "heading"
+                        ]
+                      }
+                    ]
+                  },
+                  {
+                    "t": "List",
+                    "p": {
+                      "of": {
+                        "data": 5,
+                        "path": [
+                          "answers"
+                        ]
+                      },
+                      "when": {
+                        "data": 5,
+                        "path": [
+                          "answers"
+                        ]
+                      }
+                    },
+                    "row": {
+                      "t": "Section",
+                      "p": {
+                        "title": {
+                          "row": [
+                            "label"
+                          ]
+                        }
+                      },
+                      "c": [
+                        {
+                          "t": "Text",
+                          "p": {},
+                          "c": [
+                            {
+                              "row": [
+                                "value"
+                              ]
+                            }
+                          ]
+                        }
+                      ]
+                    }
+                  },
+                  {
+                    "t": "List",
+                    "p": {
+                      "of": {
+                        "data": 5,
+                        "path": [
+                          "lines"
+                        ]
+                      },
+                      "when": {
+                        "data": 5,
+                        "path": [
+                          "lines"
+                        ]
+                      }
+                    },
+                    "row": {
+                      "t": "Text",
+                      "p": {},
+                      "c": [
+                        {
+                          "row": [
+                            "text"
+                          ]
+                        }
+                      ]
+                    }
+                  },
+                  {
+                    "t": "Text",
+                    "p": {
+                      "size": {
+                        "lit": "sm"
+                      },
+                      "tone": {
+                        "lit": "muted"
+                      },
+                      "when": {
+                        "data": 5,
+                        "path": [
+                          "files_line"
+                        ]
+                      }
+                    },
+                    "c": [
+                      {
+                        "data": 5,
+                        "path": [
+                          "files_line"
+                        ]
+                      }
+                    ]
+                  }
+                ]
+              },
+              {
+                "t": "Section",
+                "p": {
+                  "title": {
+                    "lit": "Notes for staff"
+                  }
+                },
+                "c": [
+                  {
+                    "t": "Text",
+                    "p": {
+                      "size": {
+                        "lit": "sm"
+                      },
+                      "tone": {
+                        "lit": "muted"
+                      },
+                      "when": {
+                        "data": 5,
+                        "path": [
+                          "notes_line"
+                        ]
+                      }
+                    },
+                    "c": [
+                      {
+                        "data": 5,
+                        "path": [
+                          "notes_line"
+                        ]
+                      }
+                    ]
+                  },
+                  {
+                    "t": "List",
+                    "p": {
+                      "of": {
+                        "data": 5,
+                        "path": [
+                          "notes"
+                        ]
+                      },
+                      "empty": {
+                        "lit": "No notes. The member never sees notes."
+                      }
+                    },
+                    "row": {
+                      "t": "Section",
+                      "p": {},
+                      "c": [
+                        {
+                          "t": "Person",
+                          "p": {
+                            "name": {
+                              "row": [
+                                "name"
+                              ]
+                            },
+                            "avatar": {
+                              "row": [
+                                "avatar"
+                              ]
+                            },
+                            "time": {
+                              "row": [
+                                "at"
+                              ]
+                            }
+                          }
+                        },
+                        {
+                          "t": "Text",
+                          "p": {},
+                          "c": [
+                            {
+                              "row": [
+                                "text"
+                              ]
+                            }
+                          ]
+                        }
+                      ]
+                    }
+                  },
+                  {
+                    "t": "Button",
+                    "p": {
+                      "action": {
+                        "lit": "tickets_act"
+                      },
+                      "args": {
+                        "args": {
+                          "action": {
+                            "lit": "note"
+                          },
+                          "number": {
+                            "row": [
+                              "number"
+                            ]
+                          }
+                        }
+                      },
+                      "label": {
+                        "lit": "Add a note"
+                      },
+                      "when": {
+                        "data": 5,
+                        "path": [
+                          "can_note"
+                        ]
+                      },
+                      "confirm": {
+                        "lit": "The member never sees notes."
+                      },
+                      "submit": {
+                        "lit": "Save note"
+                      }
+                    },
+                    "c": [
+                      {
+                        "t": "Text",
+                        "p": {
+                          "title": {
+                            "lit": true
+                          }
+                        },
+                        "c": [
+                          {
+                            "lit": "Note on ticket "
+                          },
+                          {
+                            "row": [
+                              "ref"
+                            ]
+                          }
+                        ]
+                      },
+                      {
+                        "t": "Field",
+                        "p": {
+                          "name": {
+                            "lit": "note"
+                          },
+                          "label": {
+                            "lit": "Your note"
+                          },
+                          "type": {
+                            "lit": "text"
+                          },
+                          "multiline": {
+                            "lit": true
+                          },
+                          "max": {
+                            "lit": 1000
+                          },
+                          "required": {
+                            "lit": true
+                          }
+                        }
+                      }
+                    ]
+                  }
+                ]
+              },
+              {
+                "t": "Section",
+                "p": {
+                  "title": {
                     "lit": "Messages"
                   },
                   "fold": {
@@ -2973,6 +3117,12 @@
                     "t": "List",
                     "p": {
                       "of": {
+                        "data": 6,
+                        "path": [
+                          "messages"
+                        ]
+                      },
+                      "when": {
                         "data": 6,
                         "path": [
                           "messages"
@@ -3134,6 +3284,9 @@
                             "label": {
                               "lit": "Remove from ticket"
                             },
+                            "tone": {
+                              "lit": "danger"
+                            },
                             "when": {
                               "row": [
                                 "can_remove"
@@ -3141,6 +3294,9 @@
                             },
                             "confirm": {
                               "lit": "They can't see the ticket any more. It says so in the ticket."
+                            },
+                            "submit": {
+                              "lit": "Remove"
                             }
                           },
                           "c": [
@@ -3153,7 +3309,7 @@
                               },
                               "c": [
                                 {
-                                  "lit": "Remove them from ticket "
+                                  "lit": "Remove this person from ticket "
                                 },
                                 {
                                   "row": [
@@ -3162,6 +3318,21 @@
                                 },
                                 {
                                   "lit": "?"
+                                }
+                              ]
+                            },
+                            {
+                              "t": "Text",
+                              "p": {
+                                "format": {
+                                  "lit": "user"
+                                }
+                              },
+                              "c": [
+                                {
+                                  "row": [
+                                    "user_id"
+                                  ]
                                 }
                               ]
                             }
@@ -3374,7 +3545,7 @@
                     }
                   },
                   "label": {
-                    "lit": "Join ticket"
+                    "lit": "Join"
                   },
                   "when": {
                     "data": 5,
@@ -3403,7 +3574,7 @@
                     }
                   },
                   "label": {
-                    "lit": "Claim ticket"
+                    "lit": "Claim"
                   },
                   "when": {
                     "data": 5,
@@ -3502,7 +3673,7 @@
                     }
                   },
                   "label": {
-                    "lit": "Unclaim ticket"
+                    "lit": "Unclaim"
                   },
                   "when": {
                     "data": 5,
@@ -3531,7 +3702,7 @@
                     }
                   },
                   "label": {
-                    "lit": "Change priority"
+                    "lit": "Priority"
                   },
                   "when": {
                     "data": 5,
@@ -3626,7 +3797,7 @@
                     }
                   },
                   "label": {
-                    "lit": "Move to another type"
+                    "lit": "Move"
                   },
                   "when": {
                     "data": 5,
@@ -3707,7 +3878,7 @@
                     }
                   },
                   "label": {
-                    "lit": "Close ticket"
+                    "lit": "Close"
                   },
                   "tone": {
                     "lit": "danger"
@@ -3789,7 +3960,7 @@
                         "lit": "reason"
                       },
                       "label": {
-                        "lit": "Reason (they'll see it)"
+                        "lit": "Reason"
                       },
                       "type": {
                         "lit": "text"
@@ -3820,7 +3991,7 @@
                     }
                   },
                   "label": {
-                    "lit": "Reopen ticket"
+                    "lit": "Reopen"
                   },
                   "when": {
                     "data": 5,
@@ -3829,7 +4000,7 @@
                     ]
                   },
                   "confirm": {
-                    "lit": "It waits on staff again."
+                    "lit": "It waits on staff again, and they're told."
                   },
                   "submit": {
                     "lit": "Reopen it"
@@ -3941,15 +4112,105 @@
     "tickets_overview": {
       "waiting": 0,
       "unclaimed": 0,
-      "mine": 0,
       "closed_today": 0,
-      "periods": [],
+      "first_answer": "None yet",
+      "start_line": "No panel is posted yet. Post one under Settings so members can open tickets.",
+      "periods": [
+        {
+          "id": "7d",
+          "label": "Last 7 days",
+          "opened": 0,
+          "closed": 0,
+          "rating": "No ratings"
+        },
+        {
+          "id": "30d",
+          "label": "Last 30 days",
+          "opened": 0,
+          "closed": 0,
+          "rating": "No ratings"
+        },
+        {
+          "id": "all",
+          "label": "All time",
+          "opened": 0,
+          "closed": 0,
+          "rating": "No ratings"
+        }
+      ],
       "days": [],
-      "by_type": [],
+      "by_type": [
+        {
+          "id": "support",
+          "type": "Support",
+          "open": 0,
+          "waiting": 0,
+          "unclaimed": 0
+        },
+        {
+          "id": "report",
+          "type": "Report a member",
+          "open": 0,
+          "waiting": 0,
+          "unclaimed": 0
+        },
+        {
+          "id": "appeal",
+          "type": "Appeal",
+          "open": 0,
+          "waiting": 0,
+          "unclaimed": 0
+        }
+      ],
       "staff": [],
+      "stats_line": "Stats start with the first ticket.",
       "problems": [],
-      "types": [],
-      "panels": [],
+      "staffRoles": [],
+      "where": "thread",
+      "maxOpen": 1,
+      "ai": "answer",
+      "remindStaff": 3600000,
+      "quietClose": 172800000,
+      "deleteAfter": 86400000,
+      "ratings": true,
+      "transcripts": true,
+      "role_pings": false,
+      "faq_here": true,
+      "can_ping": false,
+      "pinged": false,
+      "types": [
+        {
+          "id": "support",
+          "type": "🛟 Support",
+          "form_line": "1 question",
+          "handled_by": "No roles yet",
+          "pinged": "The server's owner",
+          "team": []
+        },
+        {
+          "id": "report",
+          "type": "🚩 Report a member",
+          "form_line": "2 questions",
+          "handled_by": "No roles yet",
+          "pinged": "The server's owner",
+          "team": []
+        },
+        {
+          "id": "appeal",
+          "type": "⚖️ Appeal",
+          "form_line": "2 questions",
+          "handled_by": "No roles yet",
+          "pinged": "The server's owner",
+          "team": []
+        }
+      ],
+      "panels": [
+        {
+          "id": "main",
+          "title": "🎫 Need help?",
+          "offers_line": "Offers Support, Report a member and Appeal."
+        }
+      ],
       "posted": []
     },
     "tickets_ticket": {
@@ -3967,7 +4228,24 @@
     "tickets_tickets": {
       "rows": [],
       "total": 0,
-      "type_choices": []
+      "type_choices": [
+        {
+          "label": "Every type",
+          "value": "all"
+        },
+        {
+          "label": "Support",
+          "value": "support"
+        },
+        {
+          "label": "Report a member",
+          "value": "report"
+        },
+        {
+          "label": "Appeal",
+          "value": "appeal"
+        }
+      ]
     }
   },
   "answers": [
@@ -3979,15 +4257,105 @@
       "value": {
         "waiting": 0,
         "unclaimed": 0,
-        "mine": 0,
         "closed_today": 0,
-        "periods": [],
+        "first_answer": "None yet",
+        "start_line": "No panel is posted yet. Post one under Settings so members can open tickets.",
+        "periods": [
+          {
+            "id": "7d",
+            "label": "Last 7 days",
+            "opened": 0,
+            "closed": 0,
+            "rating": "No ratings"
+          },
+          {
+            "id": "30d",
+            "label": "Last 30 days",
+            "opened": 0,
+            "closed": 0,
+            "rating": "No ratings"
+          },
+          {
+            "id": "all",
+            "label": "All time",
+            "opened": 0,
+            "closed": 0,
+            "rating": "No ratings"
+          }
+        ],
         "days": [],
-        "by_type": [],
+        "by_type": [
+          {
+            "id": "support",
+            "type": "Support",
+            "open": 0,
+            "waiting": 0,
+            "unclaimed": 0
+          },
+          {
+            "id": "report",
+            "type": "Report a member",
+            "open": 0,
+            "waiting": 0,
+            "unclaimed": 0
+          },
+          {
+            "id": "appeal",
+            "type": "Appeal",
+            "open": 0,
+            "waiting": 0,
+            "unclaimed": 0
+          }
+        ],
         "staff": [],
+        "stats_line": "Stats start with the first ticket.",
         "problems": [],
-        "types": [],
-        "panels": [],
+        "staffRoles": [],
+        "where": "thread",
+        "maxOpen": 1,
+        "ai": "answer",
+        "remindStaff": 3600000,
+        "quietClose": 172800000,
+        "deleteAfter": 86400000,
+        "ratings": true,
+        "transcripts": true,
+        "role_pings": false,
+        "faq_here": true,
+        "can_ping": false,
+        "pinged": false,
+        "types": [
+          {
+            "id": "support",
+            "type": "🛟 Support",
+            "form_line": "1 question",
+            "handled_by": "No roles yet",
+            "pinged": "The server's owner",
+            "team": []
+          },
+          {
+            "id": "report",
+            "type": "🚩 Report a member",
+            "form_line": "2 questions",
+            "handled_by": "No roles yet",
+            "pinged": "The server's owner",
+            "team": []
+          },
+          {
+            "id": "appeal",
+            "type": "⚖️ Appeal",
+            "form_line": "2 questions",
+            "handled_by": "No roles yet",
+            "pinged": "The server's owner",
+            "team": []
+          }
+        ],
+        "panels": [
+          {
+            "id": "main",
+            "title": "🎫 Need help?",
+            "offers_line": "Offers Support, Report a member and Appeal."
+          }
+        ],
         "posted": []
       }
     },
@@ -4002,7 +4370,24 @@
       "value": {
         "rows": [],
         "total": 0,
-        "type_choices": []
+        "type_choices": [
+          {
+            "label": "Every type",
+            "value": "all"
+          },
+          {
+            "label": "Support",
+            "value": "support"
+          },
+          {
+            "label": "Report a member",
+            "value": "report"
+          },
+          {
+            "label": "Appeal",
+            "value": "appeal"
+          }
+        ]
       }
     },
     {
@@ -4017,7 +4402,24 @@
       "value": {
         "rows": [],
         "total": 0,
-        "type_choices": []
+        "type_choices": [
+          {
+            "label": "Every type",
+            "value": "all"
+          },
+          {
+            "label": "Support",
+            "value": "support"
+          },
+          {
+            "label": "Report a member",
+            "value": "report"
+          },
+          {
+            "label": "Appeal",
+            "value": "appeal"
+          }
+        ]
       }
     },
     {
@@ -4028,15 +4430,105 @@
       "value": {
         "waiting": 0,
         "unclaimed": 0,
-        "mine": 0,
         "closed_today": 0,
-        "periods": [],
+        "first_answer": "None yet",
+        "start_line": "No panel is posted yet. Post one under Settings so members can open tickets.",
+        "periods": [
+          {
+            "id": "7d",
+            "label": "Last 7 days",
+            "opened": 0,
+            "closed": 0,
+            "rating": "No ratings"
+          },
+          {
+            "id": "30d",
+            "label": "Last 30 days",
+            "opened": 0,
+            "closed": 0,
+            "rating": "No ratings"
+          },
+          {
+            "id": "all",
+            "label": "All time",
+            "opened": 0,
+            "closed": 0,
+            "rating": "No ratings"
+          }
+        ],
         "days": [],
-        "by_type": [],
+        "by_type": [
+          {
+            "id": "support",
+            "type": "Support",
+            "open": 0,
+            "waiting": 0,
+            "unclaimed": 0
+          },
+          {
+            "id": "report",
+            "type": "Report a member",
+            "open": 0,
+            "waiting": 0,
+            "unclaimed": 0
+          },
+          {
+            "id": "appeal",
+            "type": "Appeal",
+            "open": 0,
+            "waiting": 0,
+            "unclaimed": 0
+          }
+        ],
         "staff": [],
+        "stats_line": "Stats start with the first ticket.",
         "problems": [],
-        "types": [],
-        "panels": [],
+        "staffRoles": [],
+        "where": "thread",
+        "maxOpen": 1,
+        "ai": "answer",
+        "remindStaff": 3600000,
+        "quietClose": 172800000,
+        "deleteAfter": 86400000,
+        "ratings": true,
+        "transcripts": true,
+        "role_pings": false,
+        "faq_here": true,
+        "can_ping": false,
+        "pinged": false,
+        "types": [
+          {
+            "id": "support",
+            "type": "🛟 Support",
+            "form_line": "1 question",
+            "handled_by": "No roles yet",
+            "pinged": "The server's owner",
+            "team": []
+          },
+          {
+            "id": "report",
+            "type": "🚩 Report a member",
+            "form_line": "2 questions",
+            "handled_by": "No roles yet",
+            "pinged": "The server's owner",
+            "team": []
+          },
+          {
+            "id": "appeal",
+            "type": "⚖️ Appeal",
+            "form_line": "2 questions",
+            "handled_by": "No roles yet",
+            "pinged": "The server's owner",
+            "team": []
+          }
+        ],
+        "panels": [
+          {
+            "id": "main",
+            "title": "🎫 Need help?",
+            "offers_line": "Offers Support, Report a member and Appeal."
+          }
+        ],
         "posted": []
       }
     },
@@ -4048,15 +4540,105 @@
       "value": {
         "waiting": 0,
         "unclaimed": 0,
-        "mine": 0,
         "closed_today": 0,
-        "periods": [],
+        "first_answer": "None yet",
+        "start_line": "No panel is posted yet. Post one under Settings so members can open tickets.",
+        "periods": [
+          {
+            "id": "7d",
+            "label": "Last 7 days",
+            "opened": 0,
+            "closed": 0,
+            "rating": "No ratings"
+          },
+          {
+            "id": "30d",
+            "label": "Last 30 days",
+            "opened": 0,
+            "closed": 0,
+            "rating": "No ratings"
+          },
+          {
+            "id": "all",
+            "label": "All time",
+            "opened": 0,
+            "closed": 0,
+            "rating": "No ratings"
+          }
+        ],
         "days": [],
-        "by_type": [],
+        "by_type": [
+          {
+            "id": "support",
+            "type": "Support",
+            "open": 0,
+            "waiting": 0,
+            "unclaimed": 0
+          },
+          {
+            "id": "report",
+            "type": "Report a member",
+            "open": 0,
+            "waiting": 0,
+            "unclaimed": 0
+          },
+          {
+            "id": "appeal",
+            "type": "Appeal",
+            "open": 0,
+            "waiting": 0,
+            "unclaimed": 0
+          }
+        ],
         "staff": [],
+        "stats_line": "Stats start with the first ticket.",
         "problems": [],
-        "types": [],
-        "panels": [],
+        "staffRoles": [],
+        "where": "thread",
+        "maxOpen": 1,
+        "ai": "answer",
+        "remindStaff": 3600000,
+        "quietClose": 172800000,
+        "deleteAfter": 86400000,
+        "ratings": true,
+        "transcripts": true,
+        "role_pings": false,
+        "faq_here": true,
+        "can_ping": false,
+        "pinged": false,
+        "types": [
+          {
+            "id": "support",
+            "type": "🛟 Support",
+            "form_line": "1 question",
+            "handled_by": "No roles yet",
+            "pinged": "The server's owner",
+            "team": []
+          },
+          {
+            "id": "report",
+            "type": "🚩 Report a member",
+            "form_line": "2 questions",
+            "handled_by": "No roles yet",
+            "pinged": "The server's owner",
+            "team": []
+          },
+          {
+            "id": "appeal",
+            "type": "⚖️ Appeal",
+            "form_line": "2 questions",
+            "handled_by": "No roles yet",
+            "pinged": "The server's owner",
+            "team": []
+          }
+        ],
+        "panels": [
+          {
+            "id": "main",
+            "title": "🎫 Need help?",
+            "offers_line": "Offers Support, Report a member and Appeal."
+          }
+        ],
         "posted": []
       }
     },
@@ -4071,7 +4653,24 @@
       "value": {
         "rows": [],
         "total": 0,
-        "type_choices": []
+        "type_choices": [
+          {
+            "label": "Every type",
+            "value": "all"
+          },
+          {
+            "label": "Support",
+            "value": "support"
+          },
+          {
+            "label": "Report a member",
+            "value": "report"
+          },
+          {
+            "label": "Appeal",
+            "value": "appeal"
+          }
+        ]
       }
     },
     {
@@ -4085,7 +4684,24 @@
       "value": {
         "rows": [],
         "total": 0,
-        "type_choices": []
+        "type_choices": [
+          {
+            "label": "Every type",
+            "value": "all"
+          },
+          {
+            "label": "Support",
+            "value": "support"
+          },
+          {
+            "label": "Report a member",
+            "value": "report"
+          },
+          {
+            "label": "Appeal",
+            "value": "appeal"
+          }
+        ]
       }
     },
     {
@@ -4099,7 +4715,24 @@
       "value": {
         "rows": [],
         "total": 0,
-        "type_choices": []
+        "type_choices": [
+          {
+            "label": "Every type",
+            "value": "all"
+          },
+          {
+            "label": "Support",
+            "value": "support"
+          },
+          {
+            "label": "Report a member",
+            "value": "report"
+          },
+          {
+            "label": "Appeal",
+            "value": "appeal"
+          }
+        ]
       }
     },
     {
@@ -4113,7 +4746,24 @@
       "value": {
         "rows": [],
         "total": 0,
-        "type_choices": []
+        "type_choices": [
+          {
+            "label": "Every type",
+            "value": "all"
+          },
+          {
+            "label": "Support",
+            "value": "support"
+          },
+          {
+            "label": "Report a member",
+            "value": "report"
+          },
+          {
+            "label": "Appeal",
+            "value": "appeal"
+          }
+        ]
       }
     },
     {
@@ -4127,7 +4777,152 @@
       "value": {
         "rows": [],
         "total": 0,
-        "type_choices": []
+        "type_choices": [
+          {
+            "label": "Every type",
+            "value": "all"
+          },
+          {
+            "label": "Support",
+            "value": "support"
+          },
+          {
+            "label": "Report a member",
+            "value": "report"
+          },
+          {
+            "label": "Appeal",
+            "value": "appeal"
+          }
+        ]
+      }
+    },
+    {
+      "name": "tickets_tickets",
+      "args": {
+        "limit": 10,
+        "page": 1,
+        "show": "all",
+        "type": "all",
+        "view": "open"
+      },
+      "value": {
+        "rows": [],
+        "total": 0,
+        "type_choices": [
+          {
+            "label": "Every type",
+            "value": "all"
+          },
+          {
+            "label": "Support",
+            "value": "support"
+          },
+          {
+            "label": "Report a member",
+            "value": "report"
+          },
+          {
+            "label": "Appeal",
+            "value": "appeal"
+          }
+        ]
+      }
+    },
+    {
+      "name": "tickets_tickets",
+      "args": {
+        "limit": 10,
+        "page": 1,
+        "show": "all",
+        "type": "support",
+        "view": "open"
+      },
+      "value": {
+        "rows": [],
+        "total": 0,
+        "type_choices": [
+          {
+            "label": "Every type",
+            "value": "all"
+          },
+          {
+            "label": "Support",
+            "value": "support"
+          },
+          {
+            "label": "Report a member",
+            "value": "report"
+          },
+          {
+            "label": "Appeal",
+            "value": "appeal"
+          }
+        ]
+      }
+    },
+    {
+      "name": "tickets_tickets",
+      "args": {
+        "limit": 10,
+        "page": 1,
+        "show": "all",
+        "type": "report",
+        "view": "open"
+      },
+      "value": {
+        "rows": [],
+        "total": 0,
+        "type_choices": [
+          {
+            "label": "Every type",
+            "value": "all"
+          },
+          {
+            "label": "Support",
+            "value": "support"
+          },
+          {
+            "label": "Report a member",
+            "value": "report"
+          },
+          {
+            "label": "Appeal",
+            "value": "appeal"
+          }
+        ]
+      }
+    },
+    {
+      "name": "tickets_tickets",
+      "args": {
+        "limit": 10,
+        "page": 1,
+        "show": "all",
+        "type": "appeal",
+        "view": "open"
+      },
+      "value": {
+        "rows": [],
+        "total": 0,
+        "type_choices": [
+          {
+            "label": "Every type",
+            "value": "all"
+          },
+          {
+            "label": "Support",
+            "value": "support"
+          },
+          {
+            "label": "Report a member",
+            "value": "report"
+          },
+          {
+            "label": "Appeal",
+            "value": "appeal"
+          }
+        ]
       }
     },
     {
@@ -4142,7 +4937,24 @@
       "value": {
         "rows": [],
         "total": 0,
-        "type_choices": []
+        "type_choices": [
+          {
+            "label": "Every type",
+            "value": "all"
+          },
+          {
+            "label": "Support",
+            "value": "support"
+          },
+          {
+            "label": "Report a member",
+            "value": "report"
+          },
+          {
+            "label": "Appeal",
+            "value": "appeal"
+          }
+        ]
       }
     },
     {
@@ -4157,7 +4969,24 @@
       "value": {
         "rows": [],
         "total": 0,
-        "type_choices": []
+        "type_choices": [
+          {
+            "label": "Every type",
+            "value": "all"
+          },
+          {
+            "label": "Support",
+            "value": "support"
+          },
+          {
+            "label": "Report a member",
+            "value": "report"
+          },
+          {
+            "label": "Appeal",
+            "value": "appeal"
+          }
+        ]
       }
     },
     {
@@ -4172,7 +5001,156 @@
       "value": {
         "rows": [],
         "total": 0,
-        "type_choices": []
+        "type_choices": [
+          {
+            "label": "Every type",
+            "value": "all"
+          },
+          {
+            "label": "Support",
+            "value": "support"
+          },
+          {
+            "label": "Report a member",
+            "value": "report"
+          },
+          {
+            "label": "Appeal",
+            "value": "appeal"
+          }
+        ]
+      }
+    },
+    {
+      "name": "tickets_tickets",
+      "args": {
+        "limit": 10,
+        "page": 1,
+        "rating": "all",
+        "type": "all",
+        "view": "closed",
+        "when": "all"
+      },
+      "value": {
+        "rows": [],
+        "total": 0,
+        "type_choices": [
+          {
+            "label": "Every type",
+            "value": "all"
+          },
+          {
+            "label": "Support",
+            "value": "support"
+          },
+          {
+            "label": "Report a member",
+            "value": "report"
+          },
+          {
+            "label": "Appeal",
+            "value": "appeal"
+          }
+        ]
+      }
+    },
+    {
+      "name": "tickets_tickets",
+      "args": {
+        "limit": 10,
+        "page": 1,
+        "rating": "all",
+        "type": "support",
+        "view": "closed",
+        "when": "all"
+      },
+      "value": {
+        "rows": [],
+        "total": 0,
+        "type_choices": [
+          {
+            "label": "Every type",
+            "value": "all"
+          },
+          {
+            "label": "Support",
+            "value": "support"
+          },
+          {
+            "label": "Report a member",
+            "value": "report"
+          },
+          {
+            "label": "Appeal",
+            "value": "appeal"
+          }
+        ]
+      }
+    },
+    {
+      "name": "tickets_tickets",
+      "args": {
+        "limit": 10,
+        "page": 1,
+        "rating": "all",
+        "type": "report",
+        "view": "closed",
+        "when": "all"
+      },
+      "value": {
+        "rows": [],
+        "total": 0,
+        "type_choices": [
+          {
+            "label": "Every type",
+            "value": "all"
+          },
+          {
+            "label": "Support",
+            "value": "support"
+          },
+          {
+            "label": "Report a member",
+            "value": "report"
+          },
+          {
+            "label": "Appeal",
+            "value": "appeal"
+          }
+        ]
+      }
+    },
+    {
+      "name": "tickets_tickets",
+      "args": {
+        "limit": 10,
+        "page": 1,
+        "rating": "all",
+        "type": "appeal",
+        "view": "closed",
+        "when": "all"
+      },
+      "value": {
+        "rows": [],
+        "total": 0,
+        "type_choices": [
+          {
+            "label": "Every type",
+            "value": "all"
+          },
+          {
+            "label": "Support",
+            "value": "support"
+          },
+          {
+            "label": "Report a member",
+            "value": "report"
+          },
+          {
+            "label": "Appeal",
+            "value": "appeal"
+          }
+        ]
       }
     },
     {
@@ -4187,7 +5165,24 @@
       "value": {
         "rows": [],
         "total": 0,
-        "type_choices": []
+        "type_choices": [
+          {
+            "label": "Every type",
+            "value": "all"
+          },
+          {
+            "label": "Support",
+            "value": "support"
+          },
+          {
+            "label": "Report a member",
+            "value": "report"
+          },
+          {
+            "label": "Appeal",
+            "value": "appeal"
+          }
+        ]
       }
     },
     {
@@ -4202,7 +5197,24 @@
       "value": {
         "rows": [],
         "total": 0,
-        "type_choices": []
+        "type_choices": [
+          {
+            "label": "Every type",
+            "value": "all"
+          },
+          {
+            "label": "Support",
+            "value": "support"
+          },
+          {
+            "label": "Report a member",
+            "value": "report"
+          },
+          {
+            "label": "Appeal",
+            "value": "appeal"
+          }
+        ]
       }
     }
   ],
