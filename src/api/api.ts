@@ -1350,17 +1350,16 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
     }
   };
   route("POST", "/api/servers/:guild/bots/:bot/pictures", async (request, params, context) => {
-    let user: string | null = null;
+    const session = signedIn(context);
     const initial = { bot: params.bot, guild: params.guild, preview: new URL(request.url).searchParams.get("preview") === "true" };
     const allowed = await (async () => {
       try {
-        const session = signedIn(context); user = session.user.id;
         const pictures = picturesOn(), scope = pictureScope(request, params);
         await authorizePictures(session, scope);
-        return { session, pictures, scope };
-      } catch (error) { logPictureRefusal(initial, user, error); throw error; }
+        return { pictures, scope };
+      } catch (error) { logPictureRefusal(initial, session.user.id, error); throw error; }
     })();
-    const { session, pictures, scope } = allowed;
+    const { pictures, scope } = allowed;
     return json(await pictures.upload(scope, session.user.id, () => readPictureUpload(request), () => authorizePictures(session, scope)));
   });
   route("GET", "/api/servers/:guild/bots/:bot/pictures", async (request, params, context) => {

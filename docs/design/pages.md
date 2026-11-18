@@ -1262,6 +1262,10 @@ block list, no daily cap, no node cache). The design and its reasons: the kit 5 
   Amazon host, made for a viewer only where that viewer may read the fetch that names it: the owner, editors and that
   server's managers, and members on a member page that shows it (they see it in the server anyway). `pictureHost` is in
   the page view, and the renderer loads links from that host only. Our copies are private.
+  Picture paths are cached with that view and deduplicated by data name, path and Image/Message use. Each page keeps
+  at most 256 paths and spends at most 4,096 node visits finding them; repeated Window openers are walked once per
+  binding and depth. Past either budget, pictures stay unsigned ("Image unavailable"). Use fewer distinct picture
+  positions or split the page to show the rest. Hits log `page_picture_paths` or `page_picture_nodes` through `limitHit`.
 - **Storage.** A private, unversioned bucket (`PAGES_PICTURE_BUCKET`, `camel-bots-pictures-<account>`, Terraform in
   `infra/terraform/s3.tf`, applied by the operator), so a removed picture is gone at once. Rows in `page_pictures`
   (bot, server, uploader, size, sha256, the moderation answer).
@@ -1270,6 +1274,8 @@ block list, no daily cap, no node cache). The design and its reasons: the kit 5 
   environment, seccomp; one at a time per node, a queue of 4, 10 s, restarted on a crash), from pixels only: a GIF's
   first frame, rotated by EXIF, every bit of metadata dropped, at most 2,048 px and 2 MB, always as JPEG. See-through
   parts are flattened onto Discord's dark embed colour first, so what is checked is exactly what is stored and shown.
+  An unconfirmed exit or socket error pauses new jobs for 30 seconds and logs why; a confirmed late exit can end its
+  pause early, but a socket error always waits the full 30 seconds.
 - **Checked.** camelRun's image moderation (qaml-ai/run#867) with a 5-second deadline. Refused when `sexual` is flagged
   or scores 0.2 or more (`PICTURE_SEXUAL_MAX`), well under OpenAI's own line: OpenAI's `sexual/minors` is a text-only
   category and isn't run on pictures, so it is never read as checked. This is content moderation, not matching against
@@ -1279,9 +1285,11 @@ block list, no daily cap, no node cache). The design and its reasons: the kit 5 
   in it, by the page rights (`pageRights`), so a server under the team's link block or a closed one can't; in a
   preview, the owner and editors into the test server. Never members.
 - **Limits.** 50 pictures and 100 MB per bot per server (a list to reuse or remove them, "12 of 50"); 30 upload
-  attempts an hour per person, refused ones included, counted before the redraw; a bot's pictures in a server go 30
-  days after it leaves (a removed picture's row stays 90 days). Each logs `limitHit`; each refusal is a log line with
-  its reason and, for the check, the moderation id and score.
+  attempts an hour per person, refused ones included, counted before the redraw; at most 60 admitted redraws per
+  minute per node (including failed decodes). Past that, 503: "Lots of uploads right now. Try again in a moment."
+  (`pictures_node_rate` in `limitHit`). A bot's pictures in a server go 30 days after it leaves (a removed picture's
+  row stays 90 days). Each limit logs `limitHit`; each signed-in caller's refusal is a log line with its reason and,
+  for the check, the moderation id and score.
 - **Posting.** A `pic_…` id where an image URL goes in `send`, `edit`, `reply` or `dm` is attached when it is this bot's
   and the message goes to the picture's own server (a DM: the event's server), read after the send's rate checks, at
   most 10 an event. Another server's, a removed or an unknown one is left out; the message still goes and the activity

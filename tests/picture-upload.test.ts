@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { Readable } from "node:stream";
 import { test } from "node:test";
+import { createApi } from "../src/api/api.ts";
+import { ApiError } from "../src/api/http.ts";
 import { PagePictures, PICTURE_QUOTAS } from "../src/api/page-pictures.ts";
 import { readPictureUpload, refuseLargePicture } from "../src/api/picture-upload.ts";
 import { nodeListener } from "../src/discord/http.ts";
@@ -41,7 +43,7 @@ test("attempt commits before the body/type check or redraw, including refused up
       assert.ok(w.calls.includes("commit"), "attempt must survive a refusal");
       if (reason === "type" || reason === "input") throw new PictureError(reason);
       return bytes;
-    }, async () => {}), { message: PICTURE_WORDS[reason] });
+    }, async () => {}), { message: PICTURE_WORDS[reason], status: reason === "busy" || reason === "worker" ? 503 : reason === "input" ? 413 : 400 });
     assert.equal(w.attempts(), 1);
     assert.equal(w.objects.objects.size, 0);
   }
@@ -50,6 +52,27 @@ test("attempt commits before the body/type check or redraw, including refused up
     { code: "pictures_hour_limit", message: "You've uploaded a lot of pictures. Try again in an hour.", retryAfter: 3600 });
   assert.equal(full.attempts(), 30);
   assert.ok(takeLimitHits().some(hit => hit.limit === "pictures_person_hour" && hit.value === 30));
+});
+
+test("the upload route logs refusals only after sign-in, including signed-in callers without rights", async t => {
+  const lines: any[] = [];
+  t.mock.method(console, "log", (line: string) => lines.push(JSON.parse(line)));
+  let signedIn = false;
+  for (const off of [true, false]) {
+    const api = createApi({ publicUrl: "https://example.test", bots: { setPageAuthorizer() {} },
+      auth: { session: async () => signedIn ? { id: "session", user: { id: user, name: user, avatarUrl: null } } : null },
+      pagePictures: off ? undefined : { upload() { assert.fail("must not reach upload"); } },
+      guildAccess: { pictureAccess: async () => { throw new ApiError(403, "not_a_manager", "Only a manager can upload pictures."); } },
+    } as any);
+    const post = () => api(new Request(`https://example.test/api/servers/${scope.guild}/bots/${scope.bot}/pictures`,
+      { method: "POST", headers: { "x-requested-with": "fetch", "content-type": "image/jpeg" }, body: bytes }));
+    signedIn = false; lines.length = 0;
+    for (let i = 0; i < 3; i++) assert.equal((await post())!.status, 401);
+    assert.deepEqual(lines, [], "anonymous refusals write no picture log line");
+    signedIn = true;
+    assert.equal((await post())!.status, off ? 503 : 403);
+    assert.deepEqual(lines, [{ type: "picture_refused", ...scope, user, reason: off ? "pictures_off" : "not_a_manager" }]);
+  }
 });
 
 test("count and bytes quotas have their own exact words", async t => {

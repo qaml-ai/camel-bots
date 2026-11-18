@@ -155,8 +155,11 @@ export class PageRoutes {
     if (view && now - view.at >= PAGE_VIEW_IDLE_MS) { this.dropView(key, view); view = undefined; }
     if (view) { this.views.delete(key); view.at = now; this.views.set(key, view); return view; }
     const all = [...(build.pages ?? [])], pages = viewerPages(build, level, closed);
-    const nameFields = pageNames(pages), picturePaths = pagePicturePaths(pages);
-    const bytes = 8 * Buffer.byteLength(JSON.stringify({ all, pages, nameFields, picturePaths })) + Buffer.byteLength(key);
+    const nameFields = pageNames(pages), picturePaths = pagePicturePaths(pages, bot);
+    // Count the bounded paths directly, without allocating another JSON copy of them.
+    const pictureBytes = 8 * picturePaths.reduce((bytes, { name, path }) => bytes + 64 + 2 * name.length
+      + path.reduce<number>((bytes, part) => bytes + (typeof part === "string" ? 2 * part.length : 8), 0), 0);
+    const bytes = 8 * Buffer.byteLength(JSON.stringify({ all, pages, nameFields })) + pictureBytes + Buffer.byteLength(key);
     view = { all, pages, nameFields, picturePaths, bytes, at: now };
     if (bytes <= PAGE_VIEW_BYTES) {
       this.views.set(key, view); this.viewBytes += bytes;
