@@ -6,7 +6,8 @@ import type { CommandEvent, Ctx, InteractionEvent, LayoutMessage } from "camel-b
 import { errorText, isBusy, joinList, privately, type GeneralKey } from "../core/index.ts";
 import { COOLDOWN, HANDLES, LIMITS, LOOKUPS, NOTIFY_ME, PING_EVERYONE, TWITCH } from "./config.ts";
 import type { SETTINGS, StreamsCore, StreamsSettings } from "./settings.ts";
-import { counts, deleteRow, getRow, newRow, OVER_SHARE, overShare, saveRow, serverRows, type Channel, type Platform } from "./store.ts";
+import { counts, deleteRow, getRow, newRow, noteOthers, OVER_SHARE, overShare, saveRow, serverRows, shortsOverShare, type Channel, type Platform } from "./store.ts";
+export { shortsOverShare } from "./store.ts";
 import { stopHearing, systemChannel, twitchTrouble } from "./deliver.ts";
 import { checkPingRole, joinRole, namesOf, readRoles, saveJoinRole } from "./pings.ts";
 import { channelOfHandle, startWatching, syncWatch } from "./youtube.ts";
@@ -81,7 +82,7 @@ export async function setupClick(event: InteractionEvent, ctx: Ctx, core: Stream
 type Added = { twitch: string } | { text: string; stop?: true };
 interface Form {
   guild: string; user: string; where: string | null; ping: string | null; settings: StreamsSettings; room: { left: number }; saved: number;
-  /** An outside lookup was counted (lookup below), which a refusal must not undo. */
+  /** A write a refusal must not undo: an outside lookup counted (lookup below), or this others' server noted. */
   looked: boolean;
 }
 
@@ -154,13 +155,14 @@ async function addLink(ctx: Ctx, core: StreamsCore, form: Form, text: string, de
   const link = readLink(text);
   if ("bad" in link) return { text: `I can't read **${safe(link.bad, 80)}**. Paste a Twitch name or link, or a YouTube channel link.` };
   if (link.platform === "twitch" && !TWITCH) return { text: "Twitch alerts aren't available right now. YouTube channels work." };
+  if (await noteOthers(ctx, form.guild)) form.looked = true;
   let key: string, name: string | null = null;
   if ("handle" in link) {
     // An @name spends the owner's YouTube quota: what would refuse it anyway comes first (a full list, others' half),
     // then the server's lookups, each counted.
     if (ctx.secrets.YOUTUBE_KEY) {
       if (form.room.left <= 0) return { text: FULL, stop: true };
-      if (await overShare(ctx, form.guild, "youtube", form.settings.shorts ? 2 : 1)) return { text: OVER_SHARE };
+      if (await overShare(ctx, form.guild, "youtube", null, form.settings.shorts)) return { text: OVER_SHARE };
       const wait = await lookup(ctx, form, true);
       if (wait) return { text: wait, ...(wait === LOOKUP_WAIT ? { stop: true as const } : {}) };
     }
@@ -193,10 +195,14 @@ async function addLink(ctx: Ctx, core: StreamsCore, form: Form, text: string, de
   if (form.room.left <= 0) return { text: FULL, stop: true };
   const own = { source: "staff" as const, added_by: form.user, post_channel: form.where, ping_role: form.ping, shorts: form.settings.shorts ? 1 : 0 };
   // A new follow (a blocked member's row is followed again too) counts against others' half, in an others' server.
-  if ((!existing || existing.state === "blocked") && await overShare(ctx, form.guild, platform, platform === "youtube" && own.shorts ? 2 : 1)) return { text: OVER_SHARE };
+  if ((!existing || existing.state === "blocked") && await overShare(ctx, form.guild, platform, key, Boolean(own.shorts))) return { text: OVER_SHARE };
   if (existing) {
-    // A member's channel (or one staff removed from a member) becomes one of the server's.
+    // A member's channel (or one staff removed from a member) becomes one of the server's. A blocked one may not be
+    // heard any more (its last server let it go): heard again first.
     const wasMember = existing.state !== "blocked";
+    if (!wasMember && platform === "twitch") {
+      try { await ctx.twitch.follow(key); } catch (error) { return { text: followRefused(ctx, error, key) }; }
+    }
     await saveRow(ctx, { ...existing, ...own, member_id: null, state: "on", skipped: null });
     form.saved++;
     form.room.left--;
@@ -223,6 +229,16 @@ async function knownName(ctx: Ctx, key: string): Promise<string | null> {
   return row?.name ?? null;
 }
 
+/** Why Twitch or camel refused a follow, in Add channels' words: camel's limits without the owner's counts in a server the owner doesn't run. */
+function followRefused(ctx: Ctx, error: unknown, login: string): string {
+  const said = errorText(error);
+  const full = /a bot hears \d+ Twitch channels/.test(said) ? "This bot follows 100 Twitch channels, the most camel allows. Remove one first."
+    : /person's bots hear/.test(said) ? "Your bots follow 300 Twitch channels together, the most camel allows." : null;
+  if (full) return ctx.othersServer === true ? CAMEL_FULL_OTHERS : full;
+  if (/no Twitch channel/.test(said)) return `Twitch has no channel called **${safe(login, 25)}**. Check the spelling.`;
+  return twitchTrouble(error);
+}
+
 async function addTwitch(ctx: Ctx, form: Form, login: string, own: Partial<Channel>): Promise<Added> {
   const wait = await lookup(ctx, form);
   if (wait) return { text: wait, stop: true };
@@ -232,13 +248,8 @@ async function addTwitch(ctx: Ctx, form: Form, login: string, own: Partial<Chann
   try {
     await ctx.twitch.follow(channel.login);
   } catch (error) {
-    const said = errorText(error);
-    // Camel's limits: in a server the owner doesn't run, without the owner's counts.
-    const full = /a bot hears \d+ Twitch channels/.test(said) ? "This bot follows 100 Twitch channels, the most camel allows. Remove one first."
-      : /person's bots hear/.test(said) ? "Your bots follow 300 Twitch channels together, the most camel allows." : null;
-    if (full) return { text: ctx.othersServer === true ? CAMEL_FULL_OTHERS : full, stop: true };
-    if (/no Twitch channel/.test(said)) return { text: `Twitch has no channel called **${safe(login, 25)}**. Check the spelling.` };
-    return { text: twitchTrouble(error) };
+    const text = followRefused(ctx, error, login);
+    return { text, ...(text === CAMEL_FULL_OTHERS || /the most camel allows/.test(text) ? { stop: true as const } : {}) };
   }
   await saveRow(ctx, newRow(form.guild, "twitch", channel.login, { ...own, ext_id: channel.id, name: channel.name, url: channel.url, avatar: channel.avatar || null }));
   form.saved++;
@@ -248,14 +259,6 @@ async function addTwitch(ctx: Ctx, form: Form, login: string, own: Partial<Chann
 
 /** /settings' words when Shorts can't be turned on in an others' server. */
 export const SHORTS_OVER = "Shorts aren't posted here. The bot's owner has set how many channels other servers can follow, and Shorts would pass it.";
-/** Whether turning Shorts on in this server (one Shorts feed more for each YouTube channel without) would pass others' half. */
-export async function shortsOverShare(ctx: Ctx, guild: string): Promise<boolean> {
-  if (ctx.othersServer !== true) return false;
-  const [row] = await ctx.shared.sql.query<{ n: number }>(
-    "select count(*) as n from streams_channels where guild_id = ? and platform = 'youtube' and state <> 'blocked' and shorts = 0", guild);
-  const more = Number(row?.n ?? 0);
-  return more > 0 && overShare(ctx, guild, "youtube", more);
-}
 
 /** removeChannel's words for a channel that isn't listed (the page refuses with its own). */
 export const NOT_LISTED = "That channel isn't on the list any more.";

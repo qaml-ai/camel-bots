@@ -110,7 +110,8 @@ export async function linkForm(event: InteractionEvent, ctx: Ctx, core: StreamsC
   }
   if (mine?.state === "blocked") return void await say(BLOCKED);
   if (mine?.state !== "on" && (await counts(ctx, guild)).members >= LIMITS.members) return void await say("The server's list of members' channels is full. Ask the staff.");
-  if (mine?.state !== "on" && await overShare(ctx, guild, "twitch")) return void await say(OVER_SHARE);
+  // A new channel counts against others' half, a change of theirs too (their old one may still be another server's).
+  if ((mine?.state !== "on" || mine.key !== login) && await overShare(ctx, guild, "twitch", login)) return void await say(OVER_SHARE);
   // 20 codes a server an hour: a raid can't flood Check's Twitch reads.
   const hour = Math.floor(Date.now() / 3_600_000);
   const started = (await ctx.shared.kv.get<{ hour: number; count: number }>(`streams:proofs:${guild}`)) ?? { hour, count: 0 };
@@ -143,7 +144,7 @@ export async function checkProof(event: InteractionEvent, ctx: Ctx, core: Stream
   const conflict = taken && takenText(taken, user);
   if (conflict) return void await say(conflict);
   // The share may have filled while they were editing their bio.
-  if (mine?.state !== "on" && await overShare(ctx, guild, "twitch")) return void await say(OVER_SHARE);
+  if ((mine?.state !== "on" || mine.key !== proof.login) && await overShare(ctx, guild, "twitch", proof.login)) return void await say(OVER_SHARE);
   try {
     await ctx.twitch.follow(proof.login);
   } catch (error) {

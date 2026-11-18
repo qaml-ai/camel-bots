@@ -287,10 +287,13 @@ function historyLine(entry: LogEntry): string {
     case "renamed": return PAGE.renamed(outside(entry.from, 25));
   }
 }
+/** A History row's title: an alert's or video's, and a held stream's only when the AI checked it (a topic hold). */
+const shownTitle = (entry: LogEntry) => (["live", "ended", "video"].includes(entry.kind) || (entry.kind === "held" && entry.why === "topic")) ? entry.title : undefined;
 async function history(args: Args, who: PageCaller, ctx: Ctx) {
   const show = choice(args.show, ["all", "lives", "videos", "held", "problems"] as const, who, "all"), q = search(args, who);
   const { limit, offset } = pageOf(args, who, 50);
-  const log = (await readLog(ctx, who.guild.id)).filter(entry => (!q || `${entry.name}\n${entry.key}\n${entry.title ?? ""}`.toLowerCase().includes(q))
+  // A search finds only what a row shows: a held title only for a topic hold.
+  const log = (await readLog(ctx, who.guild.id)).filter(entry => (!q || `${entry.name}\n${entry.key}\n${shownTitle(entry) ?? ""}`.toLowerCase().includes(q))
     && (show === "all" || (show === "lives" && ["live", "ended"].includes(entry.kind)) || (show === "videos" && entry.kind === "video")
       || (show === "held" && entry.kind === "held") || (show === "problems" && ["failed", "gone"].includes(entry.kind))));
   const tone: Record<LogKind, string> = { live: "success", ended: "muted", video: "success", held: "warning", failed: "danger", gone: "warning", back: "success", renamed: "default" };
@@ -298,7 +301,7 @@ async function history(args: Args, who: PageCaller, ctx: Ctx) {
     id: entry.id, at: entry.at, kind: entry.kind, tag: PAGE.tag[entry.kind === "video" && entry.short ? "short" : entry.kind], tone: tone[entry.kind],
     name: outside(entry.name || entry.key, 60), detail: entry.member ? PAGE.memberDetail : PAGE.platform[entry.platform], line: historyLine(entry),
     // A held stream's title shows too, so staff can judge the call, but not one held as against the rules.
-    title: (["live", "ended", "video"].includes(entry.kind) || (entry.kind === "held" && entry.why === "topic")) && entry.title ? outside(entry.title, 140) : undefined,
+    title: shownTitle(entry) ? outside(shownTitle(entry), 140) : undefined,
     channel_id: entry.kind === "failed" ? entry.channel : undefined,
     ...(["live", "video"].includes(entry.kind) && entry.channel && entry.alert ? { alert_channel: entry.channel, alert_id: entry.alert } : {}),
   })) };

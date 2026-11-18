@@ -299,7 +299,7 @@ export async function channelOfHandle(ctx: Ctx, handle: string): Promise<{ id: s
   if (response.status === 403) {
     // A day's quota spent is a 403 too: it isn't the key's fault, and it comes back tomorrow.
     const said = await response.json<{ error?: { errors?: Array<{ reason?: string }> } }>().catch(() => null);
-    if (said?.error?.errors?.some(one => /quotaExceeded|dailyLimitExceeded/.test(one.reason ?? ""))) throw new Error("the YouTube key's quota for today is used up");
+    if (said?.error?.errors?.some(one => one.reason === "quotaExceeded" || one.reason === "dailyLimitExceeded")) throw new Error("the YouTube key's quota for today is used up");
   }
   if (response.status === 400 || response.status === 401 || response.status === 403) throw new Error(`YouTube refused the YOUTUBE_KEY (${response.status}): its owner can save a new one, or paste the channel's ID`);
   if (!response.ok) throw new Error(`YouTube answered ${response.status}`);
