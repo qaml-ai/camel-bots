@@ -4,6 +4,18 @@ import { TEXT } from "../../templates/lib/verification/config.ts";
 import type { ReplaySeed } from "../page-replay.ts";
 import { A, DAY, MINUTE, JOINED, LOGS, STAFF, STAFF_ROLE, account, answerQuestion, configure, decisions, general, ok, press, replayChannels, seedBusy, setUp, tap } from "../templates-verification-rig.ts";
 
+/**
+ * The recordings keep every row's window, so they stay under 512 KB with fewer people than the tests' seed: four who
+ * got in besides Rowan, and none part-way for more than 10 days (a longer filter shows the 3-day ones).
+ */
+async function leanBusy(rig: Parameters<ReplaySeed["seed"]>[0]) {
+  const seeded = await seedBusy(rig, { verified: 4 });
+  const old = "select user_id from verification_members where guild_id = ? and status = 'started' and at < ?";
+  rig.exec(`delete from verification_events where guild_id = ? and user_id in (${old})`, A, A, Date.now() - 10 * DAY);
+  rig.exec(`delete from verification_members where guild_id = ? and user_id in (${old})`, A, A, Date.now() - 10 * DAY);
+  return seeded;
+}
+
 /** The server's roles as the pictures name them: the Verified role setup made, and the staff role (as the help desk's). */
 const roles = (verified: string) => ({ [verified]: { name: "Verified", color: 0 }, [STAFF_ROLE]: { name: "Welcome hosts", color: 0x397969 } });
 
@@ -12,8 +24,7 @@ const busy = {
   // Noor isn't waiting or turned away (no match there), and is part-way and in Activity (a match).
   search: ["Noor"],
   async seed(rig) {
-    // Fewer people who got in than the tests' seed: every row's window is recorded, and the file stays under 512 KB.
-    const { users, role } = await seedBusy(rig, { verified: 4 });
+    const { users, role } = await leanBusy(rig);
     return { names: { users, channels: replayChannels, roles: roles(role!) } };
   },
 } satisfies ReplaySeed;
@@ -74,7 +85,7 @@ export const unset = {
   ...busy,
   search: [],
   async seed(rig) {
-    const { users, role, removed, wren } = await seedBusy(rig, { verified: 4 });
+    const { users, role, removed, wren } = await leanBusy(rig);
     rig.exec("update verification_servers set panel_channel = null, panel_message = null where guild_id = ?", A);
     const now = Date.now(), gone = removed[0]!;
     rig.exec("update verification_members set at = ?, by = ? where guild_id = ? and user_id = ?", now - 5_000, wren.id, A, gone.id);
