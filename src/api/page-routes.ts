@@ -12,7 +12,7 @@ import { pageSpec, refusalWords } from "../runtime/run.ts";
 import { PAGE_CALL_ID, PAGE_NAME, PAGE_LIMITS as CALL_LIMITS } from "../shared/bot-ui.ts";
 import { mayAccess, prunePage, resolveValue, type PageNode, type PageTree } from "../shared/pages/tree.ts";
 import type { Session } from "./auth.ts";
-import { previewPagePeople, previewPageViewer, type Bots } from "./bots.ts";
+import { PICKER_THREAD_CHECKS, previewPagePeople, previewPageViewer, type Bots } from "./bots.ts";
 import type { GuildAccess } from "./guild-access.ts";
 import { ApiError, badRequest, notFound } from "./http.ts";
 import type { ListedGuild } from "./signup-context.ts";
@@ -501,6 +501,8 @@ export class PageRoutes {
       // The channels and roles the call names, all its fields' together (shapes checked above): one list each answers them.
       const named = (type: "channel" | "role") => fields.filter(({ field }) => field.type === type).flatMap(({ field, value }) => field.multiple ? value as string[] : [value as string]);
       const emojis = fields.flatMap(({ field, value }) => field.type === "emoji" && pageEmojiId(value) ? [pageEmojiId(value)!] : []);
+      const takesThreads = (field: (typeof fields)[number]["field"]) => !scope.preview && field.type === "channel" && !!field.channelTypes?.includes("thread");
+      let threadsPaid = false;
       for (const { field, value } of fields) {
         const empty = field.multiple && !(value as unknown[]).length;
         if (field.type === "channel" && !empty) {
@@ -508,9 +510,23 @@ export class PageRoutes {
           // The list has no threads. Where the field takes them, an id it lacks is read alone (`pickerThread`, under the
           // list's reread limit), one at a time, stopping at the first that isn't a thread of this server: its refusal
           // follows. A preview's channels are the test server's.
-          if (!scope.preview && field.channelTypes?.includes("thread")) for (const id of field.multiple ? value as string[] : [value as string]) {
+          if (takesThreads(field) && !threadsPaid) {
+            // Once a call, before any is read: the ids its thread fields name that the list lacks, at most
+            // PICKER_THREAD_CHECKS (past it, that field's usual refusal), each paid for from the viewer's page budget.
+            threadsPaid = true;
+            const unlisted = new Set<string>();
+            for (const { field: other, value: held } of fields) if (takesThreads(other)) {
+              for (const id of other.multiple ? held as string[] : [held as string]) if (!channels.some(channel => channel.id === id)) unlisted.add(id);
+              if (unlisted.size > PICKER_THREAD_CHECKS) {
+                limitHit("page_thread_checks", bot, null, PICKER_THREAD_CHECKS);
+                refuse(pagePickerProblem(other, held, targets), other.name);
+              }
+            }
+            if (unlisted.size) this.guard.take(bot, session.user.id, unlisted.size);
+          }
+          if (takesThreads(field)) for (const id of field.multiple ? value as string[] : [value as string]) {
             if (channels.some(channel => channel.id === id)) continue;
-            if (!await serverList(() => this.bots.pickerThread(event.guild, bot, id, spend, waiting))) break;
+            if (!await serverList(() => this.bots.pickerThread(event.guild, bot, id, waiting))) break;
             targets.channels = channels = [...channels, { id, kind: "thread" }];
           }
         }

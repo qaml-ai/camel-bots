@@ -3390,17 +3390,17 @@ export class Bots {
    * of the channel, through the bot's app as `listGuildChannels` reads, under the lists' rule (`reread`): at most once
    * per id, app and server in PICKER_REREAD_MS whoever asks, a read under way or one that ended in that time answering
    * the others, its failure too. Gone, not the app's to see, or not an id: false. Discord failing is channelsError's
-   * answer. `spend` is told of each request this asker's read sends.
+   * answer. The caller pays for it before it asks (PageRoutes.checkFields, PICKER_THREAD_CHECKS).
    *
    * Another server's channel is a 403, which counts against the node's address (invalid-requests.ts). So the read is the
    * bot's page traffic (`<bot>:page`, as the host's page lookups are), and the guard holds that bot's checks long before
    * the node's ceiling; a held read is false too. And it goes through `lookupChannel`, which remembers a 403 or 404 for
    * a minute, whoever asks: an id refused once isn't asked again in that time.
    */
-  async pickerThread(guild: string, bot: string, id: string, spend: () => void, waiting?: () => void): Promise<boolean> {
+  async pickerThread(guild: string, bot: string, id: string, waiting?: () => void): Promise<boolean> {
     const app = (await this.deps.admin.directory.bot(bot))?.app ?? null;
     return this.reread(`thread:${app ?? ""}:${guild}:${id}`, async () => {
-      const rest = pickerRest(await this.restOf(app), spend).within({ who: () => `${bot}:page` });
+      const rest = pickerRest(await this.restOf(app)).within({ who: () => `${bot}:page` });
       let channel: { type?: number; guild_id?: string };
       try { channel = await lookupChannel<{ type?: number; guild_id?: string }>(rest, bot, id); }
       catch (error) {
@@ -3729,6 +3729,11 @@ export const CONFIG_LABELS_MS = 30_000;
 /** How often a page call's picker check may read one server's channels, or its roles, again for ids its copy lacks (`pickerList`). */
 export const PICKER_REREAD_MS = 5_000;
 /**
+ * The most channel ids one page call may have checked as threads (`pickerThread`): the ids its thread fields name that
+ * the server's list lacks, all a Field's `multiple` holds. Each is paid for from the viewer's page budget before any is read.
+ */
+export const PICKER_THREAD_CHECKS = 25;
+/**
  * A picker check's Discord requests: none waits on a rate limit or its turn longer than PICKER_WAIT_MS, and all of one
  * read are done within PICKER_READ_MS (past either: a failure to check, never a pass).
  */
@@ -3739,9 +3744,9 @@ export const MEMBER_SEARCH_MS = 10_000;
 export const MEMBER_SEARCHES = 1_000;
 
 /** A picker check's client: bounded waits (PICKER_WAIT_MS, PICKER_READ_MS), and `spend` told of each request sent to Discord. */
-function pickerRest(rest: DiscordRest, spend: () => void): DiscordRest {
+function pickerRest(rest: DiscordRest, spend?: () => void): DiscordRest {
   const by = Date.now() + PICKER_READ_MS;
-  return rest.within({ maxWaitMs: () => PICKER_WAIT_MS, sendBy: () => by, observe: call => { if (call.sentMs > 0) spend(); } });
+  return rest.within({ maxWaitMs: () => PICKER_WAIT_MS, sendBy: () => by, observe: call => { if (call.sentMs > 0) spend?.(); } });
 }
 
 /**

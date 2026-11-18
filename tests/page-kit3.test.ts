@@ -710,20 +710,20 @@ test("a thread check reads one id at most once every few seconds per app and ser
   const own = new DiscordRest({ token: "own-token", baseUrl: fake.url, maxRetries: 0 });
   const bots = new Bots({ db: {}, rest: new DiscordRest({ token: "t", baseUrl: fake.url, maxRetries: 0 }),
     admin: { directory: { bot: async (id: string) => ({ app: id === "own" ? "own-app" : null }) }, apps: { client: async () => ({ rest: own }) } } } as any);
-  let spent = 0, waited = 0;
-  const spend = () => { spent++; }, waiting = () => { waited++; };
-  const check = (id: string, guild = G, bot = "bot") => bots.pickerThread(guild, bot, id, spend, waiting);
-  // The same id, from many calls at once and one after another: Discord is asked once, and charged once.
+  let waited = 0;
+  const waiting = () => { waited++; };
+  const check = (id: string, guild = G, bot = "bot") => bots.pickerThread(guild, bot, id, waiting);
+  // The same id, from many calls at once and one after another: Discord is asked once (the call paid before: below).
   assert.deepEqual(await Promise.all(Array.from({ length: 10 }, () => check(TEXT))), Array(10).fill(false));
   for (let i = 0; i < 5; i++) assert.equal(await check(TEXT), false);
-  assert.deepEqual([reads(), spent], [[TEXT], 1]);
+  assert.deepEqual(reads(), [TEXT]);
   assert.ok(waited >= 1, "an asker is told before it waits on Discord");
   offset += PICKER_REREAD_MS / 2;
   assert.equal(await check(TEXT), false);
   assert.equal(reads().length, 1, "still within the few seconds");
   offset += PICKER_REREAD_MS;
   assert.equal(await check(TEXT), false);
-  assert.deepEqual([reads(), spent], [[TEXT, TEXT], 2], "then once more");
+  assert.deepEqual(reads(), [TEXT, TEXT], "then once more");
   // A thread is this server's only: the answer is per server, and another server's check reads for itself.
   assert.equal(await check(THREAD), true);
   assert.equal(await check(THREAD, OTHER_G), false);
@@ -754,7 +754,7 @@ test("a thread check's refusals are the bot's page traffic for the invalid-reque
   t.mock.method(Date, "now", () => realNow() + offset);
   const real = new Bots({ db: {}, rest: new DiscordRest({ token: "t", baseUrl: fake.url, maxRetries: 0 }), admin: { directory: { bot: async () => ({}) } } } as any);
   const foreign = Array.from({ length: 20 }, (_, i) => String(300000000000000500n + BigInt(i)));
-  const check = (id: string, bot = "pages") => real.pickerThread(G, bot, id, () => {});
+  const check = (id: string, bot = "pages") => real.pickerThread(G, bot, id);
   // Calls cycling 20 refused ids for most of a minute, past the few seconds a read answers others: each is asked once.
   for (let round = 0; round < 10; round++, offset += PICKER_REREAD_MS + 500) for (const id of foreign) assert.equal(await check(id), false);
   assert.equal(reads(), 20);
@@ -776,6 +776,41 @@ test("a thread check's refusals are the bot's page traffic for the invalid-reque
   const answer = await call({ chat: "300000000000000597" });
   assert.deepEqual([answer.status, answer.body.error.code, answer.body.error.message, answer.body.error.field], [400, "field_invalid", "That channel isn't in this server. Pick another.", "chat"]);
   assert.deepEqual([state.events.length, reads()], [0, 41]);
+});
+
+test("a call checks at most 25 ids as threads, each paid for from the viewer's page budget before any is read (security review M1)", async t => {
+  t.mock.method(console, "log", () => {});
+  const fake = await new FakeRest().start();
+  t.after(() => fake.stop());
+  const ids = (n: number, from: bigint) => Array.from({ length: n }, (_, i) => String(from + BigInt(i)));
+  const threads = ids(26, 200000000000001000n);
+  const reads = threadDiscord(fake, Object.fromEntries(threads.map(id => [id, [11, G] as [number, string]])));
+  const real = new Bots({ db: {}, rest: new DiscordRest({ token: "t", baseUrl: fake.url, maxRetries: 0 }), admin: { directory: { bot: async () => ({}) } } } as any);
+  const serve = () => {
+    const served = serving();
+    Object.assign(served.bots, { pickerThread: real.pickerThread.bind(real) });
+    const takes = { channelTypes: { lit: ["text", "thread"] } };
+    served.state.pages = [tree({ t: "Page", c: [form(field("many", "channel", { ...takes, multiple: { lit: true } }), field("chat", "channel", takes))] })];
+    served.state.rights = "manager";
+    return served;
+  };
+  const wrong = "That channel isn't in this server. Pick another.";
+  // 26 ids the list lacks across the call's fields: the field that passes 25 has today's refusal, and nothing is read.
+  const { state, call } = serve();
+  const over = await call({ many: threads.slice(0, 25), chat: threads[25] });
+  assert.deepEqual([over.status, over.body.error.code, over.body.error.message, over.body.error.field], [400, "field_invalid", wrong, "chat"]);
+  assert.deepEqual([reads().length, state.events.length], [0, 0]);
+  // 25 of them, beside a listed channel, are read and pass.
+  assert.equal((await call({ many: threads.slice(0, 25), chat: C })).status, 200);
+  assert.equal(reads().length, 25);
+  // Paid before reading: a new viewer's 60 hold two calls naming 25 unlisted ids each (each stops at its first miss,
+  // one read), but not a third, which is refused before it reads anything.
+  const fresh = serve();
+  for (const k of [0n, 1n]) assert.equal((await fresh.call({ many: ids(25, 300000000000002000n + k * 100n) })).body.error?.message, wrong);
+  assert.equal(reads().length, 27);
+  const third = await fresh.call({ many: ids(25, 300000000000002200n) });
+  assert.deepEqual([third.status, third.body.error.code], [429, "page_rate_limited"]);
+  assert.equal(reads().length, 27);
 });
 
 test("the picker's active threads: under a channel the list offers, none archived, a private one only when the app is in it, one kept read per app and server", async t => {
