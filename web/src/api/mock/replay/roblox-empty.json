@@ -1,6 +1,6 @@
 {
   "module": "roblox",
-  "recordedAt": 1795033676551,
+  "recordedAt": 1795035626467,
   "tree": {
     "v": 1,
     "kit": 4,
@@ -67,7 +67,7 @@
       "roblox_rank"
     ],
     "configKeys": [],
-    "sourceHash": "72155a88997503fa",
+    "sourceHash": "643b69195dd24fe9",
     "root": {
       "t": "Page",
       "p": {
@@ -148,7 +148,7 @@
               "t": "Stat",
               "p": {
                 "label": {
-                  "lit": "Ranking"
+                  "lit": "Ranking from Discord"
                 },
                 "value": {
                   "data": 0,
@@ -338,6 +338,48 @@
                   "path": [
                     "problems",
                     "nick"
+                  ]
+                }
+              ]
+            },
+            {
+              "t": "Text",
+              "p": {
+                "when": {
+                  "data": 0,
+                  "path": [
+                    "problems",
+                    "log"
+                  ]
+                }
+              },
+              "c": [
+                {
+                  "data": 0,
+                  "path": [
+                    "problems",
+                    "log"
+                  ]
+                }
+              ]
+            },
+            {
+              "t": "Text",
+              "p": {
+                "when": {
+                  "data": 0,
+                  "path": [
+                    "problems",
+                    "rank_log"
+                  ]
+                }
+              },
+              "c": [
+                {
+                  "data": 0,
+                  "path": [
+                    "problems",
+                    "rank_log"
                   ]
                 }
               ]
@@ -821,6 +863,25 @@
                             "when": {
                               "data": 0,
                               "path": [
+                                "everyone_above"
+                              ]
+                            }
+                          },
+                          "c": [
+                            {
+                              "data": 0,
+                              "path": [
+                                "everyone_above"
+                              ]
+                            }
+                          ]
+                        },
+                        {
+                          "t": "Text",
+                          "p": {
+                            "when": {
+                              "data": 0,
+                              "path": [
                                 "raid_line"
                               ]
                             }
@@ -848,6 +909,19 @@
                 }
               },
               "c": [
+                {
+                  "t": "Text",
+                  "p": {
+                    "tone": {
+                      "lit": "muted"
+                    }
+                  },
+                  "c": [
+                    {
+                      "lit": "Rows that say By the bot, Made on Roblox or From application weren't made by a staff member."
+                    }
+                  ]
+                },
                 {
                   "t": "List",
                   "p": {
@@ -1281,6 +1355,12 @@
                       "args": {
                         "action": {
                           "lit": "game"
+                        },
+                        "sent": {
+                          "lit": [
+                            "roblox_game",
+                            "roblox_gameChannel"
+                          ]
                         }
                       }
                     },
@@ -1396,6 +1476,11 @@
                           "args": {
                             "action": {
                               "lit": "linked"
+                            },
+                            "sent": {
+                              "lit": [
+                                "roblox_linkedRole"
+                              ]
                             }
                           }
                         },
@@ -1450,6 +1535,11 @@
                           "args": {
                             "action": {
                               "lit": "roles"
+                            },
+                            "sent": {
+                              "lit": [
+                                "roblox_minAge"
+                              ]
                             }
                           }
                         },
@@ -1658,7 +1748,7 @@
                               ]
                             },
                             "hint": {
-                              "lit": "Kept roles go when staff press Update roles, or at Update everyone."
+                              "lit": "Kept roles go when staff press Update roles on that member."
                             }
                           }
                         }
@@ -1684,6 +1774,12 @@
                           "args": {
                             "action": {
                               "lit": "logs"
+                            },
+                            "sent": {
+                              "lit": [
+                                "roblox_logChannel",
+                                "roblox_rankLog"
+                              ]
                             }
                           }
                         },
@@ -1840,6 +1936,11 @@
                           "args": {
                             "action": {
                               "lit": "ranking"
+                            },
+                            "sent": {
+                              "lit": [
+                                "roblox_rankRoles"
+                              ]
                             }
                           }
                         },
@@ -1933,6 +2034,36 @@
                     ]
                   }
                 }
+              },
+              {
+                "t": "Section",
+                "p": {
+                  "tone": {
+                    "lit": "warning"
+                  },
+                  "when": {
+                    "data": 4,
+                    "path": [
+                      "person",
+                      "role_line"
+                    ]
+                  }
+                },
+                "c": [
+                  {
+                    "t": "Text",
+                    "p": {},
+                    "c": [
+                      {
+                        "data": 4,
+                        "path": [
+                          "person",
+                          "role_line"
+                        ]
+                      }
+                    ]
+                  }
+                ]
               },
               {
                 "t": "Section",
@@ -2217,6 +2348,13 @@
                         "row": [
                           "user_id"
                         ]
+                      },
+                      "hold": {
+                        "data": 4,
+                        "path": [
+                          "person",
+                          "hold"
+                        ]
                       }
                     }
                   },
@@ -2285,6 +2423,13 @@
                       "member": {
                         "row": [
                           "user_id"
+                        ]
+                      },
+                      "roblox": {
+                        "data": 4,
+                        "path": [
+                          "person",
+                          "roblox"
                         ]
                       }
                     }
@@ -2566,7 +2711,7 @@
           "rank_from_applications": false
         },
         "setup_line": "Roblox isn't set up in this server yet. Run /setup in Discord to pick your group and roles.",
-        "everyone_line": "This checks the 0 members linked here, about 60 a minute, so it takes about 1 minute.",
+        "everyone_line": "This checks the 0 members linked here. It checks about 60 people a minute, so this takes about 1 minute. Anyone who unlinked loses their Roblox roles.",
         "can_everyone": false,
         "group_line": "No Roblox group is set. Pick one with /setup in Discord.",
         "help_line": "Change the group and which ranks give which roles with /setup in Discord."

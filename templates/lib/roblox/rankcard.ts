@@ -81,7 +81,7 @@ async function rankCard(ctx: Ctx, guild: string, id: number, target: RankTarget,
 
 export type RankToResult =
   | { ok: false; code: string; text: string; group?: RobloxGroup; rank?: { name: string; rank: number } }
-  | { ok: true; changed: boolean; from: RobloxRole; to: RobloxRole; group: RobloxGroup; actorRank: RobloxRole; target: RankTarget };
+  | { ok: true; changed: boolean; from: RobloxRole; to: RobloxRole; group: RobloxGroup; actorRank: RobloxRole; target: RankTarget; rolesLater?: true };
 
 /** The card and page both read the live ranks, check authority, change the rank, then update Discord roles. */
 export async function rankTo(ctx: Ctx, core: RobloxCore, guild: string, settings: Values, actor: { id: string; name: string },
@@ -102,8 +102,17 @@ export async function rankTo(ctx: Ctx, core: RobloxCore, guild: string, settings
     from: { rank: target.rank, name: now?.name ?? "Guest" }, to, by: actor.id, byName: userMention(actor.id), byLabel: actor.name, reason, kind: "staff",
   });
   if (!done.ok) return { ...done, group };
-  if (target.user) await checkMember(ctx, core, guild, target.user, "ranked");
-  return { ...done, group, actorRank: check.actorRank, target };
+  // The rank is changed and recorded: Roblox busy for the roles check after it keeps all that, and the roles follow at
+  // their next check.
+  let rolesLater = false;
+  try {
+    const checked = target.user ? await checkMember(ctx, core, guild, target.user, "ranked") : null;
+    if (checked && (checked.kind === "busy" || checked.slowed)) rolesLater = true;
+  } catch (error) {
+    if (!isRobloxBusy(error)) throw error;
+    rolesLater = true;
+  }
+  return { ...done, group, actorRank: check.actorRank, target, ...(rolesLater ? { rolesLater: true as const } : {}) };
 }
 
 /** A press on a rank card: canRank again, the change, then the card with the new rank. */
@@ -121,7 +130,7 @@ export async function rankPress(event: InteractionEvent, ctx: Ctx, core: RobloxC
         : action === "d" ? [...ranks].reverse().find(rank => rank.rank < current)?.rank : Number(event.values?.[0]), saved.reason, () => nameOf(ctx, guild, saved));
     if (!done.ok) return void await ctx.reply(privately(done.text));
     const { target, group, actorRank } = done;
-    const headline = done.changed ? TEXT.rankDone(escapeMarkdown(target.name), escapeMarkdown(done.to.name), target.user !== null) : TEXT.rankUnchanged(escapeMarkdown(target.name), escapeMarkdown(done.to.name));
+    const headline = done.changed ? TEXT.rankDone(escapeMarkdown(target.name), escapeMarkdown(done.to.name), target.user !== null && !done.rolesLater) : TEXT.rankUnchanged(escapeMarkdown(target.name), escapeMarkdown(done.to.name));
     const after = await rankCard(ctx, guild, saved.id, { ...target, rank: done.to.rank }, group, actorRank, settings.rankLog, headline);
     await show(event, ctx, after);
   } catch (error) {

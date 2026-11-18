@@ -202,6 +202,8 @@ export const TEXT = {
   rankHeld: (cmd: string) => `Their Roblox roles wait on a requirement here, so their rank stays. Staff can let them in from /${cmd}.`,
   keyRefused: "Roblox didn't accept the key. The bot's owner makes a new one and saves it on the bot's page.",
   rankRefused: (group: string) => `Roblox refused this change. The key's account can only give ranks below its own, and it needs permission to change ranks in ${group}.`,
+  publicLinkRank: "Ranking works only in servers the bot's owner added it to.",
+  logAppPublicLink: (n: number, role: string, group: string) => `⚠️ Application #${n} gave ${role}, which follows ranks in ${group}. Ranking works only in servers the bot's owner added it to, so ${role} goes at their next check.`,
   rankPaused: "Rank changes are paused for 30 minutes because this bot changed many ranks, or removed many members, in a short time. The bot's owner can raise the limit under Safety limits on the bot's page.",
   noSuchRank: (rank: string, group: string) => `${group} has no rank “${rank}”.`,
 
@@ -245,6 +247,7 @@ export const TEXT = {
   problemRoles: (role: string) => `I couldn't give ${role}. In Server Settings > Roles, drag the bot's role above your rank roles.`,
   problemNick: "I can't change nicknames. The bot needs Manage Nicknames.",
   problemGroup: (id: number, cmd: string) => `Roblox has no group ${id} any more. Pick the group again in /${cmd}.`,
+  problemKeyName: "The Key name has to start with ROBLOX_ and use only capital letters, numbers and _, like ROBLOX_API_KEY. Until it does, ranking from Discord is off.",
   problemKey: "Roblox didn't accept the ranking key. The bot's owner makes a new one and saves it on the bot's page.",
   problemBind: (role: string) => `${role} was deleted. Remove it on setup's Roles page.`,
   problemGame: "The game status post was deleted or can't be edited. Post it again on setup's Game page.",
@@ -381,12 +384,12 @@ export const PAGE = {
   notSetUp: (cmd: string) => `Roblox isn't set up in this server yet. Run /${cmd} in Discord to pick your group and roles.`,
   help: (cmd: string) => `Change the group and which ranks give which roles with /${cmd} in Discord.`,
   /** The Ranking tile: its value, and its small line. */
-  ranking: { off: "Off", noGroup: "No group", noKey: "No key", unknown: "Not checked", paused: "Paused", refused: "Key refused", ready: "Ready" },
+  ranking: { off: "Off", noGroup: "No group", noKey: "No key", unknown: "Not checked", paused: "Paused", refused: "Key refused", ready: "Ready", working: "Working" },
   rankingHint: {
     off: "Off in this bot", noGroup: "Needs the group", noKey: "See Settings", unknown: "Looks within the hour",
     paused: "For 30 minutes", refused: "See Settings", ready: "Not used yet",
   },
-  workedHint: (ago: string) => `Last worked ${ago}`,
+  workedHint: (ago: string) => `Last rank change ${ago}`,
   /** The Paused tile's small line: the time left, counted down. */
   pausedHint: (left: string) => `${left} left`,
   /** "25 minutes", "1 minute": what is left of camel's 30-minute pause. */
@@ -395,7 +398,7 @@ export const PAGE = {
   key: {
     off: "Ranking from Discord is off in this bot. The bot's owner can turn it on through camel-builder.",
     noGroup: (cmd: string) => `Ranking needs the server's Roblox group. Pick it with /${cmd} in Discord.`,
-    badName: "The Key name setting isn't a name a secret can have. Use only capital letters, numbers and underscores, like ROBLOX_API_KEY. Change it with /settings in Discord.",
+    badName: "The Key name setting has to start with ROBLOX_ and use only capital letters, numbers and underscores, like ROBLOX_API_KEY. Change it with /settings in Discord.",
     missing: (name: string) => `Ranking needs a key, and none is saved yet. The bot's owner makes one with these steps and saves it on the bot's page as a secret named ${name}.`,
     unknown: "The bot looks for the key every hour and hasn't looked yet. If the bot's owner hasn't saved one, here's how.",
     /** Ready: what proves it works is the last rank change that went through. */
@@ -404,18 +407,25 @@ export const PAGE = {
     refused: (ago: string) => `Roblox refused the key ${ago}, so ranks can't be changed. The bot's owner makes a new key with these steps and saves it on the bot's page.`,
     paused: (left: string) => `Rank changes are paused for ${left} more. This bot changed many ranks, or removed many members, in a short time. The bot's owner can raise the limit under Safety limits on the bot's page.`,
     /** Markdown (the page draws it as a numbered list). Roblox's own button names stay, as the owner has to find them. */
-    steps: (name: string) => [
-      "1. Sign in to create.roblox.com as the account that should change ranks. It can only give ranks below its own, so the group's owner is simplest.",
-      "2. Go to Open Cloud, then API Keys, and make a new key.",
-      "3. Add the Groups API, with read and write.",
-      "4. Under allowed IP addresses, add 0.0.0.0/0. It lets the bot reach Roblox from anywhere.",
-      `5. On the bot's page at bots.camelai.com, save the key as a secret named ${name}.`,
+    steps: (name: string, replace: boolean) => [
+      "1. Sign in to create.roblox.com as your group's owner, or another account that can change ranks there. The key can only give ranks below that account's own.",
+      "2. Go to Open Cloud, then API Keys, and press Create API Key. Give it any name.",
+      "3. Add the Groups API, pick your group, and allow Read and Write.",
+      "4. Under Accepted IP Addresses, add 0.0.0.0/0. It lets the bot reach Roblox from anywhere.",
+      "5. Save the key, and copy it when Roblox shows it. Roblox shows it only once.",
+      `6. On the bot's page at bots.camelai.com, open Secrets and add a secret named ${name}, with the key as its value.${replace ? ` Replace the ${name} that's there.` : ""}`,
+      "",
+      replace ? "The Ranking tile says Working once a rank change goes through with the new key."
+        : "The Ranking tile says Ready once the bot finds the key, within the hour, and Working after the first rank change.",
     ].join("\n"),
   },
   /** Problems the module keeps for /settings (by purpose), in fixed words: a problem's own text names roles as mentions. */
   problem: {
     /** `bot`: the bot's own role's name, or "" when it can't be read. */
-    roles: (ago: string, bot: string) => `The bot can't give one of your rank roles, because ${bot ? `its role, ${bot},` : "its role"} is below it. This started ${ago}. The Roles tab shows which role.`,
+    /** `roles`: the bound roles above the bot's, read live ("" when none are now, or the read failed). */
+    roles: (ago: string, bot: string, roles: string, many: boolean) => roles
+      ? `The bot can't give ${roles}, because ${bot ? `its role, ${bot},` : "its role"} is below ${many ? "them" : "it"}. This started ${ago}. The steps are on the Roles tab.`
+      : `The bot can't give one of your rank roles, because ${bot ? `its role, ${bot},` : "its role"} is below it. This started ${ago}. The Roles tab shows which role.`,
     /** The key's notices on every tab: short, pointing to the Settings tab, which says the rest once. */
     keyRefused: (ago: string) => `Roblox refused the ranking key ${ago}, so ranks can't be changed. The Settings tab shows how the bot's owner makes a new one.`,
     paused: (left: string) => `Rank changes are paused for ${left} more. The Settings tab says why.`,
@@ -462,6 +472,18 @@ export const PAGE = {
   yourRank: (rank: string) => `Your rank is ${rank}, so you can give any rank below it.`,
   /** Change rank on a Roblox account another member here also linked: the rank is the account's. */
   sharedRank: (other: string, account: string) => `${other} uses ${account} too, so ${other}'s rank changes as well.`,
+  /** Why a linked member who isn't held back has no rank role, and what to do. */
+  roleWhy: {
+    notIn: (group: string) => `They aren't in ${group} on Roblox, so no rank gives them a role.`,
+    none: (rank: string, cmd: string) => `${rank} has no role set up. Add one on the Roles page of /${cmd} in Discord.`,
+    deleted: (rank: string, cmd: string) => `The role for ${rank} was deleted. Remove it on the Roles page of /${cmd}, then add another.`,
+    above: (role: string, bot: string) => `${role} is above ${bot ? `the bot's role, ${bot},` : "the bot's role"} so the bot can't give it. The Roles tab has the steps.`,
+  },
+  /** Change rank hidden while the key is refused or rank changes are paused (the press would fail). */
+  cantRankKey: {
+    refused: "Roblox refused the ranking key, so ranks can't be changed until there's a new one. The Settings tab says how.",
+    paused: (left: string) => `Rank changes are paused for ${left} more.`,
+  },
   /** Why a member window's Change rank is missing (Update roles and Let in anyway say core.mayActOn's own words). */
   cantRank: {
     staff: "Only the staff roles and Can change ranks can change ranks.",
@@ -469,6 +491,8 @@ export const PAGE = {
     owner: "Nobody can change the owner's rank from Discord.",
     own: "You can't change your own rank.",
     noRanks: "No other ranks are known here yet. The ranks you can pick are the ones members here hold or held.",
+    notRead: "Their rank hasn't been read yet. Press Update roles first.",
+    publicLink: "Ranking works only in servers the bot's owner added it to.",
   },
 
   // Roles
@@ -486,11 +510,19 @@ export const PAGE = {
   rolesUnread: "The bot couldn't read the server's roles just now, so problems with them aren't shown.",
   unboundMore: (n: number) => `And ${count(n)} more ${n === 1 ? "rank" : "ranks"}.`,
   /** `linked`: as the Linked members tile counts them; `kept`: those who unlinked and kept their roles, checked too. */
-  everyoneLine: (linked: number, kept: number) => {
-    const n = linked + kept, time = `about 60 a minute, so it takes about ${count(Math.max(1, Math.ceil(n / 60)))} ${Math.ceil(n / 60) > 1 ? "minutes" : "minute"}`;
-    return kept ? `This checks ${count(n)} members: the ${count(linked)} linked here, and ${count(kept)} who unlinked but kept their roles. It goes ${time}.`
-      : `This checks the ${count(n)} ${n === 1 ? "member" : "members"} linked here, ${time}.`;
+  /**
+   * `take`: When someone unlinks is Take their roles, so a check takes an unlinked member's roles; with Keep, Update
+   * everyone leaves them (only Update roles on that member takes them).
+   */
+  everyoneLine: (linked: number, kept: number, take: boolean) => {
+    const n = linked + kept, minutes = Math.max(1, Math.ceil(n / 60));
+    const time = `It checks about 60 people a minute, so this takes about ${count(minutes)} ${minutes > 1 ? "minutes" : "minute"}.`;
+    const who = kept ? `This checks ${count(n)} members: the ${count(linked)} linked here, and ${count(kept)} who unlinked.` : `This checks the ${count(n)} ${n === 1 ? "member" : "members"} linked here.`;
+    const unlinked = take ? " Anyone who unlinked loses their Roblox roles." : kept ? ` ${kept === 1 ? "The one who unlinked keeps their roles" : "Those who unlinked keep their roles"}. Update roles on ${kept === 1 ? "them" : "one of them"} takes ${kept === 1 ? "them" : "theirs"}.` : "";
+    return `${who} ${time}${unlinked}`;
   },
+  /** Update everyone's window, while the stored "role refused" stands and the live read names the roles. */
+  everyoneAbove: (roles: string, many: boolean) => `${roles} ${many ? "are" : "is"} above the bot's role, so nobody gets ${many ? "them" : "it"} until you fix the role order.`,
   everyoneRaid: "Raid mode is on, so the checks wait until it ends.",
 
   // The rank log
@@ -537,6 +569,14 @@ export const PAGE = {
   letInBusy: (name: string) => `Let ${name} in. Roblox is busy, so their roles come at their next check.`,
   rankDone: (name: string, rank: string, inServer: boolean) => `${name} is now ${rank}.${inServer ? " Their Discord roles are updated." : ""}`,
   rankSame: (name: string, rank: string) => `${name} is ${rank} already.`,
+  /** The rank changed, and the check that moves their Discord roles waits for Roblox. */
+  rankDoneLater: (name: string, rank: string) => `${name} is now ${rank}. Their Discord roles update within the hour.`,
+  /** Roblox refused the key, or camel's limit paused rank changes: nothing changed, and the state is kept for the tile. */
+  rankKeyRefused: "The rank didn't change. Roblox refused the ranking key, so the bot's owner needs to replace it. The steps are on the Settings tab.",
+  rankPausedDone: (left: string) => `The rank didn't change. Rank changes are paused for ${left} more, because this bot changed many ranks in a short time. The Settings tab says more.`,
+  /** Update roles: roles Discord refused (the bot's role below them), and a nickname the bot set. */
+  updatedRefused: (roles: string, many: boolean) => `The bot couldn't give ${roles}, because its role is below ${many ? "them" : "it"}. The Roles tab has the steps.`,
+  theirNick: (nick: string) => `Their nickname is now ${nick}.`,
   everyoneStarted: (n: number, raid: boolean) => `Started on ${count(n)} linked ${n === 1 ? "member" : "members"}. The log channel gets a summary at the end.${raid ? " Raid mode is on, so the checks wait until it ends." : ""}`,
   gamePosted: "Posted the game status. It updates every few minutes.",
 
@@ -567,6 +607,7 @@ export const PAGE = {
     noRank: (rank: number, group: string) => `${group} has no rank ${rank}. Reload the page and pick another.`,
     keyRefused: TEXT.keyRefused,
     paused: TEXT.rankPaused,
+    publicLink: "Ranking works only in servers the bot's owner added it to.",
     refused: (group: string) => `Roblox refused this change. The key's account can only give ranks below its own, and it needs permission to change ranks in ${group}.`,
   },
   noGame: "No game is set. Add your game's link first.",
@@ -576,5 +617,13 @@ export const PAGE = {
   gameNotFound: TEXT.gameNotFound,
   gameErlc: "That's ER:LC itself, which thousands play at once, so it can't be this server's game.",
   notUsed: "That setting isn't used in this bot. Reload the page.",
+  /** Discord asked the bot to wait (a read of the server's members, channels or roles). */
+  discordBusy: "Discord asked the bot to wait. Try again in a minute.",
+  /** A server reached by the bot's public link that hasn't allowed roles: the bot can't read the role order. */
+  rolesNotAllowed: "This server hasn't let the bot read roles. Allow it on the bot's page, then try again.",
+  /** The window showed another hold or Roblox account than the member has now. */
+  changedSince: "Their account changed since you opened this. Open it again.",
+  /** Post the game status didn't post because Roblox didn't answer about the game (busy, or the game is gone). */
+  gameUnread: "The bot couldn't read the game from Roblox just now. Try again in a minute.",
   badSetting: (label: string) => `That value doesn't fit ${label}. Reload the page and try again.`,
 } as const;

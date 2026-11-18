@@ -173,7 +173,7 @@ test("an emptied Game is forgotten in /settings and on the page: a later channel
       ok(await w.rig.click("core:s:set:roblox:gameChannel", { user: ada, values: [IDS.general] }))];
     forgotten(w, runs); return runs;
   }, async w => {
-    const run = await method(w, "settings", { action: "game", roblox_gameChannel: IDS.general });
+    const run = await method(w, "settings", { action: "game", roblox_gameChannel: IDS.general, sent: ["roblox_game", "roblox_gameChannel"] });
     done(run, PAGE.saved); forgotten(w, [run]);
     assert.equal(((await w.rig.pageAs("owner", "data", "roblox_overview")).outcome.result as { game?: { none_line?: string } }).game?.none_line, PAGE.gameNone);
     return run;
@@ -218,8 +218,6 @@ const refusals: Refusal[] = [
   { name: "rank: no group branch with a synthetic group zero", method: "rank", args: rank, words: PAGE.refuse.noGroup("roblox setup"), prepare: w => { setRoblox(w.rig, { group: 0 }); w.roblox.addGroup(0, "No group", [[1, "Recruit"]]); } },
   { name: "rank: missing rank seven", method: "rank", args: w => ({ ...member(w), rank: 7 }), words: PAGE.refuse.noRank(7, "Ace Military"), attemptedRank: true },
   ...[
-    ["key refused", "Roblox refused the API key supplied for this group", PAGE.refuse.keyRefused],
-    ["paused", "Safety limits stopped this bot's rank changes", PAGE.refuse.paused],
     ["refused", "Roblox refused this change: 403", PAGE.refuse.refused("Ace Military")],
     ["busy", "Roblox didn't answer", PAGE.busy],
   ].map(([name, error, words]) => ({ name: `rank: ${name}`, method: "rank", args: rank, words: words!, attemptedRank: true, prepare: (w: World) => { w.roblox.setRankFails = error!; } })),
@@ -229,7 +227,14 @@ const refusals: Refusal[] = [
     w.rig.exec("update roblox_servers set everyone = ?", JSON.stringify({ by: IDS.ada, at: Date.now(), total: 30, done: 3, changed: 1, left: 0, unlinked: 0, scan: null }));
   } },
   { name: "everyone: setup first", method: "update_everyone", args: () => ({}), words: PAGE.setUpFirst("roblox setup"), prepare: w => { setRoblox(w.rig, { ready: false }); } },
-  { name: "everyone: Discord busy", method: "update_everyone", args: () => ({}), words: PAGE.busy, prepare: w => { w.rig.refusals.set("listMembers", "Discord rate limited this request (try it again later)"); } },
+  { name: "everyone: Discord busy", method: "update_everyone", args: () => ({}), words: PAGE.discordBusy, prepare: w => { w.rig.refusals.set("listMembers", "Discord rate limited this request (try it again later)"); } },
+  // The window sent what it showed: the hold Let in anyway skips, and the Roblox account Change rank changes.
+  { name: "let in: the hold changed since the window opened", method: "let_in", args: w => ({ member: w.seed.young.id, hold: "group" }), words: PAGE.changedSince },
+  { name: "rank: the account changed since the window opened", method: "rank", args: w => ({ ...rank(w), roblox: w.seed.plain.roblox + 1 }), words: PAGE.changedSince },
+  { name: "rank: their link moved to another account since", method: "rank", args: w => ({ ...rank(w), roblox: w.seed.plain.roblox }), words: PAGE.changedSince,
+    prepare: w => { w.roblox.account(7777, "NewAccount_1").link(w.seed.plain.id, 7777); } },
+  // A Key name must start with ROBLOX_: another of the owner's secrets is never the ranking key.
+  { name: "rank: a Key name outside ROBLOX_", method: "rank", args: rank, words: PAGE.refuse.noKey, prepare: w => { setRoblox(w.rig, { keyName: "OPENAI_API_KEY" }); w.rig.secrets.add("OPENAI_API_KEY"); } },
   { name: "settings: linked role is verification's", method: "settings", args: () => ({ action: "linked", roblox_linkedRole: ROLE.linked }), words: PAGE.notUsed, verification: true },
   // core.checkSetting's own sentences (/settings' checks), passed through as they are plain.
   { name: "settings: /settings' own check on a duration", method: "settings", args: () => ({ action: "checks", roblox_checkEvery: 1 }),
@@ -326,10 +331,73 @@ test("every refusal and done sentence is short plain text with a final period", 
     PAGE.refuse.below("Owner", 255), PAGE.refuse.linkFirst("roblox verify"), PAGE.refuse.noGroup("roblox setup"), PAGE.refuse.groupGone("roblox setup"),
     PAGE.refuse.youNotIn("Ace Military"), PAGE.refuse.theyNotIn("Maple", "Ace Military"), PAGE.refuse.noRank(7, "Ace Military"), PAGE.refuse.refused("Ace Military"),
     PAGE.notHeld("Maple"), PAGE.alreadyIn("Maple"), PAGE.notLinked("Maple"), PAGE.setUpFirst("roblox setup"), PAGE.running(3, 30),
-    PAGE.notUsed, PAGE.badSetting("Rank log channel"), PAGE.gameErlc, PAGE.gameNotFound, PAGE.noGame, PAGE.noGameChannel, PAGE.postUp, PAGE.postFailed,
+    PAGE.notUsed, PAGE.badSetting("Rank log channel"), PAGE.gameErlc, PAGE.discordBusy, PAGE.rolesNotAllowed, PAGE.changedSince, PAGE.gameUnread,
+    PAGE.rankKeyRefused, PAGE.rankPausedDone("25 minutes"), PAGE.rankDoneLater("Maple", "Sergeant"), PAGE.refuse.publicLink, PAGE.gameNotFound, PAGE.noGame, PAGE.noGameChannel, PAGE.postUp, PAGE.postFailed,
     PAGE.saved, PAGE.updated("Maple", `${PAGE.theyGot("Sergeant")} ${PAGE.wasTaken("Private", false)}`), PAGE.nothingFor("Maple"),
     PAGE.updatedHeld("Maple", PAGE.staffWhy.banned), PAGE.updatedGated("Maple"), PAGE.hasntLinked("Maple"), PAGE.left("Maple"), PAGE.letInDone("Maple"), PAGE.letInBusy("Maple"),
     PAGE.rankDone("Maple", "Sergeant", true), PAGE.rankSame("Maple", "Sergeant"), PAGE.everyoneStarted(30, true), PAGE.gamePosted];
   assert.ok(observedWords.size >= 30, "the methods exercised their answers");
   assert.deepEqual(all.flatMap(words => wordProblems(words).map(problem => ({ words, problem }))), []);
+});
+
+// Code review and security, round 1.
+test("a key Roblox refuses at a page press is done words, and the refusal is kept for the Ranking tile; a pause too; a change that goes through clears it", options, async () => {
+  const w = await start();
+  try {
+    w.rig.secrets.add("ROBLOX_API_KEY");
+    w.roblox.setRankFails = "Roblox refused the API key supplied for this group";
+    done(await method(w, "rank", rank(w)), PAGE.rankKeyRefused);
+    assert.equal(w.rig.query("select n from roblox_counters where name = 'key_refused:ROBLOX_API_KEY'").length, 1, "the refusal is kept");
+    const tile = async () => ((await w.rig.pageAs("owner", "data", "roblox_overview")).outcome.result as { ranking: { text: string } }).ranking.text;
+    assert.equal(await tile(), PAGE.ranking.refused);
+    w.roblox.setRankFails = "Safety limits stopped this bot's rank changes";
+    const paused = await method(w, "rank", rank(w));
+    ok(paused); assert.match((paused.outcome.result as { done: string }).done, /^The rank didn't change\. Rank changes are paused for /);
+    assert.equal(await tile(), PAGE.ranking.paused);
+    w.rig.exec("delete from roblox_counters where name = 'key_paused'");
+    w.roblox.setRankFails = null;
+    // The key works again: even a press that leaves the rank where it is clears the refusal.
+    done(await method(w, "rank", { member: w.seed.plain.id, rank: w.seed.plain.rank }), PAGE.rankSame(w.seed.plain.name, "Sergeant"));
+    assert.equal(w.rig.query("select n from roblox_counters where name = 'key_refused:ROBLOX_API_KEY'").length, 0);
+    assert.notEqual(await tile(), PAGE.ranking.refused);
+  } finally { w.rig.close(); }
+});
+
+test("Roblox busy after a rank change keeps the change and its record, and says the roles follow", options, async () => {
+  const w = await start();
+  try {
+    w.rig.secrets.add("ROBLOX_API_KEY");
+    const groups = w.roblox.groups.bind(w.roblox);
+    w.roblox.groups = async user => { if (w.roblox.changes.length) throw new Error("Roblox didn't answer"); return groups(user); };
+    done(await method(w, "rank", { ...rank(w), reason: "Passed the course" }), PAGE.rankDoneLater(w.seed.plain.name, "Staff Sergeant"));
+    assert.equal(w.roblox.rankOf(w.seed.plain.roblox, GROUP), 60);
+    assert.equal(w.rig.query("select * from roblox_ranks where roblox_id = ? and to_rank = 60 and reason = 'Passed the course'", w.seed.plain.roblox).length, 1, "the rank log row is kept");
+  } finally { w.rig.close(); }
+});
+
+test("a save changes only the fields its Form sent or listed as left empty; an older page without a field never clears it", options, async () => {
+  const w = await start();
+  try {
+    const saved = () => JSON.parse(w.rig.query<{ value: string }>("select value from core_settings where guild = ? and module = 'roblox'", IDS.guildA)[0]!.value);
+    done(await method(w, "settings", { action: "logs", roblox_showRobloxChanges: false }), PAGE.saved);
+    assert.deepEqual([saved().logChannel, saved().rankLog, saved().showRobloxChanges], [LOG, RANKS, false]);
+    done(await method(w, "settings", { action: "logs", roblox_showRobloxChanges: false, roblox_rankLog: RANKS, sent: ["roblox_logChannel", "roblox_rankLog"] }), PAGE.saved);
+    assert.deepEqual([saved().logChannel, saved().rankLog], [null, RANKS]);
+  } finally { w.rig.close(); }
+});
+
+test("Update roles says which roles Discord refused, and a Key name outside ROBLOX_ is a /settings problem and no key", options, async () => {
+  const w = await start();
+  try {
+    w.roblox.join(w.seed.plain.roblox, GROUP, 60);
+    w.rig.refuseRoles.set(ROLE.staffSergeant, "Missing Permissions");
+    const run = await method(w, "update", member(w));
+    ok(run);
+    assert.match((run.outcome.result as { done: string }).done, /The bot couldn't give Staff Sergeant, because its role is below it\. The Roles tab has the steps\.$/);
+    w.rig.refuseRoles.clear();
+    ok(await w.rig.click("core:s:ask:roblox:keyName", { user: ada, modal: "core-text", fields: { value: "OPENAI_API_KEY" } }));
+    assert.deepEqual(w.rig.query<{ purpose: string }>("select purpose from core_problems where module = 'roblox' and purpose = 'roblox-keyname'").length, 1);
+    const overview = (await w.rig.pageAs("owner", "data", "roblox_overview")).outcome.result as { ranking: { text: string; line: string } };
+    assert.deepEqual([overview.ranking.text, overview.ranking.line], [PAGE.ranking.noKey, PAGE.key.badName]);
+  } finally { w.rig.close(); }
 });

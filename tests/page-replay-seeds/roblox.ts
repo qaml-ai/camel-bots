@@ -10,7 +10,7 @@
 // (replay/roblox-<variant>.json); `empty` is a new server where nothing has happened yet.
 import type { ReplaySeed, SeedResult } from "../page-replay.ts";
 import { IDS, type TemplateRig } from "../template-harness.ts";
-import { GROUP, LOG, RANKS, ROLE, ok, specRoblox, type FakeRoblox } from "../templates-roblox-rig.ts";
+import { GROUP, LOG, RANKS, ROLE, ok, setRoblox, specRoblox, type FakeRoblox } from "../templates-roblox-rig.ts";
 import { CHANNEL_NAMES, SEED_AT, installPageDiscord, seedRobloxServer, type RobloxSeed } from "../templates-roblox-page-seed.ts";
 
 const ADA = { id: IDS.ada, name: "Ada" };
@@ -113,8 +113,15 @@ export const VARIANTS: Readonly<Record<string, ReplaySeed>> = {
     ok(await w.rig.pageAs("owner", "method", "roblox_update_everyone"));
     w.rig.exec("update roblox_servers set everyone = json_set(everyone, '$.done', 12) where guild_id = ?", IDS.guildA);
   }),
-  /** Not set up yet: the notice, and no Update everyone. */
-  "not-set-up": variant("ready", w => { w.rig.exec("update roblox_servers set setup_at = 0 where guild_id = ?", IDS.guildA); }),
+  /**
+   * Not set up yet: the bot was added and staff haven't run setup, so nobody is linked here, no group is picked, no key
+   * was looked for, nothing follows a rank and no game is set: the notice, and no Update everyone.
+   */
+  "not-set-up": variant("unchecked", w => {
+    for (const table of ["roblox_people", "roblox_ranks", "roblox_binds", "core_problems", "roblox_counters"]) w.rig.exec(`delete from ${table}`);
+    w.rig.exec("update roblox_servers set setup_at = 0, group_name = '', game_universe = 0, game_place = 0, game_name = '', game_message = '', game_shown = '', everyone_last = '' where guild_id = ?", IDS.guildA);
+    setRoblox(w.rig, { ready: false, group: 0, game: "", gameChannel: null, linkedRole: null });
+  }),
   /** No game: the Game tab's empty state. */
   "no-game": variant("ready", w => {
     w.rig.exec("update roblox_servers set game_universe = 0, game_place = 0, game_name = '', game_message = '', game_shown = '' where guild_id = ?", IDS.guildA);

@@ -40,8 +40,10 @@ export const CHANNEL_NAMES: Readonly<Record<string, string>> = {
 /**
  * The preview otherwise knows only Moderator and Member, and only channels the bot has used. Restore these methods
  * after each test file. `positions`: a role's place in the server's order (1 unless given), to put one above the bot's.
+ * Installing again first undoes the last install, so wrappers never stack (one recording process runs every seed).
  */
 export function installPageDiscord(positions: Readonly<Record<string, number>> = {}): () => void {
+  installed.restore?.();
   const host = RecordingDiscordHost.prototype, listRoles = host.listRoles, fetchMember = host.fetchMember, listChannels = host.listChannels;
   host.listRoles = async function (guild) {
     const roles = await listRoles.call(this, guild);
@@ -60,8 +62,16 @@ export function installPageDiscord(positions: Readonly<Record<string, number>> =
     const member = await fetchMember.call(this, guild, user);
     return { ...member, name: discordNames.get(`${guild}:${user}`) ?? member.name };
   };
-  return () => { host.listRoles = listRoles; host.fetchMember = fetchMember; host.listChannels = listChannels; discordNames.clear(); };
+  const restore = () => {
+    if (installed.restore !== restore) return;
+    host.listRoles = listRoles; host.fetchMember = fetchMember; host.listChannels = listChannels; discordNames.clear();
+    installed.restore = undefined;
+  };
+  installed.restore = restore;
+  return restore;
 }
+/** The install in place, if any. */
+const installed: { restore?: () => void } = {};
 
 export interface SeedPerson {
   id: string; roblox: number; name: string; username: string; display: string; rank: number;

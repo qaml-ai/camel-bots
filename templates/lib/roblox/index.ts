@@ -16,7 +16,7 @@ import { setupClick, setupCommand } from "./setup.ts";
 import { BIND_DELETE, BIND_KIND, BIND_ROLE, SETUP, bindClick } from "./pages.ts";
 import { GAME_TIMER, gameCommand, gameTimer, postGame } from "./game.ts";
 import { LISTENERS, robloxApi } from "./seams.ts";
-import { groupName, logLine, noteKey, staffPress } from "./reads.ts";
+import { groupName, logLine, noteKeys, staffPress } from "./reads.ts";
 import { settingsChanged } from "./changed.ts";
 import { dashboardUi } from "./dashboard.ts";
 // The seam other modules read (core.module("roblox")): core's Apis gets this shape when its registry has roblox.
@@ -162,10 +162,7 @@ export default defineModule({
       }
       for (const guild of guilds) await finishIfDone(ctx, core, guild);
     }
-    for (const guild of guilds) {
-      if (core.timeLeft() < 5_000) break;
-      await noteKey(ctx, guild, await core.settings(guild));
-    }
+    await noteKeys(ctx, core, guilds);
     await trickle(sweep, ctx, core, guilds);
   },
 
