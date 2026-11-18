@@ -315,6 +315,10 @@ Typed times (`when.ts`): `parseWhen(text, now, zone, { ampm, time })` reads what
   stop, save nothing that depends on it, and let a retry (a timer, the queue) try again. Never treat it as "no" or
   "unchecked". `isDayBudget(error, fallbackRegex)` uses `error.limit` first and the regex only on older platforms
   without that field; `"turn"` is never the day. `classifyRefusal(text)` says why Discord refused a post.
+  `kickBanLimit(error)` is, for a kick or ban camel refused because a bot on Camel's app has used its kicks and bans
+  for now, the words for staff, with the numbers camel's refusal gives ("This bot has used its kicks and bans for now.
+  Bots on Camel's app can do N an hour and M a day. Try again later."); null for any other error. Every kick and ban
+  a module makes says these words where it says what was done. It is no wait: don't retry it from the queue.
 - Pings: `mentionRoles` from any module makes every module's role mentions ping. The per-message alternative is
   `pingRoles: [roleId]`, with `<@&roleId>` in the text; it needs no capability and supports mentionable roles on
   personas too. Leave `mentionRoles` off to use selected pings. Existing modules still use their manifest flags:

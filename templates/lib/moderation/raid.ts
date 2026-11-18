@@ -25,8 +25,12 @@ interface RaidRow {
   raiders: string; held: string; card_id: string; card_channel: string; state: string;
 }
 type Sender = { user_id: string; user_name: string; newcomer: number };
-/** `ends`: when each timeout the raid set ends, by member (a raider's day, a held account's hour), so its lift takes only that one. */
-type Counts = { deleted: number; timedOut: number; held: number; banned: number; ban: number; left?: boolean; ends?: Record<string, number> };
+/**
+ * `ends`: when each timeout the raid set ends, by member (a raider's day, a held account's hour), so its lift takes only
+ * that one. `ban`: how many of the raiders are asked to be banned (the first of them). `stopped`: core's words when
+ * Camel's app's limit stopped its last ban; those it stopped are left to ban again.
+ */
+type Counts = { deleted: number; timedOut: number; held: number; banned: number; ban: number; left?: boolean; stopped?: string; ends?: Record<string, number> };
 
 /** A raid of the server's: `id`, or (0) its latest. */
 async function raidRow(ctx: Ctx, guild: string, id: number): Promise<RaidRow | null> {
@@ -248,9 +252,11 @@ function raidCard(row: RaidRow, options: { ended?: string; waiting?: number } = 
   const raiders = (JSON.parse(row.raiders) as string[]).length - counts.ban;
   const by = row.by === "moderation" ? "" : row.by;
   const signs = signLines(row.signs).join(" ");
+  const after = [counts.stopped ?? "", counts.left ? RAID_TEXT.banLeft : "", waiting ? RAID_TEXT.waiting(waiting) : ""].filter(Boolean);
+  const done = RAID_TEXT.done(counts.deleted, counts.timedOut, counts.held, counts.banned, counts.ban, counts.stopped ? raiders : null);
   const fields = [
     { name: RAID_TEXT.modeField, value: ended ?? RAID_TEXT.modeOn(row.ends_at) },
-    { name: RAID_TEXT.doneField, value: `${RAID_TEXT.done(counts.deleted, counts.timedOut, counts.held, counts.banned, counts.ban)}${counts.left ? `. ${RAID_TEXT.banLeft}` : ""}${waiting ? `. ${RAID_TEXT.waiting(waiting)}` : ""}` },
+    { name: RAID_TEXT.doneField, value: after.length ? `${done}. ${after.join(" ")}` : done },
     { name: RAID_TEXT.elseField, value: [RAID_TEXT.pause, RAID_TEXT.lockByHand].join(" ") },
   ];
   const description = by ? RAID_TEXT.startedBy(/^\d+$/.test(by) ? `<@${by}>` : by, signs) : RAID_TEXT.started(row.started_at, signs);
@@ -354,14 +360,29 @@ export async function raidButton(event: InteractionEvent, ctx: Ctx, core: ModCor
   if (action === "cancel") await ctx.reply(privately((await raidRow(ctx, guild, id)) ? "Nothing was banned." : RAID_GONE));
 }
 
-/** One queued raid ban: paced under camel's 20 in 10 minutes, deleting their last day (one count each, not per message). */
+/**
+ * One queued raid ban: paced under camel's 20 in 10 minutes, deleting their last day (one count each, not per message).
+ * One Camel's app's limit stopped is left to ban again (first among those left, so Ban the N spam accounts counts it),
+ * and the card says how many went before and core's words, until a ban goes again.
+ */
 export async function raidBanJob(ctx: Ctx, core: ModCore, server: Server, data: { user: string; raid: number; by: string }): Promise<void> {
   const refused = await removeMember(ctx, server, "ban", { id: data.user, name: "a raider" }, auditReason("Raid spam account", data.by), { deleteSeconds: 86_400, limit: BREAKER.queuedRemovals });
   if (refused?.why === "held" || refused?.why === "rate" || refused?.why === "busy") throw new Error(`slow down: ${refused.text}`);
+  if (refused && refused.why !== "camelApp") return;
+  const [row] = await ctx.sql.query<{ counts: string; raiders: string }>("select counts, raiders from moderation_raids where guild_id = ? and raid_id = ?", server.guild, data.raid);
+  const counts = { ...(JSON.parse(row?.counts ?? "{}") as Counts) };
+  let raiders = JSON.parse(row?.raiders ?? "[]") as string[];
   if (!refused) {
-    const [row] = await ctx.sql.query<{ counts: string; raiders: string }>("select counts, raiders from moderation_raids where guild_id = ? and raid_id = ?", server.guild, data.raid);
-    const counts = { ...(JSON.parse(row?.counts ?? "{}") as Counts) };
     counts.banned = (counts.banned ?? 0) + 1;
-    await saveRaid(ctx, core, server.guild, data.raid, counts, JSON.parse(row?.raiders ?? "[]") as string[]);
+    delete counts.stopped;
+  } else {
+    // The first `ban` raiders are those asked for: this one moves to just after them, and they are one fewer.
+    const at = raiders.indexOf(data.user), asked = counts.ban || 0;
+    if (at >= 0 && at < asked) {
+      raiders = [...raiders.slice(0, at), ...raiders.slice(at + 1, asked), data.user, ...raiders.slice(asked)];
+      counts.ban = asked - 1;
+    }
+    counts.stopped = refused.text;
   }
+  await saveRaid(ctx, core, server.guild, data.raid, counts, raiders);
 }
