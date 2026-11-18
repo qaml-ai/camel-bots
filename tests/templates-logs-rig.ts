@@ -4,6 +4,8 @@ import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
 import { V8Exec, v8ExecBinary } from "../src/runtime/index.ts";
 import type { BotEvent } from "../src/types.ts";
+import { RecordingDiscordHost } from "../src/app/preview.ts";
+import type { ChannelInfo } from "../src/types.ts";
 import { BOT, IDS, TemplateRig, type PageAs, type PagePerson, type Run } from "./template-harness.ts";
 
 export const skip = !existsSync(v8ExecBinary()) && !process.env.CI && "v8-exec is not built (npm run build:v8-exec)";
@@ -17,8 +19,22 @@ export const CY: Person = { id: IDS.cy, name: "Cy" };
 export const LOG = IDS.levels;
 export const A = "200000000000000031", B = "200000000000000032";
 export const C = "200000000000000033", D = "200000000000000034", E = "200000000000000035";
+export const F = "200000000000000036";
 export const HOUR = 3_600_000;
 export const DAY = 86_400_000;
+
+/**
+ * The test servers' channels, as a server lists them (the rig has none of its own): core.checkSettingIn checks a saved
+ * channel against them. Server A has the log, the general and spam channels and A to E; server B has B, its general
+ * and F, so A is another server's channel there.
+ */
+const TEXT_CHANNELS: Record<string, string[]> = {
+  [IDS.guildA]: [LOG, IDS.general, IDS.spam, A, B, C, D, E],
+  [IDS.guildB]: [B, IDS.otherGeneral, F],
+};
+RecordingDiscordHost.prototype.listChannels = async function (this: RecordingDiscordHost, guild: string | null) {
+  return (TEXT_CHANNELS[guild ?? IDS.guildA] ?? []).map((id, position) => ({ id, guild: guild ?? IDS.guildA, name: `channel-${position}`, type: "text", topic: null, category: null, slowmode: 0, nsfw: false, position, overwrites: [] }) as ChannelInfo);
+};
 
 let serial = 0;
 /** A Discord id made `ago` ms ago (a message's, or an account's: its age is in its id). */

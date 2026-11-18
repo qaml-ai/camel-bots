@@ -6,7 +6,7 @@ import { PAGE, LOG as WORDS } from "../templates/lib/logs/copy.ts";
 import { GROUPS, GROUP_CHANNEL, PURPOSES } from "../templates/lib/logs/entries.ts";
 import { SETTINGS } from "../templates/lib/logs/settings.ts";
 import {
-  A, B, C, D, DAY, HOUR, LOG, act, armFlush, audit, bufferRows, calls, deleted, edited, embeds, flushRun, message, ok,
+  A, B, C, D, DAY, F, HOUR, LOG, act, armFlush, audit, bufferRows, calls, deleted, edited, embeds, flushRun, message, ok,
   pageWords, read, rigWith, sentTo, setModule, settingsRow, skip, snowflake, stateOf,
 } from "./templates-logs-rig.ts";
 
@@ -367,6 +367,23 @@ test("Post them now reports a bounded batch and schedules the rest, or explains 
     done(await act(rig, "post", { action: "now" }), PAGE.droppedAll);
     assert.equal(bufferRows(rig), 0);
     assert.deepEqual(rig.query("select * from core_problems"), []);
+  } finally { rig.close(); }
+});
+
+test("a channel that belongs to another server is refused in the page's words and nothing is saved", options, async () => {
+  const rig = await rigWith();
+  try {
+    for (const args of [
+      { action: "save", group: "log", logs_logChannel: F },
+      { action: "save", group: "messages", post: "own", logs_messagesChannel: F },
+      { action: "save", group: "messages", post: "own", logs_messagesChannel: A, logs_logSkip: [F] },
+    ] as Args[]) {
+      const before = stateOf(rig), settings = rig.query("select guild, module, value from core_settings order by guild, module"), run = await act(rig, "settings", args);
+      refused(run, PAGE.refusal.value(args.group === "log" ? SETTINGS.logChannel.label : args.logs_logSkip ? SETTINGS.logSkip.label : SETTINGS.messagesChannel.label));
+      assert.ok(!run.sql.some(sql => /^(insert|update|delete).*core_settings/i.test(sql)), "nothing is written");
+      assert.deepEqual(rig.query("select guild, module, value from core_settings order by guild, module"), settings);
+      assert.deepEqual(stateOf(rig), before);
+    }
   } finally { rig.close(); }
 });
 

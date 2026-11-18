@@ -5,7 +5,7 @@ import { assembleTemplate, botTs } from "../src/templates/assemble.ts";
 import { RecordingDiscordHost } from "../src/app/preview.ts";
 import { dashboardUi } from "../templates/lib/logs/dashboard.ts";
 import { IDS, PAGE_PEOPLE, type Run } from "./template-harness.ts";
-import { A, B, DAY, LOG, act, deleted, message, ok, read, rigWith, setModule, settingsRow, skip, snowflake, stateOf } from "./templates-logs-rig.ts";
+import { A, B, DAY, F, LOG, act, deleted, message, ok, read, rigWith, setModule, settingsRow, skip, snowflake, stateOf } from "./templates-logs-rig.ts";
 
 const options = { skip, timeout: 180_000 };
 const methods = [
@@ -99,12 +99,12 @@ for (const storage of ["bot", "server"] as const) describe(`logs page permission
       const before = stateOf(rig);
       const other = await read(rig, {}, "otherServer");
       assert.deepEqual([other.logChannel, other.logDeletes, other.logSkip, other.waiting], [B, false, [IDS.otherGeneral], 1]);
-      ok(await act(rig, "settings", { action: "save", group: "log", logs_logChannel: A }, "otherServer"));
-      assert.equal(settingsRow(rig, IDS.guildB).logChannel, A);
-      assert.equal((await read(rig, {}, "otherServer")).logChannel, A);
+      ok(await act(rig, "settings", { action: "save", group: "log", logs_logChannel: F }, "otherServer"));
+      assert.equal(settingsRow(rig, IDS.guildB).logChannel, F);
+      assert.equal((await read(rig, {}, "otherServer")).logChannel, F);
       const posted = await act(rig, "post", { action: "test" }, "otherServer");
       ok(posted);
-      assert.deepEqual(posted.calls.filter(call => call.method === "send").map(call => call.args[0]), [A]);
+      assert.deepEqual(posted.calls.filter(call => call.method === "send").map(call => call.args[0]), [F]);
       assert.deepEqual(stateOf(rig), before, "server A is untouched");
       assert.equal((await read(rig)).logChannel, LOG);
       assert.equal((await read(rig)).logDeletes, true);
