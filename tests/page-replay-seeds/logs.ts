@@ -21,5 +21,10 @@ const seed = {
 
 export default seed;
 
-/** A new server: logs added, nothing set and nothing logged yet. */
-export const empty = { module: "logs", async seed() {} } satisfies ReplaySeed;
+/** A new server: logs added, nothing set and nothing logged yet. Its channels are there to pick from. */
+export const empty = {
+  module: "logs",
+  async seed() {
+    return { names: { channels: { [IDS.general]: "general", [A]: "rules", [B]: "memes", [C]: "mod-chat" } } };
+  },
+} satisfies ReplaySeed;
