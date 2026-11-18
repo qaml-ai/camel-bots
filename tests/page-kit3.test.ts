@@ -954,7 +954,7 @@ test("a call pays only for the thread ids the check's memory can't answer: a For
   assert.deepEqual([...await real.pickerThreadsKnown(G, "pages", [MISSING, saved[0]!])], [MISSING], "a found thread only for a few seconds");
 });
 
-test("a guard hold is no answer: it isn't kept for the next asker, and the node's own says to try again shortly (code review L1)", async t => {
+test("a guard hold is no answer: it isn't kept for the next asker, and the node's own is the page's busy answer (code review L1)", async t => {
   resetDiscordGuard(); forgetRefusedLookups();
   t.after(() => { resetDiscordGuard(); forgetRefusedLookups(); });
   t.mock.method(console, "log", () => {});
@@ -969,10 +969,12 @@ test("a guard hold is no answer: it isn't kept for the next asker, and the node'
   Object.assign(bots, { pickerThread: real.pickerThread.bind(real), pickerThreadsKnown: real.pickerThreadsKnown.bind(real) });
   state.pages = [tree({ t: "Page", c: [form(field("chat", "channel", { channelTypes: { lit: ["text", "thread"] } }))] })];
   state.rights = "manager";
-  // The node at its ceiling: nothing is sent, and the call says to try again, as when Discord doesn't answer.
+  // The node at its ceiling: nothing is sent, and the call is the page's busy answer, as a member check past the bot's
+  // share for pages is.
   for (let i = 0; i < NODE_INVALID_MAX; i++) noteDiscordResponse(403, null, "GET /channels/:id");
   const held = await call({ chat: THREAD });
-  assert.deepEqual([held.status, held.body.error.code, held.body.error.message], [503, "page_unavailable", "Couldn't check that. Try again shortly."]);
+  assert.deepEqual([held.status, held.body.error.code, held.body.error.message, held.body.error.retryAfter, held.body.error.retryAfterMs],
+    [429, "page_calls_queued", "The bot is busy. Try again in a moment.", 5, 5000]);
   assert.deepEqual([reads().length, state.events.length], [0, 0]);
   // The hold ends within the same second: the next call asks Discord, as nothing was kept, and the thread passes.
   resetDiscordGuard();

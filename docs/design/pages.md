@@ -964,8 +964,9 @@ every kind but threads, as before, and a bot config setting's kinds never includ
   address (`src/discord/invalid-requests.ts`). The read is the bot's page traffic (`<bot>:page`, as the host's page
   lookups are), so the guard holds that bot's checks (1,000 refused in 10 minutes, or 50 near the node's ceiling) long
   before every bot on the node stops; a check that bot's own count holds is the usual refusal. One held at the node's
-  or the address's ceiling is 503 `page_unavailable` ("Couldn't check that. Try again shortly."), as when Discord
-  doesn't answer. A hold is no answer of Discord's, so neither is kept for the next asker (code review, L1). And the
+  or the address's ceiling is the page's busy answer, as a member check past the bot's share for pages is: 429
+  `page_calls_queued`, "The bot is busy. Try again in a moment.", Retry-After 5 s. A hold is no answer of Discord's, so
+  neither is kept for the next asker (code review, L1). And the
   read goes through `lookupChannel`, which remembers a 403 or 404 for a minute whoever asks, so cycling refused ids
   asks Discord about each once a minute.
 - **The picker.** Its list adds the server's active threads, each under its channel, from

@@ -3393,8 +3393,8 @@ export class Bots {
    *
    * Another server's channel is a 403, which counts against the node's address (invalid-requests.ts). So the read is the
    * bot's page traffic (`<bot>:page`, as the host's page lookups are), and the guard holds that bot's checks long before
-   * the node's ceiling: false, the usual refusal. A hold of the node or the address is channelsError's 503, as when
-   * Discord doesn't answer. Neither is kept. And it goes through `lookupChannel`, which remembers a 403 or 404 for a
+   * the node's ceiling: false, the usual refusal. A hold of the node or the address is thrown as the DiscordHeldError
+   * it is, which the page routes answer busy (PageRoutes.checkFields). Neither is kept. And it goes through `lookupChannel`, which remembers a 403 or 404 for a
    * minute, whoever asks: an id refused once isn't asked again in that time.
    */
   async pickerThread(guild: string, bot: string, id: string, waiting?: () => void, spend?: () => void): Promise<boolean> {
@@ -3413,10 +3413,10 @@ export class Bots {
       }, waiting);
     } catch (error) {
       // Held by the guard: no answer of Discord's, so not kept (`reread`), and the next asker checks for itself. The
-      // bot's own hold is the usual refusal; the node's or the address's is a check Discord didn't answer (try again).
-      if (!(error instanceof DiscordHeldError)) throw error;
-      if (error.scope === "bot") return false;
-      throw channelsError(error, !!app);
+      // bot's own hold is the usual refusal; the node's or the address's goes to the caller as itself (the page routes
+      // answer it busy).
+      if (error instanceof DiscordHeldError && error.scope === "bot") return false;
+      throw error;
     }
   }
 

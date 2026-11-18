@@ -7,6 +7,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { z } from "zod";
 import { pageEvent } from "../app/page-calls.ts";
 import { PageBusyError } from "../discord/host.ts";
+import { DiscordHeldError } from "../discord/invalid-requests.ts";
 import { limitHit } from "../ops/limit-hits.ts";
 import { pageSpec, refusalWords } from "../runtime/run.ts";
 import { PAGE_CALL_ID, PAGE_NAME, PAGE_LIMITS as CALL_LIMITS } from "../shared/bot-ui.ts";
@@ -532,8 +533,12 @@ export class PageRoutes {
           }
           if (takesThreads(field)) for (const id of field.multiple ? value as string[] : [value as string]) {
             if (channels.some(channel => channel.id === id)) continue;
-            // A free one whose memory ended since is charged as its request goes out, as before.
-            if (!await serverList(() => this.bots.pickerThread(event.guild, bot, id, waiting, paid.has(id) ? undefined : spend))) break;
+            // A free one whose memory ended since is charged as its request goes out, as before. Held at the node's or
+            // the address's ceiling: busy, as a member check past the bot's share for pages is (`present`).
+            let thread: boolean;
+            try { thread = await serverList(() => this.bots.pickerThread(event.guild, bot, id, waiting, paid.has(id) ? undefined : spend)); }
+            catch (error) { throw error instanceof DiscordHeldError ? pageBusy(GUARD_BUSY_MS) : error; }
+            if (!thread) break;
             targets.channels = channels = [...channels, { id, kind: "thread" }];
           }
         }
@@ -656,9 +661,7 @@ export class PageRoutes {
       try { name = await member(id); }
       catch (error) {
         // Past the bot's share for pages or the viewer's slice of it: busy, as a call past it is, not a failure to check.
-        if (error instanceof PageBusyError) {
-          throw Object.assign(new ApiError(429, "page_calls_queued", "The bot is busy. Try again in a moment.", undefined, Math.ceil(error.retryAfterMs / 1000)), { retryAfterMs: error.retryAfterMs });
-        }
+        if (error instanceof PageBusyError) throw pageBusy(error.retryAfterMs);
         throw new ApiError(503, "page_unavailable", "Couldn't check that. Try again shortly.");
       }
       if (name !== null) found.add(id);
@@ -759,6 +762,11 @@ function turns(most: number) {
  * slow (past the check's short waits: PICKER_WAIT_MS, PICKER_READ_MS), is a failure to check, 503. Anything else (a
  * Discord error, 502) passes as it came.
  */
+/** The page's busy answer, as for a call past the bot's share for pages: 429 `page_calls_queued`, with when to ask again. */
+const pageBusy = (retryAfterMs: number) => Object.assign(new ApiError(429, "page_calls_queued", "The bot is busy. Try again in a moment.", undefined, Math.ceil(retryAfterMs / 1000)), { retryAfterMs });
+/** When a thread check held at the node's or the address's ceiling may ask again: the guard's count falls as refusals age out. */
+const GUARD_BUSY_MS = 5_000;
+
 async function serverList<T>(read: () => Promise<T>): Promise<T> {
   try { return await read(); }
   catch (error) {
