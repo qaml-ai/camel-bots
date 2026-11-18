@@ -143,12 +143,12 @@ for (const storage of ["bot", "server"] as const) describe(`Trivia page permissi
     const me = answer(await rig.pageAs("member", "data", "trivia_me"));
     assert.deepEqual([me.week_points, me.month_points, me.all_points, me.right, me.answered, me.rounds, me.wins, me.best_streak, me.daily_streak, me.daily_best],
       [0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
-    assert.deepEqual([me.week_place_line, me.all_place_line, me.notify, me.days], ["No points yet", undefined, false, []]);
+    assert.deepEqual([me.week_place, me.week_place_hint, me.all_place_line, me.notify, me.days], ["No points yet", undefined, undefined, false, []]);
     const board = answer(await rig.pageAs("member", "data", "trivia_board", { when: "all", limit: 50 }));
     assert.equal(board.total, 44);
     assert.equal(board.rows.length, 44);
     assert.deepEqual(Object.keys(board).sort(), ["rows", "total"]);
-    for (const row of board.rows) assert.deepEqual(Object.keys(row).sort(), ["avatar", "id", "name", "place", "points", "user_id"]);
+    for (const row of board.rows) assert.deepEqual(Object.keys(row).sort(), ["avatar", "id", "name", "place", "place_label", "points", "user_id"]);
     assert.equal(board.rows.find((r: Answer) => r.user_id === ADA.id)?.points, 8420);
   });
 
@@ -165,7 +165,8 @@ for (const storage of ["bot", "server"] as const) describe(`Trivia page permissi
       `select d.day, d.snap from trivia_daily d join trivia_daily_answers a using (guild_id, day)
        where d.guild_id = ? and a.user_id = ? and d.day < 30 order by d.day desc`, GUILD, ADA.id);
     assert.equal(past.length, 27);
-    assert.deepEqual(ada.days.map((r: Answer) => [r.id, r.answer_line]), past.map(r => [String(r.day), `The answer was ${JSON.parse(r.snap).a}.`]));
+    // Her newest 10.
+    assert.deepEqual(ada.days.map((r: Answer) => [r.id, r.answer_line]), past.slice(0, 10).map(r => [String(r.day), `The answer was ${JSON.parse(r.snap).a}.`]));
 
     const collect = async (user: Person) => {
       const results = [await memberRead(user, "me")];
@@ -380,12 +381,12 @@ for (const storage of ["bot", "server"] as const) describe(`Trivia page permissi
     const rounds = answer(await inB(["data", "board", { view: "rounds" }]));
     assert.equal(rounds.total, 1);
     assert.deepEqual(rounds.rows.map((r: Answer) => [r.channel_id, r.title, r.result_line, r.started_line]),
-      [[CHANNELS.night, "Trivia about guild B secrets", "Nobody answered.", "Started by B starter."]]);
+      [[CHANNELS.night, "Trivia about guild B secrets", "Nobody answered.", "Started by B starter"]]);
     for (const view of ["own", "reported"]) {
       const questions = answer(await inB(["data", "questions", { view }]));
       assert.equal(questions.total, 1);
       assert.deepEqual(questions.rows.map((r: Answer) => [r.id, r.question, r.answer_line]),
-        [[view === "own" ? "7" : "q:7", "Guild B question?", "The answer is Guild B answer."]]);
+        [[view === "own" ? "7" : "q:7", "Guild B question?", "The answer is Guild B answer"]]);
     }
     const admin = answer(await inB(["data", "admin", {}]));
     assert.deepEqual([admin.own, admin.own_benched, admin.benched, admin.reported, admin.ai_today, admin.ai_max, admin.daily], [1, 0, 0, 1, 0, 5, "off"]);

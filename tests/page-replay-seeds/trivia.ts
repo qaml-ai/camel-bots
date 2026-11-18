@@ -3,7 +3,7 @@
 // question of the day with today's open, 42 of the server's own questions, reported and benched ones of each kind, and
 // a week of AI use. Ada, the owner, looks.
 // The test server names no channels and calls everyone "user <id>", so this seed gives it the channels and members a
-// real one has (the seed lists its channels; fetchMember here, for Give or take points' done words).
+// real one has (the seed lists its channels; fetchMember here, for Change points' done words).
 import { RecordingDiscordHost } from "../../src/app/preview.ts";
 import type { ReplaySeed } from "../page-replay.ts";
 import type { TemplateRig } from "../template-harness.ts";

@@ -16,6 +16,7 @@ export default (
 
     <Tabs>
       <Tab title="Leaderboard">
+        <Text tone="muted" when={bot.data("leveling_board", { view: "card" }).how_line}>{bot.data("leveling_board", { view: "card" }).how_line}</Text>
         <Table of={bot.data("leveling_board", { view: "top" }).rows} paged limit={25} search="Search by name" opens="member"
           columns={[
             { key: "place", label: "#", format: "number" },
@@ -25,7 +26,6 @@ export default (
             { key: "into", label: "Next level", progress: "needed", unit: "XP" },
           ]}
           empty="Nobody has XP yet. Chatting in this server earns it." />
-        <Text tone="muted" when={bot.data("leveling_board", { view: "card" }).how_line}>{bot.data("leveling_board", { view: "card" }).how_line}</Text>
       </Tab>
 
       <Tab title="Rewards">
@@ -33,22 +33,18 @@ export default (
         <Table of={bot.data("leveling_board", { view: "card" }).rewards} empty="No role rewards yet."
           columns={[
             { key: "level", label: "Level", format: "number" },
-            { key: "role_id", label: "Role", format: "role" },
-            { key: "reached", label: "Reached by", format: "number" },
             { key: "tag", label: "You", tag: "tone" },
+            { key: "role", label: "Role", format: "markdown" },
+            { key: "reached", label: "Reached by", format: "number" },
           ]}>
           {(row) => (
-            <>
-              <Button action={bot.method("leveling_reward")} args={{ action: "change", level: row.level }} label="Change role"
-                when={bot.data("leveling_admin", { view: "rewards" }).can_edit} confirm="Members who reach this level get the new role. Members past it are updated too, about 20 role changes a minute." submit="Change role">
-                <Text title>Change the role for level {row.level}?</Text>
-                <Field name="leveling_role" label="New role" type="role" required />
-              </Button>
-              <Button action={bot.method("leveling_reward")} args={{ action: "remove", level: row.level }} label="Remove reward" tone="danger"
-                when={bot.data("leveling_admin", { view: "rewards" }).can_edit} confirm="Members past this level lose its role, about 20 role changes a minute." submit="Remove reward">
-                <Text title>Remove the reward for level {row.level}?</Text>
-              </Button>
-            </>
+            <Button action={bot.method("leveling_reward")} args={{ level: row.level }} label="Change"
+              when={bot.data("leveling_admin", { view: "rewards" }).can_edit} confirm="Members past this level are updated too, about 20 role changes a minute." submit="Save">
+              <Text title>Change the reward for level {row.level}</Text>
+              <Field name="what" label="What to do" type="select" default="change"
+                choices={[{ label: "Give a different role", value: "change" }, { label: "Remove this reward", value: "remove" }]} />
+              <Field name="leveling_role" label="New role" type="role" required showIf={{ key: "what", equals: "change" }} />
+            </Button>
           )}
         </Table>
         <Text tone="muted" when={bot.data("leveling_admin", { view: "rewards" }).missing_line}>{bot.data("leveling_admin", { view: "rewards" }).missing_line}</Text>
@@ -62,10 +58,8 @@ export default (
           <Field name="level" label="Level" type="number" min={1} max={1000} required />
           <Field name="leveling_role" label="Role" type="role" required />
         </Button>
-        <Form action={bot.method("leveling_settings")} args={{ what: "rewards", was: bot.data("leveling_admin", { view: "rewards" }).was.rewards }} submit="Save">
-          <Field name="rewardMode" label="Reward roles kept" type="select" default={bot.data("leveling_admin", { view: "rewards" }).rewardMode}
-            choices={[{ label: "Every reward role earned", value: "stack" }, { label: "Only the highest reward role", value: "replace" }]} />
-        </Form>
+        <Switch label="Keep only the highest reward role" value={bot.data("leveling_admin", { view: "rewards" }).replace} action={bot.method("leveling_settings")}
+          args={{ what: "rewards" }} name="replace" hint="When it's off, members keep every reward role they reach." />
         <Text tone="muted" when={bot.data("leveling_admin", { view: "rewards" }).walk_line}>{bot.data("leveling_admin", { view: "rewards" }).walk_line}</Text>
         <Text tone="muted" when={bot.data("leveling_admin", { view: "rewards" }).recheck_line}>{bot.data("leveling_admin", { view: "rewards" }).recheck_line}</Text>
         <Button action={bot.method("leveling_settings")} args={{ what: "recheck" }} label="Check reward roles"
@@ -75,8 +69,8 @@ export default (
       <Tab title="XP">
         <Section columns={3}>
           <Stat label="Members with XP" value={bot.data("leveling_admin", { view: "stats" }).members} format="number" icon="users" />
-          <Stat label="Earned XP this week" value={bot.data("leveling_admin", { view: "stats" }).active_week} format="number" icon="activity" />
-          <Stat label="Left, XP kept" value={bot.data("leveling_admin", { view: "stats" }).left_kept} format="number" icon="user-minus" />
+          <Stat label="Active this week" value={bot.data("leveling_admin", { view: "stats" }).active_week} format="number" hint="Members who earned XP." icon="activity" />
+          <Stat label="Left the server" value={bot.data("leveling_admin", { view: "stats" }).left_kept} format="number" hint="Their XP is kept if they come back." icon="user-minus" />
         </Section>
         <Section title="Change someone's XP">
           <Form action={bot.method("leveling_xp")} submit="Change XP">
@@ -94,7 +88,7 @@ export default (
               default={bot.data("leveling_admin", { view: "settings" }).cooldown} />
             <Field name="leveling_bonusRoles" label="Bonus XP roles" type="role" multiple hint="Members with one of these earn more XP (server boosters, say)."
               default={bot.data("leveling_admin", { view: "settings" }).bonusRoles} />
-            <Field name="bonusMultiplier" label="Bonus XP multiplier" type="number" min={1} max={10} required hint="How many times the XP bonus roles earn."
+            <Field name="bonusMultiplier" label="Bonus XP multiplier" type="number" min={1} max={10} required hint="Bonus roles earn this many times the XP."
               default={bot.data("leveling_admin", { view: "settings" }).bonusMultiplier} />
             <Field name="leveling_ignoredChannels" label="No-XP channels" type="channel" multiple channelTypes={["text", "announcement"]}
               hint="Messages here earn nothing (a spam or bot channel). Threads in those channels still earn XP." default={bot.data("leveling_admin", { view: "settings" }).ignoredChannels} />
@@ -140,7 +134,7 @@ export default (
           <Person name={row.name} avatar={row.avatar} />
           <Section columns={3}>
             <Stat label="Level" value={row.level} format="number" />
-            <Stat label="Place" value={row.place_label} />
+            <Stat label="Rank" value={row.place_label} />
             <Stat label="Total XP" value={row.xp} format="number" unit="XP" />
           </Section>
           <Progress value={row.into} max={row.needed} label={row.progress_label} format="number" unit="XP" />
@@ -159,7 +153,7 @@ export default (
           </Button>
           <Button action={bot.method("leveling_xp")} args={{ action: "set", target: row.user_id }} label="Set XP" confirm="Their XP becomes this. Reward roles follow their new level." submit="Set XP">
             <Text title>Set {row.name}'s XP?</Text>
-            <Field name="amount" label="Their XP" type="number" min={0} max={10000000} required />
+            <Field name="amount" label="Their XP" type="number" min={0} max={10000000} default={row.xp} required />
           </Button>
           <Button action={bot.method("leveling_xp")} args={{ action: "reset", target: row.user_id }} label="Reset their XP" tone="danger"
             confirm="They go back to level 0, and their reward roles are taken back." submit="Reset XP">

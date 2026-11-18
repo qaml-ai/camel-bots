@@ -63,10 +63,10 @@ export async function act(rig: TemplateRig, name: string, args: Record<string, u
   return { run, done: (run.outcome.result as { done: string }).done };
 }
 
-export type SettingsForm = "earning" | "messages" | "rewards";
+export type SettingsForm = "earning" | "messages";
 /** What a settings form opened with (`was`), as the page binds it: its part of leveling_admin's `was`, read as that person. */
 export async function openedWith(rig: TemplateRig, form: SettingsForm, who: PagePerson = "owner", as: PageAs = {}): Promise<Answer> {
-  return (await read(rig, "admin", { view: form === "rewards" ? "rewards" : "settings" }, who, as)).was[form];
+  return (await read(rig, "admin", { view: "settings" }, who, as)).was[form];
 }
 
 /** A settings form saved as the page sends it: its fields, and what it opened with in a tab opened just now. */

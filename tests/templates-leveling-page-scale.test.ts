@@ -129,9 +129,9 @@ describe("leveling page at 250,000 members", { skip, timeout: 300_000 }, () => {
     assert.deepEqual([members, gone], [MEMBERS, LEFT]);
     assert.ok(week > 0 && week < members);
     assert.deepEqual(await measured("admin", { view: "stats" }), { members, active_week: week, left_kept: gone, can_reset: true,
-      reset_line: "255,000 members have XP now. That counts 5,000 who left the server." });
+      reset_line: "250,000 members have XP, and 5,000 people who left keep theirs." });
     assert.deepEqual(await measured("admin", { view: "rewards" }), { can_edit: true, full: true, full_line: say(PAGE.full, { max: 50 }),
-      rewardMode: "stack", can_recheck: true, recheck_line: PAGE.recheckLine, was: { rewards: { rewardMode: "stack" } } });
+      replace: false, can_recheck: true, recheck_line: PAGE.recheckLine });
     assert.deepEqual(await measured("admin", { view: "member", member: memberId(1) }), { last_at: lastAt, flags_line: PAGE.bonusRole });
     assert.deepEqual(await measured("admin", { view: "preview", what: "messages", announceLevels: "five", message: "{name} reaches {level}!", leveling_channel: IDS.levels }),
       { preview: { content: "Ada reaches 5!" } });
@@ -170,12 +170,12 @@ describe("leveling page at 250,000 members", { skip, timeout: 300_000 }, () => {
     assert.deepEqual(rig.query("select role_id from leveling_rewards where guild_id = ? and level = 1000", A), [{ role_id: ROLES.green.id }]);
     const added = walk();
     assert.deepEqual([added.phase, added.from, added.after], ["walk", 1_000, ""]);
-    assert.deepEqual(await measured("settings", { what: "rewards", was: { rewardMode: "stack" }, rewardMode: "replace" }), { done: say(PAGE.modeWalk, { rate: WALK_ROLES_A_RUN }) });
+    assert.deepEqual(await measured("settings", { what: "rewards", replace: true }), { done: `${PAGE.replace} ${say(PAGE.modeWalk, { rate: WALK_ROLES_A_RUN })}` });
     assert.deepEqual(roleCalls(rig.runs.at(-1)!), []);
     const changed = walk();
     assert.deepEqual([changed.phase, changed.from, changed.after], ["walk", 1, ""]);
     const rewards = await measured("admin", { view: "rewards" });
-    assert.deepEqual([rewards.rewardMode, rewards.walk_line], ["replace", say(PAGE.walking, { rate: WALK_ROLES_A_RUN })]);
+    assert.deepEqual([rewards.replace, rewards.walk_line], [true, say(PAGE.walking, { rate: WALK_ROLES_A_RUN })]);
   });
 
   test("reset everyone zeroes 20,000 inline and queues the remaining 235,000, leaving guild B's XP intact", async () => {

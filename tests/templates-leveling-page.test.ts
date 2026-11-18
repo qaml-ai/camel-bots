@@ -135,15 +135,15 @@ test("pruned for a member: the card, Leaderboard and Rewards, with no staff fetc
   }
 });
 
-test("the settings forms say what /settings says: each Field's label and hint are the setting's own, its choices the setting's, and each picker or duration carries the module's id in its name", options, async () => {
+test("the settings forms say what /settings says: each Field's label and hint are the setting's own, its choices the setting's, and each picker or duration carries the module's id in its name; the two switches save Level-up messages and the reward mode", options, async () => {
   const { page } = await compiled();
   const settings = SETTINGS as Record<string, { label: string; help?: string; kind: string; choices?: Record<string, string> }>;
   const forms = [...nodes(page.root)].filter(node => node.t === "Form" && lit((node.p?.args as { args?: Record<string, PageValue> } | undefined)?.args?.what as PageProp) !== undefined);
   const saved = new Map<string, PageNode>();
   for (const form of forms) for (const field of [...nodes(form)].filter(node => node.t === "Field")) saved.set(String(lit(field.p?.name)), field);
-  const keys = (Object.keys(SETTINGS) as Array<keyof typeof SETTINGS>).filter(key => key !== "announce");
+  const keys = (Object.keys(SETTINGS) as Array<keyof typeof SETTINGS>).filter(key => key !== "announce" && key !== "rewardMode");
   const nameOf = (key: string) => ["cooldown", "channel", "bonusRoles", "ignoredChannels", "ignoredRoles"].includes(key) ? `leveling_${key}` : key;
-  assert.deepEqual([...saved.keys()].sort(), keys.map(nameOf).sort(), "every setting but the switch's has its Field");
+  assert.deepEqual([...saved.keys()].sort(), keys.map(nameOf).sort(), "every setting but the switches' has its Field");
   for (const key of keys) {
     const field = saved.get(nameOf(key))!, setting = settings[key]!;
     assert.equal(lit(field.p?.label), setting.label, `${key}'s label`);
@@ -154,9 +154,12 @@ test("the settings forms say what /settings says: each Field's label and hint ar
       assert.deepEqual(lit(field.p?.choices), Object.entries(setting.choices).map(([value, label]) => ({ label, value })), `${key}'s choices`);
     }
   }
-  // The switch is /settings' toggle, in its words.
-  const toggle = [...nodes(page.root)].find(node => node.t === "Switch")!;
+  // Level-up messages' switch is /settings' toggle, in its words; the reward mode's says what on means.
+  const switches = [...nodes(page.root)].filter(node => node.t === "Switch");
+  const toggle = switches.find(node => lit(node.p?.name) === "announce")!;
   assert.deepEqual([lit(toggle.p?.label), lit(toggle.p?.hint), lit(toggle.p?.name)], [SETTINGS.announce.label, SETTINGS.announce.help, "announce"]);
+  const mode = switches.find(node => lit(node.p?.name) === "replace")!;
+  assert.deepEqual([lit(mode.p?.label), lit(mode.p?.hint), switches.length], ["Keep only the highest reward role", "When it's off, members keep every reward role they reach.", 2]);
   // Every picker, duration and multiple Field on the page (the XP form's member too) is named for the module.
   for (const field of fieldsOf(page)) {
     const type = String(lit(field.p?.type));
@@ -182,7 +185,7 @@ test("a bot with no tables yet: each data handler answers its empty, which fits 
   // The forms open with the defaults and send them back as what they opened with, so the first save works too.
   assert.deepEqual(empty.was, {
     earning: { xpMin: 15, xpMax: 25, cooldown: 60_000, bonusRoles: [], bonusMultiplier: 2, ignoredChannels: [], ignoredRoles: [] },
-    messages: { announceLevels: "every", message: TEXT.settings.messageDefault }, rewards: { rewardMode: "stack" },
+    messages: { announceLevels: "every", message: TEXT.settings.messageDefault },
   });
   const first = await act(rig, "settings", { what: "earning", was: empty.was.earning, xpMin: 20, xpMax: 25, leveling_cooldown: 60_000, bonusMultiplier: 2, leveling_bonusRoles: [], leveling_ignoredChannels: [], leveling_ignoredRoles: [] });
   assert.equal(first.done, PAGE.saved);
@@ -205,10 +208,11 @@ test("the viewer's card: Ada's level, rank among those on the board, XP and bar,
     level: 22, xp: ADA_XP, into: ADA_BAR.into, needed: ADA_BAR.needed, progress_label: "Level 22 to 23",
     how_line: "Each message earns 15 to 25 XP, at most once a minute. Members with a bonus role earn 2 times as much. Messages in some channels earn none.",
     rank_label: `#${above + 1}`, rank_line: `of ${ON_BOARD} members`,
-    next_line: `Next reward: ${fitText(REWARDS[4].role_name, 32)} at level 35.`,
+    // The role's whole name: the line wraps, so it isn't cut.
+    next_line: `The next reward is ${REWARDS[4].role_name}, at level 35.`,
     rewards_line: "Members keep every reward role they reach.",
     rewards: REWARDS.map(reward => ({
-      id: reward.level, level: reward.level, role_id: reward.role_id, reached: expectedReached(rig, reward.level),
+      id: reward.level, level: reward.level, role: `<@&${reward.role_id}>`, reached: expectedReached(rig, reward.level),
       ...(reward.level <= 22 ? { tag: "Reached", tone: "success" } : { tag: `${reward.level - 22} levels to go`, tone: "muted" }),
     })),
   });
@@ -219,7 +223,7 @@ test("the viewer's card: Ada's level, rank among those on the board, XP and bar,
 test("the card says what /rank says: a member with no XP yet (Cy), and someone who left, have no rank and every reward still to go", options, async () => {
   const rig = await seeded();
   const cy = await read(rig, "board", { view: "card" }, "member");
-  assert.deepEqual([cy.has_xp, cy.level, cy.xp, cy.none_line, "rank_label" in cy, cy.next_line], [false, 0, 0, "No XP yet. Chatting in this server earns it.", false, "Next reward: Newcomer at level 1."]);
+  assert.deepEqual([cy.has_xp, cy.level, cy.xp, cy.none_line, "rank_label" in cy, cy.next_line], [false, 0, 0, "No XP yet. Chatting in this server earns it.", false, "The next reward is Newcomer, at level 1."]);
   assert.deepEqual(cy.rewards.map((row: Answer) => row.tag), ["1 level to go", "5 levels to go", "10 levels to go", "20 levels to go", "35 levels to go", "50 levels to go"]);
   const rank = await rig.command("rank", {}, { user: { id: IDS.cy, name: "Cy" } });
   assert.match(JSON.stringify(rank.actions), /No XP yet\. Chatting in this server earns it\./, "the /rank card says the same");
@@ -241,7 +245,7 @@ test("the board: /leaderboard's order (XP, then id), 25 a page with each place, 
   assert.deepEqual(top, {
     id: top.user_id, user_id: top.user_id, place: 1, place_label: "#1", name: top.name, avatar: `https://cdn.discordapp.com/embed/avatars/${Number((BigInt(top.user_id) >> 22n) % 6n)}.png`,
     level: p.level, xp, into: p.into, needed: p.needed, progress_label: `Level ${p.level} to ${p.level + 1}`,
-    ...(p.level < 50 ? { next_line: "Next reward: Hall of Fame at level 50." } : {}),
+    ...(p.level < 50 ? { next_line: "The next reward is Hall of Fame, at level 50." } : {}),
   });
   const last = await read(rig, "board", { view: "top", page: 14, limit: 25 }, "member");
   assert.deepEqual([last.rows.length, last.rows[0].place, last.total], [ON_BOARD - 13 * 25, 13 * 25 + 1, ON_BOARD]);
@@ -301,10 +305,11 @@ test("the staff reads: the settings with their values, the XP tiles, Rewards (Ma
   const week = Number(rig.query<{ n: number }>("select count(*) as n from leveling_members where guild_id = ? and left_at = 0 and xp > 0 and no_xp = 0 and last_at > ?", GUILD, Date.now() - 7 * 86_400_000)[0]!.n);
   assert.deepEqual(await read(rig, "admin", { view: "stats" }), {
     members: ON_BOARD, active_week: week, left_kept: LEFT, can_reset: true,
-    reset_line: `${ON_BOARD + LEFT} members have XP now. That counts ${LEFT} who left the server.`,
+    // From the Members with XP tile's number, then those who left.
+    reset_line: `${ON_BOARD} members have XP, and ${LEFT} people who left keep theirs.`,
   });
   const rewards = await rig.pageAs("owner", "data", "leveling_admin", { view: "rewards" });
-  assert.deepEqual(rewards.outcome.result, { can_edit: true, full: false, rewardMode: "stack", can_recheck: true, recheck_line: PAGE.recheckLine, was: { rewards: { rewardMode: "stack" } } });
+  assert.deepEqual(rewards.outcome.result, { can_edit: true, full: false, replace: false, can_recheck: true, recheck_line: PAGE.recheckLine });
   assert.deepEqual(rewards.calls.map(call => call.method), ["memberPermissions"], "Manage Roles, asked once");
   const asManager = await rig.pageAs("manager", "data", "leveling_admin", { view: "rewards" });
   assert.deepEqual([(asManager.outcome.result as Answer).can_edit, (asManager.outcome.result as Answer).missing_line], [false, PAGE.needRoles]);

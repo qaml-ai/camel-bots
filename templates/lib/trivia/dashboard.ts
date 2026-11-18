@@ -5,7 +5,7 @@
 // question's answer. Admin reads and actions need Manage Server, and call the same plain functions as the cards and
 // commands. Words are copy.ts's PAGE.
 import type { Ctx, Json, JsonSchema } from "camel-bots";
-import { errorText, fitText, joinList, localDate, type ModuleUi, type PageCaller } from "../core/index.ts";
+import { errorText, fitText, formatNumber, joinList, localDate, type ModuleUi, type PageCaller } from "../core/index.ts";
 import { AI_CHECKS_A_DAY, DAILY_POINTS, NOTIFY_MAX, OWN_MAX, POINTS, REPORTS_TO_BENCH, SPEED_SHARE, STREAK_BONUS, STREAK_FROM, STUCK_MS } from "./config.ts";
 import { COPY, PAGE } from "./copy.ts";
 import { categoryName } from "./bank.ts";
@@ -17,6 +17,9 @@ import { periodsAt, usageToday } from "./store.ts";
 
 const DAY = 86_400_000;
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+/** The most answered days the You tab lists, newest first. */
+const DAYS_SHOWN = 10;
 type Args = Record<string, unknown>;
 type Row = Record<string, string | number | boolean | string[]>;
 
@@ -32,6 +35,8 @@ const nameOf = (name: string) => words(name, 32) || PAGE.someone;
 const avatarOf = (id: string) => `https://cdn.discordapp.com/embed/avatars/${/^\d{15,21}$/.test(id) ? Number((BigInt(id) >> 22n) % 6n) : 0}.png`;
 /** "2026-11-03" → "Nov 3". */
 const dateWords = (date: string) => { const [, month = 1, day = 1] = date.split("-").map(Number); return `${MONTHS[month - 1] ?? ""} ${day}`; };
+/** "2026-11-03" → "Tue": a chart's day, short enough that seven fit a phone. */
+const weekday = (date: string) => { const [year = 1970, month = 1, day = 1] = date.split("-").map(Number); return WEEKDAYS[new Date(Date.UTC(year, month - 1, day)).getUTCDay()]!; };
 /** A time zone as people say it: "New York time", "UTC". */
 const zoneWords = (zone: string) => (/^(Etc\/)?(UTC|GMT)$/.test(zone) || !zone.includes("/") ? zone.replace(/^Etc\//, "") : PAGE.zoneName(zone.split("/").pop()!.replace(/_/g, " ")));
 /** /settings as people type it on this bot's app. */
@@ -140,7 +145,7 @@ async function leaderboard(args: Args, who: PageCaller, ctx: Ctx, core: TriviaCo
   const found = await ctx.sql.query<{ user_id: string; name: string; points: number; place: number }>(
     period === null ? SQL.allPage : SQL.periodPage, ...values, q, like(q), limit, offset);
   return {
-    rows: found.map(row => ({ id: row.user_id, user_id: row.user_id, avatar: avatarOf(row.user_id), place: row.place, name: nameOf(row.name), points: row.points })),
+    rows: found.map(row => ({ id: row.user_id, user_id: row.user_id, avatar: avatarOf(row.user_id), place: row.place, place_label: `#${formatNumber(row.place)}`, name: nameOf(row.name), points: row.points })),
     total: count?.n ?? 0,
   };
 }
@@ -265,7 +270,7 @@ async function me(_args: Args, who: PageCaller, ctx: Ctx, core: TriviaCore) {
   const [todays] = open ? await ctx.sql.query<{ correct: number }>("select correct from trivia_daily_answers where guild_id = ? and day = ? and user_id = ?", guild, latest.day, user) : [];
   const answered = await ctx.sql.query<{ day: number; correct: number; date: string; snap: string }>(
     `select a.day, a.correct, d.date, d.snap from trivia_daily_answers a join trivia_daily d on d.guild_id = a.guild_id and d.day = a.day
-     where a.guild_id = ? and a.user_id = ? order by a.day desc limit 30`, guild, user);
+     where a.guild_id = ? and a.user_id = ? order by a.day desc limit ?`, guild, user, DAYS_SHOWN);
   const days = answered.map(row => {
     const asked = JSON.parse(row.snap) as Asked;
     return {
@@ -278,8 +283,9 @@ async function me(_args: Args, who: PageCaller, ctx: Ctx, core: TriviaCore) {
   const today_line = !daily ? PAGE.today.off : !open ? PAGE.today.waiting : !todays ? PAGE.today.open : todays.correct ? PAGE.today.right : PAGE.today.wrong;
   const nothing = !mine || (!mine.points && !mine.answered && !mine.daily_best);
   return {
-    week_points: weekPoints, month_points: monthPoints, all_points: all, week_players: weekly?.players ?? 0,
-    week_place_line: weekPoints > 0 ? PAGE.place((weekly?.above ?? 0) + 1, weekly?.players ?? 1) : PAGE.noPlace,
+    week_points: weekPoints, month_points: monthPoints, all_points: all,
+    // As leveling's rank: "#20", with "of 38 players" under it.
+    ...(weekPoints > 0 ? { week_place: PAGE.rank((weekly?.above ?? 0) + 1), week_place_hint: PAGE.ofPlayers(weekly?.players ?? 1) } : { week_place: PAGE.noPlace }),
     ...(all > 0 ? { all_place_line: PAGE.place((ever?.above ?? 0) + 1, ever?.players ?? 1) } : {}),
     right: mine?.correct ?? 0, answered: mine?.answered ?? 0, right_hint: PAGE.rightHint(mine?.correct ?? 0, mine?.answered ?? 0),
     best_streak: mine?.best_streak ?? 0, rounds: mine?.rounds ?? 0, wins: mine?.wins ?? 0,
@@ -300,7 +306,7 @@ type OwnRow = { id: number; question: string; answer: string; also: string; wron
 function answerLines(answer: string, wrong: readonly string[], also: readonly string[]): Row {
   return {
     answer_line: PAGE.answerIs(words(answer, 80)), wrong_line: wrong.length ? PAGE.wrongOptions(list(wrong, 300)) : PAGE.typedOnly,
-    ...(also.length ? { also_line: PAGE.alsoRight(list(also, 500)) } : {}),
+    ...(also.length ? { also_line: PAGE.alsoRight(list(also, 500), also.length) } : {}),
   };
 }
 
@@ -385,9 +391,9 @@ async function admin(_args: Args, who: PageCaller, ctx: Ctx, core: TriviaCore) {
     settings: shownSettings(settings), daily: settings.dailyChannel ? "on" : "off",
     own: own?.n ?? 0, own_hint: PAGE.ownHint(OWN_MAX), own_benched: own?.benched ?? 0, benched: benched?.n ?? 0, reported: await reportedCount(ctx, guild),
     report_line: PAGE.reportLine(REPORTS_TO_BENCH), own_line: PAGE.ownLine(OWN_MAX),
-    ai_today: today.ai_rounds, ai_max: settings.aiRounds, checks_today: today.ai_checks, checks_hint: PAGE.checksHint(AI_CHECKS_A_DAY),
-    ai_days: dates.map(date => ({ id: date, day: dateWords(date), rounds: used.get(date) ?? 0 })),
-    daily_line: settings.dailyChannel ? PAGE.dailyOn(settings.dailyHour.padStart(2, "0"), zoneWords(zone)) : PAGE.dailyOff,
+    ai_today: today.ai_rounds, ai_max: settings.aiRounds, checks_today: today.ai_checks, checks_max: AI_CHECKS_A_DAY,
+    ai_days: dates.map(date => ({ id: date, day: weekday(date), rounds: used.get(date) ?? 0 })),
+    daily_line: settings.dailyChannel ? PAGE.dailyOn(settings.dailyHour.padStart(2, "0")) : PAGE.dailyOff,
     ...(settings.dailyChannel ? { next_at: nextDaily(now, zone, settings.dailyHour) } : {}),
     zone_line: PAGE.zone(zoneWords(zone), settingsCommand(ctx)), reset_line: PAGE.resetLine(players?.n ?? 0),
   };
@@ -406,9 +412,6 @@ function checked(core: TriviaCore, who: PageCaller, key: Shown, value: unknown) 
   const result = core.checkSetting(key, value);
   return result.ok ? result.value : who.refuse(result.words);
 }
-
-/** The settings that hold channels: a new value is checked to be this server's (core.checkSettingIn, one read). */
-const CHANNEL_KEYS: readonly Shown[] = ["channels", "dailyChannel"];
 
 const same = (a: unknown, b: unknown) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
 
@@ -434,8 +437,9 @@ function opened(core: TriviaCore, key: Shown, value: unknown): unknown {
  * Save settings as /settings does: each value checked as /settings checks it (core.checkSetting), then only the ones
  * the person changed: a value that differs from what the form opened with (`was`), so a tab opened before a change in
  * /settings or another tab never puts an old value back. Of those, a value that differs from what is stored now is
- * saved (core.setSetting), a channel first checked to be this server's (core.checkSettingIn), then the module's own
- * settingsChanged on them (the same function /settings calls). Nothing changed when no value differs from `was`.
+ * saved (core.setSetting), then the module's own settingsChanged on them (the same function /settings calls). Nothing
+ * changed when no value differs from `was`. Both channel settings come from pickers, whose ids camel checks are this
+ * server's (and of the Field's channel kinds) before the method runs, so a save asks Discord nothing.
  * `daily`: "off" clears the daily channel, "on" needs one (sent, or kept).
  */
 async function saveSettings(args: Args, who: PageCaller, ctx: Ctx, core: TriviaCore) {
@@ -463,11 +467,6 @@ async function saveSettings(args: Args, who: PageCaller, ctx: Ctx, core: TriviaC
     if (same(value, opened(core, key, was[key]))) continue;
     touched = true;
     if (same(value, stored[key])) continue;
-    // A channel the server didn't pick from its own is refused, as Discord's pickers in /settings only offer those.
-    if (CHANNEL_KEYS.includes(key)) {
-      const there = await core.checkSettingIn(guild, key, value);
-      if (!there.ok) who.refuse(there.words);
-    }
     await core.setSetting(guild, key, value as never);
     changed.push(key);
   }
@@ -593,17 +592,17 @@ const done = object({ done: string });
 const manager = ["manageServer"] as const;
 
 const boardRow = object({
-  ...fields(string, "id user_id avatar name channel_id title tag tone progress_line result_line started_line"), ...fields(integer, "place points"), at: number,
+  ...fields(string, "id user_id avatar name place_label channel_id title tag tone progress_line result_line started_line"), ...fields(integer, "place points"), at: number,
 }, ["id"]);
 const meOutput = object({
-  ...fields(integer, "week_points month_points all_points week_players right answered best_streak rounds wins daily_streak daily_best"),
-  ...fields(string, "week_place_line all_place_line right_hint streak_unit notify_hint today_line today_channel_id today_message_id points_line rounds_line me_line"),
+  ...fields(integer, "week_points month_points all_points right answered best_streak rounds wins daily_streak daily_best"),
+  ...fields(string, "week_place week_place_hint all_place_line right_hint streak_unit notify_hint today_line today_channel_id today_message_id points_line rounds_line me_line"),
   ...fields(boolean, "notify daily_on"), ...fields(number, "today_closes_at next_at"),
   days: { type: "array", items: object({ ...fields(string, "id day_line question answer_line tag tone") }, ["id", "day_line", "question", "tag", "tone"]) },
-}, ["week_points", "month_points", "all_points", "week_players", "week_place_line", "right", "answered", "right_hint", "best_streak", "rounds", "wins", "daily_streak", "streak_unit", "daily_best", "notify", "notify_hint", "daily_on", "today_line", "days", "points_line", "rounds_line"]);
+}, ["week_points", "month_points", "all_points", "week_place", "right", "answered", "right_hint", "best_streak", "rounds", "wins", "daily_streak", "streak_unit", "daily_best", "notify", "notify_hint", "daily_on", "today_line", "days", "points_line", "rounds_line"]);
 /** Before trivia's tables exist: nothing yet, the question of the day off (the default), and how points work. */
 const meEmpty = {
-  week_points: 0, month_points: 0, all_points: 0, week_players: 0, week_place_line: PAGE.noPlace, right: 0, answered: 0, right_hint: PAGE.rightHint(0, 0),
+  week_points: 0, month_points: 0, all_points: 0, week_place: PAGE.noPlace, right: 0, answered: 0, right_hint: PAGE.rightHint(0, 0),
   best_streak: 0, rounds: 0, wins: 0, daily_streak: 0, streak_unit: PAGE.days(0), daily_best: 0, notify: false, notify_hint: PAGE.notifyHint(NOTIFY_MAX),
   daily_on: false, today_line: PAGE.today.off, days: [], points_line: PAGE.pointsLine(POINTS, SPEED_SHARE, STREAK_FROM, STREAK_BONUS, DAILY_POINTS),
   rounds_line: PAGE.roundsLine(),
@@ -619,9 +618,9 @@ const settingsFields = {
 const settingsOutput = object(settingsFields, ["answerMode", "questions", "questionTime", "difficulty", "channels", "language", "aiRounds", "dailyHour", "dailySource", "dailyTopic", "weekly"]);
 const adminOutput = object({
   settings: settingsOutput, daily: oneOf("on", "off"),
-  ...fields(integer, "own own_benched benched reported ai_today ai_max checks_today"), ...fields(string, "own_hint own_line report_line checks_hint daily_line zone_line reset_line"),
+  ...fields(integer, "own own_benched benched reported ai_today ai_max checks_today checks_max"), ...fields(string, "own_hint own_line report_line daily_line zone_line reset_line"),
   next_at: number, ai_days: { type: "array", items: object({ id: string, day: string, rounds: integer }) },
-}, ["settings", "daily", "own", "own_hint", "own_benched", "benched", "reported", "report_line", "own_line", "ai_today", "ai_max", "checks_today", "checks_hint", "ai_days", "daily_line", "zone_line", "reset_line"]);
+}, ["settings", "daily", "own", "own_hint", "own_benched", "benched", "reported", "report_line", "own_line", "ai_today", "ai_max", "checks_today", "checks_max", "ai_days", "daily_line", "zone_line", "reset_line"]);
 /** What the page gets before trivia's tables exist: the defaults, and nothing counted. */
 const adminEmpty = (() => {
   const settings: Record<string, Json> = Object.fromEntries(SHOWN.filter(key => key !== "dailyChannel").map(key => {
@@ -630,7 +629,7 @@ const adminEmpty = (() => {
   }));
   return {
     settings, daily: "off", own: 0, own_hint: PAGE.ownHint(OWN_MAX), own_benched: 0, benched: 0, reported: 0, report_line: PAGE.reportLine(REPORTS_TO_BENCH), own_line: PAGE.ownLine(OWN_MAX), ai_today: 0, ai_max: SETTINGS.aiRounds.default,
-    checks_today: 0, checks_hint: PAGE.checksHint(AI_CHECKS_A_DAY), ai_days: [], daily_line: PAGE.dailyOff, zone_line: PAGE.zone("UTC", "settings"), reset_line: PAGE.resetLine(0),
+    checks_today: 0, checks_max: AI_CHECKS_A_DAY, ai_days: [], daily_line: PAGE.dailyOff, zone_line: PAGE.zone("UTC", "settings"), reset_line: PAGE.resetLine(0),
   };
 })();
 const HOURS = Array.from({ length: 24 }, (_, hour) => String(hour));

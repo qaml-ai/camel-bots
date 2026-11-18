@@ -27,9 +27,8 @@ export const CHANNEL_NAMES: Record<string, string> = {
 
 let listed = false;
 /**
- * The test server lists only its own few channels, so a settings save naming the seed's (core.checkSettingIn reads
- * listChannels) would be refused as another server's: it lists the seed's text channels too, in every server the rig
- * plays, as a server of the bot's would. Someone's permissions in one of them (Rounds asks) read as Discord gives them
+ * The test server lists only its own few channels: it lists the seed's text channels too, in every server the rig
+ * plays, as a server of the bot's would (/settings' channel pickers read them). Someone's permissions in one of them (Rounds asks) read as Discord gives them
  * where a channel sets nothing of its own: the server's. A test that needs a channel's own rules sets its answers.
  */
 export function serverChannels() {

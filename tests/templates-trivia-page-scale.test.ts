@@ -210,7 +210,7 @@ async function pages(rig: TemplateRig, guild: string, handler: Handler, args: Ar
 
 function board(people: Player[], when: When, q: string) {
   return [...people].sort((a, b) => b[when] - a[when] || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
-    .map(({ id, name, [when]: points }, i) => ({ id, user_id: id, name, points, place: i + 1,
+    .map(({ id, name, [when]: points }, i) => ({ id, user_id: id, name, points, place: i + 1, place_label: `#${(i + 1).toLocaleString("en-US")}`,
       avatar: `https://cdn.discordapp.com/embed/avatars/${Number((BigInt(id) >> 22n) % 6n)}.png` }))
     .filter(row => row.name.toLowerCase().includes(q.toLowerCase()));
 }
@@ -258,8 +258,8 @@ test("All 300 reported questions page in report order with the 150 benched first
   assert.deepEqual([admin.own, admin.benched, admin.reported], [OWN, REPORTS / 2, REPORTS]);
   await pages(rig, A, "trivia_questions", { view: "reported" }, 10, reported.map(r => r.key), "every", (row, i) => {
     const item = reported[i]!;
-    assert.equal(row.tag, item.benched ? "Benched" : "Reported");
-    assert.equal(row.reports_line, item.benched ? "Reported by 2 players." : "Reported by 1 player.");
+    assert.equal(row.tag, item.benched ? "On hold" : "Reported");
+    assert.equal(row.reports_line, item.benched ? "Reported by 2 players" : "Reported by 1 player");
     assert.notEqual(row.question, "This question isn't kept any more.");
     assert.equal(typeof row.answer_line, "string");
   });
@@ -273,12 +273,12 @@ test("The rounds list holds 25 channels and counts all fifty players in each rou
   });
 });
 
-test("One player's thirty longest daily questions fit with 150,000 answers in the server.", options, async () => {
+test("One player's ten newest of thirty longest daily questions fit with 150,000 answers in the server.", options, async () => {
   const { rig, questions, a } = await seeded();
   assert.equal(rig.query("select count(*) as n from trivia_daily_answers where guild_id = ?", A)[0]!.n, 30 * PEOPLE);
   const me = await read<{ all_points: number; days: Row[] }>(rig, A, "trivia_me", {});
   assert.equal(me.all_points, a[0]!.all);
-  assert.equal(me.days.length, 30);
+  assert.equal(me.days.length, 10);
   for (const [i, day] of me.days.entries()) {
     const number = 30 - i, item = questions[number - 1]!;
     assert.deepEqual([day.id, day.question, day.answer_line], [String(number), item.q, i === 0 ? undefined : `The answer was ${item.a}.`]);

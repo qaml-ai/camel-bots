@@ -5,7 +5,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { IDS, lastMessage, TemplateRig, textOf, type Run } from "./template-harness.ts";
-import { RecordingDiscordHost } from "../src/app/preview.ts";
 import { ABSENT, act, BOTS, openedWith, plainWords, refused, rigWith, roleCalls, ROLES, save, skip, stateOf } from "./templates-leveling-page-rig.ts";
 import { PAGE, TEXT, WALK_ROLES_A_RUN, MAX_REWARDS } from "../templates/lib/leveling/config.ts";
 import { resetWords } from "../templates/lib/leveling/admin.ts";
@@ -128,7 +127,7 @@ test("the XP method's refusals: nobody picked, two people at once, someone not i
 
 // ── Rewards ──
 
-test("Add a reward, Change role and Remove reward do what /level-reward does: the same rewards, the same walk and the same roles once it's done; the page names the role", options, async () => {
+test("Add a reward and a row's Change (a different role, or remove the reward) do what /level-reward does: the same rewards, the same walk and the same roles once it's done; the page names the role", options, async () => {
   const [card, page] = await twins();
   const walking = PAGE.rewardWalk.replace("{rate}", String(WALK_ROLES_A_RUN));
   const steps: Array<[string, number, string | null, string]> = [
@@ -142,7 +141,8 @@ test("Add a reward, Change role and Remove reward do what /level-reward does: th
   refused(await page.pageAs("owner", "method", "leveling_reward", { action: "change", level: 3, leveling_role: ROLES.gold.id }), "Gold is already the reward for level 5. Remove it there first.");
   for (const [action, level, role, words] of steps) {
     ok(await card.command("level-reward", { level, ...(role ? { role } : {}) }));
-    const { done } = await act(page, "reward", { action, level, ...(role ? { leveling_role: role } : {}) });
+    // Add a reward sends `action`; a row's Change sends its pick as `what`.
+    const { done } = await act(page, "reward", { ...(action === "add" ? { action } : { what: action }), level, ...(role ? { leveling_role: role } : {}) });
     assert.equal(done, words, `${action} ${level}`);
     same(card, page, `${action} ${level}`);
   }
@@ -165,6 +165,12 @@ test("a reward's refusals, each in the card's words with the role's name: the ev
     ["a role that's gone", { action: "add", level: 7, leveling_role: "400000000000000099" }, TEXT.roleMissing, { level: 7, role: "400000000000000099" }],
     ["removed since", { action: "remove", level: 7 }, PAGE.rewardGone, null],
     ["changed since", { action: "change", level: 7, leveling_role: ROLES.helper.id }, PAGE.changeGone, null],
+    // A row's Change with "Give a different role" picked and no role.
+    ["no role picked", { what: "change", level: 1 }, PAGE.pickRole, null],
+    ["no role to add", { action: "add", level: 7 }, PAGE.pickRole, null],
+    // A row's Change sends its pick as `what`, Add a reward its `action`: never both, never neither.
+    ["both", { action: "add", what: "remove", level: 1 }, PAGE.reload, null],
+    ["neither", { level: 1 }, PAGE.reload, null],
   ];
   const before = stateOf(page);
   const names: Record<string, string> = Object.fromEntries(Object.values(ROLES).map(role => [role.id, role.name]));
@@ -234,16 +240,10 @@ test("Check reward roles does what /settings' Recheck does: the problem cleared,
 
 const setOf = (rig: TemplateRig) => JSON.parse(rig.query<{ value: string }>("select value from core_settings where guild = ? and module = 'leveling'", A)[0]?.value ?? "{}");
 
-/** The test server's text channels, as core.checkSettingIn reads them (the test server lists none by itself). */
-async function withChannels<T>(run: () => Promise<T>): Promise<T> {
-  const listChannels = RecordingDiscordHost.prototype.listChannels;
-  RecordingDiscordHost.prototype.listChannels = async function (guild) {
-    return [IDS.general, IDS.levels, IDS.spam].map((id, position) => ({ id, guild: String(guild ?? IDS.guildA), name: `c${position}`, type: "text" as const, topic: null, category: null, slowmode: 0, nsfw: false, position, overwrites: [] }));
-  };
-  try { return await run(); } finally { RecordingDiscordHost.prototype.listChannels = listChannels; }
-}
+/** Discord reads a settings save made: none, as camel checks a picker's ids before the method runs. */
+const settingReads = (run: Run) => run.calls.filter(call => ["listChannels", "getChannel", "listRoles", "getRole"].includes(call.method)).map(call => call.method);
 
-test("each settings form saves as /settings does: the same values, the module's settingsChanged (a new reward mode walks), Nothing changed when nothing did", options, () => withChannels(async () => {
+test("each settings form saves as /settings does: the same values, the module's settingsChanged (a new reward mode walks), Nothing changed when nothing did", options, async () => {
   const [card, page] = await twins();
   // /settings: one setting a click or a form.
   ok(await card.click("core:s:ask:leveling:xpMin", { modal: "core:s:ask:leveling:xpMin", fields: { value: "40" } }));
@@ -262,21 +262,25 @@ test("each settings form saves as /settings does: the same values, the module's 
   await save(page, "messages", { announceLevels: "every", message: "Hi {user}", leveling_channel: IDS.levels });
   await save(page, "messages", { announceLevels: "five" });
   assert.deepEqual([setOf(page).channel, setOf(page).message, setOf(page).announceLevels], [null, TEXT.settings.messageDefault, "five"]);
-  // The switch, and the reward mode: its walk is settingsChanged's.
+  // The switches, and the reward mode: its walk is settingsChanged's.
   assert.equal((await act(page, "settings", { what: "announce", announce: false })).done, PAGE.announceOffDone);
   ok(await card.click("core:s:set:leveling:rewardMode", { values: ["replace"] }));
-  assert.equal((await save(page, "rewards", { rewardMode: "replace" })).done, PAGE.modeWalk.replace("{rate}", String(WALK_ROLES_A_RUN)));
+  assert.equal((await act(page, "settings", { what: "rewards", replace: true })).done, `${PAGE.replace} ${PAGE.modeWalk.replace("{rate}", String(WALK_ROLES_A_RUN))}`);
   assert.deepEqual(walkOf(page), walkOf(card), "the same walk");
+  assert.deepEqual([setOf(page).rewardMode, setOf(card).rewardMode], ["replace", "replace"], "the same mode");
+  // Pressed again where it already is (another tab turned it): its words, and no new walk.
+  const walk = walkOf(page);
+  assert.equal((await act(page, "settings", { what: "rewards", replace: true })).done, PAGE.replace);
+  assert.equal(walkOf(page), walk);
   // Another form's field is never taken.
-  refused(await page.pageAs("owner", "method", "leveling_settings", { what: "rewards", was: await openedWith(page, "rewards"), rewardMode: "stack", xpMin: 5 }), PAGE.reload);
-  // A channel of another server (or one the bot can't see) is never saved: checkSettingIn reads this server's.
-  const before = setOf(page);
-  const foreign = await page.pageAs("owner", "method", "leveling_settings", { what: "messages", was: await openedWith(page, "messages"), announceLevels: "five", leveling_channel: IDS.otherGeneral });
-  assert.equal(foreign.outcome.reason, "refused", foreign.outcome.error);
-  assert.deepEqual(setOf(page), before, "nothing saved");
-}));
+  refused(await page.pageAs("owner", "method", "leveling_settings", { what: "rewards", replace: false, xpMin: 5 }), PAGE.reload);
+  // A picked channel is saved with no Discord read: camel checks a picker's ids are this server's before the method runs.
+  const picked = await act(page, "settings", { what: "messages", was: await openedWith(page, "messages"), announceLevels: "five", leveling_channel: IDS.general });
+  assert.equal(picked.done, PAGE.saved);
+  assert.deepEqual([setOf(page).channel, settingReads(picked.run)], [IDS.general, []]);
+});
 
-test("a form from a tab opened before a /settings change saves only what was changed in it: the settings changed since keep their new values, and only a changed channel or role is asked of Discord", options, () => withChannels(async () => {
+test("a form from a tab opened before a /settings change saves only what was changed in it: the settings changed since keep their new values, and no channel or role is asked of Discord", options, async () => {
   const rig = await twin();
   // Bo's tab opens with the defaults; then Ada changes the no-XP channels, the bonus roles and the level-up channel in /settings.
   const earning = await openedWith(rig, "earning"), messages = await openedWith(rig, "messages");
@@ -291,7 +295,7 @@ test("a form from a tab opened before a /settings change saves only what was cha
   const saved = await act(rig, "settings", form(20));
   assert.equal(saved.done, PAGE.saved);
   assert.deepEqual(setOf(rig), { ...fresh, xpMin: 20 }, "the channels and roles Ada picked stay");
-  assert.deepEqual(saved.run.calls.filter(call => ["listChannels", "listRoles", "getRole"].includes(call.method)), [], "an unchanged channel or role is never checked");
+  assert.deepEqual(settingReads(saved.run), [], "an unchanged channel or role is never checked");
   // The same tab, untouched: nothing changed, though what is stored differs from it.
   const again = await act(rig, "settings", form(earning.xpMin));
   assert.equal(again.done, PAGE.unchanged);
@@ -299,20 +303,21 @@ test("a form from a tab opened before a /settings change saves only what was cha
   // The level-up form opened with no channel: changing only which levels get a message keeps Ada's channel.
   assert.equal((await act(rig, "settings", { what: "messages", was: messages, announceLevels: "five", message: messages.message })).done, PAGE.saved);
   assert.deepEqual([setOf(rig).channel, setOf(rig).announceLevels], [IDS.levels, "five"]);
-  // A changed role is checked as this server's: one read of the roles.
+  // A changed role comes from the picker, which camel checked: saved with no read of the roles.
   const roles = await act(rig, "settings", { ...form(earning.xpMin), leveling_ignoredRoles: [ROLES.green.id] });
   assert.equal(roles.done, PAGE.saved);
-  assert.deepEqual(roles.run.calls.filter(call => ["listChannels", "listRoles"].includes(call.method)).map(call => call.method), ["listRoles"]);
+  assert.deepEqual(settingReads(roles.run), []);
   assert.deepEqual(setOf(rig).ignoredRoles, [ROLES.green.id]);
-}));
+});
 
 test("a form's call without what it opened with, or with another form's setting in it, is refused in the page's reload words; one of another shape is turned away before the bot runs; nothing changes", options, async () => {
   const rig = await twin();
   const before = stateOf(rig), earning = await openedWith(rig, "earning");
   refused(await rig.pageAs("owner", "method", "leveling_settings", { what: "earning", xpMin: 30, xpMax: 30 }), PAGE.reload);
   refused(await rig.pageAs("owner", "method", "leveling_settings", { what: "earning", was: { ...earning, announce: true }, xpMin: 30, xpMax: 30 }), PAGE.reload);
-  refused(await rig.pageAs("owner", "method", "leveling_settings", { what: "rewards", was: earning, rewardMode: "replace" }), PAGE.reload);
-  // The switch sends the one value it turns to, and nothing it opened with.
+  // The switches send the one value they turn to, and nothing they opened with.
+  refused(await rig.pageAs("owner", "method", "leveling_settings", { what: "rewards", was: earning, replace: true }), PAGE.reload);
+  refused(await rig.pageAs("owner", "method", "leveling_settings", { what: "rewards" }), PAGE.reload);
   refused(await rig.pageAs("owner", "method", "leveling_settings", { what: "announce", was: { announce: true }, announce: false }), PAGE.reload);
   for (const was of ["15", [earning], { xpMin: "15" }, { nope: 1 }]) {
     const run = await rig.pageAs("owner", "method", "leveling_settings", { what: "earning", was, xpMin: 30, xpMax: 30 });
@@ -349,7 +354,7 @@ test("leveling never DMs, kicks or bans, on the cards or the page: a level-up me
   for (const [name, args] of [
     ["xp", { action: "give", target: IDS.bo, amount: 5_000 }], ["xp", { action: "take", target: IDS.bo, amount: 4_000 }], ["xp", { action: "set", target: IDS.ada, amount: 300 }],
     ["xp", { action: "reset", target: IDS.ada }], ["reward", { action: "add", level: 2, leveling_role: ROLES.helper.id }], ["reward", { action: "change", level: 3, leveling_role: ROLES.green.id }],
-    ["reward", { action: "remove", level: 1 }], ["settings", { what: "rewards", was: { rewardMode: "stack" }, rewardMode: "replace" }], ["settings", { what: "recheck" }], ["xp", { action: "everyone" }],
+    ["reward", { action: "remove", level: 1 }], ["settings", { what: "rewards", replace: true }], ["settings", { what: "recheck" }], ["xp", { action: "everyone" }],
   ] as const) await act(rig, name, args);
   await finishWalk(rig);
   const reached = rig.runs.flatMap(run => run.calls).filter(call => ["dm", "kick", "ban"].includes(call.method));

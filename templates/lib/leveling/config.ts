@@ -83,7 +83,7 @@ export const TEXT = {
     channelHelp: "Where level-up messages go. The bot must be added there.", rewardMode: "Reward roles kept",
     stack: "Every reward role earned", replace: "Only the highest reward role",
     bonusRoles: "Bonus XP roles", bonusHelp: "Members with one of these earn more XP (server boosters, say).",
-    multiplier: "Bonus XP multiplier", multiplierHelp: "How many times the XP bonus roles earn.",
+    multiplier: "Bonus XP multiplier", multiplierHelp: "Bonus roles earn this many times the XP.",
     ignoredChannels: "No-XP channels", ignoredRoles: "No-XP roles", ignoredRolesHelp: "Members with one of these earn nothing.",
   },
 } as const;
@@ -92,14 +92,15 @@ export const say = (text: string, values: Record<string, string | number>) => te
 
 /**
  * The dashboard's words (page.tsx shows them through dashboard.ts), in the cards' voice. Names, never mentions: a page
- * shows no Discord markup. Where a card's sentence holds no mention, the page says the card's own (TEXT).
+ * shows no Discord markup (the Rewards table's role cell alone is a role mention, which the page draws as Discord does).
+ * Where a card's sentence holds no mention, the page says the card's own (TEXT).
  */
 export const PAGE = {
   noXp: `${TEXT.noRank}. ${TEXT.noXpYet}`,
   rankOf: "of {members}",
   progress: "Level {level} to {next}",
-  nextReward: "Next reward: {name} at level {level}.",
-  nextRewardUnnamed: "Next reward at level {level}.",
+  nextReward: "The next reward is {name}, at level {level}.",
+  nextRewardUnnamed: "The next reward is at level {level}.",
   reached: "Reached",
   toGo: "{levels} to go",
   stack: "Members keep every reward role they reach.",
@@ -110,7 +111,7 @@ export const PAGE = {
   bonus: "Members with a bonus role earn {times} times as much.",
   ignoredChannels: "Messages in some channels earn none.",
   ignoredRoles: "Members with some roles earn none.",
-  channels: "XP counts only in channels the bot is in. To count every message, the bot's owner picks All channels on the bot's page.",
+  channels: "XP counts only in channels the bot is in. To count every message, pick All channels on the bot's page (only the bot's owner can).",
   announceOff: "Level-up messages are off. Nobody is told when they reach a new level.",
   // The Rewards tab, for staff.
   needRoles: "Changing rewards takes Manage Roles as well as Manage Server.",
@@ -119,11 +120,12 @@ export const PAGE = {
   walking: "Updating members' reward roles now, about {rate} role changes a minute.",
   zeroing: "Everyone's XP is going back to 0 now.",
   cleaning: "Finishing the XP reset.",
-  held: "Reward roles are on hold: the bot couldn't give or take one. Move the bot's role above every reward role in Server Settings > Roles, then press Check reward roles.",
+  held: "Reward roles are on hold. The bot couldn't give or take one. Move the bot's role above every reward role in Server Settings > Roles, then press Check reward roles.",
   recheckLine: "Moved the bot's role or changed a reward role? Check everyone's reward roles again.",
   // The XP tab, for staff.
-  resetCount: "{members} XP now.",
-  resetLeft: "That counts {left} who left the server.",
+  // The stat's own count first, then the people who left ("12 people who left keep theirs").
+  resetCount: "{members} XP.",
+  resetLeft: "{members} XP, and {left} who left {keep} theirs.",
   noReset: "Nobody has XP to reset.",
   noXpRole: "They had a no-XP role at their last message, so it earned nothing.",
   bonusRole: "They had a bonus XP role at their last message.",
@@ -140,11 +142,12 @@ export const PAGE = {
   changeGone: "That level has no reward now. Add it again with Add a reward.",
   saved: "Saved.",
   unchanged: "Nothing changed.",
-  modeWalk: "Saved. Members' reward roles are updated at about {rate} role changes a minute.",
+  modeWalk: "Their reward roles are updated at about {rate} role changes a minute.",
   announceOn: "Level-up messages are on.",
   announceOffDone: "Level-up messages are off.",
   nothingToCheck: "There are no reward roles to check.",
   notIn: "They aren't in this server.",
   pickMember: "Pick a member.",
+  pickRole: "Pick a role.",
   reload: "That didn't work. Reload the page and try again.",
 } as const;

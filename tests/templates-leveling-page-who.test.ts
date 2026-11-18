@@ -64,8 +64,8 @@ for (const storage of ["bot", "server"] as const) describe(`leveling page permis
       assert.deepEqual([card.user_id, card.name], [user.id, user.name], who);
       assert.equal(card.how_line, guild === B ? "Each message earns 5 XP, at most once a minute."
         : "Each message earns 15 to 25 XP, at most once a minute. Members with a bonus role earn 2 times as much. Messages in some channels earn none.");
-      assert.deepEqual(card.rewards.map((row: Answer) => [row.level, row.role_id]), guild === B
-        ? [[2, ROLES.silver.id]] : REWARDS.map(r => [r.level, r.role_id]));
+      assert.deepEqual(card.rewards.map((row: Answer) => [row.level, row.role]), guild === B
+        ? [[2, `<@&${ROLES.silver.id}>`]] : REWARDS.map(r => [r.level, `<@&${r.role_id}>`]));
       if (who === "owner" || who === "manager") {
         const xp = who === "owner" ? ADA_XP : BO_XP;
         const [{ rank }] = rig.query<{ rank: number }>("select 1 + count(*) as rank from leveling_members where guild_id = ? and left_at = 0 and xp > ?", A, xp);

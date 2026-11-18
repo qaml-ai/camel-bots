@@ -426,18 +426,18 @@ test("An invalid setting refuses the entire form and turning the daily question 
   noWrites(kept);
 });
 
-test("A new channel must be one of this server's that the bot can see (core.checkSettingIn, one read); a channel left as it is asks Discord nothing", options, async t => {
+test("A picked channel is saved with no Discord read (camel checks a picker's ids are this server's before the method runs); a channel left as it is changes nothing", options, async t => {
   const page = await seeded(t);
-  const elsewhere = "200000000000000099";
-  await refused(page, "settings", { daily: "on", trivia_dailyChannel: elsewhere }, "Daily question channel takes a channel of this server that the bot can see (text or announcement), or none.");
-  await refused(page, "settings", { trivia_channels: [CHANNELS.night, elsewhere] }, "Trivia channels takes up to 25 channels of this server that the bot can see.");
-  const lists = (run: Run) => run.calls.filter(call => call.method === "listChannels").length;
+  const reads = (run: Run) => run.calls.filter(call => ["listChannels", "getChannel"].includes(call.method)).length;
   const moved = await method(page, "settings", { trivia_channels: [CHANNELS.night, CHANNELS.movies] });
   said(moved, "Saved.");
-  assert.equal(lists(moved), 1);
-  const kept = await method(page, "settings", { trivia_channels: [CHANNELS.night, CHANNELS.movies], trivia_dailyChannel: CHANNELS.daily });
+  assert.equal(reads(moved), 0);
+  const daily = await method(page, "settings", { daily: "on", trivia_dailyChannel: CHANNELS.offTopic });
+  said(daily, "Saved.");
+  assert.deepEqual([stored(page).channels, stored(page).dailyChannel, reads(daily)], [[CHANNELS.night, CHANNELS.movies], CHANNELS.offTopic, 0]);
+  const kept = await method(page, "settings", { trivia_channels: [CHANNELS.night, CHANNELS.movies], trivia_dailyChannel: CHANNELS.offTopic });
   said(kept, "Nothing changed.");
-  assert.equal(lists(kept), 0);
+  assert.equal(reads(kept), 0);
 });
 
 test("A form from a tab opened before a /settings change saves only what was changed in it: the daily question turned off in /settings stays off when the old tab changes only the hour, and the trivia channels picked since stay.", options, async t => {
@@ -454,7 +454,7 @@ test("A form from a tab opened before a /settings change saves only what was cha
   said(hour, "Saved.");
   assert.deepEqual([stored(rig).dailyChannel, stored(rig).dailyHour], [null, "9"], "still off, at the new hour");
   assert.equal(due(rig, "daily"), undefined, "no daily timer comes back");
-  assert.equal(hour.calls.filter(call => call.method === "listChannels").length, 0, "an unchanged channel is never checked");
+  assert.equal(hour.calls.filter(call => ["listChannels", "getChannel"].includes(call.method)).length, 0, "a save asks Discord nothing");
   // The old Rounds form, changing only the difficulty, keeps Ada's channels.
   said(await method(rig, "settings", { was, answerMode: was.answerMode, questions: was.questions, trivia_questionTime: was.questionTime, difficulty: "hard", trivia_channels: was.channels }), "Saved.");
   assert.deepEqual([stored(rig).difficulty, stored(rig).channels], ["hard", [CHANNELS.night]]);
