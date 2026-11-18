@@ -3,14 +3,15 @@ import { after, test } from "node:test";
 import { assembleTemplate } from "../src/templates/assemble.ts";
 import { jsonValueProblem } from "../src/shared/bot-ui.ts";
 import { isPageNode, prunePage, type PageNode, type PageProp } from "../src/shared/pages/tree.ts";
-import { PAGE, FORMS, PANELS, PING_USERS, PRIORITIES, ROLE_PINGS, TEXT, TICKET_TYPES, CLOSED_WINDOW } from "../templates/lib/tickets/config.ts";
+import { PAGE, FORMS, PANELS, PING_MAX, PRIORITIES, ROLE_PINGS, TEXT, TICKET_TYPES, CLOSED_WINDOW } from "../templates/lib/tickets/config.ts";
 import { span } from "../templates/lib/tickets/cards.ts";
 import { SETTINGS } from "../templates/lib/tickets/settings.ts";
 import { fitText, joinList } from "../templates/lib/core/text.ts";
-import { ALL_IN_ONE, IDS, TemplateRig, checkBotClean, pageBudgetProblems } from "./template-harness.ts";
+import { ALL_IN_ONE, IDS, PAGE_PEOPLE, TemplateRig, checkBotClean, pageBudgetProblems } from "./template-harness.ts";
 import {
   ADA,
   BO,
+  CY,
   DAY,
   G,
   LOG,
@@ -18,16 +19,19 @@ import {
   STAFF,
   TEAM,
   ZONE,
+  act,
   answer,
   base,
   calls,
   checkStatsCards,
   closePool,
   data,
+  filesFor,
   flags,
   fresh,
   numbers as n,
   ok,
+  one,
   open,
   options,
   panel,
@@ -37,7 +41,10 @@ import {
   row,
   said,
   seedBusyServer,
+  server,
   settings,
+  snapshot,
+  words,
   type Args,
   type Stored,
 } from "./templates-tickets-page-rig.ts";
@@ -104,7 +111,7 @@ test("the compiled tabs fetch in display order and both ticket tables open the t
   assert.deepEqual(counts, {
     Page: 1,
     Section: 45,
-    Text: 65,
+    Text: 66,
     Stat: 4,
     Tabs: 1,
     Tab: 4,
@@ -156,6 +163,21 @@ test("the compiled tabs fetch in display order and both ticket tables open the t
   }
 });
 
+test("the notes list is hidden while the ticket window explains why its notes are private", options, async () => {
+  const { page } = await compiled();
+  const ticket = page.data.findIndex((fetch) => fetch.name === "tickets_ticket" && !fetch.args.part);
+  assert.notEqual(ticket, -1);
+  const section = [...nodes(page.root)].find((n) => n.t === "Section" && lit(n.p?.title) === "Notes for staff")!;
+  const parts = [...nodes(section)];
+  const hidden = { data: ticket, path: ["notes_hidden_line"] };
+  const list = parts.find((n) => n.t === "List")!;
+  assert.deepEqual(list.p?.of, { data: ticket, path: ["notes"] });
+  assert.deepEqual(list.p?.unless, hidden);
+  const explanation = parts.find((n) => n.t === "Text" && n.c?.some((c) => "path" in c && c.path[0] === "notes_hidden_line"))!;
+  assert.deepEqual(explanation.p?.when, hidden);
+  assert.deepEqual(explanation.c, [hidden]);
+});
+
 test("ticket controls use the same labels, choices and limits as the cards and settings panel", options, async () => {
   const { page } = await compiled();
   const parts = [...nodes(page.root)];
@@ -191,7 +213,7 @@ test("ticket controls use the same labels, choices and limits as the cards and s
 });
 
 test("each read on a new bot gives its declared empty shape without calling Discord", options, async (t) => {
-  const rig = await TemplateRig.start(["tickets"], pool());
+  const rig = await TemplateRig.start(await filesFor({ pingUsers: [CY.id], ownerFallback: "no-staff-channel" }), pool());
   t.after(() => rig.close());
   const HOUR = 3_600_000;
   // A new server's page shows what the code does: every setting at its default, the types, the panel to post, and the
@@ -228,7 +250,7 @@ test("each read on a new bot gives its declared empty shape without calling Disc
       type: type.emoji + " " + type.name,
       form_line: PAGE.formLine(type.questions?.length ?? 0),
       handled_by: PAGE.noRoles,
-      pinged: PING_USERS.length ? PING_USERS.map((id) => "<@" + id + ">").join(" ") : PAGE.ownerPinged,
+      pinged: PAGE.ownerPinged,
       team: [],
     })),
     panels: PANELS.map((p) => ({ id: p.id, title: p.title, offers_line: PAGE.offers(joinList(p.types.map((id) => TICKET_TYPES.find((type) => type.id === id)!.name))) })),
@@ -554,6 +576,38 @@ test("the ticket window shows the state, people, form, staff notes and closing h
   assert.equal(JSON.parse(row(rig, n.urgent).notes)[0].text.length, 1000);
 });
 
+test("ticket answers, notes, closing words and module text show Discord notation as plain words", options, async (t) => {
+  const rig = await fresh(t),
+    { ticket } = await one(rig);
+  ok(await rig.command("ticket close", { reason: "Resolved." }, { channel: ticket.channel_id }));
+  const hidden = "\u0007\u001b\u007f\u0085\u061c\u200b\u200c\u200d\u200e\u200f\u202a\u202b\u202c\u202d\u202e\u2060\u2061\u2062\u2063\u2064\u2066\u2067\u2068\u2069\ufeff";
+  const raw = `A${hidden}B <@${CY.id}> <@!${BO.id}> <@&${TEAM}> <#${STAFF}> <t:1700000000:F> </ticket close:${STAFF}> <:wave:${TEAM}> <a:spin:${REPORT}> 123456789012345`;
+  const clean = "AB @someone @someone @role #channel 2023-11-14 22:13 UTC /ticket close :wave: :spin: someone";
+  const name = `M${hidden}ika <@!${BO.id}>`;
+  rig.exec(
+    `update tickets_tickets set answers=?,notes=?,close_reason=?,outcome=?,rating_note=?,summary=?,extra=?,
+      opener_name=?,type='retired',type_name=? where guild_id=? and number=?`,
+    JSON.stringify([{ label: "Ask " + raw, value: "Answer " + raw }]),
+    JSON.stringify([{ name: "By " + raw, by: ADA.id, at: ticket.opened_at, text: "Note " + raw }]),
+    "Reason " + raw, "Outcome " + raw, "Rating " + raw, "Summary " + raw,
+    JSON.stringify({ heading: "Heading " + raw, lines: ["Line " + raw] }), name, `Team ${name}`, G, ticket.number,
+  );
+  const w = await read(rig, "ticket", { number: ticket.number });
+  for (const [label, text] of Object.entries({
+    Ask: w.answers[0].label, Answer: w.answers[0].value, By: w.notes[0].name, Note: w.notes[0].text,
+    Reason: w.reason, Outcome: w.outcome, Rating: w.rating_note, Summary: w.summary, Heading: w.heading, Line: w.lines[0].text,
+  })) {
+    assert.equal(text, label + " " + clean);
+    plain(text);
+  }
+  const [listed] = (await read(rig, "tickets", { view: "closed" })).rows;
+  assert.deepEqual(
+    [listed.name, listed.type_name, listed.title],
+    ["Mika @someone", PAGE.typeRemoved("Team Mika @someone"), "🎫 Team Mika @someone #1"],
+  );
+  for (const text of [listed.name, listed.type_name, listed.title]) plain(text);
+});
+
 test("a closed ticket without a transcript distinguishes disabled transcripts from a missing destination", options, async (t) => {
   const rig = await fresh(t);
   const config = { ...base, logChannel: null, transcriptChannel: null };
@@ -581,10 +635,12 @@ test("message previews resolve Discord notation, describe files and cards, and s
   );
   assert.equal(w.messages_line, PAGE.messages(3));
   const [first, card, file] = w.messages;
+  plain(file.text);
   assert.equal(first.text, "Thanks @Mika. See #channel 2024-11-03 00:30 America/Chicago /queue :parcel:");
   assert.deepEqual(
     [first.detail, card.text, card.detail, file.detail, file.files_line, file.text],
-    [PAGE.staffWord, PAGE.card, PAGE.botWord, PAGE.role.opener, PAGE.attached(1), fitText("Delivery receipt ".repeat(40).trim(), 400)],
+    [PAGE.staffWord, PAGE.card, PAGE.botWord, PAGE.role.opener, PAGE.attached(1),
+      fitText("Pickup in #channel 2023-11-14 16:13 America/Chicago for someone. " + "Delivery receipt ".repeat(40).trim(), 400)],
   );
   for (const number of [n.gone, n.deleted]) {
     const gone = await data(rig, "ticket", { number, part: "messages" });
@@ -668,7 +724,7 @@ test("the Discord queue pages through the same open tickets as Open, urgent firs
 });
 
 test("setup shows the saved settings, type teams, ping lists, FAQ and panel versions", options, async () => {
-  const { rig, tickets } = await board();
+  const { rig } = await board();
   const s = await read(rig, "overview", { part: "setup" });
   assert.deepEqual(s.problems, []);
   assert.deepEqual(
@@ -725,6 +781,7 @@ test("setup shows the saved settings, type teams, ping lists, FAQ and panel vers
       type: t.emoji + " " + t.name,
       form_line: PAGE.formLine(t.questions!.length),
       handled_by: t.id === "report" ? "<@&" + REPORT + ">" : PAGE.sameAsStaff,
+      // Ada owns the server. Bo holds Report's team role and Ticket staff for Support and Appeal.
       pinged: "<@" + ADA.id + "> <@" + BO.id + ">",
       team: t.id === "report" ? [REPORT] : [],
     })),
@@ -747,6 +804,48 @@ test("setup shows the saved settings, type teams, ping lists, FAQ and panel vers
     s.posted.map((p: Args) => p.stale),
     [true, false],
   );
+});
+
+test("Pinged shows current staff for each type without changing subscriptions and agrees with the next staff ping", options, async (t) => {
+  const dee = PAGE_PEOPLE.staff.user, eve = PAGE_PEOPLE.editor.user;
+  // Only one subscription fits after the configured ids. Eve is Report staff too, just beyond the cutoff.
+  const pingUsers = [CY.id, dee.id, ...Array.from({ length: PING_MAX - 3 }, (_, i) => String(510000000000000000n + BigInt(i)))];
+  for (const ownerFallback of [undefined, "no-staff-channel"] as const) {
+    const rig = await fresh(t, await filesFor({ pingUsers, ownerFallback }));
+    settings(rig, base);
+    const { panelId } = await panel(rig);
+    ok(await rig.click("tickets:pingme", { user: ADA, channel: STAFF })); // The panel subscribed its poster.
+    rig.roles.set(dee.id, new Set([REPORT]));
+    rig.roles.set(BO.id, new Set([TEAM, REPORT]));
+    ok(await rig.click("tickets:pingme", { user: BO, channel: STAFF }));
+    rig.roles.set(eve.id, new Set([REPORT]));
+    ok(await rig.click("tickets:pingme", { user: eve, channel: STAFF }));
+    rig.roles.get(BO.id)!.delete(TEAM);
+    const subscriptions = () => rig.query('select type,"on" from tickets_pings where guild_id=? and user_id=? order by type', G, BO.id);
+    const stale = ["appeal", "report", "support"].map((type) => ({ type, on: 1 }));
+    assert.deepEqual(subscriptions(), stale);
+    assert.deepEqual(rig.query('select type,"on" from tickets_pings where user_id=?', eve.id), [{ type: "report", on: 1 }]);
+    const before = snapshot(rig);
+    const setup = await data(rig, "overview", { part: "setup" });
+    const { types } = answer(setup);
+    assert.deepEqual(setup.sql.filter((sql) => /^\s*(insert|replace|update|delete)\b/i.test(sql)), []);
+    const column = Object.fromEntries(types.map((r: Args) => [r.id, r.pinged]));
+    const fallback = ownerFallback ? PAGE.nobodyPinged : PAGE.ownerPinged;
+    assert.deepEqual(column, { support: fallback, report: `<@${dee.id}> <@${BO.id}>`, appeal: fallback });
+    plain(column.support);
+    plain(column.appeal);
+    assert.deepEqual(subscriptions(), stale);
+    assert.deepEqual(snapshot(rig), before);
+    for (const [type, opener] of [["report", CY], ["support", BO]] as const) {
+      const ticket = await open(rig, panelId, opener, type);
+      const post = rig.runs.at(-1)!.actions.find((a) => a.type === "send" && a.channel === STAFF && a.id === ticket.staff_message_id);
+      assert.ok(post && post.type === "send");
+      const ping = words(post.message).split("\n").find((line) => line.startsWith("🔔"));
+      assert.ok(ping);
+      const expected: string = column[type] === PAGE.ownerPinged ? `<@${ADA.id}>` : column[type] === PAGE.nobodyPinged ? "" : column[type];
+      assert.equal(ping.slice("🔔".length).trim(), expected);
+    }
+  }
 });
 
 test("a bot with the help desk uses its notes for the FAQ and AI totals appear only in answer mode", options, async (t) => {
@@ -784,5 +883,55 @@ test("three refused staff posts show one plain problem with its channel under Ne
       text: "The bot can't post in the channel: its role needs Send Messages (and Embed Links) there.",
     },
   ]);
+  plain(problems[0].text);
+});
+
+for (const storage of ["bot", "server"] as const)
+  test("Needs fixing uses the ticket purpose or core's own post explanation with " + storage + " storage", options, async (t) => {
+    const rig = await fresh(t, await filesFor({ storage }));
+    const detail = "Discord refused it: Missing Permissions (50013). This server hasn't allowed this bot to manage roles.";
+    const cases: [string, string, string, string][] = [
+      ...["staff", "remind", "panel", "transcript", "faq", "threads", "overflow", "burst", "open", "delete", "access", "move"]
+        .map((purpose): [string, string, string, string] => [purpose, "other", detail, PAGE.problem[purpose]!]),
+      ["unrecognized", "other", detail, PAGE.problemOther],
+      ["constructor", "other", detail, PAGE.problemOther],
+      ["panel", "invalid", detail, PAGE.problemInvalid],
+      ["remind", "not_added", `The bot isn't added to <#${STAFF}>. Add it there, or pick another channel.`,
+        "The bot isn't added to the channel. Add it there, or pick another channel."],
+      ["staff", "no_permission", `The bot can't post in <#${STAFF}>: its role needs Send Messages (and Embed Links) there.`,
+        "The bot can't post in the channel: its role needs Send Messages (and Embed Links) there."],
+      ["faq", "no_access", `The bot can't see <#${STAFF}>: its role needs View Chan\u061cnel there.`,
+        "The bot can't see the channel: its role needs View Channel there."],
+      ["transcript", "gone", `<#${STAFF}> was deleted. Pick another channel.`, "The channel was deleted. Pick another channel."],
+    ];
+    // core.problems returns the newest ten. Give each batch distinct times and check every row it returns.
+    for (let start = 0; start < cases.length; start += 10) {
+      const batch = cases.slice(start, start + 10);
+      rig.execIn(G, "delete from core_problems where guild=? and module='tickets'", G);
+      for (const [i, [purpose, kind, detail]] of batch.entries()) {
+        rig.execIn(G, `insert into core_problems (guild,module,purpose,channel_id,failures,kind,detail,at)
+          values (?,'tickets',?,?,3,?,?,?)`, G, purpose, STAFF, kind, detail, i + 1);
+      }
+      const { problems } = await read(rig, "overview", { part: "setup" });
+      assert.deepEqual(problems, batch.map(([id, , , text], i) => ({ id, channel: STAFF, at: i + 1, text })).reverse());
+      for (const { text } of problems) {
+        plain(text);
+        assert.doesNotMatch(text, /Missing|50013|Discord refused it|This server hasn't allowed/);
+      }
+    }
+  });
+
+test("a refused team permission change during a move shows the ticket's move explanation", options, async (t) => {
+  server(t);
+  const rig = await fresh(t),
+    { ticket } = await one(rig, { where: "channel" });
+  rig.refusals.set("setPermissions:" + ticket.channel_id, "Missing Permissions (50013)");
+  const moved = answer(await act(rig, { action: "move", number: ticket.number, to: "report" }));
+  assert.deepEqual(moved, { done: PAGE.done.moved("Report a member") });
+  plain(moved.done);
+  const [stored] = rig.query<{ detail: string }>("select detail from core_problems where guild=? and module='tickets' and purpose='move'", G);
+  assert.match(stored!.detail, /Missing Permissions/);
+  const { problems } = await read(rig, "overview", { part: "setup" });
+  assert.deepEqual(problems.map((p: Args) => [p.id, p.channel, p.text]), [["move", ticket.channel_id, PAGE.problem.move]]);
   plain(problems[0].text);
 });

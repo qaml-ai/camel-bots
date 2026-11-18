@@ -4,8 +4,9 @@ import { camelRuleMessage } from "../src/discord/camel-app-rules.ts";
 import { PAGE, TEXT, TICKET_TYPES } from "../templates/lib/tickets/config.ts";
 import { SETTINGS } from "../templates/lib/tickets/settings.ts";
 import type { Settings } from "../templates/lib/core/module.ts";
+import type { CommandPermission } from "../src/types.ts";
 import { checkSetting } from "../templates/lib/core/settings.ts";
-import { joinList } from "../templates/lib/core/text.ts";
+import { fillTemplate, joinList } from "../templates/lib/core/text.ts";
 import { components, IDS, lastMessage, type Run, type TemplateRig } from "./template-harness.ts";
 import {
   ADA,
@@ -44,6 +45,7 @@ import {
   server,
   settings,
   setup,
+  snapshot,
   words,
   type Args,
   type Stored,
@@ -81,23 +83,13 @@ after(async () => {
 
 const note = "Front desk has a replacement badge.",
   reason = "The badge has been replaced.";
+const busy = new Error("rate limited by Discord (try it again later)");
+const channelChecks = (run: Run) => calls(run, "memberPermissions").filter((call) => call.args[2] != null).map((call) => call.args);
 const allTypes = joinList(TICKET_TYPES.map((t) => t.name));
 const mutations = (run: Run) =>
   run.calls.filter((c) => ["send", "edit", "editThread", "editChannel", "addMember", "removeMember", "setPermissions"].includes(c.method));
 const saved = (rig: TemplateRig) =>
   JSON.parse(rig.query<{ value: string }>("select value from core_settings where guild=? and module='tickets'", G)[0]?.value ?? "{}");
-function snapshot(rig: TemplateRig) {
-  return [
-    "tickets_tickets",
-    "tickets_state",
-    "tickets_pings",
-    "tickets_panels",
-    "tickets_faq",
-    "core_settings",
-    "core_timers",
-    "core_queue",
-  ].map((table) => rig.query("select * from " + table + " order by rowid"));
-}
 const timer = (rig: TemplateRig, kind: string) =>
   rig.query<{ due: number }>("select due from core_timers where module='tickets' and kind=? and key='1'", kind)[0]?.due;
 
@@ -201,8 +193,8 @@ const presses: Press[] = [
       assert.deepEqual(
         calls(run, "setPermissions").map((c) => [c.args[1], c.args[2]]),
         [
-          [{ role: TEAM }, null],
           [{ role: REPORT }, { allow: ["view", "send", "history"] }],
+          [{ role: TEAM }, null],
         ],
       );
       hasSend(run, STAFF, new RegExp(BO.id));
@@ -358,6 +350,189 @@ test("Claim on another holder offers Take it over on the card and refuses the pa
   }
 });
 
+const postedLines = (run: Run, channel: string) =>
+  run.actions.flatMap((a) => a.type === "send" && a.channel === channel ? [words(a.message)] : []);
+const againTimer = (rig: TemplateRig, key: string) => rig.query<{ due: number; data: string }>(
+  "select due,data from core_timers where guild=? and module='tickets' and kind='again' and key=?", G, key,
+)[0];
+function checkAgain(rig: TemplateRig, key: string, since: number, data: Args) {
+  const timer = againTimer(rig, key);
+  assert.ok(timer, key);
+  assert.deepEqual(JSON.parse(timer.data), data);
+  assert.ok(timer.due >= since + 60_000 && timer.due <= Date.now() + 60_000, key + " is due in one minute");
+}
+async function fireAgain(rig: TemplateRig, key: string) {
+  const timer = againTimer(rig, key);
+  assert.ok(timer, key);
+  rig.alarms.set("core:timer", timer.due);
+  const run = (await rig.alarm())!;
+  ok(run);
+  assert.equal(againTimer(rig, key), undefined);
+  return run;
+}
+
+test("a busy helping announcement keeps the page and card claim and posts once a minute later", options, async (t) => {
+  const twins = [];
+  for (const page of [false, true]) {
+    const rig = await fixture(t),
+      { ticket } = await one(rig);
+    assert.equal(ticket.kind, "thread");
+    const claim = () => page ? act(rig, { number: 1, action: "claim" }) : card(rig, ticket, "claim");
+    const send = "send:" + ticket.channel_id;
+    rig.refusals.set(send, busy);
+    const since = Date.now(), run = await claim();
+    ok(run);
+    if (page) assert.deepEqual(answer(run), { done: PAGE.done.claimed });
+    assert.equal(row(rig).claimed_by, ADA.id);
+    editsBoth(run, ticket);
+    const helping = fillTemplate(TEXT.helpingNow, { opener: `<@${CY.id}>`, staff: `<@${ADA.id}>` });
+    assert.deepEqual(calls(run, "send").filter((c) => c.args[0] === ticket.channel_id).map((c) => words(c.args[1])), [helping]);
+    assert.deepEqual(postedLines(run, ticket.channel_id), []);
+    checkAgain(rig, "1:helping", since, { do: "helping", user: ADA.id });
+    twins.push(effect(rig, run, ticket, "claim", page));
+
+    rig.refusals.delete(send);
+    const retry = await fireAgain(rig, "1:helping");
+    const lines = postedLines(retry, ticket.channel_id);
+    assert.deepEqual(lines, [helping]);
+    // Discord's line mentions the opener and the helper. Read that same message in the page's fold.
+    rig.addHistory(ticket.channel_id, lines[0]!, { user: { id: "510000000000000099", name: "Tickets", bot: true } });
+    const [message] = (await read(rig, "ticket", { number: 1, part: "messages" })).messages;
+    assert.equal(message.text, fillTemplate(TEXT.helpingNow, { opener: "@Cy", staff: "@someone" }));
+    plain(message.text);
+    const before = snapshot(rig), again = await claim();
+    if (page) assert.deepEqual(answer(again), { done: PAGE.done.yours });
+    else {
+      ok(again);
+      assert.equal(said(again), TEXT.yours);
+      plain(said(again));
+    }
+    assert.deepEqual(mutations(again), []);
+    assert.deepEqual(snapshot(rig), before);
+  }
+  assert.deepEqual(twins[1], twins[0]);
+});
+
+test("a delayed helping announcement stays quiet after someone else claims the ticket or it closes", options, async (t) => {
+  for (const change of ["reclaimed", "closed"]) {
+    const rig = await fixture(t), { ticket } = await one(rig, { transcripts: false });
+    const send = "send:" + ticket.channel_id;
+    rig.refusals.set(send, busy);
+    assert.deepEqual(answer(await act(rig, { number: 1, action: "claim" })), { done: PAGE.done.claimed });
+    rig.refusals.delete(send);
+    if (change === "closed") {
+      assert.deepEqual(answer(await act(rig, { number: 1, action: "close", how: "now" })), { done: PAGE.done.closed });
+      assert.deepEqual([row(rig).status, row(rig).claimed_by], ["closed", ADA.id]);
+    } else {
+      rig.roles.set(BO.id, new Set([TEAM]));
+      assert.deepEqual(answer(await act(rig, { number: 1, action: "unclaim" })), { done: PAGE.done.unclaimed });
+      assert.deepEqual(answer(await act(rig, { number: 1, action: "claim" }, "manager")), { done: PAGE.done.claimed });
+      assert.deepEqual([row(rig).status, row(rig).claimed_by], ["open", BO.id]);
+    }
+    const retry = await fireAgain(rig, "1:helping");
+    assert.deepEqual(calls(retry, "send"), []);
+  }
+});
+
+test("a busy moved announcement keeps the page and card move and posts once after the rename", options, async (t) => {
+  server(t);
+  const twins = [];
+  for (const page of [false, true]) {
+    const rig = await fixture(t), { ticket } = await one(rig, { where: "channel" });
+    const send = "send:" + ticket.channel_id;
+    rig.refusals.set(send, busy);
+    const since = Date.now();
+    const run = page ? await act(rig, { action: "move", number: 1, to: "report" }) : await card(rig, ticket, "move", { values: ["report"] });
+    ok(run);
+    if (page) assert.deepEqual(answer(run), { done: PAGE.done.moved("Report a member") });
+    assert.equal(row(rig).type, "report");
+    const moved = fillTemplate(TEXT.moved, { type: "Report a member" });
+    const inTicket = run.calls.filter((c) => c.args[0] === ticket.channel_id && ["setPermissions", "editChannel", "send"].includes(c.method));
+    assert.deepEqual(inTicket.map((c) => c.method), ["setPermissions", "setPermissions", "editChannel", "send"]);
+    assert.deepEqual(inTicket.slice(0, 2).map((c) => c.args.slice(1, 3)), [
+      [{ role: REPORT }, { allow: ["view", "send", "history"] }], [{ role: TEAM }, null],
+    ]);
+    assert.deepEqual(inTicket[2]!.args[1], { name: "report-1" });
+    assert.equal(words(inTicket[3]!.args[1]), moved);
+    assert.deepEqual(postedLines(run, ticket.channel_id), []);
+    checkAgain(rig, "1:movedLine", since, { do: "movedLine", type: "report" });
+    twins.push(effect(rig, run, ticket, "move", page));
+
+    rig.refusals.delete(send);
+    const retry = await fireAgain(rig, "1:movedLine"), lines = postedLines(retry, ticket.channel_id);
+    assert.deepEqual(lines, [moved]);
+    plain(lines[0]!);
+    assert.deepEqual(calls(retry, "editChannel"), []);
+    if (page) {
+      const before = snapshot(rig), again = await act(rig, { action: "move", number: 1, to: "report" });
+      assert.deepEqual(answer(again), { done: PAGE.done.movedAlready("Report a member") });
+      assert.deepEqual(mutations(again), []);
+      assert.deepEqual(snapshot(rig), before);
+    }
+  }
+  assert.deepEqual(twins[1], twins[0]);
+});
+
+test("a delayed moved line stays quiet after another move or a close", options, async (t) => {
+  server(t);
+  for (const change of ["moved", "closed"]) {
+    const rig = await fixture(t), { ticket } = await one(rig, { where: "channel", transcripts: false });
+    const send = "send:" + ticket.channel_id;
+    rig.refusals.set(send, busy);
+    assert.deepEqual(answer(await act(rig, { number: 1, action: "move", to: "report" })), { done: PAGE.done.moved("Report a member") });
+    rig.refusals.delete(send);
+    if (change === "closed") {
+      assert.deepEqual(answer(await act(rig, { number: 1, action: "close", how: "now" })), { done: PAGE.done.closed });
+      assert.deepEqual([row(rig).status, row(rig).type], ["closed", "report"]);
+    } else {
+      assert.deepEqual(answer(await act(rig, { number: 1, action: "move", to: "appeal" })), { done: PAGE.done.movedKeepsName });
+      assert.deepEqual([row(rig).status, row(rig).type], ["open", "appeal"]);
+    }
+    const retry = await fireAgain(rig, "1:movedLine");
+    assert.deepEqual(calls(retry, "send"), []);
+  }
+});
+
+test("busy channel permissions refuse a move before renaming and a second press renames once", options, async (t) => {
+  server(t);
+  const twins = [];
+  for (const page of [false, true]) {
+    const rig = await fixture(t), { ticket } = await one(rig, { where: "channel" });
+    const before = snapshot(rig);
+    const move = () => page ? act(rig, { action: "move", number: 1, to: "report" }) : card(rig, ticket, "move", { values: ["report"] });
+    const permissions = "setPermissions:" + ticket.channel_id;
+    rig.refusals.set(permissions, busy);
+    const no = await move();
+    if (page) refused(no, PAGE.refusal.busy);
+    else assert.equal(no.outcome.ok, false);
+    assert.deepEqual(calls(no, "setPermissions").map((c) => c.args.slice(0, 3)), [
+      [ticket.channel_id, { role: REPORT }, { allow: ["view", "send", "history"] }],
+    ]);
+    for (const method of ["editChannel", "editThread", "send"]) assert.deepEqual(calls(no, method), []);
+    assert.deepEqual(snapshot(rig), before);
+    rig.refusals.delete(permissions);
+    const yes = await move();
+    ok(yes);
+    if (page) assert.deepEqual(answer(yes), { done: PAGE.done.moved("Report a member") });
+    assert.deepEqual(calls(yes, "editChannel").map((c) => c.args.slice(0, 2)), [[ticket.channel_id, { name: "report-1" }]]);
+    assert.equal(row(rig).type, "report");
+    const lines = postedLines(yes, ticket.channel_id);
+    assert.deepEqual(lines, [fillTemplate(TEXT.moved, { type: "Report a member" })]);
+    plain(lines[0]!);
+    twins.push(effect(rig, yes, ticket, "move", page));
+  }
+  assert.deepEqual(twins[1], twins[0]);
+});
+
+test("moving to the current type is done and leaves the ticket and Discord alone", options, async (t) => {
+  const rig = await fixture(t);
+  await one(rig);
+  const before = snapshot(rig), run = await act(rig, { action: "move", number: 1, to: "support" });
+  assert.deepEqual(answer(run), { done: PAGE.done.movedAlready("Support") });
+  assert.deepEqual(mutations(run), []);
+  assert.deepEqual(snapshot(rig), before);
+});
+
 test("the Ping me switch sets its submitted state and the card toggles on each press", options, async (t) => {
   const twins = [];
   for (const page of [false, true]) {
@@ -404,7 +579,10 @@ for (const update of [false, true])
         ok(run);
         const p = rig.query<any>("select * from tickets_panels")[0]!;
         assert.ok(p && p.version !== "old");
-        if (page) assert.deepEqual(answer(run), { done: update ? PAGE.done.updated : PAGE.done.posted });
+        if (page) {
+          assert.deepEqual(answer(run), { done: update ? PAGE.done.updated : PAGE.done.posted });
+          assert.deepEqual(channelChecks(run), []);
+        }
         if (posted) assert.equal(p.message_id, posted.panelId);
         const writes = mutations(run);
         assert.deepEqual(
@@ -446,6 +624,67 @@ test("saving or clearing the FAQ writes the same row as the setup card", options
   assert.deepEqual(twins[1], twins[0]);
 });
 
+test("a manager must see and read a newly selected FAQ channel before either FAQ change is saved", options, async (t) => {
+  server(t);
+  const rig = await fixture(t);
+  // What Discord says Bo holds (the harness answers it for the server and for any channel alike): Manage Server for the
+  // page, and View Channel and Read Message History for the FAQ channel's own check.
+  const holds = (...more: CommandPermission[]) => rig.inServer.set(G + ":" + BO.id, ["manageServer", ...more]);
+  holds("view", "history");
+  const faq = (text: string, channel?: string) =>
+    setup(rig, { action: "faq", faq: text, ...(channel ? { tickets_faqChannel: channel } : {}) }, "manager");
+  const storedText = () => rig.query<{ text: string }>("select text from tickets_faq where guild_id=?", G)[0]!.text;
+  const original = "Bring the receipt.";
+  assert.deepEqual(answer(await faq(original, LOG)), { done: PAGE.done.faqSaved(String(original.length)) });
+  const before = snapshot(rig);
+  const proposed = "Ask at the desk.";
+  const denied = async (line: string) => {
+    const no = await faq(proposed, FAQ);
+    refused(no, line);
+    assert.deepEqual(channelChecks(no), [[G, BO.id, FAQ]]);
+    assert.deepEqual(snapshot(rig), before);
+  };
+  for (const kept of ["history", "view"] as const) {
+    holds(kept);
+    await denied(PAGE.refusal.faqHidden);
+  }
+  holds("view", "history");
+  const lookup = "memberPermissions:" + FAQ;
+  rig.refusals.set(lookup, new Error("This server hasn't allowed Tickets to manage roles. Its link is off, so nobody can allow it there for now."));
+  await denied(PAGE.refusal.faqUnchecked);
+  rig.refusals.set(lookup, busy);
+  await denied(PAGE.refusal.busy);
+  rig.refusals.delete(lookup);
+  const accepted = await faq(proposed, FAQ);
+  assert.deepEqual(answer(accepted), { done: PAGE.done.faqSaved(String(proposed.length)) });
+  assert.deepEqual(channelChecks(accepted), [[G, BO.id, FAQ]]);
+  assert.deepEqual([saved(rig).faqChannel, storedText()], [FAQ, proposed]);
+  // The same channel again, or none: no channel check, so it saves even while Bo can't read it.
+  holds();
+  for (const [channel, text] of [[FAQ, "Go upstairs."], [undefined, "Ask downstairs."]] as const) {
+    const run = await faq(text, channel);
+    assert.deepEqual(answer(run), { done: PAGE.done.faqSaved(String(text.length)) });
+    assert.deepEqual(channelChecks(run), []);
+    assert.deepEqual([saved(rig).faqChannel, storedText()], [channel ?? null, text]);
+  }
+});
+
+test("returning the displayed FAQ keeps the original Discord text and an edit saves the new text as typed", options, async (t) => {
+  const rig = await fixture(t),
+    { cardId } = await panel(rig);
+  const raw = `See <#${FAQ}> or ask <@${BO.id}> about 123456789012345678.`;
+  ok(await rig.click("tickets:setup:faq", { messageId: cardId, modal: "tickets-faq", fields: { faq: raw } }));
+  const { faq_text } = await read(rig, "overview", { part: "setup" });
+  assert.equal(faq_text, "See #channel or ask @someone about someone.");
+  plain(faq_text);
+  const edited = `Ask <@!${CY.id}> instead.`;
+  for (const [faq, expected] of [[faq_text, raw], [edited, edited]]) {
+    const run = await setup(rig, { action: "faq", faq });
+    assert.deepEqual(answer(run), { done: PAGE.done.faqSaved(String(expected.length)) });
+    assert.deepEqual(rig.query("select text from tickets_faq where guild_id=?", G), [{ text: expected }]);
+  }
+});
+
 type Bad = {
   name: string;
   args: Args;
@@ -473,7 +712,6 @@ const bad: Bad[] = [
   { name: "taking one's own claim", args: { action: "take" }, text: R.yoursAlready, change: "claimed_by='" + ADA.id + "'" },
   { name: "unclaiming an unclaimed ticket", args: { action: "unclaim" }, text: R.nobodyHasIt },
   { name: "saving the same priority", args: { action: "priority", priority: 1 }, text: R.samePriority },
-  { name: "moving to the same type", args: { action: "move", to: "support" }, text: R.pickType },
   { name: "a second close request", args: { action: "close", how: "ask" }, text: R.askedAlready, change: "close_asked_at=1" },
   { name: "an expired reopen window", args: { action: "reopen" }, text: R.closedForGood, change: "status='closed', closed_at=1" },
   {
@@ -505,7 +743,13 @@ const bad: Bad[] = [
     name: "a busy thread",
     args: { action: "claim" },
     text: R.busy,
-    discord: ["editThread", "rate limited by Discord (try it again later)"],
+    discord: ["editThread", busy.message],
+  },
+  {
+    name: "a busy thread member addition during Claim",
+    args: { action: "claim" },
+    text: R.busy,
+    discord: ["addMember", busy.message],
   },
   { name: "a blank note", args: { action: "note", note: "   " }, text: R.writeNote },
   { name: "an incomplete page press", args: { action: "pings" }, text: R.reload },
@@ -864,7 +1108,7 @@ function checkWords(value: unknown, key = "") {
   if (typeof value !== "string") return;
   if (key === "handled_by" || key === "pinged") {
     assert.ok(
-      [PAGE.noRoles, PAGE.sameAsStaff, PAGE.ownerPinged].includes(value as typeof PAGE.noRoles) ||
+      [PAGE.noRoles, PAGE.sameAsStaff, PAGE.ownerPinged, PAGE.nobodyPinged].includes(value as typeof PAGE.noRoles) ||
         /^(?:<@&?\d{15,20}>)(?: <@&?\d{15,20}>)*$/.test(value),
       value,
     );

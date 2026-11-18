@@ -48,7 +48,7 @@ export function answer(run: Run) {
 export function plain(words: string) {
   assert.equal(typeof words, "string");
   assert.ok(words.trim().length > 0);
-  assert.doesNotMatch(words, /<[@#]|<t:|<\/|\d{15,}|[\x00-\x1f\x7f-\x9f\u200b-\u200f\u202a-\u202e\u2066-\u2069]/u);
+  assert.doesNotMatch(words, /<[@#]|<t:|<\/|<a?:|\d{15,}|[\x00-\x1f\x7f-\x9f\u061c\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]/u);
 }
 export function refused(run: Run, words: string) {
   assert.deepEqual([run.outcome.ok, run.outcome.reason, run.outcome.error], [false, "refused", words]);
@@ -74,16 +74,44 @@ export const settings = (rig: TemplateRig, values: Args, guild: string = G, modu
   );
 export const base = { logChannel: STAFF, transcriptChannel: LOG, staffRoles: [TEAM], team_report: [REPORT], ai: "off" };
 
+export function snapshot(rig: TemplateRig) {
+  return [
+    "tickets_tickets",
+    "tickets_state",
+    "tickets_pings",
+    "tickets_panels",
+    "tickets_faq",
+    "core_settings",
+    "core_problems",
+    "core_timers",
+    "core_queue",
+  ].map((table) => rig.query("select * from " + table + " order by rowid"));
+}
+
 export async function filesFor(change?: {
   flag?: "MEMBERS_MAY_ADD" | "TRANSCRIPT_DM" | "ROLE_PINGS";
+  pingUsers?: string[];
+  ownerFallback?: "no-staff-channel";
   probe?: boolean;
   storage?: "server" | "bot";
 }) {
   const { files, modules } = await assembleTemplate(["tickets"]);
+  const replaceConfig = (before: string, after: string) => {
+    const path = "lib/tickets/config.ts";
+    assert.ok(files[path]!.includes(before), before);
+    files[path] = files[path]!.replace(before, after);
+  };
   if (change?.flag) {
     const before = "export const " + change.flag + " = false;";
-    assert.ok(files["lib/tickets/config.ts"]!.includes(before));
-    files["lib/tickets/config.ts"] = files["lib/tickets/config.ts"]!.replace(before, before.replace("false", "true"));
+    replaceConfig(before, before.replace("false", "true"));
+  }
+  if (change?.pingUsers) {
+    const before = "export const PING_USERS: readonly string[] = [];";
+    replaceConfig(before, before.replace("= []", "= " + JSON.stringify(change.pingUsers)));
+  }
+  if (change?.ownerFallback) {
+    const before = 'export const OWNER_FALLBACK: "always" | "no-staff-channel" = "always";';
+    replaceConfig(before, before.replace('= "always"', "= " + JSON.stringify(change.ownerFallback)));
   }
   if (change?.probe) {
     files["lib/concierge/index.ts"] = `import { defineModule } from "../core/index.ts";
@@ -132,6 +160,7 @@ export function server(t: TestContext) {
   }));
   const host = RecordingDiscordHost.prototype;
   const get = host.getChannel,
+    permissions = host.memberPermissions,
     member = host.fetchMember;
   // The harness makes a fresh recording host per event. Remember channels it actually created so the
   // next event's editChannel can use the host's normal ownership and argument checks.
@@ -155,6 +184,14 @@ export function server(t: TestContext) {
     const found = await member.call(this, guild, id);
     const named = Object.values(PAGE_PEOPLE).find((p) => p.user.id === id);
     return { ...found, name: named?.user.name ?? found.name, ...members.get(id) };
+  });
+  // A channel of this inventory is the live host's: a member holds there what they hold in the server (no overwrites
+  // here), and another server's channel is refused. A test says what someone holds with rig.inServer.
+  t.mock.method(host, "memberPermissions", async function (this: RecordingDiscordHost, guild: string, user: string, channel: string | null) {
+    const found = channels.find((c) => c.id === channel);
+    if (!found) return permissions.call(this, guild, user, channel);
+    if (found.guild !== guild) throw new Error("ctx.discord.memberPermissions takes a channel of that server");
+    return permissions.call(this, guild, user, null);
   });
   return { members, channels };
 }
@@ -417,7 +454,8 @@ export async function seedBusyServer(rig: TemplateRig, options: { now?: number }
     { user: ADA, at: anchor - 3000 },
   );
   rig.addHistory(history.channel_id, "", { user: concierge, at: anchor - 2000 });
-  const attachment = rig.addHistory(history.channel_id, "Delivery receipt ".repeat(40), { user: people[0], at: anchor - 1000 });
+  const receipt = `Pick\u061c\u200b\u200c\u200d\u2060\u2061\u2062\u2063\u2064\ufeffup in <#${STAFF}> <t:1700000000:F> for ${BO.id}. `;
+  const attachment = rig.addHistory(history.channel_id, receipt + "Delivery receipt ".repeat(40), { user: people[0], at: anchor - 1000 });
   attachment.attachments = [
     { id: "710000000000000010", name: "receipt.txt", contentType: "text/plain", size: 64, url: "https://example.org/receipt.txt" },
   ];

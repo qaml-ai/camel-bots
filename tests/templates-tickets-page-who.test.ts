@@ -27,6 +27,7 @@ import {
   open,
   options,
   panel,
+  plain,
   read,
   refused,
   row,
@@ -237,6 +238,44 @@ test("the timed-out manager can read the reason and is refused before either met
       ["memberPermissions", "fetchMember"],
     );
     assert.deepEqual(run.sql, []);
+  }
+});
+
+test("a manager who opened or was added to a ticket cannot read its staff notes or closing summary", options, async (t) => {
+  const rig = await fresh(t),
+    { panelId, ticket } = await one(rig, {}, BO);
+  rig.roles.set(BO.id, new Set([TEAM]));
+  const other = await open(rig, panelId, CY);
+  const summary = "Staff confirmed the private account details.";
+  // Enough notes for another viewer to get the count as well as the newest fifteen.
+  const notes = Array.from({ length: 16 }, (_, i) => ({ by: ADA.id, name: ADA.name, at: Date.now() + i, text: "Staff note " + i }));
+  const hidden = (w: Record<string, any>, line: string) => {
+    assert.deepEqual(w.notes, []);
+    assert.equal(w.notes_hidden_line, line);
+    plain(w.notes_hidden_line);
+    for (const key of ["notes_line", "summary"]) assert.ok(!Object.hasOwn(w, key), key);
+    assert.doesNotMatch(JSON.stringify(w), /Staff note \d|private account details/);
+  };
+  for (const [number, line] of [[ticket.number, PAGE.notesHidden.opener], [other.number, PAGE.notesHidden.added]] as const) {
+    rig.exec("update tickets_tickets set notes=? where guild_id=? and number=?", JSON.stringify(notes), G, number);
+    if (number === other.number) {
+      const before = await read(rig, "ticket", { number }, "manager");
+      assert.deepEqual(before.notes.map((n: Args) => n.text), notes.slice(1).map((n) => n.text));
+      const added = answer(await act(rig, { action: "add", number, tickets_member: BO.id }));
+      assert.equal(added.done, PAGE.done.added);
+      plain(added.done);
+    }
+    hidden(await read(rig, "ticket", { number }, "manager"), line);
+    const closed = answer(await act(rig, { action: "close", number, how: "now" }));
+    assert.equal(closed.done, PAGE.done.closed);
+    plain(closed.done);
+    rig.exec("update tickets_tickets set summary=? where guild_id=? and number=?", summary, G, number);
+    hidden(await read(rig, "ticket", { number }, "manager"), line);
+    const owner = await read(rig, "ticket", { number });
+    assert.ok(!Object.hasOwn(owner, "notes_hidden_line"));
+    assert.deepEqual(owner.notes.map((n: Args) => n.text), notes.slice(1).map((n) => n.text));
+    assert.deepEqual([owner.notes_line, owner.summary], [PAGE.notesMore(15, 16), summary]);
+    for (const text of [owner.notes_line, owner.summary, ...owner.notes.map((n: Args) => n.text)]) plain(text);
   }
 });
 
