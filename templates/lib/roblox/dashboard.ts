@@ -67,15 +67,39 @@ function pageOf(args: Args): { limit: number; offset: number } {
 }
 
 
+/** The bot's own role's name (one Discord read), or "" when it can't be read. */
+async function botRoleName(ctx: Ctx, guild: string): Promise<string> {
+  return clean((await ctx.discord.botRole(guild).catch(() => null))?.name ?? "");
+}
+
+/** Update everyone's last summary: its counts, and how long ago it finished (`everyone_done_at`, kept since this page). */
+async function everyoneLast(ctx: Ctx, guild: string, text: string, now: number): Promise<string> {
+  const [done] = await ctx.sql.query<{ n: number }>("select n from roblox_counters where guild_id = ? and name = 'everyone_done_at'", guild);
+  const counts = clean(text, 500).replace(/^Update everyone finished\.\s*/i, "");
+  return clean(PAGE.everyoneLast(counts, done ? agoWords(now - done.n) : ""), 500);
+}
+
+/** What Let in anyway skips, in the words of the rule that holds them. */
+async function letInLine(ctx: Ctx, core: RobloxCore, guild: string, person: Person, settings: Values, name: string, group: string, now: number): Promise<string> {
+  if (person.flag === "young") {
+    const from = new Date(person.account_at + settings.minAge).toLocaleDateString("en-US", { month: "long", day: "numeric", timeZone: await core.timezone(guild) });
+    return PAGE.letIn.young(daysOld(person, now), from);
+  }
+  if (person.flag === "group") return PAGE.letIn.group(group);
+  if (person.flag === "banned") return PAGE.letIn.banned;
+  return PAGE.letIn.shared(name, await otherName(ctx, guild, person), `@${clean(person.roblox_name)}`);
+}
+
 function rankingOf(key: KeyState, core: RobloxCore, now: number): Row {
   const state = key.state === "badName" || key.state === "missing" ? "noKey" : key.state;
   const line = key.state === "off" ? PAGE.key.off : key.state === "noGroup" ? PAGE.key.noGroup(cmd(core, "setup"))
     : key.state === "badName" ? PAGE.key.badName : key.state === "missing" ? PAGE.key.missing(key.name!)
     : key.state === "unknown" ? PAGE.key.unknown(key.name!) : key.state === "paused" ? PAGE.key.paused(agoWords(now - key.pausedAt!))
-    : key.state === "refused" ? PAGE.key.refused(agoWords(now - key.refusedAt!)) : PAGE.key.seen(key.name!, agoWords(now - key.seenAt!));
-  return { state: key.state, text: PAGE.ranking[state], hint: PAGE.rankingHint[state], line: clean(line, 500),
-    ...(key.workedAt ? { worked_line: clean(PAGE.key.worked(agoWords(now - key.workedAt)), 500) } : {}),
-    ...(["missing", "unknown", "refused"].includes(key.state) ? { steps_line: PAGE.key.steps } : {}) };
+    : key.state === "refused" ? PAGE.key.refused(agoWords(now - key.refusedAt!))
+    : key.workedAt ? PAGE.key.ready(agoWords(now - key.workedAt)) : PAGE.key.readyUnused;
+  const hint = key.state === "ready" && key.workedAt ? PAGE.workedHint(agoWords(now - key.workedAt)) : PAGE.rankingHint[state];
+  return { state: key.state, text: PAGE.ranking[state], hint, line: clean(line, 500),
+    ...(["missing", "unknown", "refused"].includes(key.state) && key.name ? { steps_line: PAGE.key.steps(key.name) } : {}) };
 }
 
 function gameOf(server: Server, settings: Values): Row {
@@ -121,8 +145,8 @@ async function overview(_args: Args, who: PageCaller, ctx: Ctx, core: RobloxCore
   const key = await keyState(ctx, guild, settings, now), problems: Problems = {};
   if (key.state === "refused") problems.key = PAGE.key.refused(agoWords(now - key.refusedAt!));
   if (key.state === "paused") problems.key = PAGE.key.paused(agoWords(now - key.pausedAt!));
-  for (const { purpose } of await core.problems(guild)) {
-    if (purpose === "roblox-roles") problems.roles = PAGE.problem.roles;
+  for (const { purpose, at } of await core.problems(guild)) {
+    if (purpose === "roblox-roles") problems.roles = clean(PAGE.problem.roles(agoWords(now - at), await botRoleName(ctx, guild)), 500);
     else if (purpose.startsWith("roblox-bind:")) problems.bind = clean(PAGE.problem.bind(cmd(core, "setup")), 500);
     else if (purpose === "roblox-group") problems.group = clean(PAGE.problem.group(cmd(core, "setup")), 500);
     else if (purpose === "roblox-game" || purpose === "game") problems.game = PAGE.problem.game;
@@ -138,7 +162,7 @@ async function overview(_args: Args, who: PageCaller, ctx: Ctx, core: RobloxCore
     ...(Object.keys(problems).length ? { problems } : {}), ...(running ? { everyone: { done: running.done, total: running.total } } : {}),
     everyone_line: clean(PAGE.everyoneLine(counts?.everyone ?? 0), 500), can_everyone: Boolean(server.setup_at && !running),
     ...(await core.raid.get(guild) ? { raid_line: PAGE.everyoneRaid } : {}),
-    ...(server.everyone_last ? { everyone_last: clean(PAGE.everyoneLast(clean(server.everyone_last, 500)), 500) } : {}),
+    ...(server.everyone_last ? { everyone_last: await everyoneLast(ctx, guild, server.everyone_last, now) } : {}),
     group_line: clean(settings.group > 0 ? PAGE.groupNow(group, cmd(core, "setup")) : PAGE.noGroupNow(cmd(core, "setup")), 500),
     help_line: clean(PAGE.help(cmd(core, "setup")), 500),
   };
@@ -150,16 +174,18 @@ function rankOf(person: Person, settings: Values, group: string): string | undef
   return person.main_rank === 0 ? PAGE.notIn(group) : PAGE.notRead;
 }
 
-/** The list's Rank cell: short, as a long group name would wrap every row; the window says which group. */
-const rankCell = (person: Person, settings: Values, group: string) => person.main_rank === 0 && settings.group > 0 ? PAGE.status.notIn : rankOf(person, settings, group);
+/** The list's Rank cell: left empty when the Status tag says they aren't in the group (the window names it). */
+const rankCell = (person: Person, settings: Values, group: string) => person.main_rank === 0 ? undefined : rankOf(person, settings, group);
 
 function memberRow(person: Person, settings: Values, group: string): Row {
   const rank = rankCell(person, settings, group);
   const status = person.flag === "unlinked" ? "kept" : held(person) ? "held" : person.flag && person.allowed_by ? "allowed"
     : person.main_rank === 0 && settings.group > 0 ? "notIn" : "linked";
   const tone = status === "kept" || status === "notIn" ? "muted" : status === "held" ? "warning" : status === "linked" ? "success" : "default";
+  // A held member's tag is the reason itself, so the list answers "who is held back, and why".
+  const tag = status === "held" ? PAGE.heldTag[person.flag!]! : PAGE.status[status];
   return { id: person.user_id, user_id: person.user_id, name: clean(person.dname) || PAGE.member,
-    roblox_name: `@${clean(person.roblox_name)}`, ...(rank ? { rank: clean(rank, 500) } : {}), status: PAGE.status[status], tone,
+    roblox_name: `@${clean(person.roblox_name)}`, ...(rank ? { rank: clean(rank, 500) } : {}), status: tag, tone,
     ...(person.checked_at > 0 ? { checked_at: person.checked_at } : {}) };
 }
 
@@ -169,7 +195,7 @@ async function otherName(ctx: Ctx, guild: string, person: Person): Promise<strin
 }
 
 /** These stored ranks only hide choices. The press asks Roblox and canRank again before setting one. */
-async function knownRanks(ctx: Ctx, guild: string, group: number, current: number, ceiling: number): Promise<RankChoice[]> {
+async function knownRanks(ctx: Ctx, guild: string, group: number, current: number, ceiling: number): Promise<{ choices: RankChoice[]; first?: number }> {
   const rows = await ctx.sql.query<{ rank: number; name: string }>(
     `select rank, max(name) as name from (
        select main_rank as rank, json_extract(ranks, ?) as name from roblox_people where guild_id = ? and status = 'linked'
@@ -177,8 +203,11 @@ async function knownRanks(ctx: Ctx, guild: string, group: number, current: numbe
        union all select from_rank as rank, from_name as name from roblox_ranks where guild_id = ? and group_id = ?
      ) where rank between 1 and 254 and rank <> ? and rank < ? group by rank order by abs(rank - ?), rank desc limit 25`,
     `$."${group}"[1]`, guild, guild, group, guild, group, current, ceiling, current);
-  // Nearest their rank first, as the rank card's pick lists them: a pick left as it opens is one step, never the top.
-  return rows.map(row => ({ label: PAGE.rank(clean(row.name ?? ""), row.rank), value: row.rank }));
+  // The 25 nearest their rank, shown as the group's ladder (highest first); the pick opens on the nearest rank above
+  // theirs (else the nearest below), so a pick left as it opens is one step, never the top.
+  const choices = [...rows].sort((a, b) => b.rank - a.rank).map(row => ({ label: PAGE.rank(clean(row.name ?? ""), row.rank), value: row.rank }));
+  const first = rows.find(row => row.rank > current)?.rank ?? rows[0]?.rank;
+  return { choices, ...(first !== undefined ? { first } : {}) };
 }
 
 async function personDetail(person: Person, who: PageCaller, ctx: Ctx, core: RobloxCore, settings: Values, group: string): Promise<PersonView> {
@@ -202,7 +231,7 @@ async function personDetail(person: Person, who: PageCaller, ctx: Ctx, core: Rob
     } else if (person.flag === "group") detail.why_line = clean(PAGE.why.group(group), 500);
     else if (person.flag === "banned") detail.why_line = PAGE.why.banned;
     else detail.why_line = clean(PAGE.why.shared(await otherName(ctx, guild, person)), 500);
-    detail.let_in_line = clean(PAGE.letInLine(name, PAGE.rule[person.flag!]), 500);
+    detail.let_in_line = clean(await letInLine(ctx, core, guild, person, settings, name, group, now), 500);
   }
   if (person.flag && person.flag !== "unlinked" && person.allowed_by) {
     const staff = clean((await getPerson(ctx, guild, person.allowed_by))?.dname ?? "") || PAGE.aStaffMember;
@@ -217,11 +246,13 @@ async function personDetail(person: Person, who: PageCaller, ctx: Ctx, core: Rob
     else if (person.main_rank < 1) reason = PAGE.cantRank.notIn(name, group);
     else if (person.main_rank >= 255) reason = PAGE.cantRank.owner;
     else {
-      const mine = await getPerson(ctx, guild, viewer);
-      const ceiling = mine?.status === "linked" && mine.main_rank >= 1 ? mine.main_rank : 255;
-      const choices = await knownRanks(ctx, guild, settings.group, person.main_rank, ceiling);
+      // The viewer's own stored rank only hides choices (and is said only when known): the press reads it from Roblox.
+      const mine = await getPerson(ctx, guild, viewer), known = mine?.status === "linked" && mine.main_rank >= 1 && mine.main_rank < 255 ? mine : null;
+      const { choices, first } = await knownRanks(ctx, guild, settings.group, person.main_rank, known ? known.main_rank : 255);
+      const yours = known ? ` ${PAGE.yourRank(rankOf(known, settings, group) ?? "")}` : "";
       if (!choices.length) reason = PAGE.cantRank.noRanks;
-      else Object.assign(detail, { can_rank: true, rank_choices: choices, rank_now_line: clean(PAGE.rankNow(name, rank, group), 500) });
+      else Object.assign(detail, { can_rank: true, rank_choices: choices, ...(first !== undefined ? { rank_default: first } : {}),
+        rank_now_line: clean(`${PAGE.rankNow(name, rank)}${yours}`, 500) });
     }
     if (reason) missing.push(reason);
   }
@@ -267,24 +298,32 @@ async function binds(_args: Args, who: PageCaller, ctx: Ctx, core: RobloxCore): 
      from roblox_people, json_each(roblox_people.ranks) where guild_id = ? and status = 'linked' and (flag is null or allowed_by <> '') group by 1, 2`, guild);
   const [linked] = await ctx.sql.query<{ n: number }>("select count(*) as n from roblox_people where guild_id = ? and status = 'linked' and (flag is null or allowed_by <> '')", guild);
   let below = 0, deleted = 0;
+  const botName = clean(bot?.name ?? "");
   const rows = binds.map((bind): Row => {
     const members = bind.kind === "linked" ? linked?.n ?? 0 : histogram.filter(row => Number(row.group_id) === bind.group_id &&
       (bind.kind === "guest" ? row.rank === 0 : row.rank >= 1 && (bind.kind === "group" || row.rank >= bind.min_rank && row.rank <= bind.max_rank)))
       .reduce((n, row) => n + row.n, 0);
-    const row: Row = { id: bind.id, what: clean(bindText({ ...bind, group_name: clean(bind.group_name) }, settings.group), 120), role_id: bind.role_id, members };
+    // One rank of the server's group says its name, as the Members list does; ranges and the rest as setup says them.
+    const named = bind.kind === "rank" && bind.min_rank === bind.max_rank && bind.group_id === settings.group
+      ? histogram.find(row => Number(row.group_id) === bind.group_id && row.rank === bind.min_rank && row.name) : undefined;
+    const what = bind.kind === "linked" ? PAGE.linkedRow : named ? PAGE.rank(clean(named.name), bind.min_rank) : bindText({ ...bind, group_name: clean(bind.group_name) }, settings.group);
+    const row: Row = { id: bind.id, what: clean(what, 120), role_id: bind.role_id, members };
     const role = roles?.find(role => role.id === bind.role_id), powers = dangerousPowers(role);
     if (roles && !role) { deleted++; Object.assign(row, { problem: PAGE.roleTag.deleted, tone: "danger" }); }
     else if (role && bot && role.position >= bot.position) { below++; Object.assign(row, { problem: PAGE.roleTag.above, tone: "warning" }); }
     else if (powers.length) Object.assign(row, { problem: PAGE.gives(joinList(powers)), tone: "warning" });
     return row;
   });
+  // A check stored "a role was refused", and the live read finds every bound role below the bot now: the roles were moved.
+  const fixed = Boolean(roles && bot && !below && (await core.problems(guild)).some(problem => problem.purpose === "roblox-roles"));
   const unbound = settings.group > 0 ? histogram.filter(row => Number(row.group_id) === settings.group && row.rank >= 1 && row.rank <= 254 &&
     !binds.some(bind => bind.kind === "rank" && bind.group_id === settings.group && row.rank >= bind.min_rank && row.rank <= bind.max_rank))
     .sort((a, b) => b.rank - a.rank) : [];
   return {
     rows, about_line: clean(PAGE.bindsAbout(cmd(core, "setup")), 500), ...(!binds.length ? { empty_line: clean(PAGE.noBinds(cmd(core, "setup")), 500) } : {}),
-    ...((below || deleted || !roles) ? { problems: {
-      ...(below ? { below: PAGE.belowBot(below) } : {}), ...(deleted ? { deleted: clean(PAGE.deletedRoles(deleted, cmd(core, "setup")), 500) } : {}),
+    ...((below || deleted || !roles || fixed) ? { problems: {
+      ...(below ? { below: clean(PAGE.belowBot(below, botName), 500) } : {}), ...(deleted ? { deleted: clean(PAGE.deletedRoles(deleted, cmd(core, "setup")), 500) } : {}),
+      ...(fixed ? { fixed: clean(PAGE.fixedNow(botName), 500) } : {}),
       ...(!roles ? { unread: PAGE.rolesUnread } : {}),
     } } : {}),
     ...(!core.module("verification") && settings.linkedRole ? { linked_role: settings.linkedRole } : {}),
@@ -325,11 +364,11 @@ async function ranks(args: Args, who: PageCaller, ctx: Ctx, core: RobloxCore): P
     const application = /^applications:(\d+)$/.exec(row.by);
     const by = /^\d+$/.test(row.by) ? PAGE.byStaff(clean(staff.find(person => person.user_id === row.by)?.dname ?? "") || PAGE.aStaffMember)
       : application ? PAGE.byApp(application[1]) : !row.by ? PAGE.byRoblox : PAGE.byBot;
-    const group = clean(binds.find(bind => bind.group_id === row.group_id && clean(bind.group_name))?.group_name ?? "") || `group ${row.group_id}`;
-    return { id: row.n, name: discord || (roblox ? `@${roblox}` : clean(PAGE.robloxAccount(row.roblox_id), 60)),
-      ...(discord && roblox ? { roblox_name: `@${roblox}` } : {}), tag: up ? PAGE.up : PAGE.down, tone: up ? "success" : "warning",
+    const group = clean(binds.find(bind => bind.group_id === row.group_id && clean(bind.group_name))?.group_name ?? "");
+    return { id: row.n, name: discord || (roblox ? `@${roblox}` : PAGE.notHere),
+      ...(discord && roblox ? { roblox_name: `@${roblox}` } : !discord && !roblox ? { roblox_name: PAGE.robloxAccount(row.roblox_id) } : {}), tag: up ? PAGE.up : PAGE.down, tone: up ? "success" : "warning",
       change: PAGE.change(clean(row.from_name) || "Guest", clean(row.to_name) || "Guest"), by: clean(by, 500), at: row.at,
-      ...(row.group_id !== settings.group ? { group: clean(PAGE.inGroup(group), 500) } : {}), ...(row.reason ? { reason: clean(row.reason, 300) } : {}) };
+      ...(row.group_id !== settings.group ? { group: group ? clean(PAGE.inGroup(group), 500) : PAGE.previousGroup } : {}), ...(row.reason ? { reason: clean(row.reason, 300) } : {}) };
   });
   return { rows, total: count?.n ?? 0 };
 }
@@ -511,7 +550,7 @@ const memberOutput: JsonSchema = object({
 }, ["id", "user_id", "name", "roblox_name", "status", "tone"]);
 const personOutput: JsonSchema = object({
   ...fields(string, "account rank_line why_line allowed_line let_in_line rank_now_line missing_line"),
-  ...fields(integer, "linked_at checked_at made_at"), ...fields(boolean, "can_update can_let_in can_rank"),
+  ...fields(integer, "linked_at checked_at made_at rank_default"), ...fields(boolean, "can_update can_let_in can_rank"),
   rank_choices: { type: "array", items: object({ label: string, value: rankNumber }) },
 }, ["account", "rank_line", "can_update", "can_let_in", "can_rank"]);
 const settingsOutput: JsonSchema = object({
@@ -522,14 +561,14 @@ const settingsOutput: JsonSchema = object({
 const overviewOutput: JsonSchema = object({
   ...fields(integer, "linked held ranked_week"), ...fields(string, "setup_line everyone_line raid_line everyone_last group_line help_line"), can_everyone: boolean,
   ranking: object({ state: oneOf("off", "noGroup", "badName", "missing", "unknown", "paused", "refused", "ready"),
-    ...fields(string, "text hint line worked_line steps_line") }, ["state", "text", "hint", "line"]),
+    ...fields(string, "text hint line steps_line") }, ["state", "text", "hint", "line"]),
   problems: object(fields(string, "key roles bind group game nick log rank_log"), []),
   everyone: object(fields(integer, "done total")), settings: settingsOutput,
   game: object({ can_post: boolean, ...fields(string, "none_line name shown_line channel_id message_id post_line"), ...fields(integer, "playing visits favorites peak") }, ["can_post"]),
 }, ["linked", "held", "ranked_week"]);
 const bindsOutput: JsonSchema = object({
   rows: { type: "array", items: object({ id: integer, members: integer, ...fields(string, "what role_id problem tone") }, ["id", "what", "role_id", "members"]) },
-  ...fields(string, "about_line empty_line linked_role unbound_more"), problems: object(fields(string, "below deleted unread"), []),
+  ...fields(string, "about_line empty_line linked_role unbound_more"), problems: object(fields(string, "below deleted unread fixed"), []),
   unbound: { type: "array", items: object({ id: integer, rank: string, members: integer }) },
 }, ["rows"]);
 const rankOutput: JsonSchema = object({ id: integer, at: integer, ...fields(string, "name roblox_name tag tone change by group reason") },

@@ -8,7 +8,7 @@ import { card, escapeMarkdown, idParts, isBusy, privately, userMention, type Job
 import { NAME_REFRESH, SWEEP_PER_HOUR, TEXT } from "./config.ts";
 import type { RobloxCore } from "./settings.ts";
 import { countLinked, getServer, knownUsers, linkedUsers, updateServer } from "./store.ts";
-import { isRobloxBusy, logLine, staffPress } from "./reads.ts";
+import { isRobloxBusy, logLine, markCounter, staffPress } from "./reads.ts";
 import { staffReason } from "./requirements.ts";
 import { checkMember, type Checked } from "./sync.ts";
 import { changesText, show } from "./views.ts";
@@ -93,6 +93,8 @@ export async function everyoneClick(event: InteractionEvent, ctx: Ctx, core: Rob
 export async function startEveryone(ctx: Ctx, core: RobloxCore, guild: string, caller: string): Promise<{ ok: true; total: number } | { ok: false; done: number; total: number }> {
   const running = progressOf((await getServer(ctx, guild)).everyone);
   if (running) return { ok: false, done: running.done, total: running.total };
+  // Every member is checked again, so a stored "role refused" is cleared: a role still above the bot sets it again.
+  await core.problem(guild, "roblox-roles", null);
   const users = await linkedUsers(ctx, guild);
   const scan = (await hasMembersIntent(ctx, guild)) ? "0" : null;
   await updateServer(ctx, guild, { everyone: JSON.stringify({ by: caller, at: Date.now(), total: users.length, done: 0, changed: 0, left: 0, unlinked: 0, scan } satisfies Progress) });
@@ -148,6 +150,7 @@ export async function finishIfDone(ctx: Ctx, core: RobloxCore, guild: string): P
   if (!progress || (!over && Date.now() - progress.at < 86_400_000)) return;
   const text = TEXT.everyoneDone(progress.done, progress.changed, progress.left, progress.unlinked);
   await updateServer(ctx, guild, { everyone: "", everyone_last: text });
+  await markCounter(ctx, guild, "everyone_done_at");
   await logLine(core, guild, (await core.settings(guild)).logChannel, text);
 }
 

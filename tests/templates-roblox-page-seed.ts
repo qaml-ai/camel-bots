@@ -3,6 +3,7 @@
 import { RecordingDiscordHost } from "../src/app/preview.ts";
 import type { SqlValue } from "../src/types.ts";
 import { IDS, type TemplateRig } from "./template-harness.ts";
+import { TEXT } from "../templates/lib/roblox/config.ts";
 import { bind, DAY, GROUP, HOUR, LOG, ok, RANKS, RANKS_IN_GROUP, ROLE, setCore, setRoblox, type FakeRoblox } from "./templates-roblox-rig.ts";
 
 export const MODERATOR = "100000000000000011";
@@ -22,14 +23,17 @@ const discordNames = new Map<string, string>();
 export const scaleMemberId = (n: number, guild: string = IDS.guildA) => String((guild === IDS.guildA ? 510000000000000000n : 520000000000000000n) + BigInt(n));
 const seedId = (n: number, guild: string) => String((guild === IDS.guildA ? 310000000000000000n : 320000000000000000n) + BigInt(n));
 const rankName = (rank: number) => RANKS_IN_GROUP.find(([n]) => n === rank)![1];
+/** Promotions and demotions up and down the group's ladder, for the rank log. */
+const LADDER: ReadonlyArray<readonly [number, number]> = [[1, 10], [10, 40], [40, 50], [50, 60], [60, 200], [200, 60], [50, 40], [10, 1]];
 
 /** The preview otherwise knows only Moderator and Member. Restore these two methods after each test file. */
-export function installPageDiscord(): () => void {
+/** `positions`: a role's place in the server's order (1 unless given), to put one above the bot's role. */
+export function installPageDiscord(positions: Readonly<Record<string, number>> = {}): () => void {
   const host = RecordingDiscordHost.prototype, listRoles = host.listRoles, fetchMember = host.fetchMember;
   host.listRoles = async function (guild) {
     const roles = await listRoles.call(this, guild);
     return [...roles, ...Object.entries(ROLE_NAMES).map(([id, name]) => ({
-      id, name, color: 0, position: 1, hoist: false, mentionable: false, managed: false, permissions: [],
+      id, name, color: 0, position: positions[id] ?? 1, hoist: false, mentionable: false, managed: false, permissions: [],
     }))];
   };
   host.fetchMember = async function (guild, user) {
@@ -64,7 +68,7 @@ export async function seedRobloxServer(rig: TemplateRig, roblox: FakeRoblox, opt
   rig.roles.set(IDS.bo, new Set([MODERATOR]));
   rig.execIn(guild, `insert into roblox_servers (guild_id, setup_at, setup_by, group_name, game_universe, game_place, game_name,
     game_shown, game_message, everyone_last) values (?, ?, ?, 'Ace Military', 1204, 5678, 'Ace Military: Fort Hood RP', ?, ?, ?)`,
-  guild, SEED_AT - 20 * DAY, IDS.ada, "1204|2318442|18442|2026-11-01T00:00:00Z|1530", GAME_MESSAGE, "30 checked; 4 updated.");
+  guild, SEED_AT - 20 * DAY, IDS.ada, "1204|2318442|18442|2026-11-01T00:00:00Z|1530", GAME_MESSAGE, TEXT.everyoneDone(30, 4, 0, 0));
   for (const [min_rank, role_id] of [[1, ROLE.recruit], [10, ROLE.private], [50, ROLE.sergeant], [60, ROLE.staffSergeant]] as const) bind(rig, { min_rank, role_id }, guild);
   bind(rig, { kind: "linked", group_id: 0, group_name: "", role_id: ROLE.linked }, guild);
   bind(rig, { min_rank: 200, role_id: DELETED_ROLE }, guild);
@@ -104,14 +108,14 @@ export async function seedRobloxServer(rig: TemplateRig, roblox: FakeRoblox, opt
   const ranks: SeedRank[] = Array.from({ length: 40 }, (_, i) => {
     const p = people[2 + i % 28]!;
     return { id: i + 1, user: i === 38 ? left : i === 36 ? "" : p.id, roblox: i === 38 ? 9098 : p.roblox,
-      group: i === 37 ? 777 : GROUP, from: i % 2 ? 50 : 10, to: i % 2 ? 10 : 50,
+      group: i === 37 ? 777 : GROUP, from: LADDER[i % LADDER.length]![0], to: LADDER[i % LADDER.length]![1],
       by: [IDS.ada, IDS.bo, "applications:12", "", "training"][i % 5]!,
       reason: i === 39 ? "Completed training. ".padEnd(300, "x") : i % 5 === 3 ? "" : `Patrol review ${i + 1}`,
-      at: SEED_AT - i * HOUR };
+      at: SEED_AT - (39 - i) * HOUR };
   });
   for (const r of ranks) rig.execIn(guild, `insert into roblox_ranks (guild_id, n, roblox_id, user_id, group_id, from_rank, from_name, to_rank, to_name, by, reason, at)
     values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, guild, r.id, r.roblox, r.user, r.group, r.from, rankName(r.from), r.to, rankName(r.to), r.by, r.reason, r.at);
-  for (const [name, n] of [["rank", 40], ["bind", 6]] as const) rig.execIn(guild, "insert into roblox_counters (guild_id, name, n) values (?, ?, ?)", guild, name, n);
+  for (const [name, n] of [["rank", 40], ["bind", 6], ["everyone_done_at", SEED_AT - 2 * DAY]] as const) rig.execIn(guild, "insert into roblox_counters (guild_id, name, n) values (?, ?, ?)", guild, name, n);
   return { guild, people, ranks, plain: people[2]!, young: people[3]!, group: people[4]!, banned: people[5]!, shared: people[6]!, holder: people[7]!,
     allowed: people[8]!, unlinked: people[9]!, notIn: people[10]!, owner: people[0]!, manager: people[1]!, left, missing };
 }

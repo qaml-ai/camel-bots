@@ -27,8 +27,9 @@ const rankName = (rank: number) => RANKS_IN_GROUP.find(([n]) => n === rank)![1];
 const isHeld = (p: SeedPerson) => p.flag !== null && p.flag !== "unlinked" && !p.allowedBy;
 const memberRow = (p: SeedPerson) => {
   const status = p.flag === "unlinked" ? "kept" : isHeld(p) ? "held" : p.flag && p.allowedBy ? "allowed" : p.rank === 0 ? "notIn" : "linked";
-  return { id: p.id, user_id: p.id, name: p.name, roblox_name: `@${p.username}`, rank: p.rank ? PAGE.rank(rankName(p.rank), p.rank) : PAGE.status.notIn,
-    status: PAGE.status[status], tone: status === "kept" || status === "notIn" ? "muted" : status === "held" ? "warning" : status === "linked" ? "success" : "default", checked_at: p.checkedAt };
+  // A held member's tag is the reason; the Rank cell is empty when the tag says they aren't in the group.
+  return { id: p.id, user_id: p.id, name: p.name, roblox_name: `@${p.username}`, ...(p.rank ? { rank: PAGE.rank(rankName(p.rank), p.rank) } : {}),
+    status: status === "held" ? PAGE.heldTag[p.flag!] : PAGE.status[status], tone: status === "kept" || status === "notIn" ? "muted" : status === "held" ? "warning" : status === "linked" ? "success" : "default", checked_at: p.checkedAt };
 };
 const sortedMembers = (people: SeedPerson[]) => [...people].sort((a, b) => Number(isHeld(b)) - Number(isHeld(a)) || b.linkedAt - a.linkedAt || a.id.localeCompare(b.id));
 
@@ -51,18 +52,17 @@ const shown = (v: PageValue) => "lit" in v ? v.lit : "row" in v ? `row.${v.row.j
 
 test("overview: the four tiles, game snapshot, settings, group, help and Update everyone", options, async () => {
   const { rig, seed } = await board();
-  const worked = Math.max(...seed.ranks.filter(r => r.by).map(r => r.at));
   const answer = await read(rig, "overview");
   assert.deepEqual(answer, {
     linked: 29, held: 4, ranked_week: 40,
     ranking: { state: "unknown", text: PAGE.ranking.unknown, hint: PAGE.rankingHint.unknown, line: PAGE.key.unknown("ROBLOX_API_KEY"),
-      worked_line: PAGE.key.worked(agoWords(Date.now() - worked)), steps_line: PAGE.key.steps },
+      steps_line: PAGE.key.steps("ROBLOX_API_KEY") },
     game: { can_post: false, name: PAGE.gameName("Ace Military: Fort Hood RP"), playing: 1204, visits: 2318442, favorites: 18442, peak: 1530,
       shown_line: PAGE.shown, channel_id: GAME_CHANNEL, message_id: GAME_MESSAGE },
     settings: { ranking: true, linked_role_used: true, linked_role: ROLE.linked, min_age: 30 * DAY, must_be_in_group: true, one_account: true,
       check_every: 12 * 3_600_000, take_roles: true, on_unlink: "keep", log_channel: LOG, rank_log: RANKS, show_roblox_changes: true,
       rank_roles: [], rank_from_applications: false, game: "1204", game_channel: GAME_CHANNEL },
-    everyone_line: PAGE.everyoneLine(30), can_everyone: true, everyone_last: PAGE.everyoneLast("30 checked; 4 updated."),
+    everyone_line: PAGE.everyoneLine(30), can_everyone: true, everyone_last: PAGE.everyoneLast("30 checked, 4 changed, 0 left the group, 0 unlinked.", agoWords(2 * DAY)),
     group_line: PAGE.groupNow("Ace Military", "roblox setup"), help_line: PAGE.help("roblox setup"),
   });
 });
@@ -89,21 +89,25 @@ test("the member window: each hold, staff exception, kept unlink and ordinary me
   const { rig, seed } = await board();
   for (const p of [seed.young, seed.group, seed.banned, seed.shared, seed.allowed, seed.unlinked, seed.plain]) {
     const rank = p.rank ? PAGE.rank(rankName(p.rank), p.rank) : PAGE.notIn("Ace Military");
-    // Nearest their rank first, ties higher first (the rank card's order).
-    const choices = [200, 60, 50, 40, 10, 1].filter(n => n !== p.rank).sort((a, b) => Math.abs(a - p.rank) - Math.abs(b - p.rank) || b - a)
-      .map(value => ({ label: PAGE.rank(rankName(value), value), value }));
+    // The group's ladder, highest first; the pick opens on the nearest rank above theirs (else the nearest below).
+    // Ada, who looks, holds the owner's rank (255): no ceiling, and "Your rank" isn't said.
+    const ladder = [200, 60, 50, 40, 10, 1].filter(n => n !== p.rank);
+    const choices = ladder.map(value => ({ label: PAGE.rank(rankName(value), value), value }));
+    const first = [...ladder].reverse().find(n => n > p.rank) ?? ladder.find(n => n < p.rank);
     const detail: Answer = { account: PAGE.account(p.display, p.username), rank_line: rank,
       can_update: true, can_let_in: Boolean(isHeld(p)), can_rank: p.rank > 0 && p.flag !== "unlinked",
       linked_at: p.linkedAt, checked_at: p.checkedAt, made_at: p.madeAt };
     // Someone who unlinked has no account to rank: no Change rank, and their why_line says they unlinked.
     if (p.flag === "unlinked") { /* nothing about ranks */ }
-    else if (p.rank) Object.assign(detail, { rank_choices: choices, rank_now_line: PAGE.rankNow(p.name, rank, "Ace Military") });
+    else if (p.rank) Object.assign(detail, { rank_choices: choices, rank_default: first, rank_now_line: PAGE.rankNow(p.name, rank) });
     else detail.missing_line = PAGE.cantRank.notIn(p.name, "Ace Military");
     if (isHeld(p)) {
       const from = new Date(p.madeAt + 30 * DAY).toLocaleDateString("en-US", { month: "long", day: "numeric", timeZone: "UTC" });
       detail.why_line = p.flag === "young" ? PAGE.why.young(Math.floor((Date.now() - p.madeAt) / DAY), 30, from)
         : p.flag === "group" ? PAGE.why.group("Ace Military") : p.flag === "banned" ? PAGE.why.banned : PAGE.why.shared(seed.holder.name);
-      detail.let_in_line = PAGE.letInLine(p.name, PAGE.rule[p.flag!]);
+      detail.let_in_line = p.flag === "young" ? PAGE.letIn.young(Math.floor((Date.now() - p.madeAt) / DAY), from)
+        : p.flag === "group" ? PAGE.letIn.group("Ace Military") : p.flag === "banned" ? PAGE.letIn.banned
+        : PAGE.letIn.shared(p.name, seed.holder.name, `@${p.username}`);
     }
     if (p.allowedBy) detail.allowed_line = PAGE.allowed(PAGE.rule[p.flag!], "Ada");
     if (p.flag === "unlinked") detail.why_line = PAGE.why.unlinked;
@@ -116,7 +120,9 @@ test("binds: every role, matching members, the deleted role, and ranks without a
   const eligible = seed.people.filter(p => !p.flag || p.allowedBy);
   const binds = [[5, 0, ROLE.linked], [6, 200, DELETED_ROLE], [4, 60, ROLE.staffSergeant], [3, 50, ROLE.sergeant], [2, 10, ROLE.private], [1, 1, ROLE.recruit]] as const;
   assert.deepEqual(await read(rig, "binds"), {
-    rows: binds.map(([id, rank, role_id]) => ({ id, role_id, what: rank ? TEXT.bindRange(rank, rank, "") : TEXT.bindLinked,
+    // One rank says its name when a member here holds it (Lieutenant, 200, is only in the rank log, so stays "Rank 200").
+    rows: binds.map(([id, rank, role_id]) => ({ id, role_id,
+      what: !rank ? PAGE.linkedRow : eligible.some(p => p.rank === rank) ? PAGE.rank(rankName(rank), rank) : TEXT.bindRange(rank, rank, ""),
       members: rank ? eligible.filter(p => p.rank === rank).length : eligible.length,
       ...(role_id === DELETED_ROLE ? { problem: PAGE.roleTag.deleted, tone: "danger" } : {}) })),
     about_line: PAGE.bindsAbout("roblox setup"), problems: { deleted: PAGE.deletedRoles(1, "roblox setup") }, linked_role: ROLE.linked,
@@ -129,9 +135,9 @@ function rankRows(seed: RobloxSeed) {
     const p = seed.people.find(p => r.user ? p.id === r.user : p.roblox === r.roblox);
     const by = /^\d+$/.test(r.by) ? PAGE.byStaff(seed.people.find(p => p.id === r.by)?.name ?? PAGE.aStaffMember)
       : r.by === "applications:12" ? PAGE.byApp("12") : r.by ? PAGE.byBot : PAGE.byRoblox;
-    return { id: r.id, name: p?.name ?? PAGE.robloxAccount(r.roblox), ...(p ? { roblox_name: `@${p.username}` } : {}),
+    return { id: r.id, name: p?.name ?? PAGE.notHere, roblox_name: p ? `@${p.username}` : PAGE.robloxAccount(r.roblox),
       tag: r.to > r.from ? PAGE.up : PAGE.down, tone: r.to > r.from ? "success" : "warning", change: PAGE.change(rankName(r.from), rankName(r.to)), by, at: r.at,
-      ...(r.group !== GROUP ? { group: PAGE.inGroup("group 777") } : {}), ...(r.reason ? { reason: r.reason } : {}) };
+      ...(r.group !== GROUP ? { group: PAGE.previousGroup } : {}), ...(r.reason ? { reason: r.reason } : {}) };
   });
 }
 
@@ -199,7 +205,7 @@ test("Ranking observes no check, a present or missing key, and a bad key name wi
   ok(await rig.schedule("core:sweep"));
   let answer = await read(rig, "overview");
   assert.equal(answer.ranking.text, PAGE.ranking.ready);
-  assert.equal(answer.ranking.line, PAGE.key.seen("ROBLOX_API_KEY", "just now"));
+  assert.equal(answer.ranking.line, PAGE.key.ready(agoWords(Date.now() - Math.max(...rig.query<{ at: number }>("select at from roblox_ranks where by <> ''").map(r => r.at)))));
   // The key's state is written only when it changes: a second sweep that finds it again writes nothing.
   const seenAt = () => rig.query<{ n: number }>("select n from roblox_counters where name = 'key_seen:ROBLOX_API_KEY'")[0]?.n;
   const first = seenAt();
@@ -240,7 +246,7 @@ test("a refused rank card records Key refused, a pause lasts thirty minutes, and
   ok(await pressRank());
   answer = await read(rig, "overview");
   assert.equal(answer.ranking.text, PAGE.ranking.ready);
-  assert.equal(answer.ranking.worked_line, PAGE.key.worked("just now"));
+  assert.deepEqual([answer.ranking.line, answer.ranking.hint], [PAGE.key.ready("just now"), PAGE.workedHint("just now")]);
   assert.equal(answer.problems?.key, undefined);
   assert.doesNotMatch(JSON.stringify(answer), /value of|camel-secret-|__CAMEL_SECRET/i);
 });
