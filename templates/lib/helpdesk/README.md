@@ -88,11 +88,11 @@ owner, or Manage Server), never while Discord has them timed out (the cards refu
 never labels, counts or sorts a question as a crisis: such a message is a question like any other (see Safety).
 Camel's app limits: the help desk DMs nobody and kicks or bans nobody. Answers go in the question's own channel.
 
-Data (read-only, `guild_id = ?` on every query, no Discord calls except `core.problems`' one channel list while a
-problem names a channel; a field that doesn't apply is left out, never null):
+Data (read-only, `guild_id = ?` on every query, no Discord calls; a field that doesn't apply is left out, never
+null):
 
 - `helpdesk_overview`: no args. `waiting unanswered asked answered helped unhelped written daily_answers notes
-  used_week flagged`, `asked_hint? unhelped_hint? written_off_line? down_line? problems_line? paused_line? setup_line?
+  used_week flagged`, `asked_hint? unhelped_hint? written_off_line? down_line? problems_line? problem_channel? paused_line? setup_line?
   tickets_line? sync_line?`, `notes_unit files_line ping_on show_help_channels show_ping_role`, `days` (30, oldest
   first: `id label written quoted unknown handed`), `synced` (`id channel_id notes_line`), `settings` (every value,
   `staffChannel`/`pingRole` only when set, General's `staffRoles` and `timezone`).
@@ -120,7 +120,8 @@ Methods (each needs Manage Server, asked fresh; done answers `{ done }`):
 - `helpdesk_settings`: `action` (save, import, reread, unsync, recheck), `part` (where, how, requests, staff), the
   part's fields (`helpdesk_helpChannels answerAddressed whenUnknown`, `topic confidence dailyAnswers perPerson`,
   `helpdesk_staffChannel helpdesk_pingRole unknownToStaff`, `helpdesk_staffRoles timezone`), `helpdesk_channel`
-  (import), `synced` (reread, unsync). /settings' own checks (`core.checkSetting`), `core.setSetting` per changed key,
+  (import), `synced` (reread, unsync). /settings' own checks, each channel and role as this server's
+  (`core.checkSettingIn`), all before anything is saved, then `core.setSetting` per changed key,
   then `settingsChanged`; staff roles and time zone through `core.setGeneral`. Import is `faq import-notes`' channel
   import (never the help requests channel; only a channel of this server); Recheck is /settings' Recheck. Hidden keys
   (`helpChannels` with `ADDRESSED_ONLY`, `pingRole` without `ROLE_PINGS`) and any other arg are refused.

@@ -16,18 +16,20 @@ const needs = ["manageServer"] as const;
 type Args = Record<string, unknown>;
 type Row = Record<string, string | number | boolean | string[]>;
 const DAY = 86_400_000;
-const cleanText = (text: string) => text.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, "");
+/** Control characters out; tabs and line breaks stay (a carriage return goes). */
+const cleanText = (text: string) => text.replace(/[\u0000-\u0008\u000b-\u001f\u007f]/g, "");
 const bare = (text: string) => text.replace(/[\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, "");
 const plainOf = (text: string) => bare(cleanText(text))
   .replace(/<@!?\d+>/g, "@member").replace(/<@&\d+>/g, "@role").replace(/<#\d+>/g, "#channel")
   .replace(/<t:-?\d+(?::[tTdDfFR])?>/g, "a time").replace(/<a?:([^:>]+):\d+>/g, ":$1:")
-  .replace(/<\/([^:>]+):\d+>/g, "/$1");
+  .replace(/<\/([^:>]+):\d+>/g, "/$1").replace(/\b\d{15,21}\b/g, "an ID");
 const nameOf = (text: string) => fitText(plainOf(text).trim(), 32);
 const titleOf = (text: string) => fitText(plainOf(text).trim(), 60);
 const privateQuestion = (q: Question) => q.message_id === "" && q.mode !== "agent" && q.channel_id !== "";
 const waiting = (q: Question) => q.handed_at > 0 && q.handoff_at === 0 && q.card_done === 0;
 const open = (q: Question) => q.status === "unknown" || q.status === "unsure";
-const canAnswer = (q: Question) => q.mode !== "private" && q.channel_id !== "" && q.user_id !== "";
+/** Staff can answer back where it was asked: never a private question (by its mode or its shape), nor a voice call's. */
+const canAnswer = (q: Question) => q.mode !== "private" && !privateQuestion(q) && q.channel_id !== "" && q.user_id !== "";
 const tellOk = (q: Question, now: number) => now - q.asked_at < LIMITS.tellMs && canAnswer(q);
 const WAITING = "handed_at > 0 and handoff_at = 0 and card_done = 0";
 const OPEN = "status in ('unknown', 'unsure')";
@@ -192,7 +194,9 @@ async function overview(_args: Args, who: PageCaller, ctx: Ctx, core: HelpdeskCo
     const perDay = new Map(days.map(row => [row.day, row]));
     const months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
     // The help requests channel's problems, as /settings shows them (post()'s refusals there): plain words from core.
-    const problems = (await core.problems(guild)).map(problem => problem.text).filter(Boolean);
+    const found = await core.problems(guild);
+    const problems = found.map(problem => problem.text).filter(Boolean);
+    const problemChannel = found.find(problem => problem.channel)?.channel;
     const down = settings.staffChannel !== null && state?.staff_down === settings.staffChannel;
     const setup = !notes!.notes ? PAGE.setupNotes : !settings.staffChannel ? PAGE.setupRequests : !ADDRESSED_ONLY && !settings.helpChannels.length ? PAGE.setupHelp : "";
     return {
@@ -201,6 +205,7 @@ async function overview(_args: Args, who: PageCaller, ctx: Ctx, core: HelpdeskCo
       written: state?.written ?? 0, daily_answers: settings.dailyAnswers, ...(settings.dailyAnswers === 0 ? { written_off_line: PAGE.writtenOff } : {}),
       ...(down ? { down_line: PAGE.down } : problems.length ? { down_line: PAGE.problem } : {}),
       ...(problems.length ? { problems_line: fitText([...new Set(problems)].join(" "), 600) } : {}),
+      ...(problemChannel ? { problem_channel: problemChannel } : {}),
       ...(aiPaused(state) ? { paused_line: PAGE.paused } : {}), ...(setup ? { setup_line: setup } : {}),
       ...(TICKETS_TYPE !== null && core.module("tickets") !== null ? { tickets_line: PAGE.tickets } : {}),
       ping_on: ping.length > 0, notes: notes!.notes, notes_unit: PAGE.notesUnit(LIMITS.notes), flagged: notes!.flagged, used_week: used!.total,
@@ -243,11 +248,11 @@ async function questions(args: Args, who: PageCaller, ctx: Ctx, core: HelpdeskCo
         if (what !== "all") from += ` and ${({ answered: "status = 'answered' and mode in ('notes', 'general')", quoted: "status = 'quoted'", unknown: OPEN, handed: "handed_at > 0", removed: "status = 'removed'" })[what]}`;
         if (rating !== "all") { from += " and rating = ?"; params.push({ helped: 1, unhelped: -1, none: 0 }[rating]); }
       }
-      if (q) {
-        from += ` and (text like ? escape '\\' collate nocase or user_name like ? escape '\\' collate nocase${view === "all" ? " or user_id = ?" : ""})`;
-        params.push(like(q), like(q));
-        if (view === "all") params.push(q);
-      }
+    }
+    if (q) {
+      from += ` and (text like ? escape '\\' collate nocase or user_name like ? escape '\\' collate nocase${view === "all" ? " or user_id = ?" : ""})`;
+      params.push(like(q), like(q));
+      if (view === "all") params.push(q);
     }
     // `from` is made of fixed pieces picked by checked choices; every value in it is a bound `?`.
     const countSql = `select count(*) as total ${from}`;
@@ -340,7 +345,9 @@ async function question(args: Args, who: PageCaller, ctx: Ctx, core: HelpdeskCor
     }
     if ((action === "answer" || action === "teach") && !answer) who.refuse(PAGE.refusal.writeAnswer);
     if (action === "teach" && save === false && (tell === false || !tellOk(row, Date.now()))) who.refuse(PAGE.refusal.nothingToDo);
-    const result = await workQuestion(ctx, core, guild, who.user, id, action, { answer, save, title, tell }, { manager });
+    // Told only where the page's own check allows it (the plain function checks the mode alone).
+    const told = tell !== false && tellOk(row, Date.now());
+    const result = await workQuestion(ctx, core, guild, who.user, id, action, { answer, save, title, tell: told }, { manager });
     if (!result.ok) refused(who, result);
     const name = nameOf(row.user_name) || PAGE.them;
     if (action === "take") return pageWords(PAGE.done.take);
@@ -469,11 +476,12 @@ async function settings(args: Args, who: PageCaller, ctx: Ctx, core: HelpdeskCor
       await ensureState(ctx, core, guild);
       return importDone(who, await importChannel(ctx, core, guild, channel, who.user, true));
     }
-    // Every value is checked as /settings checks it before any is saved; then each changed one is saved, as /settings
-    // saves it, and the module hears the keys that changed.
+    // Every value is checked as /settings checks it (each channel or role as this server's) before any is saved; then
+    // each changed one is saved, as /settings saves it, and the module hears the keys that changed.
     const changes: Array<[keyof typeof SETTINGS, HelpdeskSettings[keyof HelpdeskSettings]]> = [];
     for (const key of keys.filter(key => key !== "staffRoles" && key !== "timezone") as Array<keyof typeof SETTINGS>) {
-      const check = core.checkSetting(key, settingArg(key, args, who));
+      // checkSettingIn: a channel or role must also be one of this server's (one read of its list).
+      const check = await core.checkSettingIn(guild, key, settingArg(key, args, who));
       if (!check.ok) who.refuse(check.words);
       if (JSON.stringify(check.value) !== JSON.stringify(current[key])) changes.push([key, check.value as HelpdeskSettings[keyof HelpdeskSettings]]);
     }
@@ -534,7 +542,7 @@ const defaultSettings = {
 const overviewOutput = object({
   ...fields(integer, "waiting unanswered asked answered helped unhelped written daily_answers notes used_week flagged"),
   ...fields(string, "asked_hint unhelped_hint written_off_line down_line problems_line paused_line setup_line tickets_line notes_unit sync_line files_line"),
-  ...fields(boolean, "ping_on show_help_channels show_ping_role"),
+  ...fields(boolean, "ping_on show_help_channels show_ping_role"), problem_channel: id,
   days: listOf(object({ id: string, label: string, ...fields(integer, "written quoted unknown handed") }), 31),
   synced: listOf(object({ id: string, channel_id: id, notes_line: string }), 10),
   settings: settingValues,

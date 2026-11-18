@@ -16,6 +16,7 @@ export default (
     <Section tone="danger" when={bot.data("helpdesk_overview").down_line}>
       <Text>{bot.data("helpdesk_overview").down_line}</Text>
       <Text size="sm" when={bot.data("helpdesk_overview").problems_line}>{bot.data("helpdesk_overview").problems_line}</Text>
+      <Text size="sm" format="channel" when={bot.data("helpdesk_overview").problem_channel}>{bot.data("helpdesk_overview").problem_channel}</Text>
       <Button action={bot.method("helpdesk_settings")} args={{ action: "recheck" }} label="Check the channel again" />
     </Section>
     <Section tone="warning" when={bot.data("helpdesk_overview").paused_line}>
@@ -30,7 +31,7 @@ export default (
         <Text tone="muted" when={bot.data("helpdesk_overview").tickets_line}>{bot.data("helpdesk_overview").tickets_line}</Text>
         <Switch label="Ping me for new help requests" value={bot.data("helpdesk_overview").ping_on} action={bot.method("helpdesk_question")}
           args={{ action: "ping" }} hint="I'll mention you on each new request in the help requests channel." />
-        <List of={bot.data("helpdesk_questions", { view: "waiting" }).rows} paged limit={10} opens="question"
+        <List of={bot.data("helpdesk_questions", { view: "waiting" }).rows} paged limit={10} opens="question" search="Search the requests"
           empty="Nobody is waiting for the staff right now.">
           {(row) => (
             <Section>
