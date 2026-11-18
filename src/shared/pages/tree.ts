@@ -435,7 +435,7 @@ export function prunePage(tree: PageTree, viewer: PageViewer, access: PageItemAc
       if (live.has(index) && !surviving.has(index)) return;
       remap.set(index, kept.length);
       const original = live.get(index);
-      const ownArgs = original ? Object.fromEntries(Object.entries(fetch.args).filter(([key]) => !original.names.has(key))) : {};
+      const ownArgs = original ? Object.fromEntries(Object.entries(fetch.args).filter(([key, value]) => !original.names.has(key) || !("lit" in value))) : {};
       kept.push(original ? { ...fetch, args: { ...ownArgs, ...surviving.get(index)!.args } } : fetch);
     });
     data = kept;
