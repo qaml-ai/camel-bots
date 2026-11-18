@@ -1,6 +1,6 @@
 {
   "module": "trivia",
-  "recordedAt": 1795033539349,
+  "recordedAt": 1795036712490,
   "tree": {
     "v": 1,
     "kit": 4,
@@ -84,7 +84,7 @@
       "trivia_settings"
     ],
     "configKeys": [],
-    "sourceHash": "f2ae665458fae39b",
+    "sourceHash": "1dad0960a9ad3c53",
     "root": {
       "t": "Page",
       "p": {
@@ -2242,6 +2242,16 @@
                         "action": {
                           "lit": "trivia_settings"
                         },
+                        "args": {
+                          "args": {
+                            "was": {
+                              "data": 2,
+                              "path": [
+                                "settings"
+                              ]
+                            }
+                          }
+                        },
                         "submit": {
                           "lit": "Save"
                         }
@@ -2506,6 +2516,16 @@
                         "action": {
                           "lit": "trivia_settings"
                         },
+                        "args": {
+                          "args": {
+                            "was": {
+                              "data": 2,
+                              "path": [
+                                "settings"
+                              ]
+                            }
+                          }
+                        },
                         "submit": {
                           "lit": "Save"
                         }
@@ -2660,6 +2680,16 @@
                       "p": {
                         "action": {
                           "lit": "trivia_settings"
+                        },
+                        "args": {
+                          "args": {
+                            "was": {
+                              "data": 2,
+                              "path": [
+                                "settings"
+                              ]
+                            }
+                          }
                         },
                         "submit": {
                           "lit": "Save"
@@ -2943,6 +2973,16 @@
                         "name": {
                           "lit": "weekly"
                         },
+                        "args": {
+                          "args": {
+                            "was": {
+                              "data": 2,
+                              "path": [
+                                "settings"
+                              ]
+                            }
+                          }
+                        },
                         "hint": {
                           "lit": "In the question of the day's channel, at its time."
                         }
@@ -3145,7 +3185,7 @@
         "notify_hint": "At most 40 people get mentioned.",
         "daily_on": true,
         "today_line": "Today's question is open. You haven't answered it yet.",
-        "today_closes_at": 1795109139053,
+        "today_closes_at": 1795112312049,
         "today_channel_id": "200000000000000046",
         "today_message_id": "800000000000000030",
         "days": [
@@ -3553,7 +3593,7 @@
             "progress_line": "Question 4 of 10.",
             "result_line": "Ada leads with 450 points. 5 players so far.",
             "started_line": "Started by Mika.",
-            "at": 1795033534053
+            "at": 1795036707049
           },
           {
             "id": "200000000000000041",
@@ -3564,7 +3604,7 @@
             "progress_line": "All 10 questions played.",
             "result_line": "kai won with 1,250 points. 6 played.",
             "started_line": "Started by Rowan.",
-            "at": 1795026339053
+            "at": 1795029512049
           },
           {
             "id": "200000000000000043",
@@ -3575,7 +3615,7 @@
             "progress_line": "All 5 questions played.",
             "result_line": "Bo won with 600 points. 2 played.",
             "started_line": "Started by Bo.",
-            "at": 1795015539053
+            "at": 1795018712049
           },
           {
             "id": "200000000000000042",
@@ -3586,7 +3626,7 @@
             "progress_line": "Ended after question 4 of 10.",
             "result_line": "Jun Park won with 300 points. 3 played.",
             "started_line": "Started by Jun Park.",
-            "at": 1794939939053
+            "at": 1794943112049
           },
           {
             "id": "200000000000000044",
@@ -3597,7 +3637,7 @@
             "progress_line": "All 5 questions played.",
             "result_line": "Theo played alone and scored 475 points.",
             "started_line": "Started by Theo.",
-            "at": 1794774339053
+            "at": 1794777512049
           }
         ],
         "total": 5,
@@ -5031,7 +5071,21 @@
       "method": "trivia_settings",
       "args": {
         "dailySource": "topic",
-        "dailyTopic": "Minecraft"
+        "dailyTopic": "Minecraft",
+        "was": {
+          "aiRounds": 20,
+          "answerMode": "buttons",
+          "channels": [],
+          "dailyChannel": "200000000000000046",
+          "dailyHour": "18",
+          "dailySource": "bank",
+          "dailyTopic": "",
+          "difficulty": "mixed",
+          "language": "English",
+          "questionTime": 20000,
+          "questions": 10,
+          "weekly": true
+        }
       },
       "done": "Saved. I'm writing questions about Minecraft now."
     },
@@ -5039,7 +5093,21 @@
       "method": "trivia_settings",
       "args": {
         "answerMode": "buttons",
-        "questions": 10
+        "questions": 10,
+        "was": {
+          "aiRounds": 20,
+          "answerMode": "buttons",
+          "channels": [],
+          "dailyChannel": "200000000000000046",
+          "dailyHour": "18",
+          "dailySource": "bank",
+          "dailyTopic": "",
+          "difficulty": "mixed",
+          "language": "English",
+          "questionTime": 20000,
+          "questions": 10,
+          "weekly": true
+        }
       },
       "done": "Nothing changed."
     },

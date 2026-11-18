@@ -1,6 +1,6 @@
 {
   "module": "economy",
-  "recordedAt": 1795033521920,
+  "recordedAt": 1795036693989,
   "tree": {
     "v": 1,
     "kit": 4,
@@ -180,7 +180,7 @@
       "economy_change"
     ],
     "configKeys": [],
-    "sourceHash": "2bf9dbcf0c4ec452",
+    "sourceHash": "5a5934df2d969033",
     "root": {
       "t": "Page",
       "p": {
@@ -1031,6 +1031,29 @@
                           {
                             "row": [
                               "why_line"
+                            ]
+                          }
+                        ]
+                      },
+                      {
+                        "t": "Text",
+                        "p": {
+                          "size": {
+                            "lit": "sm"
+                          },
+                          "format": {
+                            "lit": "role"
+                          },
+                          "when": {
+                            "row": [
+                              "needs_role"
+                            ]
+                          }
+                        },
+                        "c": [
+                          {
+                            "row": [
+                              "needs_role"
                             ]
                           }
                         ]
@@ -2045,6 +2068,16 @@
                         "action": {
                           "lit": "economy_settings"
                         },
+                        "args": {
+                          "args": {
+                            "was": {
+                              "data": 4,
+                              "path": [
+                                "settings"
+                              ]
+                            }
+                          }
+                        },
                         "submit": {
                           "lit": "Save"
                         }
@@ -2182,6 +2215,16 @@
                       "p": {
                         "action": {
                           "lit": "economy_settings"
+                        },
+                        "args": {
+                          "args": {
+                            "was": {
+                              "data": 4,
+                              "path": [
+                                "settings"
+                              ]
+                            }
+                          }
                         },
                         "submit": {
                           "lit": "Save"
@@ -2499,6 +2542,16 @@
                         },
                         "name": {
                           "lit": "chatCoins"
+                        },
+                        "args": {
+                          "args": {
+                            "was": {
+                              "data": 4,
+                              "path": [
+                                "settings"
+                              ]
+                            }
+                          }
                         }
                       }
                     },
@@ -2507,6 +2560,16 @@
                       "p": {
                         "action": {
                           "lit": "economy_settings"
+                        },
+                        "args": {
+                          "args": {
+                            "was": {
+                              "data": 4,
+                              "path": [
+                                "settings"
+                              ]
+                            }
+                          }
                         },
                         "submit": {
                           "lit": "Save"
@@ -2850,6 +2913,16 @@
                         "action": {
                           "lit": "economy_settings"
                         },
+                        "args": {
+                          "args": {
+                            "was": {
+                              "data": 4,
+                              "path": [
+                                "settings"
+                              ]
+                            }
+                          }
+                        },
                         "submit": {
                           "lit": "Save"
                         }
@@ -3104,6 +3177,16 @@
                         "action": {
                           "lit": "economy_settings"
                         },
+                        "args": {
+                          "args": {
+                            "was": {
+                              "data": 4,
+                              "path": [
+                                "settings"
+                              ]
+                            }
+                          }
+                        },
                         "submit": {
                           "lit": "Save"
                         }
@@ -3197,6 +3280,16 @@
                         "name": {
                           "lit": "casino"
                         },
+                        "args": {
+                          "args": {
+                            "was": {
+                              "data": 4,
+                              "path": [
+                                "settings"
+                              ]
+                            }
+                          }
+                        },
                         "hint": {
                           "lit": "Coin flip and slots. Turn off for a younger server, or one that doesn't want them."
                         }
@@ -3207,6 +3300,16 @@
                       "p": {
                         "action": {
                           "lit": "economy_settings"
+                        },
+                        "args": {
+                          "args": {
+                            "was": {
+                              "data": 4,
+                              "path": [
+                                "settings"
+                              ]
+                            }
+                          }
                         },
                         "submit": {
                           "lit": "Save"
@@ -3290,6 +3393,16 @@
                       "p": {
                         "action": {
                           "lit": "economy_settings"
+                        },
+                        "args": {
+                          "args": {
+                            "was": {
+                              "data": 4,
+                              "path": [
+                                "settings"
+                              ]
+                            }
+                          }
                         },
                         "submit": {
                           "lit": "Save"
@@ -3417,6 +3530,12 @@
                           "args": {
                             "form": {
                               "lit": "channels"
+                            },
+                            "was": {
+                              "data": 4,
+                              "path": [
+                                "settings"
+                              ]
                             }
                           }
                         },
@@ -3513,6 +3632,16 @@
                         },
                         "name": {
                           "lit": "staffSelfEdit"
+                        },
+                        "args": {
+                          "args": {
+                            "was": {
+                              "data": 4,
+                              "path": [
+                                "settings"
+                              ]
+                            }
+                          }
                         },
                         "hint": {
                           "lit": "Here and in Discord. The server owner always can."
@@ -4654,6 +4783,12 @@
                       },
                       "what": {
                         "lit": "save"
+                      },
+                      "stock_was": {
+                        "data": 10,
+                        "path": [
+                          "stock"
+                        ]
                       }
                     }
                   },
@@ -5555,67 +5690,67 @@
         "rows": [
           {
             "id": "26",
-            "at": 1795033010150,
+            "at": 1795036182008,
             "line": "Bought Shout-out for 🪙 100.",
             "tone": "danger",
             "delta_line": "−🪙 100"
           },
           {
             "id": "25",
-            "at": 1795033005150,
+            "at": 1795036177008,
             "line": "Bought Shout-out for 🪙 100.",
             "tone": "danger",
             "delta_line": "−🪙 100"
           },
           {
             "id": "24",
-            "at": 1795033000150,
+            "at": 1795036172008,
             "line": "Used Shout-out.",
             "tone": "muted"
           },
           {
             "id": "23",
-            "at": 1795032995150,
+            "at": 1795036167008,
             "line": "Bought Shout-out for 🪙 100.",
             "tone": "danger",
             "delta_line": "−🪙 100"
           },
           {
             "id": "18",
-            "at": 1795032970150,
+            "at": 1795036142008,
             "line": "Used Shout-out.",
             "tone": "muted"
           },
           {
             "id": "17",
-            "at": 1795032965150,
+            "at": 1795036137008,
             "line": "Bought Shout-out for 🪙 100.",
             "tone": "danger",
             "delta_line": "−🪙 100"
           },
           {
             "id": "12",
-            "at": 1795032940150,
+            "at": 1795036112008,
             "line": "Used Shout-out.",
             "tone": "muted"
           },
           {
             "id": "11",
-            "at": 1795032935150,
+            "at": 1795036107008,
             "line": "Bought Shout-out for 🪙 100.",
             "tone": "danger",
             "delta_line": "−🪙 100"
           },
           {
             "id": "10",
-            "at": 1795032930150,
+            "at": 1795036102008,
             "line": "Bought VIP for a week for 🪙 300.",
             "tone": "danger",
             "delta_line": "−🪙 300"
           },
           {
             "id": "9",
-            "at": 1795032925150,
+            "at": 1795036097008,
             "line": "Bought 🎖️ Medal for 🪙 5,000.",
             "tone": "danger",
             "delta_line": "−🪙 5,000"
@@ -5723,7 +5858,8 @@
             "cannot": true,
             "buy_label": "Buy for 🪙 70",
             "buy_line": "You'll have 🪙 12,509 left.",
-            "why_line": "Only for @Crew."
+            "why_line": "Only members with this role can buy it.",
+            "needs_role": "400000000000000002"
           },
           {
             "id": "9",
@@ -5731,11 +5867,10 @@
             "name": "Old badge",
             "price": 90,
             "price_line": "🪙 90",
-            "cannot": true,
+            "cannot": false,
             "buy_label": "Buy for 🪙 90",
             "buy_line": "You'll have 🪙 12,489 left.",
-            "about_line": "Gives @Steward.",
-            "why_line": "Its role has staff powers, so it can't be bought until staff change the item."
+            "about_line": "Gives @Steward."
           },
           {
             "id": "5",
@@ -5760,6 +5895,14 @@
           }
         ],
         "total": 15
+      },
+      "mentions": {
+        "roles": {
+          "400000000000000002": {
+            "name": "Crew",
+            "color": 3447003
+          }
+        }
       }
     },
     {
@@ -6036,7 +6179,7 @@
             "balance_line": "🪙 12,579",
             "earned_line": "🪙 2,443",
             "streak": 3,
-            "last_at": 1795033520457
+            "last_at": 1795036692355
           },
           {
             "id": "300000000000000002",
@@ -6045,7 +6188,7 @@
             "balance_line": "🪙 6,830",
             "earned_line": "🪙 0",
             "streak": 0,
-            "last_at": 1795032980150
+            "last_at": 1795036152008
           },
           {
             "id": "300000000000000003",
@@ -6054,7 +6197,7 @@
             "balance_line": "🪙 6,250",
             "earned_line": "🪙 0",
             "streak": 0,
-            "last_at": 1795032990150
+            "last_at": 1795036162008
           },
           {
             "id": "310000000000000009",
@@ -6244,7 +6387,7 @@
             "request_id": 3,
             "user_id": "300000000000000003",
             "name": "Cy",
-            "at": 1795033521337,
+            "at": 1795036693329,
             "item_line": "Used Shout-out (request 3).",
             "tag": "Open",
             "tone": "warning",
@@ -6257,7 +6400,7 @@
             "request_id": 4,
             "user_id": "300000000000000001",
             "name": "Ada",
-            "at": 1795033521414,
+            "at": 1795036693415,
             "item_line": "Used Shout-out (request 4).",
             "tag": "Open",
             "tone": "warning",
@@ -6270,7 +6413,7 @@
             "request_id": 5,
             "user_id": "300000000000000002",
             "name": "Bo",
-            "at": 1795033521489,
+            "at": 1795036693504,
             "item_line": "Used Shout-out (request 5).",
             "tag": "Open",
             "tone": "warning",
@@ -6283,7 +6426,7 @@
             "request_id": 6,
             "user_id": "300000000000000003",
             "name": "Cy",
-            "at": 1795033521567,
+            "at": 1795036693602,
             "item_line": "Used Shout-out (request 6).",
             "tag": "Open",
             "tone": "warning",
@@ -6296,7 +6439,7 @@
             "request_id": 7,
             "user_id": "300000000000000001",
             "name": "Ada",
-            "at": 1795033521641,
+            "at": 1795036693691,
             "item_line": "Used Shout-out (request 7).",
             "tag": "Open",
             "tone": "warning",
@@ -6319,28 +6462,28 @@
         "rows": [
           {
             "id": "8",
-            "at": 1795033520150,
+            "at": 1795036692008,
             "line": "Got 🪙 75 from trivia. \"Quiz night\"",
             "tone": "success",
             "delta_line": "+🪙 75"
           },
           {
             "id": "7",
-            "at": 1795033520400,
+            "at": 1795036692291,
             "line": "Got 🪙 50 from Cy. \"Thanks for hosting\"",
             "tone": "success",
             "delta_line": "+🪙 50"
           },
           {
             "id": "4",
-            "at": 1795033520364,
+            "at": 1795036692250,
             "line": "Sent 🪙 30 to Bo. \"For the poster\"",
             "tone": "danger",
             "delta_line": "−🪙 30"
           },
           {
             "id": "1",
-            "at": 1795033520250,
+            "at": 1795036692124,
             "line": "Staff (Ada) gave 🪙 16,000. \"Welcome, Ada\"",
             "tone": "success",
             "delta_line": "+🪙 16,000"
@@ -6763,7 +6906,7 @@
             "request_id": 2,
             "user_id": "300000000000000002",
             "name": "Bo",
-            "at": 1795033521254,
+            "at": 1795036693236,
             "item_line": "Used Shout-out (request 2).",
             "tag": "Done",
             "tone": "success",
@@ -6777,7 +6920,7 @@
             "request_id": 1,
             "user_id": "300000000000000001",
             "name": "Ada",
-            "at": 1795033521180,
+            "at": 1795036693151,
             "item_line": "Used Shout-out (request 1).",
             "tag": "Done",
             "tone": "success",
@@ -6851,67 +6994,67 @@
         "rows": [
           {
             "id": "26",
-            "at": 1795033010150,
+            "at": 1795036182008,
             "line": "Bought Shout-out for 🪙 100.",
             "tone": "danger",
             "delta_line": "−🪙 100"
           },
           {
             "id": "25",
-            "at": 1795033005150,
+            "at": 1795036177008,
             "line": "Bought Shout-out for 🪙 100.",
             "tone": "danger",
             "delta_line": "−🪙 100"
           },
           {
             "id": "24",
-            "at": 1795033000150,
+            "at": 1795036172008,
             "line": "Used Shout-out.",
             "tone": "muted"
           },
           {
             "id": "23",
-            "at": 1795032995150,
+            "at": 1795036167008,
             "line": "Bought Shout-out for 🪙 100.",
             "tone": "danger",
             "delta_line": "−🪙 100"
           },
           {
             "id": "18",
-            "at": 1795032970150,
+            "at": 1795036142008,
             "line": "Used Shout-out.",
             "tone": "muted"
           },
           {
             "id": "17",
-            "at": 1795032965150,
+            "at": 1795036137008,
             "line": "Bought Shout-out for 🪙 100.",
             "tone": "danger",
             "delta_line": "−🪙 100"
           },
           {
             "id": "12",
-            "at": 1795032940150,
+            "at": 1795036112008,
             "line": "Used Shout-out.",
             "tone": "muted"
           },
           {
             "id": "11",
-            "at": 1795032935150,
+            "at": 1795036107008,
             "line": "Bought Shout-out for 🪙 100.",
             "tone": "danger",
             "delta_line": "−🪙 100"
           },
           {
             "id": "10",
-            "at": 1795032930150,
+            "at": 1795036102008,
             "line": "Bought VIP for a week for 🪙 300.",
             "tone": "danger",
             "delta_line": "−🪙 300"
           },
           {
             "id": "9",
-            "at": 1795032925150,
+            "at": 1795036097008,
             "line": "Bought 🎖️ Medal for 🪙 5,000.",
             "tone": "danger",
             "delta_line": "−🪙 5,000"
@@ -6956,40 +7099,40 @@
         "rows": [
           {
             "id": "20",
-            "at": 1795032980150,
+            "at": 1795036152008,
             "line": "Used Shout-out.",
             "tone": "muted"
           },
           {
             "id": "19",
-            "at": 1795032975150,
+            "at": 1795036147008,
             "line": "Bought Shout-out for 🪙 100.",
             "tone": "danger",
             "delta_line": "−🪙 100"
           },
           {
             "id": "14",
-            "at": 1795032950150,
+            "at": 1795036122008,
             "line": "Used Shout-out.",
             "tone": "muted"
           },
           {
             "id": "13",
-            "at": 1795032945150,
+            "at": 1795036117008,
             "line": "Bought Shout-out for 🪙 100.",
             "tone": "danger",
             "delta_line": "−🪙 100"
           },
           {
             "id": "5",
-            "at": 1795033520364,
+            "at": 1795036692250,
             "line": "Got 🪙 30 from Ada. \"For the poster\"",
             "tone": "success",
             "delta_line": "+🪙 30"
           },
           {
             "id": "2",
-            "at": 1795033520287,
+            "at": 1795036692164,
             "line": "Staff (Ada) gave 🪙 7,000. \"Welcome, Bo\"",
             "tone": "success",
             "delta_line": "+🪙 7,000"
@@ -7034,40 +7177,40 @@
         "rows": [
           {
             "id": "22",
-            "at": 1795032990150,
+            "at": 1795036162008,
             "line": "Used Shout-out.",
             "tone": "muted"
           },
           {
             "id": "21",
-            "at": 1795032985150,
+            "at": 1795036157008,
             "line": "Bought Shout-out for 🪙 100.",
             "tone": "danger",
             "delta_line": "−🪙 100"
           },
           {
             "id": "16",
-            "at": 1795032960150,
+            "at": 1795036132008,
             "line": "Used Shout-out.",
             "tone": "muted"
           },
           {
             "id": "15",
-            "at": 1795032955150,
+            "at": 1795036127008,
             "line": "Bought Shout-out for 🪙 100.",
             "tone": "danger",
             "delta_line": "−🪙 100"
           },
           {
             "id": "6",
-            "at": 1795033520400,
+            "at": 1795036692291,
             "line": "Sent 🪙 50 to Ada. \"Thanks for hosting\"",
             "tone": "danger",
             "delta_line": "−🪙 50"
           },
           {
             "id": "3",
-            "at": 1795033520326,
+            "at": 1795036692208,
             "line": "Staff (Ada) gave 🪙 6,500. \"Welcome, Cy\"",
             "tone": "success",
             "delta_line": "+🪙 6,500"

@@ -1,6 +1,6 @@
 {
   "module": "leveling",
-  "recordedAt": 1795033512099,
+  "recordedAt": 1795036684393,
   "tree": {
     "v": 1,
     "kit": 4,
@@ -89,7 +89,7 @@
       "leveling_xp"
     ],
     "configKeys": [],
-    "sourceHash": "9ae2a79471c13b32",
+    "sourceHash": "d1f91972ca25c53f",
     "root": {
       "t": "Page",
       "p": {
@@ -621,6 +621,28 @@
                     "when": {
                       "data": 2,
                       "path": [
+                        "check_line"
+                      ]
+                    }
+                  },
+                  "c": [
+                    {
+                      "data": 2,
+                      "path": [
+                        "check_line"
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "t": "Text",
+                  "p": {
+                    "tone": {
+                      "lit": "muted"
+                    },
+                    "when": {
+                      "data": 2,
+                      "path": [
                         "full_line"
                       ]
                     }
@@ -744,6 +766,13 @@
                       "args": {
                         "what": {
                           "lit": "rewards"
+                        },
+                        "was": {
+                          "data": 2,
+                          "path": [
+                            "was",
+                            "rewards"
+                          ]
                         }
                       }
                     },
@@ -1062,6 +1091,13 @@
                           "args": {
                             "what": {
                               "lit": "earning"
+                            },
+                            "was": {
+                              "data": 4,
+                              "path": [
+                                "was",
+                                "earning"
+                              ]
                             }
                           }
                         },
@@ -1500,6 +1536,13 @@
                       "args": {
                         "what": {
                           "lit": "messages"
+                        },
+                        "was": {
+                          "data": 4,
+                          "path": [
+                            "was",
+                            "messages"
+                          ]
                         }
                       }
                     },
@@ -2231,7 +2274,25 @@
       "can_reset": false,
       "can_edit": false,
       "full": false,
-      "can_recheck": false
+      "can_recheck": false,
+      "was": {
+        "earning": {
+          "xpMin": 15,
+          "xpMax": 25,
+          "cooldown": 60000,
+          "bonusRoles": [],
+          "bonusMultiplier": 2,
+          "ignoredChannels": [],
+          "ignoredRoles": []
+        },
+        "messages": {
+          "announceLevels": "every",
+          "message": "🎉 {user} reached **level {level}**!"
+        },
+        "rewards": {
+          "rewardMode": "stack"
+        }
+      }
     },
     "leveling_board": {
       "has_xp": false,
@@ -2714,7 +2775,12 @@
         "full": false,
         "rewardMode": "stack",
         "can_recheck": true,
-        "recheck_line": "Moved the bot's role or changed a reward role? Check everyone's reward roles again."
+        "recheck_line": "Moved the bot's role or changed a reward role? Check everyone's reward roles again.",
+        "was": {
+          "rewards": {
+            "rewardMode": "stack"
+          }
+        }
       }
     },
     {
@@ -2752,7 +2818,27 @@
           "200000000000000003"
         ],
         "ignoredRoles": [],
-        "channels_line": "XP counts only in channels the bot is in. To count every message, the bot's owner picks All channels on the bot's page."
+        "channels_line": "XP counts only in channels the bot is in. To count every message, the bot's owner picks All channels on the bot's page.",
+        "was": {
+          "earning": {
+            "xpMin": 15,
+            "xpMax": 25,
+            "cooldown": 60000,
+            "bonusRoles": [
+              "400000000000000017"
+            ],
+            "bonusMultiplier": 2,
+            "ignoredChannels": [
+              "200000000000000003"
+            ],
+            "ignoredRoles": []
+          },
+          "messages": {
+            "announceLevels": "every",
+            "message": "🎉 {user} reached **level {level}**!",
+            "channel": "200000000000000002"
+          }
+        }
       }
     },
     {
@@ -3380,7 +3466,7 @@
         "view": "member"
       },
       "value": {
-        "last_at": 1795033456570
+        "last_at": 1795036628801
       }
     },
     {
@@ -3390,7 +3476,7 @@
         "view": "member"
       },
       "value": {
-        "last_at": 1795033448651
+        "last_at": 1795036620882
       }
     },
     {
@@ -3408,7 +3494,7 @@
         "view": "member"
       },
       "value": {
-        "last_at": 1795033432813
+        "last_at": 1795036605044
       }
     },
     {
@@ -3418,7 +3504,7 @@
         "view": "member"
       },
       "value": {
-        "last_at": 1795033424894
+        "last_at": 1795036597125
       }
     },
     {
@@ -3428,7 +3514,7 @@
         "view": "member"
       },
       "value": {
-        "last_at": 1795033416975
+        "last_at": 1795036589206
       }
     },
     {
@@ -3438,7 +3524,7 @@
         "view": "member"
       },
       "value": {
-        "last_at": 1795033409056
+        "last_at": 1795036581287
       }
     },
     {
@@ -3448,7 +3534,7 @@
         "view": "member"
       },
       "value": {
-        "last_at": 1795033401137
+        "last_at": 1795036573368
       }
     },
     {
@@ -3458,7 +3544,7 @@
         "view": "member"
       },
       "value": {
-        "last_at": 1795033393218
+        "last_at": 1795036565449
       }
     },
     {
@@ -3468,7 +3554,7 @@
         "view": "member"
       },
       "value": {
-        "last_at": 1795033385299
+        "last_at": 1795036557530
       }
     },
     {
@@ -3478,7 +3564,7 @@
         "view": "member"
       },
       "value": {
-        "last_at": 1795033377380
+        "last_at": 1795036549611
       }
     },
     {
@@ -3488,7 +3574,7 @@
         "view": "member"
       },
       "value": {
-        "last_at": 1795033496165
+        "last_at": 1795036668396
       }
     },
     {
@@ -3506,7 +3592,7 @@
         "view": "member"
       },
       "value": {
-        "last_at": 1795033361542
+        "last_at": 1795036533773
       }
     },
     {
@@ -3516,7 +3602,7 @@
         "view": "member"
       },
       "value": {
-        "last_at": 1795033353623
+        "last_at": 1795036525854
       }
     },
     {
@@ -3526,7 +3612,7 @@
         "view": "member"
       },
       "value": {
-        "last_at": 1795033345704
+        "last_at": 1795036517935
       }
     },
     {
@@ -3536,7 +3622,7 @@
         "view": "member"
       },
       "value": {
-        "last_at": 1795033337785
+        "last_at": 1795036510016
       }
     },
     {
@@ -3556,7 +3642,7 @@
         "view": "member"
       },
       "value": {
-        "last_at": 1795033321947
+        "last_at": 1795036494178
       }
     },
     {
@@ -3566,7 +3652,7 @@
         "view": "member"
       },
       "value": {
-        "last_at": 1795033314028
+        "last_at": 1795036486259
       }
     },
     {
@@ -3576,7 +3662,7 @@
         "view": "member"
       },
       "value": {
-        "last_at": 1795033332003
+        "last_at": 1795036504234
       }
     },
     {
@@ -3586,7 +3672,7 @@
         "view": "member"
       },
       "value": {
-        "last_at": 1795033306109
+        "last_at": 1795036478340
       }
     },
     {
@@ -3596,7 +3682,7 @@
         "view": "member"
       },
       "value": {
-        "last_at": 1795033488246
+        "last_at": 1795036660477
       }
     },
     {
@@ -3614,7 +3700,7 @@
         "view": "member"
       },
       "value": {
-        "last_at": 1795033290271
+        "last_at": 1795036462502
       }
     },
     {
@@ -3624,7 +3710,7 @@
         "view": "member"
       },
       "value": {
-        "last_at": 1795033282352
+        "last_at": 1795036454583
       }
     },
     {
@@ -3634,7 +3720,7 @@
         "view": "member"
       },
       "value": {
-        "last_at": 1795033274433
+        "last_at": 1795036446664
       }
     },
     {
@@ -3644,7 +3730,7 @@
         "view": "member"
       },
       "value": {
-        "last_at": 1795033266514
+        "last_at": 1795036438745
       }
     },
     {
@@ -3654,7 +3740,7 @@
         "view": "member"
       },
       "value": {
-        "last_at": 1795033258595
+        "last_at": 1795036430826
       }
     },
     {
@@ -3664,7 +3750,7 @@
         "view": "member"
       },
       "value": {
-        "last_at": 1795033250676
+        "last_at": 1795036422907
       }
     },
     {
@@ -3674,7 +3760,7 @@
         "view": "member"
       },
       "value": {
-        "last_at": 1795033242757
+        "last_at": 1795036414988
       }
     },
     {
@@ -3684,7 +3770,7 @@
         "view": "member"
       },
       "value": {
-        "last_at": 1795033234838
+        "last_at": 1795036407069
       }
     },
     {
@@ -3694,7 +3780,7 @@
         "view": "member"
       },
       "value": {
-        "last_at": 1795033480327
+        "last_at": 1795036652558
       }
     },
     {
@@ -3712,7 +3798,7 @@
         "view": "member"
       },
       "value": {
-        "last_at": 1795033219000
+        "last_at": 1795036391231
       }
     },
     {
@@ -3722,7 +3808,7 @@
         "view": "member"
       },
       "value": {
-        "last_at": 1795033211081
+        "last_at": 1795036383312
       }
     },
     {
@@ -3732,7 +3818,7 @@
         "view": "member"
       },
       "value": {
-        "last_at": 1795033203162
+        "last_at": 1795036375393
       }
     },
     {
@@ -3742,7 +3828,7 @@
         "view": "member"
       },
       "value": {
-        "last_at": 1795033195243
+        "last_at": 1795036367474
       }
     },
     {
@@ -3752,7 +3838,7 @@
         "view": "member"
       },
       "value": {
-        "last_at": 1795033187324
+        "last_at": 1795036359555
       }
     },
     {
@@ -3762,7 +3848,7 @@
         "view": "member"
       },
       "value": {
-        "last_at": 1795033179405
+        "last_at": 1795036351636
       }
     },
     {
@@ -3772,7 +3858,7 @@
         "view": "member"
       },
       "value": {
-        "last_at": 1795033171486
+        "last_at": 1795036343717
       }
     },
     {
@@ -3782,7 +3868,7 @@
         "view": "member"
       },
       "value": {
-        "last_at": 1795033163567
+        "last_at": 1795036335798
       }
     },
     {
@@ -3792,7 +3878,7 @@
         "view": "member"
       },
       "value": {
-        "last_at": 1795033472408
+        "last_at": 1795036644639
       }
     },
     {
@@ -3820,7 +3906,7 @@
         "view": "member"
       },
       "value": {
-        "last_at": 1795033139810
+        "last_at": 1795036312041
       }
     },
     {
@@ -3830,7 +3916,7 @@
         "view": "member"
       },
       "value": {
-        "last_at": 1795033131891
+        "last_at": 1795036304122
       }
     },
     {
@@ -3840,7 +3926,7 @@
         "view": "member"
       },
       "value": {
-        "last_at": 1795033123972
+        "last_at": 1795036296203
       }
     },
     {
@@ -3850,7 +3936,7 @@
         "view": "member"
       },
       "value": {
-        "last_at": 1795033116053
+        "last_at": 1795036288284
       }
     },
     {
@@ -3860,7 +3946,7 @@
         "view": "member"
       },
       "value": {
-        "last_at": 1795033108134
+        "last_at": 1795036280365
       }
     },
     {
@@ -3870,7 +3956,7 @@
         "view": "member"
       },
       "value": {
-        "last_at": 1795033036863
+        "last_at": 1795036209094
       }
     },
     {
@@ -3880,7 +3966,7 @@
         "view": "member"
       },
       "value": {
-        "last_at": 1795032878483
+        "last_at": 1795036050714
       }
     },
     {
@@ -3890,7 +3976,7 @@
         "view": "member"
       },
       "value": {
-        "last_at": 1795032720103
+        "last_at": 1795035892334
       }
     },
     {
@@ -3900,7 +3986,7 @@
         "view": "member"
       },
       "value": {
-        "last_at": 1795032561723
+        "last_at": 1795035733954
       }
     },
     {
@@ -3910,7 +3996,7 @@
         "view": "member"
       },
       "value": {
-        "last_at": 1795031769823
+        "last_at": 1795034942054
       }
     },
     {
@@ -3920,7 +4006,7 @@
         "view": "member"
       },
       "value": {
-        "last_at": 1795031294683
+        "last_at": 1795034466914
       }
     },
     {
@@ -3938,7 +4024,7 @@
         "view": "member"
       },
       "value": {
-        "last_at": 1795031611443
+        "last_at": 1795034783674
       }
     },
     {
@@ -3948,7 +4034,7 @@
         "view": "member"
       },
       "value": {
-        "last_at": 1795032403343
+        "last_at": 1795035575574
       }
     },
     {
@@ -3958,7 +4044,7 @@
         "view": "member"
       },
       "value": {
-        "last_at": 1795031136303
+        "last_at": 1795034308534
       }
     },
     {
@@ -3968,7 +4054,7 @@
         "view": "member"
       },
       "value": {
-        "last_at": 1795031928203
+        "last_at": 1795035100434
       }
     },
     {
@@ -3978,7 +4064,7 @@
         "view": "member"
       },
       "value": {
-        "last_at": 1795031453063
+        "last_at": 1795034625294
       }
     },
     {
@@ -3988,7 +4074,7 @@
         "view": "member"
       },
       "value": {
-        "last_at": 1795032244963
+        "last_at": 1795035417194
       }
     },
     {
@@ -3998,7 +4084,7 @@
         "view": "member"
       },
       "value": {
-        "last_at": 1795030977923
+        "last_at": 1795034150154
       }
     }
   ],
@@ -4076,6 +4162,19 @@
           "200000000000000003"
         ],
         "leveling_ignoredRoles": [],
+        "was": {
+          "bonusMultiplier": 2,
+          "bonusRoles": [
+            "400000000000000017"
+          ],
+          "cooldown": 60000,
+          "ignoredChannels": [
+            "200000000000000003"
+          ],
+          "ignoredRoles": [],
+          "xpMax": 25,
+          "xpMin": 15
+        },
         "what": "earning",
         "xpMax": 30,
         "xpMin": 20
@@ -4088,6 +4187,11 @@
         "announceLevels": "five",
         "leveling_channel": "200000000000000002",
         "message": "GG {user}, you reached level {level}!",
+        "was": {
+          "announceLevels": "every",
+          "channel": "200000000000000002",
+          "message": "🎉 {user} reached **level {level}**!"
+        },
         "what": "messages"
       },
       "done": "Saved."
@@ -4104,6 +4208,9 @@
       "method": "leveling_settings",
       "args": {
         "rewardMode": "replace",
+        "was": {
+          "rewardMode": "stack"
+        },
         "what": "rewards"
       },
       "done": "Saved. Members' reward roles are updated at about 20 role changes a minute."
