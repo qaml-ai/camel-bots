@@ -706,10 +706,11 @@ export interface BotHost {
   /** The bot's current command prefix: its name on the shared app, or "" on its own app. */
   commandPrefix?(): Promise<string>;
   /**
-   * ctx.addedByPublicLink: whether the event's server is one someone else added the bot to with its public link (a
-   * bot_public_servers row). Omitted, false: previews, replays and events with no server.
+   * ctx.othersServer: whether the event's server was reached through the bot's public link (a bot_public_servers row),
+   * or, on its own app, is owned on Discord by neither the bot's owner nor an editor (guild-access.ts's strangerSql).
+   * Omitted, false: previews, replays and events with no server.
    */
-  addedByPublicLink?(): Promise<boolean>;
+  othersServer?(): Promise<boolean>;
   webhooks?: WebhookHost;
   discord: {
     reply(event: BotEvent, message: OutgoingMessage | string): Promise<{ id: Snowflake | null }>;

@@ -5,7 +5,7 @@
 //
 // It has no less-than sign anywhere: v8-exec runs code with one through its TypeScript stripper first, and this is
 // plain JavaScript (tests/runtime.test.ts checks). Globals here are v8-exec's: `tools`, `text` and the built-ins.
-(async function (event, source, handlerName, limits, handlerNames, secrets, commandPrefix, config, addedByPublicLink) {
+(async function (event, source, handlerName, limits, handlerNames, secrets, commandPrefix, config, othersServer) {
   "use strict";
   // Every call the bot makes, so the handler's end can wait for those it did not await (v8-exec fails an execution
   // that returns with calls in flight, and a forgotten `await ctx.reply(...)` is an easy mistake).
@@ -232,8 +232,8 @@
 
   const ctx = Object.freeze({
     commandPrefix,
-    // Whether this server is one someone else added the bot to with its public link (run.ts reads it from the host).
-    addedByPublicLink: addedByPublicLink === true,
+    // Whether this server is someone else's: reached through the bot's public link, or a stranger's on its own app (run.ts reads it from the host).
+    othersServer: othersServer === true,
     reply: message => withMessage("reply", {}, message),
     discord: Object.freeze({
       send: (channel, message) => withMessage("discord_send", { channel }, message),

@@ -311,8 +311,8 @@ export class TemplateRig {
   readonly refuseRoles = new Map<string, string>();
   /** Discord actions an event may make, as on the live host. Only a test that raises a module's own limit past it lifts this. */
   discordActionCap = 200;
-  /** ctx.addedByPublicLink for the next events and page calls: a server someone added the bot to with its public link. False without a server, as live. */
-  addedByPublicLink = false;
+  /** ctx.othersServer for the next events and page calls: someone else's server (reached by the public link, or a stranger's on an own app). False without a server, as live. */
+  othersServer = false;
   /**
    * Errors any ctx.discord call throws, by method ("kick", "ban", "timeout", "deleteMessage", "addRole", "dm",
    * "createThread"…), or by method and one of its ids ("kick:<user>", "send:<channel>", "addRole:<role>"); and
@@ -719,7 +719,7 @@ export class TemplateRig {
     const alarms = this.alarmsFor(event.guild);
     const host: BotHost = {
       commandPrefix: async () => this.commandPrefix,
-      addedByPublicLink: async () => this.addedByPublicLink && !!event.guild,
+      othersServer: async () => this.othersServer && !!event.guild,
       discord: discord as unknown as BotHost["discord"],
       // A game server's status (ctx.games): offline, unless a module's tests stub it.
       games: { status: async () => ({ online: false, players: { online: 0, max: 0 }, latencyMs: 0 }) as never },

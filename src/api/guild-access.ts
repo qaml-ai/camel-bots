@@ -35,7 +35,7 @@ const hasServerFields = (config: ConfigSchema | null) => Object.values(config ??
  * app's row for the server names neither its owner nor an editor as owner_id (a missing row or null fails closed; Camel's
  * app is never a stranger's), and the released config. `bot` and `guild` are SQL expressions, never user input.
  */
-const strangerSql = (bot: string, guild: string) => `coalesce((select d.app is not null and ${strangerOwnerSql("b.bot", "b.owner", "a.owner_id")}
+export const strangerSql = (bot: string, guild: string) => `coalesce((select d.app is not null and ${strangerOwnerSql("b.bot", "b.owner", "a.owner_id")}
   from app_bots b join discord_bots d on d.bot = b.bot left join app_guilds a on a.app = d.app and a.guild = ${guild}
   where b.bot = ${bot}), false) as stranger`;
 const PER_SERVER_SQL = `coalesce((select v.manifest->>'storage' = 'server' from bot_releases r join bot_versions v on v.bot = r.bot and v.version = r.version where r.bot = $1), false) as per_server`;
