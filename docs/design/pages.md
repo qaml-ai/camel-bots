@@ -1264,21 +1264,26 @@ block list, no daily cap, no node cache). The design and its reasons: the kit 5 
 - **Storage.** A private, unversioned bucket (`PAGES_PICTURE_BUCKET`, `camel-bots-pictures-<account>`, Terraform in
   `infra/terraform/s3.tf`, applied by the operator), so a removed picture is gone at once. Rows in `page_pictures`
   (bot, server, uploader, size, sha256, the moderation answer).
-- **Redrawn, always.** The browser shrinks a picture to 2,048 px first. The server takes at most 10 MB, sniffs PNG,
-  JPEG, WebP or GIF, and redraws it with sharp in a separate worker process (one at a time per node, a queue of 4, 10 s,
-  restarted on a crash), from pixels only: a GIF's first frame, rotated by EXIF, every bit of metadata dropped, at most
-  2,048 px and 2 MB, as JPEG, or PNG when it has see-through parts.
+- **Redrawn, always.** The browser shrinks a picture to 2,048 px first. The server takes at most 10 MB and 4096 by
+  4096 pixels, sniffs PNG, JPEG, WebP or GIF, and redraws it with sharp in the image's `parse` sandbox (its own user, no
+  environment, seccomp; one at a time per node, a queue of 4, 10 s, restarted on a crash), from pixels only: a GIF's
+  first frame, rotated by EXIF, every bit of metadata dropped, at most 2,048 px and 2 MB, always as JPEG. See-through
+  parts are flattened onto Discord's dark embed colour first, so what is checked is exactly what is stored and shown.
 - **Checked.** camelRun's image moderation (qaml-ai/run#867) with a 5-second deadline. Refused when `sexual` is flagged
   or scores 0.2 or more (`PICTURE_SEXUAL_MAX`), well under OpenAI's own line: OpenAI's `sexual/minors` is a text-only
   category and isn't run on pictures, so it is never read as checked. This is content moderation, not matching against
   known abuse images. Any error, timeout, 404, 429 or unexpected answer refuses the upload ("Couldn't check this
   picture. Try again in a few minutes."). Until camelRun's endpoint is live, every upload is refused this way.
 - **Who.** Managers of that server (including servers that added a public bot by link), the owner and editors who are
-  in it; in a preview, the owner and editors into the test server. Never members.
-- **Limits.** 50 pictures and 100 MB per bot per server (a list to reuse or remove them, "12 of 50"); 30 uploads an
-  hour per person; a bot's pictures in a server go 30 days after it leaves. Each logs `limitHit`.
+  in it, by the page rights (`pageRights`), so a server under the team's link block or a closed one can't; in a
+  preview, the owner and editors into the test server. Never members.
+- **Limits.** 50 pictures and 100 MB per bot per server (a list to reuse or remove them, "12 of 50"); 30 upload
+  attempts an hour per person, refused ones included, counted before the redraw; a bot's pictures in a server go 30
+  days after it leaves (a removed picture's row stays 90 days). Each logs `limitHit`; each refusal is a log line with
+  its reason and, for the check, the moderation id and score.
 - **Posting.** A `pic_…` id where an image URL goes in `send`, `edit`, `reply` or `dm` is attached when it is this bot's
-  and this server's. Another server's, a removed or an unknown one is left out; the message still goes and the activity
+  and the message goes to the picture's own server (a DM: the event's server), read after the send's rate checks, at
+  most 10 an event. Another server's, a removed or an unknown one is left out; the message still goes and the activity
   says why.
 - **Off until ready.** With no bucket, the route answers 503 `pictures_off` and the field says "Picture upload isn't on
   yet." A Form holding it still saves its other fields.
