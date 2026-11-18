@@ -85,8 +85,9 @@ notes about. Turning Memory off stops saving and using notes at once; the notes 
 
 `page.tsx` is a bot's `ui/character.tsx`. Server managers open it (`access="guildAdmin"`, and every handler needs
 `manageServer`, asked of Discord fresh on each press). From the top: the character (its name, its one line, and Ready,
-Resting or Resting here, with when it's back), four tiles (Replies today out of Replies a day, Talked with it this
-week, People it remembers, Notes kept), three tabs, and a fold, Changes made on this page.
+Out of AI for today or Out of replies here today, with when it's back and what brings it back sooner), four tiles
+(Replies today out of Replies a day, marked Paused while the AI for today is used up; Talked with it this week, People
+it remembers, Notes kept), three tabs, and a fold, Changes made on this page.
 
 - **About**: who it is, read from `persona.ts` (personality, how it talks, likes, dislikes, what it's told about its
   past) and whether people can chat with it in DMs (`DM_CHAT`, one switch for the whole bot). Nothing here is changed

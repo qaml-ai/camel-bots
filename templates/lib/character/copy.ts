@@ -99,10 +99,13 @@ export const BOT = {
 export const PAGE = {
   // The head: whether it answers now.
   ready: "Ready",
-  resting: "Resting",
-  restingHere: "Resting here",
+  /** The head's tag says why it rests; "Back" beside it says when. */
+  resting: "Out of AI for today",
+  restingHere: "Out of replies here today",
   /** The owner's AI budget: buying credits lifts it (credits.ts, bot_credit_out), and the character tries again hourly. */
-  restingLine: "The bot's owner has used today's AI budget for their bots, so it isn't answering anywhere. It's back within the hour after they buy credits.",
+  restingLine: "This bot's AI for today is used up, so it isn't answering in any server. It answers again within the hour after the bot's owner buys credits.",
+  /** Replies today's hint while it rests for the AI budget, so its count isn't read as the reason. */
+  repliesPaused: "Paused. The bot's AI for today is used up.",
   restingHereLine: "It used all of today's replies in this server. Raise Replies a day in In this server to let it answer again now.",
 
   // About (the page says above them that the owner changes all of it by asking camel-builder).
@@ -114,18 +117,23 @@ export const PAGE = {
   memoryOffLine: "Memory is off here, so it doesn't save or use notes about people. What it kept is deleted 30 days after Memory was turned off, unless you turn it on again.",
 
   // Memory
-  memoriesLine: (command: string) => `You see who it remembers and how many notes it keeps, never what they say. Each member sees and clears their own with /${command}.`,
+  memoriesLine: (command: string) => `You see who it remembers and how many notes it keeps, never what they say. Wrong note? Forget that person's notes here. They can also see and clear their own with /${command}.`,
+  /** The choices of Joining in and Content as the page's selects show them (any other choice: its words to the first period). */
+  choiceLabels: {
+    off: "Never (only when someone talks to it)", rarely: "Rarely (a few times a day)", sometimes: "Sometimes (up to 20 times a day)",
+    kids: "Kid-friendly (for younger servers)", teen: "Teen (mild swearing, spooky stories)",
+  } as Readonly<Record<string, string>>,
   offForThem: "Off for them",
   noNotes: "It keeps no notes about them here.",
   theyTurnedOff: "They turned memory off for themselves, so it doesn't save or use notes about them here.",
   /** Forget their notes' window, then what happens next: new notes (with /memories' name), they turned it off, or the server did. */
   forgetPersonLine: (notes: number, after: { next: "new"; command: string } | { next: "theyOff" | "serverOff" }) =>
-    `The ${plural(notes, "note")} it keeps about them here ${notes === 1 ? "is" : "are"} deleted. They aren't told. ${
+    `The ${plural(notes, "note")} it keeps about them here ${notes === 1 ? "is" : "are"} deleted. Nobody is told. ${
       after.next === "new" ? `It starts new notes the next time they talk to it, unless they turn memory off with /${after.command}.`
         : after.next === "theyOff" ? "Memory stays off for them." : "Memory is off in this server, so it doesn't start new ones."}`,
   /** Forget everything's window: `memoryOn`, whether it starts new notes as people talk to it. */
   forgetServerLine: (notes: number, people: number, memoryOn: boolean) =>
-    `${plural(notes, "note")} about ${plural(people, "person", "people")} ${notes === 1 ? "is" : "are"} deleted. Members aren't told. ${
+    `${plural(notes, "note")} about ${plural(people, "person", "people")} ${notes === 1 ? "is" : "are"} deleted. Nobody is told. ${
       memoryOn ? "It starts new notes as people talk to it. To stop that, turn off Memory on the In this server tab." : "Memory is off here, so it doesn't start new ones."}`,
 
   // Done
@@ -135,8 +143,8 @@ export const PAGE = {
     pictures: { on: "Pictures are on here.", off: "Pictures are off here." },
     starter: { on: "It starts conversations in its first chat channel again.", off: "It won't start conversations here." },
   },
-  forgotPerson: (notes: number) => `Forgot ${plural(notes, "note")} about them. They aren't told.`,
-  forgotServer: (notes: number, people: number) => `Forgot ${plural(notes, "note")} about ${plural(people, "person", "people")} here. Members aren't told.`,
+  forgotPerson: (notes: number) => `Forgot ${plural(notes, "note")} about them. Nobody is told.`,
+  forgotServer: (notes: number, people: number) => `Forgot ${plural(notes, "note")} about ${plural(people, "person", "people")} here. Nobody is told.`,
 
   // Saying no
   reload: "That didn't work. Reload the page and try again.",

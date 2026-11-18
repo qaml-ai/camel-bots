@@ -16,7 +16,7 @@ export default (
 
     <Section columns={4}>
       <Progress label="Replies today" value={bot.data("character_overview").replies_today} max={bot.data("character_overview").replies_cap}
-        tone={bot.data("character_overview").replies_tone} format="number" />
+        tone={bot.data("character_overview").replies_tone} hint={bot.data("character_overview").replies_hint} format="number" />
       <Stat label="Talked with it this week" value={bot.data("character_overview").people_week} format="number" />
       <Stat label="People it remembers" value={bot.data("character_overview").people_kept} format="number" />
       <Stat label="Notes kept" value={bot.data("character_overview").notes_kept} format="number" />
@@ -54,7 +54,7 @@ export default (
           <Switch label="Memory" name="memory" value={bot.data("character_overview").memory} action={bot.method("character_set")}
             hint="It remembers what people tell it about themselves. Each person can see and clear theirs." />
           <Switch label="Pictures" name="pictures" value={bot.data("character_overview").pictures} action={bot.method("character_set")}
-            hint="It makes a picture when someone asks for one. A few a day per person." when={bot.data("character_overview").pictures_shown} />
+            hint="It makes a picture when someone asks for one. A few a day per person. Pictures follow the Content setting too." when={bot.data("character_overview").pictures_shown} />
           <Switch label="Starts conversations" name="starter" value={bot.data("character_overview").starter} action={bot.method("character_set")}
             hint="It starts a conversation in its first chat channel when that channel has been quiet for hours in the daytime and people are around. Once a day at most." />
         </Section>
@@ -68,19 +68,19 @@ export default (
           <Form action={bot.method("character_set")} submit="Save channels">
             <Field name="character_chatChannels" label="Chat channels" type="channel" multiple max={10}
               default={bot.data("character_overview").chat_channels}
-              hint="Here it answers every message, not only the ones for it. Pick a channel made for talking with it." />
+              hint="It answers every message in these. Pick a channel made for talking with it. A thread can be added only in Discord, with the bot's settings command." />
             <Field name="character_quietChannels" label="Quiet channels" type="channel" multiple max={25}
-              default={bot.data("character_overview").quiet_channels} hint="It never talks here, even when someone talks to it." />
+              default={bot.data("character_overview").quiet_channels} hint="It never speaks in these, even when someone talks to it." />
           </Form>
         </Section>
         <Section title="How it behaves">
           <Form action={bot.method("character_set")} submit="Save how it behaves">
             <Field name="joinIn" label="Joining in" type="select" choices={bot.data("character_overview").join_choices}
               default={bot.data("character_overview").join_in}
-              hint="When it may join a conversation by itself. Only in channels where someone talked to it today. Anyone can tell it to stop. Rarely is a few times a day, at most once an hour in a channel. Sometimes is up to 20 times a day." />
+              hint="How often it joins in without being asked, only in channels where someone talked to it today. Anyone can tell it to stop." />
             <Field name="content" label="Content" type="select" choices={bot.data("character_overview").content_choices}
               default={bot.data("character_overview").content}
-              hint="What it may talk about here. Kid-friendly means no swearing, romance or scary stories. Teen allows mild swearing, spooky stories and romance only in stories, never anything sexual." />
+              hint="What it may talk about and draw here. Kid-friendly means no swearing, romance or scary stories. Teen allows mild swearing and spooky stories, never anything sexual." />
             <Field name="dailyReplies" label="Replies a day" type="number" min={20} max={20000}
               default={bot.data("character_overview").daily_replies}
               hint="The most it answers in this server each day. After that it rests until its day starts over. The top of this page says when it's back. This saves the bot's AI budget." />
@@ -103,7 +103,7 @@ export default (
         <Button action={bot.method("character_forget")} args={{ scope: "person" }} label="Forget someone's notes" tone="danger"
           when={bot.data("character_overview").notes_kept} confirm="This can't be undone." submit="Forget their notes">
           <Text title>Forget someone's notes?</Text>
-          <Text>Everything it noted about them in this server is deleted. They aren't told.</Text>
+          <Text>Everything it noted about them in this server is deleted. Nobody is told.</Text>
           <Field name="character_member" label="Who" type="member" required />
         </Button>
         <Table of={bot.data("character_people").rows} paged limit={25} opens="person"
@@ -117,7 +117,7 @@ export default (
           ]}
           empty="Nobody here yet. People show up once it remembers something they told it, or when they turn memory off for themselves." />
         <Section tone="danger" when={bot.data("character_overview").notes_kept}>
-          <Text>Deletes every note it keeps about people in this server. Members aren't told.</Text>
+          <Text>Deletes every note it keeps about people in this server. Nobody is told.</Text>
           <Button action={bot.method("character_forget")} args={{ scope: "server", count: bot.data("character_overview").notes_kept }}
             label="Forget everything in this server" tone="danger"
             confirm="This can't be undone." submit="Forget everything">

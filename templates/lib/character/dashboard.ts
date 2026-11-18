@@ -66,7 +66,7 @@ async function changes(ctx: Ctx, guild: string): Promise<Row[]> {
   return rows;
 }
 
-const choices = (values: Readonly<Record<string, string>>) => Object.entries(values).map(([value, words]) => ({ label: words.split(".")[0]!, value }));
+const choices = (values: Readonly<Record<string, string>>) => Object.entries(values).map(([value, words]) => ({ label: PAGE.choiceLabels[value] ?? words.split(".")[0]!, value }));
 const likes = CHARACTER.likes.map(text => shown(text, 300)).filter(Boolean);
 const dislikes = CHARACTER.dislikes.map(text => shown(text, 300)).filter(Boolean);
 const backstory = shown(CHARACTER.backstory, 1000);
@@ -103,7 +103,8 @@ async function overview(_args: Args, who: PageCaller, ctx: Ctx, core: CharacterC
       : replies >= cap ? { state: PAGE.restingHere, state_tone: "warning", state_line: PAGE.restingHereLine }
         : { state: PAGE.ready, state_tone: "success" }),
     ...(resting || replies >= cap ? { back_at: nextMidnight(now) } : {}),
-    ...(replies >= cap ? { replies_tone: "warning" } : {}),
+    ...(resting || replies >= cap ? { replies_tone: "warning" } : {}),
+    ...(resting ? { replies_hint: PAGE.repliesPaused } : {}),
     ...(settings.starter && !settings.chatChannels.length ? { starter_line } : {}),
     ...(!settings.memory ? { memory_line: PAGE.memoryOffLine } : {}),
     memories_line: PAGE.memoriesLine(core.command("memories")),
@@ -232,13 +233,13 @@ const strings: JsonSchema = { type: "array", items: string };
 const member: JsonSchema = { type: "string", maxLength: 20 };
 const choiceRows: JsonSchema = { type: "array", items: object({ label: string, value: string }) };
 const overviewFields: Record<string, JsonSchema> = {
-  ...fields(string, "name one_line personality speech likes dislikes backstory dm_line join_in content server_notes state state_tone state_line replies_tone starter_line memory_line memories_line forget_line"),
+  ...fields(string, "name one_line personality speech likes dislikes backstory dm_line join_in content server_notes state state_tone state_line replies_tone replies_hint starter_line memory_line memories_line forget_line"),
   ...fields(boolean, "dm_chat pictures_shown memory pictures starter"),
   ...fields(integer, "daily_replies replies_today replies_cap people_week people_kept notes_kept"),
   back_at: number, chat_channels: strings, quiet_channels: strings, join_choices: choiceRows, content_choices: choiceRows,
   changes: { type: "array", items: object({ id: integer, at: number, ...fields(string, "by what member") }, ["id", "at", "by", "what"]) },
 };
-const optionalOverview = "state state_tone state_line back_at replies_tone likes dislikes backstory starter_line memory_line memories_line forget_line".split(" ");
+const optionalOverview = "state state_tone state_line back_at replies_tone replies_hint likes dislikes backstory starter_line memory_line memories_line forget_line".split(" ");
 function schemaOf(setting: typeof SETTINGS[Key]): JsonSchema {
   switch (setting.kind) {
     case "toggle": return boolean;

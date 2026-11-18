@@ -56,15 +56,17 @@ test("the compiled parts, exactly three fetches, two methods and the page's byte
   assert.ok(treeBytes <= PAGE_LIMITS.treeBytes && sourceBytes <= PAGE_LIMITS.sourceBytes, `${treeBytes} / ${sourceBytes}`);
 });
 
-test("every setting's Switch or Field holds its label and bounds exactly once, with the page's five hint overrides", options, async () => {
+test("every setting's Switch or Field holds its label and bounds exactly once, with the page's seven hint overrides", options, async () => {
   const { page } = await compiled();
   const controls = [...nodes(page.root)].filter(node => node.t === "Field" || node.t === "Switch");
   const pageHelp: Record<string, string> = {
     starter: "It starts a conversation in its first chat channel when that channel has been quiet for hours in the daytime and people are around. Once a day at most.",
-    chatChannels: "Here it answers every message, not only the ones for it. Pick a channel made for talking with it.",
+    pictures: "It makes a picture when someone asks for one. A few a day per person. Pictures follow the Content setting too.",
+    chatChannels: "It answers every message in these. Pick a channel made for talking with it.",
+    quietChannels: "It never speaks in these, even when someone talks to it.",
     dailyReplies: "The most it answers in this server each day. After that it rests until its day starts over. The top of this page says when it's back. This saves the bot's AI budget.",
-    joinIn: "When it may join a conversation by itself. Only in channels where someone talked to it today. Anyone can tell it to stop. Rarely is a few times a day, at most once an hour in a channel. Sometimes is up to 20 times a day.",
-    content: "What it may talk about here. Kid-friendly means no swearing, romance or scary stories. Teen allows mild swearing, spooky stories and romance only in stories, never anything sexual.",
+    joinIn: "How often it joins in without being asked, only in channels where someone talked to it today. Anyone can tell it to stop.",
+    content: "What it may talk about and draw here. Kid-friendly means no swearing, romance or scary stories. Teen allows mild swearing and spooky stories, never anything sexual.",
   };
   const names: string[] = [];
   for (const control of controls) {
@@ -118,7 +120,14 @@ test("no tables yet: all data returns its declared empty, schema checked, with o
       const run = await rig.page("data", `character_${name}`, name === "person" ? { member: IDS.bo } : {});
       ok(run);
       assert.deepEqual(run.outcome.result, spec.empty, name);
-      if (name === "overview") assert.equal((run.outcome.result as Record<string, unknown>).starter_line, PAGE.starterNeedsChannel);
+      if (name === "overview") {
+        const overview = run.outcome.result as Record<string, unknown>;
+        assert.equal(overview.starter_line, PAGE.starterNeedsChannel);
+        assert.deepEqual(overview.join_choices, choiceRows(SETTINGS.joinIn.choices));
+        assert.deepEqual(overview.content_choices, choiceRows(SETTINGS.content.choices));
+        assert.ok(!("replies_tone" in overview));
+        assert.ok(!("replies_hint" in overview));
+      }
       assert.equal(jsonValueProblem(rig.version.manifest.ui!.data[`character_${name}`]!.output!, run.outcome.result), null);
       assert.deepEqual([run.sql, run.calls], [["select module, count from core_migrations"], []]);
     }
@@ -126,7 +135,7 @@ test("no tables yet: all data returns its declared empty, schema checked, with o
 });
 
 const sentence = (text: string) => text[0]!.toUpperCase() + text.slice(1) + (/[.!?]$/.test(text) ? "" : ".");
-const choiceRows = (choices: Readonly<Record<string, string>>) => Object.entries(choices).map(([value, text]) => ({ label: text.split(".")[0], value }));
+const choiceRows = (choices: Readonly<Record<string, string>>) => Object.keys(choices).map(value => ({ label: PAGE.choiceLabels[value], value }));
 const noteDays = (row: SeededPerson) => new Set(row.texts.map((_, n) => Math.floor((row.noted + n) / DAY))).size;
 const personRow = (row: SeededPerson) => ({ id: row.id, member: row.id, notes: row.texts.length,
   days: row.days ?? noteDays(row), last_at: row.last_at ?? row.noted + row.texts.length - 1,
@@ -162,19 +171,19 @@ test("overview: the persona, all settings, counts, rest states, and Memory off",
     rig.execIn(null, "create table if not exists kv (key text primary key not null, value text not null)");
     rig.execIn(null, "insert into kv (key, value) values ('character:rest', ?)", String(seed.now + 3_600_000));
     let overview = await read(rig, "overview");
-    assert.deepEqual([overview.state, overview.state_tone, overview.state_line, overview.back_at],
-      [PAGE.resting, "warning", PAGE.restingLine, nextMidnight(seed.now)]);
-    assert.ok(!("replies_tone" in overview));
+    assert.deepEqual([overview.state, overview.state_tone, overview.state_line, overview.back_at, overview.replies_tone, overview.replies_hint],
+      [PAGE.resting, "warning", PAGE.restingLine, nextMidnight(seed.now), "warning", PAGE.repliesPaused]);
     rig.exec("update character_servers set replies = 800 where guild_id = ?", IDS.guildA);
     overview = await read(rig, "overview");
-    assert.deepEqual([overview.state, overview.state_line, overview.back_at, overview.replies_tone],
-      [PAGE.resting, PAGE.restingLine, nextMidnight(seed.now), "warning"]);
+    assert.deepEqual([overview.state, overview.state_line, overview.back_at, overview.replies_tone, overview.replies_hint],
+      [PAGE.resting, PAGE.restingLine, nextMidnight(seed.now), "warning", PAGE.repliesPaused]);
     rig.execIn(null, "delete from kv where key = 'character:rest'");
     for (const replies of [800, 810]) {
       rig.exec("update character_servers set replies = ? where guild_id = ?", replies, IDS.guildA);
       overview = await read(rig, "overview");
       assert.deepEqual([overview.state, overview.state_tone, overview.state_line, overview.replies_today, overview.back_at, overview.replies_tone],
         [PAGE.restingHere, "warning", PAGE.restingHereLine, 800, nextMidnight(seed.now), "warning"]);
+      assert.ok(!("replies_hint" in overview));
     }
     setStored(rig, { memory: false, pictures: false, starter: false, chatChannels: [IDS.general], quietChannels: [IDS.spam], joinIn: "sometimes", content: "kids", dailyReplies: 900, serverNotes: "<@123>\u202eA\u0001 server\n\tline" });
     overview = await read(rig, "overview");
@@ -186,7 +195,29 @@ test("overview: the persona, all settings, counts, rest states, and Memory off",
     assert.ok(!("starter_line" in overview));
     assert.ok(!("back_at" in overview));
     assert.ok(!("replies_tone" in overview));
+    assert.ok(!("replies_hint" in overview));
     assert.equal(overview.forget_line, PAGE.forgetServerLine(seed.notes, seed.peopleKept, false));
+  } finally { rig.close(); }
+});
+
+test("overview choices added in settings use their words up to the first period, even before tables exist", options, async () => {
+  const files = await characterFiles("server");
+  const additions: Array<[string, string]> = [
+    ['choices: {', 'choices: { customJoin: "Custom joining. More detail.",'],
+    ['choices: CONTENT_LEVELS,', 'choices: { ...CONTENT_LEVELS, customContent: "Custom content" },'],
+  ];
+  for (const [from, to] of additions) {
+    assert.ok(files["lib/character/settings.ts"]!.includes(from));
+    files["lib/character/settings.ts"] = files["lib/character/settings.ts"]!.replace(from, to);
+  }
+  const rig = await TemplateRig.start(files, pool);
+  try {
+    for (const initialized of [false, true]) {
+      if (initialized) await ready(rig);
+      const overview = await read(rig, "overview");
+      assert.deepEqual(overview.join_choices, [{ label: "Custom joining", value: "customJoin" }, ...choiceRows(SETTINGS.joinIn.choices)]);
+      assert.deepEqual(overview.content_choices, [...choiceRows(SETTINGS.content.choices), { label: "Custom content", value: "customContent" }]);
+    }
   } finally { rig.close(); }
 });
 
