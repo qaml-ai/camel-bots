@@ -2257,8 +2257,8 @@ export class Builder {
     const canary = this.config.v2Canary;
     if (!canary) return Promise.resolve(new Response(null, { status: 404 }));
     this.v2Tools ??= serveTools(async identity => {
-      if (!isBuilderV2Identity(canary, identity)) throw new Error("Tool access is limited to the configured v2 builder");
-      if (await this.runtimeForOwner(canary.owner) !== "v2") throw new Error("This builder is not active on v2");
+      if (!isBuilderV2Identity(canary, identity)) throw new ApiError(403, "forbidden", "Tool access is limited to the configured v2 builder");
+      if (await this.runtimeForOwner(canary.owner) !== "v2") throw new ApiError(403, "forbidden", "This builder is not active on v2");
       await this.caller(identity);
       const { list_bots, open_bot, read_sdk_reference, read_guide, check, save, versions, read_version_file,
         list_installs, list_channels, publish_bot, rollback_bot } = this.toolset();

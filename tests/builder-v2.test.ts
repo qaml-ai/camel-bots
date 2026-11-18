@@ -35,8 +35,7 @@ test("the app enables a v2 builder for the configured account and verifies its s
     });
     return builder.toolServerV2(new Request(toolsUrl, { method: "POST", headers: original.headers, body: await original.text() }));
   };
-  const before = await (await list(config.owner)).json();
-  assert.ok(!before.result?.tools?.length);
+  await assert.rejects(() => list(config.owner), { status: 403 });
   route = "hold";
   await assert.rejects(() => builder.ensureAgent(config.owner), /Your builder is moving/);
   route = "v2";
@@ -54,8 +53,8 @@ test("the app enables a v2 builder for the configured account and verifies its s
   assert.ok(accepted.result.tools.some(({ name }: { name: string }) => name === "write_draft_file"));
   assert.ok(accepted.result.tools.some(({ name }: { name: string }) => name === "publish_bot"));
   assert.equal((await list(config.owner, config.agentId, publicUrl + "/builder/mcp")).status, 401);
-  for (const response of [await list("300000000000000002"), await list(config.owner, "another-agent")]) {
-    assert.ok(!(await response.json()).result?.tools?.length);
+  for (const [subject, agent] of [["300000000000000002", config.agentId], [config.owner, "another-agent"]]) {
+    await assert.rejects(() => list(subject!, agent), { status: 403 });
   }
 });
 

@@ -44,6 +44,7 @@ interface V2Input {
     args?: Record<string, unknown>;
     message?: string;
     question?: string;
+    options?: string[];
     elicitation?: { mode: "form" | "url"; url?: string; requestedSchema?: Record<string, unknown> };
   };
   status: "pending" | "answered" | "denied" | "expired";
@@ -228,6 +229,7 @@ export class BuilderV2 {
   private input(input: V2Input, requestId: string, startedAt: number): AgentInput {
     const { prompt } = input;
     const status = input.status === "denied" ? "declined" : input.status;
+    const question = input.kind === "question" && !prompt.elicitation ? prompt.question : undefined;
     return {
       id: input.id, agent: this.config.agentId, requestId, toolCallId: input.toolCallId,
       kind: input.kind === "approval" ? "approval" : prompt.elicitation?.mode ?? "question",
@@ -235,6 +237,9 @@ export class BuilderV2 {
       detail: {
         tool: prompt.tool ? toolName(prompt.tool) : undefined, arguments: prompt.args, url: prompt.elicitation?.url,
         requestedSchema: prompt.elicitation?.requestedSchema,
+        ...(question ? { questions: [{
+          question, options: (prompt.options ?? []).map(label => ({ label })), multiSelect: false, allowOther: true,
+        }] } : {}),
       },
       responders: { audience: [this.config.owner] },
       state: status === "pending" && input.expiresAt <= Date.now() ? "expired" : status,
@@ -249,8 +254,16 @@ export class BuilderV2 {
   }
 
   async answer(id: string, answer: { action: "accept" | "decline" | "cancel"; content?: unknown }, signal?: AbortSignal) {
+    let content = answer.content;
+    if (answer.action === "accept" && content && typeof content === "object" && "answers" in content) {
+      const pending = (await this.pendingInputs(signal)).find(input => input.id === id);
+      const question = pending?.detail.questions?.[0]?.question;
+      if (question && content.answers && typeof content.answers === "object") {
+        content = (content.answers as Record<string, unknown>)[question];
+      }
+    }
     const run = await this.call<V2Run>(this.agentPath + "/inputs/" + encodeURIComponent(id), {
-      approved: answer.action === "accept", answer: answer.content, wait: false,
+      approved: answer.action === "accept", answer: content, wait: false,
     }, signal);
     const input = run.inputs.find(input => input.id === id);
     if (!input) throw new CamelRunError(502, "Builder v2 did not return the answered input");
