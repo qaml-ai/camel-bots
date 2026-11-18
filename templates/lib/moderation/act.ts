@@ -2,9 +2,10 @@
 // the counts kept against camel's breaker (500 deletes or 20 kicks and bans in 10 minutes per bot) live here: past
 // BREAKER's margins the bot holds back before camel would stop it. Code of this bot's own that deletes others'
 // messages (a custom purge) should go through deleteMessages here, or these counts miss it. Discord's and camel's
-// refusals come back as plain words for staff (refusalText), never as a throw.
+// refusals come back as plain words for staff (refusalOf), never as a throw: on Camel's app, camel's limit on kicks
+// and bans (an hour's and a day's, core's kickBanLimit) is one of them.
 import type { Ctx } from "camel-bots";
-import { errorText, fitText, isBusy } from "../core/index.ts";
+import { errorText, fitText, isBusy, kickBanLimit } from "../core/index.ts";
 import { BREAKER, CAMEL } from "./config.ts";
 import { LIMITS_TEXT, REPLY } from "./copy.ts";
 import { addToWindow, windowCount, type Server } from "./server.ts";
@@ -16,8 +17,11 @@ import { markRemoved } from "./store.ts";
  */
 export const orNull = <T>(read: Promise<T>): Promise<T | null> => read.catch(error => { if (isBusy(error)) throw error; return null; });
 
-/** Why something wasn't done: Discord's permission or role order, camel's rate or breaker, or the bot held back. */
-export type Refusal = { why: "permission" | "role" | "rate" | "breaker" | "held" | "busy" | "gone" | "other"; text: string; until?: number };
+/**
+ * Why something wasn't done: Discord's permission or role order, camel's rate or breaker, Camel's app's kicks and bans
+ * used for now (`camelApp`, in core's words), or the bot held back.
+ */
+export type Refusal = { why: "permission" | "role" | "rate" | "breaker" | "camelApp" | "held" | "busy" | "gone" | "other"; text: string; until?: number };
 
 export const deletesNow = (server: Server) => windowCount(server, "deletes", CAMEL.windowMs);
 export const removalsNow = (server: Server) => windowCount(server, "removals", CAMEL.windowMs);
@@ -36,6 +40,8 @@ const ACTIONS: Readonly<Record<string, { verb: string; permission: string }>> = 
 export function refusalOf(error: unknown, action: string, who: string): Refusal {
   const said = errorText(error);
   const { verb, permission } = ACTIONS[action] ?? ACTIONS.delete!;
+  const used = kickBanLimit(error);
+  if (used) return { why: "camelApp", text: used };
   if (/camel bots stopped this bot/i.test(said)) {
     const until = Date.parse(/until ([0-9T:.\-]+Z)/.exec(said)?.[1] ?? "");
     const what = /more than (\d+ [a-z ]+?) in 10 minutes/.exec(said)?.[1] ?? "its limit";
@@ -119,12 +125,14 @@ export async function timeoutMember(ctx: Ctx, guild: string, user: { id: string;
 
 /**
  * Kick or ban (or unban), counted against the breaker first: refused past `limit` kicks and bans in 10 minutes (the
- * queue's pace, or a button's margin).
+ * queue's pace, or a button's margin). One camel refused for Camel's app's limit isn't counted: camel never asked
+ * Discord, and its breaker doesn't count it. Unbans have no limit.
  */
 export async function removeMember(ctx: Ctx, server: Server, action: "kick" | "ban" | "unban", user: { id: string; name: string }, reason: string, options: { deleteSeconds?: number; limit?: number } = {}): Promise<Refusal | null> {
+  const at = Date.now();
   if (action !== "unban") {
     if (removalsNow(server) >= (options.limit ?? BREAKER.buttonRemovals)) return { why: "held", text: REPLY.removalLimit };
-    await addToWindow(ctx, server, "removals", 1, CAMEL.windowMs);
+    await addToWindow(ctx, server, "removals", 1, CAMEL.windowMs, at);
   }
   const options2 = { reason: fitText(reason, 400) };
   try {
@@ -133,7 +141,9 @@ export async function removeMember(ctx: Ctx, server: Server, action: "kick" | "b
     else await ctx.discord.unban(server.guild, user.id, options2);
     return null;
   } catch (error) {
-    return refusalOf(error, action, user.name);
+    const refusal = refusalOf(error, action, user.name);
+    if (refusal.why === "camelApp" && action !== "unban") await addToWindow(ctx, server, "removals", -1, CAMEL.windowMs, at);
+    return refusal;
   }
 }
 

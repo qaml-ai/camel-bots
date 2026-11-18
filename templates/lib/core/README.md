@@ -125,7 +125,9 @@ ui: {
   `await who.can("ban")` asks about more inside `run` (Discord is asked once per call, and nothing is kept for the
   next). In a read, `who.can("manageServer")` for someone camel calls a manager asks nothing, as the gate doesn't.
   `needs` takes no manifest flag: camel lets a page call read its own caller's permissions in its own server, so a
-  page-only module never asks for Manage Roles. Reading anyone else's (`core.mayActOn`, `memberPermissions` of a
+  page-only module never asks for Manage Roles (`who.can` reads no channel). Read in one of the server's channels,
+  it still needs a server reached by a public link to have allowed roles or moderation: a module that filters by
+  channel hides there what it can't check. Reading anyone else's (`core.mayActOn`, `memberPermissions` of a
   member) still takes `roles: true` or `moderation: true`. In the builder's preview there is no Discord to ask: the
   owner and a manager pass, a member passes only `needs: []`.
 - **Data only reads.** It runs no migration and can't write, send or change settings. While the module's tables aren't
@@ -149,8 +151,13 @@ channel and role ones may say what `empty` means.
 - `core.checkSetting(key, value)` checks one of the module's own as /settings does, for a page's settings method:
   `{ ok: true, value }` (clean, ready for `setSetting`) or `{ ok: false, words }` (one sentence for the person, saying
   what it takes). An unknown key is a no, never a throw. A string for a number, a time, a text or a time zone is read
-  as the form reads what people type (empty is the default, "10m" is ten minutes). Then call `setSetting` for each
-  key and the module's own `settingsChanged(guild, keys, ctx, core)`, as /settings does.
+  as the form reads what people type (empty is the default, "10m" is ten minutes). It checks the shape only (a
+  channel or a role is any id) and asks Discord nothing.
+- `await core.checkSettingIn(guild, key, value)` is `checkSetting`, and for a channel or role setting one
+  `listChannels` or `listRoles` read: each id is that server's, a channel the bot can see and of the setting's
+  `channelTypes` (Discord's pickers in /settings only offer those). A page's settings method (with
+  `needs: ["manageServer"]`) saves with it, once per save, never in a data read. Then call `setSetting` for each key
+  and the module's own `settingsChanged(guild, keys, ctx, core)`, as /settings does.
 - `/settings` (Manage Server, private) shows a page per module: pickers start on the current values, toggles flip,
   numbers, times and text open a form. Problems (below) show at the top of their module's page with a Recheck button.
   Every click, select and form submit checks `event.permissions` for Manage Server or Administrator; missing
@@ -176,11 +183,12 @@ to the same channel (not added there, no permission, deleted) it stops trying th
 shows why in /settings. `problem: "busy"` is Discord or camel saying wait (a rate limit, or a backlog, where a
 background event's Discord calls fail fast): nothing is counted, and the module may try again later (a timer).
 `await core.problem(guild, purpose, text)` shows a problem of the module's own (`null` clears).
-`await core.problems(guild)` reads the module's own in that server for a page, as `{ purpose, kind, text, at }` rows,
-newest first, one per purpose, from the server's database and the shared one: never read core's tables by SQL. `text`
-is plain words, with no Discord markup: a channel by its name (one `listChannels` read, only when a problem names a
-channel) or "the channel". `kind` is post()'s (`not_added`, `no_permission`, `no_access`, `gone`, `invalid`, `other`);
-core.problem's is `other`.
+`await core.problems(guild)` reads the module's own in that server for a page, as `{ purpose, kind, text, at, channel }`
+rows, newest first, one per purpose, from the server's database and the shared one: never read core's tables by SQL.
+It makes no Discord call. `text` is plain words, with no Discord markup and no channel's name: a channel is "the
+channel", and `channel` is its id when the problem is about one (left out otherwise). Show it with `format="channel"`,
+which names it only to a viewer who may see it. `kind` is post()'s (`not_added`, `no_permission`, `no_access`, `gone`,
+`invalid`, `other`); core.problem's is `other`.
 
 **Recheck** on a problem clears post()'s stop for that purpose, then runs the module's `recheck(guild, purpose, ctx,
 core)`: resume what it paused (a post schedule). The text it returns is shown.
@@ -315,6 +323,10 @@ Typed times (`when.ts`): `parseWhen(text, now, zone, { ampm, time })` reads what
   stop, save nothing that depends on it, and let a retry (a timer, the queue) try again. Never treat it as "no" or
   "unchecked". `isDayBudget(error, fallbackRegex)` uses `error.limit` first and the regex only on older platforms
   without that field; `"turn"` is never the day. `classifyRefusal(text)` says why Discord refused a post.
+  `kickBanLimit(error)` is, for a kick or ban camel refused because a bot on Camel's app has used its kicks and bans
+  for now, the words for staff, with the numbers camel's refusal gives ("This bot has used its kicks and bans for now.
+  Bots on Camel's app can do N an hour and M a day. Try again later."); null for any other error. Every kick and ban
+  a module makes says these words where it says what was done. It is no wait: don't retry it from the queue.
 - Pings: `mentionRoles` from any module makes every module's role mentions ping. The per-message alternative is
   `pingRoles: [roleId]`, with `<@&roleId>` in the text; it needs no capability and supports mentionable roles on
   personas too. Leave `mentionRoles` off to use selected pings. Existing modules still use their manifest flags:
