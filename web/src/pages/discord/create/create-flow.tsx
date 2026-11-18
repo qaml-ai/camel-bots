@@ -296,7 +296,8 @@ export function CreateFlow({ me }: { me: Me }) {
           key={step}
           className={cn(
             "mx-auto grid w-full max-w-[720px] flex-none animate-in content-start gap-3 px-6 pt-[clamp(24px,7vh,80px)] pb-8 duration-300 fade-in slide-in-from-bottom-[6px] max-md:gap-2.5 max-md:px-4 max-md:pt-3 max-md:pb-10",
-            wide && "min-[1100px]:max-w-[968px]",
+            // Step 2 is the tallest: on short screens it starts higher, so it fits 1280x720 in every language.
+            wide && "min-[1100px]:max-w-[968px] min-[1100px]:[@media(max-height:780px)]:pt-5",
           )}
         >
           {step === "describe" ? (
