@@ -1,6 +1,6 @@
 {
   "module": "logs",
-  "recordedAt": 1795039085817,
+  "recordedAt": 1795043946793,
   "tree": {
     "v": 1,
     "kit": 4,
@@ -22,7 +22,7 @@
       "logs_post"
     ],
     "configKeys": [],
-    "sourceHash": "3081827e47c76a4a",
+    "sourceHash": "39c6865a09b9dc73",
     "root": {
       "t": "Page",
       "p": {
@@ -119,7 +119,7 @@
                   "lit": "Pick a log channel"
                 },
                 "confirm": {
-                  "lit": "Pick a channel only staff can see."
+                  "lit": "Choose one only staff can see."
                 },
                 "submit": {
                   "lit": "Start logging"
@@ -181,7 +181,10 @@
               "lit": "Needs fixing"
             },
             "description": {
-              "lit": "After a fix in Discord, press Send a test entry to check it."
+              "data": 0,
+              "path": [
+                "problems_hint"
+              ]
             },
             "when": {
               "data": 0,
@@ -239,6 +242,21 @@
                       {
                         "row": [
                           "channel"
+                        ]
+                      }
+                    ]
+                  },
+                  {
+                    "t": "Text",
+                    "p": {
+                      "tone": {
+                        "lit": "muted"
+                      }
+                    },
+                    "c": [
+                      {
+                        "row": [
+                          "steps"
                         ]
                       }
                     ]
@@ -302,6 +320,12 @@
             },
             "description": {
               "lit": "Every kind of entry posts here unless you give it its own channel. Only staff should see it."
+            },
+            "when": {
+              "data": 0,
+              "path": [
+                "logChannel"
+              ]
             }
           },
           "c": [
@@ -359,17 +383,8 @@
             {
               "t": "Text",
               "p": {
-                "size": {
-                  "lit": "sm"
-                },
                 "tone": {
                   "lit": "muted"
-                },
-                "when": {
-                  "data": 0,
-                  "path": [
-                    "logChannel"
-                  ]
                 }
               },
               "c": [
@@ -393,12 +408,6 @@
                 },
                 "label": {
                   "lit": "Send a test entry"
-                },
-                "when": {
-                  "data": 0,
-                  "path": [
-                    "logChannel"
-                  ]
                 }
               }
             }
@@ -806,7 +815,7 @@
                   },
                   "c": [
                     {
-                      "lit": "An example entry, with you in it."
+                      "lit": "Examples, with you in them."
                     }
                   ]
                 },
@@ -838,66 +847,31 @@
           },
           "c": [
             {
-              "t": "Form",
+              "t": "Switch",
               "p": {
+                "label": {
+                  "lit": "Log joins and leaves"
+                },
+                "value": {
+                  "data": 0,
+                  "path": [
+                    "joins_on"
+                  ]
+                },
                 "action": {
                   "lit": "logs_settings"
                 },
                 "args": {
                   "args": {
                     "action": {
-                      "lit": "save"
+                      "lit": "switch"
                     },
-                    "group": {
-                      "lit": "joins"
-                    }
-                  }
-                },
-                "submit": {
-                  "lit": "Save"
-                }
-              },
-              "c": [
-                {
-                  "t": "Field",
-                  "p": {
-                    "name": {
+                    "key": {
                       "lit": "logJoins"
-                    },
-                    "label": {
-                      "lit": "Log joins and leaves"
-                    },
-                    "type": {
-                      "lit": "select"
-                    },
-                    "default": {
-                      "data": 0,
-                      "path": [
-                        "logJoins"
-                      ]
-                    },
-                    "choices": {
-                      "lit": [
-                        {
-                          "label": "Only new accounts",
-                          "value": "new"
-                        },
-                        {
-                          "label": "Everyone",
-                          "value": "all"
-                        },
-                        {
-                          "label": "Off",
-                          "value": "off"
-                        }
-                      ]
-                    },
-                    "hint": {
-                      "lit": "New accounts are less than a week old. Leaves are logged only with Everyone."
                     }
                   }
                 }
-              ]
+              }
             },
             {
               "t": "Form",
@@ -926,6 +900,41 @@
                 }
               },
               "c": [
+                {
+                  "t": "Field",
+                  "p": {
+                    "name": {
+                      "lit": "logJoins"
+                    },
+                    "label": {
+                      "lit": "What to log"
+                    },
+                    "type": {
+                      "lit": "select"
+                    },
+                    "default": {
+                      "data": 0,
+                      "path": [
+                        "logJoins"
+                      ]
+                    },
+                    "choices": {
+                      "lit": [
+                        {
+                          "label": "Joins of new accounts",
+                          "value": "new"
+                        },
+                        {
+                          "label": "Every join and leave",
+                          "value": "all"
+                        }
+                      ]
+                    },
+                    "hint": {
+                      "lit": "New accounts are less than a week old."
+                    }
+                  }
+                },
                 {
                   "t": "Field",
                   "p": {
@@ -1023,7 +1032,7 @@
                   },
                   "c": [
                     {
-                      "lit": "An example entry, with you in it."
+                      "lit": "An example, with you in it."
                     }
                   ]
                 },
@@ -1058,10 +1067,10 @@
               "t": "Switch",
               "p": {
                 "label": {
-                  "lit": "Log role changes"
+                  "lit": "Log roles and staff actions"
                 },
                 "hint": {
-                  "lit": "One switch for both."
+                  "lit": "Turning it off also stops bans, unbans, kicks and timeouts."
                 },
                 "value": {
                   "data": 0,
@@ -1208,7 +1217,7 @@
                   },
                   "c": [
                     {
-                      "lit": "An example entry, with you in it."
+                      "lit": "Examples, with you in them."
                     }
                   ]
                 },
@@ -1390,7 +1399,7 @@
                   },
                   "c": [
                     {
-                      "lit": "An example entry, with you in it."
+                      "lit": "An example, with you in it."
                     }
                   ]
                 },
@@ -1580,7 +1589,7 @@
       "name": "logs_overview",
       "args": {},
       "value": {
-        "unset_line": "There's no log channel, so nothing is logged. Pick one to start.",
+        "unset_line": "There's no log channel, so nothing is logged, not even in the channels picked below. Pick one to start.",
         "logDeletes": true,
         "logEdits": true,
         "logRoles": true,
@@ -1609,7 +1618,7 @@
                 "fields": [
                   {
                     "name": "By",
-                    "value": "<@300000000000000001> Ada",
+                    "value": "<@300000000000000001> Rowan",
                     "inline": true
                   },
                   {
@@ -1619,18 +1628,18 @@
                   },
                   {
                     "name": "Sent",
-                    "value": "<t:1795038785:R>",
+                    "value": "<t:1795043646:R>",
                     "inline": true
                   }
                 ],
                 "footer": {
-                  "text": "1572731400602255360"
+                  "text": "Message ID 1572751789030113280"
                 }
               },
               {
                 "title": "Message edited",
                 "color": 16705372,
-                "description": "[Go to it](https://discord.com/channels/100000000000000001/100000000000000001/1572731400602255360)",
+                "description": "[Go to it](https://discord.com/channels/100000000000000001/100000000000000001/1572751789030113280)",
                 "fields": [
                   {
                     "name": "Before",
@@ -1642,7 +1651,7 @@
                   },
                   {
                     "name": "By",
-                    "value": "<@300000000000000001> Ada",
+                    "value": "<@300000000000000001> Rowan",
                     "inline": true
                   },
                   {
@@ -1659,7 +1668,7 @@
               {
                 "title": "Joined",
                 "color": 16705372,
-                "description": "<@300000000000000001> Ada · account made 2 days ago"
+                "description": "<@300000000000000001> Rowan · account made 2 days ago"
               }
             ]
           },
@@ -1673,7 +1682,7 @@
               {
                 "title": "Member timed out",
                 "color": 10070709,
-                "description": "Timed out in Discord. Sam, by <@300000000000000001>, who said 'Spamming invites'."
+                "description": "Sam, by <@300000000000000001> in Discord, for 'Spamming invites'."
               }
             ]
           },
@@ -1682,7 +1691,7 @@
               {
                 "title": "Channel created",
                 "color": 10070709,
-                "description": "Channel created. announcements, by <@300000000000000001>."
+                "description": "**announcements**, by <@300000000000000001>."
               }
             ]
           }
@@ -1690,7 +1699,7 @@
       },
       "mentions": {
         "users": {
-          "300000000000000001": "Ada"
+          "300000000000000001": "Rowan"
         }
       }
     }

@@ -67,6 +67,7 @@ export const moderation = {
   modules: ["moderation"],
   async seed(rig) {
     asViewer(rig);
+    ok(await rig.command("help"));
     setModule(rig, "moderation", { alertChannel: IDS.spam });
     rig.exec("insert into moderation_server (guild_id, key, value) values (?, 'ended_gentle', '1')", IDS.guildA);
     await seedLogsServer(rig, { waiting: false, moderation: true });

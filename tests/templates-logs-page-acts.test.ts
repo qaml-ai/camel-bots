@@ -73,7 +73,8 @@ async function twins(initial: Args, args: Args, clicks: Click[], words: string, 
   return results[0]!;
 }
 
-for (const key of ["logDeletes", "logEdits", "logRoles", "logServer"] as const) {
+const toggles = ["logDeletes", "logEdits", "logRoles", "logServer"] as const;
+for (const key of toggles) {
   test(`${key} on and off store the same row and post the same entries as the settings flip`, options, async () => {
     for (const on of [false, true]) await twins({ logChannel: LOG, [key]: !on }, { action: "switch", key, on },
       [{ id: `flip:logs:${key}` }], on ? PAGE.on(PAGE.switched[key]!, true) : PAGE.off(PAGE.switched[key]!));
@@ -81,18 +82,35 @@ for (const key of ["logDeletes", "logEdits", "logRoles", "logServer"] as const) 
   });
 }
 
+test("switching joins off saves off and switching them back on saves new accounts", options, async () => {
+  const rig = await rigWith();
+  try {
+    const toggle = (on: boolean) => act(rig, "settings", { action: "switch", key: "logJoins", on });
+    assert.equal((await read(rig)).logJoins, "new");
+    done(await toggle(false), PAGE.off(PAGE.switched.logJoins!));
+    assert.equal(settingsRow(rig).logJoins, "off");
+    done(await toggle(true), PAGE.joinsOn("new", true));
+    assert.equal(settingsRow(rig).logJoins, "new");
+
+    setModule(rig, "logs", { logJoins: "off", joinsChannel: B });
+    done(await toggle(true), PAGE.joinsOn("new", false));
+    assert.deepEqual(settingsRow(rig), { logJoins: "new", joinsChannel: B });
+    assert.equal((await read(rig)).unset_line, PAGE.unsetOwn);
+  } finally { rig.close(); }
+});
+
 for (const group of GROUPS) test(`${group} saves its own channel and clears it for the server log exactly as the settings picker does`, options, async () => {
   const key = GROUP_CHANNEL[group], extra = group === "joins" ? { logJoins: "new" } : {};
   await twins({ logChannel: LOG }, { action: "save", group, post: "own", [`logs_${key}`]: A, ...extra },
-    [{ id: `set:logs:${key}`, values: [A] }], PAGE.saved(group, true));
+    [{ id: `set:logs:${key}`, values: [A] }], group === "joins" ? PAGE.joinsSaved("new", true, true) : PAGE.saved(group, true));
   await twins({ logChannel: LOG, [key]: A }, { action: "save", group, post: "log", ...extra },
-    [{ id: `set:logs:${key}`, values: [] }], PAGE.saved(group, false));
+    [{ id: `set:logs:${key}`, values: [] }], group === "joins" ? PAGE.joinsSaved("new", false, true) : PAGE.saved(group, false));
 });
 
 test("joins choices, skipped channels and two-hour retention match the settings choice, channels picker and typed 2h", options, async () => {
   for (const logJoins of ["all", "off", "new"] as const) {
     await twins({ logChannel: LOG, logJoins: logJoins === "new" ? "all" : "new" }, { action: "save", group: "joins", post: "log", logJoins },
-      [{ id: "set:logs:logJoins", values: [logJoins] }], logJoins === "off" ? PAGE.savedOff : PAGE.saved("joins", false));
+      [{ id: "set:logs:logJoins", values: [logJoins] }], logJoins === "off" ? PAGE.savedOff : PAGE.joinsSaved(logJoins, false, true));
   }
   await twins({ logChannel: LOG }, { action: "save", group: "messages", post: "log", logs_logSkip: [B, C] },
     [{ id: "set:logs:logSkip", values: [B, C] }], PAGE.saved("messages", false));
@@ -100,12 +118,18 @@ test("joins choices, skipped channels and two-hour retention match the settings 
     [{ id: "ask:logs:keepText", modal: "core-value", fields: { value: "2h" } }], PAGE.saved("messages", false));
 });
 
+test("the joins form saves the choice and its own channel together", options, async () => {
+  const { row } = await twins({ logChannel: LOG }, { action: "save", group: "joins", logJoins: "all", post: "own", logs_joinsChannel: B },
+    [{ id: "set:logs:logJoins", values: ["all"] }, { id: "set:logs:joinsChannel", values: [B] }], PAGE.joinsSaved("all", true, true));
+  assert.deepEqual(row, { logChannel: LOG, logJoins: "all", joinsChannel: B });
+});
+
 for (const [from, logJoins, live] of [
   ["new", "all", true], ["off", "new", true], ["all", "off", true], ["off", "new", false],
-] as const) test(`saving joins as ${logJoins} ${live ? "with" : "without"} a server log keeps the joins channel`, options, async () => {
+] as const) test(`an older tab saving only ${logJoins} ${live ? "with" : "without"} a server log keeps the joins channel`, options, async () => {
   const initial = { ...(live ? { logChannel: LOG } : {}), joinsChannel: B, logJoins: from };
   const { row } = await twins(initial, { action: "save", group: "joins", logJoins }, [{ id: "set:logs:logJoins", values: [logJoins] }],
-    logJoins === "off" ? PAGE.savedOff : PAGE.joinsSaved(logJoins, live));
+    logJoins === "off" ? PAGE.savedOff : PAGE.joinsSaved(logJoins, null, live));
   assert.deepEqual(row, { ...initial, logJoins });
 });
 
@@ -114,6 +138,8 @@ test("saving only the joins channel keeps the joins choice", options, async () =
   const { row } = await twins(initial, { action: "save", group: "joins", post: "own", logs_joinsChannel: B },
     [{ id: "set:logs:joinsChannel", values: [B] }], PAGE.saved("joins", true));
   assert.deepEqual(row, { ...initial, joinsChannel: B });
+  await twins(row, { action: "save", group: "joins", post: "log" },
+    [{ id: "set:logs:joinsChannel", values: [] }], PAGE.saved("joins", false));
 });
 
 for (const hours of [48, 1]) test(`Keep message text for ${hours}h moves kept text's expiry from when it was sent on both surfaces`, options, async () => {
@@ -135,11 +161,12 @@ test("starting, moving and stopping the server log match its settings picker and
 test("saving unchanged values and an already-on switch write no settings rows", options, async () => {
   const rig = await rigWith();
   try {
-    setModule(rig, "logs", { logChannel: LOG, logSkip: [B, C] });
+    setModule(rig, "logs", { logChannel: LOG, logSkip: [B, C], logJoins: "all" });
     for (const [args, words] of [
       [{ action: "save", group: "log", logs_logChannel: LOG }, PAGE.nothing],
       [{ action: "save", group: "messages", post: "log", logs_logSkip: [B, C, B], logs_keepText: DAY }, PAGE.nothing],
       [{ action: "switch", key: "logDeletes", on: true }, PAGE.on(PAGE.switched.logDeletes!, true)],
+      [{ action: "switch", key: "logJoins", on: true }, PAGE.joinsOn("all", true)],
     ] as Array<[Args, string]>) {
       const before = settingsRow(rig), run = await act(rig, "settings", args);
       done(run, words);
@@ -332,13 +359,16 @@ test("a test refusal gives PAGE.why when none send and testSome when the other c
     for (const [error, problem] of [
       ["The bot isn't added to channel", "not_added"], [NO_PERMISSION, "no_permission"], ["Missing Access (50001)", "no_access"],
       ["Unknown Channel (10003)", "gone"], ["Discord said something unusual (code 99999)", "other"],
-    ]) {
-      rig.refuse.set(LOG, error!);
+    ] as const) {
+      rig.refuse.set(LOG, error);
       const before = stateOf(rig);
-      refused(await testPress(rig), PAGE.why(problem!, "log"));
+      refused(await testPress(rig), PAGE.why(problem, "log"));
       assert.deepEqual(stateOf(rig), before);
       setModule(rig, "logs", { logChannel: LOG, messagesChannel: A });
-      done(await testPress(rig), PAGE.testSome(1, 2, PAGE.why(problem!, "log")));
+      done(await testPress(rig), PAGE.testSome(1, 2, PAGE.why(problem, "log")));
+      const overview = await read(rig);
+      assert.deepEqual(overview.problems, [{ text: PAGE.problem(problem, "log"), steps: PAGE.steps(problem), channel: LOG }]);
+      assert.equal(overview.problems_hint, PAGE.problemsHint.test);
       rig.refuse.delete(LOG);
       done(await testPress(rig), PAGE.testSent(2));
       setModule(rig, "logs", { logChannel: LOG });
@@ -514,23 +544,31 @@ test("all returned refusals, done words and notice lines are short complete sent
     rig.exec("update logs_buffer set at = ?", Date.now() - 20 * 60_000);
     const overview = await read(rig);
     assert.equal(overview.waiting_line, PAGE.waiting(1, "20 minutes ago"));
-    assert.deepEqual(overview.problems, [{ text: PAGE.why("no_permission", "log-messages"), channel: A }]);
+    assert.deepEqual(overview.problems, [{ text: PAGE.problem("no_permission", "log-messages"), steps: PAGE.steps("no_permission"), channel: A }]);
+    assert.equal(overview.problems_hint, PAGE.problemsHint.waiting);
   } finally { rig.close(); }
   // Samples are exempt: Message previews deliberately carry Discord's own markup.
   for (const expected of [
     ...Object.values(PAGE.refusal).filter((value): value is string => typeof value === "string"),
-    PAGE.refusal.keep("1 hour", "3 days"), PAGE.joinsSaved("all", true), PAGE.joinsSaved("new", true), PAGE.joinsSaved("new", false),
-    PAGE.unset, PAGE.keepModeration, PAGE.waiting(1, "20 minutes ago"), PAGE.why("no_permission", "log-messages"),
+    PAGE.refusal.keep("1 hour", "3 days"), PAGE.joinsOn("new", true), PAGE.joinsOn("all", true), PAGE.joinsOn("new", false),
+    ...(["new", "all"] as const).flatMap(choice => [true, false, null].map(own => PAGE.joinsSaved(choice, own, true))),
+    PAGE.joinsSaved("new", null, false), PAGE.off(PAGE.switched.logJoins!),
+    PAGE.unset, PAGE.unsetOwn, PAGE.keepModeration, PAGE.waiting(1, "20 minutes ago"), PAGE.problem("no_permission", "log-messages"),
+    PAGE.problemsHint.waiting, PAGE.problemsHint.test,
+    ...["not_added", "no_permission", "no_access", "gone", "other"].flatMap(kind => [PAGE.why(kind, "log"), PAGE.problem(kind, "log"), PAGE.steps(kind)]),
     PAGE.logStarted, PAGE.logMoved, PAGE.stopped, PAGE.nothing, PAGE.savedOff, PAGE.nothingWaiting, PAGE.droppedAll,
     PAGE.posted(2), PAGE.postedMore(50), PAGE.postedSome(1, 2, PAGE.why("no_permission", "log-messages")),
     PAGE.testSent(1), PAGE.testSent(2), PAGE.testSome(1, 2, PAGE.refusal.busy),
     ...GROUPS.flatMap(group => [PAGE.saved(group, true), PAGE.saved(group, false)]),
-    ...Object.values(PAGE.switched).flatMap(what => [PAGE.on(what, true), PAGE.on(what, false), PAGE.off(what)]),
+    ...toggles.flatMap(key => {
+      const what = PAGE.switched[key]!;
+      return [PAGE.on(what, true), PAGE.on(what, false), PAGE.off(what)];
+    }),
   ]) assert.ok(pageWords.has(expected), `a handler returned: ${expected}`);
   for (const words of pageWords) {
     assert.ok(words.length <= 200, `${words.length}: ${words}`);
     assert.match(words, /\.$/);
-    assert.doesNotMatch(words, /<@|<#|<t:|<\/|\d{15,}/);
+    assert.doesNotMatch(words, /<@|<#|<t:|<\/|<a?:|\*|`|__|~~|\|\||\[[^\]]*\]\(|\d{15,}/);
     assert.ok(words.slice(0, -1).split(/[.!?]/).every(sentence => /\p{L}/u.test(sentence)), words);
   }
 });

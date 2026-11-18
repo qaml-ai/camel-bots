@@ -76,7 +76,7 @@ export async function rigWith(ids: string[] | Record<string, string> = ["logs"])
 export const ok = (run: Run) => assert.equal(run.outcome.ok, true, `${run.outcome.reason ?? ""}: ${run.outcome.error ?? ""}\n${run.logs.join("\n")}`);
 export type Overview = {
   waiting: number; logChannel?: string; unset_line?: string; waiting_line?: string;
-  problems?: Array<{ text: string; channel?: string }>;
+  problems?: Array<{ text: string; steps: string; channel?: string }>; problems_hint?: string;
   logDeletes: boolean; logEdits: boolean; logRoles: boolean; logServer: boolean;
   logJoins: "new" | "all" | "off"; joins_on: boolean; logSkip: string[]; keepText: number; keep_shown: boolean; keep_line?: string;
   messages_to: "log" | "own"; joins_to: "log" | "own"; roles_to: "log" | "own"; server_to: "log" | "own";
@@ -90,8 +90,11 @@ function remember(run: Run): void {
   if (run.outcome.reason === "refused" && run.outcome.error) pageWords.add(run.outcome.error);
   const answer = run.outcome.result;
   if (answer && typeof answer === "object" && !Array.isArray(answer)) {
-    for (const [key, value] of Object.entries(answer)) if ((key === "done" || key.endsWith("_line")) && typeof value === "string") pageWords.add(value);
-    for (const problem of (answer as Partial<Overview>).problems ?? []) pageWords.add(problem.text);
+    for (const [key, value] of Object.entries(answer)) if ((key === "done" || key.endsWith("_line") || key === "problems_hint") && typeof value === "string") pageWords.add(value);
+    for (const problem of (answer as Partial<Overview>).problems ?? []) {
+      pageWords.add(problem.text);
+      pageWords.add(problem.steps);
+    }
   }
 }
 

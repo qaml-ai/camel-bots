@@ -4,6 +4,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { assembleTemplate } from "../src/templates/assemble.ts";
+import { LOG as WORDS, STAFF_ACTIONS } from "../templates/lib/logs/copy.ts";
 import { A, B, C, BO, CY, DAY, LOG, armFlush, audit, bufferRows, calls, chars, deleted, edited, embeds, field, flushRun, flushed, logSends, longEdits, message, pool, rigWith, sentTo, setModule, skip, snowflake } from "./templates-logs-rig.ts";
 import { BOT, checkBotClean, IDS, TemplateRig } from "./template-harness.ts";
 
@@ -34,7 +35,8 @@ for (const ids of [["logs"], ["moderation", "logs"]]) {
       await message(rig, "this will be deleted later", { id });
       await deleted(rig, [id]);
       const [entry] = embeds(await flushed(rig));
-      assert.equal(entry?.title, "Message deleted");
+      assert.equal(entry?.title, WORDS.deleted);
+      assert.equal(entry?.footer?.text, WORDS.messageId(id));
       assert.match(entry?.description ?? "", /this will be deleted later/);
       assert.match(field(entry, "By"), /<@300000000000000002> Bo/);
       assert.equal(field(entry, "In"), `<#${IDS.general}>`);
@@ -68,7 +70,11 @@ for (const ids of [["logs"], ["moderation", "logs"]]) {
       await rig.member("join", { user: { id: snowflake(2 * DAY), name: "Newbie" } });
       await rig.member("join", { user: CY });
       const lines = embeds(await flushed(rig)).map(embed => `${embed.title}: ${embed.description}`);
-      assert.deepEqual(lines.slice(0, 2), [`Roles changed: <@${IDS.ada}> gave <@${IDS.bo}> **Helper**.`, `Member banned: Banned in Discord. <@${IDS.cy}>, by <@${IDS.ada}>, who said 'spamming'.`]);
+      const by = `<@${IDS.ada}>`;
+      assert.deepEqual(lines.slice(0, 2), [
+        `${WORDS.roles}: ${WORDS.gave(by, `<@${IDS.bo}>`, "Helper")}`,
+        `${WORDS.staffTitle(STAFF_ACTIONS.ban!)}: ${WORDS.staffAction(`<@${IDS.cy}>`, by, "spamming")}`,
+      ]);
       assert.match(lines[2] ?? "", /^Joined: <@\d+> Newbie · account made 2 days ago$/);
       assert.equal(lines.length, 3, "an old account's join isn't logged by default");
       if (!alone) {
@@ -198,7 +204,9 @@ test("groups send messages to their own channel and joins, roles, server changes
     const run = await flushRun(rig);
     assert.equal(run.outcome.ok, true, run.outcome.error);
     assert.deepEqual(embeds(sentTo(run, A)).map(embed => embed.title), ["Message deleted"]);
-    assert.deepEqual(embeds(sentTo(run, LOG)).map(embed => embed.title), ["Joined", "Roles changed", "Channel created", "Before groups"]);
+    const serverLog = embeds(sentTo(run, LOG));
+    assert.deepEqual(serverLog.map(embed => embed.title), ["Joined", "Roles changed", "Channel created", "Before groups"]);
+    assert.equal(serverLog[2]!.description, WORDS.server("announcements", `<@${IDS.ada}>`));
     assert.equal(calls(run, "send").length, 2, "one packed message per channel");
     assert.equal(bufferRows(rig), 0);
   } finally { rig.close(); }
