@@ -92,10 +92,12 @@ export async function findSaved(kv: Kv, guild: string, name: string): Promise<Sa
 }
 
 function statsOf(value: unknown): Stats | undefined {
-  if (!object(value) || !whole(value.n) || typeof value.month !== "string" || (value.month !== "" && !/^\d{4}-\d{2}$/.test(value.month)) || !object(value.days)) return;
+  // Only an unusable sequence or month makes the whole value unusable (keepRoll then starts the history again).
+  if (!object(value) || !whole(value.n) || typeof value.month !== "string" || (value.month !== "" && !/^\d{4}-\d{2}$/.test(value.month))) return;
+  // A damaged day is only left out: the other days and the history stand.
   const days: Record<string, Day> = {};
-  for (const [date, day] of Object.entries(value.days)) {
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !object(day) || !whole(day.r) || !whole(day.n20) || !whole(day.n1) || !whole(day.c) || day.n20 + day.n1 > day.r) return;
+  for (const [date, day] of Object.entries(object(value.days) ? value.days : {})) {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !object(day) || !whole(day.r) || !whole(day.n20) || !whole(day.n1) || !whole(day.c) || day.n20 + day.n1 > day.r) continue;
     days[date] = { r: day.r, n20: day.n20, n1: day.n1, c: day.c };
   }
   // A damaged last natural 20 is only left out: the counts stand without it.
@@ -171,7 +173,7 @@ export function checkSaved(rows: unknown[], existing: SavedRoll[], by: string, n
 
 export async function keepRoll(kv: Kv, guild: string, zone: string, roller: Roller, entry: RollEntry | CoinEntry, now: number): Promise<void> {
   const stored = await getValue(kv, `dice:stats:${guild}`), parsed = statsOf(stored);
-  // A damaged counter cannot safely reuse the old sequence numbers.
+  // An unusable sequence number can't be counted on: the old entries would share it, so the history starts again.
   if (stored !== undefined && !parsed) await clearHistory(kv, guild);
   const stats = parsed ?? freshStats(), date = localDate(now, zone), month = date.slice(0, 7);
   if (stats.month && stats.month !== month) {

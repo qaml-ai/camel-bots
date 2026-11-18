@@ -346,6 +346,28 @@ test("the last natural 20 is kept in the stats by keepRoll, left out when damage
   assert.equal(PAGE.lastTwenty("Bram", "2 hours ago"), "Bram rolled the last natural 20, 2 hours ago.");
 });
 
+test("one damaged day in the stats is left out alone: the other days, the sequence and the history stand", async () => {
+  const kv = memoryKv(), guild = IDS.guildA, first = Date.UTC(2026, 10, 11, 12), second = first + DAY;
+  for (let i = 0; i < 3; i++) await keepRoll(kv, guild, "UTC", { id: IDS.bo, name: "Bo" }, { x: "d20", t: 5 }, first + i);
+  for (let i = 0; i < 2; i++) await keepRoll(kv, guild, "UTC", { id: IDS.cy, name: "Cy" }, { x: "d20", t: 6 }, second + i);
+  const stored = await kv.get(`dice:stats:${guild}`) as { days: Record<string, unknown> };
+  await kv.set(`dice:stats:${guild}`, { ...stored, days: { ...stored.days, "2026-11-11": { r: -1, n20: 0, n1: 0, c: 0 } } });
+  const read = await readStats(kv, guild);
+  assert.deepEqual([read.n, read.month, Object.keys(read.days)], [5, "2026-11", ["2026-11-12"]]);
+  // The next roll keeps counting on: no restart, nothing cleared.
+  await keepRoll(kv, guild, "UTC", { id: IDS.cy, name: "Cy" }, { x: "d20", t: 7 }, second + 10);
+  assert.deepEqual((await readLog(kv, guild)).map(entry => entry.i), [5, 4, 3, 2, 1, 0]);
+  const after = await readStats(kv, guild);
+  assert.deepEqual([after.n, after.days["2026-11-12"]?.r, after.days["2026-11-11"]], [6, 3, undefined]);
+  assert.equal((await readPlayers(kv, guild, "2026-11")).length, 2);
+  // A days value that isn't an object at all is read as no days; an unusable sequence still starts the history again.
+  await kv.set(`dice:stats:${guild}`, { n: 6, month: "2026-11", days: "oops" });
+  assert.deepEqual(await readStats(kv, guild), { n: 6, month: "2026-11", days: {} });
+  await kv.set(`dice:stats:${guild}`, { n: "six", month: "2026-11", days: {} });
+  await keepRoll(kv, guild, "UTC", { id: IDS.bo, name: "Bo" }, { x: "d20", t: 8 }, second + 20);
+  assert.deepEqual((await readLog(kv, guild)).map(entry => entry.i), [0]);
+});
+
 test("saved validation gives the first row's problem and preserves metadata only for an unchanged roll", () => {
   const old: SavedRoll[] = [{ name: "fireball", dice: "8d6", note: "Fire", by: IDS.ada, at: 1 }];
   assert.deepEqual(checkSaved([{ name: "FireBall", dice: "8D6", note: " Fire " }], old, IDS.bo, 2), { rolls: old });

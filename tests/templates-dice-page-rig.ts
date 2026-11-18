@@ -11,10 +11,10 @@ import { keepRoll, memoryKv, writeSaved, type Day, type Kv, type Logged, type Pl
 export const DAY = 86_400_000;
 export const DATA = ["overview", "rolls", "people"] as const;
 export const METHODS = ["save", "try", "clear"] as const;
-export const EMPTY = { week: 0, n20: 0, n1: 0, saved_count: 0, saved: [], days: [] };
+export const EMPTY = { week: 0, n20: 0, n1: 0, saved_count: 0, saved: [], saved_rows: [], days: [] };
 export const HELP = "Players roll a saved roll by typing its name, like /roll fireball, or by picking it from /rolls.";
 /** The overview of a server that has had an event and has nothing yet. */
-export const NOTHING = { ...EMPTY, saved_rows: [], help_line: HELP };
+export const NOTHING = { ...EMPTY, help_line: HELP };
 /** Each list with nothing in it. */
 export const NO_ROLLS = { rows: [], total: 0 };
 export const NO_PLAYERS = { rows: [], total: 0 };

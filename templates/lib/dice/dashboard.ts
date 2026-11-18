@@ -136,7 +136,7 @@ const method = (input: JsonSchema, run: typeof save) => ({ needs, input, output:
 
 export const dashboardUi: ModuleUi = {
   data: {
-    overview: { needs, run: overview, empty: { week: 0, n20: 0, n1: 0, saved_count: 0, saved: [], days: [] },
+    overview: { needs, run: overview, empty: { week: 0, n20: 0, n1: 0, saved_count: 0, saved: [], saved_rows: [], days: [] },
       output: object({ ...fields(integer, "week n20 n1 saved_count history"), saved: list(object(fields(string, "name dice note"), ["name", "dice"])),
         saved_rows: list(object(fields(string, "id name dice note"), ["id", "name", "dice"])),
         days: list(object({ ...fields(string, "id day"), ...fields(integer, "other n20 n1") })), ...fields(string, "help_line n20_line") }, ["week", "n20", "n1", "saved_count", "saved", "days"]) },

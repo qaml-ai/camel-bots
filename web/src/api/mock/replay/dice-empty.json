@@ -1,6 +1,6 @@
 {
   "module": "dice",
-  "recordedAt": 1795033643193,
+  "recordedAt": 1795034042669,
   "tree": {
     "v": 1,
     "kit": 4,
@@ -795,6 +795,7 @@
       "n1": 0,
       "saved_count": 0,
       "saved": [],
+      "saved_rows": [],
       "days": []
     },
     "dice_people": {
