@@ -170,6 +170,16 @@ test.describe("pictures of a recorded page", () => {
           await picture();
           await page.setViewportSize(normal(width));
         };
+        /** The page grown until nothing on it scrolls (up to 12,000px), so a tall page's picture is whole, not cut at its first height. */
+        const grow = async () => {
+          for (let n = 0; n < 4; n++) {
+            const height = page.viewportSize()?.height ?? normal(width).height;
+            const extra = await page.locator("body").evaluate(el => Math.max(0, ...[el, ...el.querySelectorAll("*")].filter(one => /auto|scroll/.test(getComputedStyle(one).overflowY)).map(one => one.scrollHeight - one.clientHeight)));
+            if (extra <= 1 || height >= 12_000) break;
+            await page.setViewportSize({ width, height: Math.min(12_000, height + extra + 8) });
+            await page.waitForTimeout(250);
+          }
+        };
         /** A confirm window, pictured, then closed with Escape. */
         const confirm = async (button: Locator, name: string, what: string) => {
           // A disabled button never opens its window, and a click on it would wait for it: pictured closed.
@@ -200,7 +210,7 @@ test.describe("pictures of a recorded page", () => {
           await still(scope);
           await page.waitForTimeout(400);
           const picture = () => shot(name, `${what}, every fold open`);
-          await (inWindow ? whole(scope, picture) : picture());
+          await (inWindow ? whole(scope, picture) : grow().then(picture));
           const open = scope.locator('.dash-fold-head[aria-expanded="true"]');
           for (let n = 0; n < 60 && (await open.count()); n++) await press(open.last(), "a fold's header");
         };
@@ -227,6 +237,7 @@ test.describe("pictures of a recorded page", () => {
           }
           await loaded(panel);
           await page.waitForTimeout(400);
+          await grow();
           await shot(slug(part.name), `the ${part.name} tab, whole`);
           await folds(panel, `${slug(part.name)}-folds-open`, `the ${part.name} tab, whole`);
           await page.setViewportSize(normal(width));
