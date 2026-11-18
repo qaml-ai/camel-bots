@@ -1,6 +1,6 @@
 {
   "module": "verification",
-  "recordedAt": 1795045187336,
+  "recordedAt": 1795045666218,
   "tree": {
     "v": 1,
     "kit": 4,
@@ -127,7 +127,7 @@
       "verification_settings"
     ],
     "configKeys": [],
-    "sourceHash": "e6d36c6786e0057e",
+    "sourceHash": "88839036bad755b4",
     "root": {
       "t": "Page",
       "p": {
@@ -308,6 +308,9 @@
                 },
                 "confirm": {
                   "lit": "This keeps raid mode on for every module of the bot."
+                },
+                "submit": {
+                  "lit": "Keep it on"
                 }
               },
               "c": [

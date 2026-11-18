@@ -16,7 +16,7 @@ export default (
         <Text>Checks go back to normal. Anyone waiting for staff stays in Waiting.</Text>
       </Button>
       <Button action={bot.method("verification_act")} args={{ action: "raid_keep" }} label="Keep it on for 2 hours"
-        confirm="This keeps raid mode on for every module of the bot.">
+        confirm="This keeps raid mode on for every module of the bot." submit="Keep it on">
         <Text title>Keep raid mode on for 2 hours?</Text>
       </Button>
       <Button action={bot.method("verification_act")} args={{ action: "deny_all", before: bot.data("verification_overview").newest_wait_at }}
