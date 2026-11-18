@@ -991,8 +991,10 @@ the share is full. So it takes three people to fill the share, and one person lo
 everyone else's. Past the slice, the same busy refusal as past the share, logged as its own limit (`limit_hit`
 `page_viewer_slice`, at 33). A third, not a quarter: on moderation's dashboard a load, a member's window, a timeout
 and the refetch after it take an owner about 22 actions, and clearing open cases at one every 3 s about 30, which a
-quarter (25) can't hold. A page that names many people at its first load
-(over about 30 with `format="user"`) shows the rest as ids until its next load, as past the share.
+quarter (25) can't hold. A page that names many people at once (over about 30 with `format="user"`) shows the rest as
+ids for up to a minute, as past the share: a name refused is kept as its id in the viewer's names, which last 60 s
+(`userNames` in `src/api/page-routes.ts`), and it spends one of their 100 name lookups a minute, so a reload within that
+minute shows the ids again.
 
 A page call's other caps are held to half the same way (`#pageRoom` in `src/discord/host.ts`): its creates (100 per
 20 s), moderation and role actions (the bot's rate, 120 a minute unless its owner changed it), deletes of others'
