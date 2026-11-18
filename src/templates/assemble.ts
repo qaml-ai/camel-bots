@@ -206,7 +206,7 @@ export function templatesCoreVersion(dir = TEMPLATES): number {
 
 /**
  * The first lib/core that can hold a module's dashboard page: Module.ui and compose's `ui` for bot.ts to export (4), and
- * what pages call on core (6: checkSetting, problems, and `needs` with no manifest flag).
+ * what pages call on core (6: checkSetting, checkSettingIn, problems, and `needs` with no manifest flag).
  */
 export const PAGES_CORE = 6;
 

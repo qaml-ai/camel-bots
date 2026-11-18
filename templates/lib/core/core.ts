@@ -3,7 +3,7 @@
 import type { Scope } from "./scope.ts";
 import { callsLeft, timeLeft, requireGuild } from "./scope.ts";
 import type { AnyModule, Core } from "./module.ts";
-import { checkSetting, readSettings, writeSetting } from "./settings.ts";
+import { checkSetting, checkSettingIn, readSettings, writeSetting } from "./settings.ts";
 import { clearProblem, plainProblems, post, saveProblem } from "./post.ts";
 import { cancelTimer, setTimer } from "./timers.ts";
 import { addJobs, pendingJobs } from "./queue.ts";
@@ -26,6 +26,7 @@ export function coreFor(s: Scope, module: AnyModule): Core<any> {
     settings: g => readSettings(s, module, guild(g)),
     setSetting: (g, key, value) => writeSetting(s, module, guild(g), key, value),
     checkSetting: (key, value) => checkSetting(module, key, value) as never,
+    checkSettingIn: (g, key, value) => checkSettingIn(s, module, guild(g), key, value) as never,
     timezone: g => serverZone(s, guild(g)),
     staffRoles: g => staffRoles(s, guild(g)),
     setGeneral: (g, key, value) => setGeneral(s, module, guild(g), key, value),
