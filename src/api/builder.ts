@@ -1443,12 +1443,14 @@ export class Builder {
    */
   async state(owner: string) {
     const [{ rows }, teamMessages, templateStart] = await Promise.all([
-      this.config.db.query("select agent, open_bot from builder_agents where owner = $1", [owner]),
+      this.config.db.query<{ agent: string; open_bot: string | null; runtime: string }>("select agent, open_bot, runtime from builder_agents where owner = $1", [owner]),
       // Shown in the chat from now on, as the camel team's: they go to camel-builder with the next message.
       pendingTeamMessages(this.config.db, owner),
       new TemplateStarts(this.config.db).pending(owner),
     ]);
-    return { endpoint: CHAT_PATH, agentId: (rows[0]?.agent as string | undefined) ?? null, openBot: (rows[0]?.open_bot as string | null | undefined) ?? null, teamMessages, templateStart };
+    const row = rows[0];
+    const agentId = row?.runtime === "v2" && this.v2?.config.owner === owner ? this.v2.config.agentId : row?.agent ?? null;
+    return { endpoint: CHAT_PATH, agentId, openBot: row?.open_bot ?? null, teamMessages, templateStart };
   }
 
   /**

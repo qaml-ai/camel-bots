@@ -47,7 +47,7 @@ import { attachedBlock } from "../shared/attached.ts";
 import { ownWords, releaseTeamMessages, teamMessageDm } from "../api/team-messages.ts";
 import type { Bots } from "../api/bots.ts";
 import { changesVia } from "../api/bot-changes.ts";
-import type { CamelRun, RequestRecord } from "./camelrun.ts";
+import { CamelRunError, type CamelRun, type RequestRecord } from "./camelrun.ts";
 import { TurnStream, type StreamState } from "./stream.ts";
 import { TurnText, toolStatus } from "./turns.ts";
 import { NO_ANSWER_MESSAGE, REFUSAL_MESSAGE, providerRefusal } from "./refusal.ts";
@@ -887,11 +887,16 @@ export class BuilderDm {
     const alone = !led(lead, said).trim() && files.length && !files.some(file => /^(audio|video)\//.test(file.contentType ?? ""))
       ? `(sent ${files.length === 1 ? `a ${pictures ? "picture" : "file"}` : `${files.length} ${pictures ? "pictures" : "files"}`})` : "";
     let sending = files;
-    const prompt = (to: string) => this.options.camelRun.prompt(to, {
-      text: sending.length === files.length ? led(lead, said) || alone : led(lead, `${said}\n\n(The person sent ${files.length === 1 ? "a file" : `${files.length} files`} that couldn't be fetched: they know.)`.trim()),
-      requestId: id, from: { id: author.id, name: author.global_name || author.username }, metadata: { via: "discord" },
-      ...(sending.length ? { files: sending } : {}),
-    });
+    const prompt = async (to: string) => {
+      if (builder.v2?.config.owner === author.id && await builder.ensureAgent(author.id) !== to) {
+        throw new CamelRunError(409, "Your builder moved. Send the message again.", "builder_moved");
+      }
+      return this.options.camelRun.prompt(to, {
+        text: sending.length === files.length ? led(lead, said) || alone : led(lead, `${said}\n\n(The person sent ${files.length === 1 ? "a file" : `${files.length} files`} that couldn't be fetched: they know.)`.trim()),
+        requestId: id, from: { id: author.id, name: author.global_name || author.username }, metadata: { via: "discord" },
+        ...(sending.length ? { files: sending } : {}),
+      });
+    };
     try {
       try { await prompt(agent); }
       catch (error) {
@@ -922,7 +927,9 @@ export class BuilderDm {
       if (busyAgentLimit(error)) await opsEvent(this.options.db, "busy_agent_limit", author.id, { where: "builder_dm" }, this.options.node).catch(() => undefined);
       // camelRun's end-user credit refused it (the day's read failed, so admit let it through): the day used up.
       if (creditRefused(error)) return void await this.sayUsed(author.id, channel, this.dayUsed());
-      return void await this.say(author.id, channel, status === 402 ? "camel-builder is unavailable right now: the AI service's spending limit has been reached."
+      const code = (error as { code?: string }).code;
+      return void await this.say(author.id, channel, code === "builder_moved" || code === "builder_moving" ? (error as Error).message
+        : status === 402 ? "camel-builder is unavailable right now: the AI service's spending limit has been reached."
         : status === 429 ? "camel-builder is busy; try again in a moment."
         : (status === 400 || status === 413) && files.length ? `${files.length === 1 ? "That file" : "Those files"} couldn't be passed on to camel-builder. Send ${files.length === 1 ? "it" : "them"} again, or describe in words what ${files.length === 1 ? "it shows" : "they show"}.`
         : "camel-builder couldn't be reached. Try again in a minute.");
