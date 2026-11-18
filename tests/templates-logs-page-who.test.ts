@@ -96,6 +96,8 @@ for (const storage of ["bot", "server"] as const) describe(`logs page permission
         ok(await deleted(rig, [id]));
       }
       ok(await rig.member("join", { guild: IDS.guildB, user: { id: snowflake(2 * DAY), name: "Kit" } }));
+      // Server A's test starts only A's minute: B's test below still posts.
+      ok(await act(rig, "post", { action: "test" }));
       const before = stateOf(rig);
       const other = await read(rig, {}, "otherServer");
       assert.deepEqual([other.logChannel, other.logDeletes, other.logSkip, other.waiting], [B, false, [IDS.otherGeneral], 1]);
@@ -119,7 +121,7 @@ for (const storage of ["bot", "server"] as const) describe(`logs page permission
       const before = stateOf(rig);
       for (const [method, args] of methods) refused(await act(rig, method, args, "manager"), "The bot can't check your permissions in this server.", ["memberPermissions"]);
       assert.deepEqual(stateOf(rig), before);
-      assert.equal((await read(rig, {}, "manager")).ready, true);
+      assert.equal((await read(rig, {}, "manager")).logDeletes, true);
     } finally { rig.close(); }
   });
 

@@ -847,7 +847,7 @@ test("a type team writes only its own key and an empty team hands it back to Tic
     assert.deepEqual(saved(rig), { staffRoles: [TEAM], team_report: roles });
     assert.equal(
       (await read(rig, "overview", { part: "setup" })).types.find((v: Args) => v.id === "report").handled_by,
-      roles.length ? "<@&" + REPORT + ">" : "<@&" + TEAM + "> " + PAGE.ticketStaff,
+      roles.length ? "<@&" + REPORT + ">" : PAGE.sameAsStaff,
     );
   }
 });
@@ -864,8 +864,8 @@ function checkWords(value: unknown, key = "") {
   if (typeof value !== "string") return;
   if (key === "handled_by" || key === "pinged") {
     assert.ok(
-      [PAGE.noRoles, PAGE.ownerPinged].includes(value as typeof PAGE.noRoles) ||
-        /^(?:<@&?\d{15,20}>)(?: <@&?\d{15,20}>)*(?: \(Ticket staff\))?$/.test(value),
+      [PAGE.noRoles, PAGE.sameAsStaff, PAGE.ownerPinged].includes(value as typeof PAGE.noRoles) ||
+        /^(?:<@&?\d{15,20}>)(?: <@&?\d{15,20}>)*$/.test(value),
       value,
     );
   } else if (

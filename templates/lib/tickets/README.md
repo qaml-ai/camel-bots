@@ -83,27 +83,32 @@ don't get the page: they keep the staff cards and `/ticket` commands.
   ID or number. **Closed**: the closed tickets, newest first, with When, Type and Rating filters. **Stats**: 7 days,
   30 days and all time, as `/ticket queue`'s Stats (`statsOf`: counts exact, times from the newest 5,000 tickets; the
   page counts a removed type's tickets too, the card only the types the viewer handles), tickets a day for 30 days in
-  the server's time zone, open by type, and the staff for 30 days. **Settings**: what
+  the server's time zone, open now by type (waiting on staff, unclaimed), and the staff for 30 days. **Settings**: what
   needs fixing (`core.problems`), Ping me, every Tickets setting from /settings, the types' teams, posting and updating
   panels, and the FAQ. A ticket of a type taken out of `config.ts` shows with "(type removed)" and can still be closed.
-- **Ticket** window (a click on a row): where it stands, who has it, the first answer, the form's answers, staff
-  notes (the newest 15, and Add a note), how it ended (reason, outcome, rating, the AI's summary, the transcript), the
-  newest 50 messages in a fold (read from Discord only while it is open), the people in it (Add someone, Remove from
-  ticket), their other tickets, and the staff card's actions: Join, Claim, Take it over, Unclaim, Change priority, Move, Close
-  (now, or ask them first) and Reopen.
+- **Ticket** window (a click on a row): where an open one stands, its priority, who has it, the first answer, how a
+  closed one ended (reason, outcome, rating, the AI's summary, the transcript), the form's answers, staff notes (the
+  newest 15, and Add a note), the newest 50 messages in a fold (read from Discord only while it is open), the people
+  in it (Add someone, Remove from ticket), their other tickets, and the staff card's actions in its own words: Join,
+  Claim, Take it over, Unclaim, Priority, Move, Close (now, or ask them first) and Reopen.
+- **A new server** (before the module's tables exist): each read's `empty` is built from the code, so the page shows
+  the ticket types, the panel to post, and every setting at its default, and the Open, Closed and Stats tabs say the
+  next step (`start_line`, `stats_line`).
 
 Data (read-only, `guild_id = ?` first; a field that doesn't apply is left out, never null):
 
 - `tickets_overview`: `part` (top, stats, setup).
-  - `top`: `waiting unclaimed mine closed_today first_half intro_line`. No Discord call.
+  - `top`: `waiting unclaimed closed_today first_answer` (the median first answer of the last 7 days' answered tickets,
+    in words), `start_line` (only while there's no ticket and no panel posted). No Discord call.
   - `stats`: `periods` (`id label opened closed first_half first_most close_half rating`), `days` (`id day opened
-    closed`), `by_type` (`id type open`), `staff` (`id user_id helped closed rating`), `ai_line`, `cap_line`. No
+    closed`), `by_type` (`id type open waiting unclaimed`: every type, then a removed one with open tickets), `staff`
+    (`id user_id helped closed rating`), `ai_line`, `cap_line`, `stats_line` (only before the first ticket). No
     Discord call.
   - `setup`: `problems` (`id text at channel?`: core's plain words, and the channel's id to show as a mention), each
     setting by its key (`staffRoles logChannel transcriptChannel where category maxOpen blockedRole pingRole ai
     faqChannel remindStaff quietClose deleteAfter ratings transcripts`), `role_pings faq_here faq_text helpdesk_line`,
     the viewer's pings (`can_ping pinged ping_line no_ping_line`), `ping_role_line`, `types` (`id type form_line
-    handled_by pinged open team`; `handled_by` and `pinged` are Discord markdown of role and user mentions, the only
+    handled_by pinged team`; `handled_by` and `pinged` are Discord markdown of role and user mentions, the only
     fields that hold any), `panels` (`id title offers_line`), `posted` (`id message_id channel_id panel_title posted_at
     stale`). One fetchMember (the viewer's pings), and a listRoles while Ping a role is set.
 - `tickets_tickets`: `view` (open, closed, member), `page` (1,000 at most), `limit` (25 at most), `q`, `show`, `type`,
@@ -111,7 +116,8 @@ Data (read-only, `guild_id = ?` first; a field that doesn't apply is left out, n
   name avatar opener_id opened_at removed`; open rows `stands stands_tone priority priority_tone claimer_id?`; closed
   rows `closed_at closed_by? took stars?`; member rows `stands`. No Discord call.
 - `tickets_ticket`: `number`, `part` (messages). The window's facts and lists (`ticketOutput` in `dashboard.ts` is the
-  whole list), `move_choices close_choices`, the window lines (`close_line reopen_line take_line missing_line`) and
+  whole list: `stands_line priority_tag has_line` only while open, `closed_at took_line` and the ending only once
+  closed), `move_choices close_choices`, the window lines (`close_line reopen_line take_line missing_line`) and
   `can_join can_claim can_take can_unclaim can_note can_priority can_move can_close can_reopen can_add` (each true
   only when the viewer may act and it applies; a flag only hides a button). One fetchMember (the viewer's staff
   check). `part: "messages"`: `messages messages_line`, one fetchMessages, cleaned (no mentions, links, timestamps or
