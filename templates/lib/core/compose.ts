@@ -624,6 +624,10 @@ function methodRun(all: readonly AnyModule[], module: AnyModule, entry: ModulePa
  * keeps nothing for the next call; with no permission named it only asks whether they are a member (fetchMember). In a
  * read, someone camel calls a manager holds Manage Server with no call at all, as `readSettled` trusts it: camel read
  * it in the same request, and a live page's refetches (every viewer's, on every write) would otherwise ask each time.
+ * Someone camel calls a member doesn't, also with no call, when Manage Server is all that is asked: camel's member is
+ * the same reading of the person in that server (src/api/guild-access.ts, pageRightsFor), with no Manage Server found.
+ * That fails closed: a member just made a manager reads as a member until camel reads them again. Owners and editors
+ * (camel's "owner": owning the bot isn't Manage Server) and every action still ask Discord.
  * Someone who isn't in the server (an editor of the bot, say) can do nothing. In the preview there is no Discord to
  * ask (its people are stand-ins, and a copied server answers for the builder's own account), so `can` follows who the
  * builder is viewing as: camel sets `preview` itself, only on a preview run, whose actions are recorded and not sent.
@@ -650,6 +654,7 @@ function callerOf(scope: Scope, pageCall: PageCall, op: PageOp): { who: PageCall
       if (pageCall.preview) return pageCall.rights !== "member" || wanted.length === 0;
       if (!real) return false;
       if (op === "data" && pageCall.rights === "manager" && wanted.every(permission => permission === "manageServer")) return true;
+      if (op === "data" && pageCall.rights === "member" && wanted.length > 0 && wanted.every(permission => permission === "manageServer")) return false;
       if (!wanted.length) return (await member(scope, guild, user)) !== null;
       const list = await permissions();
       return list !== null && wanted.every(permission => list.includes(permission));

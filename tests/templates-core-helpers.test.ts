@@ -430,3 +430,81 @@ test("core.checkSettingIn on a page: a channel or role is saved only when it is 
     }
   } finally { Object.assign(RecordingDiscordHost.prototype, { listChannels, getChannel, listRoles }); }
 });
+
+/**
+ * Test-only modules that save the server's General settings from a page: `staffy` (staff: true, timezone: true)
+ * checks staff roles with checkSettingIn and a time zone with checkSetting, then saves them with setGeneral; `nostaff`
+ * asks the same without the flags; `desk` (staff: true) has its own staffRoles, which is checked instead of General's.
+ */
+const general = (id: string, flags: string, settings = "") => {
+  const save = id === "desk"
+    ? `await core.setSetting(who.guild.id, "staffRoles", checked.value as never);
+          return { saved: (await core.settings(who.guild.id)).staffRoles, staff: await core.staffRoles(who.guild.id) };`
+    : `await core.setGeneral(who.guild.id, "staffRoles", checked.value as never);
+          return { staff: await core.staffRoles(who.guild.id) };`;
+  return `import { defineModule } from "../core/index.ts";
+
+export default defineModule({
+  id: "${id}", title: "${id}", manifest: { roles: true },${flags}${settings}
+  ui: {
+    methods: {
+      staff: {
+        needs: ["manageServer"],
+        input: { type: "object", properties: { ids: { type: "array", items: { type: "string" } } }, required: ["ids"], additionalProperties: false },
+        async run(args, who, _ctx, core) {
+          const checked = await core.checkSettingIn(who.guild.id, "staffRoles", args.ids);
+          if (!checked.ok) return who.refuse(checked.words);
+          ${save}
+        },
+      },
+      zone: {
+        needs: ["manageServer"],
+        input: { type: "object", properties: { value: { type: "string" } }, required: ["value"], additionalProperties: false },
+        async run(args, who, _ctx, core) {
+          const checked = core.checkSetting("timezone", args.value);
+          if (!checked.ok) return who.refuse(checked.words);
+          await core.setGeneral(who.guild.id, "timezone", checked.value as never);
+          return { zone: await core.timezone(who.guild.id) };
+        },
+      },
+    },
+  },
+});
+`;
+};
+const STAFFY = general("staffy", "\n  staff: true, timezone: true,");
+const NOSTAFF = general("nostaff", "");
+const DESK = general("desk", "\n  staff: true,", '\n  settings: { staffRoles: { kind: "roles", label: "Desk staff", max: 1 } },');
+/** A role that isn't this server's (another server's): the rig's server has only PREVIEW_ROLES and @everyone. */
+const ELSEWHERE_ROLE = "400000000000000077";
+
+test("core.checkSettingIn takes General's staff roles and time zone for a module with staff: true or timezone: true: this server's roles pass, another server's and @everyone don't; without the flag it's an unknown key; a module's own staffRoles is checked instead", options, async () => {
+  const { files, modules } = await assembleTemplate([]);
+  const bot = { ...files, "bot.ts": botTs([...modules, "staffy", "nostaff", "desk"], true, "server"), "lib/staffy/index.ts": STAFFY, "lib/nostaff/index.ts": NOSTAFF, "lib/desk/index.ts": DESK };
+  assert.deepEqual((await checkBotClean(bot, { pool })).problems, []);
+  const rig = await TemplateRig.start(bot, pool);
+  try {
+    const call = (name: string, args: Record<string, unknown>) => rig.pageAs("manager", "method", name, args);
+    const no = async (name: string, args: Record<string, unknown>, words: string) => {
+      const run = await call(name, args);
+      assert.equal(run.outcome.reason, "refused", run.outcome.error);
+      assert.equal(run.outcome.error, words, `${name} ${JSON.stringify(args)}`);
+    };
+    const staffWords = "Staff roles takes up to 25 roles of this server.";
+    // This server's roles: checked against General's Staff roles, then saved with setGeneral.
+    assert.deepEqual(ok(await call("staffy_staff", { ids: [MODERATOR, MEMBER] })), { staff: [MODERATOR, MEMBER] });
+    // Another server's role, and @everyone (the server's id): no, and what was saved stays.
+    await no("staffy_staff", { ids: [MODERATOR, ELSEWHERE_ROLE] }, staffWords);
+    await no("staffy_staff", { ids: [MODERATOR, IDS.guildA] }, staffWords);
+    assert.deepEqual(ok(await call("staffy_staff", { ids: [MODERATOR, MEMBER] })), { staff: [MODERATOR, MEMBER] }, "unchanged by the refusals");
+    // A time zone, typed as the General page takes it.
+    assert.deepEqual(ok(await call("staffy_zone", { value: "Europe/London" })), { zone: "Europe/London" });
+    await no("staffy_zone", { value: "Nowhere/Atlantis" }, "Time zone takes a time zone like Europe/London or America/New_York, or a big city near you.");
+    // Without staff: true or timezone: true, they aren't the module's: the usual unknown-key no.
+    await no("nostaff_staff", { ids: [MODERATOR] }, "That setting is gone.");
+    await no("nostaff_zone", { value: "Europe/London" }, "That setting is gone.");
+    // A module's own staffRoles wins: its own label and most, saved as its own, and General's stays as it was.
+    await no("desk_staff", { ids: [MODERATOR, MEMBER] }, "Desk staff takes up to 1 roles.");
+    assert.deepEqual(ok(await call("desk_staff", { ids: [MEMBER] })), { saved: [MEMBER], staff: [MODERATOR, MEMBER] });
+  } finally { rig.close(); }
+});

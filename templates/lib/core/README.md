@@ -123,7 +123,9 @@ ui: {
   Any other read is asked from Discord. So a page whose reads need `["manageServer"]` opens without asking Discord,
   and each press asks once.
   `await who.can("ban")` asks about more inside `run` (Discord is asked once per call, and nothing is kept for the
-  next). In a read, `who.can("manageServer")` for someone camel calls a manager asks nothing, as the gate doesn't.
+  next). In a read, `who.can("manageServer")` for someone camel calls a manager is yes and for someone it calls a
+  member is no, both asking nothing: camel read them in that server for the call. A member just made a manager reads
+  as a member until camel reads them again. Methods and the bot's owner and editors still ask.
   `needs` takes no manifest flag: camel lets a page call read its own caller's permissions in its own server, so a
   page-only module never asks for Manage Roles (`who.can` reads no channel). Read in one of the server's channels,
   it still needs a server reached by a public link to have allowed roles or moderation: a module that filters by
@@ -162,8 +164,11 @@ channel and role ones may say what `empty` means.
   `manageChannels`, so without either a new thread is refused), or `getRole` where listRoles is refused. Never
   @everyone, nor a bot's or an integration's own role (managed), as the role picker offers; getRole doesn't say
   managed, so those are refused only where listRoles works (a bot with `roles` or `moderation`). A page's settings
-  method (with `needs: ["manageServer"]`) saves with it, once per save, never in a data read. Then call `setSetting`
-  for each key and the module's own `settingsChanged(guild, keys, ctx, core)`, as /settings does.
+  method (with `needs: ["manageServer"]`) saves every channel or role id with it, from a picker Field or not, once
+  per save, never in a data read. The page API checks a picker Field's value only for a method one of the bot's pages
+  offers, and a bot can have a module's methods without its page. Give a picker Field (`<Field type="channel">` or
+  `type="role"`) the setting's kinds or fewer, never more. After either check, call `setSetting` for each key and the
+  module's own `settingsChanged(guild, keys, ctx, core)`, as /settings does.
 - `/settings` (Manage Server, private) shows a page per module: pickers start on the current values, toggles flip,
   numbers, times and text open a form. Problems (below) show at the top of their module's page with a Recheck button.
   Every click, select and form submit checks `event.permissions` for Manage Server or Administrator; missing
@@ -172,7 +177,9 @@ channel and role ones may say what `empty` means.
   (`core.staffRoles(guild)`) and the time zone (`await core.timezone(guild)`, "UTC" until set; staff pick one of 25
   common zones, each with its time now, or type any zone or city). A module's own setup may set them with
   `await core.setGeneral(guild, "timezone" | "staffRoles", value)` (checked as /settings checks it; every other
-  module's settingsChanged hears it): call it only for staff.
+  module's settingsChanged hears it): call it only for staff. On a page, check the value first with
+  `await core.checkSettingIn(guild, "staffRoles" | "timezone", value)`, which checks General's own setting for a
+  module with `staff: true` or `timezone: true` (a module's own setting of that name is checked instead).
 - `hidden(guild, ctx, core)` on a module: the keys of its settings /settings leaves out in that server, unused there
   (tickets' FAQ channel while the help desk is in the bot: `core.module("helpdesk") ? ["faqChannel"] : []`).
 - `settingsChanged(guild, changed, ctx, core)` runs after staff change settings in /settings: `changed` is the keys of

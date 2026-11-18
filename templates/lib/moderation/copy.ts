@@ -333,10 +333,10 @@ export const PINGS = {
 export const INTRO = {
   hello: (owner: string) => `${owner}, this is where the bot tells staff what it does.`,
   title: "Moderation cards",
-  text: (setup: string) => [
+  text: (setup: string, keep: string) => [
     "The bot posts a card here each time it removes something or isn't sure, with buttons to undo it or act. This channel is private to staff.",
     `Until staff roles are set, the owner and anyone with Discord's moderator permissions can press the buttons. Use ${setup}, which takes two minutes.`,
-    "To spot raids and show the conversation around a message, the bot keeps messages' text for 24 hours, then deletes it.",
+    `To spot raids and show the conversation around a message, the bot keeps messages' text for ${keep}, then deletes it.`,
   ],
   topic: "Moderation cards from this bot. Only staff can see this channel.",
   staffCantSee: (channel: string, roles: string) => `${roles} can't see ${channel} yet, and the bot can't change that. Open the settings of ${channel}, then Permissions, and add ${roles} with View Channel.`,
