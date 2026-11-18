@@ -51,6 +51,10 @@ test("kickBanLimit: camel's refusal of a kick or ban past Camel's app's limit, i
   for (const other of [camelRuleMessage.camel_app_dm_count, camelRuleMessage.camel_app_dm_not_used, "Missing Permissions (50013)", `Discord refused to ban Bo. ${REFUSED}`, REFUSED.toLowerCase()]) {
     assert.equal(kickBanLimit(new Error(other)), null, other);
   }
+  // camel's numbers, whatever they are: never the module's own.
+  const other = REFUSED.replace(`${CAMEL_APP_RULES.kickBanPerHour} people an hour and ${CAMEL_APP_RULES.kickBanPerDay} a day`, "7 people an hour and 31 a day");
+  assert.notEqual(other, REFUSED);
+  assert.equal(kickBanLimit(new Error(other)), "This bot has used its kicks and bans for now. Bots on Camel's app can do 7 an hour and 31 a day. Try again later.");
   // Numbers it can't read: the words without them, never made up.
   assert.equal(kickBanLimit(new Error("Not done: bots on Camel's app can kick or ban a few people now and then.")), "This bot has used its kicks and bans for now. Try again later.");
 });

@@ -277,11 +277,14 @@ for (const storage of ["server", "bot"] as const) {
       });
       assert.deepEqual(discord(read.run), [], "no Discord call, though the texts name channels");
 
-      // The same purpose in the server's store too (a page's post): still one row, the newer.
+      // The same purpose in the server's store too (a page's post, refused another way): still one row, the newer.
+      rig.refuse.set(IDS.general, "the bot's Discord app lacks the Send Messages permission here (in this server, or this channel's permissions deny it)");
       ok(await rig.pageAs("owner", "method", "probs_post", { purpose: "live" }));
       if (storage === "server") assert.deepEqual([stored(IDS.guildA), stored(null)], [["alerts", "live", "role"], ["live"]]);
       read = await problems(rig);
       assert.deepEqual(read.rows.map(row => row.purpose).sort(), ["alerts", "live", "role"]);
+      assert.deepEqual(byPurpose(read.rows).live, ["no_permission", "The bot can't post in the channel: its role needs Send Messages (and Embed Links) there.", IDS.general], "the newer");
+      rig.refuse.set(IDS.general, NOT_ADDED);
 
       // The host's words kept as they are (as helpdesk's core.problem keeps them): its "channel <id> (#general)" is
       // "the channel" too, and the row has the id.

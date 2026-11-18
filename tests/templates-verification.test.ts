@@ -10,6 +10,8 @@ import { V8Exec, v8ExecBinary } from "../src/runtime/index.ts";
 import { PREVIEW_ROLES, RecordingDiscordHost } from "../src/app/preview.ts";
 import { assembleTemplate, botTs } from "../src/templates/assemble.ts";
 import { CAMEL_APP_RULES, camelRuleMessage } from "../src/discord/camel-app-rules.ts";
+import { kickBanLimit } from "../templates/lib/core/guard.ts";
+import { kickLimitWords } from "../templates/lib/verification/kicks.ts";
 import type { ChannelInfo, DecisionItem, GuildMember } from "../src/types.ts";
 import { BUNDLE_BUDGET, bundleSize, checkBot, components, IDS, lastMessage, TemplateRig, textOf, type Person, type Run } from "./template-harness.ts";
 
@@ -733,6 +735,22 @@ test("47-48: with KICKS a member who never verified is kicked after the wait and
     ok((await rig.alarm())!);
     assert.deepEqual((await drain(rig)).flatMap(run => calls(run, "kick")).map(call => call.args[1]), [stopped.id]);
   } finally { rig.close(); }
+});
+
+test("kickLimitWords: verification's own reading of camel's kick limit sees what core's kickBanLimit sees, with camel's numbers whatever they are", () => {
+  const words = (numbers: string) => `This bot has used its kicks and bans for now.${numbers} Staff can kick them by hand, or move the bot to its own app.`;
+  const refused = camelRuleMessage.camel_app_kick_ban;
+  const other = refused.replace(`${CAMEL_APP_RULES.kickBanPerHour} people an hour and ${CAMEL_APP_RULES.kickBanPerDay} a day`, "7 people an hour and 31 a day");
+  assert.notEqual(other, refused);
+  assert.equal(kickLimitWords(new Error(refused)), words(` Bots on Camel's app can do ${CAMEL_APP_RULES.kickBanPerHour} an hour and ${CAMEL_APP_RULES.kickBanPerDay} a day.`));
+  assert.equal(kickLimitWords(new Error(other)), words(" Bots on Camel's app can do 7 an hour and 31 a day."));
+  const vague = "Not done: bots on Camel's app can kick or ban a few people now and then.";
+  assert.equal(kickLimitWords(new Error(vague)), words(""), "numbers it can't read are left out, never made up");
+  // The copy is held to core's: the same refusals are the limit, and nothing else is.
+  for (const said of [refused, other, vague, camelRuleMessage.camel_app_dm_count, "Missing Permissions (50013)", `Discord refused to kick Bo. ${refused}`, refused.toLowerCase()]) {
+    assert.equal(kickLimitWords(new Error(said)) === null, kickBanLimit(new Error(said)) === null, said);
+  }
+  assert.equal(kickLimitWords(new Error("Missing Permissions (50013)")), null);
 });
 
 test("KICKS past Camel's app's limit on kicks and bans: the member stays, the log says so and what staff can do instead, and the kick isn't tried again", { skip, timeout: 120_000 }, async () => {

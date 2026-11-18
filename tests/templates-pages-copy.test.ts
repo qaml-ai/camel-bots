@@ -334,7 +334,11 @@ test("pagesProblem with PAGES_CORE 6: a bot whose lib/core is 4 or 5 (pages, but
   assert.deepEqual((await addModules(five, ["pagedemo"], from)).problems, [behind(5)]);
   const options = { starter: TEMPLATE, dir: from.dir, catalog: from.catalog.map(({ offered: _, ...entry }): CatalogEntry => entry) };
   await assert.rejects(planTemplate(five, ["pagedemo"], options), { message: behind(5) });
-  assert.deepEqual((await planTemplate(five, ["plain"], options)).already, ["plain"], "a module it has, or one without a page, as before");
+  assert.deepEqual((await planTemplate(five, ["plain"], options)).already, ["plain"], "a module it has: nothing to add");
+  // A module without a page it doesn't have yet goes on core 5 as before, with its core left as it is.
+  const quiet = withQuiet(from);
+  const adding = await planTemplate(five, ["quiet"], { ...options, catalog: quiet.catalog.map(({ offered: _, ...entry }): CatalogEntry => entry) });
+  assert.deepEqual([adding.mode, adding.added, Object.keys(adding.writes).filter(path => !path.startsWith("lib/quiet/")).sort()], ["add", ["quiet"], ["NOTES.md", "bot.ts"]], "one without a page, as before");
   assert.deepEqual((await addModules(current, ["pagedemo"], from)).problems, [], "core 6 takes it");
 });
 
