@@ -5,6 +5,16 @@ export default (
     <Section tone="warning" when={bot.data("verification_overview").setup_line}>
       <Text>{bot.data("verification_overview").setup_line}</Text>
     </Section>
+    <Section title="Needs fixing" when={bot.data("verification_overview").problems}>
+      <List of={bot.data("verification_overview").problems}>
+        {(row) => (
+          <Section>
+            <Text>{row.text}</Text>
+            <Text size="sm" tone="muted" format="channel" when={row.channel}>{row.channel}</Text>
+          </Section>
+        )}
+      </List>
+    </Section>
 
     <Section columns={4}>
       <Stat label="Waiting for staff" value={bot.data("verification_overview").waiting} format="number" hint={bot.data("verification_overview").oldest_line} />

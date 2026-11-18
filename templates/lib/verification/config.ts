@@ -45,6 +45,15 @@ export const ROLE_CHANGES_PER_MINUTE = 100;
 /** camel stops a bot's kicks and bans for 30 minutes past 20 in 10 minutes: its own kicks stay under that line. */
 export const KICKS_PER_WINDOW = 20;
 export const KICK_WINDOW_MS = 10 * MINUTE;
+/**
+ * Camel's app (docs/operations/camel-app-rules.md): 10 kicks and bans an hour and 30 a day per bot, in all its servers,
+ * with every module's counted. The bot can't tell it is on Camel's app until a kick is refused: then removals wait an
+ * hour (each person on their own kick timer, given up after a day), Deny's "Also remove them" says why, and /settings
+ * and the page show it. A bot on its own app never meets this.
+ */
+export const CAMEL_KICKS_PER_HOUR = 10;
+export const CAMEL_KICKS_PER_DAY = 30;
+export const KICK_HOLD_MS = 60 * MINUTE;
 
 // Raid mode ("Raid mode at" and "Raid mode lasts" are settings): presses counted together, joins counted together
 // (with the Server Members intent), the age under which an account counts as new, the any-age multiple (old accounts
@@ -194,6 +203,8 @@ export const TEXT = {
   onlyStaff: "Only staff can do that.",
   timedOut: "You're timed out in this server, so you can't do that until it ends.",
   needKick: "You need Kick Members to remove them from the server. Deny without removing them, or ask someone who has it.",
+  ownRecord: "That's your own record. Ask another staff member to do it.",
+  kickCapped: (wait: string) => `Nothing changed. This bot reached Camel's app's limit of ${CAMEL_KICKS_PER_HOUR} removals an hour and ${CAMEL_KICKS_PER_DAY} a day. Try again in ${wait}, or deny without removing. A bot on its own app has no such limit.`,
   letIn: (staff: string, when: string) => `✅ ${staff} let them in ${when}.`,
   saidNo: (staff: string, when: string, reason: string | null) => `🛑 ${staff} said no ${when}.${reason ? ` They were told ${quote(reason)}.` : ""}`,
   alreadyLetIn: (staff: string) => `${staff} already let them in.`,
@@ -258,6 +269,8 @@ export const TEXT = {
   },
   auditPassed: "Verification: passed the check", auditSetup: "Verification: setup", auditTurnedAway: "Verification: turned away by staff",
   kickNoVerify: (after: string) => `Verification: didn't verify within ${after}`,
+  /** /settings' problem while Camel's app holds removals (and the page's problem line, the same words). */
+  kicksHeld: `Removals are paused. Bots on Camel's app can remove ${CAMEL_KICKS_PER_HOUR} people an hour and ${CAMEL_KICKS_PER_DAY} a day, counting every server and module, and this bot reached that. The bot tries each one again in an hour. A bot on its own app has no such limit. Ask camel-builder to move it.`,
   kickMisses: "Verification: missed the check 6 times in a day",
 
   raidTitle: "🚨 Raid mode is on",
@@ -401,6 +414,7 @@ export const PAGE = {
   staffMember: "a staff member",
   you: "you",
   unknown: "Unknown member",
+  staffRoles: "Staff roles",
 
   tag: { left: "Left the server", deniedBefore: "Turned away before", denied: "Turned away", removed: "Verification removed", young: "New account" },
   /** What each kind of event is called in Activity and a member's last 30 days, and the What filter's first choice. */
@@ -425,13 +439,16 @@ export const PAGE = {
   missing: {
     notStaff: "You can read this because you made or edit the bot. To act here, you need Manage Server in this server.",
     kick: "You need Kick Members to remove them from the server too.",
+    kickCap: (wait: string) => `The bot can't remove anyone for ${wait}. Bots on Camel's app can remove ${CAMEL_KICKS_PER_HOUR} people an hour and ${CAMEL_KICKS_PER_DAY} a day, and this one reached that.`,
   },
 
   refusal: {
     staff: "Only verification staff can do that. Staff are people with a staff role or a moderator permission here.",
     timedOut: TEXT.timedOut,
     kick: TEXT.needKick,
-    own: "That's your own record. Ask another staff member to do it.",
+    own: TEXT.ownRecord,
+    kickCap: (wait: string) => TEXT.kickCapped(wait),
+    nothingToReset: "There's nothing to reset for them. Reload the page to see where they are.",
     letIn: (who: string) => `${who} already let them in.`,
     saidNo: (who: string) => `${who} already turned them away.`,
     notWaiting: "They aren't waiting for staff any more. Reload the page to see where they are.",
@@ -446,6 +463,11 @@ export const PAGE = {
     notSetUp: (setup: string) => `Verification isn't set up yet. Run /${setup} in Discord first.`,
     panel: "The bot couldn't post in the verify channel. Add the bot to that channel, then try again.",
     hidden: "This setting isn't used in this bot. Reload the page.",
+    role: (why: "staff" | "managed" | "strong", name: string | null) => {
+      const role = name ? `The ${name} role` : "That role";
+      return why === "staff" ? TEXT.roleIsStaff(role) : why === "managed" ? TEXT.roleManaged(role) : TEXT.roleTooStrong(role);
+    },
+    staffRoles: "Those staff roles couldn't be saved. Reload the page and pick them again.",
     reload: "This page is out of date. Reload it and try again.",
     busy: "Discord didn't answer. Try again in a minute.",
   },

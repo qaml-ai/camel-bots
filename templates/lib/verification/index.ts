@@ -1,10 +1,10 @@
 // Verification: new members press Verify and pass a check that fits how risky the account looks before they see the
 // rest of the server; staff review what the checks can't settle; raid mode makes it stricter when many new accounts
 // arrive at once. By default it asks servers for Manage Roles only. README.md says what to change where.
-import type { Command, Ctx, Manifest, ModalField } from "camel-bots";
+import type { Command, Manifest, ModalField } from "camel-bots";
 import { defineModule, idParts, privately, timestamp } from "../core/index.ts";
 import { CHANNELS, GAME, KICKS, TEXT } from "./config.ts";
-import { SETTINGS, hiddenKeys as settingsHiddenKeys, type VerificationCore } from "./settings.ts";
+import { SETTINGS, hiddenKeys } from "./settings.ts";
 import { MIGRATIONS, eventCounts, getServer, pending, tidy } from "./store.ts";
 import { press } from "./check.ts";
 import { pressAgree, submitAnswer, tapEmoji } from "./challenge.ts";
@@ -12,8 +12,8 @@ import { minecraftStep, robloxDone } from "./link.ts";
 import { grantFromApplication, roleJob } from "./gate.ts";
 import { cardJob, lookupCommand, pendingClick, pendingCommand, recordClick, reviewClick } from "./review.ts";
 import { raidClick, raidCommand, raidEnded, raidStarted, raidTick } from "./raid.ts";
-import { cleanupTimer, editPanel, refuseStrongRoles, seesJoins, setupClick, setupCommand } from "./setup.ts";
-import { permJob, verifyChannelChanged } from "./channels.ts";
+import { cleanupTimer, seesJoins, settingsChanged, setupClick, setupCommand } from "./setup.ts";
+import { permJob } from "./channels.ts";
 import { kickJob, memberEvent, removeTimer } from "./join.ts";
 import { kickTimer } from "./kicks.ts";
 import { dashboardUi } from "./dashboard.ts";
@@ -128,6 +128,7 @@ export default defineModule({
     verifiedRole: async guild => (await core.settings(guild)).verifiedRole,
   }),
 
+  // Settings this bot doesn't use (settings.ts), and what a change does (setup.ts): the page's settings method too.
   hidden: (guild, ctx, core) => hiddenKeys(core),
   settingsChanged,
 
@@ -151,15 +152,3 @@ export default defineModule({
     ].filter(Boolean).join("\n");
   },
 });
-
-// Settings this bot doesn't use: by its switches, and with welcome (whose rules are the bot's) or roblox.
-export function hiddenKeys(core: VerificationCore): Array<keyof typeof SETTINGS> {
-  return settingsHiddenKeys(core);
-}
-
-export async function settingsChanged(guild: string, changed: readonly string[], ctx: Ctx, core: VerificationCore): Promise<void> {
-  const panel = ["panelMessage", "robloxRequired", "minecraftRequired"] as const;
-  if (changed.some(key => (panel as readonly string[]).includes(key))) await editPanel(ctx, core, guild);
-  if (changed.some(key => key === "verifiedRole" || key === "alsoGive")) await refuseStrongRoles(ctx, core, guild);
-  if (CHANNELS && changed.some(key => key === "hideVerify" || key === "core.staffRoles")) await verifyChannelChanged(ctx, core, guild);
-}

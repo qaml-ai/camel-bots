@@ -3,7 +3,7 @@
 // other text is in config.ts.
 import type { LayoutMessage, Row } from "camel-bots";
 import { COLORS, card, fillTemplate, userMention } from "../core/index.ts";
-import { TEXT } from "./config.ts";
+import { PAGE, TEXT } from "./config.ts";
 import { PANEL_TEXT, type VerificationSettings } from "./settings.ts";
 import type { Member } from "./store.ts";
 
@@ -24,6 +24,14 @@ export function span(ms: number): string {
   const count = Math.max(1, Math.floor(ms / size));
   return count === 1 ? `${unit === "hour" ? "an" : "a"} ${unit}` : `${count} ${unit}s`;
 }
+
+/** Member-typed text for a web page: no control or direction characters. */
+export const bare = (text: string) => text.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, "");
+/** Only words reach the page, even from text written for a Discord card: a command as typed, a mention as "someone". */
+export const pageWords = (text: string) => bare(text).replace(/<\/([^:>]+):\d+>/g, "/$1")
+  .replace(/<[@#][^>]*>?|<t:[^>]*>?|<\/[^>]*>?|\d{15,}/g, PAGE.someone);
+/** pageWords with Discord's bold, underline, strike, code and spoiler marks taken out. */
+export const plain = (text: string) => pageWords(pageWords(text).replace(/\\([\\`*_~|])/g, "$1").replace(/\*\*|__|~~|`|\|\|/g, "")).trim();
 
 /** "Their name" → "Their name", first letter capitalised: for signals and reasons that start a sentence. */
 export const sentence = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);

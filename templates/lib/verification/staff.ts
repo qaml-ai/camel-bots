@@ -16,18 +16,19 @@ import { refreshCard, tellInVerify } from "./review.ts";
 import { postPanel } from "./setup.ts";
 import type { VerificationCore } from "./settings.ts";
 import { clearMisses, denyAllPending, dropLink, getMember, getServer, pending, saveMember, type Member } from "./store.ts";
-import { sentence, span } from "./views.ts";
+import { plain, sentence, span } from "./views.ts";
+import { kickHold } from "./kicks.ts";
 
 /** Who is acting: their Discord id and name (a raid's reason names them). */
 export type Actor = { id: string; name: string };
 
 /**
  * Why not. staff: not staff here. timedOut: staff, but timed out now. permission: without the action's own Discord
- * permission (Kick Members to remove someone on Deny). target: the roles keep the actor off this member. gone: no such
- * person, or not in the server. handled: someone did it first, or it is done already. nothing: there is nothing to do.
- * discord: Discord didn't answer.
+ * permission (Kick Members to remove someone on Deny). own: their own record. target: the roles keep the actor off this
+ * member. gone: no such person, or not in the server. handled: someone did it first, or it is done already. nothing:
+ * there is nothing to do. cap: Camel's app's kick limit holds removals (kicks.ts). discord: Discord didn't answer.
  */
-export type Why = "staff" | "timedOut" | "permission" | "target" | "gone" | "handled" | "nothing" | "discord";
+export type Why = "staff" | "timedOut" | "permission" | "own" | "target" | "gone" | "handled" | "nothing" | "cap" | "discord";
 /** `text`: what a card answers its presser ("" when it answers by changing the card). `page`: the page's words. */
 export type Refused = { ok: false; why: Why; text: string; page: string };
 export type Result<T = unknown> = ({ ok: true; text: string; page: string } & T) | Refused;
@@ -39,7 +40,7 @@ const refuse = (why: Why, text: string, page: string): Refused => ({ ok: false, 
 const done = (text: string, page: string): Result => ({ ok: true, text, page });
 
 async function permissionsOf(ctx: Ctx, guild: string, user: string): Promise<readonly string[]> {
-  try { return await ctx.discord.memberPermissions(guild, user); }
+  try { return (await ctx.discord.memberPermissions(guild, user)) ?? []; }
   catch (error) { if (isBusy(error)) throw error; return []; }
 }
 
@@ -55,6 +56,20 @@ export async function notStaff(ctx: Ctx, core: VerificationCore, guild: string, 
   return may === true ? null : may === "timedOut" ? refuse("timedOut", TEXT.timedOut, PAGE.refusal.timedOut) : refuse("staff", TEXT.onlyStaff, PAGE.refusal.staff);
 }
 
+/** Staff never decide their own record: a reviewer approving or resetting themselves is a hole. */
+const ownRecord = (actor: Actor, member: string) => member === actor.id ? refuse("own", TEXT.ownRecord, PAGE.refusal.own) : null;
+
+/** Whether the actor may remove `member`: the roles' order (moderation's kick rule); a failed read refuses in words. */
+async function mayRemove(core: VerificationCore, guild: string, actor: Actor, member: string): Promise<Refused | null> {
+  try {
+    const why = await core.mayActOn(guild, actor.id, member, "kick");
+    return why ? refuse("target", why, plain(why)) : null;
+  } catch (error) {
+    if (isBusy(error)) throw error;
+    return refuse("discord", TEXT.noAnswer, PAGE.refusal.busy);
+  }
+}
+
 /** A previous decision, with the card's mention and a plain name for the page. */
 async function handled(core: VerificationCore, guild: string, actor: Actor, row: Member | null): Promise<Refused> {
   const text = !row ? TEXT.alreadyDone : row.status === "denied" ? TEXT.alreadySaidNo(userMention(row.by)) : TEXT.alreadyLetIn(userMention(row.by));
@@ -64,15 +79,14 @@ async function handled(core: VerificationCore, guild: string, actor: Actor, row:
   else if (row.by) {
     try {
       const found = await core.member(guild, row.by);
-      name = fitText((found?.name ?? "").replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, "")
-        .replace(/\*\*|__|~~|`|\|\|/g, "").replace(/<[@#][^>]*>?|<t:[^>]*>?|<\/[^>]*>?|\d{15,}/g, PAGE.someone).trim(), 100) || name;
+      name = fitText(plain(found?.name ?? ""), 100) || name;
     } catch (error) { if (isBusy(error)) throw error; }
   }
   return refuse("handled", text, row.status === "denied" ? PAGE.refusal.saidNo(name) : PAGE.refusal.letIn(name));
 }
 
 export async function approve(ctx: Ctx, core: VerificationCore, guild: string, actor: Actor, member: string, also?: string): Promise<Result> {
-  const refused = await notStaff(ctx, core, guild, actor.id);
+  const refused = (await notStaff(ctx, core, guild, actor.id)) ?? ownRecord(actor, member);
   if (refused) return refused;
   const row = await getMember(ctx, guild, member);
   if (row?.status !== "pending") return handled(core, guild, actor, row);
@@ -84,12 +98,19 @@ export async function approve(ctx: Ctx, core: VerificationCore, guild: string, a
 }
 
 export async function deny(ctx: Ctx, core: VerificationCore, guild: string, actor: Actor, member: string, reason: string | null, remove: boolean, also?: string): Promise<Result> {
-  const refused = await notStaff(ctx, core, guild, actor.id);
+  const refused = (await notStaff(ctx, core, guild, actor.id)) ?? ownRecord(actor, member);
   if (refused) return refused;
   const row = await getMember(ctx, guild, member);
   if (row?.status !== "pending") return handled(core, guild, actor, row);
+  // "Also remove them": the presser's Kick Members, the roles' order, then Camel's app's hold, before anything is written.
   const kick = KICKS && remove;
-  if (kick && !(await permissionsOf(ctx, guild, actor.id)).some(permission => permission === "kick" || permission === "administrator")) return refuse("permission", TEXT.needKick, PAGE.refusal.kick);
+  if (kick) {
+    if (!(await permissionsOf(ctx, guild, actor.id)).some(permission => permission === "kick" || permission === "administrator")) return refuse("permission", TEXT.needKick, PAGE.refusal.kick);
+    const target = await mayRemove(core, guild, actor, member);
+    if (target) return target;
+    const hold = await kickHold(core, guild);
+    if (hold) return refuse("cap", TEXT.kickCapped(span(hold)), PAGE.refusal.kickCap(span(hold)));
+  }
   const settings = await core.settings(guild);
   const denied = await saveMember(ctx, guild, member, { status: "denied", by: actor.id, at: Date.now(), deny_reason: reason, denials: row.denials + 1 });
   // A claimed name must not hold the real owner up after a denial.
@@ -113,7 +134,7 @@ export async function denyAll(ctx: Ctx, core: VerificationCore, guild: string, a
 }
 
 export async function verifyNow(ctx: Ctx, core: VerificationCore, guild: string, actor: Actor, member: string): Promise<Result> {
-  const refused = await notStaff(ctx, core, guild, actor.id);
+  const refused = (await notStaff(ctx, core, guild, actor.id)) ?? ownRecord(actor, member);
   if (refused) return refused;
   const found = await core.member(guild, member);
   if (!found) return refuse("gone", TEXT.notInServer, PAGE.refusal.notIn);
@@ -122,7 +143,7 @@ export async function verifyNow(ctx: Ctx, core: VerificationCore, guild: string,
 }
 
 export async function removeVerification(ctx: Ctx, core: VerificationCore, guild: string, actor: Actor, member: string): Promise<Result> {
-  const refused = await notStaff(ctx, core, guild, actor.id);
+  const refused = (await notStaff(ctx, core, guild, actor.id)) ?? ownRecord(actor, member);
   if (refused) return refused;
   const found = await core.member(guild, member);
   if (!found) return refuse("gone", TEXT.notInServer, PAGE.refusal.notIn);
@@ -141,7 +162,7 @@ export async function removeVerification(ctx: Ctx, core: VerificationCore, guild
 }
 
 export async function resetRecord(ctx: Ctx, core: VerificationCore, guild: string, actor: Actor, member: string): Promise<Result> {
-  const refused = await notStaff(ctx, core, guild, actor.id);
+  const refused = (await notStaff(ctx, core, guild, actor.id)) ?? ownRecord(actor, member);
   if (refused) return refused;
   const row = await getMember(ctx, guild, member);
   await saveMember(ctx, guild, member, { break_until: 0, deny_reason: null, ...(row?.status === "denied" ? { status: "started" as const } : {}) });
@@ -150,7 +171,7 @@ export async function resetRecord(ctx: Ctx, core: VerificationCore, guild: strin
 }
 
 export async function unlinkMinecraft(ctx: Ctx, core: VerificationCore, guild: string, actor: Actor, member: string): Promise<Result> {
-  const refused = await notStaff(ctx, core, guild, actor.id);
+  const refused = (await notStaff(ctx, core, guild, actor.id)) ?? ownRecord(actor, member);
   if (refused) return refused;
   await dropLink(ctx, guild, member);
   return done(TEXT.unlinked(userMention(member)), PAGE.done.unlinked);
@@ -189,6 +210,8 @@ export async function postPanelAgain(ctx: Ctx, core: VerificationCore, guild: st
   if (refused) return refused;
   const settings = await core.settings(guild), server = await getServer(ctx, guild);
   if (!settings.verifiedRole || !server?.panel_channel) return refuse("nothing", TEXT.pageNotSetUp(core.command("setup")), PAGE.refusal.notSetUp(core.command("setup")));
-  const text = await postPanel(ctx, core, guild, server.panel_channel);
+  let text: string;
+  try { text = await postPanel(ctx, core, guild, server.panel_channel); }
+  catch (error) { if (isBusy(error)) throw error; return refuse("discord", TEXT.noAnswer, PAGE.refusal.busy); }
   return text === TEXT.panelRefused ? refuse("discord", text, PAGE.refusal.panel) : done(text, PAGE.done.posted);
 }
