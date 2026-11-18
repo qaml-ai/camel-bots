@@ -14,7 +14,7 @@ export interface paths {
         /** This server's pictures and quota use, newest first, with fresh 10-minute private links; previews count and list only their own test server. The same rights as uploading */
         get: operations["getApiServersBy_guildIdBotsBy_botIdPictures"];
         put?: never;
-        /** Upload a raw PNG, JPEG, WebP or GIF, at most 10 MB; redrawn and checked before storage. Live rights as for roles: owner or editor in that server, or server manager. 503 pictures_off without a bucket; uploads fail closed until scanning is connected */
+        /** Upload a raw PNG, JPEG, WebP or GIF, at most 10 MB; redrawn and checked before storage. Live rights as for roles: owner or editor in that server, or server manager. 503 pictures_off without a bucket; uploads fail closed when image moderation is unavailable */
         post: operations["postApiServersBy_guildIdBotsBy_botIdPictures"];
         delete?: never;
         options?: never;

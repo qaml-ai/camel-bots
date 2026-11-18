@@ -188,6 +188,8 @@ test("route gating and every processing refusal leave no object or row", async (
   for (const moderate of [
     ...[404, 429, 500].map(status => async () => new Response("unavailable", { status })),
     async () => Response.json({}), async () => { throw new Error("failed"); },
+    async () => Response.json(pictureModeration({ category_scores: { sexual: -0.1 } })),
+    async () => Response.json(pictureModeration({ id: "" })),
   ]) {
     w.state.moderate = moderate;
     const result = await w.request("POST");
@@ -211,7 +213,7 @@ test("route gating and every processing refusal leave no object or row", async (
   assert.equal((await w.db.query("select * from page_pictures")).rowCount, 0);
   assert.equal(w.state.signed.length, 0);
   const hits = takeLimitHits().map(hit => hit.limit);
-  for (const limit of ["picture_input", "picture_pixels", "picture_output", "picture_busy", "picture_worker"]) assert.ok(hits.includes(limit));
+  for (const limit of ["picture_input", "picture_pixels", "picture_output", "picture_busy", "picture_worker", "picture_scan"]) assert.ok(hits.includes(limit));
 });
 
 test("rights are checked again after scanning", async () => {
@@ -356,6 +358,24 @@ test("cleanup uses exact departure, rejoin, bot deletion and preview age; failed
   assert.equal(await w.pictures.cleanup(deleteAt), 1);
   assert.ok(await findPicture(w.db, { ...scope, bot: "other" }, other));
   assert.equal(w.objects.objects.has(pictureKey(row)), false);
+});
+
+test("previews expire at 30 days and cleanup stops deleting when its lease is lost", async () => {
+  const w = await fixture();
+  const ids = await w.seed(2, { scope: { ...scope, preview: true } });
+  const createdAt = new Date("2026-01-01T00:00:00.000Z");
+  await w.db.query("update page_pictures set created_at = $1 where id = any($2::text[])", [createdAt, ids]);
+  const deadline = createdAt.getTime() + PICTURE_RETENTION_MS;
+  assert.equal(await w.pictures.cleanup(new Date(deadline - 1)), 0);
+  let held = true;
+  const remove = w.objects.delete.bind(w.objects);
+  w.objects.delete = async key => { await remove(key); held = false; };
+  assert.equal(await w.pictures.cleanup(new Date(deadline), () => held), 1);
+  assert.equal((await w.db.query("select 1 from page_pictures")).rowCount, 1);
+  assert.equal(w.objects.objects.size, 1);
+  w.objects.delete = remove;
+  assert.equal(await w.pictures.cleanup(new Date(deadline)), 1);
+  assert.equal(w.objects.objects.size, 0);
 });
 
 test("a failed object write leaves no picture; a failed removal leaves a retryable row", async () => {

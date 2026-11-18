@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { Readable } from "node:stream";
 import { S3Client } from "@aws-sdk/client-s3";
 import { S3ObjectStore } from "../src/storage/object-store.ts";
-import { checkPictureId, newPictureId, PICTURE_ID, pictureKey, scanPicture } from "../src/api/page-pictures.ts";
+import { checkPictureId, newPictureId, PICTURE_ID, pictureKey, PictureCleanup, scanPicture } from "../src/api/page-pictures.ts";
 import { checkPictureInput, pictureBodyLimit, pictureContentType, pictureType, PICTURE_LIMITS, PICTURE_WORDS } from "../src/runtime/picture.ts";
 import { CamelRun } from "../src/app/camelrun.ts";
 import { PictureScanner } from "../src/runtime/picture-scan.ts";
@@ -91,4 +91,35 @@ test("private S3 GET links last ten minutes and use the bucket's own host", asyn
     assert.equal(url.searchParams.get("X-Amz-SignedHeaders"), "host");
     assert.equal(url.searchParams.get("x-amz-content-sha256") ?? url.searchParams.get("X-Amz-Content-Sha256"), "UNSIGNED-PAYLOAD");
   } finally { client.destroy(); }
+});
+
+test("picture cleanup runs at startup and daily, only while its lease is held, and stops on shutdown", async t => {
+  t.mock.timers.enable({ apis: ["setInterval"] });
+  let held = false, rounds = 0, acquires = 0, continueCleanup: (() => boolean) | undefined;
+  const claim = { bot: "gc:pictures", epoch: 1 };
+  const cleanup = new PictureCleanup({ cleanup: async (_now: Date, holds: () => boolean) => {
+    rounds++; continueCleanup = holds;
+  } } as any, { acquire: async (key: string) => {
+    assert.equal(key, "gc:pictures"); acquires++; return held ? { claim } : {};
+  }, holds: () => held } as any);
+  t.after(() => cleanup.stop());
+  cleanup.start(); await cleanup.run();
+  assert.equal(rounds, 0, "a different lease holder keeps this node out");
+  held = true;
+  t.mock.timers.tick(24 * 3600_000 - 1);
+  assert.equal(rounds, 0);
+  t.mock.timers.tick(1); await cleanup.run();
+  assert.equal(rounds, 1); assert.equal(acquires, 2);
+  assert.equal(continueCleanup!(), true);
+  held = false;
+  assert.equal(continueCleanup!(), false, "lease loss also stops an in-flight collection");
+  t.mock.timers.tick(24 * 3600_000); await cleanup.run();
+  assert.equal(rounds, 1);
+  held = true;
+  cleanup.stop();
+  assert.equal(continueCleanup!(), false);
+  t.mock.timers.tick(24 * 3600_000); await cleanup.run();
+  assert.equal(rounds, 1);
+  cleanup.start(); await cleanup.run();
+  assert.equal(rounds, 2, "a restart collects immediately instead of postponing cleanup a day");
 });

@@ -21,8 +21,11 @@ export type PictureRow = { id: string; bot_id: string; guild_id: string; preview
   removed_at: Date | null; removed_by: string | null; removed_reason: string | null; detached_at: Date | null };
 
 /** A broken, unavailable or slow check must never authorize storage. */
-export async function scanPicture(bytes: Uint8Array, scanner = new PictureScanner()): Promise<PictureModeration> {
+export async function scanPicture(bytes: Uint8Array, scanner = new PictureScanner(), context?: { bot: string; user: string }): Promise<PictureModeration> {
   const result = await scanner.checkPictureDetails(bytes);
+  if (result.status === "unavailable" && result.timeoutMs !== undefined) {
+    limitHit("picture_scan", context?.bot ?? null, context?.user ?? null, result.timeoutMs);
+  }
   if (result.status === "refused") throw new ApiError(400, "picture_refused", PICTURE_WORDS.refused);
   if (result.status !== "ok") throw new ApiError(503, "picture_check_unavailable", PICTURE_WORDS.scan);
   return result.moderation;
@@ -115,7 +118,7 @@ export class PagePictures {
     let picture: RedrawnPicture;
     try { picture = await this.options.redraw(input); } catch (error) { pictureFailure(error, scope.bot, user); }
     const sha256 = createHash("sha256").update(picture.bytes).digest("hex");
-    const moderation = await scanPicture(picture.bytes, this.scanner);
+    const moderation = await scanPicture(picture.bytes, this.scanner, { bot: scope.bot, user });
     await authorize();
     const id = newPictureId();
     const row = { id, bot_id: scope.bot, guild_id: scope.guild, preview: scope.preview, format: picture.format };

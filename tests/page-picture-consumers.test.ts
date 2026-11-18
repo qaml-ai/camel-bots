@@ -18,6 +18,7 @@ import { attachPictures } from "../src/discord/pictures.ts";
 import { FILE_LIMITS } from "../src/discord/files.ts";
 import { toDiscordMessage } from "../src/discord/validate.ts";
 import { opsHandler } from "../src/ops/api.ts";
+import { takeLimitHits } from "../src/ops/limit-hits.ts";
 import { MemoryObjectStore } from "../src/storage/object-store.ts";
 import type { PageNode, PageTree } from "../src/shared/pages/tree.ts";
 import type { MessageEvent } from "../src/types.ts";
@@ -136,6 +137,30 @@ test("image paths follow nested rows and Windows without treating text or arbitr
   assert.deepEqual([...pagePictureIds({ rows: [{ children: [{ post: { content: hidden, embeds: [{ footer: { text: hidden, iconUrl: id } }] } }] }] }, pagePicturePaths([page]))], [id]);
 });
 
+test("attachment resolution handles author and footer icons before message validation", async () => {
+  const w = await fixture(), id = await w.seed(), foreign = await w.seed({ ...scope, guild: H }), gone = newPictureId();
+  const warnings: string[] = [], reads: string[] = [];
+  const pictures = { read: async (where: PictureScope, wanted: unknown) => {
+    reads.push(String(wanted)); return w.pictures.read(where, wanted);
+  } };
+  const message = { embeds: [
+    { author: { name: "Author", icon_url: id }, footer: { text: "Footer", iconUrl: id } },
+    { author: { name: "Author", iconUrl: id }, footer: { text: "Footer", icon_url: id } },
+    { author: { name: "Other", iconUrl: foreign }, footer: { text: "Gone", icon_url: gone } },
+  ] };
+  const built = await attachPictures(message, pictures, scope, line => warnings.push(line)) as typeof message & { files: unknown[] };
+  const url = `attachment://${id}.png`;
+  assert.deepEqual(built.embeds, [
+    { author: { name: "Author", icon_url: url }, footer: { text: "Footer", iconUrl: url } },
+    { author: { name: "Author", iconUrl: url }, footer: { text: "Footer", icon_url: url } },
+    { author: { name: "Other" }, footer: { text: "Gone" } },
+  ]);
+  assert.equal(built.files.length, 1);
+  assert.deepEqual(reads, [id, foreign, gone]);
+  assert.deepEqual(warnings, ["A picture was removed."]);
+  assert.equal(message.embeds[0].author.icon_url, id);
+});
+
 test("send, edit, reply and dm attach only this event's pictures and read storage again for every post", async () => {
   const w = await fixture(), id = await w.seed(), otherBot = await w.seed({ ...scope, bot: "other" }), otherServer = await w.seed({ ...scope, guild: H });
   const preview = await w.seed({ ...scope, preview: true });
@@ -196,6 +221,9 @@ test("layout media, empty values and combined attachment limits use the same pos
     { name: "one.txt", data: new Uint8Array(FILE_LIMITS.bytes) },
     { name: "two.txt", data: new Uint8Array(FILE_LIMITS.totalBytes - FILE_LIMITS.bytes) },
   ], embeds: [{ image: { url: id } }] }, w.pictures, scope, () => {}), /in all/);
+  const hits = takeLimitHits().map(hit => hit.limit);
+  assert.ok(hits.includes("picture_attachment_count"));
+  assert.ok(hits.includes("picture_attachment_bytes"));
 });
 
 test("preview pictures attach to recorded messages and reuse signed test-channel file links", async () => {

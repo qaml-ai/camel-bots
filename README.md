@@ -147,8 +147,9 @@ exact HTTPS hostname of the operator's object-store image host. The proxy also a
 PNG, JPEG, GIF, WebP and AVIF; SVG is not served.
 
 `PAGES_PICTURE_BUCKET` names a separate private, unversioned S3 bucket for dashboard pictures. Without it the picture
-routes return 503 `pictures_off`. `PAGES_ENABLED=false` disables them too. Even with a bucket, uploads currently fail
-closed: `checkPicture` answers `unavailable` until a real content check is connected. The decoder runs in its own
+routes return 503 `pictures_off`. `PAGES_ENABLED=false` disables them too. Uploads send only redrawn bytes to
+camelRun's image moderation route and fail closed if it is unavailable, takes over five seconds, or does not confirm
+sexual-category image coverage. A sexual flag or score of at least 0.2 refuses the picture. The decoder runs in its own
 process. Pictures get private S3 GET links lasting 10 minutes; removal deletes the object immediately. Daily cleanup
 deletes previews older than 30 days and live pictures 30 days after their bot leaves the server or is deleted.
 Live uploads, listings and removal use the same rights as `/roles`: the bot's owner or editors must be in that

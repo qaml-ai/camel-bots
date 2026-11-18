@@ -102,9 +102,10 @@ test("bad shapes and missing sexual image coverage are unavailable", async () =>
   const valid = pictureModeration();
   const bad: unknown[] = [null, [], "ok", {},
     ...Object.keys(valid).map(key => Object.fromEntries(Object.entries(valid).filter(([name]) => name !== key))),
-    { ...valid, id: 123 }, { ...valid, model: {} }, { ...valid, flagged: "false" },
+    { ...valid, id: 123 }, { ...valid, id: "" }, { ...valid, model: {} }, { ...valid, model: " " }, { ...valid, flagged: "false" },
     { ...valid, categories: [] }, { ...valid, categories: { sexual: "false" } }, { ...valid, categories: {} },
     { ...valid, category_scores: { sexual: "0.01" } }, { ...valid, category_scores: { sexual: null } },
+    { ...valid, category_scores: { sexual: -0.1 } }, { ...valid, category_scores: { sexual: 1.1 } },
     { ...valid, category_scores: {} }, { ...valid, category_scores: [] },
     { ...valid, category_applied_input_types: [] }, { ...valid, category_applied_input_types: {} },
     { ...valid, category_applied_input_types: { sexual: [] } },

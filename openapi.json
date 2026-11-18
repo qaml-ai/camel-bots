@@ -8,7 +8,7 @@
   "paths": {
     "/api/servers/{guildId}/bots/{botId}/pictures": {
       "post": {
-        "summary": "Upload a raw PNG, JPEG, WebP or GIF, at most 10 MB; redrawn and checked before storage. Live rights as for roles: owner or editor in that server, or server manager. 503 pictures_off without a bucket; uploads fail closed until scanning is connected",
+        "summary": "Upload a raw PNG, JPEG, WebP or GIF, at most 10 MB; redrawn and checked before storage. Live rights as for roles: owner or editor in that server, or server manager. 503 pictures_off without a bucket; uploads fail closed when image moderation is unavailable",
         "operationId": "postApiServersBy_guildIdBotsBy_botIdPictures",
         "parameters": [
           {

@@ -11,15 +11,16 @@ export type PictureModeration = {
   category_scores: Record<string, number> & { sexual: number };
   category_applied_input_types: Record<string, string[]> & { sexual: string[] };
 };
-export type PictureScan = { status: "unavailable" } | { status: "ok" | "refused"; moderation: PictureModeration };
+export type PictureScan = { status: "unavailable"; timeoutMs?: number } | { status: "ok" | "refused"; moderation: PictureModeration };
 
 const object = (value: unknown): value is Record<string, unknown> => value !== null && typeof value === "object" && !Array.isArray(value);
 function validModeration(value: unknown): value is PictureModeration {
-  return object(value) && typeof value.id === "string" && typeof value.model === "string" && typeof value.flagged === "boolean"
+  return object(value) && typeof value.id === "string" && !!value.id.trim()
+    && typeof value.model === "string" && !!value.model.trim() && typeof value.flagged === "boolean"
     && object(value.categories) && typeof value.categories.sexual === "boolean"
     && Object.values(value.categories).every(flag => typeof flag === "boolean")
     && object(value.category_scores) && typeof value.category_scores.sexual === "number"
-    && Object.values(value.category_scores).every(score => typeof score === "number" && Number.isFinite(score))
+    && Object.values(value.category_scores).every(score => typeof score === "number" && Number.isFinite(score) && score >= 0 && score <= 1)
     && object(value.category_applied_input_types)
     && Object.values(value.category_applied_input_types).every(types => Array.isArray(types) && types.every(type => typeof type === "string"))
     && Array.isArray(value.category_applied_input_types.sexual) && value.category_applied_input_types.sexual.includes("image");
@@ -47,10 +48,11 @@ export class PictureScanner {
         signal!.addEventListener("abort", stop, { once: true });
       });
       const moderation = await Promise.race([this.camelRun.moderateImage(bytes, contentType, signal), deadline]);
-      if (signal.aborted || !validModeration(moderation)) return { status: "unavailable" };
+      if (signal.aborted) return { status: "unavailable", timeoutMs: this.timeoutMs };
+      if (!validModeration(moderation)) return { status: "unavailable" };
       // Other categories (and the aggregate flag) are recorded, but do not decide this policy.
       return { status: moderation.categories.sexual || moderation.category_scores.sexual >= PICTURE_SEXUAL_MAX ? "refused" : "ok", moderation };
-    } catch { return { status: "unavailable" }; }
+    } catch { return { status: "unavailable", ...(signal?.aborted ? { timeoutMs: this.timeoutMs } : {}) }; }
     finally { if (stop) signal?.removeEventListener("abort", stop); }
   }
 }
