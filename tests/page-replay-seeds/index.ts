@@ -10,4 +10,6 @@ export const SEEDS: Record<string, () => Promise<ReplaySeed>> = {
   character: async () => (await import("./character.ts")).default,
   "character-empty": async () => (await import("./character.ts")).empty,
   "character-resting": async () => (await import("./character.ts")).resting,
+  "character-capped": async () => (await import("./character.ts")).capped,
+  "character-memory-off": async () => (await import("./character.ts")).memoryOff,
 };

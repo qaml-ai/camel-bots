@@ -101,14 +101,16 @@ export const PAGE = {
   ready: "Ready",
   resting: "Resting",
   restingHere: "Resting here",
-  restingLine: "The bot's AI budget for today is used up, so it isn't answering anywhere.",
-  restingHereLine: "It used all of today's replies in this server.",
+  /** The owner's AI budget: buying credits lifts it (credits.ts, bot_credit_out), and the character tries again hourly. */
+  restingLine: "The bot's owner has used today's AI budget for their bots, so it isn't answering anywhere. It's back within the hour after they buy credits.",
+  restingHereLine: "It used all of today's replies in this server. Raise Replies a day in In this server to let it answer again now.",
 
   // About (the page says above them that the owner changes all of it by asking camel-builder).
   dmOn: "People can chat with it in DMs.",
   dmOff: "It doesn't answer DMs.",
 
   // In this server
+  starterNeedsChannel: "It can't start conversations until you pick a chat channel in Where it talks.",
   memoryOffLine: "Memory is off here, so it doesn't save or use notes about people. What it kept is deleted 30 days after Memory was turned off, unless you turn it on again.",
 
   // Memory

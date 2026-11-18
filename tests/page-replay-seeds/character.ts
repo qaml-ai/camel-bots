@@ -4,7 +4,8 @@
 // owner) sets it up from the page, so the fold has changes: a chat channel and a quiet one, Joining in, What it should
 // know, and one member's notes forgotten (38 left: a page and a half of the Memory table). The page has no search (an
 // owner has names, not IDs, and a page can't search members by name), so there are no search words.
-// Variants: `empty` (a server where nobody has talked to it yet) and `resting` (the bot's AI budget used up today).
+// Variants: `empty` (a server where nobody has talked to it yet), `resting` (the bot's AI budget used up today),
+// `capped` (Replies a day reached here) and `memoryOff` (Memory turned off from the page).
 import type { ReplayNames, ReplaySeed } from "../page-replay.ts";
 import { IDS, type TemplateRig } from "../template-harness.ts";
 import { ready, seedRichServer } from "../templates-character-page-seed.ts";
@@ -35,6 +36,7 @@ const seed: ReplaySeed = {
     return {
       press: [
         { method: "character_forget", args: { scope: "person", member: first.id, count: first.texts.length } },
+        { method: "character_forget", args: { scope: "person", character_member: server.people[1]!.id } },
         { method: "character_set", args: { joinIn: "sometimes", content: "teen", dailyReplies: 800 } },
         { method: "character_set", args: { memory: false } },
         { method: "character_set", args: { pictures: false } },
@@ -52,6 +54,26 @@ export const empty: ReplaySeed = {
   async seed(rig) {
     await ready(rig);
     return { names: CHANNELS };
+  },
+};
+
+/** The same busy server at its Replies a day: it rests here (amber bar, "Resting here", how to let it answer now). */
+export const capped: ReplaySeed = {
+  module: "character",
+  async seed(rig) {
+    const made = await seed.seed(rig);
+    rig.execIn(IDS.guildA, "update character_servers set replies = 800 where guild_id = ?", IDS.guildA);
+    return made;
+  },
+};
+
+/** The same busy server with Memory turned off from the page: both warning lines, and the notes kept until the sweep. */
+export const memoryOff: ReplaySeed = {
+  module: "character",
+  async seed(rig) {
+    const made = await seed.seed(rig);
+    await press(rig, "set", { memory: false });
+    return made;
   },
 };
 

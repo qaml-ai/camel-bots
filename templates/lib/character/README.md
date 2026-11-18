@@ -91,14 +91,16 @@ week, People it remembers, Notes kept), three tabs, and a fold, Changes made on 
 - **About**: who it is, read from `persona.ts` (personality, how it talks, likes, dislikes, what it's told about its
   past) and whether people can chat with it in DMs (`DM_CHAT`, one switch for the whole bot). Nothing here is changed
   on the page: "This is the same in every server. The bot's owner changes it by asking camel-builder."
-- **In this server**: Memory, Pictures and Starts conversations switches; chat and quiet channels; Joining in,
-  Content and Replies a day; What it should know. Each saves through `character_set`, which does what /settings does.
+- **In this server**: Memory, Pictures and Starts conversations switches (with a warning while Starts conversations
+  is on and no chat channel is picked: the starter needs one); chat and quiet channels; Joining in, Content and
+  Replies a day; What it should know. Each saves through `character_set`, which does what /settings does.
 - **Memory**: who it keeps notes about here, 25 a page, newest talk first, with how many notes, days talked and last
-  talked, and "Off for them" for those who turned memory off themselves. No search: an owner knows names, not IDs, and
-  a page can't search the server's members by name (no SDK call; `listMembers` needs the Server Members flag). Never
-  a search by what notes say. A row opens the member's window: their dates, how many notes, and Forget their notes.
-  Forget everything in this server is at the bottom. Both forget windows give the count and say what happens next
-  (it starts new notes when people talk to it, unless memory is off).
+  talked; the "Memory off for them" filter lists those who turned it off themselves. No search box: an owner knows
+  names, not IDs, and a page can't search the server's members by name (no SDK call; `listMembers` needs the Server
+  Members flag). Never a search by what notes say. Instead, **Forget someone's notes** opens a window with Discord's
+  member picker (the platform's own member search). A row opens the member's window: their dates, how many notes, and
+  Forget their notes. Forget everything in this server is at the bottom. The forget windows say what goes and what
+  happens next (it starts new notes when people talk to it, unless memory is off).
 
 Who sees what: managers see who it remembers and how many notes, **never what a note says** (the memories card's
 "Only you can see this list" stays true; the owner can still read the database). Nothing on the page reaches a DM
@@ -110,12 +112,14 @@ Data (read-only, `guild_id = ?` first; a field that doesn't apply is left out, n
 - `character_overview`: no args. The head (`name one_line state? state_tone? state_line? back_at?`), the tiles
   (`replies_today replies_cap replies_tone? people_week people_kept notes_kept`), About (`personality speech likes? dislikes?
   backstory? dm_chat dm_line`), every setting's value (`memory pictures starter chat_channels quiet_channels join_in
-  content daily_replies server_notes`, `pictures_shown`, `join_choices content_choices`), `memory_line?` (while Memory
-  is off), `memories_line`, `forget_line?` (Forget everything's count) and `changes` (rows `id at by what member?`).
+  content daily_replies server_notes`, `pictures_shown`, `join_choices content_choices`), `starter_line?` (Starts
+  conversations on with no chat channel), `memory_line?` (while Memory is off), `memories_line`, `forget_line?`
+  (Forget everything's count) and `changes` (rows `id at by what member?`).
   Its `empty` is the persona and the default settings with zeros: what a server where nobody talked to it yet has.
 - `character_people`: `show` (notes, off), `page`, `limit` (50 at most). `rows` (`id member notes days? last_at?
   memory? memory_tone?`, the last two only for "Off for them") and `total`. One query with a grouped note count;
-  `last_at` falls back to their newest note's time (someone remembered through voice only).
+  for someone remembered through voice only (no row of theirs), `last_at` is their newest note's time and `days` the
+  days their notes were saved on.
 - `character_person`: `member`. `notes memory_off first_at? last_at? days? off_line? none_line? forget_line?`. An ID
   from another server, or nobody's, answers as someone with nothing here.
 
@@ -126,13 +130,17 @@ Methods (both `needs: ["manageServer"]`):
   checked as /settings checks it (`core.checkSetting`; channels with `core.checkSettingIn`, so they are this server's
   and ones the bot can see) and stored with `core.setSetting`. A value sent unchanged isn't checked again, so a thread
   picked in /settings stays though Discord's channel list has no threads. Then `settingsChanged` in `settings.ts` runs
-  for the keys
-  that changed, the same function /settings calls (Memory off notes the day for the sweep and tells DMs again; chat
-  channels or Starts conversations arm the starter). Pictures is refused while `PICTURES` is off. Matches /settings.
-- `character_forget`: `scope` person (with `member`) or server, and `count`, what its window showed. Person:
-  `forgetNotes(ctx, <this server>, member)`, what the memories card's Forget everything does in a server. Server:
-  `forgetServer` in `memory.ts`. Both refuse "Something changed since you opened this. Open it again." when the count
-  differs at the press, and never touch DM notes, other servers' notes or anyone's own Stop remembering me.
+  for the keys that changed, the same function /settings calls (Memory off notes the day for the sweep and tells DMs
+  again; chat channels or Starts conversations arm the starter). Pictures is refused while `PICTURES` is off. Matches
+  /settings.
+- `character_forget`: `scope` person or server.
+  - Person, from a row's window: `member` and `count`, what the window showed. From Forget someone's notes:
+    `character_member`, the picked member, with no count (a picker's field name starts with the module's id). Either
+    way `forgetNotes(ctx, <this server>, member)`, what the memories card's Forget everything does in a server, and "It
+    keeps no notes about them here." when there are none.
+  - Server: `count`, then `forgetServer` in `memory.ts`.
+  - With a count, "Something changed since you opened this. Open it again." when it differs at the press. Never DM
+    notes, other servers' notes or anyone's own Stop remembering me.
 
 Changes made on this page are a list of the last 30 in the server's kv (`character:log:<server>`: when, who, what,
 and the member for a forget). /settings' own changes aren't in it.

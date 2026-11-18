@@ -78,6 +78,7 @@ const BASE = {
   ...(dislikes.length ? { dislikes: sentence(joinList(dislikes)) } : {}), ...(backstory ? { backstory } : {}),
   dm_chat: DM_CHAT, dm_line: DM_CHAT ? PAGE.dmOn : PAGE.dmOff, pictures_shown: PICTURES,
   memory: SETTINGS.memory.default, pictures: SETTINGS.pictures.default, starter: SETTINGS.starter.default,
+  starter_line: PAGE.starterNeedsChannel,
   chat_channels: [], quiet_channels: [], join_in: SETTINGS.joinIn.default, content: SETTINGS.content.default,
   daily_replies: SETTINGS.dailyReplies.default, server_notes: SETTINGS.serverNotes.default,
   join_choices: choices(SETTINGS.joinIn.choices), content_choices: choices(SETTINGS.content.choices),
@@ -86,6 +87,7 @@ const BASE = {
 
 async function overview(_args: Args, who: PageCaller, ctx: Ctx, core: CharacterCore): Promise<Row> {
   const guild = here(who);
+  const { starter_line, ...base } = BASE;
   const now = Date.now(), settings = await core.settings(guild);
   const [today] = await ctx.sql.query<{ replies: number }>("select replies from character_servers where guild_id = ? and day = ?", guild, utcDay(now));
   const [week] = await ctx.sql.query<{ n: number }>("select count(*) as n from character_people where guild_id = ? and last_at > ?", guild, now - 7 * DAY);
@@ -93,7 +95,7 @@ async function overview(_args: Args, who: PageCaller, ctx: Ctx, core: CharacterC
   const replies = today?.replies ?? 0, cap = settings.dailyReplies, notes = kept?.notes ?? 0, people = kept?.people ?? 0;
   const resting = await restingUntil(ctx, now);
   return {
-    ...BASE, memory: settings.memory, pictures: settings.pictures, starter: settings.starter,
+    ...base, memory: settings.memory, pictures: settings.pictures, starter: settings.starter,
     chat_channels: settings.chatChannels, quiet_channels: settings.quietChannels, join_in: settings.joinIn,
     content: settings.content, daily_replies: cap, server_notes: cleanText(settings.serverNotes),
     replies_today: Math.min(replies, cap), replies_cap: cap, people_week: week?.n ?? 0, people_kept: people, notes_kept: notes,
@@ -102,6 +104,7 @@ async function overview(_args: Args, who: PageCaller, ctx: Ctx, core: CharacterC
         : { state: PAGE.ready, state_tone: "success" }),
     ...(resting || replies >= cap ? { back_at: nextMidnight(now) } : {}),
     ...(replies >= cap ? { replies_tone: "warning" } : {}),
+    ...(settings.starter && !settings.chatChannels.length ? { starter_line } : {}),
     ...(!settings.memory ? { memory_line: PAGE.memoryOffLine } : {}),
     memories_line: PAGE.memoriesLine(core.command("memories")),
     ...(notes ? { forget_line: PAGE.forgetServerLine(notes, people, settings.memory) } : {}), changes: await changes(ctx, guild),
@@ -115,8 +118,8 @@ async function people(args: Args, who: PageCaller, ctx: Ctx, _core: CharacterCor
   if (show !== "notes" && show !== "off") who.refuse(PAGE.reload);
   const { limit, offset } = pageOf(args);
   const rows = show === "notes" ? await ctx.sql.query<PersonRow>(
-    `select n.user_id, n.notes, p.days, coalesce(p.last_at, n.noted) as last_at, p.memory_off, count(*) over () as total
-     from (select user_id, count(*) as notes, max(at) as noted from character_notes where guild_id = ? group by user_id) n
+    `select n.user_id, n.notes, coalesce(p.days, n.days) as days, coalesce(p.last_at, n.noted) as last_at, p.memory_off, count(*) over () as total
+     from (select user_id, count(*) as notes, count(distinct at / 86400000) as days, max(at) as noted from character_notes where guild_id = ? group by user_id) n
      left join character_people p on p.guild_id = ? and p.user_id = n.user_id
      order by coalesce(p.last_at, n.noted) desc, n.user_id limit ? offset ?`, guild, guild, limit, offset,
   ) : await ctx.sql.query<PersonRow>(
@@ -142,8 +145,8 @@ async function person(args: Args, who: PageCaller, ctx: Ctx, core: CharacterCore
   const guild = here(who);
   const member = memberArg(args.member, who);
   const [row] = await ctx.sql.query<{ notes: number; first_at: number | null; last_at: number | null; days: number | null; memory_off: number | null }>(
-    `select n.notes, p.first_at, coalesce(p.last_at, n.noted) as last_at, p.days, p.memory_off
-     from (select count(*) as notes, max(at) as noted from character_notes where guild_id = ? and user_id = ?) n
+    `select n.notes, p.first_at, coalesce(p.last_at, n.noted) as last_at, coalesce(p.days, n.days) as days, p.memory_off
+     from (select count(*) as notes, count(distinct at / 86400000) as days, max(at) as noted from character_notes where guild_id = ? and user_id = ?) n
      left join character_people p on p.guild_id = ? and p.user_id = ?`, guild, member, guild, member,
   );
   const notes = row?.notes ?? 0, memory_off = !!row?.memory_off;
@@ -198,13 +201,15 @@ async function set(args: Args, who: PageCaller, ctx: Ctx, core: CharacterCore): 
 
 async function forget(args: Args, who: PageCaller, ctx: Ctx, _core: CharacterCore): Promise<{ done: string }> {
   const guild = here(who);
-  if (typeof args.count !== "number" || !Number.isInteger(args.count) || args.count < 0) who.refuse(PAGE.reload);
+  const picked = args.character_member !== undefined;
+  if (picked && (args.member !== undefined || args.scope !== "person")) who.refuse(PAGE.reload);
+  if (!picked && (typeof args.count !== "number" || !Number.isInteger(args.count) || args.count < 0)) who.refuse(PAGE.reload);
   if (args.scope === "person") {
-    const member = memberArg(args.member, who);
+    const member = memberArg(picked ? args.character_member : args.member, who);
     const [row] = await ctx.sql.query<{ n: number }>("select count(*) as n from character_notes where guild_id = ? and user_id = ?", guild, member);
     const n = row?.n ?? 0;
     if (!n) who.refuse(PAGE.noNotes);
-    if (n !== args.count) who.refuse(PAGE.changed);
+    if (!picked && n !== args.count) who.refuse(PAGE.changed);
     const gone = await forgetNotes(ctx, guild, member);
     await addLog(ctx, guild, who, PAGE.log.forgotPerson(gone), member);
     return { done: PAGE.forgotPerson(gone) };
@@ -227,13 +232,13 @@ const strings: JsonSchema = { type: "array", items: string };
 const member: JsonSchema = { type: "string", maxLength: 20 };
 const choiceRows: JsonSchema = { type: "array", items: object({ label: string, value: string }) };
 const overviewFields: Record<string, JsonSchema> = {
-  ...fields(string, "name one_line personality speech likes dislikes backstory dm_line join_in content server_notes state state_tone state_line replies_tone memory_line memories_line forget_line"),
+  ...fields(string, "name one_line personality speech likes dislikes backstory dm_line join_in content server_notes state state_tone state_line replies_tone starter_line memory_line memories_line forget_line"),
   ...fields(boolean, "dm_chat pictures_shown memory pictures starter"),
   ...fields(integer, "daily_replies replies_today replies_cap people_week people_kept notes_kept"),
   back_at: number, chat_channels: strings, quiet_channels: strings, join_choices: choiceRows, content_choices: choiceRows,
   changes: { type: "array", items: object({ id: integer, at: number, ...fields(string, "by what member") }, ["id", "at", "by", "what"]) },
 };
-const optionalOverview = "state state_tone state_line back_at replies_tone likes dislikes backstory memory_line memories_line forget_line".split(" ");
+const optionalOverview = "state state_tone state_line back_at replies_tone likes dislikes backstory starter_line memory_line memories_line forget_line".split(" ");
 function schemaOf(setting: typeof SETTINGS[Key]): JsonSchema {
   switch (setting.kind) {
     case "toggle": return boolean;
@@ -259,6 +264,6 @@ export const dashboardUi: ModuleUi<typeof SETTINGS> = {
   },
   methods: {
     set: method(object(setFields, []), set),
-    forget: method(object({ scope: oneOf("person", "server"), member, count: { type: "integer", minimum: 0 } }, ["scope", "count"]), forget),
+    forget: method(object({ scope: oneOf("person", "server"), member, character_member: member, count: { type: "integer", minimum: 0 } }, ["scope"]), forget),
   },
 };

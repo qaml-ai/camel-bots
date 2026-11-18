@@ -6,8 +6,11 @@ import assert from "node:assert/strict";
 import type { Ctx } from "camel-bots";
 import type { PageCaller } from "../templates/lib/core/index.ts";
 import { cleanValue } from "../templates/lib/core/settings.ts";
+import { Permissions } from "../src/discord/api.ts";
+import { memberPermissions } from "../src/discord/manage.ts";
 import { IDS, PAGE_PEOPLE, type Run, type TemplateRig } from "./template-harness.ts";
 import { act, characterRig, noteRows, notes, ok, options, person, read, ready, readyDms, revisions, setStored, storedSettings, UNKNOWN } from "./templates-character-page-rig.ts";
+import { TIMED_OUT } from "./templates-moderation-rig.ts";
 import { PAGE } from "../templates/lib/character/copy.ts";
 import { SETTINGS, type CharacterCore } from "../templates/lib/character/settings.ts";
 import { dashboardUi } from "../templates/lib/character/dashboard.ts";
@@ -153,17 +156,18 @@ for (const storage of ["bot", "server"] as const) describe(`character page actio
     } finally { noPictures.close(); }
   });
 
-  test("forget person and the memories card leave identical notes, revisions and opt-outs in every place", options, async () => {
+  for (const picked of [false, true]) test(`forget person by ${picked ? "member picker" : "row and count"} and the memories card leave identical notes, revisions and opt-outs in every place`, options, async () => {
     const page = await characterRig(storage), card = await characterRig(storage);
     try {
       const now = Date.now(); await seed(page, now); await seed(card, now);
       const beforeB = noteRows(page, IDS.guildB), beforeDm = noteRows(page, null);
-      done(await act(page, "forget", { scope: "person", member: IDS.bo, count: 2 }), PAGE.forgotPerson(2));
+      done(await act(page, "forget", { scope: "person", ...(picked ? { character_member: IDS.bo } : { member: IDS.bo, count: 2 }) }), PAGE.forgotPerson(2));
       const user = PAGE_PEOPLE.manager.user, opened = await card.command("memories", {}, { user }); ok(opened);
       const messageId = card.lastMessageId(opened);
       ok(await card.click("character:all", { user, messageId }));
       ok(await card.click("character:all:yes", { user, messageId }));
       assert.deepEqual(snapshot(page), snapshot(card));
+      assert.ok(noteRows(page, IDS.guildA).every(row => row.user_id !== IDS.bo));
       assert.deepEqual(noteRows(page, IDS.guildB), beforeB); assert.deepEqual(noteRows(page, null), beforeDm);
       assert.equal(revisions(page, IDS.guildA).find(row => row.user_id === IDS.bo)?.memory_off, 1);
       assert.equal(revisions(page, IDS.guildA).find(row => row.user_id === IDS.bo)?.notes_rev, 1);
@@ -174,18 +178,57 @@ for (const storage of ["bot", "server"] as const) describe(`character page actio
     } finally { page.close(); card.close(); }
   });
 
-  test("forget person refuses stale counts, missing notes, bad members and another server's member", options, async () => {
+  test("forget person refuses stale or missing row counts, missing notes, bad members, another server's member and conflicting picker arguments", options, async () => {
     const rig = await characterRig(storage);
     try {
       await seed(rig, Date.now());
       const onlyB = "388888888888888888"; notes(rig, IDS.guildB, onlyB, ["B alone"]);
       const before = snapshot(rig);
-      for (const [member, count, words] of [[IDS.bo, 1, PAGE.changed], [UNKNOWN, 0, PAGE.noNotes], ["abc", 1, PAGE.reload], [onlyB, 1, PAGE.noNotes]] as const) {
-        said(await act(rig, "forget", { scope: "person", member, count }), words);
+      const cases: Array<[Record<string, unknown>, string]> = [
+        [{ scope: "person", member: IDS.bo, count: 1 }, PAGE.changed],
+        [{ scope: "person", member: UNKNOWN, count: 0 }, PAGE.noNotes],
+        [{ scope: "person", member: "abc", count: 1 }, PAGE.reload],
+        [{ scope: "person", member: onlyB, count: 1 }, PAGE.noNotes],
+        [{ scope: "person", character_member: UNKNOWN }, PAGE.noNotes],
+        [{ scope: "person", character_member: onlyB }, PAGE.noNotes],
+        [{ scope: "person", character_member: "abc" }, PAGE.reload],
+        [{ scope: "person", member: IDS.bo, character_member: IDS.cy }, PAGE.reload],
+        [{ scope: "person", member: IDS.bo, character_member: IDS.bo, count: 2 }, PAGE.reload],
+        [{ scope: "server", character_member: IDS.bo, count: 3 }, PAGE.reload],
+        [{ scope: "person", member: IDS.bo }, PAGE.reload],
+        [{ scope: "server" }, PAGE.reload],
+      ];
+      for (const [args, words] of cases) {
+        said(await act(rig, "forget", args), words);
         assert.deepEqual(snapshot(rig), before);
+        assert.deepEqual((await read(rig, "overview")).changes, []);
       }
-      assert.deepEqual((await read(rig, "overview")).changes, []);
     } finally { rig.close(); }
+  });
+
+  test("a timed-out admin cannot forget notes with the member picker, and is told why before any SQL", options, async () => {
+    const rig = await characterRig(storage), manager = PAGE_PEOPLE.manager.user;
+    try {
+      await seed(rig, Date.now());
+      const before = snapshot(rig), role = "100000000000000011", until = Date.now() + 86_400_000;
+      const roles = [
+        { id: IDS.guildA, permissions: String(Permissions.VIEW_CHANNEL | Permissions.SEND_MESSAGES | Permissions.READ_MESSAGE_HISTORY) },
+        { id: role, permissions: String(Permissions.MANAGE_GUILD) },
+      ];
+      const hostSays = (timedOutUntil?: number) => memberPermissions({ id: IDS.guildA, owner: IDS.ada }, roles,
+        { id: manager.id, roles: [role], ...(timedOutUntil ? { timedOutUntil } : {}) }, null);
+      assert.ok(hostSays().includes("manageServer"));
+      assert.deepEqual(hostSays(until), ["view", "history"]);
+      rig.roles.set(manager.id, new Set([role]));
+      rig.inServer.set(`${IDS.guildA}:${manager.id}`, hostSays(until));
+      TIMED_OUT.set(manager.id, until);
+      const run = await act(rig, "forget", { scope: "person", character_member: IDS.cy }, "manager");
+      said(run, "You're timed out in this server, so you can't do that until it ends.");
+      assert.deepEqual(run.sql, []);
+      assert.deepEqual(run.calls.map(call => call.method), ["memberPermissions", "fetchMember"]);
+      assert.deepEqual(snapshot(rig), before);
+      assert.deepEqual((await read(rig, "overview")).changes, []);
+    } finally { TIMED_OUT.delete(manager.id); rig.close(); }
   });
 
   test("forget server deletes only its notes, bumps only affected people, and checks its confirmation count", options, async () => {
@@ -272,7 +315,7 @@ test("forgetServer rejects the DM scope before reading, and an empty server does
 });
 
 test.after(() => {
-  // Sweep every module refusal collected above, including checkSetting's guarded words.
+  // Sweep every refusal collected above, including the timeout gate and checkSetting's guarded words.
   assert.ok(refusals.length > 0);
   for (const words of refusals) {
     assert.ok(words.length > 0 && words.length <= 200 && words.endsWith("."), words);

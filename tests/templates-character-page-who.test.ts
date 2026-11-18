@@ -10,7 +10,7 @@ import { dashboardUi } from "../templates/lib/character/dashboard.ts";
 
 const DATA: Array<[string, Record<string, unknown>]> = [["overview", {}], ["people", {}], ["person", { member: IDS.bo }]];
 const METHODS: Array<[string, Record<string, unknown>]> = [["set", { pictures: false }], ["forget", { scope: "person", member: IDS.bo, count: 2 }]];
-const UNKNOWN_PERSON = { notes: 0, memory_off: false, none_line: PAGE.noNotes };
+const UNKNOWN_PERSON = { notes: 0, memory_off: false, days: 0, none_line: PAGE.noNotes };
 function refused(run: Run, words: string) {
   assert.deepEqual([run.outcome.ok, run.outcome.reason, run.outcome.error], [false, "refused", words]);
   assert.deepEqual(run.actions, []);
@@ -173,6 +173,10 @@ for (const storage of ["bot", "server"] as const) describe(`character page permi
       const before = snapshot(rig);
       schemaRefused(await rig.page("data", "character_people", { show: "everyone" }));
       for (const args of [{ scope: "all", count: 0 }, { scope: "server", count: -1 }]) schemaRefused(await act(rig, "forget", args));
+      const longMember = await act(rig, "forget", { scope: "person", character_member: "not-a-member-id".repeat(2) });
+      schemaRefused(longMember);
+      assert.match(longMember.outcome.error ?? "", /^The method's args: \$/);
+      refused(await act(rig, "forget", { scope: "person", character_member: "abc" }), PAGE.reload);
       schemaRefused(await act(rig, "set", { nonexistent: true }));
       const bounded = await read(rig, "people", { page: 0, limit: 1000 });
       assert.equal(bounded.rows.length, 50); assert.equal(bounded.total, 61);
