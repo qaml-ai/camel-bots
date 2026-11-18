@@ -104,7 +104,7 @@ say it where it applies.
   (Account too new, Not in group, Banned on Roblox, Shared account). A row opens the **Member** window: their account,
   rank, dates, why they are held (a warning box), who let them in, and Update roles, Let in anyway (it says what the
   rule would have done) and Change rank (the ranks this server's members hold or held, as the group's ladder, opening
-  on the next rank up, below the viewer's own stored rank, which it names; and a reason). Each window says in one line
+  on the next rank up, below the viewer's own stored rank, which it names; it says when another member here uses the same Roblox account, whose rank changes too; and a reason). Each window says in one line
   why a button is missing (`missing_line`).
 - **Roles**: each bind (one rank by its name) with its problem (deleted, above the bot, a role with Administrator or
   other strong permissions) and how many members it fits now, the bot's role named in the notice, a line when the
