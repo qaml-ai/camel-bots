@@ -38,7 +38,10 @@ export type BotChangeKind =
   // Sharing (src/api/sharing.ts): on and off, named invites made and cancelled, editors joining, removed and leaving.
   | "shared" | "unshared" | "invite_made" | "invite_cancelled" | "editor_joined" | "editor_removed" | "editor_left"
   // Banned and unbanned by the camelBots team (src/app/bans.ts): the team's reason stays in the detail, never shown to its owner.
-  | "banned" | "unbanned";
+  | "banned" | "unbanned"
+  // The team put back database steps its live version dropped (src/app/migration-repair.ts), as a new version; the
+  // team's reason stays in the detail, never shown to its owner.
+  | "migrations_restored";
 
 export const BOT_CHANGES_RETENTION_DAYS = 90;
 /** The longest string a detail keeps, and the most entries of a list. */
@@ -273,6 +276,8 @@ function historyDetail(kind: BotChangeKind, detail: Record<string, unknown>, nam
       again: on(detail.again), heal: on(detail.heal), templateUpdate: on(detail.templateUpdate),
     });
     case "rolled_back": return only({ version: typeof detail.version === "number" ? detail.version : undefined, copyOf: typeof detail.copyOf === "number" ? detail.copyOf : undefined });
+    // The team's: its version and that it was the team's, never its reason.
+    case "migrations_restored": return only({ version: typeof detail.version === "number" ? detail.version : undefined, byTeam: true });
     // A label of null: its name was removed.
     case "version_label": return only({ version: typeof detail.version === "number" ? detail.version : undefined, label: typeof detail.label === "string" ? detail.label : null });
     case "unshared": return only({ editors: typeof detail.editors === "number" ? detail.editors : undefined });

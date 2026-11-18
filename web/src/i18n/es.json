@@ -3659,6 +3659,7 @@
   "Banned by the camelBots team.": "Bloqueado por el equipo de camelBots.",
   "Banned by the camelBots team": "Bloqueado por el equipo de camelBots",
   "The camelBots team lifted its ban": "El equipo de camelBots levantó el bloqueo",
+  "The camelBots team published version {version} to fix its database": "El equipo de camelBots publicó la versión {version} para arreglar su base de datos",
   "This account can't use camelBots.": "Esta cuenta no puede usar camelBots.",
   "This bot is banned by the camelBots team, so it stays off.": "Este bot está bloqueado por el equipo de camelBots, así que sigue apagado.",
   "DMs only go to people who used your bot, and it can kick or ban up to {perHour} people an hour.": "Los mensajes privados solo llegan a quienes usaron tu bot, y puede expulsar o banear hasta {perHour} personas por hora.",

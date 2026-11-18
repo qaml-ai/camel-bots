@@ -105,6 +105,9 @@ export function changeWords(change: BotHistoryChange, count = 1): { parts: Part[
       return say(translateText("Banned by the camelBots team"));
     case "unbanned":
       return say(translateText("The camelBots team lifted its ban"));
+    // The team's repair of a live version that dropped its database steps: a new version, and never the team's reason.
+    case "migrations_restored":
+      return say(translateText("The camelBots team published version {version} to fix its database"), { version: { text: text(detail.version) ?? "?" } });
     case "schedule_resumed":
       return text(detail.schedule)
         ? say(translateText("{who} restarted its {schedule} schedule"), { schedule: { text: text(detail.schedule)! } })

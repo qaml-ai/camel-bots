@@ -1,7 +1,7 @@
 #!/usr/bin/env -S node --experimental-strip-types --disable-warning=ExperimentalWarning
 // The operator's view of production (docs/operations/observability.md): reads bots.camelai.com's /ops/ API with the
 // operator token and prints compact tables. Writes: reply, budget, referral void, reward block/unblock and code new/disable,
-// ban, unban, dms pause and dms resume.
+// ban, unban, repair migrations, dms pause and dms resume.
 // The token is read from ~/.config/camel-bots/ops-token (mode 0600; `login` writes it from Secrets Manager) and never printed.
 //
 //   scripts/ops.ts login                       fetch the token from Secrets Manager (camel-bots/OPS_TOKEN; AWS credentials)
@@ -42,6 +42,10 @@
 //   scripts/ops.ts unban user <id> [reason...]          lift an account's ban, and its bots' banned with it (a write)
 //   scripts/ops.ts unban bot <id|name> [reason...]      lift a bot's ban; it stays paused until its owner resumes it (a write)
 //   scripts/ops.ts bans [--limit 50]                    what is banned now, and the latest bans and unbans
+//   scripts/ops.ts repair migrations <bot> [reason...]  put back the database steps a bot's live version dropped, which its
+//                                              servers already ran, as a new version through the normal checks (a write)
+//   scripts/ops.ts repair migrations <bot> --dry-run    what it would put back, with the checks run on the edited code
+//   scripts/ops.ts repair migrations --dry-run          every bot it would fix, and those failing that it can't (reads only)
 //   scripts/ops.ts inbox                       event inbox backlog, retries, oldest pending
 //   scripts/ops.ts health                      nodes, releases, gateway, drains, deploys
 //   scripts/ops.ts voice [--since 24h]         bots in voice calls: calls, failures, minutes, answers said aloud, latency p50/p95
@@ -114,6 +118,10 @@ const before = flag("before");
 const removeAt = args.indexOf("--remove");
 const publicRemove = removeAt >= 0;
 if (publicRemove) args.splice(removeAt, 1);
+// Taken as --remove is, not with flag(), so `--dry-run <bot>` leaves the bot where it is. (--dry is heal's.)
+const dryRunAt = args.indexOf("--dry-run");
+const dryRun = dryRunAt >= 0;
+if (dryRun) args.splice(dryRunAt, 1);
 const [command, ...rest] = args;
 
 function die(message: string): never { console.error(message); process.exit(1); }
@@ -491,6 +499,35 @@ const commands: Record<string, () => Promise<void> | void> = {
       at: ago(row.at), kind: row.kind, target: row.target, action: row.action, by: row.by, via: row.via, "with account": row.account ?? "",
       reason: row.reason, did: row.detail ? JSON.stringify(row.detail) : "",
     })), 80);
+  },
+  async repair() {
+    const [what, bot, ...words] = rest;
+    // `--dry` (heal's spelling) is a dry run too; any other flag left over is a typo, never a reason or a real repair.
+    const dryRunAsked = dryRun || dry;
+    if (what !== "migrations" || (!bot && !dryRunAsked) || [bot, ...words].some(word => word?.startsWith("--"))) {
+      die("usage: scripts/ops.ts repair migrations <bot> [--dry-run] [reason...], or repair migrations --dry-run (every bot)");
+    }
+    const why = words.join(" ") || reason || "";
+    const result = await get("repair/migrations", { method: "POST", body: { ...(bot ? { bot } : {}), dryRun: dryRunAsked, ...(why ? { reason: why } : {}) } }, 300_000);
+    if (asJson) return void console.log(JSON.stringify(result, null, 2));
+    const restores = (row: any) => (row.restores ?? []).map((entry: any) => `${entry.field} ${entry.live} -> ${entry.restored} (from v${entry.from})`).join("; ");
+    const servers = (row: any) => (row.failingServers ?? []).join(", ");
+    const live = (row: any) => row.live === null ? "never" : `v${row.live}`;
+    if (!bot) {
+      const fixable = result.bots.filter((row: any) => row.status === "restorable"), conflicts = result.bots.filter((row: any) => row.status === "conflict");
+      console.log(`A dry run: nothing changed. ${result.scanned} bots have database steps: ${fixable.length} it would fix, ${conflicts.length} conflicts, ${result.unfixed.length} failing that it can't fix.`);
+      table("would fix (most failures first)", fixable.map((row: any) => ({ bot: row.bot, name: row.name, owner: row.owner, live: live(row), restores: restores(row), failures7d: row.failures7d, servers: servers(row) })), 80);
+      table("conflicts (a person decides)", conflicts.map((row: any) => ({ bot: row.bot, name: row.name, owner: row.owner, live: live(row), failures7d: row.failures7d, reason: row.reason })), 100);
+      table("failing with migration errors it can't fix", result.unfixed.map((row: any) => ({ bot: row.bot, name: row.name, owner: row.owner, live: live(row), failures7d: row.failures7d, servers: servers(row), reason: row.reason })), 80);
+      return;
+    }
+    kv({
+      bot: result.name ? `@${result.name} (${result.bot})` : result.bot, owner: result.owner, live: live(result),
+      status: result.status === "restorable" ? "restorable (a dry run: nothing changed)" : result.status, restores: restores(result) || null,
+      "failures 7d": `${result.failures7d}${servers(result) ? ` in ${servers(result)}` : ""}`, reason: result.reason,
+      ...(result.version ? { "new version": `v${result.version}` } : {}), ...(result.publishWarning ? { warning: result.publishWarning } : {}),
+    });
+    if (result.problems?.length) table("problems", result.problems.map((problem: string) => ({ problem })), 120);
   },
   async referral() {
     const [action, friend, ...reason] = rest;
