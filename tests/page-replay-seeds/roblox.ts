@@ -11,7 +11,7 @@
 import type { ReplaySeed, SeedResult } from "../page-replay.ts";
 import { IDS, type TemplateRig } from "../template-harness.ts";
 import { GROUP, LOG, RANKS, ROLE, ok, specRoblox, type FakeRoblox } from "../templates-roblox-rig.ts";
-import { GAME_CHANNEL, installPageDiscord, seedRobloxServer, type RobloxSeed } from "../templates-roblox-page-seed.ts";
+import { GAME_CHANNEL, SEED_AT, installPageDiscord, seedRobloxServer, type RobloxSeed } from "../templates-roblox-page-seed.ts";
 
 const ADA = { id: IDS.ada, name: "Ada" };
 const NAMES = {
@@ -43,6 +43,8 @@ async function server(rig: TemplateRig, key: Key): Promise<World> {
   rig.refuseRoles.set(ROLE.staffSergeant, "Missing Permissions");
   ok(await rig.click(`roblox:who:u:${board.plain.id}`, { user: ADA }));
   rig.refuseRoles.clear();
+  // It happened when the seed's day began, as a problem a real server has had a while.
+  rig.exec("update core_problems set at = ? where purpose = 'roblox-roles'", SEED_AT);
   return { rig, roblox, board };
 }
 

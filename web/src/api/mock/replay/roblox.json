@@ -1,6 +1,6 @@
 {
   "module": "roblox",
-  "recordedAt": 1795031157107,
+  "recordedAt": 1795032283847,
   "tree": {
     "v": 1,
     "kit": 4,
@@ -67,7 +67,7 @@
       "roblox_rank"
     ],
     "configKeys": [],
-    "sourceHash": "6d2c262988f228b7",
+    "sourceHash": "6c4aa400541aa2c4",
     "root": {
       "t": "Page",
       "p": {
@@ -420,17 +420,17 @@
                           "label": "Member"
                         },
                         {
-                          "key": "roblox_name",
-                          "label": "Roblox"
+                          "key": "status",
+                          "label": "Status",
+                          "tag": "tone"
                         },
                         {
                           "key": "rank",
                           "label": "Rank"
                         },
                         {
-                          "key": "status",
-                          "label": "Status",
-                          "tag": "tone"
+                          "key": "roblox_name",
+                          "label": "Roblox"
                         },
                         {
                           "key": "checked_at",
@@ -549,38 +549,24 @@
                           ]
                         }
                       ]
-                    }
-                  ]
-                },
-                {
-                  "t": "Section",
-                  "p": {
-                    "title": {
-                      "lit": "Everyone linked gets"
                     },
-                    "fact": {
-                      "lit": true
-                    },
-                    "when": {
-                      "data": 2,
-                      "path": [
-                        "linked_role"
-                      ]
-                    }
-                  },
-                  "c": [
                     {
                       "t": "Text",
                       "p": {
-                        "format": {
-                          "lit": "role"
+                        "when": {
+                          "data": 2,
+                          "path": [
+                            "problems",
+                            "fixed"
+                          ]
                         }
                       },
                       "c": [
                         {
                           "data": 2,
                           "path": [
-                            "linked_role"
+                            "problems",
+                            "fixed"
                           ]
                         }
                       ]
@@ -614,15 +600,15 @@
                           "format": "role"
                         },
                         {
+                          "key": "problem",
+                          "label": "Problem",
+                          "tag": "tone"
+                        },
+                        {
                           "key": "members",
                           "label": "Members now",
                           "format": "number",
                           "align": "end"
-                        },
-                        {
-                          "key": "problem",
-                          "label": "Problem",
-                          "tag": "tone"
                         }
                       ]
                     }
@@ -1133,7 +1119,7 @@
                           "t": "Stat",
                           "p": {
                             "label": {
-                              "lit": "Favourites"
+                              "lit": "Favorites"
                             },
                             "value": {
                               "data": 0,
@@ -1308,7 +1294,7 @@
                           ]
                         },
                         "hint": {
-                          "lit": "A game link or id, from the game's page on Roblox. Leave it empty for no status post."
+                          "lit": "Paste your game's link from its Roblox page. Leave it empty for no status post."
                         }
                       }
                     },
@@ -1461,7 +1447,7 @@
                               "lit": "roblox_minAge"
                             },
                             "label": {
-                              "lit": "Roblox account at least"
+                              "lit": "Roblox account age, at least"
                             },
                             "type": {
                               "lit": "duration"
@@ -1504,7 +1490,7 @@
                               ]
                             },
                             "hint": {
-                              "lit": "Off: recruits often join the Discord before the group."
+                              "lit": "Turn it off if recruits join the Discord before the group."
                             }
                           }
                         },
@@ -1591,7 +1577,7 @@
                               ]
                             },
                             "hint": {
-                              "lit": "How out of date a member's roles may get before a message or the hourly check looks again."
+                              "lit": "Each member's rank is checked at least this often, and when they talk."
                             }
                           }
                         },
@@ -1615,7 +1601,7 @@
                               ]
                             },
                             "hint": {
-                              "lit": "Off: Roblox roles are only given, never taken. For a server moving from another bot, or roles given by hand."
+                              "lit": "Turn it off to only give roles, never take them, such as when moving from another bot or giving roles by hand."
                             }
                           }
                         },
@@ -1648,7 +1634,7 @@
                                   "value": "take"
                                 },
                                 {
-                                  "label": "Leave them until staff update",
+                                  "label": "Keep their roles until staff update them",
                                   "value": "keep"
                                 }
                               ]
@@ -1802,38 +1788,8 @@
                     {
                       "t": "Text",
                       "p": {
-                        "size": {
-                          "lit": "sm"
-                        },
-                        "tone": {
-                          "lit": "muted"
-                        },
-                        "when": {
-                          "data": 0,
-                          "path": [
-                            "ranking",
-                            "worked_line"
-                          ]
-                        }
-                      },
-                      "c": [
-                        {
-                          "data": 0,
-                          "path": [
-                            "ranking",
-                            "worked_line"
-                          ]
-                        }
-                      ]
-                    },
-                    {
-                      "t": "Text",
-                      "p": {
-                        "size": {
-                          "lit": "sm"
-                        },
-                        "tone": {
-                          "lit": "muted"
+                        "format": {
+                          "lit": "markdown"
                         },
                         "when": {
                           "data": 0,
@@ -1897,7 +1853,7 @@
                               ]
                             },
                             "hint": {
-                              "lit": "Beyond the staff roles: trainers, HR. They still rank only below their own Roblox rank."
+                              "lit": "Roles that can change ranks besides staff, like trainers or HR. They can only give ranks below their own."
                             }
                           }
                         },
@@ -1921,7 +1877,7 @@
                               ]
                             },
                             "hint": {
-                              "lit": "With the bot's applications part: accepting an application sets the group rank its role stands for. It changes Roblox, so it starts off."
+                              "lit": "When staff accept an application, the bot gives the Roblox rank that matches its role. Off at first, because it changes your Roblox group."
                             }
                           }
                         }
@@ -1929,22 +1885,6 @@
                     }
                   ]
                 }
-              ]
-            }
-          ]
-        },
-        {
-          "t": "Text",
-          "p": {
-            "tone": {
-              "lit": "muted"
-            }
-          },
-          "c": [
-            {
-              "data": 0,
-              "path": [
-                "help_line"
               ]
             }
           ]
@@ -1979,8 +1919,11 @@
                 }
               },
               {
-                "t": "Text",
+                "t": "Section",
                 "p": {
+                  "tone": {
+                    "lit": "warning"
+                  },
                   "when": {
                     "data": 4,
                     "path": [
@@ -1991,10 +1934,16 @@
                 },
                 "c": [
                   {
-                    "data": 4,
-                    "path": [
-                      "person",
-                      "why_line"
+                    "t": "Text",
+                    "p": {},
+                    "c": [
+                      {
+                        "data": 4,
+                        "path": [
+                          "person",
+                          "why_line"
+                        ]
+                      }
                     ]
                   }
                 ]
@@ -2266,7 +2215,7 @@
                     ]
                   },
                   "confirm": {
-                    "lit": "They get their Roblox roles now."
+                    "lit": "The bot gives them their Roblox roles now."
                   },
                   "submit": {
                     "lit": "Let in anyway"
@@ -2397,6 +2346,13 @@
                           "person",
                           "rank_choices"
                         ]
+                      },
+                      "default": {
+                        "data": 4,
+                        "path": [
+                          "person",
+                          "rank_default"
+                        ]
                       }
                     }
                   },
@@ -2472,9 +2428,8 @@
         "ranking": {
           "state": "ready",
           "text": "Ready",
-          "hint": "Staff can change ranks",
-          "line": "A key is saved as ROBLOX_API_KEY. The bot found it just now, and looks again every hour.",
-          "worked_line": "The last rank change that worked was 2 hours ago."
+          "hint": "Last worked 2 hours ago",
+          "line": "Ranking works. The last rank change went through 2 hours ago."
         },
         "game": {
           "can_post": false,
@@ -2506,11 +2461,11 @@
           "game_channel": "200000000000000043"
         },
         "problems": {
-          "roles": "The bot couldn't give a role because its own role is lower. In Server Settings, Roles, drag the bot's role above your rank roles."
+          "roles": "Since just now the bot couldn't give one of your rank roles, because its role, mochi, is below it. The Roles tab shows which. After you move it, press Update everyone there."
         },
         "everyone_line": "This checks the 30 members who linked Roblox here, about 60 a minute, so it takes about 1 minute.",
         "can_everyone": true,
-        "everyone_last": "Last time: 30 checked; 4 updated.",
+        "everyone_last": "Last run 2 days ago. 30 checked, 4 changed, 0 left the group, 0 unlinked.",
         "group_line": "Your Roblox group is Ace Military Coalition | Official Army Group. Change it with /setup in Discord.",
         "help_line": "Change the group and which ranks give which roles with /setup in Discord."
       }
@@ -2530,9 +2485,9 @@
             "name": "Milo",
             "roblox_name": "@FortCedar_7",
             "rank": "Recruit (1)",
-            "status": "Held back",
+            "status": "Shared account",
             "tone": "warning",
-            "checked_at": 1795023952713
+            "checked_at": 1795025078637
           },
           {
             "id": "310000000000000005",
@@ -2540,19 +2495,18 @@
             "name": "Ash",
             "roblox_name": "@FortAsh_5",
             "rank": "Lieutenant (200)",
-            "status": "Held back",
+            "status": "Banned on Roblox",
             "tone": "warning",
-            "checked_at": 1795023952713
+            "checked_at": 1795025078637
           },
           {
             "id": "310000000000000004",
             "user_id": "310000000000000004",
             "name": "Juniper",
             "roblox_name": "@FortJuniper_4",
-            "rank": "Not in the group",
-            "status": "Held back",
+            "status": "Not in group",
             "tone": "warning",
-            "checked_at": 1795023952713
+            "checked_at": 1795025078637
           },
           {
             "id": "310000000000000003",
@@ -2560,9 +2514,9 @@
             "name": "Sgt. Rivera",
             "roblox_name": "@FortSgtRivera_3",
             "rank": "Staff Sergeant (60)",
-            "status": "Held back",
+            "status": "Account too new",
             "tone": "warning",
-            "checked_at": 1795023952713
+            "checked_at": 1795025078637
           },
           {
             "id": "310000000000000029",
@@ -2572,7 +2526,7 @@
             "rank": "Lieutenant (200)",
             "status": "Linked",
             "tone": "success",
-            "checked_at": 1795023952713
+            "checked_at": 1795025078637
           },
           {
             "id": "310000000000000028",
@@ -2582,7 +2536,7 @@
             "rank": "Corporal (40)",
             "status": "Linked",
             "tone": "success",
-            "checked_at": 1795023952713
+            "checked_at": 1795025078637
           },
           {
             "id": "310000000000000027",
@@ -2592,7 +2546,7 @@
             "rank": "Staff Sergeant (60)",
             "status": "Linked",
             "tone": "success",
-            "checked_at": 1795023952713
+            "checked_at": 1795025078637
           },
           {
             "id": "310000000000000026",
@@ -2602,7 +2556,7 @@
             "rank": "Sergeant (50)",
             "status": "Linked",
             "tone": "success",
-            "checked_at": 1795023952713
+            "checked_at": 1795025078637
           },
           {
             "id": "310000000000000025",
@@ -2612,7 +2566,7 @@
             "rank": "Recruit (1)",
             "status": "Linked",
             "tone": "success",
-            "checked_at": 1795023952713
+            "checked_at": 1795025078637
           },
           {
             "id": "310000000000000024",
@@ -2622,7 +2576,7 @@
             "rank": "Private (10)",
             "status": "Linked",
             "tone": "success",
-            "checked_at": 1795023952713
+            "checked_at": 1795025078637
           },
           {
             "id": "310000000000000023",
@@ -2632,7 +2586,7 @@
             "rank": "Lieutenant (200)",
             "status": "Linked",
             "tone": "success",
-            "checked_at": 1795023952713
+            "checked_at": 1795025078637
           },
           {
             "id": "310000000000000022",
@@ -2642,7 +2596,7 @@
             "rank": "Corporal (40)",
             "status": "Linked",
             "tone": "success",
-            "checked_at": 1795023952713
+            "checked_at": 1795025078637
           },
           {
             "id": "310000000000000021",
@@ -2652,7 +2606,7 @@
             "rank": "Staff Sergeant (60)",
             "status": "Linked",
             "tone": "success",
-            "checked_at": 1795023952713
+            "checked_at": 1795025078637
           },
           {
             "id": "310000000000000020",
@@ -2662,7 +2616,7 @@
             "rank": "Sergeant (50)",
             "status": "Linked",
             "tone": "success",
-            "checked_at": 1795023952713
+            "checked_at": 1795025078637
           },
           {
             "id": "310000000000000019",
@@ -2672,7 +2626,7 @@
             "rank": "Recruit (1)",
             "status": "Linked",
             "tone": "success",
-            "checked_at": 1795023952713
+            "checked_at": 1795025078637
           },
           {
             "id": "310000000000000018",
@@ -2682,7 +2636,7 @@
             "rank": "Private (10)",
             "status": "Linked",
             "tone": "success",
-            "checked_at": 1795023952713
+            "checked_at": 1795025078637
           },
           {
             "id": "310000000000000017",
@@ -2692,7 +2646,7 @@
             "rank": "Lieutenant (200)",
             "status": "Linked",
             "tone": "success",
-            "checked_at": 1795023952713
+            "checked_at": 1795025078637
           },
           {
             "id": "310000000000000016",
@@ -2702,7 +2656,7 @@
             "rank": "Corporal (40)",
             "status": "Linked",
             "tone": "success",
-            "checked_at": 1795023952713
+            "checked_at": 1795025078637
           },
           {
             "id": "310000000000000015",
@@ -2712,7 +2666,7 @@
             "rank": "Staff Sergeant (60)",
             "status": "Linked",
             "tone": "success",
-            "checked_at": 1795023952713
+            "checked_at": 1795025078637
           },
           {
             "id": "310000000000000014",
@@ -2722,7 +2676,7 @@
             "rank": "Sergeant (50)",
             "status": "Linked",
             "tone": "success",
-            "checked_at": 1795023952713
+            "checked_at": 1795025078637
           },
           {
             "id": "310000000000000013",
@@ -2732,7 +2686,7 @@
             "rank": "Recruit (1)",
             "status": "Linked",
             "tone": "success",
-            "checked_at": 1795023952713
+            "checked_at": 1795025078637
           },
           {
             "id": "310000000000000012",
@@ -2742,7 +2696,7 @@
             "rank": "Private (10)",
             "status": "Linked",
             "tone": "success",
-            "checked_at": 1795023952713
+            "checked_at": 1795025078637
           },
           {
             "id": "310000000000000011",
@@ -2752,17 +2706,16 @@
             "rank": "Lieutenant (200)",
             "status": "Linked",
             "tone": "success",
-            "checked_at": 1795023952713
+            "checked_at": 1795025078637
           },
           {
             "id": "310000000000000010",
             "user_id": "310000000000000010",
             "name": "Pvt. Ellis",
             "roblox_name": "@FortPvtEllis_10",
-            "rank": "Not in the group",
-            "status": "Not in the group",
+            "status": "Not in group",
             "tone": "muted",
-            "checked_at": 1795023952713
+            "checked_at": 1795025078637
           },
           {
             "id": "310000000000000009",
@@ -2770,9 +2723,9 @@
             "name": "Rowan",
             "roblox_name": "@FortRowan_9",
             "rank": "Staff Sergeant (60)",
-            "status": "Unlinked",
+            "status": "Unlinked, roles kept",
             "tone": "muted",
-            "checked_at": 1795023952713
+            "checked_at": 1795025078637
           }
         ],
         "total": 30
@@ -2785,13 +2738,13 @@
         "rows": [
           {
             "id": 5,
-            "what": "Linked",
+            "what": "Linked, not held back",
             "role_id": "400000000000000011",
             "members": 25
           },
           {
             "id": 6,
-            "what": "Rank 200",
+            "what": "Lieutenant (200)",
             "role_id": "400000000000000099",
             "members": 4,
             "problem": "Deleted",
@@ -2799,31 +2752,34 @@
           },
           {
             "id": 4,
-            "what": "Rank 60",
+            "what": "Staff Sergeant (60)",
             "role_id": "400000000000000015",
-            "members": 4
+            "members": 4,
+            "problem": "Above the bot",
+            "tone": "warning"
           },
           {
             "id": 3,
-            "what": "Rank 50",
+            "what": "Sergeant (50)",
             "role_id": "400000000000000014",
             "members": 5
           },
           {
             "id": 2,
-            "what": "Rank 10",
+            "what": "Private (10)",
             "role_id": "400000000000000013",
             "members": 3
           },
           {
             "id": 1,
-            "what": "Rank 1",
+            "what": "Recruit (1)",
             "role_id": "400000000000000012",
             "members": 4
           }
         ],
         "about_line": "Each row is a role the bot gives and takes by Roblox rank. Change them on the Roles page of /setup.",
         "problems": {
+          "below": "The bot's role, mochi, is below one of these roles, so it can't give it. In Server Settings, Roles, drag mochi above it.",
           "deleted": "One of these roles was deleted. Remove it on the Roles page of /setup."
         },
         "linked_role": "400000000000000011",
@@ -2877,7 +2833,7 @@
             "tone": "success",
             "change": "Sergeant to Staff Sergeant",
             "by": "Made on Roblox",
-            "at": 1795031157103
+            "at": 1795032283841
           },
           {
             "id": 40,
@@ -2885,19 +2841,20 @@
             "roblox_name": "@FortFinch_13",
             "tag": "Demoted",
             "tone": "warning",
-            "change": "Sergeant to Private",
+            "change": "Private to Recruit",
             "by": "By the bot",
-            "at": 1794883552713,
+            "at": 1795025078637,
             "reason": "Completed training. xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
           },
           {
             "id": 39,
-            "name": "Roblox account 9098",
-            "tag": "Promoted",
-            "tone": "success",
-            "change": "Private to Sergeant",
+            "name": "Not in this server",
+            "roblox_name": "Roblox account 9098",
+            "tag": "Demoted",
+            "tone": "warning",
+            "change": "Sergeant to Corporal",
             "by": "Made on Roblox",
-            "at": 1794887152713
+            "at": 1795021478637
           },
           {
             "id": 38,
@@ -2905,10 +2862,10 @@
             "roblox_name": "@FortWren_11",
             "tag": "Demoted",
             "tone": "warning",
-            "change": "Sergeant to Private",
+            "change": "Lieutenant to Staff Sergeant",
             "by": "From application #12",
-            "at": 1794890752713,
-            "group": "In group 777",
+            "at": 1795017878637,
+            "group": "In your previous group",
             "reason": "Patrol review 38"
           },
           {
@@ -2917,20 +2874,20 @@
             "roblox_name": "@FortPvtEllis_10",
             "tag": "Promoted",
             "tone": "success",
-            "change": "Private to Sergeant",
+            "change": "Staff Sergeant to Lieutenant",
             "by": "By Bo",
-            "at": 1794894352713,
+            "at": 1795014278637,
             "reason": "Patrol review 37"
           },
           {
             "id": 36,
             "name": "Rowan",
             "roblox_name": "@FortRowan_9",
-            "tag": "Demoted",
-            "tone": "warning",
-            "change": "Sergeant to Private",
+            "tag": "Promoted",
+            "tone": "success",
+            "change": "Sergeant to Staff Sergeant",
             "by": "By Ada",
-            "at": 1794897952713,
+            "at": 1795010678637,
             "reason": "Patrol review 36"
           },
           {
@@ -2939,20 +2896,20 @@
             "roblox_name": "@FortNova_8",
             "tag": "Promoted",
             "tone": "success",
-            "change": "Private to Sergeant",
+            "change": "Corporal to Sergeant",
             "by": "By the bot",
-            "at": 1794901552713,
+            "at": 1795007078637,
             "reason": "Patrol review 35"
           },
           {
             "id": 34,
             "name": "Cedar",
             "roblox_name": "@FortCedar_7",
-            "tag": "Demoted",
-            "tone": "warning",
-            "change": "Sergeant to Private",
+            "tag": "Promoted",
+            "tone": "success",
+            "change": "Private to Corporal",
             "by": "Made on Roblox",
-            "at": 1794905152713
+            "at": 1795003478637
           },
           {
             "id": 33,
@@ -2960,9 +2917,9 @@
             "roblox_name": "@FortCedar_7",
             "tag": "Promoted",
             "tone": "success",
-            "change": "Private to Sergeant",
+            "change": "Recruit to Private",
             "by": "From application #12",
-            "at": 1794908752713,
+            "at": 1794999878637,
             "reason": "Patrol review 33"
           },
           {
@@ -2971,20 +2928,20 @@
             "roblox_name": "@FortAsh_5",
             "tag": "Demoted",
             "tone": "warning",
-            "change": "Sergeant to Private",
+            "change": "Private to Recruit",
             "by": "By Bo",
-            "at": 1794912352713,
+            "at": 1794996278637,
             "reason": "Patrol review 32"
           },
           {
             "id": 31,
             "name": "Juniper",
             "roblox_name": "@FortJuniper_4",
-            "tag": "Promoted",
-            "tone": "success",
-            "change": "Private to Sergeant",
+            "tag": "Demoted",
+            "tone": "warning",
+            "change": "Sergeant to Corporal",
             "by": "By Ada",
-            "at": 1794915952713,
+            "at": 1794992678637,
             "reason": "Patrol review 31"
           },
           {
@@ -2993,9 +2950,9 @@
             "roblox_name": "@FortSgtRivera_3",
             "tag": "Demoted",
             "tone": "warning",
-            "change": "Sergeant to Private",
+            "change": "Lieutenant to Staff Sergeant",
             "by": "By the bot",
-            "at": 1794919552713,
+            "at": 1794989078637,
             "reason": "Patrol review 30"
           },
           {
@@ -3004,19 +2961,19 @@
             "roblox_name": "@RiverRunner_09",
             "tag": "Promoted",
             "tone": "success",
-            "change": "Private to Sergeant",
+            "change": "Staff Sergeant to Lieutenant",
             "by": "Made on Roblox",
-            "at": 1794923152713
+            "at": 1794985478637
           },
           {
             "id": 28,
             "name": "Jules",
             "roblox_name": "@FortJules_29",
-            "tag": "Demoted",
-            "tone": "warning",
-            "change": "Sergeant to Private",
+            "tag": "Promoted",
+            "tone": "success",
+            "change": "Sergeant to Staff Sergeant",
             "by": "From application #12",
-            "at": 1794926752713,
+            "at": 1794981878637,
             "reason": "Patrol review 28"
           },
           {
@@ -3025,20 +2982,20 @@
             "roblox_name": "@FortRemy_28",
             "tag": "Promoted",
             "tone": "success",
-            "change": "Private to Sergeant",
+            "change": "Corporal to Sergeant",
             "by": "By Bo",
-            "at": 1794930352713,
+            "at": 1794978278637,
             "reason": "Patrol review 27"
           },
           {
             "id": 26,
             "name": "Morgan",
             "roblox_name": "@FortMorgan_27",
-            "tag": "Demoted",
-            "tone": "warning",
-            "change": "Sergeant to Private",
+            "tag": "Promoted",
+            "tone": "success",
+            "change": "Private to Corporal",
             "by": "By Ada",
-            "at": 1794933952713,
+            "at": 1794974678637,
             "reason": "Patrol review 26"
           },
           {
@@ -3047,9 +3004,9 @@
             "roblox_name": "@FortKit_26",
             "tag": "Promoted",
             "tone": "success",
-            "change": "Private to Sergeant",
+            "change": "Recruit to Private",
             "by": "By the bot",
-            "at": 1794937552713,
+            "at": 1794971078637,
             "reason": "Patrol review 25"
           },
           {
@@ -3058,19 +3015,19 @@
             "roblox_name": "@FortAvery_25",
             "tag": "Demoted",
             "tone": "warning",
-            "change": "Sergeant to Private",
+            "change": "Private to Recruit",
             "by": "Made on Roblox",
-            "at": 1794941152713
+            "at": 1794967478637
           },
           {
             "id": 23,
             "name": "Tess",
             "roblox_name": "@FortTess_24",
-            "tag": "Promoted",
-            "tone": "success",
-            "change": "Private to Sergeant",
+            "tag": "Demoted",
+            "tone": "warning",
+            "change": "Sergeant to Corporal",
             "by": "From application #12",
-            "at": 1794944752713,
+            "at": 1794963878637,
             "reason": "Patrol review 23"
           },
           {
@@ -3079,9 +3036,9 @@
             "roblox_name": "@FortQuinn_23",
             "tag": "Demoted",
             "tone": "warning",
-            "change": "Sergeant to Private",
+            "change": "Lieutenant to Staff Sergeant",
             "by": "By Bo",
-            "at": 1794948352713,
+            "at": 1794960278637,
             "reason": "Patrol review 22"
           },
           {
@@ -3090,20 +3047,20 @@
             "roblox_name": "@FortSunny_22",
             "tag": "Promoted",
             "tone": "success",
-            "change": "Private to Sergeant",
+            "change": "Staff Sergeant to Lieutenant",
             "by": "By Ada",
-            "at": 1794951952713,
+            "at": 1794956678637,
             "reason": "Patrol review 21"
           },
           {
             "id": 20,
             "name": "Nico",
             "roblox_name": "@FortNico_21",
-            "tag": "Demoted",
-            "tone": "warning",
-            "change": "Sergeant to Private",
+            "tag": "Promoted",
+            "tone": "success",
+            "change": "Sergeant to Staff Sergeant",
             "by": "By the bot",
-            "at": 1794955552713,
+            "at": 1794953078637,
             "reason": "Patrol review 20"
           },
           {
@@ -3112,19 +3069,19 @@
             "roblox_name": "@FortIvy_20",
             "tag": "Promoted",
             "tone": "success",
-            "change": "Private to Sergeant",
+            "change": "Corporal to Sergeant",
             "by": "Made on Roblox",
-            "at": 1794959152713
+            "at": 1794949478637
           },
           {
             "id": 18,
             "name": "Sage",
             "roblox_name": "@FortSage_19",
-            "tag": "Demoted",
-            "tone": "warning",
-            "change": "Sergeant to Private",
+            "tag": "Promoted",
+            "tone": "success",
+            "change": "Private to Corporal",
             "by": "From application #12",
-            "at": 1794962752713,
+            "at": 1794945878637,
             "reason": "Patrol review 18"
           },
           {
@@ -3133,9 +3090,9 @@
             "roblox_name": "@FortRae_18",
             "tag": "Promoted",
             "tone": "success",
-            "change": "Private to Sergeant",
+            "change": "Recruit to Private",
             "by": "By Bo",
-            "at": 1794966352713,
+            "at": 1794942278637,
             "reason": "Patrol review 17"
           }
         ],
@@ -3159,7 +3116,7 @@
             "rank": "Sergeant (50)",
             "status": "Let in",
             "tone": "default",
-            "checked_at": 1795023952713
+            "checked_at": 1795025078637
           },
           {
             "id": "310000000000000007",
@@ -3169,7 +3126,7 @@
             "rank": "Recruit (1)",
             "status": "Linked",
             "tone": "success",
-            "checked_at": 1795023952713
+            "checked_at": 1795025078637
           },
           {
             "id": "310000000000000002",
@@ -3179,7 +3136,7 @@
             "rank": "Staff Sergeant (60)",
             "status": "Linked",
             "tone": "success",
-            "checked_at": 1795031157095
+            "checked_at": 1795032283834
           },
           {
             "id": "300000000000000002",
@@ -3189,7 +3146,7 @@
             "rank": "Sergeant (50)",
             "status": "Linked",
             "tone": "success",
-            "checked_at": 1795023952713
+            "checked_at": 1795025078637
           },
           {
             "id": "300000000000000001",
@@ -3199,7 +3156,7 @@
             "rank": "Owner (255)",
             "status": "Linked",
             "tone": "success",
-            "checked_at": 1795023952713
+            "checked_at": 1795025078637
           }
         ],
         "total": 30
@@ -3220,9 +3177,9 @@
             "name": "Milo",
             "roblox_name": "@FortCedar_7",
             "rank": "Recruit (1)",
-            "status": "Held back",
+            "status": "Shared account",
             "tone": "warning",
-            "checked_at": 1795023952713
+            "checked_at": 1795025078637
           },
           {
             "id": "310000000000000005",
@@ -3230,19 +3187,18 @@
             "name": "Ash",
             "roblox_name": "@FortAsh_5",
             "rank": "Lieutenant (200)",
-            "status": "Held back",
+            "status": "Banned on Roblox",
             "tone": "warning",
-            "checked_at": 1795023952713
+            "checked_at": 1795025078637
           },
           {
             "id": "310000000000000004",
             "user_id": "310000000000000004",
             "name": "Juniper",
             "roblox_name": "@FortJuniper_4",
-            "rank": "Not in the group",
-            "status": "Held back",
+            "status": "Not in group",
             "tone": "warning",
-            "checked_at": 1795023952713
+            "checked_at": 1795025078637
           },
           {
             "id": "310000000000000003",
@@ -3250,9 +3206,9 @@
             "name": "Sgt. Rivera",
             "roblox_name": "@FortSgtRivera_3",
             "rank": "Staff Sergeant (60)",
-            "status": "Held back",
+            "status": "Account too new",
             "tone": "warning",
-            "checked_at": 1795023952713
+            "checked_at": 1795025078637
           }
         ],
         "total": 4
@@ -3275,7 +3231,7 @@
             "rank": "Sergeant (50)",
             "status": "Let in",
             "tone": "default",
-            "checked_at": 1795023952713
+            "checked_at": 1795025078637
           }
         ],
         "total": 1
@@ -3295,20 +3251,18 @@
             "user_id": "310000000000000004",
             "name": "Juniper",
             "roblox_name": "@FortJuniper_4",
-            "rank": "Not in the group",
-            "status": "Held back",
+            "status": "Not in group",
             "tone": "warning",
-            "checked_at": 1795023952713
+            "checked_at": 1795025078637
           },
           {
             "id": "310000000000000010",
             "user_id": "310000000000000010",
             "name": "Pvt. Ellis",
             "roblox_name": "@FortPvtEllis_10",
-            "rank": "Not in the group",
-            "status": "Not in the group",
+            "status": "Not in group",
             "tone": "muted",
-            "checked_at": 1795023952713
+            "checked_at": 1795025078637
           }
         ],
         "total": 2
@@ -3329,9 +3283,9 @@
             "name": "Rowan",
             "roblox_name": "@FortRowan_9",
             "rank": "Staff Sergeant (60)",
-            "status": "Unlinked",
+            "status": "Unlinked, roles kept",
             "tone": "muted",
-            "checked_at": 1795023952713
+            "checked_at": 1795025078637
           }
         ],
         "total": 1
@@ -3352,20 +3306,20 @@
             "roblox_name": "@FortScout_17",
             "tag": "Demoted",
             "tone": "warning",
-            "change": "Sergeant to Private",
+            "change": "Private to Recruit",
             "by": "By Ada",
-            "at": 1794969952713,
+            "at": 1794938678637,
             "reason": "Patrol review 16"
           },
           {
             "id": 15,
             "name": "Orion",
             "roblox_name": "@FortOrion_16",
-            "tag": "Promoted",
-            "tone": "success",
-            "change": "Private to Sergeant",
+            "tag": "Demoted",
+            "tone": "warning",
+            "change": "Sergeant to Corporal",
             "by": "By the bot",
-            "at": 1794973552713,
+            "at": 1794935078637,
             "reason": "Patrol review 15"
           },
           {
@@ -3374,9 +3328,9 @@
             "roblox_name": "@FortHazel_15",
             "tag": "Demoted",
             "tone": "warning",
-            "change": "Sergeant to Private",
+            "change": "Lieutenant to Staff Sergeant",
             "by": "Made on Roblox",
-            "at": 1794977152713
+            "at": 1794931478637
           },
           {
             "id": 13,
@@ -3384,20 +3338,20 @@
             "roblox_name": "@FortLtPark_14",
             "tag": "Promoted",
             "tone": "success",
-            "change": "Private to Sergeant",
+            "change": "Staff Sergeant to Lieutenant",
             "by": "From application #12",
-            "at": 1794980752713,
+            "at": 1794927878637,
             "reason": "Patrol review 13"
           },
           {
             "id": 12,
             "name": "Finch",
             "roblox_name": "@FortFinch_13",
-            "tag": "Demoted",
-            "tone": "warning",
-            "change": "Sergeant to Private",
+            "tag": "Promoted",
+            "tone": "success",
+            "change": "Sergeant to Staff Sergeant",
             "by": "By Bo",
-            "at": 1794984352713,
+            "at": 1794924278637,
             "reason": "Patrol review 12"
           },
           {
@@ -3406,20 +3360,20 @@
             "roblox_name": "@FortKai_12",
             "tag": "Promoted",
             "tone": "success",
-            "change": "Private to Sergeant",
+            "change": "Corporal to Sergeant",
             "by": "By Ada",
-            "at": 1794987952713,
+            "at": 1794920678637,
             "reason": "Patrol review 11"
           },
           {
             "id": 10,
             "name": "Wren",
             "roblox_name": "@FortWren_11",
-            "tag": "Demoted",
-            "tone": "warning",
-            "change": "Sergeant to Private",
+            "tag": "Promoted",
+            "tone": "success",
+            "change": "Private to Corporal",
             "by": "By the bot",
-            "at": 1794991552713,
+            "at": 1794917078637,
             "reason": "Patrol review 10"
           },
           {
@@ -3428,9 +3382,9 @@
             "roblox_name": "@FortPvtEllis_10",
             "tag": "Promoted",
             "tone": "success",
-            "change": "Private to Sergeant",
+            "change": "Recruit to Private",
             "by": "Made on Roblox",
-            "at": 1794995152713
+            "at": 1794913478637
           },
           {
             "id": 8,
@@ -3438,20 +3392,20 @@
             "roblox_name": "@FortRowan_9",
             "tag": "Demoted",
             "tone": "warning",
-            "change": "Sergeant to Private",
+            "change": "Private to Recruit",
             "by": "From application #12",
-            "at": 1794998752713,
+            "at": 1794909878637,
             "reason": "Patrol review 8"
           },
           {
             "id": 7,
             "name": "Nova",
             "roblox_name": "@FortNova_8",
-            "tag": "Promoted",
-            "tone": "success",
-            "change": "Private to Sergeant",
+            "tag": "Demoted",
+            "tone": "warning",
+            "change": "Sergeant to Corporal",
             "by": "By Bo",
-            "at": 1795002352713,
+            "at": 1794906278637,
             "reason": "Patrol review 7"
           },
           {
@@ -3460,9 +3414,9 @@
             "roblox_name": "@FortCedar_7",
             "tag": "Demoted",
             "tone": "warning",
-            "change": "Sergeant to Private",
+            "change": "Lieutenant to Staff Sergeant",
             "by": "By Ada",
-            "at": 1795005952713,
+            "at": 1794902678637,
             "reason": "Patrol review 6"
           },
           {
@@ -3471,20 +3425,20 @@
             "roblox_name": "@FortCedar_7",
             "tag": "Promoted",
             "tone": "success",
-            "change": "Private to Sergeant",
+            "change": "Staff Sergeant to Lieutenant",
             "by": "By the bot",
-            "at": 1795009552713,
+            "at": 1794899078637,
             "reason": "Patrol review 5"
           },
           {
             "id": 4,
             "name": "Ash",
             "roblox_name": "@FortAsh_5",
-            "tag": "Demoted",
-            "tone": "warning",
-            "change": "Sergeant to Private",
+            "tag": "Promoted",
+            "tone": "success",
+            "change": "Sergeant to Staff Sergeant",
             "by": "Made on Roblox",
-            "at": 1795013152713
+            "at": 1794895478637
           },
           {
             "id": 3,
@@ -3492,20 +3446,20 @@
             "roblox_name": "@FortJuniper_4",
             "tag": "Promoted",
             "tone": "success",
-            "change": "Private to Sergeant",
+            "change": "Corporal to Sergeant",
             "by": "From application #12",
-            "at": 1795016752713,
+            "at": 1794891878637,
             "reason": "Patrol review 3"
           },
           {
             "id": 2,
             "name": "Sgt. Rivera",
             "roblox_name": "@FortSgtRivera_3",
-            "tag": "Demoted",
-            "tone": "warning",
-            "change": "Sergeant to Private",
+            "tag": "Promoted",
+            "tone": "success",
+            "change": "Private to Corporal",
             "by": "By Bo",
-            "at": 1795020352713,
+            "at": 1794888278637,
             "reason": "Patrol review 2"
           },
           {
@@ -3514,9 +3468,9 @@
             "roblox_name": "@RiverRunner_09",
             "tag": "Promoted",
             "tone": "success",
-            "change": "Private to Sergeant",
+            "change": "Recruit to Private",
             "by": "By Ada",
-            "at": 1795023952713,
+            "at": 1794884678637,
             "reason": "Patrol review 1"
           }
         ],
@@ -3540,16 +3494,7 @@
             "tone": "success",
             "change": "Sergeant to Staff Sergeant",
             "by": "Made on Roblox",
-            "at": 1795031157103
-          },
-          {
-            "id": 39,
-            "name": "Roblox account 9098",
-            "tag": "Promoted",
-            "tone": "success",
-            "change": "Private to Sergeant",
-            "by": "Made on Roblox",
-            "at": 1794887152713
+            "at": 1795032283841
           },
           {
             "id": 37,
@@ -3557,10 +3502,21 @@
             "roblox_name": "@FortPvtEllis_10",
             "tag": "Promoted",
             "tone": "success",
-            "change": "Private to Sergeant",
+            "change": "Staff Sergeant to Lieutenant",
             "by": "By Bo",
-            "at": 1794894352713,
+            "at": 1795014278637,
             "reason": "Patrol review 37"
+          },
+          {
+            "id": 36,
+            "name": "Rowan",
+            "roblox_name": "@FortRowan_9",
+            "tag": "Promoted",
+            "tone": "success",
+            "change": "Sergeant to Staff Sergeant",
+            "by": "By Ada",
+            "at": 1795010678637,
+            "reason": "Patrol review 36"
           },
           {
             "id": 35,
@@ -3568,10 +3524,20 @@
             "roblox_name": "@FortNova_8",
             "tag": "Promoted",
             "tone": "success",
-            "change": "Private to Sergeant",
+            "change": "Corporal to Sergeant",
             "by": "By the bot",
-            "at": 1794901552713,
+            "at": 1795007078637,
             "reason": "Patrol review 35"
+          },
+          {
+            "id": 34,
+            "name": "Cedar",
+            "roblox_name": "@FortCedar_7",
+            "tag": "Promoted",
+            "tone": "success",
+            "change": "Private to Corporal",
+            "by": "Made on Roblox",
+            "at": 1795003478637
           },
           {
             "id": 33,
@@ -3579,21 +3545,10 @@
             "roblox_name": "@FortCedar_7",
             "tag": "Promoted",
             "tone": "success",
-            "change": "Private to Sergeant",
+            "change": "Recruit to Private",
             "by": "From application #12",
-            "at": 1794908752713,
+            "at": 1794999878637,
             "reason": "Patrol review 33"
-          },
-          {
-            "id": 31,
-            "name": "Juniper",
-            "roblox_name": "@FortJuniper_4",
-            "tag": "Promoted",
-            "tone": "success",
-            "change": "Private to Sergeant",
-            "by": "By Ada",
-            "at": 1794915952713,
-            "reason": "Patrol review 31"
           },
           {
             "id": 29,
@@ -3601,9 +3556,20 @@
             "roblox_name": "@RiverRunner_09",
             "tag": "Promoted",
             "tone": "success",
-            "change": "Private to Sergeant",
+            "change": "Staff Sergeant to Lieutenant",
             "by": "Made on Roblox",
-            "at": 1794923152713
+            "at": 1794985478637
+          },
+          {
+            "id": 28,
+            "name": "Jules",
+            "roblox_name": "@FortJules_29",
+            "tag": "Promoted",
+            "tone": "success",
+            "change": "Sergeant to Staff Sergeant",
+            "by": "From application #12",
+            "at": 1794981878637,
+            "reason": "Patrol review 28"
           },
           {
             "id": 27,
@@ -3611,10 +3577,21 @@
             "roblox_name": "@FortRemy_28",
             "tag": "Promoted",
             "tone": "success",
-            "change": "Private to Sergeant",
+            "change": "Corporal to Sergeant",
             "by": "By Bo",
-            "at": 1794930352713,
+            "at": 1794978278637,
             "reason": "Patrol review 27"
+          },
+          {
+            "id": 26,
+            "name": "Morgan",
+            "roblox_name": "@FortMorgan_27",
+            "tag": "Promoted",
+            "tone": "success",
+            "change": "Private to Corporal",
+            "by": "By Ada",
+            "at": 1794974678637,
+            "reason": "Patrol review 26"
           },
           {
             "id": 25,
@@ -3622,21 +3599,10 @@
             "roblox_name": "@FortKit_26",
             "tag": "Promoted",
             "tone": "success",
-            "change": "Private to Sergeant",
+            "change": "Recruit to Private",
             "by": "By the bot",
-            "at": 1794937552713,
+            "at": 1794971078637,
             "reason": "Patrol review 25"
-          },
-          {
-            "id": 23,
-            "name": "Tess",
-            "roblox_name": "@FortTess_24",
-            "tag": "Promoted",
-            "tone": "success",
-            "change": "Private to Sergeant",
-            "by": "From application #12",
-            "at": 1794944752713,
-            "reason": "Patrol review 23"
           },
           {
             "id": 21,
@@ -3644,10 +3610,21 @@
             "roblox_name": "@FortSunny_22",
             "tag": "Promoted",
             "tone": "success",
-            "change": "Private to Sergeant",
+            "change": "Staff Sergeant to Lieutenant",
             "by": "By Ada",
-            "at": 1794951952713,
+            "at": 1794956678637,
             "reason": "Patrol review 21"
+          },
+          {
+            "id": 20,
+            "name": "Nico",
+            "roblox_name": "@FortNico_21",
+            "tag": "Promoted",
+            "tone": "success",
+            "change": "Sergeant to Staff Sergeant",
+            "by": "By the bot",
+            "at": 1794953078637,
+            "reason": "Patrol review 20"
           },
           {
             "id": 19,
@@ -3655,9 +3632,20 @@
             "roblox_name": "@FortIvy_20",
             "tag": "Promoted",
             "tone": "success",
-            "change": "Private to Sergeant",
+            "change": "Corporal to Sergeant",
             "by": "Made on Roblox",
-            "at": 1794959152713
+            "at": 1794949478637
+          },
+          {
+            "id": 18,
+            "name": "Sage",
+            "roblox_name": "@FortSage_19",
+            "tag": "Promoted",
+            "tone": "success",
+            "change": "Private to Corporal",
+            "by": "From application #12",
+            "at": 1794945878637,
+            "reason": "Patrol review 18"
           },
           {
             "id": 17,
@@ -3665,21 +3653,10 @@
             "roblox_name": "@FortRae_18",
             "tag": "Promoted",
             "tone": "success",
-            "change": "Private to Sergeant",
+            "change": "Recruit to Private",
             "by": "By Bo",
-            "at": 1794966352713,
+            "at": 1794942278637,
             "reason": "Patrol review 17"
-          },
-          {
-            "id": 15,
-            "name": "Orion",
-            "roblox_name": "@FortOrion_16",
-            "tag": "Promoted",
-            "tone": "success",
-            "change": "Private to Sergeant",
-            "by": "By the bot",
-            "at": 1794973552713,
-            "reason": "Patrol review 15"
           },
           {
             "id": 13,
@@ -3687,10 +3664,21 @@
             "roblox_name": "@FortLtPark_14",
             "tag": "Promoted",
             "tone": "success",
-            "change": "Private to Sergeant",
+            "change": "Staff Sergeant to Lieutenant",
             "by": "From application #12",
-            "at": 1794980752713,
+            "at": 1794927878637,
             "reason": "Patrol review 13"
+          },
+          {
+            "id": 12,
+            "name": "Finch",
+            "roblox_name": "@FortFinch_13",
+            "tag": "Promoted",
+            "tone": "success",
+            "change": "Sergeant to Staff Sergeant",
+            "by": "By Bo",
+            "at": 1794924278637,
+            "reason": "Patrol review 12"
           },
           {
             "id": 11,
@@ -3698,10 +3686,21 @@
             "roblox_name": "@FortKai_12",
             "tag": "Promoted",
             "tone": "success",
-            "change": "Private to Sergeant",
+            "change": "Corporal to Sergeant",
             "by": "By Ada",
-            "at": 1794987952713,
+            "at": 1794920678637,
             "reason": "Patrol review 11"
+          },
+          {
+            "id": 10,
+            "name": "Wren",
+            "roblox_name": "@FortWren_11",
+            "tag": "Promoted",
+            "tone": "success",
+            "change": "Private to Corporal",
+            "by": "By the bot",
+            "at": 1794917078637,
+            "reason": "Patrol review 10"
           },
           {
             "id": 9,
@@ -3709,20 +3708,9 @@
             "roblox_name": "@FortPvtEllis_10",
             "tag": "Promoted",
             "tone": "success",
-            "change": "Private to Sergeant",
+            "change": "Recruit to Private",
             "by": "Made on Roblox",
-            "at": 1794995152713
-          },
-          {
-            "id": 7,
-            "name": "Nova",
-            "roblox_name": "@FortNova_8",
-            "tag": "Promoted",
-            "tone": "success",
-            "change": "Private to Sergeant",
-            "by": "By Bo",
-            "at": 1795002352713,
-            "reason": "Patrol review 7"
+            "at": 1794913478637
           },
           {
             "id": 5,
@@ -3730,10 +3718,20 @@
             "roblox_name": "@FortCedar_7",
             "tag": "Promoted",
             "tone": "success",
-            "change": "Private to Sergeant",
+            "change": "Staff Sergeant to Lieutenant",
             "by": "By the bot",
-            "at": 1795009552713,
+            "at": 1794899078637,
             "reason": "Patrol review 5"
+          },
+          {
+            "id": 4,
+            "name": "Ash",
+            "roblox_name": "@FortAsh_5",
+            "tag": "Promoted",
+            "tone": "success",
+            "change": "Sergeant to Staff Sergeant",
+            "by": "Made on Roblox",
+            "at": 1794895478637
           },
           {
             "id": 3,
@@ -3741,24 +3739,48 @@
             "roblox_name": "@FortJuniper_4",
             "tag": "Promoted",
             "tone": "success",
-            "change": "Private to Sergeant",
+            "change": "Corporal to Sergeant",
             "by": "From application #12",
-            "at": 1795016752713,
+            "at": 1794891878637,
             "reason": "Patrol review 3"
           },
+          {
+            "id": 2,
+            "name": "Sgt. Rivera",
+            "roblox_name": "@FortSgtRivera_3",
+            "tag": "Promoted",
+            "tone": "success",
+            "change": "Private to Corporal",
+            "by": "By Bo",
+            "at": 1794888278637,
+            "reason": "Patrol review 2"
+          }
+        ],
+        "total": 26
+      }
+    },
+    {
+      "name": "roblox_ranks",
+      "args": {
+        "limit": 25,
+        "page": 2,
+        "show": "up"
+      },
+      "value": {
+        "rows": [
           {
             "id": 1,
             "name": "Maple",
             "roblox_name": "@RiverRunner_09",
             "tag": "Promoted",
             "tone": "success",
-            "change": "Private to Sergeant",
+            "change": "Recruit to Private",
             "by": "By Ada",
-            "at": 1795023952713,
+            "at": 1794884678637,
             "reason": "Patrol review 1"
           }
         ],
-        "total": 21
+        "total": 26
       }
     },
     {
@@ -3776,10 +3798,20 @@
             "roblox_name": "@FortFinch_13",
             "tag": "Demoted",
             "tone": "warning",
-            "change": "Sergeant to Private",
+            "change": "Private to Recruit",
             "by": "By the bot",
-            "at": 1794883552713,
+            "at": 1795025078637,
             "reason": "Completed training. xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+          },
+          {
+            "id": 39,
+            "name": "Not in this server",
+            "roblox_name": "Roblox account 9098",
+            "tag": "Demoted",
+            "tone": "warning",
+            "change": "Sergeant to Corporal",
+            "by": "Made on Roblox",
+            "at": 1795021478637
           },
           {
             "id": 38,
@@ -3787,32 +3819,11 @@
             "roblox_name": "@FortWren_11",
             "tag": "Demoted",
             "tone": "warning",
-            "change": "Sergeant to Private",
+            "change": "Lieutenant to Staff Sergeant",
             "by": "From application #12",
-            "at": 1794890752713,
-            "group": "In group 777",
+            "at": 1795017878637,
+            "group": "In your previous group",
             "reason": "Patrol review 38"
-          },
-          {
-            "id": 36,
-            "name": "Rowan",
-            "roblox_name": "@FortRowan_9",
-            "tag": "Demoted",
-            "tone": "warning",
-            "change": "Sergeant to Private",
-            "by": "By Ada",
-            "at": 1794897952713,
-            "reason": "Patrol review 36"
-          },
-          {
-            "id": 34,
-            "name": "Cedar",
-            "roblox_name": "@FortCedar_7",
-            "tag": "Demoted",
-            "tone": "warning",
-            "change": "Sergeant to Private",
-            "by": "Made on Roblox",
-            "at": 1794905152713
           },
           {
             "id": 32,
@@ -3820,10 +3831,21 @@
             "roblox_name": "@FortAsh_5",
             "tag": "Demoted",
             "tone": "warning",
-            "change": "Sergeant to Private",
+            "change": "Private to Recruit",
             "by": "By Bo",
-            "at": 1794912352713,
+            "at": 1794996278637,
             "reason": "Patrol review 32"
+          },
+          {
+            "id": 31,
+            "name": "Juniper",
+            "roblox_name": "@FortJuniper_4",
+            "tag": "Demoted",
+            "tone": "warning",
+            "change": "Sergeant to Corporal",
+            "by": "By Ada",
+            "at": 1794992678637,
+            "reason": "Patrol review 31"
           },
           {
             "id": 30,
@@ -3831,32 +3853,10 @@
             "roblox_name": "@FortSgtRivera_3",
             "tag": "Demoted",
             "tone": "warning",
-            "change": "Sergeant to Private",
+            "change": "Lieutenant to Staff Sergeant",
             "by": "By the bot",
-            "at": 1794919552713,
+            "at": 1794989078637,
             "reason": "Patrol review 30"
-          },
-          {
-            "id": 28,
-            "name": "Jules",
-            "roblox_name": "@FortJules_29",
-            "tag": "Demoted",
-            "tone": "warning",
-            "change": "Sergeant to Private",
-            "by": "From application #12",
-            "at": 1794926752713,
-            "reason": "Patrol review 28"
-          },
-          {
-            "id": 26,
-            "name": "Morgan",
-            "roblox_name": "@FortMorgan_27",
-            "tag": "Demoted",
-            "tone": "warning",
-            "change": "Sergeant to Private",
-            "by": "By Ada",
-            "at": 1794933952713,
-            "reason": "Patrol review 26"
           },
           {
             "id": 24,
@@ -3864,9 +3864,20 @@
             "roblox_name": "@FortAvery_25",
             "tag": "Demoted",
             "tone": "warning",
-            "change": "Sergeant to Private",
+            "change": "Private to Recruit",
             "by": "Made on Roblox",
-            "at": 1794941152713
+            "at": 1794967478637
+          },
+          {
+            "id": 23,
+            "name": "Tess",
+            "roblox_name": "@FortTess_24",
+            "tag": "Demoted",
+            "tone": "warning",
+            "change": "Sergeant to Corporal",
+            "by": "From application #12",
+            "at": 1794963878637,
+            "reason": "Patrol review 23"
           },
           {
             "id": 22,
@@ -3874,32 +3885,10 @@
             "roblox_name": "@FortQuinn_23",
             "tag": "Demoted",
             "tone": "warning",
-            "change": "Sergeant to Private",
+            "change": "Lieutenant to Staff Sergeant",
             "by": "By Bo",
-            "at": 1794948352713,
+            "at": 1794960278637,
             "reason": "Patrol review 22"
-          },
-          {
-            "id": 20,
-            "name": "Nico",
-            "roblox_name": "@FortNico_21",
-            "tag": "Demoted",
-            "tone": "warning",
-            "change": "Sergeant to Private",
-            "by": "By the bot",
-            "at": 1794955552713,
-            "reason": "Patrol review 20"
-          },
-          {
-            "id": 18,
-            "name": "Sage",
-            "roblox_name": "@FortSage_19",
-            "tag": "Demoted",
-            "tone": "warning",
-            "change": "Sergeant to Private",
-            "by": "From application #12",
-            "at": 1794962752713,
-            "reason": "Patrol review 18"
           },
           {
             "id": 16,
@@ -3907,10 +3896,21 @@
             "roblox_name": "@FortScout_17",
             "tag": "Demoted",
             "tone": "warning",
-            "change": "Sergeant to Private",
+            "change": "Private to Recruit",
             "by": "By Ada",
-            "at": 1794969952713,
+            "at": 1794938678637,
             "reason": "Patrol review 16"
+          },
+          {
+            "id": 15,
+            "name": "Orion",
+            "roblox_name": "@FortOrion_16",
+            "tag": "Demoted",
+            "tone": "warning",
+            "change": "Sergeant to Corporal",
+            "by": "By the bot",
+            "at": 1794935078637,
+            "reason": "Patrol review 15"
           },
           {
             "id": 14,
@@ -3918,31 +3918,9 @@
             "roblox_name": "@FortHazel_15",
             "tag": "Demoted",
             "tone": "warning",
-            "change": "Sergeant to Private",
+            "change": "Lieutenant to Staff Sergeant",
             "by": "Made on Roblox",
-            "at": 1794977152713
-          },
-          {
-            "id": 12,
-            "name": "Finch",
-            "roblox_name": "@FortFinch_13",
-            "tag": "Demoted",
-            "tone": "warning",
-            "change": "Sergeant to Private",
-            "by": "By Bo",
-            "at": 1794984352713,
-            "reason": "Patrol review 12"
-          },
-          {
-            "id": 10,
-            "name": "Wren",
-            "roblox_name": "@FortWren_11",
-            "tag": "Demoted",
-            "tone": "warning",
-            "change": "Sergeant to Private",
-            "by": "By the bot",
-            "at": 1794991552713,
-            "reason": "Patrol review 10"
+            "at": 1794931478637
           },
           {
             "id": 8,
@@ -3950,10 +3928,21 @@
             "roblox_name": "@FortRowan_9",
             "tag": "Demoted",
             "tone": "warning",
-            "change": "Sergeant to Private",
+            "change": "Private to Recruit",
             "by": "From application #12",
-            "at": 1794998752713,
+            "at": 1794909878637,
             "reason": "Patrol review 8"
+          },
+          {
+            "id": 7,
+            "name": "Nova",
+            "roblox_name": "@FortNova_8",
+            "tag": "Demoted",
+            "tone": "warning",
+            "change": "Sergeant to Corporal",
+            "by": "By Bo",
+            "at": 1794906278637,
+            "reason": "Patrol review 7"
           },
           {
             "id": 6,
@@ -3961,34 +3950,13 @@
             "roblox_name": "@FortCedar_7",
             "tag": "Demoted",
             "tone": "warning",
-            "change": "Sergeant to Private",
+            "change": "Lieutenant to Staff Sergeant",
             "by": "By Ada",
-            "at": 1795005952713,
+            "at": 1794902678637,
             "reason": "Patrol review 6"
-          },
-          {
-            "id": 4,
-            "name": "Ash",
-            "roblox_name": "@FortAsh_5",
-            "tag": "Demoted",
-            "tone": "warning",
-            "change": "Sergeant to Private",
-            "by": "Made on Roblox",
-            "at": 1795013152713
-          },
-          {
-            "id": 2,
-            "name": "Sgt. Rivera",
-            "roblox_name": "@FortSgtRivera_3",
-            "tag": "Demoted",
-            "tone": "warning",
-            "change": "Sergeant to Private",
-            "by": "By Bo",
-            "at": 1795020352713,
-            "reason": "Patrol review 2"
           }
         ],
-        "total": 20
+        "total": 15
       }
     },
     {
@@ -4006,20 +3974,20 @@
             "roblox_name": "@FortPvtEllis_10",
             "tag": "Promoted",
             "tone": "success",
-            "change": "Private to Sergeant",
+            "change": "Staff Sergeant to Lieutenant",
             "by": "By Bo",
-            "at": 1794894352713,
+            "at": 1795014278637,
             "reason": "Patrol review 37"
           },
           {
             "id": 36,
             "name": "Rowan",
             "roblox_name": "@FortRowan_9",
-            "tag": "Demoted",
-            "tone": "warning",
-            "change": "Sergeant to Private",
+            "tag": "Promoted",
+            "tone": "success",
+            "change": "Sergeant to Staff Sergeant",
             "by": "By Ada",
-            "at": 1794897952713,
+            "at": 1795010678637,
             "reason": "Patrol review 36"
           },
           {
@@ -4028,20 +3996,20 @@
             "roblox_name": "@FortAsh_5",
             "tag": "Demoted",
             "tone": "warning",
-            "change": "Sergeant to Private",
+            "change": "Private to Recruit",
             "by": "By Bo",
-            "at": 1794912352713,
+            "at": 1794996278637,
             "reason": "Patrol review 32"
           },
           {
             "id": 31,
             "name": "Juniper",
             "roblox_name": "@FortJuniper_4",
-            "tag": "Promoted",
-            "tone": "success",
-            "change": "Private to Sergeant",
+            "tag": "Demoted",
+            "tone": "warning",
+            "change": "Sergeant to Corporal",
             "by": "By Ada",
-            "at": 1794915952713,
+            "at": 1794992678637,
             "reason": "Patrol review 31"
           },
           {
@@ -4050,20 +4018,20 @@
             "roblox_name": "@FortRemy_28",
             "tag": "Promoted",
             "tone": "success",
-            "change": "Private to Sergeant",
+            "change": "Corporal to Sergeant",
             "by": "By Bo",
-            "at": 1794930352713,
+            "at": 1794978278637,
             "reason": "Patrol review 27"
           },
           {
             "id": 26,
             "name": "Morgan",
             "roblox_name": "@FortMorgan_27",
-            "tag": "Demoted",
-            "tone": "warning",
-            "change": "Sergeant to Private",
+            "tag": "Promoted",
+            "tone": "success",
+            "change": "Private to Corporal",
             "by": "By Ada",
-            "at": 1794933952713,
+            "at": 1794974678637,
             "reason": "Patrol review 26"
           },
           {
@@ -4072,9 +4040,9 @@
             "roblox_name": "@FortQuinn_23",
             "tag": "Demoted",
             "tone": "warning",
-            "change": "Sergeant to Private",
+            "change": "Lieutenant to Staff Sergeant",
             "by": "By Bo",
-            "at": 1794948352713,
+            "at": 1794960278637,
             "reason": "Patrol review 22"
           },
           {
@@ -4083,9 +4051,9 @@
             "roblox_name": "@FortSunny_22",
             "tag": "Promoted",
             "tone": "success",
-            "change": "Private to Sergeant",
+            "change": "Staff Sergeant to Lieutenant",
             "by": "By Ada",
-            "at": 1794951952713,
+            "at": 1794956678637,
             "reason": "Patrol review 21"
           },
           {
@@ -4094,9 +4062,9 @@
             "roblox_name": "@FortRae_18",
             "tag": "Promoted",
             "tone": "success",
-            "change": "Private to Sergeant",
+            "change": "Recruit to Private",
             "by": "By Bo",
-            "at": 1794966352713,
+            "at": 1794942278637,
             "reason": "Patrol review 17"
           },
           {
@@ -4105,20 +4073,20 @@
             "roblox_name": "@FortScout_17",
             "tag": "Demoted",
             "tone": "warning",
-            "change": "Sergeant to Private",
+            "change": "Private to Recruit",
             "by": "By Ada",
-            "at": 1794969952713,
+            "at": 1794938678637,
             "reason": "Patrol review 16"
           },
           {
             "id": 12,
             "name": "Finch",
             "roblox_name": "@FortFinch_13",
-            "tag": "Demoted",
-            "tone": "warning",
-            "change": "Sergeant to Private",
+            "tag": "Promoted",
+            "tone": "success",
+            "change": "Sergeant to Staff Sergeant",
             "by": "By Bo",
-            "at": 1794984352713,
+            "at": 1794924278637,
             "reason": "Patrol review 12"
           },
           {
@@ -4127,20 +4095,20 @@
             "roblox_name": "@FortKai_12",
             "tag": "Promoted",
             "tone": "success",
-            "change": "Private to Sergeant",
+            "change": "Corporal to Sergeant",
             "by": "By Ada",
-            "at": 1794987952713,
+            "at": 1794920678637,
             "reason": "Patrol review 11"
           },
           {
             "id": 7,
             "name": "Nova",
             "roblox_name": "@FortNova_8",
-            "tag": "Promoted",
-            "tone": "success",
-            "change": "Private to Sergeant",
+            "tag": "Demoted",
+            "tone": "warning",
+            "change": "Sergeant to Corporal",
             "by": "By Bo",
-            "at": 1795002352713,
+            "at": 1794906278637,
             "reason": "Patrol review 7"
           },
           {
@@ -4149,20 +4117,20 @@
             "roblox_name": "@FortCedar_7",
             "tag": "Demoted",
             "tone": "warning",
-            "change": "Sergeant to Private",
+            "change": "Lieutenant to Staff Sergeant",
             "by": "By Ada",
-            "at": 1795005952713,
+            "at": 1794902678637,
             "reason": "Patrol review 6"
           },
           {
             "id": 2,
             "name": "Sgt. Rivera",
             "roblox_name": "@FortSgtRivera_3",
-            "tag": "Demoted",
-            "tone": "warning",
-            "change": "Sergeant to Private",
+            "tag": "Promoted",
+            "tone": "success",
+            "change": "Private to Corporal",
             "by": "By Bo",
-            "at": 1795020352713,
+            "at": 1794888278637,
             "reason": "Patrol review 2"
           },
           {
@@ -4171,9 +4139,9 @@
             "roblox_name": "@RiverRunner_09",
             "tag": "Promoted",
             "tone": "success",
-            "change": "Private to Sergeant",
+            "change": "Recruit to Private",
             "by": "By Ada",
-            "at": 1795023952713,
+            "at": 1794884678637,
             "reason": "Patrol review 1"
           }
         ],
@@ -4195,10 +4163,10 @@
             "roblox_name": "@FortWren_11",
             "tag": "Demoted",
             "tone": "warning",
-            "change": "Sergeant to Private",
+            "change": "Lieutenant to Staff Sergeant",
             "by": "From application #12",
-            "at": 1794890752713,
-            "group": "In group 777",
+            "at": 1795017878637,
+            "group": "In your previous group",
             "reason": "Patrol review 38"
           },
           {
@@ -4207,42 +4175,42 @@
             "roblox_name": "@FortCedar_7",
             "tag": "Promoted",
             "tone": "success",
-            "change": "Private to Sergeant",
+            "change": "Recruit to Private",
             "by": "From application #12",
-            "at": 1794908752713,
+            "at": 1794999878637,
             "reason": "Patrol review 33"
           },
           {
             "id": 28,
             "name": "Jules",
             "roblox_name": "@FortJules_29",
-            "tag": "Demoted",
-            "tone": "warning",
-            "change": "Sergeant to Private",
+            "tag": "Promoted",
+            "tone": "success",
+            "change": "Sergeant to Staff Sergeant",
             "by": "From application #12",
-            "at": 1794926752713,
+            "at": 1794981878637,
             "reason": "Patrol review 28"
           },
           {
             "id": 23,
             "name": "Tess",
             "roblox_name": "@FortTess_24",
-            "tag": "Promoted",
-            "tone": "success",
-            "change": "Private to Sergeant",
+            "tag": "Demoted",
+            "tone": "warning",
+            "change": "Sergeant to Corporal",
             "by": "From application #12",
-            "at": 1794944752713,
+            "at": 1794963878637,
             "reason": "Patrol review 23"
           },
           {
             "id": 18,
             "name": "Sage",
             "roblox_name": "@FortSage_19",
-            "tag": "Demoted",
-            "tone": "warning",
-            "change": "Sergeant to Private",
+            "tag": "Promoted",
+            "tone": "success",
+            "change": "Private to Corporal",
             "by": "From application #12",
-            "at": 1794962752713,
+            "at": 1794945878637,
             "reason": "Patrol review 18"
           },
           {
@@ -4251,9 +4219,9 @@
             "roblox_name": "@FortLtPark_14",
             "tag": "Promoted",
             "tone": "success",
-            "change": "Private to Sergeant",
+            "change": "Staff Sergeant to Lieutenant",
             "by": "From application #12",
-            "at": 1794980752713,
+            "at": 1794927878637,
             "reason": "Patrol review 13"
           },
           {
@@ -4262,9 +4230,9 @@
             "roblox_name": "@FortRowan_9",
             "tag": "Demoted",
             "tone": "warning",
-            "change": "Sergeant to Private",
+            "change": "Private to Recruit",
             "by": "From application #12",
-            "at": 1794998752713,
+            "at": 1794909878637,
             "reason": "Patrol review 8"
           },
           {
@@ -4273,9 +4241,9 @@
             "roblox_name": "@FortJuniper_4",
             "tag": "Promoted",
             "tone": "success",
-            "change": "Private to Sergeant",
+            "change": "Corporal to Sergeant",
             "by": "From application #12",
-            "at": 1795016752713,
+            "at": 1794891878637,
             "reason": "Patrol review 3"
           }
         ],
@@ -4299,26 +4267,27 @@
             "tone": "success",
             "change": "Sergeant to Staff Sergeant",
             "by": "Made on Roblox",
-            "at": 1795031157103
+            "at": 1795032283841
           },
           {
             "id": 39,
-            "name": "Roblox account 9098",
-            "tag": "Promoted",
-            "tone": "success",
-            "change": "Private to Sergeant",
+            "name": "Not in this server",
+            "roblox_name": "Roblox account 9098",
+            "tag": "Demoted",
+            "tone": "warning",
+            "change": "Sergeant to Corporal",
             "by": "Made on Roblox",
-            "at": 1794887152713
+            "at": 1795021478637
           },
           {
             "id": 34,
             "name": "Cedar",
             "roblox_name": "@FortCedar_7",
-            "tag": "Demoted",
-            "tone": "warning",
-            "change": "Sergeant to Private",
+            "tag": "Promoted",
+            "tone": "success",
+            "change": "Private to Corporal",
             "by": "Made on Roblox",
-            "at": 1794905152713
+            "at": 1795003478637
           },
           {
             "id": 29,
@@ -4326,9 +4295,9 @@
             "roblox_name": "@RiverRunner_09",
             "tag": "Promoted",
             "tone": "success",
-            "change": "Private to Sergeant",
+            "change": "Staff Sergeant to Lieutenant",
             "by": "Made on Roblox",
-            "at": 1794923152713
+            "at": 1794985478637
           },
           {
             "id": 24,
@@ -4336,9 +4305,9 @@
             "roblox_name": "@FortAvery_25",
             "tag": "Demoted",
             "tone": "warning",
-            "change": "Sergeant to Private",
+            "change": "Private to Recruit",
             "by": "Made on Roblox",
-            "at": 1794941152713
+            "at": 1794967478637
           },
           {
             "id": 19,
@@ -4346,9 +4315,9 @@
             "roblox_name": "@FortIvy_20",
             "tag": "Promoted",
             "tone": "success",
-            "change": "Private to Sergeant",
+            "change": "Corporal to Sergeant",
             "by": "Made on Roblox",
-            "at": 1794959152713
+            "at": 1794949478637
           },
           {
             "id": 14,
@@ -4356,9 +4325,9 @@
             "roblox_name": "@FortHazel_15",
             "tag": "Demoted",
             "tone": "warning",
-            "change": "Sergeant to Private",
+            "change": "Lieutenant to Staff Sergeant",
             "by": "Made on Roblox",
-            "at": 1794977152713
+            "at": 1794931478637
           },
           {
             "id": 9,
@@ -4366,19 +4335,19 @@
             "roblox_name": "@FortPvtEllis_10",
             "tag": "Promoted",
             "tone": "success",
-            "change": "Private to Sergeant",
+            "change": "Recruit to Private",
             "by": "Made on Roblox",
-            "at": 1794995152713
+            "at": 1794913478637
           },
           {
             "id": 4,
             "name": "Ash",
             "roblox_name": "@FortAsh_5",
-            "tag": "Demoted",
-            "tone": "warning",
-            "change": "Sergeant to Private",
+            "tag": "Promoted",
+            "tone": "success",
+            "change": "Sergeant to Staff Sergeant",
             "by": "Made on Roblox",
-            "at": 1795013152713
+            "at": 1794895478637
           }
         ],
         "total": 9
@@ -4400,9 +4369,9 @@
             "name": "Sgt. Rivera",
             "roblox_name": "@FortSgtRivera_3",
             "rank": "Staff Sergeant (60)",
-            "status": "Held back",
+            "status": "Account too new",
             "tone": "warning",
-            "checked_at": 1795023952713
+            "checked_at": 1795025078637
           },
           {
             "id": "310000000000000002",
@@ -4412,7 +4381,7 @@
             "rank": "Staff Sergeant (60)",
             "status": "Linked",
             "tone": "success",
-            "checked_at": 1795031157095
+            "checked_at": 1795032283834
           }
         ],
         "total": 2
@@ -4434,10 +4403,10 @@
             "roblox_name": "@FortWren_11",
             "tag": "Demoted",
             "tone": "warning",
-            "change": "Sergeant to Private",
+            "change": "Lieutenant to Staff Sergeant",
             "by": "From application #12",
-            "at": 1794890752713,
-            "group": "In group 777",
+            "at": 1795017878637,
+            "group": "In your previous group",
             "reason": "Patrol review 38"
           },
           {
@@ -4446,20 +4415,20 @@
             "roblox_name": "@FortPvtEllis_10",
             "tag": "Promoted",
             "tone": "success",
-            "change": "Private to Sergeant",
+            "change": "Staff Sergeant to Lieutenant",
             "by": "By Bo",
-            "at": 1794894352713,
+            "at": 1795014278637,
             "reason": "Patrol review 37"
           },
           {
             "id": 36,
             "name": "Rowan",
             "roblox_name": "@FortRowan_9",
-            "tag": "Demoted",
-            "tone": "warning",
-            "change": "Sergeant to Private",
+            "tag": "Promoted",
+            "tone": "success",
+            "change": "Sergeant to Staff Sergeant",
             "by": "By Ada",
-            "at": 1794897952713,
+            "at": 1795010678637,
             "reason": "Patrol review 36"
           },
           {
@@ -4468,9 +4437,9 @@
             "roblox_name": "@FortNova_8",
             "tag": "Promoted",
             "tone": "success",
-            "change": "Private to Sergeant",
+            "change": "Corporal to Sergeant",
             "by": "By the bot",
-            "at": 1794901552713,
+            "at": 1795007078637,
             "reason": "Patrol review 35"
           },
           {
@@ -4479,9 +4448,9 @@
             "roblox_name": "@FortCedar_7",
             "tag": "Promoted",
             "tone": "success",
-            "change": "Private to Sergeant",
+            "change": "Recruit to Private",
             "by": "From application #12",
-            "at": 1794908752713,
+            "at": 1794999878637,
             "reason": "Patrol review 33"
           },
           {
@@ -4490,20 +4459,20 @@
             "roblox_name": "@FortAsh_5",
             "tag": "Demoted",
             "tone": "warning",
-            "change": "Sergeant to Private",
+            "change": "Private to Recruit",
             "by": "By Bo",
-            "at": 1794912352713,
+            "at": 1794996278637,
             "reason": "Patrol review 32"
           },
           {
             "id": 31,
             "name": "Juniper",
             "roblox_name": "@FortJuniper_4",
-            "tag": "Promoted",
-            "tone": "success",
-            "change": "Private to Sergeant",
+            "tag": "Demoted",
+            "tone": "warning",
+            "change": "Sergeant to Corporal",
             "by": "By Ada",
-            "at": 1794915952713,
+            "at": 1794992678637,
             "reason": "Patrol review 31"
           },
           {
@@ -4512,20 +4481,20 @@
             "roblox_name": "@FortSgtRivera_3",
             "tag": "Demoted",
             "tone": "warning",
-            "change": "Sergeant to Private",
+            "change": "Lieutenant to Staff Sergeant",
             "by": "By the bot",
-            "at": 1794919552713,
+            "at": 1794989078637,
             "reason": "Patrol review 30"
           },
           {
             "id": 28,
             "name": "Jules",
             "roblox_name": "@FortJules_29",
-            "tag": "Demoted",
-            "tone": "warning",
-            "change": "Sergeant to Private",
+            "tag": "Promoted",
+            "tone": "success",
+            "change": "Sergeant to Staff Sergeant",
             "by": "From application #12",
-            "at": 1794926752713,
+            "at": 1794981878637,
             "reason": "Patrol review 28"
           },
           {
@@ -4534,20 +4503,20 @@
             "roblox_name": "@FortRemy_28",
             "tag": "Promoted",
             "tone": "success",
-            "change": "Private to Sergeant",
+            "change": "Corporal to Sergeant",
             "by": "By Bo",
-            "at": 1794930352713,
+            "at": 1794978278637,
             "reason": "Patrol review 27"
           },
           {
             "id": 26,
             "name": "Morgan",
             "roblox_name": "@FortMorgan_27",
-            "tag": "Demoted",
-            "tone": "warning",
-            "change": "Sergeant to Private",
+            "tag": "Promoted",
+            "tone": "success",
+            "change": "Private to Corporal",
             "by": "By Ada",
-            "at": 1794933952713,
+            "at": 1794974678637,
             "reason": "Patrol review 26"
           },
           {
@@ -4556,20 +4525,20 @@
             "roblox_name": "@FortKit_26",
             "tag": "Promoted",
             "tone": "success",
-            "change": "Private to Sergeant",
+            "change": "Recruit to Private",
             "by": "By the bot",
-            "at": 1794937552713,
+            "at": 1794971078637,
             "reason": "Patrol review 25"
           },
           {
             "id": 23,
             "name": "Tess",
             "roblox_name": "@FortTess_24",
-            "tag": "Promoted",
-            "tone": "success",
-            "change": "Private to Sergeant",
+            "tag": "Demoted",
+            "tone": "warning",
+            "change": "Sergeant to Corporal",
             "by": "From application #12",
-            "at": 1794944752713,
+            "at": 1794963878637,
             "reason": "Patrol review 23"
           },
           {
@@ -4578,9 +4547,9 @@
             "roblox_name": "@FortQuinn_23",
             "tag": "Demoted",
             "tone": "warning",
-            "change": "Sergeant to Private",
+            "change": "Lieutenant to Staff Sergeant",
             "by": "By Bo",
-            "at": 1794948352713,
+            "at": 1794960278637,
             "reason": "Patrol review 22"
           },
           {
@@ -4589,31 +4558,31 @@
             "roblox_name": "@FortSunny_22",
             "tag": "Promoted",
             "tone": "success",
-            "change": "Private to Sergeant",
+            "change": "Staff Sergeant to Lieutenant",
             "by": "By Ada",
-            "at": 1794951952713,
+            "at": 1794956678637,
             "reason": "Patrol review 21"
           },
           {
             "id": 20,
             "name": "Nico",
             "roblox_name": "@FortNico_21",
-            "tag": "Demoted",
-            "tone": "warning",
-            "change": "Sergeant to Private",
+            "tag": "Promoted",
+            "tone": "success",
+            "change": "Sergeant to Staff Sergeant",
             "by": "By the bot",
-            "at": 1794955552713,
+            "at": 1794953078637,
             "reason": "Patrol review 20"
           },
           {
             "id": 18,
             "name": "Sage",
             "roblox_name": "@FortSage_19",
-            "tag": "Demoted",
-            "tone": "warning",
-            "change": "Sergeant to Private",
+            "tag": "Promoted",
+            "tone": "success",
+            "change": "Private to Corporal",
             "by": "From application #12",
-            "at": 1794962752713,
+            "at": 1794945878637,
             "reason": "Patrol review 18"
           },
           {
@@ -4622,9 +4591,9 @@
             "roblox_name": "@FortRae_18",
             "tag": "Promoted",
             "tone": "success",
-            "change": "Private to Sergeant",
+            "change": "Recruit to Private",
             "by": "By Bo",
-            "at": 1794966352713,
+            "at": 1794942278637,
             "reason": "Patrol review 17"
           },
           {
@@ -4633,20 +4602,20 @@
             "roblox_name": "@FortScout_17",
             "tag": "Demoted",
             "tone": "warning",
-            "change": "Sergeant to Private",
+            "change": "Private to Recruit",
             "by": "By Ada",
-            "at": 1794969952713,
+            "at": 1794938678637,
             "reason": "Patrol review 16"
           },
           {
             "id": 15,
             "name": "Orion",
             "roblox_name": "@FortOrion_16",
-            "tag": "Promoted",
-            "tone": "success",
-            "change": "Private to Sergeant",
+            "tag": "Demoted",
+            "tone": "warning",
+            "change": "Sergeant to Corporal",
             "by": "By the bot",
-            "at": 1794973552713,
+            "at": 1794935078637,
             "reason": "Patrol review 15"
           },
           {
@@ -4655,20 +4624,20 @@
             "roblox_name": "@FortLtPark_14",
             "tag": "Promoted",
             "tone": "success",
-            "change": "Private to Sergeant",
+            "change": "Staff Sergeant to Lieutenant",
             "by": "From application #12",
-            "at": 1794980752713,
+            "at": 1794927878637,
             "reason": "Patrol review 13"
           },
           {
             "id": 12,
             "name": "Finch",
             "roblox_name": "@FortFinch_13",
-            "tag": "Demoted",
-            "tone": "warning",
-            "change": "Sergeant to Private",
+            "tag": "Promoted",
+            "tone": "success",
+            "change": "Sergeant to Staff Sergeant",
             "by": "By Bo",
-            "at": 1794984352713,
+            "at": 1794924278637,
             "reason": "Patrol review 12"
           },
           {
@@ -4677,20 +4646,20 @@
             "roblox_name": "@FortKai_12",
             "tag": "Promoted",
             "tone": "success",
-            "change": "Private to Sergeant",
+            "change": "Corporal to Sergeant",
             "by": "By Ada",
-            "at": 1794987952713,
+            "at": 1794920678637,
             "reason": "Patrol review 11"
           },
           {
             "id": 10,
             "name": "Wren",
             "roblox_name": "@FortWren_11",
-            "tag": "Demoted",
-            "tone": "warning",
-            "change": "Sergeant to Private",
+            "tag": "Promoted",
+            "tone": "success",
+            "change": "Private to Corporal",
             "by": "By the bot",
-            "at": 1794991552713,
+            "at": 1794917078637,
             "reason": "Patrol review 10"
           },
           {
@@ -4699,9 +4668,9 @@
             "roblox_name": "@FortRowan_9",
             "tag": "Demoted",
             "tone": "warning",
-            "change": "Sergeant to Private",
+            "change": "Private to Recruit",
             "by": "From application #12",
-            "at": 1794998752713,
+            "at": 1794909878637,
             "reason": "Patrol review 8"
           }
         ],
@@ -4722,34 +4691,35 @@
           "can_update": true,
           "can_let_in": true,
           "can_rank": true,
-          "linked_at": 1794937552713,
-          "checked_at": 1795023952713,
-          "made_at": 1760463952713,
-          "why_line": "Held back: this Roblox account is also linked to Cedar here.",
-          "let_in_line": "Milo gets their Roblox roles now, past the one-account rule. It holds for this Roblox account.",
+          "linked_at": 1794938678637,
+          "checked_at": 1795025078637,
+          "made_at": 1760465078637,
+          "why_line": "Held back. Cedar, another member here, linked this same Roblox account.",
+          "let_in_line": "Milo and Cedar will both use @FortCedar_7. If Milo links a different account, the rule checks again.",
           "rank_choices": [
             {
-              "label": "Private (10)",
-              "value": 10
-            },
-            {
-              "label": "Corporal (40)",
-              "value": 40
-            },
-            {
-              "label": "Sergeant (50)",
-              "value": 50
+              "label": "Lieutenant (200)",
+              "value": 200
             },
             {
               "label": "Staff Sergeant (60)",
               "value": 60
             },
             {
-              "label": "Lieutenant (200)",
-              "value": 200
+              "label": "Sergeant (50)",
+              "value": 50
+            },
+            {
+              "label": "Corporal (40)",
+              "value": 40
+            },
+            {
+              "label": "Private (10)",
+              "value": 10
             }
           ],
-          "rank_now_line": "Milo is Recruit (1) in Ace Military Coalition | Official Army Group. You can give ranks below your own Roblox rank."
+          "rank_default": 10,
+          "rank_now_line": "Milo is Recruit (1)."
         }
       }
     },
@@ -4767,11 +4737,11 @@
           "can_update": true,
           "can_let_in": true,
           "can_rank": true,
-          "linked_at": 1794933952713,
-          "checked_at": 1795023952713,
-          "made_at": 1760463952713,
-          "why_line": "Held back: their Roblox account is banned on Roblox.",
-          "let_in_line": "Ash gets their Roblox roles now, past the Roblox ban. It holds for this Roblox account.",
+          "linked_at": 1794935078637,
+          "checked_at": 1795025078637,
+          "made_at": 1760465078637,
+          "why_line": "Held back. Their Roblox account is banned on Roblox.",
+          "let_in_line": "Their Roblox account is banned on Roblox.",
           "rank_choices": [
             {
               "label": "Staff Sergeant (60)",
@@ -4794,7 +4764,8 @@
               "value": 1
             }
           ],
-          "rank_now_line": "Ash is Lieutenant (200) in Ace Military Coalition | Official Army Group. You can give ranks below your own Roblox rank."
+          "rank_default": 60,
+          "rank_now_line": "Ash is Lieutenant (200)."
         }
       }
     },
@@ -4812,11 +4783,11 @@
           "can_update": true,
           "can_let_in": true,
           "can_rank": false,
-          "linked_at": 1794930352713,
-          "checked_at": 1795023952713,
-          "made_at": 1760463952713,
-          "why_line": "Held back: they aren't in Ace Military Coalition | Official Army Group on Roblox, and this server asks for it.",
-          "let_in_line": "Juniper gets their Roblox roles now, past the group rule. It holds for this Roblox account.",
+          "linked_at": 1794931478637,
+          "checked_at": 1795025078637,
+          "made_at": 1760465078637,
+          "why_line": "Held back. They aren't in Ace Military Coalition | Official Army Group on Roblox, and this server asks for it.",
+          "let_in_line": "They aren't in Ace Military Coalition | Official Army Group on Roblox.",
           "missing_line": "Juniper isn't in Ace Military Coalition | Official Army Group, so their rank can't be changed here."
         }
       }
@@ -4835,12 +4806,16 @@
           "can_update": true,
           "can_let_in": true,
           "can_rank": true,
-          "linked_at": 1794926752713,
-          "checked_at": 1795023952713,
-          "made_at": 1794591952713,
-          "why_line": "Held back: their Roblox account is 5 days old, and this server asks for 30. They pass on December 13.",
-          "let_in_line": "Sgt. Rivera gets their Roblox roles now, past the age limit. It holds for this Roblox account.",
+          "linked_at": 1794927878637,
+          "checked_at": 1795025078637,
+          "made_at": 1794593078637,
+          "why_line": "Held back. Their Roblox account is 5 days old, and this server asks for 30. They pass on December 13.",
+          "let_in_line": "Their account is 5 days old. Without this, they'd get roles on December 13.",
           "rank_choices": [
+            {
+              "label": "Lieutenant (200)",
+              "value": 200
+            },
             {
               "label": "Sergeant (50)",
               "value": 50
@@ -4856,13 +4831,10 @@
             {
               "label": "Recruit (1)",
               "value": 1
-            },
-            {
-              "label": "Lieutenant (200)",
-              "value": 200
             }
           ],
-          "rank_now_line": "Sgt. Rivera is Staff Sergeant (60) in Ace Military Coalition | Official Army Group. You can give ranks below your own Roblox rank."
+          "rank_default": 200,
+          "rank_now_line": "Sgt. Rivera is Staff Sergeant (60)."
         }
       }
     },
@@ -4880,9 +4852,9 @@
           "can_update": true,
           "can_let_in": false,
           "can_rank": true,
-          "linked_at": 1795020352713,
-          "checked_at": 1795023952713,
-          "made_at": 1760463952713,
+          "linked_at": 1795021478637,
+          "checked_at": 1795025078637,
+          "made_at": 1760465078637,
           "rank_choices": [
             {
               "label": "Staff Sergeant (60)",
@@ -4905,7 +4877,8 @@
               "value": 1
             }
           ],
-          "rank_now_line": "Jules is Lieutenant (200) in Ace Military Coalition | Official Army Group. You can give ranks below your own Roblox rank."
+          "rank_default": 60,
+          "rank_now_line": "Jules is Lieutenant (200)."
         }
       }
     },
@@ -4923,17 +4896,21 @@
           "can_update": true,
           "can_let_in": false,
           "can_rank": true,
-          "linked_at": 1795016752713,
-          "checked_at": 1795023952713,
-          "made_at": 1760463952713,
+          "linked_at": 1795017878637,
+          "checked_at": 1795025078637,
+          "made_at": 1760465078637,
           "rank_choices": [
             {
-              "label": "Sergeant (50)",
-              "value": 50
+              "label": "Lieutenant (200)",
+              "value": 200
             },
             {
               "label": "Staff Sergeant (60)",
               "value": 60
+            },
+            {
+              "label": "Sergeant (50)",
+              "value": 50
             },
             {
               "label": "Private (10)",
@@ -4942,13 +4919,10 @@
             {
               "label": "Recruit (1)",
               "value": 1
-            },
-            {
-              "label": "Lieutenant (200)",
-              "value": 200
             }
           ],
-          "rank_now_line": "Remy is Corporal (40) in Ace Military Coalition | Official Army Group. You can give ranks below your own Roblox rank."
+          "rank_default": 50,
+          "rank_now_line": "Remy is Corporal (40)."
         }
       }
     },
@@ -4966,10 +4940,14 @@
           "can_update": true,
           "can_let_in": false,
           "can_rank": true,
-          "linked_at": 1795013152713,
-          "checked_at": 1795023952713,
-          "made_at": 1760463952713,
+          "linked_at": 1795014278637,
+          "checked_at": 1795025078637,
+          "made_at": 1760465078637,
           "rank_choices": [
+            {
+              "label": "Lieutenant (200)",
+              "value": 200
+            },
             {
               "label": "Sergeant (50)",
               "value": 50
@@ -4985,13 +4963,10 @@
             {
               "label": "Recruit (1)",
               "value": 1
-            },
-            {
-              "label": "Lieutenant (200)",
-              "value": 200
             }
           ],
-          "rank_now_line": "Morgan is Staff Sergeant (60) in Ace Military Coalition | Official Army Group. You can give ranks below your own Roblox rank."
+          "rank_default": 200,
+          "rank_now_line": "Morgan is Staff Sergeant (60)."
         }
       }
     },
@@ -5009,10 +4984,14 @@
           "can_update": true,
           "can_let_in": false,
           "can_rank": true,
-          "linked_at": 1795009552713,
-          "checked_at": 1795023952713,
-          "made_at": 1760463952713,
+          "linked_at": 1795010678637,
+          "checked_at": 1795025078637,
+          "made_at": 1760465078637,
           "rank_choices": [
+            {
+              "label": "Lieutenant (200)",
+              "value": 200
+            },
             {
               "label": "Staff Sergeant (60)",
               "value": 60
@@ -5028,13 +5007,10 @@
             {
               "label": "Recruit (1)",
               "value": 1
-            },
-            {
-              "label": "Lieutenant (200)",
-              "value": 200
             }
           ],
-          "rank_now_line": "Kit is Sergeant (50) in Ace Military Coalition | Official Army Group. You can give ranks below your own Roblox rank."
+          "rank_default": 60,
+          "rank_now_line": "Kit is Sergeant (50)."
         }
       }
     },
@@ -5052,32 +5028,33 @@
           "can_update": true,
           "can_let_in": false,
           "can_rank": true,
-          "linked_at": 1795005952713,
-          "checked_at": 1795023952713,
-          "made_at": 1760463952713,
+          "linked_at": 1795007078637,
+          "checked_at": 1795025078637,
+          "made_at": 1760465078637,
           "rank_choices": [
             {
-              "label": "Private (10)",
-              "value": 10
-            },
-            {
-              "label": "Corporal (40)",
-              "value": 40
-            },
-            {
-              "label": "Sergeant (50)",
-              "value": 50
+              "label": "Lieutenant (200)",
+              "value": 200
             },
             {
               "label": "Staff Sergeant (60)",
               "value": 60
             },
             {
-              "label": "Lieutenant (200)",
-              "value": 200
+              "label": "Sergeant (50)",
+              "value": 50
+            },
+            {
+              "label": "Corporal (40)",
+              "value": 40
+            },
+            {
+              "label": "Private (10)",
+              "value": 10
             }
           ],
-          "rank_now_line": "Avery is Recruit (1) in Ace Military Coalition | Official Army Group. You can give ranks below your own Roblox rank."
+          "rank_default": 10,
+          "rank_now_line": "Avery is Recruit (1)."
         }
       }
     },
@@ -5095,32 +5072,33 @@
           "can_update": true,
           "can_let_in": false,
           "can_rank": true,
-          "linked_at": 1795002352713,
-          "checked_at": 1795023952713,
-          "made_at": 1760463952713,
+          "linked_at": 1795003478637,
+          "checked_at": 1795025078637,
+          "made_at": 1760465078637,
           "rank_choices": [
             {
-              "label": "Recruit (1)",
-              "value": 1
-            },
-            {
-              "label": "Corporal (40)",
-              "value": 40
-            },
-            {
-              "label": "Sergeant (50)",
-              "value": 50
+              "label": "Lieutenant (200)",
+              "value": 200
             },
             {
               "label": "Staff Sergeant (60)",
               "value": 60
             },
             {
-              "label": "Lieutenant (200)",
-              "value": 200
+              "label": "Sergeant (50)",
+              "value": 50
+            },
+            {
+              "label": "Corporal (40)",
+              "value": 40
+            },
+            {
+              "label": "Recruit (1)",
+              "value": 1
             }
           ],
-          "rank_now_line": "Tess is Private (10) in Ace Military Coalition | Official Army Group. You can give ranks below your own Roblox rank."
+          "rank_default": 40,
+          "rank_now_line": "Tess is Private (10)."
         }
       }
     },
@@ -5138,9 +5116,9 @@
           "can_update": true,
           "can_let_in": false,
           "can_rank": true,
-          "linked_at": 1794998752713,
-          "checked_at": 1795023952713,
-          "made_at": 1760463952713,
+          "linked_at": 1794999878637,
+          "checked_at": 1795025078637,
+          "made_at": 1760465078637,
           "rank_choices": [
             {
               "label": "Staff Sergeant (60)",
@@ -5163,7 +5141,8 @@
               "value": 1
             }
           ],
-          "rank_now_line": "Quinn is Lieutenant (200) in Ace Military Coalition | Official Army Group. You can give ranks below your own Roblox rank."
+          "rank_default": 60,
+          "rank_now_line": "Quinn is Lieutenant (200)."
         }
       }
     },
@@ -5181,17 +5160,21 @@
           "can_update": true,
           "can_let_in": false,
           "can_rank": true,
-          "linked_at": 1794995152713,
-          "checked_at": 1795023952713,
-          "made_at": 1760463952713,
+          "linked_at": 1794996278637,
+          "checked_at": 1795025078637,
+          "made_at": 1760465078637,
           "rank_choices": [
             {
-              "label": "Sergeant (50)",
-              "value": 50
+              "label": "Lieutenant (200)",
+              "value": 200
             },
             {
               "label": "Staff Sergeant (60)",
               "value": 60
+            },
+            {
+              "label": "Sergeant (50)",
+              "value": 50
             },
             {
               "label": "Private (10)",
@@ -5200,13 +5183,10 @@
             {
               "label": "Recruit (1)",
               "value": 1
-            },
-            {
-              "label": "Lieutenant (200)",
-              "value": 200
             }
           ],
-          "rank_now_line": "Sunny is Corporal (40) in Ace Military Coalition | Official Army Group. You can give ranks below your own Roblox rank."
+          "rank_default": 50,
+          "rank_now_line": "Sunny is Corporal (40)."
         }
       }
     },
@@ -5224,10 +5204,14 @@
           "can_update": true,
           "can_let_in": false,
           "can_rank": true,
-          "linked_at": 1794991552713,
-          "checked_at": 1795023952713,
-          "made_at": 1760463952713,
+          "linked_at": 1794992678637,
+          "checked_at": 1795025078637,
+          "made_at": 1760465078637,
           "rank_choices": [
+            {
+              "label": "Lieutenant (200)",
+              "value": 200
+            },
             {
               "label": "Sergeant (50)",
               "value": 50
@@ -5243,13 +5227,10 @@
             {
               "label": "Recruit (1)",
               "value": 1
-            },
-            {
-              "label": "Lieutenant (200)",
-              "value": 200
             }
           ],
-          "rank_now_line": "Nico is Staff Sergeant (60) in Ace Military Coalition | Official Army Group. You can give ranks below your own Roblox rank."
+          "rank_default": 200,
+          "rank_now_line": "Nico is Staff Sergeant (60)."
         }
       }
     },
@@ -5267,10 +5248,14 @@
           "can_update": true,
           "can_let_in": false,
           "can_rank": true,
-          "linked_at": 1794987952713,
-          "checked_at": 1795023952713,
-          "made_at": 1760463952713,
+          "linked_at": 1794989078637,
+          "checked_at": 1795025078637,
+          "made_at": 1760465078637,
           "rank_choices": [
+            {
+              "label": "Lieutenant (200)",
+              "value": 200
+            },
             {
               "label": "Staff Sergeant (60)",
               "value": 60
@@ -5286,13 +5271,10 @@
             {
               "label": "Recruit (1)",
               "value": 1
-            },
-            {
-              "label": "Lieutenant (200)",
-              "value": 200
             }
           ],
-          "rank_now_line": "Ivy is Sergeant (50) in Ace Military Coalition | Official Army Group. You can give ranks below your own Roblox rank."
+          "rank_default": 60,
+          "rank_now_line": "Ivy is Sergeant (50)."
         }
       }
     },
@@ -5310,32 +5292,33 @@
           "can_update": true,
           "can_let_in": false,
           "can_rank": true,
-          "linked_at": 1794984352713,
-          "checked_at": 1795023952713,
-          "made_at": 1760463952713,
+          "linked_at": 1794985478637,
+          "checked_at": 1795025078637,
+          "made_at": 1760465078637,
           "rank_choices": [
             {
-              "label": "Private (10)",
-              "value": 10
-            },
-            {
-              "label": "Corporal (40)",
-              "value": 40
-            },
-            {
-              "label": "Sergeant (50)",
-              "value": 50
+              "label": "Lieutenant (200)",
+              "value": 200
             },
             {
               "label": "Staff Sergeant (60)",
               "value": 60
             },
             {
-              "label": "Lieutenant (200)",
-              "value": 200
+              "label": "Sergeant (50)",
+              "value": 50
+            },
+            {
+              "label": "Corporal (40)",
+              "value": 40
+            },
+            {
+              "label": "Private (10)",
+              "value": 10
             }
           ],
-          "rank_now_line": "Sage is Recruit (1) in Ace Military Coalition | Official Army Group. You can give ranks below your own Roblox rank."
+          "rank_default": 10,
+          "rank_now_line": "Sage is Recruit (1)."
         }
       }
     },
@@ -5353,32 +5336,33 @@
           "can_update": true,
           "can_let_in": false,
           "can_rank": true,
-          "linked_at": 1794980752713,
-          "checked_at": 1795023952713,
-          "made_at": 1760463952713,
+          "linked_at": 1794981878637,
+          "checked_at": 1795025078637,
+          "made_at": 1760465078637,
           "rank_choices": [
             {
-              "label": "Recruit (1)",
-              "value": 1
-            },
-            {
-              "label": "Corporal (40)",
-              "value": 40
-            },
-            {
-              "label": "Sergeant (50)",
-              "value": 50
+              "label": "Lieutenant (200)",
+              "value": 200
             },
             {
               "label": "Staff Sergeant (60)",
               "value": 60
             },
             {
-              "label": "Lieutenant (200)",
-              "value": 200
+              "label": "Sergeant (50)",
+              "value": 50
+            },
+            {
+              "label": "Corporal (40)",
+              "value": 40
+            },
+            {
+              "label": "Recruit (1)",
+              "value": 1
             }
           ],
-          "rank_now_line": "Rae is Private (10) in Ace Military Coalition | Official Army Group. You can give ranks below your own Roblox rank."
+          "rank_default": 40,
+          "rank_now_line": "Rae is Private (10)."
         }
       }
     },
@@ -5396,9 +5380,9 @@
           "can_update": true,
           "can_let_in": false,
           "can_rank": true,
-          "linked_at": 1794977152713,
-          "checked_at": 1795023952713,
-          "made_at": 1760463952713,
+          "linked_at": 1794978278637,
+          "checked_at": 1795025078637,
+          "made_at": 1760465078637,
           "rank_choices": [
             {
               "label": "Staff Sergeant (60)",
@@ -5421,7 +5405,8 @@
               "value": 1
             }
           ],
-          "rank_now_line": "Scout is Lieutenant (200) in Ace Military Coalition | Official Army Group. You can give ranks below your own Roblox rank."
+          "rank_default": 60,
+          "rank_now_line": "Scout is Lieutenant (200)."
         }
       }
     },
@@ -5439,17 +5424,21 @@
           "can_update": true,
           "can_let_in": false,
           "can_rank": true,
-          "linked_at": 1794973552713,
-          "checked_at": 1795023952713,
-          "made_at": 1760463952713,
+          "linked_at": 1794974678637,
+          "checked_at": 1795025078637,
+          "made_at": 1760465078637,
           "rank_choices": [
             {
-              "label": "Sergeant (50)",
-              "value": 50
+              "label": "Lieutenant (200)",
+              "value": 200
             },
             {
               "label": "Staff Sergeant (60)",
               "value": 60
+            },
+            {
+              "label": "Sergeant (50)",
+              "value": 50
             },
             {
               "label": "Private (10)",
@@ -5458,13 +5447,10 @@
             {
               "label": "Recruit (1)",
               "value": 1
-            },
-            {
-              "label": "Lieutenant (200)",
-              "value": 200
             }
           ],
-          "rank_now_line": "Orion is Corporal (40) in Ace Military Coalition | Official Army Group. You can give ranks below your own Roblox rank."
+          "rank_default": 50,
+          "rank_now_line": "Orion is Corporal (40)."
         }
       }
     },
@@ -5482,10 +5468,14 @@
           "can_update": true,
           "can_let_in": false,
           "can_rank": true,
-          "linked_at": 1794969952713,
-          "checked_at": 1795023952713,
-          "made_at": 1760463952713,
+          "linked_at": 1794971078637,
+          "checked_at": 1795025078637,
+          "made_at": 1760465078637,
           "rank_choices": [
+            {
+              "label": "Lieutenant (200)",
+              "value": 200
+            },
             {
               "label": "Sergeant (50)",
               "value": 50
@@ -5501,13 +5491,10 @@
             {
               "label": "Recruit (1)",
               "value": 1
-            },
-            {
-              "label": "Lieutenant (200)",
-              "value": 200
             }
           ],
-          "rank_now_line": "Hazel is Staff Sergeant (60) in Ace Military Coalition | Official Army Group. You can give ranks below your own Roblox rank."
+          "rank_default": 200,
+          "rank_now_line": "Hazel is Staff Sergeant (60)."
         }
       }
     },
@@ -5525,10 +5512,14 @@
           "can_update": true,
           "can_let_in": false,
           "can_rank": true,
-          "linked_at": 1794966352713,
-          "checked_at": 1795023952713,
-          "made_at": 1760463952713,
+          "linked_at": 1794967478637,
+          "checked_at": 1795025078637,
+          "made_at": 1760465078637,
           "rank_choices": [
+            {
+              "label": "Lieutenant (200)",
+              "value": 200
+            },
             {
               "label": "Staff Sergeant (60)",
               "value": 60
@@ -5544,13 +5535,10 @@
             {
               "label": "Recruit (1)",
               "value": 1
-            },
-            {
-              "label": "Lieutenant (200)",
-              "value": 200
             }
           ],
-          "rank_now_line": "Lt. Park is Sergeant (50) in Ace Military Coalition | Official Army Group. You can give ranks below your own Roblox rank."
+          "rank_default": 60,
+          "rank_now_line": "Lt. Park is Sergeant (50)."
         }
       }
     },
@@ -5568,32 +5556,33 @@
           "can_update": true,
           "can_let_in": false,
           "can_rank": true,
-          "linked_at": 1794962752713,
-          "checked_at": 1795023952713,
-          "made_at": 1760463952713,
+          "linked_at": 1794963878637,
+          "checked_at": 1795025078637,
+          "made_at": 1760465078637,
           "rank_choices": [
             {
-              "label": "Private (10)",
-              "value": 10
-            },
-            {
-              "label": "Corporal (40)",
-              "value": 40
-            },
-            {
-              "label": "Sergeant (50)",
-              "value": 50
+              "label": "Lieutenant (200)",
+              "value": 200
             },
             {
               "label": "Staff Sergeant (60)",
               "value": 60
             },
             {
-              "label": "Lieutenant (200)",
-              "value": 200
+              "label": "Sergeant (50)",
+              "value": 50
+            },
+            {
+              "label": "Corporal (40)",
+              "value": 40
+            },
+            {
+              "label": "Private (10)",
+              "value": 10
             }
           ],
-          "rank_now_line": "Finch is Recruit (1) in Ace Military Coalition | Official Army Group. You can give ranks below your own Roblox rank."
+          "rank_default": 10,
+          "rank_now_line": "Finch is Recruit (1)."
         }
       }
     },
@@ -5611,32 +5600,33 @@
           "can_update": true,
           "can_let_in": false,
           "can_rank": true,
-          "linked_at": 1794959152713,
-          "checked_at": 1795023952713,
-          "made_at": 1760463952713,
+          "linked_at": 1794960278637,
+          "checked_at": 1795025078637,
+          "made_at": 1760465078637,
           "rank_choices": [
             {
-              "label": "Recruit (1)",
-              "value": 1
-            },
-            {
-              "label": "Corporal (40)",
-              "value": 40
-            },
-            {
-              "label": "Sergeant (50)",
-              "value": 50
+              "label": "Lieutenant (200)",
+              "value": 200
             },
             {
               "label": "Staff Sergeant (60)",
               "value": 60
             },
             {
-              "label": "Lieutenant (200)",
-              "value": 200
+              "label": "Sergeant (50)",
+              "value": 50
+            },
+            {
+              "label": "Corporal (40)",
+              "value": 40
+            },
+            {
+              "label": "Recruit (1)",
+              "value": 1
             }
           ],
-          "rank_now_line": "Kai is Private (10) in Ace Military Coalition | Official Army Group. You can give ranks below your own Roblox rank."
+          "rank_default": 40,
+          "rank_now_line": "Kai is Private (10)."
         }
       }
     },
@@ -5654,9 +5644,9 @@
           "can_update": true,
           "can_let_in": false,
           "can_rank": true,
-          "linked_at": 1794955552713,
-          "checked_at": 1795023952713,
-          "made_at": 1760463952713,
+          "linked_at": 1794956678637,
+          "checked_at": 1795025078637,
+          "made_at": 1760465078637,
           "rank_choices": [
             {
               "label": "Staff Sergeant (60)",
@@ -5679,7 +5669,8 @@
               "value": 1
             }
           ],
-          "rank_now_line": "Wren is Lieutenant (200) in Ace Military Coalition | Official Army Group. You can give ranks below your own Roblox rank."
+          "rank_default": 60,
+          "rank_now_line": "Wren is Lieutenant (200)."
         }
       }
     },
@@ -5697,9 +5688,9 @@
           "can_update": true,
           "can_let_in": false,
           "can_rank": false,
-          "linked_at": 1794951952713,
-          "checked_at": 1795023952713,
-          "made_at": 1760463952713,
+          "linked_at": 1794953078637,
+          "checked_at": 1795025078637,
+          "made_at": 1760465078637,
           "missing_line": "Pvt. Ellis isn't in Ace Military Coalition | Official Army Group, so their rank can't be changed here."
         }
       }
@@ -5718,9 +5709,9 @@
           "can_update": true,
           "can_let_in": false,
           "can_rank": false,
-          "linked_at": 1794948352713,
-          "checked_at": 1795023952713,
-          "made_at": 1760463952713,
+          "linked_at": 1794949478637,
+          "checked_at": 1795025078637,
+          "made_at": 1760465078637,
           "why_line": "They unlinked Roblox. The roles they had stay until staff update them."
         }
       }
@@ -5739,11 +5730,15 @@
           "can_update": true,
           "can_let_in": false,
           "can_rank": true,
-          "linked_at": 1794944752713,
-          "checked_at": 1795023952713,
-          "made_at": 1794591952713,
+          "linked_at": 1794945878637,
+          "checked_at": 1795025078637,
+          "made_at": 1794593078637,
           "allowed_line": "Let in past the age limit by Ada.",
           "rank_choices": [
+            {
+              "label": "Lieutenant (200)",
+              "value": 200
+            },
             {
               "label": "Staff Sergeant (60)",
               "value": 60
@@ -5759,13 +5754,10 @@
             {
               "label": "Recruit (1)",
               "value": 1
-            },
-            {
-              "label": "Lieutenant (200)",
-              "value": 200
             }
           ],
-          "rank_now_line": "Nova is Sergeant (50) in Ace Military Coalition | Official Army Group. You can give ranks below your own Roblox rank."
+          "rank_default": 60,
+          "rank_now_line": "Nova is Sergeant (50)."
         }
       }
     },
@@ -5783,32 +5775,33 @@
           "can_update": true,
           "can_let_in": false,
           "can_rank": true,
-          "linked_at": 1794941152713,
-          "checked_at": 1795023952713,
-          "made_at": 1760463952713,
+          "linked_at": 1794942278637,
+          "checked_at": 1795025078637,
+          "made_at": 1760465078637,
           "rank_choices": [
             {
-              "label": "Private (10)",
-              "value": 10
-            },
-            {
-              "label": "Corporal (40)",
-              "value": 40
-            },
-            {
-              "label": "Sergeant (50)",
-              "value": 50
+              "label": "Lieutenant (200)",
+              "value": 200
             },
             {
               "label": "Staff Sergeant (60)",
               "value": 60
             },
             {
-              "label": "Lieutenant (200)",
-              "value": 200
+              "label": "Sergeant (50)",
+              "value": 50
+            },
+            {
+              "label": "Corporal (40)",
+              "value": 40
+            },
+            {
+              "label": "Private (10)",
+              "value": 10
             }
           ],
-          "rank_now_line": "Cedar is Recruit (1) in Ace Military Coalition | Official Army Group. You can give ranks below your own Roblox rank."
+          "rank_default": 10,
+          "rank_now_line": "Cedar is Recruit (1)."
         }
       }
     },
@@ -5826,10 +5819,14 @@
           "can_update": true,
           "can_let_in": false,
           "can_rank": true,
-          "linked_at": 1794923152713,
-          "checked_at": 1795031157095,
-          "made_at": 1760463952713,
+          "linked_at": 1794924278637,
+          "checked_at": 1795032283834,
+          "made_at": 1760465078637,
           "rank_choices": [
+            {
+              "label": "Lieutenant (200)",
+              "value": 200
+            },
             {
               "label": "Sergeant (50)",
               "value": 50
@@ -5845,13 +5842,10 @@
             {
               "label": "Recruit (1)",
               "value": 1
-            },
-            {
-              "label": "Lieutenant (200)",
-              "value": 200
             }
           ],
-          "rank_now_line": "Maple is Staff Sergeant (60) in Ace Military Coalition | Official Army Group. You can give ranks below your own Roblox rank."
+          "rank_default": 200,
+          "rank_now_line": "Maple is Staff Sergeant (60)."
         }
       }
     },
@@ -5869,10 +5863,14 @@
           "can_update": true,
           "can_let_in": false,
           "can_rank": true,
-          "linked_at": 1794919552713,
-          "checked_at": 1795023952713,
-          "made_at": 1760463952713,
+          "linked_at": 1794920678637,
+          "checked_at": 1795025078637,
+          "made_at": 1760465078637,
           "rank_choices": [
+            {
+              "label": "Lieutenant (200)",
+              "value": 200
+            },
             {
               "label": "Staff Sergeant (60)",
               "value": 60
@@ -5888,13 +5886,10 @@
             {
               "label": "Recruit (1)",
               "value": 1
-            },
-            {
-              "label": "Lieutenant (200)",
-              "value": 200
             }
           ],
-          "rank_now_line": "Bo is Sergeant (50) in Ace Military Coalition | Official Army Group. You can give ranks below your own Roblox rank."
+          "rank_default": 60,
+          "rank_now_line": "Bo is Sergeant (50)."
         }
       }
     },
@@ -5912,9 +5907,9 @@
           "can_update": true,
           "can_let_in": false,
           "can_rank": false,
-          "linked_at": 1794915952713,
-          "checked_at": 1795023952713,
-          "made_at": 1760463952713,
+          "linked_at": 1794917078637,
+          "checked_at": 1795025078637,
+          "made_at": 1760465078637,
           "missing_line": "You can't change your own rank."
         }
       }

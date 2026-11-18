@@ -269,10 +269,10 @@ test("the compiled page has its five fetches, five methods and bounded parts and
     ["roblox_ranks", { show: "all", page: 1, limit: 25 }], ["roblox_members", { member: "row.user_id" }],
   ]);
   assert.deepEqual([...page.methods].sort(), ["roblox_let_in", "roblox_rank", "roblox_settings", "roblox_update", "roblox_update_everyone"]);
-  assert.deepEqual(parts, { Page: 1, Section: 21, Stat: 8, Text: 43, Tabs: 1, Tab: 5, Table: 3, Progress: 1, Button: 5,
+  assert.deepEqual(parts, { Page: 1, Section: 21, Stat: 8, Text: 41, Tabs: 1, Tab: 5, Table: 3, Progress: 1, Button: 5,
     List: 1, Person: 2, Tag: 1, DiscordLink: 1, Form: 6, Field: 16, Window: 1 });
   const count = Object.values(parts).reduce((n, v) => n + v, 0), treeBytes = Buffer.byteLength(JSON.stringify(page)), sourceBytes = Buffer.byteLength(files["ui/roblox.tsx"]!);
-  assert.equal(count, 116);
+  assert.equal(count, 114);
   assert.ok(count <= PAGE_LIMITS.nodes && treeBytes <= PAGE_LIMITS.treeBytes && sourceBytes <= PAGE_LIMITS.sourceBytes);
   console.log(JSON.stringify({ robloxPage: { parts, count, fetches: page.data.length, treeBytes, sourceBytes } }));
 });

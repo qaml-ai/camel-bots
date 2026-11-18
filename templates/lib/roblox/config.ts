@@ -411,7 +411,7 @@ export const PAGE = {
   /** Problems the module keeps for /settings (by purpose), in fixed words: a problem's own text names roles as mentions. */
   problem: {
     /** `bot`: the bot's own role's name, or "" when it can't be read. */
-    roles: (ago: string, bot: string) => `Since ${ago} the bot couldn't give one of your rank roles, because ${bot ? `its role, ${bot},` : "its role"} is below it. The Roles tab shows which. After you move it, press Update everyone there.`,
+    roles: (ago: string, bot: string) => `${ago === "just now" ? "A moment ago" : `Since ${ago}`} the bot couldn't give one of your rank roles, because ${bot ? `its role, ${bot},` : "its role"} is below it. The Roles tab shows which. After you move it, press Update everyone there.`,
     bind: (cmd: string) => `A role that ranks give was deleted. Remove it on the Roles page of /${cmd}.`,
     group: (cmd: string) => `Roblox has no group with this server's group id any more. Pick the group again with /${cmd}.`,
     game: "The game status post was deleted or can't be edited. Post it again on the Game tab.",

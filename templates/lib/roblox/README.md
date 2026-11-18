@@ -94,17 +94,23 @@ flag, nickname; keyed by server and user), `roblox_binds`, `roblox_ranks` (every
 
 `page.tsx` is a bot's `ui/roblox.tsx`. Server managers open it (`access="guildAdmin"`, and every handler needs
 `manageServer`). From the top: four tiles (Linked members, Held back, Rank changes this week, Ranking), a Not set up
-notice, a Needs a fix notice (the key refused or paused, and the module's /settings problems in fixed words), five
-tabs, and a foot line (`help_line`, which names /… setup for the group and the binds).
+notice, a Needs a fix notice (the key refused or paused, and the module's /settings problems in fixed words; a role
+the bot couldn't give names the bot's role and since when, with one Discord read while that problem stands), and five
+tabs. `help_line` (/… setup for the group and the binds) is in the data, not on the page: the Roles tab and Settings
+say it where it applies.
 
 - **Members**: everyone linked here, held back first, with filters (held back, let in by staff, not in the group,
-  unlinked with roles kept) and a search by Roblox or Discord name. A row opens the **Member** window: their account,
-  rank, dates, why they are held, who let them in, and Update roles, Let in anyway (it names the rule it skips) and
-  Change rank (a pick of the ranks this server's members hold or held, below the viewer's own stored rank, and a
-  reason). Each window says in one line why a button is missing (`missing_line`).
-- **Roles**: each bind with how many members it fits now and its problem (deleted, above the bot, a role with
-  Administrator or other strong permissions), the ranks members hold that give no role, and Update everyone with its
-  progress.
+  unlinked with roles kept) and a search by Roblox or Discord name. A held member's Status is the reason itself
+  (Account too new, Not in group, Banned on Roblox, Shared account). A row opens the **Member** window: their account,
+  rank, dates, why they are held (a warning box), who let them in, and Update roles, Let in anyway (it says what the
+  rule would have done) and Change rank (the ranks this server's members hold or held, as the group's ladder, opening
+  on the next rank up, below the viewer's own stored rank, which it names; and a reason). Each window says in one line
+  why a button is missing (`missing_line`).
+- **Roles**: each bind (one rank by its name) with its problem (deleted, above the bot, a role with Administrator or
+  other strong permissions) and how many members it fits now, the bot's role named in the notice, a line when the
+  roles were moved since a check stored "role refused", the ranks members hold that give no role, and Update everyone
+  with its progress and when it last ran (`everyone_done_at` in `roblox_counters`). Update everyone clears the stored
+  "role refused" problem as it starts, as every member is checked again; a role still above the bot sets it again.
 - **Rank log**: every rank change, newest first, with filters (promotions, demotions, by staff, from applications,
   made on Roblox) and a search by name or reason.
 - **Game**: the status post's numbers as the post last showed them, a link to it, Post the game status when it is
@@ -124,19 +130,19 @@ schedule's `roblox:set-rank`) go to the shared store under per-server storage, s
 
 Data (read-only, `guild_id = ?` first; a field that doesn't apply is left out, never null):
 
-- `roblox_overview`: no args. `linked held ranked_week`, `ranking` (`state text hint line worked_line? steps_line?`),
+- `roblox_overview`: no args. `linked held ranked_week`, `ranking` (`state text hint line steps_line?`),
   `setup_line?`, `problems?` (`key roles bind group game nick log rank_log`, each a fixed sentence), `everyone?`
   (`done total`, while it runs), `everyone_line raid_line? can_everyone everyone_last?`, `game` (`can_post none_line?
   name? playing? visits? favorites? peak? shown_line? channel_id? message_id? post_line?`), `group_line help_line`,
   and `settings` (each setting's value the Settings tab starts from, `ranking`, `linked_role_used`). No Discord call.
 - `roblox_members`: `page` (2,000 at most), `limit`, `q`, `show` (all, held, allowed, notin, kept). `rows` (`id
   user_id name roblox_name rank? status tone checked_at?`) and `total`. With `member`: `person` (`account rank_line
-  linked_at? checked_at? made_at? why_line? allowed_line? can_update can_let_in let_in_line? can_rank rank_now_line?
+  linked_at? checked_at? made_at? why_line? allowed_line? can_update can_let_in let_in_line? can_rank rank_now_line? rank_default?
   rank_choices? missing_line?`), for the Member window; someone this server has no linked row for is refused as not
   found. The list asks Discord nothing; the window asks a few reads (the server, both members, the roles) for the
   role order.
 - `roblox_binds`: no args. `rows` (`id what role_id members problem? tone?`), `about_line empty_line problems?`
-  (`below deleted unread`), `linked_role?`, `unbound?` (`id rank members`, 30 at most) and `unbound_more?`. Two
+  (`below deleted unread fixed`), `linked_role?`, `unbound?` (`id rank members`, 30 at most) and `unbound_more?`. Two
   Discord reads (the roles and the bot's role); on its own tab, so a busy server's refreshes don't multiply them.
 - `roblox_ranks`: `page`, `limit`, `q`, `show` (all, up, down, staff, apps, roblox). `rows` (`id name roblox_name? tag
   tone change by group? reason? at`) and `total`. Someone who left and was tidied away is "Roblox account <id>".

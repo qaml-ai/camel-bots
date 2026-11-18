@@ -163,7 +163,7 @@ for (const storage of ["bot", "server"] as const) describe(`Roblox page permissi
         calls.push(...run.calls);
         const answer = run.outcome.result as { rows?: Array<{ id: string | number; name?: string }> };
         if (name === "members") for (const row of answer.rows!) assert.ok(other.people.some(p => p.id === row.id));
-        if (name === "ranks") for (const row of answer.rows!) assert.ok(!row.name || /^(Bravo |Ada$|Bo$|Roblox account)/.test(row.name));
+        if (name === "ranks") for (const row of answer.rows!) assert.ok(!row.name || /^(Bravo |Ada$|Bo$)/.test(row.name) || row.name === PAGE.notHere);
       }
       // Discord display names have B's prefix; search A's unique account id and A's display name in full.
       for (const [name, q] of [["members", seed.plain.id], ["members", seed.plain.username], ["members", seed.plain.name], ["ranks", seed.plain.id], ["ranks", seed.plain.name]]) {
