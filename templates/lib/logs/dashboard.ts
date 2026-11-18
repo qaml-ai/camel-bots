@@ -1,5 +1,5 @@
 // The server log's dashboard: what's logged and where each kind posts, entries stuck waiting, a test entry. The read
-// stays in this server and changes nothing. Only while entries are stuck may core.problems read Discord's channel list.
+// stays in this server, changes nothing and asks Discord nothing (a busy server's live tab reads it every 2 seconds).
 // Actions check and change settings as /settings does and post as the log does (entries.ts).
 // copy.ts keeps the page's words (PAGE). The page never shows what a message said or a staff reason.
 import type { Ctx, Embed, JsonSchema } from "camel-bots";
@@ -49,13 +49,15 @@ function samples(who: PageCaller, settings: LogsSettings, now: number): Record<G
   };
 }
 
-/** Every setting the page edits, where each group posts, why entries are stuck waiting, and the samples. */
+/** Every setting the page edits, where each group posts, why entries are stuck waiting, and the samples. SQL only. */
 async function overview(_args: Args, who: PageCaller, ctx: Ctx, core: LogsCore) {
   const guild = who.guild.id, settings = await core.settings(guild), now = Date.now();
   const alone = !core.module("moderation"), buffer = await waiting(ctx, guild);
   const lines: { waiting_line?: string; problem_line?: string } = {};
   if (settings.logChannel && buffer.count && now - buffer.oldest > STUCK_MS) {
     lines.waiting_line = PAGE.waiting(buffer.count, agoWords(now - buffer.oldest));
+    // Why, under the waiting line: each channel the log posts in now, by its place on this page ("the channel for
+    // messages"), never core's text. A problem's channel id isn't needed: a channel change clears them (settingsChanged).
     const purposes = new Set(["log", ...GROUPS.map(group => targetOf(settings, group)?.purpose)]);
     const why = (await core.problems(guild))
       .filter(problem => purposes.has(problem.purpose) && problem.kind !== "invalid")
@@ -126,7 +128,9 @@ async function settingsMethod(args: Args, who: PageCaller, ctx: Ctx, core: LogsC
   }
   const changed = new Map<Key, LogsSettings[Key]>();
   for (const [key, value] of Object.entries(values) as Array<[Key, unknown]>) {
-    const checked = core.checkSetting(key, value);
+    // A channel is checked to be one of this server's too (checkSettingIn); the rest by shape, as /settings checks them.
+    const kind = SETTINGS[key].kind;
+    const checked = kind === "channel" || kind === "channels" ? await core.checkSettingIn(guild, key, value) : core.checkSetting(key, value);
     if (!checked.ok) return who.refuse(PAGE.refusal.value(SETTINGS[key].label));
     if (JSON.stringify(settings[key]) !== JSON.stringify(checked.value)) changed.set(key, checked.value);
   }

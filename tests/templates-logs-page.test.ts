@@ -146,7 +146,7 @@ test("stuck entries show only current log channel problems, newest first", optio
     // Give the two refusals distinct times, with messages newest.
     rig.exec("update core_problems set at = ? where guild = ? and module = 'logs' and purpose = 'log'", Date.now() - 60_000, IDS.guildA);
     assert.equal((await read(rig)).problem_line, [PAGE.why("no_permission", "log-messages"), PAGE.why("no_access", "log")].join(" "));
-    assert.deepEqual(rig.runs.at(-1)!.calls.map(call => call.method), ["listChannels"]);
+    assert.deepEqual(rig.runs.at(-1)!.calls, [], "core.problems names no channel, so it reads none");
   } finally { rig.close(); }
 });
 

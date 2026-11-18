@@ -59,8 +59,7 @@ them now; then two tabs.
 Before the module's tables exist (no event since logs was added) the page gets `empty` and says the settings show
 once the bot has seen something happen in the server.
 
-Data (read-only; a field that doesn't apply is left out, never null). It asks Discord nothing, except while entries
-are stuck: then `core.problems` may read the server's channel list once.
+Data (read-only, SQL only, no Discord call; a field that doesn't apply is left out, never null):
 
 - `logs_overview`: no args. `ready`, `waiting` (entries in the buffer), every setting the page edits (`logChannel?`,
   `logDeletes logEdits logRoles logServer logJoins logSkip keepText`, each group's own channel `messagesChannel?
@@ -83,8 +82,8 @@ every manager may change them. Done answers `{ done }`:
     changed keys are written. The forms.
   - `off`: the server log set to none. Stop logging.
 
-  As /settings: every value checked with `core.checkSetting` first (one that doesn't fit is refused in `PAGE` words,
-  and nothing is written), each changed key written with `core.setSetting`, then logs' `settingsChanged` with the
+  As /settings: every value checked first, a channel with `core.checkSettingIn` (it must be one of this server's),
+  the rest with `core.checkSetting` (one that doesn't fit is refused in `PAGE` words, and nothing is written), each changed key written with `core.setSetting`, then logs' `settingsChanged` with the
   changed keys, the function /settings calls. Picker fields are named `logs_<key>` (one type per name across a bot's
   pages); the method maps them back.
 - `logs_post`: `action` `now` (Post them now: each log channel's stop cleared, as /settings' Recheck clears it, then
@@ -98,8 +97,8 @@ tabs, the sample words (`PAGE.sample`), and the words in `PAGE`.
 
 Not safe to change, as bots keep old copies of the page: a released handler's name, args and fields (add-only: new
 names, optional args and fields are free); `needs` (only grows); `guild_id = ?` on every read; data stays read-only
-and asks Discord nothing beyond `core.problems` while entries are stuck (a busy server's live tab reads it every 2
-seconds); the settings method checks with `core.checkSetting`, writes with `core.setSetting` and runs
+and asks Discord nothing (a busy server's live tab reads it every 2 seconds); the settings method checks with
+`core.checkSettingIn` (channels: one of this server's) or `core.checkSetting`, writes with `core.setSetting` and runs
 `settingsChanged`, never core's tables; a refusal goes through `who.refuse` with `PAGE` words. The names
 `logs_events` and `logs_person` are kept for a later event index (recent entries and one person's, with the tabs in
 front of these): don't use them for anything else.
