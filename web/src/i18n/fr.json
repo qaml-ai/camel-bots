@@ -3669,5 +3669,6 @@
   "Allowed": "Autorisé",
   "Kicks and bans": "Expulsions et bannissements",
   "Up to {perHour} an hour and {perDay} a day": "Jusqu’à {perHour} par heure et {perDay} par jour",
-  "No extra limit": "Aucune limite supplémentaire"
+  "No extra limit": "Aucune limite supplémentaire",
+  "Back to {title}": "Retour à {title}"
 }

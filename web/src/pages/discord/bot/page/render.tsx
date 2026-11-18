@@ -5,7 +5,7 @@ import { isPageNode, PAGE_KIT, PAGE_LIMITS, PAGE_MISSING_TEXT, resolvePath, reso
 import { Button } from "@/components/ui/button";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
-import { ActionButton, BTN, ErrorDetails, FormBlock, GREY } from "./actions";
+import { ActionButton, BTN, ErrorDetails, FormBlock, formButtons, GREY } from "./actions";
 import { DiscordLinkView, PersonView, TagView } from "./cells";
 import { ChartView } from "./chart";
 import { ControlsBar, controlsOf, firstState, listArgs, narrowed, Pager, SearchTimer, settle, useListState, withChoices, type Answer, type ListControls } from "./controls";
@@ -25,7 +25,7 @@ import { MentionsContext, MentionsScope, useMentions } from "./mentions";
 import type { PageMentions } from "@/api/pages";
 import { isCut, Tip } from "./tip";
 import { UnsavedGuarded, useUnsavedGuard } from "./unsaved-guard";
-import { RowWindow, useWindows, windowLayout, windowsOf, WindowsContext, type Windows } from "./window";
+import { openerOf, RowWindow, useWindows, WindowLevelContext, windowLayout, windowsAfterClose, windowsAfterOpen, windowsOf, WindowsContext, type Windows } from "./window";
 /* ---- Kit 4: switch, reorder, role pills, markdown, tab counts */
 import { ChannelMentions, channelWords, Markdown, MarkdownLine, RoleMentions, roleWords, wordsOfMarkdown } from "./markdown-view";
 import { isControl } from "./message";
@@ -72,8 +72,8 @@ function SwitchRows({ place, children }: { place: Place; children: ReactNode }) 
 
 /**
  * The kit this renderer draws (docs/design/pages.md, Kit 2). A tree that needs a newer one asks for a reload. It draws
- * kit 4's parts (Switch, reorder, role and markdown formats, tab counts; FieldList and the new fields are the forms'
- * side of the same kit), so it is at least 4 whatever `PAGE_KIT` the shared types say yet.
+ * kit 5's parts (a Form's `Submit`, a window opened over a window: `opensOver`), so it is at least 5 whatever
+ * `PAGE_KIT` the shared types say yet.
  */
 export const KIT = PAGE_KIT;
 
@@ -82,17 +82,25 @@ export function PageView({ host }: { host: PageHost }) {
   return <TooltipProvider delayDuration={300}><PageHostProvider value={host}><PageBoundary><PageRoot /></PageBoundary></PageHostProvider></TooltipProvider>;
 }
 
+/** A window as it was opened: its id, a copy of its row, the row's button, and its key (`at`). */
+interface Opened { id: string; row: unknown; from: HTMLElement | null; at: number; mentions?: PageMentions }
+
 /**
- * The page and its Windows: one open at a time, for a copy of the row it was opened from. `at`, when it was opened, is
- * the window's key: each opening is a window of its own. It is not a row's key: the window keeps its copy of the row
- * whatever its list does under it.
+ * The page and its Windows, for a copy of the row each was opened from. `at`, a count of openings, is the window's
+ * key: each opening is a window of its own. It is not a row's key: the window keeps its copy of the row whatever its
+ * list does under it. Kit 5 (spec 2): one opened from the page is the only one; one opened from a list in it
+ * (`opensOver`) opens over it, which stays as it was under it (`windowsAfterOpen`); closing one closes it, and any over it.
  */
 function PageRoot() {
   const host = usePageHost();
   const windows = useMemo(() => windowsOf(host.tree.root), [host.tree]);
-  const [open, setOpen] = useState<{ id: string; row: unknown; from: HTMLElement | null; at: number; mentions?: PageMentions } | null>(null);
-  const api = useMemo<Windows>(() => ({ has: id => windows.has(id), open: (id, row, from, mentions) => setOpen({ id, row, from, at: Date.now(), mentions }) }), [windows]);
-  const shown = open ? windows.get(open.id) : undefined;
+  const [open, setOpen] = useState<Opened[]>([]);
+  const made = useRef(0);
+  const api = useMemo<Windows>(() => ({
+    has: id => windows.has(id),
+    open: (id, row, from, mentions, over = false) => setOpen(old => windowsAfterOpen(old, { id, row, from, at: ++made.current, mentions }, over)),
+  }), [windows]);
+  const shown = open.flatMap(opened => { const node = windows.get(opened.id); return node ? [{ opened, node }] : []; });
   // Kit 3: a page's Messages beyond its budget draw folded (MESSAGE_BUDGET), ranked once from the tree.
   const ranks = useMemo(() => rankMessages(host.tree.root), [host.tree]);
   // Kit 4: a page's markdown Texts beyond theirs draw as one line (MARKDOWN_BUDGET).
@@ -100,8 +108,14 @@ function PageRoot() {
   return <WindowsContext.Provider value={api}><MessageRanksContext.Provider value={ranks}><MarkdownRanksContext.Provider value={markdownRanks}>
     {/* Kit 4: the hidden line a list put in order by hand speaks through (reorder.tsx). A row's window has its own. */}
     <LiveLine><NodeView node={host.tree.root} scope={null} /></LiveLine>
-    {/* The window's Messages that read its row get the names its list was answered with. */}
-    {open && shown ? <MentionsContext.Provider value={open.mentions ?? {}}><WindowView key={open.at} node={shown} row={open.row} from={open.from} onClose={() => setOpen(null)} /></MentionsContext.Provider> : null}
+    {/* The window's Messages that read its row get the names its list was answered with. Kit 5: one over another
+        has an arrow back to it, and the one under it is not seen on a computer meanwhile. */}
+    {shown.map(({ opened, node }, index) => <WindowLevelContext.Provider key={opened.at} value={index + 1}>
+      <MentionsContext.Provider value={opened.mentions ?? {}}>
+        <WindowView node={node} row={opened.row} from={opened.from} back={index ? windowTitle(shown[index - 1]!.node, host.config) : undefined} under={index < shown.length - 1}
+          onClose={() => setOpen(old => windowsAfterClose(old, old.findIndex(one => one.at === opened.at)))} />
+      </MentionsContext.Provider>
+    </WindowLevelContext.Provider>)}
   </MarkdownRanksContext.Provider></MessageRanksContext.Provider></WindowsContext.Provider>;
 }
 
@@ -1040,16 +1054,20 @@ function cellWords(column: Column | undefined, row: unknown, locale: string, men
   return words === PAGE_MISSING_TEXT ? "" : words;
 }
 
-/** A list's or table's Window, when the tree this tab got has it: then its rows open it. */
-function useOpens(props: Record<string, unknown>): string | null {
+/**
+ * A list's or table's Window, when the tree this tab got has it: then its rows open it. Kit 5: `over`, it opens over
+ * the window the list is in (`openerOf`).
+ */
+function useOpener(props: Record<string, unknown>): { id: string; over: boolean } | null {
   const windows = useWindows();
-  return typeof props.opens === "string" && windows.has(props.opens) ? props.opens : null;
+  return openerOf(props, useContext(WindowLevelContext), windows.has);
 }
+const useOpens = (props: Record<string, unknown>): string | null => useOpener(props)?.id ?? null;
 /**
  * A row's press opens its window, unless it was on something of its own in the row (a button, a link, a field). The
  * row's own button (its name, or its first part) is the one the keyboard reaches; it gets the focus back.
  */
-function useRowPress(opens: string | null, row: unknown) {
+function useRowPress(opens: string | null, row: unknown, over = false) {
   const windows = useWindows();
   const mentions = useMentions();
   if (!opens) return undefined;
@@ -1059,7 +1077,7 @@ function useRowPress(opens: string | null, row: unknown) {
     const target = event.target as Element;
     const own = target.closest("a, button, input, select, textarea, label, [role=switch], [role=combobox], [role=radio]");
     if (own && !own.classList.contains("dash-open")) return;
-    windows.open(opens, row, event.currentTarget.querySelector<HTMLElement>(".dash-open"), mentions);
+    windows.open(opens, row, event.currentTarget.querySelector<HTMLElement>(".dash-open"), mentions, over);
   };
 }
 
@@ -1106,7 +1124,7 @@ function TableRows({ node, props, rows, total = rows.length, dim, controlled = f
   const mentions = useMentions();
   const columns = columnsOf(props.columns);
   const numbered = props.numbered === true;
-  const opens = useOpens(props);
+  const opener = useOpener(props), opens = opener?.id ?? null;
   // Kit 4: put in order by hand (reorder.tsx), each row named for its handle by its first column.
   const reorder = useReorder({ rows, keys: rowKeys(rows), spec: reorderSpec(props, rows, controlled, total),
     nameOf: (row, at) => cellWords(columns[0], row, locale, mentions, t("deleted-role"), t("No Access")) || t("Row {at}", { at: at + 1 }) });
@@ -1129,7 +1147,7 @@ function TableRows({ node, props, rows, total = rows.length, dim, controlled = f
         </tr>
       </thead>
       <tbody role="rowgroup" ref={reorder.setBody}>
-        {reorder.rows.map((row, index) => <RowIndexContext.Provider key={keys[index]} value={index}><TableRow node={node} row={row} index={index} columns={columns} numbered={numbered} opens={opens} locale={locale} reorder={reorder} pinRight={pinRight} /></RowIndexContext.Provider>)}
+        {reorder.rows.map((row, index) => <RowIndexContext.Provider key={keys[index]} value={index}><TableRow node={node} row={row} index={index} columns={columns} numbered={numbered} opens={opens} over={opener?.over} locale={locale} reorder={reorder} pinRight={pinRight} /></RowIndexContext.Provider>)}
       </tbody>
     </table>
     {/* A thin bar over the table's foot that shows how far along it is, while it is pointed at or scrolled (index.css). */}
@@ -1255,10 +1273,10 @@ function useScrollMarks(at: RefObject<HTMLElement | null>) {
     return () => { cancelAnimationFrame(frame); observer.disconnect(); };
   }, [at]);
 }
-function TableRow({ node, row, index, columns, numbered, opens, locale, reorder, pinRight }: { node: PageNode; row: unknown; index: number; columns: Column[]; numbered: boolean; opens: string | null; locale: string; reorder: Reorder; pinRight: boolean }) {
+function TableRow({ node, row, index, columns, numbered, opens, over, locale, reorder, pinRight }: { node: PageNode; row: unknown; index: number; columns: Column[]; numbered: boolean; opens: string | null; over?: boolean; locale: string; reorder: Reorder; pinRight: boolean }) {
   const host = usePageHost();
   const { t } = host;
-  const press = useRowPress(opens, row);
+  const press = useRowPress(opens, row, over);
   // The actions column's template keeps its `when` (`(row) => <Button when={row.can_ban} />`). A row that opens a window
   // with nothing in that cell ends on the chevron in its place.
   const acts = useShown(node.row ? [node.row] : [], row).length > 0;
@@ -1288,7 +1306,7 @@ function TableRow({ node, row, index, columns, numbered, opens, locale, reorder,
 function ListRows({ node, props, rows, total = rows.length, dim, controlled = false }: { node: PageNode; props: Record<string, unknown>; rows: unknown[]; total?: number; dim?: boolean; controlled?: boolean }) {
   const { t, locale, config } = usePageHost();
   const mentions = useMentions();
-  const opens = useOpens(props);
+  const opener = useOpener(props), opens = opener?.id ?? null;
   const shape = rowShape(node.row, opens !== null);
   const room = useRef<HTMLUListElement>(null);
   // Kit 3: its rows as cards, 2 or 3 across where the page has the room (`columns`, or a `<Section columns>` around it).
@@ -1304,7 +1322,7 @@ function ListRows({ node, props, rows, total = rows.length, dim, controlled = fa
   return <ul ref={element => { room.current = element; reorder.setBody(element); reorder.setFrame(element); }}
     className={cn("dash-list", cards && `dash-cards dash-cards-${cards}`, shapeClasses(shape), dim && "is-stale", reorder.on && "has-grip")} aria-busy={dim || undefined}>
     <ListColumnsContext.Provider value={undefined}>
-      <PlaceContext.Provider value="row">{reorder.rows.map((row, index) => <RowIndexContext.Provider key={keys[index]} value={index}><RowItem template={node.row} row={row} shape={shape} opens={opens} reorder={reorder} at={index} /></RowIndexContext.Provider>)}</PlaceContext.Provider>
+      <PlaceContext.Provider value="row">{reorder.rows.map((row, index) => <RowIndexContext.Provider key={keys[index]} value={index}><RowItem template={node.row} row={row} shape={shape} opens={opens} over={opener?.over} reorder={reorder} at={index} /></RowIndexContext.Provider>)}</PlaceContext.Provider>
     </ListColumnsContext.Provider>
   </ul>;
 }
@@ -1323,11 +1341,11 @@ function rowWords(template: PageNode | undefined, row: unknown, { config, locale
   return format === "markdown" ? wordsOfMarkdown(words) : words === PAGE_MISSING_TEXT ? "" : words;
 }
 
-function RowItem({ template, row, shape, opens, reorder, at: index }: { template?: PageNode; row: unknown; shape: RowShape; opens: string | null; reorder: Reorder; at: number }) {
+function RowItem({ template, row, shape, opens, over, reorder, at: index }: { template?: PageNode; row: unknown; shape: RowShape; opens: string | null; over?: boolean; reorder: Reorder; at: number }) {
   const scope = { row };
   const parts = rowParts(template);
   const shown = useShown(parts, row);
-  const press = useRowPress(opens, row);
+  const press = useRowPress(opens, row, over);
   const titled = template?.t === "Section" && template.p?.title !== undefined;
   // A titled row's own Buttons, those that show: with none, a row that opens a window ends on the chevron too.
   const titledShown = useShown(titled && template && !isFold(template) ? kidsOf(template) : [], row);
@@ -1458,15 +1476,21 @@ function answerOf(of: PageProp | undefined, data: readonly unknown[], controls: 
  * under it), its body, and the Buttons at its very end as its footer. The head reads only the row, so it is whole at
  * once; the parts with a fetch show their own loading. When every fetch in it is the bot's no in the same words, the
  * words say it once under the head.
+ *
+ * Kit 5: `back`, it is open over the window of that title (spec 2), and `under`, one is open over it. Spec 3: when
+ * its content ends in its one Form, that Form's buttons are its footer's, on the right.
  */
-function WindowView({ node, row, from, onClose }: { node: PageNode; row: unknown; from: HTMLElement | null; onClose: () => void }) {
+function WindowView({ node, row, from, back, under, onClose }: { node: PageNode; row: unknown; from: HTMLElement | null; back?: string; under?: boolean; onClose: () => void }) {
   const host = usePageHost();
-  const title = asText(resolveProps(node, { data: NO_DATA, config: host.config }).title) ?? "";
+  const title = windowTitle(node, host.config);
   const layout = useMemo(() => windowLayout(node.row), [node]);
   return <WindowRowContext.Provider value={{ row }}>
-    <WindowInside node={node} row={row} title={title} layout={layout} from={from} onClose={onClose} />
+    <WindowInside node={node} row={row} title={title} layout={layout} from={from} back={back} under={under} onClose={onClose} />
   </WindowRowContext.Provider>;
 }
+/** A Window's own title: fixed words. */
+const windowTitle = (node: PageNode, config: Readonly<Record<string, unknown>>) => asText(resolveProps(node, { data: NO_DATA, config }).title) ?? "";
+const NO_PARTS: readonly PageNode[] = [];
 
 /** Every `tree.data` index a part reads, at any depth (not in a list's own template, whose row is its own). */
 function readsOf(node: PageNode | undefined, into = new Set<number>()): Set<number> {
@@ -1483,12 +1507,14 @@ function readsOf(node: PageNode | undefined, into = new Set<number>()): Set<numb
   return into;
 }
 
-function WindowInside({ node, row, title, layout, from, onClose }: { node: PageNode; row: unknown; title: string; layout: ReturnType<typeof windowLayout>; from: HTMLElement | null; onClose: () => void }) {
+function WindowInside({ node, row, title, layout, from, back, under, onClose }: { node: PageNode; row: unknown; title: string; layout: ReturnType<typeof windowLayout>; from: HTMLElement | null; back?: string; under?: boolean; onClose: () => void }) {
   const host = usePageHost();
-  const { locale } = host;
+  const { t, locale } = host;
   const scope = { row };
   const sub = useShown(layout.sub, row);
   const foot = useShown(layout.foot, row);
+  // Spec 3: the Form whose buttons are the footer's, while it shows.
+  const form = useShown(layout.form ? [layout.form] : NO_PARTS, row)[0];
   const reads = [...readsOf(node.row)].sort((a, b) => a - b);
   const { states } = host.useData(reads, { row });
   const refusals = reads.map(index => states.get(index)).map(state => (state?.status === "error" ? refusalOf(state.error) : null));
@@ -1510,7 +1536,10 @@ function WindowInside({ node, row, title, layout, from, onClose }: { node: PageN
     ? <div role="alert" className="dash-refuse dash-window-refused"><CircleAlert aria-hidden="true" /><div className="dash-refuse-text"><p>{refused}</p></div></div>
     : <PlaceContext.Provider value="window"><LiveLine><Blocks nodes={layout.body} scope={scope} /></LiveLine></PlaceContext.Provider>;
   const footer = <PlaceContext.Provider value="foot">{foot.map(button => <NodeView key={layout.foot.indexOf(button)} node={button} scope={scope} />)}</PlaceContext.Provider>;
-  return <RowWindow title={title} row={row} from={from} head={head} body={body} foot={refused !== null ? null : footer} buttons={refused !== null ? 0 : foot.length} loading={loading} onClose={onClose} />;
+  const footed = refused === null ? form : undefined;
+  const footedButtons = footed ? formButtons(footed, resolveProps(footed, at), t("Submit"), false, at).length : 0;
+  return <RowWindow title={title} row={row} from={from} head={head} body={body} foot={refused !== null ? null : footer} buttons={refused !== null ? 0 : foot.length}
+    form={footed} formButtons={footedButtons} back={back} under={under} loading={loading} onClose={onClose} />;
 }
 
 function TabsBlock({ tabs, scope, at }: { tabs: PageNode[]; scope: Scope; at: PageResolver }) {

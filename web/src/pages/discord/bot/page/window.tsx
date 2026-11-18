@@ -1,11 +1,12 @@
 import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { ArrowLeft } from "lucide-react";
 import { Dialog as DialogPrimitive } from "radix-ui";
 import { isPageNode, type PageNode } from "@shared/pages";
 import type { PageMentions } from "@/api/pages";
 import { Dialog, DialogOverlay, DialogPortal } from "@/components/ui/dialog";
 import { cn } from "@/lib/utils";
 import { PhoneHeader } from "@/pages/settings/phone-header";
-import { InWindowContext } from "./actions";
+import { InWindowContext, WindowFootContext } from "./actions";
 import { WindowRowContext, usePageHost } from "./host";
 import { isSmall } from "./message";
 import { UnsavedBarRoom } from "./unsaved-bar";
@@ -23,11 +24,41 @@ export interface Windows {
   /**
    * Opens it for a row (a copy is kept: the list under it may reload, page or lose the row). `from` gets focus back.
    * `mentions` (kit 3): the names the row's list was answered with, for a Message in the window that reads the row.
+   * Kit 5: `over`, it opens over the window the row is in, which stays as it is under it; else it is the only one.
    */
-  open(id: string, row: unknown, from: HTMLElement | null, mentions?: PageMentions): void;
+  open(id: string, row: unknown, from: HTMLElement | null, mentions?: PageMentions, over?: boolean): void;
 }
 export const WindowsContext = createContext<Windows>({ has: () => false, open: () => {} });
 export const useWindows = () => useContext(WindowsContext);
+
+/**
+ * Kit 5: how deep what is drawn here is: 0 on the page, 1 in a window opened from it, 2 in a window opened over that
+ * one. A list's `opensOver` opens its window only at 1: a window opened over another opens none (spec 2).
+ */
+export const WindowLevelContext = createContext(0);
+/** The most windows open at once: one from the page, and one over it. */
+export const MOST_WINDOWS = 2;
+
+/**
+ * Which Window a list's rows open, and how (spec 2). `opens` as before kit 5: wherever the list is, that window alone.
+ * Kit 5's `opensOver` (written for a list inside a Window): over the window the list is in, and only in a window
+ * opened from the page; anywhere else it opens nothing, as a tab from before kit 5 reads it.
+ */
+export function openerOf(props: Record<string, unknown>, level: number, has: (id: string) => boolean): { id: string; over: boolean } | null {
+  if (typeof props.opens === "string" && has(props.opens)) return { id: props.opens, over: false };
+  if (level === 1 && typeof props.opensOver === "string" && has(props.opensOver)) return { id: props.opensOver, over: true };
+  return null;
+}
+
+/**
+ * The open windows, bottom first (spec 2): one opened from the page is the only one; one opened over a window goes
+ * on top of it (at most 2, so a third is not opened); closing one closes it and any over it.
+ */
+export function windowsAfterOpen<T>(open: readonly T[], window: T, over: boolean): T[] {
+  if (!over) return [window];
+  return open.length >= 1 && open.length < MOST_WINDOWS ? [...open, window] : [...open];
+}
+export const windowsAfterClose = <T,>(open: readonly T[], at: number): T[] => open.slice(0, Math.max(0, at));
 
 const kidsOf = (node: PageNode | undefined) => (node?.c ?? []).filter(isPageNode);
 /** A Section with no title is only a holder of parts. */
@@ -51,7 +82,14 @@ export function windowsOf(root: PageNode): Map<string, PageNode> {
  *   has no title);
  * - the body: everything else, in order. A part the head shows is not drawn again in the body.
  */
-export interface WindowLayout { head?: PageNode; sub: PageNode[]; body: PageNode[]; foot: PageNode[] }
+export interface WindowLayout {
+  head?: PageNode; sub: PageNode[]; body: PageNode[]; foot: PageNode[];
+  /**
+   * Kit 5 (spec 3): the window's one Form, when it ends the content (or its last Section with no title) before the
+   * footer's Buttons. Its buttons are drawn in the footer, on the right, its own last; the Buttons stay on the left.
+   */
+  form?: PageNode;
+}
 export function windowLayout(content: PageNode | undefined): WindowLayout {
   const parts = !content ? [] : bare(content) ? kidsOf(content) : [content];
   let at = 0;
@@ -78,7 +116,24 @@ export function windowLayout(content: PageNode | undefined): WindowLayout {
       rest = [...rest.slice(0, -1), ...(start ? [{ ...last, c: inner.slice(0, start) }] : [])];
     }
   }
-  return { head, sub, body: rest, foot };
+  const form = footForm(content, rest);
+  return { head, sub, body: rest, foot, ...(form ? { form } : {}) };
+}
+
+/** The Forms in a window's content, not in a list's template (a row's own form is the row's). */
+function formsIn(node: PageNode | undefined, into: PageNode[] = []): PageNode[] {
+  if (!node) return into;
+  if (node.t === "Form") into.push(node);
+  else for (const kid of kidsOf(node)) formsIn(kid, into);
+  return into;
+}
+/** Spec 3: the content's only Form, when it is the body's last part, or the last part of its last Section with no title. */
+function footForm(content: PageNode | undefined, body: readonly PageNode[]): PageNode | undefined {
+  const forms = formsIn(content);
+  if (forms.length !== 1) return undefined;
+  const last = body.at(-1);
+  const end = last && bare(last) ? kidsOf(last).at(-1) : last;
+  return end === forms[0] ? end : undefined;
 }
 
 /** Where the focus can go as a window closes: the row it was opened from, the list it was in, and what names that list. */
@@ -194,9 +249,21 @@ export function liftToFit(box: Pick<HTMLElement, "dataset" | "style" | "offsetHe
  * bottom of its body, over its footer, and its other Buttons and Switches and its close (Escape, the cross, a press
  * outside, a phone's back arrow) are held back (unsaved-guard.tsx, `UnsavedHeld`): the bar turns red and shakes.
  * After Save or Reset everything works again.
+ *
+ * Kit 5: a window that ends in its one Form has that Form's buttons in its footer, on the right, its own last (spec
+ * 3). A window opened over another (spec 2) has an arrow back to it before its title (on a phone, the header's arrow
+ * says so too); Escape, the cross, a press outside and the arrow close it alone, the one under it as it was. Its own
+ * unsaved changes hold its own presses and close; the one under it keeps its edits. Focus goes back to the row it was
+ * opened from, in the window under it.
  */
-export function RowWindow({ title, row, from, head, body, foot, buttons, loading = false, onClose }: {
+export function RowWindow({ title, row, from, head, body, foot, buttons, form, formButtons = 0, back, under = false, loading = false, onClose }: {
   title: string; row: unknown; from: HTMLElement | null; head: ReactNode; body: ReactNode; foot: ReactNode; buttons: number;
+  /** Kit 5 (spec 3): the Form whose buttons are the footer's, on the right, and how many it has. */
+  form?: PageNode; formButtons?: number;
+  /** Kit 5: the title of the window this one is open over: its head and a phone's header have a back arrow to it. */
+  back?: string;
+  /** Kit 5: a window is open over this one. On a computer it is not seen meanwhile, as under a confirm (index.css). */
+  under?: boolean;
   /** Some of what it shows is still coming: while its first data loads it is at least 640px tall (index.css). */
   loading?: boolean; onClose: () => void;
 }) {
@@ -229,11 +296,16 @@ export function RowWindow({ title, row, from, head, body, foot, buttons, loading
   // Where the focus can go back to, found as the window opens, while its row is still in its list.
   const home = useRef<Home>({ row: null, list: null, name: null });
   useLayoutEffect(() => { home.current = homeOf(from); }, [from]);
+  // Kit 5 (spec 3): the footer's place for its Form's buttons, on the right.
+  const [slot, setSlot] = useState<HTMLElement | null>(null);
+  const shown = buttons + (form ? formButtons : 0);
+  const backWords = back !== undefined ? t("Back to {title}", { title: back }) : undefined;
   return <Dialog open onOpenChange={open => { if (!open) close(); }}>
     <DialogPortal>
-      <DialogOverlay className="dash-dim bg-black/70" />
+      {/* Over another window there is still one dim: on a computer the one under it is not seen (index.css). */}
+      <DialogOverlay className={cn("dash-dim bg-black/70", back !== undefined && "is-stacked")} />
       <DialogPrimitive.Content ref={held} aria-describedby={undefined} tabIndex={-1}
-        className={cn("dash-window duration-200 data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:zoom-in-[0.98]", scrolled && "is-scrolled", firstLoad && "is-loading")}
+        className={cn("dash-window duration-200 data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:zoom-in-[0.98]", scrolled && "is-scrolled", firstLoad && "is-loading", under && "is-under")}
         onOpenAutoFocus={event => { event.preventDefault(); box.current?.focus(); }}
         // Escape is not this window's when it comes from something outside it. A confirm or a drop-down opened over it
         // has the focus as soon as it shows, but the dialog makes it the top window only after the next paint: until then
@@ -254,9 +326,13 @@ export function RowWindow({ title, row, from, head, body, foot, buttons, loading
           focusOn(to);
         }}>
         <DialogPrimitive.Title className="sr-only">{title}</DialogPrimitive.Title>
-        <PhoneHeader title={title} back={t("Close window")} onBack={close} className="dash-window-bar bg-card min-[560px]:hidden" />
-        <header className="dash-window-head">{head}</header>
-        <UnsavedGuarded guard={guard}><UnsavedHeld>
+        <PhoneHeader title={title} back={backWords ?? t("Close window")} onBack={close} className="dash-window-bar bg-card min-[560px]:hidden" />
+        <header className={cn("dash-window-head", backWords && "has-back")}>
+          {/* Kit 5: over another window, an arrow back to it before the title (a phone's is in its header). */}
+          {backWords ? <button type="button" className="dash-window-back dash-focus" aria-label={backWords} onClick={close}><ArrowLeft aria-hidden="true" /></button> : null}
+          {head}
+        </header>
+        <UnsavedGuarded guard={guard}><UnsavedHeld><WindowFootContext.Provider value={{ form, slot }}>
           <div className="dash-window-body" onScroll={event => setScrolled(event.currentTarget.scrollTop > 0)}>
             {/* The unsaved changes bar of a Form in it: last in the body, kept at its bottom while the body scrolls. */}
             <UnsavedBarRoom>
@@ -265,12 +341,14 @@ export function RowWindow({ title, row, from, head, body, foot, buttons, loading
               </WindowRowContext.Provider>
             </UnsavedBarRoom>
           </div>
-          {buttons ? <footer className={cn("dash-window-foot", buttons >= 5 && "is-many")}>
+          {shown ? <footer className={cn("dash-window-foot", shown >= 5 && "is-many", form && "has-form", form && !buttons && "is-form-only")}>
             <WindowRowContext.Provider value={{ row }}>
               <InWindowContext.Provider value={true}>{foot}</InWindowContext.Provider>
             </WindowRowContext.Provider>
+            {/* The Form's buttons (and its no, over them), drawn here by the Form (actions.tsx, FormBlock). */}
+            {form ? <div ref={setSlot} className="dash-window-form-acts" /> : null}
           </footer> : null}
-        </UnsavedHeld></UnsavedGuarded>
+        </WindowFootContext.Provider></UnsavedHeld></UnsavedGuarded>
         <DialogPrimitive.Close className="dash-modal-close dash-focus dash-window-x" aria-label={t("Close window")}>
           {/* Discord's cross: thin, 15px across with its round ends, in a 32px place to press (40px on a phone). */}
           <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M1.25 1.25l13.5 13.5m0-13.5l-13.5 13.5" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" /></svg>
