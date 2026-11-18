@@ -314,10 +314,10 @@ export default (
     <Window id="note" title="Note">
       {(row) => (
         <Section>
+          <Text title>{row.title}</Text>
           <Section tone="warning" when={row.flag}>
             <Text>Members said this note didn't help more often than it helped. Check that it's still right, then press Edit note.</Text>
           </Section>
-          <Text title>{row.title}</Text>
           <Text format="markdown">{row.body}</Text>
           <Section columns={1}>
             <Section title="Other ways people ask" fact when={row.also_line}>
