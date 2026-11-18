@@ -140,8 +140,6 @@ export default (
           <Form action={bot.method("streams_settings")} args={{ part: "members" }} submit="Save">
             <Field name="memberAdds" label="Members link their own" type="boolean" default={bot.data("streams_overview").settings.memberAdds}
               hint="Members link their own Twitch channel from the panel. A code in their Twitch bio proves it's theirs." />
-            <Field name="streams_member_role" label="Who may link their own" type="role" showIf={{ key: "memberAdds", equals: true }}
-              default={bot.data("streams_overview").settings.memberRole} hint="Only members with this role, like a Streamer role. Leave it empty for everyone." />
             <Field name="streams_member_channel" label="Members' alerts channel" type="channel" channelTypes={["text", "announcement"]}
               showIf={{ key: "memberAdds", equals: true }} default={bot.data("streams_overview").settings.memberChannel}
               hint="Self-promo usually lives apart from the creator's announcements. Leave it empty for the alerts channel." />
@@ -151,6 +149,13 @@ export default (
             <Field name="memberMature" label="Members' 18+ streams" type="boolean" showIf={{ key: "memberAdds", equals: true }}
               default={bot.data("streams_overview").settings.memberMature} hint="Post members' streams that Twitch marks for mature audiences." />
           </Form>
+          <Section title="Who may link their own" fact when={bot.data("streams_overview").member_role}>
+            <Text format="role">{bot.data("streams_overview").member_role}</Text>
+          </Section>
+          <Section title="Who may link their own" fact when={bot.data("streams_overview").member_role_anyone}>
+            <Text>Anyone</Text>
+          </Section>
+          <Text size="sm" tone="muted" when={bot.data("streams_overview").member_adds}>Change this with the bot's settings command in Discord, which also allows Twitch subscriber and booster roles.</Text>
           <Text tone="muted" when={bot.data("streams_overview").panel_line}>{bot.data("streams_overview").panel_line}</Text>
         </Section>
       </Tab>

@@ -101,7 +101,14 @@ members' streams about, Members' 18+ streams. The four members' settings hide wh
   holds a stand-in) resolves `@name` and `youtube.com/@name`: `channels.list?forHandle`, 1 unit of the key's 10,000 a
   day. Without it, Add channels asks for the channel's ID (YouTube's Share channel → Copy channel ID). A key YouTube
   refuses (400/401/403) answers "The YouTube API key on this bot's page was refused"; the owner replaces it, and the
-  channel ID works meanwhile.
+  channel ID works meanwhile. A server's lookups wait 10 seconds after each form's (`COOLDOWN.handle`): "Wait a few
+  seconds before adding more channels by @name."
+- **A server the owner doesn't run** (`ctx.othersServer`: a public link's server, or a stranger's on the owner's own
+  app) may use at most half of the bot's lists: 10 YouTube channels and 50 Twitch channels (`OTHERS_SHARE`, counted
+  from that server's rows; Twitch's is above LIMITS' 25 a list today). Past it, Add channels says "This server follows
+  10 YouTube channels, the most the bot's owner allows here. Remove one first.", and a member's link "This server
+  follows as many Twitch channels as the bot's owner allows here. Ask the staff." The owner's own servers are as
+  before.
 - **Per event**: 30 seconds and 1,000 platform calls (core keeps 100 back). The fan-out posts in 10 servers in the
   event; the sweep's loops stop with 150 to 300 calls left and go on in the next hour's or next day's sweep.
 - **What a member's link costs**: 1 Twitch read at Check (capped at 20 codes a server an hour, 60 seconds a member),
@@ -161,9 +168,10 @@ reads started failing.
 is no member page. From the top: four tiles (Following, Live now, Members' channels, Needs a look), a Needs a look
 list while something does, the channels live now (each "Live for 2 hours"), and four tabs. Each Needs a look line says
 what's wrong, which streamers (channels whose last alert didn't post in one channel for one reason share a line: "The
-last alerts for Nova, Ari and 2 more didn't post."), and where to fix it in Discord ("open the channel's settings, then
-Permissions, and let the bot's role Send Messages and Embed Links"), with the channel under it and Test alert beside a
-line a test can prove fixed.
+last alerts for Nova, Ari and 2 more didn't post."), and where to fix it in Discord ("In Discord, open that channel's
+settings, then Permissions, and let the bot's role Send Messages and Embed Links."), with the channel under it and Test
+alert beside a line a test can prove fixed. Each channel's test has its own core purpose (`test`, `member-test`), so
+one's success never clears the other's refusals.
 
 - **Channels**: Add channels (the card's form: links one a line, Post their alerts in, Ping for these; greyed, with a
   line saying so, while the server follows 25, and "There's room for 3 more." while fewer than a form's 10 fit), and a
@@ -182,9 +190,11 @@ line a test can prove fixed.
   that Add channels posts it sooner, as one of the server's.
 - **History**: each go-live, end, video, held-back stream (with its title and game, but a title held as against the
   rules is never kept), failed post, rename and Twitch "can't find it", newest first, from the log below.
-- **Settings**: every server setting of the module (two forms: alerts, and members' channels with the four member
+- **Settings**: every server setting of the module (two forms: alerts, and members' channels with the member
   settings shown only while Members link their own is on), a live preview of the Live message, Make a ping role and
-  Test alert. Who gets pinged is A role or No role (the Ping role picker shows for A role; `pingMode`, not a setting),
+  Test alert. Who may link their own is shown, not changed (the page's role picker never offers a role Discord
+  manages, and Twitch Subscriber or Server Booster is a right pick there): it changes with /settings in Discord, and
+  `streams_settings` refuses it ("Change this in Discord."). Who gets pinged is A role or No role (the Ping role picker shows for A role; `pingMode`, not a setting),
   with a line saying how many channels have their own ping role, which it doesn't change. Bot-wide switches
   (config.ts) aren't here: the owner changes them through camel-builder.
 
@@ -192,8 +202,8 @@ Everything is read from the shared store (`ctx.shared`), filtered by the page's 
 server's rows, so a handler never uses `rowsFor`, `anyFollow`, `followedKeys`, `staleLive` or `knownName`. A row id is
 `platform:key` (`twitch:sam_plays`, `youtube:UC…`); one that isn't this server's reads "That channel isn't on the list
 any more.", as one that never existed. Data handlers make no Discord call (`core.problems` gives each problem's channel
-as an id, which the page names; without an alerts channel no line offers Test alert, as only a read could name the
-system channel it posts in). Names, titles and games are Twitch's and YouTube's words:
+as an id, which the page names; without an alerts channel only a line about the members' own channel offers Test
+alert, as only a read could name the system channel the test posts in). Names, titles and games are Twitch's and YouTube's words:
 cleaned of control and bidi characters, Discord markup and long ids, and cut. Avatars aren't sent (a page shows only
 Discord's pictures).
 
@@ -257,7 +267,7 @@ Methods (all `needs` Manage Server; done words in `{ done }`, refusals in `PAGE`
 - `streams_settings`: `part` (alerts, members) and that form's fields. What /settings does: each value checked as
   /settings checks it (`core.checkSetting`), `core.setSetting` for each one that changed, then `onSettingsChanged` (the
   module's `settingsChanged`). An emptied text is its default, an emptied channel or role none. `pingMode` none saves
-  no ping role, and role without one is refused. The members' four stay as they are while Members link their own is off.
+  no ping role, and role without one is refused. The member settings stay as they are while Members link their own is off.
 
 Every channel and role a method takes is checked by the method to be this server's (rulings, A as changed for
 character's security finding): the page API checks a picker's value only where the bot's page declares that Field, and

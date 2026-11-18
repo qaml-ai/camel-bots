@@ -4,9 +4,9 @@
 // in place and answers with a private line.
 import type { CommandEvent, Ctx, InteractionEvent, LayoutMessage } from "camel-bots";
 import { errorText, joinList, privately, type GeneralKey } from "../core/index.ts";
-import { COOLDOWN, LIMITS, NOTIFY_ME, PING_EVERYONE, TWITCH } from "./config.ts";
+import { COOLDOWN, LIMITS, NOTIFY_ME, OTHERS_SHARE, PING_EVERYONE, TWITCH } from "./config.ts";
 import type { SETTINGS, StreamsCore, StreamsSettings } from "./settings.ts";
-import { counts, deleteRow, getRow, newRow, saveRow, serverRows, type Channel, type Platform } from "./store.ts";
+import { counts, deleteRow, getRow, newRow, overShare, saveRow, serverRows, type Channel, type Platform } from "./store.ts";
 import { stopHearing, systemChannel, twitchTrouble } from "./deliver.ts";
 import { checkPingRole, joinRole, namesOf, readRoles, saveJoinRole } from "./pings.ts";
 import { channelOfHandle, startWatching, syncWatch } from "./youtube.ts";
@@ -173,6 +173,9 @@ async function addLink(ctx: Ctx, core: StreamsCore, form: Form, text: string, de
     if (wasMember) return { text: `**${safe(existing.name, 60)}** was a member's channel. It's one of the server's channels now.` };
     return platform === "twitch" ? { twitch: safe(existing.name, 60) } : { text: `Following **${safe(existing.name, 60)}** on YouTube. New videos go to ${destination}, usually within 15 minutes.` };
   }
+  if (await overShare(ctx, form.guild, platform)) {
+    return { text: `This server follows ${OTHERS_SHARE[platform]} ${platform === "twitch" ? "Twitch" : "YouTube"} channels, the most the bot's owner allows here. Remove one first.` };
+  }
   if (platform === "twitch") return addTwitch(ctx, form, key, own);
   const watched = await startWatching(ctx, key);
   if ("refused" in watched) return { text: watched.refused, ...(/the most camel allows/.test(watched.refused) ? { stop: true as const } : {}) };
@@ -283,6 +286,7 @@ export async function runTest(ctx: Ctx, core: StreamsCore, guild: string): Promi
   const shared = TWITCH && settings.memberAdds && !members ? ["member-live"] : [];
   const posts = [await testPost(ctx, core, guild, alerts, view, ["live", ...shared], "alerts")];
   if (members) posts.push(await testPost(ctx, core, guild, members, { ...view, notifyRole: null }, ["member-live"], "members"));
+  // Each channel's test has its own purpose, so core counts their refusals apart: one's success clears only its own.
   const good = posts.flatMap(post => (post.ok && post.channel ? [post.channel] : []));
   if (good.length) await markTested(ctx, guild, good, Date.now());
   const role = settings.pingRole;
@@ -298,7 +302,7 @@ export async function testChannels(ctx: Ctx, guild: string, settings: StreamsSet
 }
 async function testPost(ctx: Ctx, core: StreamsCore, guild: string, channel: string | null, view: AlertView, purposes: string[], to: TestPost["to"]): Promise<TestPost> {
   if (!channel) return { to, channel, ok: false, problem: "no_channel" };
-  const posted = await core.post({ guild, channel, purpose: "test" }, liveAlert(view));
+  const posted = await core.post({ guild, channel, purpose: to === "members" ? "member-test" : "test" }, liveAlert(view));
   if (!posted.ok) return { to, channel, ok: false, problem: posted.problem, text: posted.text };
   // It works there now: an alert's old refusal in this channel is cleared. One about another channel (a channel's own)
   // stays, as the test didn't post there.

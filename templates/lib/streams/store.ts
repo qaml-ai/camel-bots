@@ -2,6 +2,7 @@
 // id), with its own destination and ping role, and its current or last stream and alert. A change to a row is made on
 // the row object, then saved whole with `saveRow` (one statement). ctx.shared.kv keeps the rest (youtube.ts, members.ts).
 import type { Ctx } from "camel-bots";
+import { OTHERS_SHARE } from "./config.ts";
 
 export const MIGRATIONS = [
   `create table if not exists streams_channels (guild_id text not null, platform text not null, key text not null, ext_id text,
@@ -100,6 +101,17 @@ export async function counts(ctx: Ctx, guild: string): Promise<{ server: number;
   const [row] = await ctx.shared.sql.query<{ server: number; members: number }>(
     "select coalesce(sum(source <> 'member' and state <> 'blocked'), 0) as server, coalesce(sum(source = 'member' and state = 'on'), 0) as members from streams_channels where guild_id = ?", guild);
   return row ?? { server: 0, members: 0 };
+}
+
+/**
+ * Whether a server the bot's owner doesn't run follows its share of a platform already (OTHERS_SHARE), so it may add no
+ * more. A blocked row follows nothing. `othersServer` is camel's (cast until the SDK's types have it).
+ */
+export async function overShare(ctx: Ctx, guild: string, platform: Platform): Promise<boolean> {
+  if (!(ctx as Ctx & { othersServer?: boolean }).othersServer) return false;
+  const [row] = await ctx.shared.sql.query<{ n: number }>(
+    "select count(*) as n from streams_channels where guild_id = ? and platform = ? and state <> 'blocked'", guild, platform);
+  return Number(row?.n ?? 0) >= OTHERS_SHARE[platform];
 }
 
 /** Whether any server following a YouTube channel posts its Shorts (so the bot watches its Shorts feed). */

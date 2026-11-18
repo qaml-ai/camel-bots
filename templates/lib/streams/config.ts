@@ -27,6 +27,12 @@ export const TITLE_CHECK = true;
 
 /** Server channels and members' channels a server, and links one Add channels form takes. */
 export const LIMITS = { server: 25, members: 25, perForm: 10 } as const;
+/**
+ * A server the bot's owner doesn't run (`ctx.othersServer`: a public link's, or a stranger's on the owner's own app) may
+ * use at most half of what camel lets the bot follow: 20 YouTube feeds a bot and 100 Twitch channels a bot (README,
+ * "Keys, requests and limits"), counted from that server's own rows. Twitch's 50 is above LIMITS' 25 a list today.
+ */
+export const OTHERS_SHARE = { youtube: 10, twitch: 50 } as const;
 /** Twitch stream types that post: add "rerun" or "premiere" to post those too. */
 export const TWITCH_TYPES: readonly string[] = ["live"];
 export const COLORS = { twitch: 0x9146ff, youtube: 0xff0033, ended: 0x4f545c } as const;

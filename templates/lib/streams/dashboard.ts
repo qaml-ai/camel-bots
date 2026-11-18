@@ -178,9 +178,9 @@ async function noticesOf(state: State, problems: Awaited<ReturnType<StreamsCore[
     // A kind of alert that failed is said by the channels whose last alert did: they name the streamers.
     if (((purpose === "live" || purpose === "member-live") && failing("twitch")) || (purpose === "video" && failing("youtube"))) continue;
     // A test clears these three (runTest), when it posts in their channel.
-    const test = ["live", "member-live", "test"].includes(purpose) && (kind === "other" || TESTABLE.includes(kind)) && (channel ? state.testsIn(channel) : Boolean(settings.channel));
+    const test = ["live", "member-live", "test", "member-test"].includes(purpose) && (kind === "other" || TESTABLE.includes(kind)) && (channel ? state.testsIn(channel) : Boolean(settings.channel));
     const pick: ChannelPick = channel && channel === settings.memberChannel ? "members" : !channel || channel === settings.channel ? "alerts" : "any";
-    const line = ["live", "member-live", "video", "test", "panel"].includes(purpose) ? PAGE.postProblem(purpose, kind, plain(text), { test, pick })
+    const line = ["live", "member-live", "video", "test", "member-test", "panel"].includes(purpose) ? PAGE.postProblem(purpose, kind, plain(text), { test, pick })
       : plain(text) || (purpose === "ping-role" ? PAGE.pingRole : purpose === "notify-role" ? PAGE.notifyRole : PAGE.otherProblem);
     if (!server.some(found => found.line === line)) server.push({ id: `problem:${purpose}`, line, ...(channel ? { channel_id: channel } : {}), ...(test ? { can_test: true } : {}) });
   }
@@ -200,6 +200,8 @@ async function overview(_args: Args, who: PageCaller, ctx: Ctx, core: StreamsCor
     live: live.length, trouble: server.length + channels.length, own_trouble: own.filter(row => state.trouble(row)).length,
     held: members.filter(row => row.state === "on" && row.skipped).length,
     own_hint: PAGE.of(LIMITS.server), members_hint: PAGE.of(LIMITS.members), twitch_on: TWITCH, member_adds: settings.memberAdds,
+    // Who may link their own, shown, not changed, while members link their own.
+    ...(TWITCH && settings.memberAdds ? settings.memberRole ? { member_role: settings.memberRole } : { member_role_anyone: true } : {}),
     can_make_role: NOTIFY_ME && (!settings.pingRole || settings.pingRole !== made), notices: shown,
     full: left <= 0, ...(left <= 0 ? { room_line: PAGE.full } : left < LIMITS.perForm ? { room_line: PAGE.room(left) } : {}),
     ...(TWITCH ? { members_line: settings.memberAdds ? PAGE.membersOn : PAGE.membersOff } : {}),
@@ -400,8 +402,8 @@ async function run(args: Args, who: PageCaller, ctx: Ctx, core: StreamsCore) {
   const after = await noticeIds(ctx, core, guild), fixed = before.testable.filter(id => !after.all.has(id)).length;
   const alerts = result.posts.find(post => post.to === "alerts")!, members = result.posts.find(post => post.to === "members"), role = result.role;
   return { done: shortText([
-    alerts.ok ? PAGE.tested(Boolean(members?.ok)) : PAGE.testFailed(alerts.channel === null ? "no_channel" : alerts.problem ?? "other"),
-    members && !members.ok ? PAGE.membersTestFailed(members.problem ?? "other") : !alerts.ok && members?.ok ? PAGE.membersTested : "",
+    alerts.ok ? PAGE.tested(Boolean(members?.ok)) : PAGE.testFailed(alerts.channel === null ? "no_channel" : alerts.problem ?? "other", Boolean(members?.ok)),
+    members && !members.ok ? PAGE.membersTestFailed(members.problem ?? "other") : "",
     fixed ? PAGE.fixed(fixed) : "",
     !role ? PING_EVERYONE ? "" : PAGE.testedRole.none : role.deleted ? PAGE.testedRole.deleted : role.warning ? PAGE.testedRole.unpingable : PAGE.testedRole.ok,
   ].filter(Boolean).join(" ")) };
@@ -415,11 +417,15 @@ async function settings(args: Args, who: PageCaller, ctx: Ctx, core: StreamsCore
   if (part === "members" && !TWITCH) who.refuse(PAGE.reload);
   const current = await core.settings(guild);
   if (args.memberAdds !== undefined && typeof args.memberAdds !== "boolean") who.refuse(PAGE.reload);
+  // Who may link their own is only checked, never given, so a role Discord manages (Twitch Subscriber, Server Booster)
+  // is a right pick there, which the page's role picker never offers or accepts: it's changed in Discord (/settings),
+  // and the page shows it.
+  if (args.streams_member_role !== undefined) who.refuse(PAGE.memberRoleInDiscord);
   // Who gets pinged: Nobody, or A role, which then needs one.
   const mode = args.pingMode === undefined ? undefined : choice(args.pingMode, ["role", "none"] as const, who);
   if (mode === "role" && args.streams_ping_role === undefined) who.refuse(PAGE.pickPingRole);
   const keys: SettingKey[] = part === "alerts" ? ["channel", "pingRole", "liveMessage", "videoMessage", "ended", "quietFor", "shorts"]
-    : (args.memberAdds ?? current.memberAdds) ? ["memberAdds", "memberRole", "memberChannel", "memberTopic", "memberMature"] : ["memberAdds"];
+    : (args.memberAdds ?? current.memberAdds) ? ["memberAdds", "memberChannel", "memberTopic", "memberMature"] : ["memberAdds"];
   const values: Partial<Record<SettingKey, unknown>> = {}, changed: SettingKey[] = [];
   for (const key of keys) {
     // The form leaves out an emptied field: a channel or role is then none and a text its default ("" reads so), while a
@@ -461,8 +467,10 @@ const defaultSettings: Record<string, string | number | boolean> = Object.fromEn
   .flatMap(([key, setting]) => "default" in setting ? [[key, setting.default]] : []));
 const overviewCounts = fields(integer, "own own_max members members_max live trouble own_trouble held");
 const overviewFlags = fields(boolean, "twitch_on member_adds can_make_role full");
+const overviewMaybe: Record<string, JsonSchema> = { ...fields(string, "own_hint members_hint role_line own_ping_line panel_line room_line members_line member_role"),
+  member_role_anyone: boolean };
 const overviewOutput: JsonSchema = object({ ...overviewCounts, ...overviewFlags,
-  ...fields(string, "own_hint members_hint role_line own_ping_line panel_line room_line members_line"), ping_mode: oneOf("role", "none"),
+  ...overviewMaybe, ping_mode: oneOf("role", "none"),
   notices: array(noticeRow), live_now: array(liveRow), settings: settingsSchema },
   [...Object.keys(overviewCounts), ...Object.keys(overviewFlags), "own_hint", "members_hint", "ping_mode", "notices", "live_now", "settings"]);
 
