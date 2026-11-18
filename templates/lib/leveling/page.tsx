@@ -52,6 +52,7 @@ export default (
           )}
         </Table>
         <Text tone="muted" when={bot.data("leveling_admin", { view: "rewards" }).missing_line}>{bot.data("leveling_admin", { view: "rewards" }).missing_line}</Text>
+        <Text tone="muted" when={bot.data("leveling_admin", { view: "rewards" }).check_line}>{bot.data("leveling_admin", { view: "rewards" }).check_line}</Text>
         <Text tone="muted" when={bot.data("leveling_admin", { view: "rewards" }).full_line}>{bot.data("leveling_admin", { view: "rewards" }).full_line}</Text>
         <Button action={bot.method("leveling_reward")} args={{ action: "add" }} label="Add a reward"
           when={bot.data("leveling_admin", { view: "rewards" }).can_edit} disabled={bot.data("leveling_admin", { view: "rewards" }).full}
@@ -61,7 +62,7 @@ export default (
           <Field name="level" label="Level" type="number" min={1} max={1000} required />
           <Field name="leveling_role" label="Role" type="role" required />
         </Button>
-        <Form action={bot.method("leveling_settings")} args={{ what: "rewards" }} submit="Save">
+        <Form action={bot.method("leveling_settings")} args={{ what: "rewards", was: bot.data("leveling_admin", { view: "rewards" }).was.rewards }} submit="Save">
           <Field name="rewardMode" label="Reward roles kept" type="select" default={bot.data("leveling_admin", { view: "rewards" }).rewardMode}
             choices={[{ label: "Every reward role earned", value: "stack" }, { label: "Only the highest reward role", value: "replace" }]} />
         </Form>
@@ -86,7 +87,7 @@ export default (
           </Form>
         </Section>
         <Section title="Earning XP">
-          <Form action={bot.method("leveling_settings")} args={{ what: "earning" }} submit="Save">
+          <Form action={bot.method("leveling_settings")} args={{ what: "earning", was: bot.data("leveling_admin", { view: "settings" }).was.earning }} submit="Save">
             <Field name="xpMin" label="Least XP a message" type="number" min={1} max={1000} required default={bot.data("leveling_admin", { view: "settings" }).xpMin} />
             <Field name="xpMax" label="Most XP a message" type="number" min={1} max={1000} required default={bot.data("leveling_admin", { view: "settings" }).xpMax} />
             <Field name="leveling_cooldown" label="XP cooldown" type="duration" min={0} max={3600000} required hint="After earning XP, how long until a message earns more."
@@ -121,7 +122,7 @@ export default (
         <Switch label="Level-up messages" value={bot.data("leveling_admin", { view: "settings" }).announce} action={bot.method("leveling_settings")}
           args={{ what: "announce" }} name="announce" hint="Say so when someone reaches a new level." />
         <Text tone="muted" when={bot.data("leveling_admin", { view: "settings" }).announce_line}>{bot.data("leveling_admin", { view: "settings" }).announce_line}</Text>
-        <Form action={bot.method("leveling_settings")} args={{ what: "messages" }} submit="Save">
+        <Form action={bot.method("leveling_settings")} args={{ what: "messages", was: bot.data("leveling_admin", { view: "settings" }).was.messages }} submit="Save">
           <Field name="announceLevels" label="Which levels get a message" type="select" default={bot.data("leveling_admin", { view: "settings" }).announceLevels}
             choices={[{ label: "Every level", value: "every" }, { label: "Every 5 levels", value: "five" }, { label: "Only levels with a reward role", value: "rewards" }]} />
           <Field name="message" label="Level-up message" type="text" multiline max={300} hint="{user} mentions them, {name} is their name, {level} the new level."

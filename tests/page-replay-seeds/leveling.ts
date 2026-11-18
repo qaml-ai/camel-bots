@@ -22,13 +22,18 @@ const ROLES: Array<{ id: string; name: string; color: number }> = [
 const CHANNELS: Record<string, string> = { [IDS.general]: "general", [IDS.levels]: "level-ups", [IDS.spam]: "bot-spam" };
 
 const names = new Map<string, string>();
-let patched = false;
-/** The test server as this seed has it: its members' names, and the rewards' roles below the bot's. */
-function serverOf() {
-  if (patched) return;
-  patched = true;
+/**
+ * The test server as this seed has it, for this rig's recording only: its members' names, and the rewards' roles below
+ * the bot's. Put back when the rig closes, so a seed recorded after it in the same run reads its own server.
+ */
+function serverOf(rig: TemplateRig) {
   const host = RecordingDiscordHost.prototype;
   const { fetchMember, listRoles, listChannels } = host;
+  const close = rig.close.bind(rig);
+  rig.close = () => {
+    Object.assign(host, { fetchMember, listRoles, listChannels });
+    close();
+  };
   host.fetchMember = async function (guild, user) {
     const member = await fetchMember.call(this, guild, user);
     const name = guild === GUILD ? names.get(user) : undefined;
@@ -49,10 +54,17 @@ function serverOf() {
 const replay: ReplaySeed = {
   module: "leveling",
   async seed(rig: TemplateRig) {
-    serverOf();
+    serverOf(rig);
     await seedServer(rig);
     for (const row of rig.query<{ user_id: string; name: string }>("select user_id, name from leveling_members where guild_id = ? and name != ''", GUILD)) names.set(row.user_id, row.name);
     const [top, second] = rig.query<{ user_id: string }>("select user_id from leveling_members where guild_id = ? and left_at = 0 and xp > 0 order by xp desc, user_id limit 2", GUILD);
+    // Each settings form sends what it opened with (`was`), as the page binds it from leveling_admin.
+    const opened = async (view: "settings" | "rewards") => {
+      const run = await rig.pageAs("owner", "data", "leveling_admin", { view });
+      if (!run.outcome.ok) throw new Error(`leveling_admin ${view}: ${run.outcome.reason}: ${run.outcome.error}`);
+      return (run.outcome.result as { was: Record<string, Record<string, unknown>> }).was;
+    };
+    const { earning, messages } = await opened("settings"), { rewards } = await opened("rewards");
     return {
       extra: [{ name: "leveling_board", args: { view: "top", page: 1, limit: 25, q: "mika" } }],
       names: {
@@ -69,11 +81,11 @@ const replay: ReplaySeed = {
         { method: "leveling_reward", args: { action: "change", level: 10, leveling_role: CHATTERBOX } },
         { method: "leveling_reward", args: { action: "remove", level: 1 } },
         { method: "leveling_settings", args: {
-          what: "earning", xpMin: 20, xpMax: 30, leveling_cooldown: 60_000, leveling_bonusRoles: [BOOSTER], bonusMultiplier: 2, leveling_ignoredChannels: [IDS.spam], leveling_ignoredRoles: [],
+          what: "earning", was: earning, xpMin: 20, xpMax: 30, leveling_cooldown: 60_000, leveling_bonusRoles: [BOOSTER], bonusMultiplier: 2, leveling_ignoredChannels: [IDS.spam], leveling_ignoredRoles: [],
         } },
-        { method: "leveling_settings", args: { what: "messages", announceLevels: "five", message: "GG {user}, you reached level {level}!", leveling_channel: IDS.levels } },
+        { method: "leveling_settings", args: { what: "messages", was: messages, announceLevels: "five", message: "GG {user}, you reached level {level}!", leveling_channel: IDS.levels } },
         { method: "leveling_settings", args: { what: "announce", announce: false } },
-        { method: "leveling_settings", args: { what: "rewards", rewardMode: "replace" } },
+        { method: "leveling_settings", args: { what: "rewards", was: rewards, rewardMode: "replace" } },
         { method: "leveling_settings", args: { what: "recheck" } },
         { method: "leveling_xp", args: { action: "everyone" } },
       ],

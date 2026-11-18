@@ -7,7 +7,7 @@ import assert from "node:assert/strict";
 import { after, before, describe, test } from "node:test";
 import { PAGE, TEXT, WALK_ROLES_A_RUN, say } from "../templates/lib/leveling/config.ts";
 import { IDS, PAGE_PEOPLE, type PagePerson, type Run, type TemplateRig } from "./template-harness.ts";
-import { act, NAMES, plainWords, read, refused, rigWith, ROLES, skip, stateOf, strings, type Answer } from "./templates-leveling-page-rig.ts";
+import { act, NAMES, plainWords, read, refused, rigWith, ROLES, save, skip, stateOf, strings, type Answer } from "./templates-leveling-page-rig.ts";
 import { ADA_XP, BO_XP, ODD, ON_BOARD, REWARDS, seed } from "./templates-leveling-page-seed.ts";
 
 const A = IDS.guildA, B = IDS.guildB, BEA = "800000000000000001";
@@ -205,7 +205,7 @@ for (const storage of ["bot", "server"] as const) describe(`leveling page permis
     assert.deepEqual(problems(B), []);
     assert.deepEqual(walkAndProblem(B).map(row => row.key), [`leveling:walk:${B}`]);
     assert.deepEqual([walkAndProblem(A), problems(A), timerA()], [walkA, problemsA, scheduled]);
-    assert.equal((await act(rig, "settings", { what: "earning", xpMin: 7, xpMax: 7 }, "otherServer")).done, PAGE.saved);
+    assert.equal((await save(rig, "earning", { xpMin: 7, xpMax: 7 }, "otherServer")).done, PAGE.saved);
     assert.equal((await read(rig, "board", { view: "card" }, "otherServer")).how_line, "Each message earns 7 XP, at most once a minute.");
     assert.equal(stateOf(rig, A), beforeA);
     assert.deepEqual(await read(rig, "board", { view: "top", q: "Bea" }), { total: 0, rows: [] });

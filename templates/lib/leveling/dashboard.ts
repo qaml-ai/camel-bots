@@ -1,7 +1,7 @@
 // Leveling's dashboard reads and actions. The members' read shows what /rank and /leaderboard show anyone in the
 // server, and asks Discord nothing. Staff reads need Manage Server; every action is asked fresh (rewards take Manage
 // Roles too) and calls the same plain functions as the commands (admin.ts, walk.ts). config.ts keeps the words (PAGE).
-import type { Ctx, JsonSchema } from "camel-bots";
+import type { Ctx, Json, JsonSchema } from "camel-bots";
 import { escapeMarkdown, fillTemplate, fitText, formatNumber, plural, userMention, type ModuleUi, type PageCaller } from "../core/index.ts";
 import { MAX_REWARDS, MAX_XP, PAGE, TEXT, WALK_ROLES_A_RUN, say } from "./config.ts";
 import { SETTINGS, type LevelingCore } from "./settings.ts";
@@ -159,15 +159,25 @@ async function board(args: Args, who: PageCaller, ctx: Ctx, core: LevelingCore) 
 
 // ── What staff read ──
 
+/**
+ * A form's settings as saved (`was`), which the form sends back as what it opened with: each key the form has, as its
+ * Field's default shows it (an unset channel left out, as the Field opens empty).
+ */
+function openedOf(settings: Readonly<Partial<Record<Key, unknown>>>, keys: readonly Key[]): Record<string, Json> {
+  return Object.fromEntries(keys.flatMap(key => (settings[key] === null || settings[key] === undefined ? [] : [[key, settings[key] as Json]])));
+}
+
 /** The settings as saved, and the last refused level-up message (post()'s problem, as /settings shows it). */
 async function settingsView(who: PageCaller, core: LevelingCore) {
   const s = await core.settings(who.guild.id);
   const refused = (await core.problems(who.guild.id)).find(problem => problem.purpose === "level-up");
+  const all = s as Record<Key, unknown>;
   return {
     ...(refused ? { problem_line: refused.text } : {}), ...(refused?.channel ? { problem_channel: refused.channel } : {}),
     announce: s.announce, announceLevels: s.announceLevels, message: s.message, cooldown: s.cooldown, xpMin: s.xpMin, xpMax: s.xpMax,
     ...(s.channel ? { channel: s.channel } : {}), rewardMode: s.rewardMode, bonusRoles: s.bonusRoles, bonusMultiplier: s.bonusMultiplier,
     ignoredChannels: s.ignoredChannels, ignoredRoles: s.ignoredRoles, channels_line: PAGE.channels, ...(s.announce ? {} : { announce_line: PAGE.announceOff }),
+    was: { earning: openedOf(all, PARTS.earning), messages: openedOf(all, PARTS.messages) },
   };
 }
 
@@ -181,19 +191,24 @@ async function statsView(who: PageCaller, ctx: Ctx) {
   return { members, active_week: week, left_kept: gone, reset_line: reset, can_reset: resettable > 0 };
 }
 
-/** What Rewards shows staff: whether they may change rewards (Manage Roles, asked once), the walk, Recheck. */
+/**
+ * What Rewards shows staff: whether they may change rewards (Manage Roles, asked once), the walk, Recheck. The missing
+ * line only when Discord says they lack it; when the read fails (a rate limit, say), a line saying so instead.
+ */
 async function rewardsView(who: PageCaller, ctx: Ctx, core: LevelingCore) {
   const guild = who.guild.id, rewards = await listRewards(ctx, guild), settings = await core.settings(guild);
   // ctx.kv answers a missing key with undefined.
   const walk = await ctx.kv.get<Walk>(`leveling:walk:${guild}`) ?? null;
   const refused = walk?.phase === "walk" && await ctx.kv.get(`leveling:role-problem:${guild}`) != null;
-  const can_edit = await who.can("manageServer", "manageRoles").catch(() => false), full = rewards.length >= MAX_REWARDS;
+  const asked = await who.can("manageServer", "manageRoles").then(can => (can ? "yes" as const : "no" as const), () => "failed" as const);
+  const can_edit = asked === "yes", full = rewards.length >= MAX_REWARDS;
   const walk_line = !walk ? "" : walk.phase === "zero" ? PAGE.zeroing : walk.phase === "clean" ? PAGE.cleaning : refused ? PAGE.held : say(PAGE.walking, { rate: WALK_ROLES_A_RUN });
   const can_recheck = rewards.length > 0 || walk !== null;
   return {
     can_edit, full, rewardMode: settings.rewardMode, can_recheck,
-    ...(can_edit ? full ? { full_line: say(PAGE.full, { max: MAX_REWARDS }) } : {} : { missing_line: PAGE.needRoles }),
+    ...(can_edit ? full ? { full_line: say(PAGE.full, { max: MAX_REWARDS }) } : {} : asked === "no" ? { missing_line: PAGE.needRoles } : { check_line: PAGE.cantCheck }),
     ...(walk_line ? { walk_line } : {}), ...(can_recheck ? { recheck_line: PAGE.recheckLine } : {}),
+    was: { rewards: openedOf(settings as Record<Key, unknown>, PARTS.rewards) },
   };
 }
 
@@ -325,10 +340,32 @@ function emptyOf(key: Key): unknown {
   return setting.default;
 }
 
+const same = (a: unknown, b: unknown) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
+
 /**
- * A settings form saved, as /settings saves: each value checked by /settings' checks (and a picked channel or role
- * checked as this server's, core.checkSettingIn), core.setSetting for each one that
- * changed, then the module's settingsChanged with those keys. Or Check reward roles: /settings' Recheck.
+ * What a form opened with (`was`: its part of the admin answer's `was`, which its Fields' defaults come from), or a
+ * refusal in the page's reload words when it isn't an object of that form's settings only.
+ */
+function openedWith(value: unknown, keys: readonly Key[], who: PageCaller): Partial<Record<Key, unknown>> {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return who.refuse(PAGE.reload);
+  if (Object.keys(value).some(name => !(keys as readonly string[]).includes(name))) who.refuse(PAGE.reload);
+  return value as Partial<Record<Key, unknown>>;
+}
+
+/** A setting as the form opened with it, read as a sent value is: one it doesn't hold opened empty (emptyOf). */
+function opened(core: LevelingCore, key: Key, value: unknown): unknown {
+  if (value === undefined) return emptyOf(key);
+  const read = core.checkSetting(key, value);
+  return read.ok ? read.value : value;
+}
+
+/**
+ * A settings form saved, as /settings saves: each value checked by /settings' checks (core.checkSetting), then only the
+ * ones the person changed: a value that differs from what the form opened with (`was`), so a tab opened before a
+ * change in /settings or another tab never puts an old value back. Of those, one that differs from what is stored now
+ * is checked as this server's when it is a channel or a role (core.checkSettingIn: one read for channels, one for
+ * roles, only then) and saved with core.setSetting, then the module's settingsChanged with those keys. The switch sends
+ * the one value it turns to, and no `was`. Or Check reward roles: /settings' Recheck.
  */
 async function saveSettings(args: Args, who: PageCaller, ctx: Ctx, core: LevelingCore) {
   const what = choice(args.what, ["earning", "messages", "announce", "rewards", "recheck"] as const, who), guild = who.guild.id;
@@ -338,23 +375,33 @@ async function saveSettings(args: Args, who: PageCaller, ctx: Ctx, core: Levelin
     const said = await recheck(guild, ROLE_PROBLEM, ctx, core);
     return { done: said === TEXT.recheckPost ? PAGE.nothingToCheck : said };
   }
-  const keys: readonly Key[] = PARTS[what];
+  const keys: readonly Key[] = PARTS[what], form = what !== "announce";
   // Only this form's settings: another form's field is never taken.
-  if (Object.keys(args).some(name => name !== "what" && !keys.some(key => fieldOf(key) === name))) who.refuse(PAGE.reload);
+  if (Object.keys(args).some(name => name !== "what" && !(form && name === "was") && !keys.some(key => fieldOf(key) === name))) who.refuse(PAGE.reload);
+  const was = form ? openedWith(args.was, keys, who) : null;
   const now = await core.settings(guild) as Record<Key, unknown>;
   const values = new Map<Key, unknown>();
+  let touched = !form;
   for (const key of keys) {
-    const sent = args[fieldOf(key)];
+    const sent = args[fieldOf(key)], value = sent === undefined ? emptyOf(key) : sent;
+    const shape = core.checkSetting(key, value);
+    if (!shape.ok) who.refuse(shape.words);
+    // Left as the form opened with it: never saved or checked, even where the setting moved since.
+    if (was && same(shape.value, opened(core, key, was[key]))) continue;
+    touched = true;
+    if (same(shape.value, now[key])) continue;
     // checkSettingIn: a channel or role must be this server's (one read for channels, one for roles); the rest as /settings.
-    const checked = await core.checkSettingIn(guild, key, sent === undefined ? emptyOf(key) : sent);
+    const checked = await core.checkSettingIn(guild, key, value);
     if (!checked.ok) who.refuse(checked.words);
-    if (JSON.stringify(checked.value) !== JSON.stringify(now[key])) values.set(key, checked.value);
+    values.set(key, checked.value);
   }
   for (const [key, value] of values) await core.setSetting(guild, key, value as never);
   const changed = [...values.keys()];
   if (changed.length) await settingsChanged(guild, changed, ctx, core);
   if (what === "announce") return { done: (values.get("announce") ?? now.announce) ? PAGE.announceOn : PAGE.announceOffDone };
-  if (!changed.length) return { done: PAGE.unchanged };
+  if (!touched) return { done: PAGE.unchanged };
+  // Changed here, and already so (another tab, /settings): nothing to save.
+  if (!changed.length) return { done: PAGE.saved };
   if (what === "rewards" && (await listRewards(ctx, guild)).length) return { done: say(PAGE.modeWalk, { rate: WALK_ROLES_A_RUN }) };
   return { done: PAGE.saved };
 }
@@ -381,17 +428,32 @@ const settingsFields = {
   announce: boolean, announceLevels: levels, message: string, cooldown: integer, xpMin: integer, xpMax: integer, channel: string, rewardMode: modes,
   bonusRoles: ids, bonusMultiplier: number, ignoredChannels: ids, ignoredRoles: ids,
 };
+/** One form's settings as it opened with them (`was`): the keys of PARTS[form], an unset channel left out. */
+const openedFields = (form: keyof typeof PARTS) => {
+  const keys: readonly Key[] = PARTS[form];
+  return object(Object.fromEntries(keys.map(key => [key, settingsFields[key]])), keys.filter(key => key !== "channel"));
+};
+const wasOutput = object({ earning: openedFields("earning"), messages: openedFields("messages"), rewards: openedFields("rewards") }, []);
+/** What a form sends back as `was`: any one form's (the method checks it holds only that form's). */
+const wasInput = object(settingsFields, []);
 const adminOutput = object({
-  ...settingsFields, ...fields(string, "channels_line announce_line problem_line problem_channel reset_line missing_line full_line walk_line recheck_line flags_line"),
+  ...settingsFields, ...fields(string, "channels_line announce_line problem_line problem_channel reset_line missing_line check_line full_line walk_line recheck_line flags_line"),
   ...fields(integer, "members active_week left_kept"), ...fields(boolean, "can_reset can_edit full can_recheck"), last_at: number,
-  preview: object({ content: string }),
+  preview: object({ content: string }), was: wasOutput,
 }, []);
 /** A server with nothing set yet: the settings' defaults, nothing counted, nothing allowed. */
-const adminEmpty = {
-  announce: SETTINGS.announce.default, announceLevels: SETTINGS.announceLevels.default, message: SETTINGS.message.default, cooldown: SETTINGS.cooldown.default,
-  xpMin: SETTINGS.xpMin.default, xpMax: SETTINGS.xpMax.default, rewardMode: SETTINGS.rewardMode.default, bonusRoles: [], bonusMultiplier: SETTINGS.bonusMultiplier.default,
-  ignoredChannels: [], ignoredRoles: [], members: 0, active_week: 0, left_kept: 0, can_reset: false, can_edit: false, full: false, can_recheck: false,
-};
+const adminEmpty = (() => {
+  const defaults = {
+    announce: SETTINGS.announce.default, announceLevels: SETTINGS.announceLevels.default, message: SETTINGS.message.default, cooldown: SETTINGS.cooldown.default,
+    xpMin: SETTINGS.xpMin.default, xpMax: SETTINGS.xpMax.default, rewardMode: SETTINGS.rewardMode.default, bonusRoles: [], bonusMultiplier: SETTINGS.bonusMultiplier.default,
+    ignoredChannels: [], ignoredRoles: [],
+  } satisfies Partial<Record<Key, Json>>;
+  return {
+    ...defaults, members: 0, active_week: 0, left_kept: 0, can_reset: false, can_edit: false, full: false, can_recheck: false,
+    // The forms open with the defaults, and send them back as what they opened with.
+    was: { earning: openedOf(defaults, PARTS.earning), messages: openedOf(defaults, PARTS.messages), rewards: openedOf(defaults, PARTS.rewards) },
+  };
+})();
 
 const done = object({ done: string });
 const manage = ["manageServer"] as const;
@@ -405,8 +467,9 @@ export const dashboardUi: ModuleUi<typeof SETTINGS> = {
     admin: {
       needs: manage, run: admin, empty: adminEmpty, output: adminOutput,
       // `what`, `announceLevels`, `message` and `leveling_channel`: the level-up form's values, which its live preview reads.
+      // `was`: what that form opened with, which it sends too (the preview doesn't read it).
       input: object({ view: oneOf("settings", "stats", "rewards", "member", "preview"), member: id, what: oneOf("messages"), announceLevels: levels,
-        message: { type: "string", maxLength: SETTINGS.message.max }, leveling_channel: id }, ["view"]),
+        message: { type: "string", maxLength: SETTINGS.message.max }, leveling_channel: id, was: wasInput }, ["view"]),
     },
   },
   methods: {
@@ -427,6 +490,8 @@ export const dashboardUi: ModuleUi<typeof SETTINGS> = {
         leveling_cooldown: { type: "integer", minimum: SETTINGS.cooldown.min, maximum: SETTINGS.cooldown.max }, leveling_bonusRoles: ids,
         bonusMultiplier: { type: "number", minimum: SETTINGS.bonusMultiplier.min, maximum: SETTINGS.bonusMultiplier.max }, leveling_ignoredChannels: ids, leveling_ignoredRoles: ids,
         announceLevels: levels, message: { type: "string", maxLength: SETTINGS.message.max }, leveling_channel: id, announce: boolean, rewardMode: modes,
+        // What a form opened with (the admin answer's `was`): a form's call without it is refused in the page's reload words.
+        was: wasInput,
       }, ["what"]),
     },
   },

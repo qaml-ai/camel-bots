@@ -7,7 +7,7 @@ import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
 import { V8Exec, v8ExecBinary } from "../src/runtime/index.ts";
 import { assembleTemplate, botTs } from "../src/templates/assemble.ts";
-import { BUNDLE_BUDGET, bundleSize, checkBot, checkBotClean, components, IDS, lastMessage, TemplateRig, textOf, TYPECHECK_WARM_MS, type Run } from "./template-harness.ts";
+import { BUNDLE_BUDGET, bundleSize, checkBot, checkBotClean, components, IDS, lastMessage, TemplateRig, textOf, TYPECHECK_WARM_MS, unacknowledged, type Run } from "./template-harness.ts";
 import { planImport } from "../templates/lib/trivia/staff.ts";
 import { BANK } from "../templates/lib/trivia/bank.ts";
 import { codeMatches, hintPattern } from "../templates/lib/trivia/judge.ts";
@@ -89,7 +89,7 @@ async function withAllOfCore(ids: string[]): Promise<number> {
   return (await bundleSize({ ...files, "bot.ts": bot }, pool)).bytes;
 }
 
-test("trivia, counting, dice and the games combo check clean: no problems, no warnings; sizes, commands and times", { skip, timeout: 120_000 }, async () => {
+test("trivia, counting, dice and the games combo check clean: no problems, no warnings but trivia_notify's acknowledged member method; sizes, commands and times", { skip, timeout: 120_000 }, async () => {
   const core = await withAllOfCore([]);
   const coreCommands = (await checkBotClean((await assembleTemplate([])).files, { pool })).commands!.characters;
   // The bank is data beside trivia's code: one string in the bundle.
@@ -99,7 +99,8 @@ test("trivia, counting, dice and the games combo check clean: no problems, no wa
     assert.deepEqual(problems, []);
     const checked = await checkBotClean(files, { pool });
     assert.deepEqual(checked.problems, [], ids.join());
-    assert.deepEqual(checked.warnings, [], ids.join());
+    // trivia_notify is a member method, listed with the test that proves it touches only the caller's rows (MEMBER_METHODS).
+    assert.deepEqual(unacknowledged(checked.warnings), [], ids.join());
     const budget = checked.commands!;
     const own = (await withAllOfCore(ids)) - core;
     const bank = ids[0] === "trivia" || ids[0] === "games" ? bankBytes : 0;

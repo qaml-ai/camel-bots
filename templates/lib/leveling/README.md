@@ -86,7 +86,8 @@ with none or who left, as `/rank` says. Then two tabs:
 Staff (Manage Server) also get, on the same page:
 
 - **Rewards**: Change role and Remove reward on each row, Add a reward, "Reward roles kept", the walk's state while it
-  runs, and Check reward roles. Changing rewards takes Manage Roles too; without it the tab says so in one line.
+  runs, and Check reward roles. Changing rewards takes Manage Roles too; without it the tab says so in one line, and
+  when Discord doesn't answer (a rate limit, say) it says the bot couldn't check, to reload in a minute.
 - **XP**: three tiles (members with XP, members who earned XP this week, members who left with XP kept), Change
   someone's XP (pick a member, give, take, set or reset), the Earning XP settings, and Reset everyone's XP.
 - **Level-up messages**: a warning when Discord refused the last level-up message (/settings' own words, from
@@ -109,11 +110,13 @@ Data (read-only, `guild_id = ?` on every query, in both storage modes; a field t
     table's (rewritten on each XP message), cleaned of control and direction characters, 100 characters at most, or
     "Member …1234" when none was kept. No last XP time, role flags, or anyone who left.
 - `leveling_admin` (Manage Server): `view` settings (every setting's value, `channels_line`, `announce_line`,
-  `problem_line`: one SQL read, and one channel list only when a problem names a channel), stats
+  `problem_line`: one SQL read, and one channel list only when a problem names a channel; `was.earning` and
+  `was.messages`, each form's settings, which it sends back), stats
   (`members active_week left_kept reset_line can_reset`), rewards (`can_edit`, asked from Discord once, `full`,
-  `rewardMode`, `missing_line full_line walk_line recheck_line can_recheck`), member (`member`: `last_at flags_line`),
-  preview (the level-up form's values: `what announceLevels message leveling_channel`; `preview.content`, filled as
-  `earn.ts` fills it, at the next level that would get a message).
+  `rewardMode`, `missing_line` when Discord says no, `check_line` when it didn't answer, `full_line walk_line
+  recheck_line can_recheck`, `was.rewards`), member (`member`: `last_at flags_line`), preview (the level-up form's
+  values: `what announceLevels message leveling_channel`, and its `was`, unread; `preview.content`, filled as `earn.ts`
+  fills it, at the next level that would get a message).
 
 Methods (each asks Discord fresh on every press, owner and editors too; done answers `{ done }`; a refusal says why in
 plain words with names, never mentions):
@@ -127,10 +130,15 @@ plain words with names, never mentions):
   bot's, no staff powers, not a staff or Verified role, not another level's). A row's Change role and Remove reward on a
   reward removed since are refused, never made again.
 - `leveling_settings` (Manage Server): `what` (earning, messages, announce, rewards) saves that form's settings only:
-  each value through `core.checkSetting` (/settings' own checks; least XP above most is allowed, as there), then
-  `core.setSetting` for each that changed, then `settingsChanged` (a new reward mode walks). An emptied field is the
-  setting's default (an emptied channel is "where they leveled up"). `recheck` is /settings' Recheck for Reward roles.
-  Bot-wide settings aren't on the page.
+  each value through `core.checkSetting` (/settings' own checks; least XP above most is allowed, as there). A form also
+  sends `was`, what it opened with (its part of `leveling_admin`'s `was`; without it, or with another form's key, the
+  call is refused in the page's reload words): a setting whose value is as the form opened with it is never saved or
+  checked, even where it moved since, so a tab opened before a change in /settings or another tab never puts an old
+  value back ("Nothing changed." when none differs). Of the rest, one that differs from what is stored now goes
+  through `core.checkSettingIn` (a channel or role must be this server's: one read for channels, one for roles, only
+  then) and `core.setSetting`, then `settingsChanged` (a new reward mode walks). An emptied field is the setting's
+  default (an emptied channel is "where they leveled up"). The switch sends the one value it turns to, without `was`.
+  `recheck` is /settings' Recheck for Reward roles. Bot-wide settings aren't on the page.
 
 Leveling sends no DMs, kicks or bans, on the cards or the page: level-up messages go to a channel through `core.post`,
 so Camel's app limits on DMs (docs/operations/camel-app-rules.md) never apply to it.

@@ -114,6 +114,7 @@ export const PAGE = {
   announceOff: "Level-up messages are off. Nobody is told when they reach a new level.",
   // The Rewards tab, for staff.
   needRoles: "Changing rewards takes Manage Roles as well as Manage Server.",
+  cantCheck: "Couldn't check your permissions. Reload in a minute.",
   full: "A server can have {max} role rewards. Remove one to add another.",
   walking: "Updating members' reward roles now, about {rate} role changes a minute.",
   zeroing: "Everyone's XP is going back to 0 now.",

@@ -10,7 +10,7 @@ import { localDate } from "../templates/lib/core/time.ts";
 import { planImport } from "../templates/lib/trivia/staff.ts";
 import { periodsAt } from "../templates/lib/trivia/store.ts";
 import { IDS, TemplateRig, components, lastMessage, textOf, type PagePerson, type Run } from "./template-harness.ts";
-import { ADA, BO, CHANNELS, CY, DAY, GUILD, PLAYERS, ZONE, seed, seedOther } from "./templates-trivia-page-seed.ts";
+import { ADA, BO, CHANNELS, CY, DAY, GUILD, PLAYERS, ZONE, openedWith, seed, seedOther } from "./templates-trivia-page-seed.ts";
 
 const skip = !existsSync(v8ExecBinary()) && !process.env.CI && "v8-exec is not built (npm run build:v8-exec)";
 const options = { skip, timeout: 180_000 };
@@ -51,8 +51,16 @@ async function twins(t: TestContext) {
 }
 
 type Args = Record<string, unknown>;
-const method = (rig: TemplateRig, name: string, args: Args, who: PagePerson = "owner") =>
-  rig.pageAs(who, "method", `trivia_${name}`, args);
+/**
+ * A page method as one of the people. A settings save sends what its form opened with (`was`) as the page does, from a
+ * tab opened just now (trivia_admin read first), unless the test gives its own; for someone who can't read it, none.
+ */
+const method = async (rig: TemplateRig, name: string, args: Args, who: PagePerson = "owner") => {
+  if (name !== "settings" || Object.hasOwn(args, "was")) return rig.pageAs(who, "method", `trivia_${name}`, args);
+  const admin = await rig.pageAs(who, "data", "trivia_admin");
+  const was = admin.outcome.ok ? (admin.outcome.result as { settings: Args }).settings : undefined;
+  return rig.pageAs(who, "method", `trivia_${name}`, was ? { was, ...args } : args);
+};
 const ok = (run: Run) => { assert.equal(run.outcome.ok, true, run.outcome.error); return run; };
 const message = (run: Run) => textOf(lastMessage(ok(run)));
 
@@ -430,6 +438,46 @@ test("A new channel must be one of this server's that the bot can see (core.chec
   const kept = await method(page, "settings", { trivia_channels: [CHANNELS.night, CHANNELS.movies], trivia_dailyChannel: CHANNELS.daily });
   said(kept, "Nothing changed.");
   assert.equal(lists(kept), 0);
+});
+
+test("A form from a tab opened before a /settings change saves only what was changed in it: the daily question turned off in /settings stays off when the old tab changes only the hour, and the trivia channels picked since stay.", options, async t => {
+  const rig = await seeded(t), panel = await cardId(rig, "settings");
+  // Bo's tab opens with the question of the day on in #daily at 18:00, and rounds in any channel.
+  const was = await openedWith(rig);
+  assert.deepEqual([was.dailyChannel, was.dailyHour, was.channels, was.weekly], [CHANNELS.daily, "18", [], true]);
+  // Ada turns the question of the day off and picks the trivia channels in /settings.
+  ok(await changePanel(rig, panel, "dailyChannel", pick()));
+  ok(await changePanel(rig, panel, "channels", pick(CHANNELS.night)));
+  assert.deepEqual([stored(rig).dailyChannel, due(rig, "daily")], [null, undefined]);
+  // Bo changes only the hour. The old tab sends the rest as it opened: on, in #daily.
+  const hour = await method(rig, "settings", { was, daily: "on", trivia_dailyChannel: CHANNELS.daily, dailyHour: "9", dailySource: was.dailySource });
+  said(hour, "Saved.");
+  assert.deepEqual([stored(rig).dailyChannel, stored(rig).dailyHour], [null, "9"], "still off, at the new hour");
+  assert.equal(due(rig, "daily"), undefined, "no daily timer comes back");
+  assert.equal(hour.calls.filter(call => call.method === "listChannels").length, 0, "an unchanged channel is never checked");
+  // The old Rounds form, changing only the difficulty, keeps Ada's channels.
+  said(await method(rig, "settings", { was, answerMode: was.answerMode, questions: was.questions, trivia_questionTime: was.questionTime, difficulty: "hard", trivia_channels: was.channels }), "Saved.");
+  assert.deepEqual([stored(rig).difficulty, stored(rig).channels], ["hard", [CHANNELS.night]]);
+  // The old tab's form sent as it opened: nothing changed, nothing written, though what is stored differs from it.
+  const untouched = await method(rig, "settings", { was, daily: "on", trivia_dailyChannel: CHANNELS.daily, dailyHour: was.dailyHour, dailySource: was.dailySource });
+  said(untouched, "Nothing changed.");
+  noWrites(untouched);
+  assert.deepEqual([stored(rig).dailyChannel, stored(rig).dailyHour], [null, "9"]);
+  // Its switch sends the one value it turns to.
+  said(await method(rig, "settings", { was, weekly: false }), "Saved.");
+  assert.equal(stored(rig).weekly, false);
+});
+
+test("A settings save without what its form opened with is refused in the page's reload words, and one of another shape is turned away before the bot runs; nothing changes.", options, async t => {
+  const rig = await seeded(t);
+  const before = state(rig);
+  const bare = await rig.pageAs("owner", "method", "trivia_settings", { difficulty: "hard" });
+  assert.deepEqual([bare.outcome.ok, bare.outcome.reason, bare.outcome.error], [false, "refused", "That didn't work. Reload the page and try again."]);
+  for (const was of ["mixed", ["mixed"], { difficulty: 3 }, { championRole: IDS.roleA }, { nope: true }]) {
+    const run = await rig.pageAs("owner", "method", "trivia_settings", { was, difficulty: "hard" });
+    assert.deepEqual([run.outcome.ok, run.outcome.reason], [false, "request"], JSON.stringify(was));
+  }
+  assert.deepEqual(state(rig), before);
 });
 
 test("The daily timer mentions exactly the subscribed people in its channel post.", options, async t => {

@@ -193,7 +193,7 @@ export default (
 
       <Tab title="Settings">
         <Section title="Rounds" icon="gamepad-2">
-          <Form action={bot.method("trivia_settings")} submit="Save">
+          <Form action={bot.method("trivia_settings")} args={{ was: bot.data("trivia_admin").settings }} submit="Save">
             <Field name="answerMode" label="How people answer" type="select" default={bot.data("trivia_admin").settings.answerMode}
               choices={[{ label: "Pick from buttons", value: "buttons" }, { label: "Type the answer (first right answer wins)", value: "typed" }]} />
             <Field name="questions" label="Questions a round" type="number" min={3} max={20} default={bot.data("trivia_admin").settings.questions} required />
@@ -209,7 +209,7 @@ export default (
           <Progress label="AI rounds today" value={bot.data("trivia_admin").ai_today} max={bot.data("trivia_admin").ai_max} />
           <Stat label="Answer checks today" value={bot.data("trivia_admin").checks_today} format="number" hint={bot.data("trivia_admin").checks_hint} />
           <Chart of={bot.data("trivia_admin").ai_days} kind="bar" x="day" y="rounds" names={{ rounds: "AI rounds" }} label="AI rounds, the last 7 days" />
-          <Form action={bot.method("trivia_settings")} submit="Save">
+          <Form action={bot.method("trivia_settings")} args={{ was: bot.data("trivia_admin").settings }} submit="Save">
             <Field name="language" label="Language for AI questions" type="text" max={30} default={bot.data("trivia_admin").settings.language}
               hint="AI-written questions and answer checks use it. Built-in questions are in English." required />
             <Field name="aiRounds" label="AI rounds a day" type="number" min={0} max={100} default={bot.data("trivia_admin").settings.aiRounds}
@@ -222,7 +222,7 @@ export default (
           <Section title="Next question" fact when={bot.data("trivia_admin").next_at}>
             <Text format="relative">{bot.data("trivia_admin").next_at}</Text>
           </Section>
-          <Form action={bot.method("trivia_settings")} submit="Save">
+          <Form action={bot.method("trivia_settings")} args={{ was: bot.data("trivia_admin").settings }} submit="Save">
             <Field name="daily" label="Question of the day" type="select" default={bot.data("trivia_admin").daily}
               choices={[{ label: "Post one every day", value: "on" }, { label: "Off", value: "off" }]} />
             <Field name="trivia_dailyChannel" label="Channel" type="channel" channelTypes={["text", "announcement"]}
@@ -242,6 +242,7 @@ export default (
               hint="Like Minecraft or 90s cartoons. A new topic is written as one of the day's AI rounds." showIf={{ key: "dailySource", equals: "topic" }} />
           </Form>
           <Switch label="Post last week's top 3 each Monday" value={bot.data("trivia_admin").settings.weekly} action={bot.method("trivia_settings")} name="weekly"
+            args={{ was: bot.data("trivia_admin").settings }}
             hint="In the question of the day's channel, at its time." />
         </Section>
       </Tab>

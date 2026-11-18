@@ -3,6 +3,7 @@
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
 import { test } from "node:test";
+import { RecordingDiscordHost } from "../src/app/preview.ts";
 import { V8Exec, v8ExecBinary } from "../src/runtime/index.ts";
 import { PAGE_LIMITS } from "../src/shared/bot-ui.ts";
 import { assembleTemplate, botTs } from "../src/templates/assemble.ts";
@@ -14,6 +15,13 @@ import { ADA, BO, CHANNELS, DAY, HOUR, PLAYERS, ZONE, seed, seedOther } from "./
 const skip = !existsSync(v8ExecBinary()) && !process.env.CI && "v8-exec is not built (npm run build:v8-exec)";
 const options = { skip, timeout: 300_000 };
 const pool = new V8Exec({ prespawn: skip ? 0 : 1 });
+/**
+ * Rounds reads the viewer's permissions in the newest rounds' channels. This server's 25 channels aren't the test
+ * server's, which knows only its own: Discord answers there as it does for the server, with no channel rules.
+ */
+const memberPermissions = RecordingDiscordHost.prototype.memberPermissions;
+RecordingDiscordHost.prototype.memberPermissions = function (guild, user) { return memberPermissions.call(this, guild, user, null); };
+test.after(() => { RecordingDiscordHost.prototype.memberPermissions = memberPermissions; });
 const A = IDS.guildA, B = IDS.guildB;
 const PEOPLE = 5_000, OWN = 500, REPORTS = 300, CHANNEL_COUNT = 25, PER_ROUND = 50;
 const firstIds = [ADA.id, BO.id, ...PLAYERS.map(([id]) => id)];

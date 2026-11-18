@@ -238,6 +238,7 @@ export const PAGE = {
   roundsLine: (play?: string) => `Each channel keeps its latest round for 7 days.${play ? ` Start one in Discord with /${play}.` : ""}`,
   noRounds: "No rounds from the last 7 days.",
   noRoundsSeen: "No rounds from the last 7 days in channels you can see.",
+  latestHidden: "The latest rounds are in channels you can't see.",
   cantCheck: "The bot can't check which channels you can see, so rounds aren't shown here.",
 
   // Questions

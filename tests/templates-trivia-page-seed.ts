@@ -6,7 +6,7 @@
 // Settings and the own questions go through the page's own methods; the history is written as the module writes it.
 import assert from "node:assert/strict";
 import { RecordingDiscordHost } from "../src/app/preview.ts";
-import { IDS, type Run, type TemplateRig } from "./template-harness.ts";
+import { IDS, type PagePerson, type Run, type TemplateRig } from "./template-harness.ts";
 import { bank, toAsk } from "../templates/lib/trivia/questions.ts";
 import { periodsAt } from "../templates/lib/trivia/store.ts";
 import { localDate } from "../templates/lib/core/time.ts";
@@ -29,7 +29,8 @@ let listed = false;
 /**
  * The test server lists only its own few channels, so a settings save naming the seed's (core.checkSettingIn reads
  * listChannels) would be refused as another server's: it lists the seed's text channels too, in every server the rig
- * plays, as a server of the bot's would.
+ * plays, as a server of the bot's would. Someone's permissions in one of them (Rounds asks) read as Discord gives them
+ * where a channel sets nothing of its own: the server's. A test that needs a channel's own rules sets its answers.
  */
 export function serverChannels() {
   if (listed) return;
@@ -42,6 +43,10 @@ export function serverChannels() {
       id, guild: String(args[0] ?? GUILD), name, type: "text", topic: null, category: null, slowmode: 0, nsfw: false, position: own.length + i, overwrites: [],
     }));
     return [...own, ...more];
+  };
+  const memberPermissions = host.memberPermissions!, seeded = new Set(Object.keys(CHANNEL_NAMES));
+  host.memberPermissions = async function (this: unknown, ...args: unknown[]) {
+    return memberPermissions.apply(this, seeded.has(String(args[2])) ? [args[0], args[1], null] : args);
   };
 }
 /** The people: Ada (the owner, who views the page in the pictures), Bo (a manager), Cy (a member with nothing yet). */
@@ -59,6 +64,17 @@ export const playerId = (i: number) => `5${String(1_000_000_000_000_000 + i * 7_
 export const PLAYERS: ReadonlyArray<readonly [string, string]> = NAMES.map((name, i) => [playerId(i + 1), name] as const);
 
 const ok = (run: Run, what: string) => { assert.equal(run.outcome.ok, true, `${what}: ${run.outcome.reason}: ${run.outcome.error}\n${run.logs.join("\n")}`); return run; };
+
+/** What the settings forms open with (`was`): trivia_admin's settings as that person reads them, as the page binds them. */
+export async function openedWith(rig: TemplateRig, who: PagePerson = "owner"): Promise<Record<string, unknown>> {
+  const run = ok(await rig.pageAs(who, "data", "trivia_admin"), "trivia_admin");
+  return (run.outcome.result as { settings: Record<string, unknown> }).settings;
+}
+
+/** A settings save as the page sends it from a tab opened just now: the fields, and what the form opened with. */
+export async function saveSettings(rig: TemplateRig, args: Record<string, unknown>, who: PagePerson = "owner"): Promise<Run> {
+  return rig.pageAs(who, "method", "trivia_settings", { was: await openedWith(rig, who), ...args });
+}
 
 /** 42 of the server's own questions, one a line as the import takes them (3 typed only, 2 with other answers). */
 export const OWN_QUESTIONS = [
@@ -137,7 +153,7 @@ function round(rig: TemplateRig, channel: string, fields: { starter: string; sou
 export async function seed(rig: TemplateRig, now = Date.now()) {
   serverChannels();
   // Settings through the page's own method (as a manager saves them), which brings the tables up first.
-  ok(await rig.pageAs("owner", "method", "trivia_settings", { daily: "on", trivia_dailyChannel: CHANNELS.daily, dailyHour: "18", aiRounds: 20 }), "settings");
+  ok(await saveSettings(rig, { daily: "on", trivia_dailyChannel: CHANNELS.daily, dailyHour: "18", aiRounds: 20 }), "settings");
   rig.exec("insert into core_settings (guild, module, value) values (?, 'core', ?) on conflict (guild, module) do update set value = excluded.value", GUILD, JSON.stringify({ timezone: ZONE }));
   if (rig.version.manifest.storage === "server") {
     rig.execIn(null, "insert into core_settings (guild, module, value) values (?, 'core', ?) on conflict (guild, module) do update set value = excluded.value", GUILD, JSON.stringify({ timezone: ZONE }));
@@ -221,7 +237,7 @@ export async function seed(rig: TemplateRig, now = Date.now()) {
 
 /** Guild B: a server of its own under the same ids (its own points, a round, a report): what guild A must never show. */
 export async function seedOther(rig: TemplateRig, now = Date.now()) {
-  ok(await rig.pageAs("otherServer", "method", "trivia_settings", { aiRounds: 5 }), "guild B's settings");
+  ok(await saveSettings(rig, { aiRounds: 5 }, "otherServer"), "guild B's settings");
   const B = IDS.guildB, week = periodsAt(now, "UTC").week;
   rig.execIn(B, "insert or replace into trivia_scores (guild_id, user_id, name, points, correct, answered) values (?, ?, 'Guild B Ada', 99999, 9, 9)", B, ADA.id);
   rig.execIn(B, "insert or replace into trivia_periods (guild_id, period, user_id, points) values (?, ?, ?, 99999)", B, week, ADA.id);

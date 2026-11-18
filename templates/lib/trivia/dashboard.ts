@@ -5,7 +5,7 @@
 // question's answer. Admin reads and actions need Manage Server, and call the same plain functions as the cards and
 // commands. Words are copy.ts's PAGE.
 import type { Ctx, Json, JsonSchema } from "camel-bots";
-import { fitText, joinList, localDate, type ModuleUi, type PageCaller } from "../core/index.ts";
+import { errorText, fitText, joinList, localDate, type ModuleUi, type PageCaller } from "../core/index.ts";
 import { AI_CHECKS_A_DAY, DAILY_POINTS, NOTIFY_MAX, OWN_MAX, POINTS, REPORTS_TO_BENCH, SPEED_SHARE, STREAK_BONUS, STREAK_FROM, STUCK_MS } from "./config.ts";
 import { COPY, PAGE } from "./copy.ts";
 import { categoryName } from "./bank.ts";
@@ -168,33 +168,56 @@ function roundRow(round: RoundRow, players: readonly Player[], now: number): Row
   };
 }
 
-/** The channels of `channels` the viewer can view, asked of Discord once each; `failed`: how many reads threw. */
-async function viewable(ctx: Ctx, who: PageCaller, channels: readonly string[]): Promise<{ seen: string[]; failed: number }> {
-  let failed = 0;
-  const seen = await Promise.all(channels.map(channel => ctx.discord.memberPermissions(who.guild.id, who.user.id, channel)
-    .then(held => (held?.includes("view") ? channel : null), () => { failed++; return null; })));
-  return { seen: seen.filter((channel): channel is string => channel !== null), failed };
-}
+/**
+ * The most channels a Rounds list asks Discord about, per call, the newest rounds' first: one read each, and rows in
+ * further channels are left out for anyone who doesn't manage the server. Each read takes one of the bot's Discord
+ * actions, which all its servers share, so a member reloading the page can't use them up.
+ */
+const MEMBER_CHANNELS = 2;
 
-/** The most channels a member's Rounds list asks Discord about: one read each. */
-const MEMBER_CHANNELS = 10;
+/**
+ * What Discord says of the viewer in `channels` (the newest rounds' first), asked one at a time: the channels they can
+ * view, and whether an answer shows they manage the server (Manage Server or Administrator), which stops the asking.
+ * A read that fails is can't view (`failed` counts them). Where every read was refused before it reached Discord (a
+ * server that added the bot by its public link without allowing roles), camel's word on a manager settles it
+ * (who.can: no read for a manager). The builder's preview has no Discord: who.can follows who they view the page as.
+ */
+async function viewer(ctx: Ctx, who: PageCaller, channels: readonly string[]): Promise<{ manager: boolean; seen: string[]; failed: number }> {
+  if (who.preview && await who.can("manageServer")) return { manager: true, seen: [], failed: 0 };
+  const seen: string[] = [];
+  let failed = 0, refused = 0;
+  for (const channel of channels) {
+    let held: readonly string[] | null;
+    try { held = await ctx.discord.memberPermissions(who.guild.id, who.user.id, channel); } catch (error) {
+      failed++;
+      if (errorText(error).startsWith("This server hasn't allowed ")) refused++;
+      continue;
+    }
+    if (!who.preview && held && (held.includes("manageServer") || held.includes("administrator"))) return { manager: true, seen: [], failed: 0 };
+    if (held?.includes("view")) seen.push(channel);
+  }
+  if (!who.preview && refused === channels.length && await who.can("manageServer").catch(() => false)) return { manager: true, seen: [], failed: 0 };
+  return { manager: false, seen, failed };
+}
 
 /**
  * Rounds: the latest round of each channel, playing now or played in the last 7 days (a channel keeps only its last
- * one, and its answers 7 days). A manager sees every channel's. Anyone else sees those of the first 10 channels the
- * list would show that Discord says they can view, so a round in a staff channel shows its topic and players only to
- * those who can open it. A read that fails counts as can't view.
+ * one, and its answers 7 days). A manager sees every channel's. Anyone else sees those of the newest rounds' first 2
+ * channels (MEMBER_CHANNELS) that Discord says they can view, and none further, so a round in a staff channel shows
+ * its topic and players only to those who can open it. The first channel's answer says whether they manage the
+ * server, so a manager costs one read and a member two at most. With no round to list, Discord is asked nothing.
  */
 async function rounds(args: Args, who: PageCaller, ctx: Ctx) {
   // The page shows one list of up to 25, newest first (a page and limit still work, for a list someone pages).
   const guild = who.guild.id, now = Date.now(), { limit, offset } = pageOf(args, 25, 25);
-  const manager = await who.can("manageServer").catch(() => false);
-  let channels: string[] | null = null, failed = false;
-  if (!manager) {
-    const first = await ctx.sql.query<{ channel_id: string }>(SQL.roundChannels, guild, now - 7 * DAY, now - STUCK_MS, MEMBER_CHANNELS);
-    const read = await viewable(ctx, who, first.map(row => row.channel_id));
-    channels = read.seen;
-    failed = first.length > 0 && read.failed === first.length;
+  // The channels the list shows first, one past those a member's list asks about: whether rounds go on past them.
+  const first = (await ctx.sql.query<{ channel_id: string }>(SQL.roundChannels, guild, now - 7 * DAY, now - STUCK_MS, MEMBER_CHANNELS + 1)).map(row => row.channel_id);
+  if (!first.length) return { rows: [], total: 0, empty_line: PAGE.noRounds };
+  const asked = first.slice(0, MEMBER_CHANNELS), view = await viewer(ctx, who, asked);
+  let channels: string[] | null = null, empty_line: string = PAGE.noRounds;
+  if (!view.manager) {
+    channels = view.seen;
+    empty_line = view.failed === asked.length ? PAGE.cantCheck : first.length > asked.length ? PAGE.latestHidden : PAGE.noRoundsSeen;
   }
   const only = channels === null ? [0, "[]"] : [1, JSON.stringify(channels)];
   const [count] = await ctx.sql.query<{ n: number }>(SQL.roundCount, guild, now - 7 * DAY, ...only);
@@ -208,7 +231,7 @@ async function rounds(args: Args, who: PageCaller, ctx: Ctx) {
     guild, JSON.stringify(found.map(round => round.channel_id))) : [];
   return {
     rows: found.map(round => roundRow(round, players.filter(player => player.channel_id === round.channel_id), now)),
-    total: count?.n ?? 0, empty_line: failed ? PAGE.cantCheck : manager ? PAGE.noRounds : PAGE.noRoundsSeen,
+    total: count?.n ?? 0, empty_line,
   };
 }
 
@@ -387,23 +410,47 @@ function checked(core: TriviaCore, who: PageCaller, key: Shown, value: unknown) 
 /** The settings that hold channels: a new value is checked to be this server's (core.checkSettingIn, one read). */
 const CHANNEL_KEYS: readonly Shown[] = ["channels", "dailyChannel"];
 
+const same = (a: unknown, b: unknown) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
+
 /**
- * Save settings as /settings does: each value checked as /settings checks it (core.checkSetting), only those that differ
- * from what is stored, a new channel also checked to be this server's (core.checkSettingIn), then the module's own
- * settingsChanged on them (the same function /settings calls).
+ * What the form opened with (`was`: the admin answer's `settings`, which its defaults come from), or a refusal in the
+ * page's reload words when it isn't an object of the page's settings. A setting it doesn't hold opened empty (the
+ * daily channel, while the question of the day is off).
+ */
+function openedWith(value: unknown, who: PageCaller): Partial<Record<Shown, unknown>> {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return who.refuse(PAGE.reload);
+  if (Object.keys(value).some(key => !(SHOWN as readonly string[]).includes(key))) who.refuse(PAGE.reload);
+  return value as Partial<Record<Shown, unknown>>;
+}
+
+/** A setting's value as the form opened with it, as checkSetting reads it (as it was, when it reads as nothing). */
+function opened(core: TriviaCore, key: Shown, value: unknown): unknown {
+  if (value === undefined || value === null) return null;
+  const result = core.checkSetting(key, value);
+  return result.ok ? result.value : value;
+}
+
+/**
+ * Save settings as /settings does: each value checked as /settings checks it (core.checkSetting), then only the ones
+ * the person changed: a value that differs from what the form opened with (`was`), so a tab opened before a change in
+ * /settings or another tab never puts an old value back. Of those, a value that differs from what is stored now is
+ * saved (core.setSetting), a channel first checked to be this server's (core.checkSettingIn), then the module's own
+ * settingsChanged on them (the same function /settings calls). Nothing changed when no value differs from `was`.
  * `daily`: "off" clears the daily channel, "on" needs one (sent, or kept).
  */
 async function saveSettings(args: Args, who: PageCaller, ctx: Ctx, core: TriviaCore) {
-  const guild = who.guild.id, stored = await core.settings(guild);
+  const guild = who.guild.id, was = openedWith(args.was, who), stored = await core.settings(guild);
   const sent: Partial<Record<Shown, unknown>> = {};
   for (const key of SHOWN) {
     const arg = (Object.entries(FIELD_KEYS).find(([, setting]) => setting === key)?.[0] ?? key) as keyof typeof args;
     if (args[arg] !== undefined) sent[key] = args[arg];
   }
   // A form without the on/off choice (another section's, an old tab's) leaves the daily channel as it sends it.
+  // The question of the day was on when the form opened if it opened with a channel (admin's `daily`).
   const daily = args.daily === undefined ? null : choice(args.daily, ["on", "off"] as const, who);
+  let touched = daily !== null && daily !== (was.dailyChannel ? "on" : "off");
   if (daily === "off") sent.dailyChannel = null;
-  else if (daily === "on" && sent.dailyChannel === undefined && !stored.dailyChannel) who.refuse(PAGE.pickChannel);
+  else if (daily === "on" && sent.dailyChannel === undefined && !was.dailyChannel && !stored.dailyChannel) who.refuse(PAGE.pickChannel);
   // Typed words as /settings reads them: trimmed, and empty is the default.
   for (const key of ["language", "dailyTopic"] as const) {
     if (typeof sent[key] === "string") sent[key] = (sent[key] as string).trim() || SETTINGS[key].default;
@@ -412,7 +459,10 @@ async function saveSettings(args: Args, who: PageCaller, ctx: Ctx, core: TriviaC
   for (const key of SHOWN) {
     if (sent[key] === undefined) continue;
     const value = checked(core, who, key, sent[key]);
-    if (JSON.stringify(value) === JSON.stringify(stored[key] ?? null)) continue;
+    // Left as the form opened with it: never saved, even where the setting moved since.
+    if (same(value, opened(core, key, was[key]))) continue;
+    touched = true;
+    if (same(value, stored[key])) continue;
     // A channel the server didn't pick from its own is refused, as Discord's pickers in /settings only offer those.
     if (CHANNEL_KEYS.includes(key)) {
       const there = await core.checkSettingIn(guild, key, value);
@@ -421,7 +471,9 @@ async function saveSettings(args: Args, who: PageCaller, ctx: Ctx, core: TriviaC
     await core.setSetting(guild, key, value as never);
     changed.push(key);
   }
-  if (!changed.length) return { done: PAGE.nothingChanged };
+  if (!touched) return { done: PAGE.nothingChanged };
+  // Changed here, and already so (another tab, /settings): nothing to save.
+  if (!changed.length) return { done: PAGE.saved };
   const writing = await settingsChanged(guild, changed, ctx, core);
   const now = await core.settings(guild), topic = words(now.dailyTopic, 40);
   if (writing === "written") return { done: fitText(PAGE.writing(topic), 200) };
@@ -560,10 +612,11 @@ const questionRow = object({
   ...fields(string, "id key question answer category answer_line wrong_line also_line category_line from_line reports_line keep_line remove_line tag tone"),
   question_id: integer, wrong: strings, also: strings,
 }, ["id"]);
-const settingsOutput = object({
+const settingsFields = {
   ...fields(string, "answerMode difficulty language dailyChannel dailyHour dailySource dailyTopic"), ...fields(integer, "questions questionTime aiRounds"),
   channels: strings, weekly: boolean,
-}, ["answerMode", "questions", "questionTime", "difficulty", "channels", "language", "aiRounds", "dailyHour", "dailySource", "dailyTopic", "weekly"]);
+};
+const settingsOutput = object(settingsFields, ["answerMode", "questions", "questionTime", "difficulty", "channels", "language", "aiRounds", "dailyHour", "dailySource", "dailyTopic", "weekly"]);
 const adminOutput = object({
   settings: settingsOutput, daily: oneOf("on", "off"),
   ...fields(integer, "own own_benched benched reported ai_today ai_max checks_today"), ...fields(string, "own_hint own_line report_line checks_hint daily_line zone_line reset_line"),
@@ -602,6 +655,9 @@ export const dashboardUi: ModuleUi<typeof SETTINGS> = {
         answerMode: oneOf(...Object.keys(SETTINGS.answerMode.choices)), questions: integer, trivia_questionTime: integer, difficulty: oneOf(...Object.keys(SETTINGS.difficulty.choices)),
         trivia_channels: { type: "array", items: text(20), maxItems: 25 }, language: text(200), aiRounds: integer, daily: oneOf("on", "off"), trivia_dailyChannel: text(20),
         dailyHour: oneOf(...HOURS), dailySource: oneOf(...Object.keys(SETTINGS.dailySource.choices)), dailyTopic: text(500), weekly: boolean,
+        // What the form opened with: trivia_admin's settings, as the page binds them. A call without it is refused in
+        // the page's reload words (saveSettings); one of another shape is turned away before the module runs.
+        was: object(settingsFields, []),
       }, []),
     },
     question: {

@@ -8,7 +8,9 @@ import { assembleTemplate } from "../src/templates/assemble.ts";
 import { jsonValueProblem } from "../src/shared/bot-ui.ts";
 import { isPageNode, PAGE_LIMITS, prunePage, type PageItemAccess, type PageNode, type PageProp, type PageTree, type PageValue } from "../src/shared/pages/tree.ts";
 import { checkBotClean, IDS, pageBudgetProblems, TemplateRig, type Checked } from "./template-harness.ts";
-import { act, pool, read, rigWith, skip, plainWords, type Answer } from "./templates-leveling-page-rig.ts";
+import { act, pool, read, rigWith, save, skip, plainWords, type Answer } from "./templates-leveling-page-rig.ts";
+import { RecordingDiscordHost } from "../src/app/preview.ts";
+import replay from "./page-replay-seeds/leveling.ts";
 import { fitText } from "../templates/lib/core/text.ts";
 import { ADA_BAR, ADA_XP, BOOSTER, GUILD, LEFT, ODD, ON_BOARD, REWARDS, seed } from "./templates-leveling-page-seed.ts";
 import { PAGE, TEXT } from "../templates/lib/leveling/config.ts";
@@ -177,6 +179,14 @@ test("a bot with no tables yet: each data handler answers its empty, which fits 
   assert.deepEqual((await rig.pageAs("member", "data", "leveling_board", { view: "top" })).outcome.result, { has_xp: false, rewards: [], rows: [], total: 0 });
   const empty = (await rig.pageAs("owner", "data", "leveling_admin", { view: "settings" })).outcome.result as Answer;
   assert.deepEqual([empty.announce, empty.xpMin, empty.xpMax, empty.cooldown, empty.rewardMode, empty.can_edit], [true, 15, 25, 60_000, "stack", false], "the defaults, and nothing allowed");
+  // The forms open with the defaults and send them back as what they opened with, so the first save works too.
+  assert.deepEqual(empty.was, {
+    earning: { xpMin: 15, xpMax: 25, cooldown: 60_000, bonusRoles: [], bonusMultiplier: 2, ignoredChannels: [], ignoredRoles: [] },
+    messages: { announceLevels: "every", message: TEXT.settings.messageDefault }, rewards: { rewardMode: "stack" },
+  });
+  const first = await act(rig, "settings", { what: "earning", was: empty.was.earning, xpMin: 20, xpMax: 25, leveling_cooldown: 60_000, bonusMultiplier: 2, leveling_bonusRoles: [], leveling_ignoredChannels: [], leveling_ignoredRoles: [] });
+  assert.equal(first.done, PAGE.saved);
+  assert.equal((await read(rig, "admin", { view: "settings" })).xpMin, 20);
 });
 
 // ── What members read ──
@@ -282,6 +292,11 @@ test("the staff reads: the settings with their values, the XP tiles, Rewards (Ma
   assert.deepEqual(settings, {
     announce: true, announceLevels: "every", message: TEXT.settings.messageDefault, cooldown: 60_000, xpMin: 15, xpMax: 25, channel: IDS.levels, rewardMode: "stack",
     bonusRoles: [BOOSTER], bonusMultiplier: 2, ignoredChannels: [IDS.spam], ignoredRoles: [], channels_line: PAGE.channels,
+    // What each form opened with, which it sends back as `was`.
+    was: {
+      earning: { xpMin: 15, xpMax: 25, cooldown: 60_000, bonusRoles: [BOOSTER], bonusMultiplier: 2, ignoredChannels: [IDS.spam], ignoredRoles: [] },
+      messages: { announceLevels: "every", message: TEXT.settings.messageDefault, channel: IDS.levels },
+    },
   });
   const week = Number(rig.query<{ n: number }>("select count(*) as n from leveling_members where guild_id = ? and left_at = 0 and xp > 0 and no_xp = 0 and last_at > ?", GUILD, Date.now() - 7 * 86_400_000)[0]!.n);
   assert.deepEqual(await read(rig, "admin", { view: "stats" }), {
@@ -289,7 +304,7 @@ test("the staff reads: the settings with their values, the XP tiles, Rewards (Ma
     reset_line: `${ON_BOARD + LEFT} members have XP now. That counts ${LEFT} who left the server.`,
   });
   const rewards = await rig.pageAs("owner", "data", "leveling_admin", { view: "rewards" });
-  assert.deepEqual(rewards.outcome.result, { can_edit: true, full: false, rewardMode: "stack", can_recheck: true, recheck_line: PAGE.recheckLine });
+  assert.deepEqual(rewards.outcome.result, { can_edit: true, full: false, rewardMode: "stack", can_recheck: true, recheck_line: PAGE.recheckLine, was: { rewards: { rewardMode: "stack" } } });
   assert.deepEqual(rewards.calls.map(call => call.method), ["memberPermissions"], "Manage Roles, asked once");
   const asManager = await rig.pageAs("manager", "data", "leveling_admin", { view: "rewards" });
   assert.deepEqual([(asManager.outcome.result as Answer).can_edit, (asManager.outcome.result as Answer).missing_line], [false, PAGE.needRoles]);
@@ -382,7 +397,7 @@ test("leveling and moderation compile beside welcome and tickets, with distinct 
   opened.push(rig);
   assert.equal(rig.version.manifest.storage, "server");
   assert.ok(rig.version.manifest.commands?.some(cmd => cmd.group === "level" && cmd.name === "rank"));
-  assert.equal((await act(rig, "settings", { what: "earning", xpMin: 125, xpMax: 125 })).done, PAGE.saved);
+  assert.equal((await save(rig, "earning", { xpMin: 125, xpMax: 125 })).done, PAGE.saved);
   const message = await rig.message("hello");
   assert.equal(message.outcome.ok, true, message.outcome.error);
   const card = await read(rig, "board", { view: "card" });
@@ -427,4 +442,45 @@ test("Rewards' walk line: nothing while no walk runs, the rate while one does, o
   assert.equal((await rewards()).walk_line, PAGE.walking.replace("{rate}", "20"));
   rig.exec("insert into kv (key, value) values (?, ?)", `leveling:role-problem:${GUILD}`, JSON.stringify(REWARDS[1].role_id));
   assert.equal((await rewards()).walk_line, PAGE.held);
+});
+
+test("Rewards says the missing permission only when Discord says no: when the read fails (a rate limit), it says the bot couldn't check, and shows no buttons", options, async () => {
+  const rig = await rigWith();
+  opened.push(rig);
+  await rig.message("hello");
+  const rewards = () => read(rig, "admin", { view: "rewards" });
+  const yes = await rewards();
+  assert.deepEqual([yes.can_edit, "missing_line" in yes, "check_line" in yes], [true, false, false]);
+  rig.refusals.set("memberPermissions", "slow down: a bot can make 200 Discord actions per 10 s");
+  const failed = await rewards();
+  rig.refusals.delete("memberPermissions");
+  assert.deepEqual([failed.can_edit, "missing_line" in failed, failed.check_line], [false, false, PAGE.cantCheck]);
+  plainWords(PAGE.cantCheck, "cantCheck");
+  const no = await read(rig, "admin", { view: "rewards" }, "manager");
+  assert.deepEqual([no.can_edit, no.missing_line, "check_line" in no], [false, PAGE.needRoles, false]);
+});
+
+test("the level-up form's live preview takes what the form sends, what it opened with included", options, async () => {
+  const rig = await rigWith();
+  opened.push(rig);
+  await rig.message("hello");
+  const was = (await read(rig, "admin", { view: "settings" })).was.messages;
+  assert.deepEqual(await read(rig, "admin", { view: "preview", what: "messages", was, announceLevels: "five", message: "Hi {name}" }), { preview: { content: "Hi Ada" } });
+});
+
+test("the replay seed's server is its own rig's: the host it changes is put back when that rig closes, and its presses still answer with done words", options, async () => {
+  const host = RecordingDiscordHost.prototype;
+  const methods = () => [host.fetchMember, host.listRoles, host.listChannels];
+  const before = methods();
+  const rig = await rigWith();
+  try {
+    const made = await replay.seed(rig) as { press?: Array<{ method: string; args: Record<string, unknown> }> } | undefined;
+    assert.notDeepEqual(methods(), before, "the seed's server, while it records");
+    for (const press of made?.press ?? []) {
+      const run = await rig.pageAs("owner", "method", press.method, press.args);
+      assert.equal(run.outcome.ok, true, `${press.method} ${JSON.stringify(press.args)}: ${run.outcome.reason}: ${run.outcome.error}`);
+      assert.equal(typeof (run.outcome.result as { done?: unknown }).done, "string");
+    }
+  } finally { rig.close(); }
+  assert.deepEqual(methods(), before, "the test server as it was, for whatever is recorded next");
 });

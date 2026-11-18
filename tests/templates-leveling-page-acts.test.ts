@@ -6,7 +6,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { IDS, lastMessage, TemplateRig, textOf, type Run } from "./template-harness.ts";
 import { RecordingDiscordHost } from "../src/app/preview.ts";
-import { ABSENT, act, BOTS, plainWords, refused, rigWith, roleCalls, ROLES, skip, stateOf } from "./templates-leveling-page-rig.ts";
+import { ABSENT, act, BOTS, openedWith, plainWords, refused, rigWith, roleCalls, ROLES, save, skip, stateOf } from "./templates-leveling-page-rig.ts";
 import { PAGE, TEXT, WALK_ROLES_A_RUN, MAX_REWARDS } from "../templates/lib/leveling/config.ts";
 import { resetWords } from "../templates/lib/leveling/admin.ts";
 import { progress } from "../templates/lib/leveling/xp.ts";
@@ -251,30 +251,75 @@ test("each settings form saves as /settings does: the same values, the module's 
   ok(await card.click("core:s:ask:leveling:cooldown", { modal: "core:s:ask:leveling:cooldown", fields: { value: "2m" } }));
   ok(await card.click("core:s:set:leveling:bonusRoles", { values: [ROLES.silver.id] }));
   ok(await card.click("core:s:set:leveling:ignoredChannels", { values: [IDS.spam] }));
-  const earning = await act(page, "settings", {
-    what: "earning", xpMin: 40, xpMax: 30, leveling_cooldown: 120_000, leveling_bonusRoles: [ROLES.silver.id], bonusMultiplier: 2, leveling_ignoredChannels: [IDS.spam], leveling_ignoredRoles: [],
+  const earning = await save(page, "earning", {
+    xpMin: 40, xpMax: 30, leveling_cooldown: 120_000, leveling_bonusRoles: [ROLES.silver.id], bonusMultiplier: 2, leveling_ignoredChannels: [IDS.spam], leveling_ignoredRoles: [],
   });
   assert.equal(earning.done, PAGE.saved);
   assert.deepEqual(setOf(page), setOf(card), "least above most is kept, as /settings keeps it");
-  assert.equal((await act(page, "settings", { what: "earning", xpMin: 40, xpMax: 30, leveling_cooldown: 120_000, leveling_bonusRoles: [ROLES.silver.id], bonusMultiplier: 2, leveling_ignoredChannels: [IDS.spam], leveling_ignoredRoles: [] })).done, PAGE.unchanged);
+  assert.equal((await save(page, "earning", { xpMin: 40, xpMax: 30, leveling_cooldown: 120_000, leveling_bonusRoles: [ROLES.silver.id], bonusMultiplier: 2, leveling_ignoredChannels: [IDS.spam], leveling_ignoredRoles: [] })).done, PAGE.unchanged);
   // The messages form: an emptied message is the default, an emptied channel is where they leveled up.
   ok(await card.click("core:s:set:leveling:channel", { values: [IDS.levels] }));
-  await act(page, "settings", { what: "messages", announceLevels: "every", message: "Hi {user}", leveling_channel: IDS.levels });
-  await act(page, "settings", { what: "messages", announceLevels: "five" });
+  await save(page, "messages", { announceLevels: "every", message: "Hi {user}", leveling_channel: IDS.levels });
+  await save(page, "messages", { announceLevels: "five" });
   assert.deepEqual([setOf(page).channel, setOf(page).message, setOf(page).announceLevels], [null, TEXT.settings.messageDefault, "five"]);
   // The switch, and the reward mode: its walk is settingsChanged's.
   assert.equal((await act(page, "settings", { what: "announce", announce: false })).done, PAGE.announceOffDone);
   ok(await card.click("core:s:set:leveling:rewardMode", { values: ["replace"] }));
-  assert.equal((await act(page, "settings", { what: "rewards", rewardMode: "replace" })).done, PAGE.modeWalk.replace("{rate}", String(WALK_ROLES_A_RUN)));
+  assert.equal((await save(page, "rewards", { rewardMode: "replace" })).done, PAGE.modeWalk.replace("{rate}", String(WALK_ROLES_A_RUN)));
   assert.deepEqual(walkOf(page), walkOf(card), "the same walk");
   // Another form's field is never taken.
-  refused(await page.pageAs("owner", "method", "leveling_settings", { what: "rewards", rewardMode: "stack", xpMin: 5 }), PAGE.reload);
+  refused(await page.pageAs("owner", "method", "leveling_settings", { what: "rewards", was: await openedWith(page, "rewards"), rewardMode: "stack", xpMin: 5 }), PAGE.reload);
   // A channel of another server (or one the bot can't see) is never saved: checkSettingIn reads this server's.
   const before = setOf(page);
-  const foreign = await page.pageAs("owner", "method", "leveling_settings", { what: "messages", announceLevels: "five", leveling_channel: IDS.otherGeneral });
+  const foreign = await page.pageAs("owner", "method", "leveling_settings", { what: "messages", was: await openedWith(page, "messages"), announceLevels: "five", leveling_channel: IDS.otherGeneral });
   assert.equal(foreign.outcome.reason, "refused", foreign.outcome.error);
   assert.deepEqual(setOf(page), before, "nothing saved");
 }));
+
+test("a form from a tab opened before a /settings change saves only what was changed in it: the settings changed since keep their new values, and only a changed channel or role is asked of Discord", options, () => withChannels(async () => {
+  const rig = await twin();
+  // Bo's tab opens with the defaults; then Ada changes the no-XP channels, the bonus roles and the level-up channel in /settings.
+  const earning = await openedWith(rig, "earning"), messages = await openedWith(rig, "messages");
+  assert.deepEqual([earning.ignoredChannels, earning.bonusRoles, "channel" in messages], [[], [], false]);
+  ok(await rig.click("core:s:set:leveling:ignoredChannels", { values: [IDS.spam] }));
+  ok(await rig.click("core:s:set:leveling:bonusRoles", { values: [ROLES.silver.id] }));
+  ok(await rig.click("core:s:set:leveling:channel", { values: [IDS.levels] }));
+  const fresh = setOf(rig);
+  // Bo changes only the least XP and saves the whole form, the old values with it.
+  const form = (xpMin: number) => ({ what: "earning", was: earning, xpMin, xpMax: earning.xpMax, leveling_cooldown: earning.cooldown,
+    leveling_bonusRoles: earning.bonusRoles, bonusMultiplier: earning.bonusMultiplier, leveling_ignoredChannels: earning.ignoredChannels, leveling_ignoredRoles: earning.ignoredRoles });
+  const saved = await act(rig, "settings", form(20));
+  assert.equal(saved.done, PAGE.saved);
+  assert.deepEqual(setOf(rig), { ...fresh, xpMin: 20 }, "the channels and roles Ada picked stay");
+  assert.deepEqual(saved.run.calls.filter(call => ["listChannels", "listRoles", "getRole"].includes(call.method)), [], "an unchanged channel or role is never checked");
+  // The same tab, untouched: nothing changed, though what is stored differs from it.
+  const again = await act(rig, "settings", form(earning.xpMin));
+  assert.equal(again.done, PAGE.unchanged);
+  assert.deepEqual(setOf(rig), { ...fresh, xpMin: 20 }, "an untouched field never writes the value it opened with");
+  // The level-up form opened with no channel: changing only which levels get a message keeps Ada's channel.
+  assert.equal((await act(rig, "settings", { what: "messages", was: messages, announceLevels: "five", message: messages.message })).done, PAGE.saved);
+  assert.deepEqual([setOf(rig).channel, setOf(rig).announceLevels], [IDS.levels, "five"]);
+  // A changed role is checked as this server's: one read of the roles.
+  const roles = await act(rig, "settings", { ...form(earning.xpMin), leveling_ignoredRoles: [ROLES.green.id] });
+  assert.equal(roles.done, PAGE.saved);
+  assert.deepEqual(roles.run.calls.filter(call => ["listChannels", "listRoles"].includes(call.method)).map(call => call.method), ["listRoles"]);
+  assert.deepEqual(setOf(rig).ignoredRoles, [ROLES.green.id]);
+}));
+
+test("a form's call without what it opened with, or with another form's setting in it, is refused in the page's reload words; one of another shape is turned away before the bot runs; nothing changes", options, async () => {
+  const rig = await twin();
+  const before = stateOf(rig), earning = await openedWith(rig, "earning");
+  refused(await rig.pageAs("owner", "method", "leveling_settings", { what: "earning", xpMin: 30, xpMax: 30 }), PAGE.reload);
+  refused(await rig.pageAs("owner", "method", "leveling_settings", { what: "earning", was: { ...earning, announce: true }, xpMin: 30, xpMax: 30 }), PAGE.reload);
+  refused(await rig.pageAs("owner", "method", "leveling_settings", { what: "rewards", was: earning, rewardMode: "replace" }), PAGE.reload);
+  // The switch sends the one value it turns to, and nothing it opened with.
+  refused(await rig.pageAs("owner", "method", "leveling_settings", { what: "announce", was: { announce: true }, announce: false }), PAGE.reload);
+  for (const was of ["15", [earning], { xpMin: "15" }, { nope: 1 }]) {
+    const run = await rig.pageAs("owner", "method", "leveling_settings", { what: "earning", was, xpMin: 30, xpMax: 30 });
+    assert.deepEqual([run.outcome.ok, run.outcome.reason], [false, "request"], JSON.stringify(was));
+  }
+  assert.equal(stateOf(rig), before);
+});
 
 // ── Words ──
 
@@ -304,7 +349,7 @@ test("leveling never DMs, kicks or bans, on the cards or the page: a level-up me
   for (const [name, args] of [
     ["xp", { action: "give", target: IDS.bo, amount: 5_000 }], ["xp", { action: "take", target: IDS.bo, amount: 4_000 }], ["xp", { action: "set", target: IDS.ada, amount: 300 }],
     ["xp", { action: "reset", target: IDS.ada }], ["reward", { action: "add", level: 2, leveling_role: ROLES.helper.id }], ["reward", { action: "change", level: 3, leveling_role: ROLES.green.id }],
-    ["reward", { action: "remove", level: 1 }], ["settings", { what: "rewards", rewardMode: "replace" }], ["settings", { what: "recheck" }], ["xp", { action: "everyone" }],
+    ["reward", { action: "remove", level: 1 }], ["settings", { what: "rewards", was: { rewardMode: "stack" }, rewardMode: "replace" }], ["settings", { what: "recheck" }], ["xp", { action: "everyone" }],
   ] as const) await act(rig, name, args);
   await finishWalk(rig);
   const reached = rig.runs.flatMap(run => run.calls).filter(call => ["dm", "kick", "ban"].includes(call.method));

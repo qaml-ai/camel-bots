@@ -11,7 +11,9 @@ import { DAILY_POINTS, POINTS, SPEED_SHARE, STREAK_BONUS, STREAK_FROM, STUCK_MS 
 import { localDate } from "../templates/lib/core/time.ts";
 import { dashboardUi } from "../templates/lib/trivia/dashboard.ts";
 import { checkBotClean, MEMBER_METHODS, pageBudgetProblems, TemplateRig, unacknowledged, type PagePerson } from "./template-harness.ts";
-import { ADA, BO, CHANNELS, DAY, GUILD, HOUR, OWN_QUESTIONS, PLAYERS, SNEAKY, ZONE, seed, seedOther } from "./templates-trivia-page-seed.ts";
+import { ADA, BO, CHANNELS, DAY, GUILD, HOUR, OWN_QUESTIONS, PLAYERS, SNEAKY, ZONE, saveSettings, seed, seedOther } from "./templates-trivia-page-seed.ts";
+import { RecordingDiscordHost } from "../src/app/preview.ts";
+import replay from "./page-replay-seeds/trivia.ts";
 
 const skip = !existsSync(v8ExecBinary()) && !process.env.CI && "v8-exec is not built (npm run build:v8-exec)";
 const pool = new V8Exec({ prespawn: skip ? 0 : 1 });
@@ -287,7 +289,7 @@ test("Today's line distinguishes right, wrong, waiting and off, and only a newer
   assert.equal(Object.hasOwn(waiting.days[0], "answer_line"), false);
   assert.equal(waiting.today_closes_at, undefined);
   assert.ok(waiting.next_at > now);
-  const off = await rig.pageAs("owner", "method", "trivia_settings", { daily: "off" });
+  const off = await saveSettings(rig, { daily: "off" });
   assert.equal(off.outcome.ok, true, off.outcome.error);
   const disabled = await read(rig, "me");
   assert.deepEqual([disabled.daily_on, disabled.today_line, disabled.next_at], [false, "The question of the day is off in this server.", undefined]);
@@ -383,4 +385,19 @@ test("The admin view shows all twelve settings, the server's question and player
   assert.equal(clock.format(next_at), "18:00:00");
   const lastPost = [23, 24, 25].map(hours => next_at - hours * HOUR).find(at => clock.format(at) === "18:00:00");
   assert.ok(lastPost !== undefined && lastPost <= after);
+});
+
+test("The replay seed's server is its own rig's: the member names it gives are put back when that rig closes, and its presses still answer with done words.", options, async () => {
+  const host = RecordingDiscordHost.prototype, before = host.fetchMember;
+  const rig = await TemplateRig.start(["trivia"], pool);
+  try {
+    const made = await replay.seed(rig) as { press?: Array<{ method: string; args: Args }> } | undefined;
+    assert.notEqual(host.fetchMember, before, "the seed's names, while it records");
+    for (const press of made?.press ?? []) {
+      const run = await rig.pageAs("owner", "method", press.method, press.args);
+      assert.equal(run.outcome.ok, true, `${press.method} ${JSON.stringify(press.args)}: ${run.outcome.reason}: ${run.outcome.error}`);
+      assert.equal(typeof (run.outcome.result as { done?: unknown }).done, "string");
+    }
+  } finally { rig.close(); }
+  assert.equal(host.fetchMember, before, "the test server as it was, for whatever is recorded next");
 });

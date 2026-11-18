@@ -11,13 +11,18 @@ import { ADA, BO, CHANNEL_NAMES, CY, PLAYERS, seed as seedServer } from "../temp
 
 const PEOPLE: Record<string, string> = Object.fromEntries([[ADA.id, ADA.name], [BO.id, BO.name], [CY.id, CY.name], ...PLAYERS]);
 
-let patched = false;
-/** The test server as this seed has it: its members' names. */
-function serverOf() {
-  if (patched) return;
-  patched = true;
+/**
+ * The test server as this seed has it, for this rig's recording only: its members' names. Put back when the rig
+ * closes, so a seed recorded after it in the same run reads its own server.
+ */
+function serverOf(rig: TemplateRig) {
   const host = RecordingDiscordHost.prototype as unknown as Record<string, (...args: unknown[]) => Promise<unknown>>;
   const fetchMember = host.fetchMember!;
+  const close = rig.close.bind(rig);
+  rig.close = () => {
+    host.fetchMember = fetchMember;
+    close();
+  };
   host.fetchMember = async function (this: unknown, ...args: unknown[]) {
     const member = (await fetchMember.apply(this, args)) as Record<string, unknown> | null;
     const name = PEOPLE[String(args[1])];
@@ -29,9 +34,13 @@ const seed: ReplaySeed = {
   module: "trivia",
   names: { users: PEOPLE, channels: CHANNEL_NAMES },
   async seed(rig: TemplateRig) {
-    serverOf();
+    serverOf(rig);
     const { own } = await seedServer(rig);
     const mika = PLAYERS[0]![0];
+    // The settings forms send what they opened with (`was`): trivia_admin's settings, as the page binds them.
+    const admin = await rig.pageAs("owner", "data", "trivia_admin");
+    if (!admin.outcome.ok) throw new Error(`trivia_admin: ${admin.outcome.reason}: ${admin.outcome.error}`);
+    const was = (admin.outcome.result as { settings: Record<string, unknown> }).settings;
     return {
       extra: [
         { name: "trivia_board", args: { view: "board", when: "week", page: 1, limit: 10, q: "mi" } },
@@ -46,8 +55,8 @@ const seed: ReplaySeed = {
         { method: "trivia_question", args: { what: "import", text: "Who hosts movie night?|Jun Park|Mika|Noor|Theo|Server history\nWhat is our server's mascot's favourite food?|Fish|Carrots|Pizza|Cake|Server history" } },
         { method: "trivia_question", args: { what: "keep", key: "b:sci07" } },
         { method: "trivia_question", args: { what: "drop", key: `q:${own[0]}` } },
-        { method: "trivia_settings", args: { dailySource: "topic", dailyTopic: "Minecraft" } },
-        { method: "trivia_settings", args: { answerMode: "buttons", questions: 10 } },
+        { method: "trivia_settings", args: { was, dailySource: "topic", dailyTopic: "Minecraft" } },
+        { method: "trivia_settings", args: { was, answerMode: "buttons", questions: 10 } },
         { method: "trivia_points", args: { everyone: true } },
       ],
     };

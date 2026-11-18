@@ -23,7 +23,7 @@ const reads: Call[] = [
   ["data", "questions", { view: "own" }], ["data", "questions", { view: "reported" }], ["data", "admin", {}],
 ];
 const methods: Call[] = [
-  ["method", "notify", { on: true }], ["method", "settings", { difficulty: "easy" }],
+  ["method", "notify", { on: true }], ["method", "settings", { difficulty: "easy", was: { difficulty: "mixed" } }],
   ["method", "points", { what: "give", member: ADA.id, amount: 3 }],
   ["method", "question", { what: "add", question: "Who keeps score here?", answer: "The quiz host" }],
 ];
@@ -212,39 +212,38 @@ for (const storage of ["bot", "server"] as const) describe(`Trivia page permissi
     assert.deepEqual(after, before);
   });
 
-  test("Cy sees the four channels they can view and none of the staff room's title, result or player names.", options, async t => {
+  test("Cy sees the rounds of the two newest channels Cy can view, after one read each, and never the staff room's title, result or players when it is one of them.", options, async t => {
     const rig = await seeded(t);
     permissions(t, new Map([[CY.id, view()]]));
     const run = await roundsAsCy(rig);
     const result = answer(run);
-    assert.equal(result.total, 4);
-    assert.deepEqual(result.rows.map((r: Answer) => r.channel_id), visible);
-    assert.doesNotMatch(JSON.stringify(result), /Trivia with our questions|Bo won|Started by Bo/);
-    const calls = permissionReads(run);
-    const channels = [null, ...visible, CHANNELS.staff];
-    assert.equal(calls.length, channels.length);
-    assert.deepEqual(new Set(calls.map(args => args[2])), new Set(channels));
-    assert.ok(calls.every(args => args[0] === GUILD && args[1] === CY.id));
+    assert.deepEqual([result.total, result.rows.map((r: Answer) => r.channel_id)], [2, [CHANNELS.general, CHANNELS.night]]);
+    assert.deepEqual(permissionReads(run), [[GUILD, CY.id, CHANNELS.general], [GUILD, CY.id, CHANNELS.night]]);
+    // The staff room's round is the second newest now: it is asked about and left out.
+    rig.exec("update trivia_rounds set asked_at = ? where guild_id = ? and channel_id = ?", Date.now() - 60_000, GUILD, CHANNELS.staff);
+    const staff = await roundsAsCy(rig), hidden = answer(staff);
+    assert.deepEqual([hidden.total, hidden.rows.map((r: Answer) => r.channel_id)], [1, [CHANNELS.general]]);
+    assert.deepEqual(permissionReads(staff).map(args => args[2]), [CHANNELS.general, CHANNELS.staff]);
+    assert.doesNotMatch(JSON.stringify(hidden), /Trivia with our questions|Bo won|Started by Bo/);
     rig.exec("update trivia_answers set name = 'Staff room player' where guild_id = ? and channel_id = ?", GUILD, CHANNELS.staff);
-    const hidden = answer(await roundsAsCy(rig));
-    assert.deepEqual(hidden, result);
+    assert.deepEqual(answer(await roundsAsCy(rig)), hidden);
     const manager = await rig.pageAs("manager", "data", "trivia_board", { view: "rounds" });
     assert.equal(answer(manager).total, 5);
     assert.match(JSON.stringify(answer(manager)), /Staff room player won/);
-    assert.deepEqual(permissionReads(manager), []);
+    assert.deepEqual(permissionReads(manager), [[GUILD, PAGE_PEOPLE.manager.user.id, CHANNELS.general]]);
   });
 
-  test("Ada sees all five rounds after one server-wide permissions read, and Bo sees all five without a permissions read.", options, async t => {
+  test("Ada and Bo each see all five rounds after one read: their permissions in the newest round's channel say they manage the server.", options, async t => {
     const rig = await seeded(t);
     const owner = await rig.pageAs("owner", "data", "trivia_board", { view: "rounds" });
     assert.equal(answer(owner).total, 5);
-    assert.deepEqual(permissionReads(owner), [[GUILD, ADA.id, null]]);
+    assert.deepEqual(permissionReads(owner), [[GUILD, ADA.id, CHANNELS.general]]);
     const manager = await rig.pageAs("manager", "data", "trivia_board", { view: "rounds" });
     assert.deepEqual(answer(manager), answer(owner));
-    assert.deepEqual(permissionReads(manager), []);
+    assert.deepEqual(permissionReads(manager), [[GUILD, PAGE_PEOPLE.manager.user.id, CHANNELS.general]]);
   });
 
-  test("Of twelve recent channels only the first ten are checked, and paging never reveals an unchecked round.", options, async t => {
+  test("Of twelve recent channels only the newest two are asked about, so a member's Rounds makes two Discord reads at most, and paging never reveals an unchecked round.", options, async t => {
     const rig = await seeded(t);
     const held = view();
     permissions(t, new Map([[CY.id, held]]));
@@ -256,28 +255,33 @@ for (const storage of ["bot", "server"] as const) describe(`Trivia page permissi
         values (?, ?, 'recent', ?, 'Cy', 'buttons', 'bank', 'mixed', 'mixed', 3, 3, 3, 'done', ?, 0)`, GUILD, channel, CY.id, now - i * 60000);
     }
     const first = [CHANNELS.general, ...extra, CHANNELS.night, CHANNELS.staff];
-    const allowed = first.filter(channel => channel !== CHANNELS.staff);
     const bo = answer(await rig.pageAs("manager", "data", "trivia_board", { view: "rounds" }));
     assert.deepEqual(bo.rows.map((r: Answer) => r.channel_id), [...first, CHANNELS.movies, CHANNELS.offTopic]);
-    for (const page of [1, 2, 3]) {
-      const run = await roundsAsCy(rig, { page, limit: 5 }), result = answer(run);
-      assert.equal(result.total, allowed.length);
-      assert.deepEqual(result.rows.map((r: Answer) => r.channel_id), allowed.slice((page - 1) * 5, page * 5));
-      const calls = permissionReads(run);
-      assert.equal(calls.length, 11);
-      assert.deepEqual(new Set(calls.map(args => args[2])), new Set([null, ...first]));
-      assert.ok(calls.every(args => args[0] === GUILD && args[1] === CY.id));
+    const asked = first.slice(0, 2);
+    for (const page of [1, 2]) {
+      const run = await roundsAsCy(rig, { page, limit: 1 }), result = answer(run);
+      assert.equal(result.total, 2);
+      assert.deepEqual(result.rows.map((r: Answer) => r.channel_id), asked.slice(page - 1, page));
+      assert.deepEqual(permissionReads(run), asked.map(channel => [GUILD, CY.id, channel]));
     }
+    assert.deepEqual(answer(await roundsAsCy(rig, { page: 3, limit: 1 })).rows, [], "nothing past the two asked about");
   });
 
-  test("Rounds distinguishes a failed Discord read in every channel from a member who can view none.", options, async t => {
+  test("Rounds tells a failed Discord read from a member who can view neither channel, and says when the latest rounds are in channels they can't see; with no round to list it asks Discord nothing.", options, async t => {
     const rig = await seeded(t);
     const held = view();
     permissions(t, new Map([[CY.id, held]]));
     for (const channel of [...visible, CHANNELS.staff]) held.set(channel, new Error("Discord did not answer"));
     assert.deepEqual(answer(await roundsAsCy(rig)), { total: 0, rows: [], empty_line: cantCheck });
     for (const channel of [...visible, CHANNELS.staff]) held.set(channel, []);
+    assert.deepEqual(answer(await roundsAsCy(rig)), { total: 0, rows: [], empty_line: "The latest rounds are in channels you can't see." });
+    // Only two rounds listed, neither viewable: every listed one was asked about.
+    rig.exec("delete from trivia_rounds where guild_id = ? and channel_id not in (?, ?)", GUILD, CHANNELS.general, CHANNELS.night);
     assert.deepEqual(answer(await roundsAsCy(rig)), { total: 0, rows: [], empty_line: "No rounds from the last 7 days in channels you can see." });
+    rig.exec("delete from trivia_rounds where guild_id = ?", GUILD);
+    const none = await roundsAsCy(rig);
+    assert.deepEqual(answer(none), { total: 0, rows: [], empty_line: "No rounds from the last 7 days." });
+    assert.deepEqual(permissionReads(none), []);
   });
 
   test("trivia_notify, the one method members may call, changes only the presser's own notify flag in this server", options, async t => {
@@ -333,12 +337,16 @@ for (const storage of ["bot", "server"] as const) describe(`Trivia page permissi
     assert.deepEqual(notify.calls, [{ method: "fetchMember", args: [GUILD, CY.id] }]);
     assert.deepEqual(rig.query("select notify from trivia_scores where guild_id = ? and user_id = ?", GUILD, CY.id), [{ notify: 1 }]);
 
+    // Cy's two channel reads were refused before they reached Discord, and Cy's own permissions read too: nothing shown.
+    const cy = await roundsAsCy(rig);
+    assert.deepEqual(permissionReads(cy), [[GUILD, CY.id, CHANNELS.general], [GUILD, CY.id, CHANNELS.night], [GUILD, CY.id, null]]);
+    // Bo's are refused the same way, before Discord: camel's word that Bo manages the server settles it, with no read.
     const manager = await rig.pageAs("manager", "data", "trivia_board", { view: "rounds" });
     const rounds = answer(manager);
     assert.equal(rounds.total, 5);
     assert.deepEqual(rounds.rows.map((row: Answer) => row.channel_id),
       [CHANNELS.general, CHANNELS.night, CHANNELS.staff, CHANNELS.movies, CHANNELS.offTopic]);
-    assert.deepEqual(permissionReads(manager), []);
+    assert.deepEqual(permissionReads(manager), [[GUILD, PAGE_PEOPLE.manager.user.id, CHANNELS.general], [GUILD, PAGE_PEOPLE.manager.user.id, CHANNELS.night]]);
   });
 
   test("Guild B sees its own questions, round, scores and daily history even when Flo sends guild A's question numbers, report keys or member ids.", options, async t => {

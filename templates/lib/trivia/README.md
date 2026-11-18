@@ -51,7 +51,7 @@ week, Daily streak, Players this week) and tabs Leaderboard, You and Rounds for 
 reported and benched questions) and Settings only for Manage Server, pruned for everyone else.
 
 Who sees what. A member sees what the server's cards already show everyone: names, points, places and wins on the
-leaderboard, and the latest round of each channel they can open. Their own stats, streaks and daily answers are theirs
+leaderboard, and the latest round of each of the newest rounds' first 2 channels they can open. Their own stats, streaks and daily answers are theirs
 alone, as My stats and the daily replies are private in Discord. No member read touches a question that can still be
 asked: never the server's own questions, the AI-written ones, or the open question of the day's answer (a day's answer
 shows on You only once a newer day has posted, as Discord takes answers to the latest day until then). A round in a
@@ -59,12 +59,14 @@ channel the viewer can't open isn't listed, so a staff room's topic and players 
 everything here, and every action asks Discord for Manage Server again on each press. The bot's owner and its editors
 read everything in servers the bot reached without a public link.
 
-What it asks Discord: nothing, except the Rounds tab for someone who doesn't manage the server (one read of their
-permissions, then one per channel for the first 10 channels the list would show, only while the tab is open; a manager
-asks nothing), Give or take points (one read of the member) and a settings save that picks a new channel (one read
-of the server's channels). On Rounds, a read that fails hides that channel's round. Where every read fails, as in a
-server that added the bot by its public link without allowing roles, the tab lists nothing and says the bot can't
-check.
+What it asks Discord: nothing, except the Rounds tab (one read of the viewer's permissions in the newest round's
+channel, which also says whether they manage the server: a manager then sees every channel's rounds; anyone else, one
+more for the second channel, so two reads at most however many channels played, and one member reloading the page
+can't fill the bot's Discord actions; with no round to list, nothing), Give or take points (one read of the member)
+and a settings save that picks a new channel (one read of the server's channels). Rounds in further channels aren't
+listed for members. On Rounds, a read that fails hides that channel's round; where both fail, the tab lists nothing
+and says the bot can't check. In a server that added the bot by its public link without allowing roles, those reads
+are refused before they reach Discord: camel's word on a manager then shows them everything, and a member nothing.
 
 - **Leaderboard**: the board for this week, this month, all time or last week, paged with search; a manager's row
   button Change points; Points (managers): Give or take points, Reset everyone's points; How points work (a fold, built
@@ -73,7 +75,8 @@ check.
   day as it stands for the viewer, a link to it, when it closes or the next comes, the best daily streak, and the
   Mention me switch (40 people at most); their last 30 daily answers.
 - **Rounds**: the latest round of each channel from the last 7 days (a channel keeps only its last round, its answers
-  7 days), playing now first: what it is about, how far it got, who leads or won, who started it.
+  7 days), playing now first: what it is about, how far it got, who leads or won, who started it. A member gets those
+  of the newest rounds' first 2 channels they can open.
 - **Questions**: counts; Reported by players (Keep, Remove); Your questions (Add a question, Add many at once by paste,
   Edit, Remove; search, filters All, Benched, Typed only).
 - **Settings**: Rounds, AI questions (today's AI rounds and answer checks, the last 7 days), Question of the day (on or
@@ -95,16 +98,20 @@ Data (read-only, `guild_id = ?` first on every read; a field that doesn't apply 
   category_line? tag? tone?` (the raw parts are the Edit window's defaults). Reported rows `id key question answer_line
   wrong_line from_line reports_line keep_line remove_line tag tone`: the AI-written cache is read only by the keys of
   this server's own reports and bench (questions already played here).
-- `trivia_admin` (Manage Server): no args. `settings` (every shown key), `daily`, counts (`own own_benched benched
+- `trivia_admin` (Manage Server): no args. `settings` (every shown key; each settings form sends it back as `was`), `daily`, counts (`own own_benched benched
   reported`), AI use (`ai_today ai_max checks_today ai_days`), `daily_line next_at? zone_line reset_line` and the hints.
 
 Methods (`{ done }`, the words to show after the press; a refusal is `who.refuse` with page words):
 
 - `trivia_settings` (Manage Server): any of the 12 shown keys (pickers as `trivia_questionTime`, `trivia_channels`,
-  `trivia_dailyChannel`), `daily` (on, off). What /settings does: each value through `core.checkSetting`, a channel that
-  changed also through `core.checkSettingIn` (it must be this server's, one the bot can see, as /settings' pickers only
-  offer those), only the keys that changed through `core.setSetting`, then the module's own `settingsChanged` (one
-  function for both). A change of
+  `trivia_dailyChannel`), `daily` (on, off), and `was`: what the form or switch opened with (`trivia_admin`'s
+  `settings`; a call without it is refused in the page's reload words). What /settings does: each value through
+  `core.checkSetting`; a key whose value is as the form opened with it is never saved, even where the setting moved
+  since (a tab opened before a change in /settings or another tab never puts an old value back, and the daily
+  question turned off elsewhere stays off when an old tab changes only the hour); "Nothing changed." when no key
+  differs from `was`. Of the rest, a value that differs from what is stored now is saved: a channel first through
+  `core.checkSettingIn` (it must be this server's, one the bot can see, as /settings' pickers only offer those), then
+  `core.setSetting`, then the module's own `settingsChanged` (one function for both). A change of
   where daily questions come from, or of the topic, writes a batch on the topic now and counts it as one of the day's
   AI rounds; with none left it saves and writes nothing now (the topic's questions come after the next question of the
   day posts), so saving the topic again and again can't spend the bot's AI.
