@@ -846,11 +846,15 @@ test("the picker's active threads: under a channel the list offers, none archive
   assert.deepEqual(await bots.configThreads(G, "bot"), expected);
   assert.equal(active(), 2);
   assert.ok(!(await bots.configChannels(G, "bot")).some(channel => [PLANS, MODS, POST].includes(channel.id)), "a setting's channel list still has no threads");
-  // Discord failing is a failure, as for the channel list.
+  // Discord refusing the active threads is a failure, as for the channel list. Only that read is refused: the channel
+  // list beside it is read again and answers, so the 409 is the threads read's.
   offset += CONFIG_LABELS_MS * 2;
-  t.mock.method(console, "error", () => {});
-  fake.handler = () => ({ status: 403, body: { code: 50001, message: "Missing Access" } });
+  const answers = fake.handler;
+  fake.handler = req => req.path === `/guilds/${G}/threads/active` ? { status: 403, body: { code: 50001, message: "Missing Access" } } : answers(req);
+  const listings = () => fake.find("GET", `/guilds/${G}/channels`).length, listed = listings();
   await assert.rejects(bots.configThreads(G, "bot"), (error: any) => error.status === 409 && error.code === "app_not_installed");
+  assert.deepEqual((await bots.configChannels(G, "bot")).map(channel => channel.id), [C, FORUM], "the listing answered");
+  assert.deepEqual([active(), listings()], [3, listed + 1], "one read of each: the threads refused, the listing shared");
 });
 
 test("the threads route keeps a refusal for a few seconds: a server that refuses the bot's own app isn't asked on each request (security review L1)", async t => {
