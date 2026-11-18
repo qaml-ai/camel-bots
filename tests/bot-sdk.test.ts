@@ -57,6 +57,7 @@ test("the SDK's types are the contract's, as a bot sees them", () => {
       Same<Host.SqlValue, Sdk.SqlValue>,
       Same<Host.Transcript, Sdk.Transcript>,
       Same<Awaited<ReturnType<NonNullable<Host.BotHost["commandPrefix"]>>>, Sdk.Ctx["commandPrefix"]>,
+      Same<Awaited<ReturnType<NonNullable<Host.BotHost["addedByPublicLink"]>>>, Sdk.Ctx["addedByPublicLink"]>,
       Same<Awaited<ReturnType<Host.BotHost["ai"]>>, Awaited<ReturnType<Sdk.Ctx["ai"]>>>,
       Same<Awaited<ReturnType<Host.BotHost["sql"]["exec"]>>, Awaited<ReturnType<Sdk.Sql["exec"]>>>,
       Same<Parameters<Host.BotHost["schedule"]["every"]>, Parameters<Sdk.Ctx["schedule"]["every"]>>,
@@ -92,7 +93,7 @@ test("the SDK's types are the contract's, as a bot sees them", () => {
       // And it tells shapes apart.
       Same<Host.OutgoingMessage, Sdk.Embed>,
     ] = [true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true,
-      true, true, true, true, true, true, true, true, true, true, true,
+      true, true, true, true, true, true, true, true, true, true, true, true,
       true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, false];
     type Snowflake = string;`;
   const host = ts.createCompilerHost({});
