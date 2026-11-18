@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { expect, test, type Locator, type Page } from "@playwright/test";
 
@@ -104,21 +104,28 @@ test.describe("pictures of a recorded page", () => {
   test.use({ timezoneId: "America/New_York" });
 
   /**
-   * INDEX.md from every test's own list. Workers share nothing but the folder, so no file is read, changed and written
-   * back by two of them: each test writes its own fragment (whole, under its own temporary name, then renamed into
-   * place), and each then assembles INDEX.md under its own temporary name until the fragments it read are all there
-   * are (a later one reads them all, so the last to end writes the whole index).
+   * INDEX.md from every test's own list. Each test writes its own fragment (whole, under a temporary name, then renamed
+   * into place) and then assembles INDEX.md under an exclusive lock (a directory made with mkdir, which only one worker
+   * can make; the others retry, and a lock older than 30 s is broken). Each holder reads every fragment there is and
+   * writes the index whole (temporary name, then rename), so no two assemble at once, and as every test's fragment is
+   * there before it asks for the lock, the last to hold it writes the index of them all.
    */
-  function writeIndex(NAME: string, DIR: string, me: string) {
-    const own = `${DIR}/.index`;
-    let count = -1;
-    while (true) {
-      const files = existsSync(own) ? readdirSync(own).filter(name => name.endsWith(".json")).sort() : [];
-      if (files.length === count) return;
-      count = files.length;
+  async function writeIndex(NAME: string, DIR: string, me: string) {
+    const own = `${DIR}/.index`, lock = `${DIR}/.index.lock`;
+    for (let tries = 0; ; tries++) {
+      try { mkdirSync(lock); break; } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+        try { if (Date.now() - statSync(lock).mtimeMs > 30_000) rmSync(lock, { recursive: true, force: true }); } catch { /* released meanwhile */ }
+        await new Promise(done => setTimeout(done, 25 + Math.random() * 50));
+      }
+    }
+    try {
+      const files = readdirSync(own).filter(name => name.endsWith(".json")).sort();
       const lines = files.flatMap(name => JSON.parse(readFileSync(`${own}/${name}`, "utf8")) as Array<[string, string]>).sort(([a], [b]) => a.localeCompare(b));
-      writeFileSync(`${DIR}/.INDEX.${me}.tmp`, `# ${NAME}'s page, recorded${AS ? `, as ${AS}` : ""}\n\n${lines.map(([file, what]) => `- \`${file}\`: ${what}`).join("\n")}\n`);
+      writeFileSync(`${DIR}/.INDEX.${me}.tmp`, `# ${NAME}'s page, recorded\n\n${lines.map(([file, what]) => `- \`${file}\`: ${what}`).join("\n")}\n`);
       renameSync(`${DIR}/.INDEX.${me}.tmp`, `${DIR}/INDEX.md`);
+    } finally {
+      rmSync(lock, { recursive: true, force: true });
     }
   }
 
@@ -153,6 +160,12 @@ test.describe("pictures of a recorded page", () => {
         };
         /** A confirm window, pictured, then closed with Escape. */
         const confirm = async (button: Locator, name: string, what: string) => {
+          // A disabled button never opens its window, and a click on it would wait for it: pictured closed.
+          if (!(await button.isEnabled())) {
+            await button.scrollIntoViewIfNeeded();
+            await shot(`${name}-disabled`, `${what}, its button disabled (no window)`);
+            return;
+          }
           await button.click();
           const asks = page.getByRole("alertdialog");
           await expect(asks).toBeVisible();
@@ -260,7 +273,7 @@ test.describe("pictures of a recorded page", () => {
         const mine = `${AS ? `as-${AS}-` : ""}${width}-${locale}`;
         writeFileSync(`${DIR}/.index/.${mine}.tmp`, JSON.stringify(taken));
         renameSync(`${DIR}/.index/.${mine}.tmp`, `${DIR}/.index/${mine}.json`);
-        writeIndex(NAME, DIR, mine);
+        await writeIndex(NAME, DIR, mine);
       });
     }
   }
