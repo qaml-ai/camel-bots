@@ -3,13 +3,13 @@
 // welcome post, and `applications:decided` (or `:reopened`) on the bus, in that order. A position that gives
 // verification's Verified role asks verification to let them in (`verification:grant`), so the pass is its record.
 import type { Ctx, InteractionEvent } from "camel-bots";
-import { channelMention, errorText, fillTemplate, fitText, privately, userMention } from "../core/index.ts";
+import { channelMention, errorText, fillTemplate, fitText, userMention } from "../core/index.ts";
 import { LOCK_ACCEPTED, LOCK_DENIED } from "./config.ts";
 import { COPY } from "./copy.ts";
-import { reviewerApp } from "./reviewers.ts";
+import { refuse, reviewerCheck, type Actor, type Result } from "./reviewers.ts";
 import { refreshCard } from "./send.ts";
 import type { AppsCore, AppsSettings } from "./settings.ts";
-import { listPositions, saveApp, type App, type Outcome, type Position } from "./store.ts";
+import { saveApp, type App, type Outcome, type Position } from "./store.ts";
 import { say, tell } from "./thread.ts";
 import { quote, roleList, safe } from "./views.ts";
 
@@ -71,28 +71,22 @@ async function changeRoles(ctx: Ctx, core: AppsCore, app: App, position: Positio
   return result;
 }
 
-/** What the reviewer typed in the form, or "" (the usual words). */
-const typed = (event: InteractionEvent, field: string) => fitText((event.fields?.[field] ?? "").trim(), 1_000);
-
-/** Accept and Deny (the forms `applications-message` and `applications-deny`, from `applications:accept|deny:{n}`). */
-export async function decide(event: InteractionEvent, ctx: Ctx, core: AppsCore, number: number, outcome: "accepted" | "denied"): Promise<void> {
-  const app = await reviewerApp(event, ctx, core, number, true);
-  if (!app) return;
-  const guild = app.guild_id;
+export async function decideApp(ctx: Ctx, core: AppsCore, guild: string, actor: Actor, number: number, outcome: "accepted" | "denied", text: string, again: string): Promise<Result<RoleResult & { told: boolean }>> {
+  const checked = await reviewerCheck(ctx, core, guild, actor.id, number, true);
+  if (!checked.ok) return checked;
+  const { app, position } = checked;
   const now = Date.now();
-  const reason = typed(event, outcome === "accepted" ? "message" : "reason");
-  const again = event.fields?.again ?? "wait";
+  const reason = fitText(text.trim(), 1_000);
   const reapply = outcome === "accepted" || again === "wait" ? null : again === "now" ? 0 : -1;
   // Write first: of two reviewers pressing at once, one wins and the other is told.
-  if (!(await saveApp(ctx, app, { status: outcome, decided_at: now, decided_by: event.user.id, reason, reapply_at: reapply }, OPEN))) {
-    await reviewerApp(event, ctx, core, number, true); // says who decided first
-    return;
+  if (!(await saveApp(ctx, app, { status: outcome, decided_at: now, decided_by: actor.id, reason, reapply_at: reapply }, OPEN))) {
+    const latest = await reviewerCheck(ctx, core, guild, actor.id, number, true);
+    return latest.ok ? refuse("decided", COPY.gone) : latest;
   }
   const settings = await core.settings(guild);
-  const position = (await listPositions(ctx, guild)).find(found => found.id === app.position_id);
   const user = userMention(app.user_id);
   const words = reason ? [quote(safe(reason))] : [];
-  const roles = outcome === "accepted" ? await changeRoles(ctx, core, app, position, `Accepted as ${app.position_name} by ${event.user.name}`) : null;
+  const roles = outcome === "accepted" ? await changeRoles(ctx, core, app, position, `Accepted as ${app.position_name} by ${actor.name}`) : null;
   const told = roles
     ? await tellApplicant(ctx, core, app, COPY.accepted(user, app.position_name), [...(roles.given.length ? [COPY.youHave(roleList(roles.given))] : []), ...words], LOCK_ACCEPTED)
     : await tellApplicant(ctx, core, app, COPY.denied(user, app.position_name), [...words, againLine(app, settings)], LOCK_DENIED);
@@ -105,9 +99,10 @@ export async function decide(event: InteractionEvent, ctx: Ctx, core: AppsCore, 
   if (outcome === "accepted") await welcome(ctx, core, app, settings);
   await core.emit("applications:decided", {
     guild, number, user: app.user_id, name: app.user_name, position: { id: app.position_id, name: app.position_name },
-    outcome, by: event.user.id, gaveRoles: app.given_roles, tookRoles: app.taken_roles,
+    outcome, by: actor.id, gaveRoles: app.given_roles, tookRoles: app.taken_roles,
   });
-  await ctx.reply(privately(outcome === "accepted" ? COPY.acceptedDone(user) : COPY.deniedDone(user)));
+  return { ok: true, text: outcome === "accepted" ? COPY.acceptedDone(user) : COPY.deniedDone(user), told,
+    given: app.given_roles, taken: app.taken_roles, failed: app.failed_roles, outcome: app.outcome ?? {} };
 }
 
 /** When a denied applicant may apply again, in words. */
@@ -126,33 +121,35 @@ async function welcome(ctx: Ctx, core: AppsCore, app: App, settings: AppsSetting
 }
 
 /** Interview (`applications:interview:{n}`, the `applications-message` form): the reviewer joins the thread and asks. */
-export async function interview(event: InteractionEvent, ctx: Ctx, core: AppsCore, number: number): Promise<void> {
-  const app = await reviewerApp(event, ctx, core, number, true);
-  if (!app) return;
-  if (!(await saveApp(ctx, app, { status: "interview" }, ["waiting"]))) return tell(ctx, COPY.gone);
+export async function interviewApp(ctx: Ctx, core: AppsCore, guild: string, actor: Actor, number: number, message: string): Promise<Result> {
+  const checked = await reviewerCheck(ctx, core, guild, actor.id, number, true);
+  if (!checked.ok) return checked;
+  const { app } = checked;
+  if (!(await saveApp(ctx, app, { status: "interview" }, ["waiting"]))) return refuse("state", COPY.gone);
   await core.timers.cancel({ guild: app.guild_id, kind: "remind", key: String(number) });
-  for (const user of [app.user_id, event.user.id]) await ctx.discord.addMember(app.thread_id, user).catch(() => undefined);
+  for (const user of [app.user_id, actor.id]) await ctx.discord.addMember(app.thread_id, user).catch(() => undefined);
   await ctx.discord.editThread(app.thread_id, { archived: false }).catch(() => undefined);
-  const message = typed(event, "message");
-  await say(ctx, core, app, [COPY.interview(userMention(app.user_id), userMention(event.user.id)), ...(message ? [quote(safe(message))] : [])].join("\n"));
+  message = fitText(message.trim(), 1_000);
+  await say(ctx, core, app, [COPY.interview(userMention(app.user_id), userMention(actor.id)), ...(message ? [quote(safe(message))] : [])].join("\n"));
   await refreshCard(ctx, core, app);
-  await tell(ctx, COPY.interviewDone(userMention(app.user_id), channelMention(app.thread_id)));
+  return { ok: true, text: COPY.interviewDone(userMention(app.user_id), channelMention(app.thread_id)) };
 }
 
 /** Reopen (`applications:reopen:{n}`): a decision undone while its answers are kept, roles included. */
-export async function reopen(event: InteractionEvent, ctx: Ctx, core: AppsCore, number: number): Promise<void> {
-  const app = await reviewerApp(event, ctx, core, number);
-  if (!app) return;
+export async function reopenApp(ctx: Ctx, core: AppsCore, guild: string, actor: Actor, number: number): Promise<Result> {
+  const checked = await reviewerCheck(ctx, core, guild, actor.id, number, false);
+  if (!checked.ok) return checked;
+  const { app } = checked;
   const was = app.status;
-  if ((was !== "accepted" && was !== "denied") || app.answers_deleted_at) return tell(ctx, COPY.cantReopen);
-  const guild = app.guild_id, now = Date.now();
+  if ((was !== "accepted" && was !== "denied") || app.answers_deleted_at) return refuse("state", COPY.cantReopen);
+  const now = Date.now();
   const undo = { given: app.given_roles, taken: app.taken_roles, announce: [app.announce_message_id, app.announce_channel] as const };
   const changes = {
-    status: "waiting" as const, reopened_by: event.user.id, reopened_at: now, decided_at: null, decided_by: "", reason: "", reapply_at: null,
+    status: "waiting" as const, reopened_by: actor.id, reopened_at: now, decided_at: null, decided_by: "", reason: "", reapply_at: null,
     given_roles: [], taken_roles: [], failed_roles: [], outcome: null, announce_channel: "", announce_message_id: "",
   };
-  if (!(await saveApp(ctx, app, changes, [was]))) return tell(ctx, COPY.gone);
-  const reason = `Reopened by ${event.user.name}`;
+  if (!(await saveApp(ctx, app, changes, [was]))) return refuse("gone", COPY.gone);
+  const reason = `Reopened by ${actor.name}`;
   for (const role of undo.given) await ctx.discord.removeRole(guild, app.user_id, role, { reason }).catch(() => undefined);
   for (const role of undo.taken) await ctx.discord.addRole(guild, app.user_id, role, { reason }).catch(() => undefined);
   if (undo.announce[0]) await ctx.discord.delete(undo.announce[0], undo.announce[1]).catch(() => undefined);
@@ -162,14 +159,17 @@ export async function reopen(event: InteractionEvent, ctx: Ctx, core: AppsCore, 
   await refreshCard(ctx, core, app);
   const settings = await core.settings(guild);
   if (!app.reminded && settings.remindAfter > 0) await core.timers.set({ guild, kind: "remind", key: String(number), when: settings.remindAfter });
-  await core.emit("applications:reopened", { guild, number, user: app.user_id, name: app.user_name, position: { id: app.position_id, name: app.position_name }, by: event.user.id, was });
-  await tell(ctx, COPY.reopenedDone);
+  await core.emit("applications:reopened", { guild, number, user: app.user_id, name: app.user_name, position: { id: app.position_id, name: app.position_name }, by: actor.id, was });
+  return { ok: true, text: COPY.reopenedDone };
 }
 
 /** Give role (`applications:role:{n}`): the roles Discord refused, tried again (a take-away it refused is taken again). */
-export async function giveRoleAgain(event: InteractionEvent, ctx: Ctx, core: AppsCore, number: number): Promise<void> {
-  const app = await reviewerApp(event, ctx, core, number);
-  if (!app || app.status !== "accepted") return;
+export async function retryRoles(ctx: Ctx, core: AppsCore, guild: string, actor: Actor, number: number): Promise<Result<{ failed: string[] }>> {
+  const checked = await reviewerCheck(ctx, core, guild, actor.id, number, false);
+  if (!checked.ok) return checked;
+  const { app } = checked;
+  // Silent on a card, as before; with nothing failed it still clears the problem and redraws the card.
+  if (app.status !== "accepted") return refuse("nothing", "");
   const given = [...app.given_roles], taken = [...app.taken_roles], failed: string[] = [];
   const refusedTake = new Set(app.outcome?.takeFailed ?? []);
   for (const role of app.failed_roles) {
@@ -181,4 +181,26 @@ export async function giveRoleAgain(event: InteractionEvent, ctx: Ctx, core: App
   await core.problem(app.guild_id, "roles", failed.length ? (allTakes ? COPY.roleTakeProblem(roleList(failed)) : COPY.roleProblem(roleList(failed))) : null);
   await saveApp(ctx, app, { given_roles: given, taken_roles: taken, failed_roles: failed, outcome: { ...(app.outcome ?? {}), takeFailed: takeFailed.length ? takeFailed : undefined } });
   await refreshCard(ctx, core, app);
+  return { ok: true, text: "", failed };
+}
+
+export async function decide(event: InteractionEvent, ctx: Ctx, core: AppsCore, number: number, outcome: "accepted" | "denied"): Promise<void> {
+  const text = event.fields?.[outcome === "accepted" ? "message" : "reason"] ?? "";
+  const result = await decideApp(ctx, core, event.guild!, event.user, number, outcome, text, event.fields?.again ?? "wait");
+  await tell(ctx, result.text);
+}
+
+export async function interview(event: InteractionEvent, ctx: Ctx, core: AppsCore, number: number): Promise<void> {
+  const result = await interviewApp(ctx, core, event.guild!, event.user, number, event.fields?.message ?? "");
+  await tell(ctx, result.text);
+}
+
+export async function reopen(event: InteractionEvent, ctx: Ctx, core: AppsCore, number: number): Promise<void> {
+  const result = await reopenApp(ctx, core, event.guild!, event.user, number);
+  await tell(ctx, result.text);
+}
+
+export async function giveRoleAgain(event: InteractionEvent, ctx: Ctx, core: AppsCore, number: number): Promise<void> {
+  const result = await retryRoles(ctx, core, event.guild!, event.user, number);
+  if (result.text) await tell(ctx, result.text);
 }

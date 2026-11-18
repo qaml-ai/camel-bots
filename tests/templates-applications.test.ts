@@ -188,13 +188,20 @@ test("2. the first poster reviews until roles are set; picking reviewer roles le
   } finally { rig.close(); }
 });
 
-test("2b. the first poster can accept while no roles are set", { skip, timeout: 60_000 }, async () => {
+test("2b. the first poster can accept while no roles are set, only while they still have Manage Server", { skip, timeout: 60_000 }, async () => {
   const { rig, panel, review } = await server({ staffRole: false, poster: dee });
   try {
     const { thread } = await apply(rig, panel);
     await answerAll(rig, thread);
     await sendIt(rig, thread);
-    const accepted = await onCard(rig, review, appRow(rig).review_message_id, "applications:accept:1", dee, { modal: "applications-message", fields: {} });
+    const card = appRow(rig).review_message_id;
+    // Discord's word, read fresh at the press: Manage Server taken away since the panel went up.
+    rig.inServer.set(`${G}:${dee.id}`, []);
+    const refused = await onCard(rig, review, card, "applications:accept:1", dee, { modal: "applications-message", fields: {} });
+    assert.match(said(refused), /Only reviewers can do that\. Nothing was changed\./);
+    assert.equal(appRow(rig).status, "waiting");
+    rig.inServer.set(`${G}:${dee.id}`, ["manageServer"]);
+    const accepted = await onCard(rig, review, card, "applications:accept:1", dee, { modal: "applications-message", fields: {} });
     ok(accepted);
     assert.equal(appRow(rig).status, "accepted");
   } finally { rig.close(); }
