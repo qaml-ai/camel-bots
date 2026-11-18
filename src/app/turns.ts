@@ -286,22 +286,30 @@ export class Turns {
     const rest = preview ? (runs ? new PreviewRest(runs, row.bot, preview.run, keep) : undefined) : await this.options.discord(row.bot);
     if (!rest) return undefined;
     const until = new Date(row.created_at).getTime() + STREAM_LIMITS.interactionMs;
-    // A shared-app bot's answer in a DM starts each message with its name line, as its other DM messages do. Unless
-    // it's to the bot's owner, server invite links are taken out (docs/operations/camel-app-rules.md).
+    // A shared-app bot's answer in a DM starts each message with its name line, as its other DM messages do.
     const from = !preview ? await this.dmSender(row) : null;
-    const owner = from?.user ? await this.options.directory.dmRecipient(row.bot, from.user, null).then(recipient => recipient.owner, () => false) : false;
-    const dm = from ? {
-      nameLine: nameLine(from.bot, from.chats), posted: () => this.options.dms?.add("bot_reply"),
-      ...(owner ? {} : { noInvites: { held: () => this.inviteHeld(row.bot) } }),
-    } : {};
+    const dm = from ? { nameLine: nameLine(from.bot, from.chats), posted: () => this.options.dms?.add("bot_reply") } : {};
+    const invites = await this.invitesOut(row) ? { noInvites: { held: () => this.inviteHeld(row.bot) } } : {};
     return new TurnStream({
       bot: row.bot, dm: inDm(row), rest: inDm(row) && rest instanceof DiscordRest ? rest.within({ dm: true, dmSource: { kind: "bot", bot: row.bot, guild: row.guild } }) : rest, directory: row.preview ? { recordSent: async () => {} } : this.options.directory, state: row.stream, depth: row.chain ?? 1,
       ...(this.options.personas && !preview && rest instanceof DiscordRest ? { personas: { sends: this.options.personas, guild: guildOf(row, rest), ...replyOf(row) } } : {}),
       ...(row.interaction_token && row.interaction_app ? { interaction: { applicationId: row.interaction_app, token: row.interaction_token, until } } : {}),
       save: async state => { await this.options.db.query("update bot_agent_turns set stream = $2 where id = $1", [row.id, JSON.stringify(state)]); },
       download: (image, maxBytes) => this.options.agents.camelRun.download(row.agent_id, image, maxBytes),
-      ...dm,
+      ...dm, ...invites,
     });
+  }
+
+  /**
+   * Whether a turn's answer in a DM loses its server invite links (docs/operations/camel-app-rules.md): on Camel's app,
+   * unless the DM is its owner's. A bot that can't be looked up counts as on Camel's app.
+   */
+  private async invitesOut(row: TurnRow): Promise<boolean> {
+    if (row.preview || !inDm(row)) return false;
+    const profile = await this.options.directory.bot(row.bot).catch(() => null);
+    if (profile?.app) return false;
+    if (!row.user_id) return true;
+    return !await this.options.directory.dmRecipient(row.bot, row.user_id, null).then(recipient => recipient.owner, () => false);
   }
 
   /** A server invite link was taken out of a shared-app bot's DM answer: camel-builder tells its owner, as for a refused send. */

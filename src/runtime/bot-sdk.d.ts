@@ -1672,6 +1672,7 @@ export type ConfigOverrides = Record<string, { type: ConfigOption["type"]; value
 
   export interface AgentSendOptions {
     stream?: boolean | { channel: Snowflake };
+    /** Who the turn is for, when not the event's person (a voice speaker). In a DM it's always the person there. */
     user?: { id: string; name: string };
     maxUsd?: number;
     data?: Record<string, string>;

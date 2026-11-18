@@ -329,12 +329,14 @@ export class TurnStream {
    * each starting with the name line (a chunk and the line fit Discord's 2,000 characters).
    */
   private pieces(): string[] {
-    const shown = [this.text.trim(), this.status ? `-# ${this.status}` : ""].filter(Boolean).join("\n\n");
-    const body = this.options.noInvites ? withoutInvites(shown) : shown;
-    if (body !== shown && !this.inviteHeld) {
+    const clean = (text: string) => this.options.noInvites ? withoutInvites(text) : text;
+    const text = clean(this.text.trim());
+    // Only the answer's own links are told: a status line can name a site it reads ("reading discord.gg").
+    if (text !== this.text.trim() && !this.inviteHeld) {
       this.inviteHeld = true;
       this.options.noInvites!.held();
     }
+    const body = [text, this.status ? `-# ${clean(this.status)}` : ""].filter(Boolean).join("\n\n");
     if (!body) return [];
     const pieces = splitMessage(body);
     const most = this.options.messages ?? STREAM_LIMITS.messages;

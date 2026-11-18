@@ -183,6 +183,11 @@ test("a Camel's-app bot's answer in a DM to someone other than its owner: invite
   await stream(false).finish("Here's the invite: https://discord.gg/acme");
   assert.deepEqual(calls.map(call => call.body.content), ["-# support\nHere's the invite: https://discord.gg/acme"]);
   assert.equal(held, 1);
+  // A status line naming a site it reads loses the link too, but the owner isn't told: the answer had none.
+  calls.length = 0;
+  await stream(true).finish("All good.", "🌐 reading discord.gg");
+  assert.deepEqual(calls.map(call => call.body.content), ["-# support\nAll good.\n\n-# 🌐 reading (invite link removed)"]);
+  assert.equal(held, 1);
 });
 
 test("how a turn reads: its end from the request's record, its text and status from its events", () => {
@@ -434,6 +439,17 @@ test("a shared-app bot's agent answering someone's DM: a server invite link is t
   const posts = rest.find("POST", `/channels/${DM}/messages`);
   assert.deepEqual(await env.shown(rows[1].id, posts.slice(1)), [`-# support\n${answer}`]);
   assert.equal((await a.db.query("select pending from camel_rule_hits where bot = $1", [BOT])).rows[0].pending, 1);
+  // Bot code can't claim its owner in someone else's DM: the turn is the DM's person's, and the link goes.
+  const stranger = { id: "300000000000000002", name: "Sam" };
+  const event: MessageEvent = { ...env.message("Any invite?"), guild: null, channel: DM, user: stranger };
+  await a.agents.send({
+    bot: BOT, event, name: null, key: DM, text: "Any invite?", options: { stream: true, user: { id: USER.id, name: "Ana" } },
+    stream: { takeResponse: () => null, checkChannel: async () => DM },
+  });
+  const [, , third] = await env.delivered(3);
+  assert.equal((await a.db.query("select user_id from bot_agent_turns where id = $1", [third.id])).rows[0].user_id, stranger.id);
+  assert.deepEqual(await env.shown(third.id, rest.find("POST", `/channels/${DM}/messages`).slice(2)), ["-# support\nYou can join our server at (invite link removed) for help."]);
+  assert.equal((await a.db.query("select pending from camel_rule_hits where bot = $1", [BOT])).rows[0].pending, 2);
 });
 
 test("dispatched DMs: a shared-app bot's reply has its name line, shortened to fit with a warning, and is counted; an own app's bot's reply and agent answer have neither", { skip, timeout: 120_000 }, async () => {
