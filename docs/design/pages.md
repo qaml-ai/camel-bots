@@ -957,7 +957,8 @@ every kind but threads, as before, and a bot config setting's kinds never includ
   viewer one of their page budget each, taken before any is read, as people are (security review of threads, M1). The
   ids are read one at a time, and the first that isn't a thread stops the check. A preview checks against the test
   server's channels only.
-- **Its refusals** (security review of threads, H1). Another server's channel is a 403, which counts against the node's
+- **Its refusals** (security review of threads, H1). Another server's channel, or a thread under a channel the app
+  can't view, is Discord's 403 Missing Access (code 50001): the usual refusal, and it counts against the node's
   address (`src/discord/invalid-requests.ts`). The read is the bot's page traffic (`<bot>:page`, as the host's page
   lookups are), so the guard holds that bot's checks (1,000 refused in 10 minutes, or 50 near the node's ceiling) long
   before every bot on the node stops; a held check is the usual refusal. And it goes through `lookupChannel`, which

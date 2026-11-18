@@ -884,3 +884,38 @@ test("the threads route keeps a refusal for a few seconds: a server that refuses
   assert.equal(active(), 2, "asked again after the few seconds");
   assert.ok(fake.requests.every(request => request.headers.authorization === "Bot own-token"), "through the bot's own app");
 });
+
+test("Discord's 403 Missing Access, for another server's channel or a thread under a channel the app can't view, is today's refusal, kept a minute (security review: Discord's real answer)", async t => {
+  resetDiscordGuard(); forgetRefusedLookups();
+  t.after(() => { resetDiscordGuard(); forgetRefusedLookups(); });
+  const fake = await new FakeRest().start();
+  t.after(() => fake.stop());
+  const [THREAD, FOREIGN, UNSEEN] = THREAD_IDS as [string, string, string];
+  // What Discord answers GET /channels/{id} with when the app can't see the channel: in a server it isn't in, or a
+  // thread whose channel denies it View Channel.
+  fake.handler = req => req.path === `/channels/${THREAD}` ? { body: { id: THREAD, type: 11, guild_id: G, parent_id: C } }
+    : { status: 403, body: { code: 50001, message: "Missing Access" } };
+  const asked = (id: string) => fake.find("GET", `/channels/${id}`).length;
+  const realNow = Date.now;
+  let offset = 0;
+  t.mock.method(Date, "now", () => realNow() + offset);
+  const real = new Bots({ db: {}, rest: new DiscordRest({ token: "t", baseUrl: fake.url, maxRetries: 0 }), admin: { directory: { bot: async () => ({}) } } } as any);
+  const { state, bots, call } = serving();
+  Object.assign(bots, { pickerThread: real.pickerThread.bind(real) });
+  const takes = { channelTypes: { lit: ["text", "thread"] } };
+  state.pages = [tree({ t: "Page", c: [form(field("chat", "channel", takes), field("many", "channel", { ...takes, multiple: { lit: true } }))] })];
+  state.rights = "manager";
+  const refusal = (field: string) => [400, "field_invalid", "That channel isn't in this server. Pick another.", field];
+  const said = (answer: Awaited<ReturnType<typeof call>>) => [answer.status, answer.body.error?.code, answer.body.error?.message, answer.body.error?.field];
+  assert.deepEqual(said(await call({ chat: FOREIGN })), refusal("chat"));
+  assert.deepEqual(said(await call({ many: [THREAD, UNSEEN] })), refusal("many"));
+  assert.equal(state.events.length, 0, "the method never runs");
+  // Past the few seconds a read answers others, the 403s are still remembered: Discord isn't asked again for a minute.
+  offset += PICKER_REREAD_MS + 1;
+  assert.deepEqual(said(await call({ chat: FOREIGN })), refusal("chat"));
+  assert.deepEqual(said(await call({ many: [UNSEEN] })), refusal("many"));
+  assert.deepEqual([asked(FOREIGN), asked(UNSEEN), asked(THREAD)], [1, 1, 1]);
+  offset += 60_000;
+  assert.deepEqual(said(await call({ chat: FOREIGN })), refusal("chat"));
+  assert.equal(asked(FOREIGN), 2, "then once more");
+});
