@@ -85,6 +85,14 @@
       "name": "verification_overview",
       "args": {
         "part": {
+          "lit": "staff"
+        }
+      }
+    },
+    {
+      "name": "verification_overview",
+      "args": {
+        "part": {
           "lit": "panel"
         }
       }
@@ -124,7 +132,7 @@
     "verification_settings"
   ],
   "configKeys": [],
-  "sourceHash": "d411e21d4d45209c",
+  "sourceHash": "85d26bebae62ae7e",
   "root": {
     "t": "Page",
     "p": {
@@ -2136,36 +2144,6 @@
                         "t": "Field",
                         "p": {
                           "name": {
-                            "lit": "verification_staffRoles"
-                          },
-                          "label": {
-                            "lit": "Staff roles"
-                          },
-                          "type": {
-                            "lit": "role"
-                          },
-                          "multiple": {
-                            "lit": true
-                          },
-                          "max": {
-                            "lit": 25
-                          },
-                          "default": {
-                            "data": 0,
-                            "path": [
-                              "settings",
-                              "verification_staffRoles"
-                            ]
-                          },
-                          "hint": {
-                            "lit": "Who may let people in from the cards, besides anyone with a moderator permission. Shared by the whole bot."
-                          }
-                        }
-                      },
-                      {
-                        "t": "Field",
-                        "p": {
-                          "name": {
                             "lit": "verification_logChannel"
                           },
                           "label": {
@@ -2190,6 +2168,44 @@
                             "lit": "Every pass, miss and decision."
                           }
                         }
+                      }
+                    ]
+                  },
+                  {
+                    "t": "Section",
+                    "p": {
+                      "title": {
+                        "lit": "Staff roles"
+                      }
+                    },
+                    "c": [
+                      {
+                        "t": "Text",
+                        "p": {},
+                        "c": [
+                          {
+                            "data": 5,
+                            "path": [
+                              "staff_line"
+                            ]
+                          }
+                        ]
+                      },
+                      {
+                        "t": "Text",
+                        "p": {
+                          "size": {
+                            "lit": "sm"
+                          },
+                          "tone": {
+                            "lit": "muted"
+                          }
+                        },
+                        "c": [
+                          {
+                            "lit": "They let people in from the cards, as does anyone with a moderator permission. Staff roles are shared by every part of the bot. Change them in Discord, in /settings under General."
+                          }
+                        ]
                       }
                     ]
                   }
@@ -2363,7 +2379,7 @@
                         "t": "Message",
                         "p": {
                           "of": {
-                            "data": 5,
+                            "data": 6,
                             "path": [
                               "panel"
                             ]
@@ -3012,7 +3028,7 @@
               "t": "Text",
               "p": {
                 "when": {
-                  "data": 6,
+                  "data": 7,
                   "path": [
                     "status_line"
                   ]
@@ -3020,7 +3036,7 @@
               },
               "c": [
                 {
-                  "data": 6,
+                  "data": 7,
                   "path": [
                     "status_line"
                   ]
@@ -3037,7 +3053,7 @@
                   "lit": true
                 },
                 "when": {
-                  "data": 6,
+                  "data": 7,
                   "path": [
                     "account_at"
                   ]
@@ -3053,7 +3069,7 @@
                   },
                   "c": [
                     {
-                      "data": 6,
+                      "data": 7,
                       "path": [
                         "account_at"
                       ]
@@ -3072,7 +3088,7 @@
                   "lit": true
                 },
                 "when": {
-                  "data": 6,
+                  "data": 7,
                   "path": [
                     "joined_at"
                   ]
@@ -3088,7 +3104,7 @@
                   },
                   "c": [
                     {
-                      "data": 6,
+                      "data": 7,
                       "path": [
                         "joined_at"
                       ]
@@ -3131,7 +3147,7 @@
                   "lit": true
                 },
                 "when": {
-                  "data": 6,
+                  "data": 7,
                   "path": [
                     "rules_at"
                   ]
@@ -3147,7 +3163,7 @@
                   },
                   "c": [
                     {
-                      "data": 6,
+                      "data": 7,
                       "path": [
                         "rules_at"
                       ]
@@ -3166,7 +3182,7 @@
                   "lit": true
                 },
                 "when": {
-                  "data": 6,
+                  "data": 7,
                   "path": [
                     "roblox_line"
                   ]
@@ -3178,7 +3194,7 @@
                   "p": {},
                   "c": [
                     {
-                      "data": 6,
+                      "data": 7,
                       "path": [
                         "roblox_line"
                       ]
@@ -3197,7 +3213,7 @@
                   "lit": true
                 },
                 "when": {
-                  "data": 6,
+                  "data": 7,
                   "path": [
                     "minecraft_line"
                   ]
@@ -3209,7 +3225,7 @@
                   "p": {},
                   "c": [
                     {
-                      "data": 6,
+                      "data": 7,
                       "path": [
                         "minecraft_line"
                       ]
@@ -3225,7 +3241,7 @@
                   "lit": "Reason they see"
                 },
                 "when": {
-                  "data": 6,
+                  "data": 7,
                   "path": [
                     "deny_reason"
                   ]
@@ -3241,7 +3257,7 @@
                   },
                   "c": [
                     {
-                      "data": 6,
+                      "data": 7,
                       "path": [
                         "deny_reason"
                       ]
@@ -3257,7 +3273,7 @@
                   "lit": "Their answer"
                 },
                 "when": {
-                  "data": 6,
+                  "data": 7,
                   "path": [
                     "answer"
                   ]
@@ -3274,7 +3290,7 @@
                       "lit": "muted"
                     },
                     "when": {
-                      "data": 6,
+                      "data": 7,
                       "path": [
                         "question_line"
                       ]
@@ -3282,7 +3298,7 @@
                   },
                   "c": [
                     {
-                      "data": 6,
+                      "data": 7,
                       "path": [
                         "question_line"
                       ]
@@ -3298,7 +3314,7 @@
                   },
                   "c": [
                     {
-                      "data": 6,
+                      "data": 7,
                       "path": [
                         "answer"
                       ]
@@ -3311,7 +3327,7 @@
               "t": "Text",
               "p": {
                 "when": {
-                  "data": 6,
+                  "data": 7,
                   "path": [
                     "why_line"
                   ]
@@ -3319,7 +3335,7 @@
               },
               "c": [
                 {
-                  "data": 6,
+                  "data": 7,
                   "path": [
                     "why_line"
                   ]
@@ -3336,7 +3352,7 @@
                   "lit": "muted"
                 },
                 "when": {
-                  "data": 6,
+                  "data": 7,
                   "path": [
                     "signals_line"
                   ]
@@ -3344,7 +3360,7 @@
               },
               "c": [
                 {
-                  "data": 6,
+                  "data": 7,
                   "path": [
                     "signals_line"
                   ]
@@ -3361,7 +3377,7 @@
                   "lit": "muted"
                 },
                 "when": {
-                  "data": 6,
+                  "data": 7,
                   "path": [
                     "misses_line"
                   ]
@@ -3369,7 +3385,7 @@
               },
               "c": [
                 {
-                  "data": 6,
+                  "data": 7,
                   "path": [
                     "misses_line"
                   ]
@@ -3386,7 +3402,7 @@
                   "lit": "muted"
                 },
                 "when": {
-                  "data": 6,
+                  "data": 7,
                   "path": [
                     "break_line"
                   ]
@@ -3394,7 +3410,7 @@
               },
               "c": [
                 {
-                  "data": 6,
+                  "data": 7,
                   "path": [
                     "break_line"
                   ]
@@ -3408,7 +3424,7 @@
                   "lit": "muted"
                 },
                 "when": {
-                  "data": 6,
+                  "data": 7,
                   "path": [
                     "missing_line"
                   ]
@@ -3416,7 +3432,7 @@
               },
               "c": [
                 {
-                  "data": 6,
+                  "data": 7,
                   "path": [
                     "missing_line"
                   ]
@@ -3445,7 +3461,7 @@
                   "lit": "Approve"
                 },
                 "when": {
-                  "data": 6,
+                  "data": 7,
                   "path": [
                     "can_approve"
                   ]
@@ -3477,7 +3493,7 @@
                   "lit": "danger"
                 },
                 "when": {
-                  "data": 6,
+                  "data": 7,
                   "path": [
                     "can_deny"
                   ]
@@ -3577,7 +3593,7 @@
                   "lit": "Verify now"
                 },
                 "when": {
-                  "data": 6,
+                  "data": 7,
                   "path": [
                     "can_verify"
                   ]
@@ -3609,7 +3625,7 @@
                   "lit": "danger"
                 },
                 "when": {
-                  "data": 6,
+                  "data": 7,
                   "path": [
                     "can_remove"
                   ]
@@ -3673,7 +3689,7 @@
                   "lit": "Reset"
                 },
                 "when": {
-                  "data": 6,
+                  "data": 7,
                   "path": [
                     "can_reset"
                   ]
@@ -3728,7 +3744,7 @@
                   "lit": "Unlink Minecraft"
                 },
                 "when": {
-                  "data": 6,
+                  "data": 7,
                   "path": [
                     "can_unlink"
                   ]
@@ -3773,7 +3789,7 @@
                   "t": "List",
                   "p": {
                     "of": {
-                      "data": 7,
+                      "data": 8,
                       "path": [
                         "rows"
                       ]

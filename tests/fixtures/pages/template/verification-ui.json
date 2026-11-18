@@ -10,7 +10,8 @@
           "part": {
             "type": "string",
             "enum": [
-              "panel"
+              "panel",
+              "staff"
             ]
           },
           "panelMessage": {
@@ -61,6 +62,9 @@
             "type": "string"
           },
           "deny_all_label": {
+            "type": "string"
+          },
+          "staff_line": {
             "type": "string"
           },
           "problems": {
