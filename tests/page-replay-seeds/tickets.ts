@@ -1,13 +1,8 @@
-import type { TemplateRig } from "../template-harness.ts";
+// A busy support server: open tickets of every state and type, a closed month with ratings, staff and their stats.
+import type { ReplaySeed } from "../page-replay.ts";
+import { IDS } from "../template-harness.ts";
 import { seedBusyServer } from "../templates-tickets-page-rig.ts";
 
-// ReplaySeed's shape. The shared recorder lives on the page-replay branch.
-type Args = Record<string, unknown>;
-type Extras = {
-  names?: Awaited<ReturnType<typeof seedBusyServer>>["names"];
-  extra?: Array<{ name: string; args: Args }>;
-  press?: Array<{ method: string; args: Args }>;
-};
 const tickets = {
   module: "tickets",
   async seed(rig) {
@@ -21,5 +16,13 @@ const tickets = {
       press: [{ method: "tickets_act", args: { action: "claim", number: numbers.urgent } }],
     };
   },
-} satisfies Extras & { module: string; seed(rig: TemplateRig): Promise<Extras> };
+} satisfies ReplaySeed;
 export default tickets;
+
+/** A new server: tickets added and nothing opened yet. Its channels are there to pick from. */
+export const empty = {
+  module: "tickets",
+  async seed() {
+    return { names: { channels: { [IDS.general]: "general" } } };
+  },
+} satisfies ReplaySeed;

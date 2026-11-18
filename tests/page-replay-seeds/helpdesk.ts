@@ -1,16 +1,9 @@
 // A month at Lantern Club, with busier weekends, forty notes from staff, rules, files, setup and tickets,
 // and a live Ask the staff card beside claimed, private and voice requests. The extra views show repeated
 // questions about the late ferry, poorly rated notes and questions that went to staff.
-import { IDS, type TemplateRig } from "../template-harness.ts";
+import type { ReplaySeed } from "../page-replay.ts";
+import { IDS } from "../template-harness.ts";
 import { ADA, BO, CY, DEE, channels, freshWords, people, seedBusy } from "../templates-helpdesk-page-rig.ts";
-
-// At integration this becomes: import type { ReplaySeed } from "../page-replay.ts"
-type Args = Record<string, unknown>;
-interface ReplayFetch { name: string; args: Args }
-interface ReplayPress { method: string; args: Args }
-interface ReplayNames { users?: Record<string, string>; roles?: Record<string, { name: string; color: number }>; channels?: Record<string, string> }
-interface SeedResult { extra?: ReplayFetch[]; press?: ReplayPress[]; names?: ReplayNames }
-interface ReplaySeed { module: string; modules?: string[]; seed(rig: TemplateRig): Promise<SeedResult | void>; extra?: ReplayFetch[]; press?: ReplayPress[]; names?: ReplayNames }
 
 const replay: ReplaySeed = {
   module: "helpdesk",
@@ -28,3 +21,11 @@ const replay: ReplaySeed = {
   },
 };
 export default replay;
+
+/** A new server: the help desk added, no notes and no questions yet. Its channels are there to pick from. */
+export const empty: ReplaySeed = {
+  module: "helpdesk",
+  async seed() {
+    return { names: { channels } };
+  },
+};
