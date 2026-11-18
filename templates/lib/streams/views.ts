@@ -254,7 +254,9 @@ export const PAGE = {
   handle: (platform: string, key: string) => (platform === "twitch" ? `twitch.tv/${key}` : "YouTube channel"),
   memberDetail: "A member's channel",
   /** A channel's Status, and a member's. */
-  status: { live: "Live", on: "Following", trouble: "Needs a look", posting: "Posting", held: "Held back", blocked: "Blocked" },
+  status: { live: "Live", on: "Posting", trouble: "Needs a look", posting: "Posting", blocked: "Blocked" },
+  /** A held-back member's Status: why, in a word or two. */
+  heldTag: { unsafe: "Held: rules", topic: "Held: off topic", mature: "Held: 18+", role: "Held: no role" } as Readonly<Record<string, string>>,
 
   /** One line per thing that needs a look: the notice box and the channel's window. */
   gone: (name: string) => `Twitch can't find ${name} any more. They may have changed their name. Add the new name, then remove this one.`,
@@ -271,31 +273,27 @@ export const PAGE = {
   /** The notice box past its first lines. */
   more: (n: number) => `And ${n} more in Channels.`,
 
-  /** Why a member's stream was held back (members.ts). */
+  /** Why a member's stream was held back (members.ts), and what staff can change. */
   held: {
     unsafe: "Its title or channel name looked against the rules here.",
-    topic: "It didn't seem to fit the server's topic.",
-    mature: "Twitch marks it for mature audiences, and this server doesn't post those.",
-    role: "They don't have the role this server needs for it.",
+    topic: "It didn't seem to fit the server's topic. If it does, change Only members' streams about in Settings.",
+    mature: "Twitch marks it for mature audiences, and this server doesn't post those. Turn on Members' 18+ streams in Settings to post these.",
+    role: "They don't have the role this server needs for it. Give them the role, or change Who may link their own in Settings.",
   } as Readonly<Record<string, string>>,
   heldLine: (why: string) => `Their last stream wasn't posted. ${PAGE.held[why] ?? ""}`.trim(),
-  blockedLine: "Staff removed it. They can't link it again unless you add it back with Add channels.",
+  blockedLine: "Staff removed it. To post it again, add it with Add channels. It becomes one of the server's channels.",
 
-  /** Remove's window. */
-  removeLine: "Its alerts stop in this server. Other servers that follow it keep theirs.",
-  removeMemberLine: "Their alerts stop, and they can't link it again here unless you add it back.",
-
-  /** The channel window's Own message hint, by platform. */
+  /** The channel window's Message hint, by platform: one line (the preview shows the rest). */
   messageHint: {
-    twitch: "Leave it empty for the server's Live message. {ping} is the ping role and {name} the channel. You can also use {title} and {game}.",
-    youtube: "Leave it empty for the server's New video message. {ping} is the ping role, {name} the channel and {title} the video's title. The video's link goes under it.",
+    twitch: "Leave it empty for the server's message. {name} is the channel, {title} the stream's title.",
+    youtube: "Leave it empty for the server's message. {name} is the channel, {title} the video's title.",
   } as Readonly<Record<string, string>>,
   lastVideo: (title: string) => `Last video: ${title}`,
 
-  /** History: a tag and a line for each kind of entry. */
+  /** History: a tag (a word or two, so a phone still shows the row's time) and a line for each kind of entry. */
   tag: {
-    live: "Went live", ended: "Ended", video: "Video", short: "Short", held: "Held back", failed: "Didn't post",
-    gone: "Not found", back: "Found again", renamed: "Renamed",
+    live: "Live", ended: "Ended", video: "Video", short: "Short", held: "Held", failed: "Didn't post",
+    gone: "Not found", back: "Found", renamed: "Renamed",
   } as Readonly<Record<string, string>>,
   wentLive: (game: string) => (game ? `Went live in ${game}.` : "Went live."),
   ended: (length: string) => `The stream ended after ${length}.`,
@@ -309,7 +307,7 @@ export const PAGE = {
   /** Settings: the ping role's line beside Make a ping role, and where the members' panel is posted from. */
   noPing: "Alerts ping nobody. Pick a Ping role, or press Make a ping role.",
   pickedRole: "Members can't add this ping role themselves. Press Make a ping role to give them one they can.",
-  madeRole: "Members get the ping role with Notify me on each alert.",
+  madeRole: "Each alert has a Notify me button. Members press it to get pinged next time.",
   panel: (command: string) => `To post the members' panel, use /${command} in Discord, in the channel where it should go, and press Post the panel.`,
 
   /** Done words. */
@@ -340,4 +338,6 @@ export const PAGE = {
   noMakeRole: "Pick a Ping role in Settings.",
   settingBad: (label: string) => `${label} doesn't fit. Check it and try again.`,
   checkLater: "Couldn't check that just now. Try again in a minute.",
+  /** Add channels, while the server follows as many as it can. */
+  full: "The list is full. Remove a channel to add another.",
 };

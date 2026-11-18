@@ -18,7 +18,7 @@ export default (
           </Section>
         )}
       </List>
-      <Button action={bot.method("streams_run")} args={{ action: "test" }} label="Test alert"
+      <Button action={bot.method("streams_run")} args={{ action: "test" }} label="Test alert" when={bot.data("streams_overview").can_test}
         confirm="A sample alert posts in the alerts channel. Nobody is pinged.">
         <Text title>Send a test alert?</Text>
       </Button>
@@ -40,26 +40,27 @@ export default (
 
     <Tabs>
       <Tab title="Channels" count={bot.data("streams_overview").own_trouble}>
-        <Button action={bot.method("streams_add")} label="Add channels" submit="Add channels"
-          confirm="Each one is followed in this server. Its alerts post when it goes live or posts a video.">
+        <Button action={bot.method("streams_add")} label="Add channels" submit="Add channels" disabled={bot.data("streams_overview").full}
+          confirm="Their alerts post here when they go live or post a video.">
           <Text title>Add channels</Text>
           <Field name="links" label="Twitch or YouTube channels" type="text" multiline max={1500} required
-            hint="One a line, up to 10. A Twitch name works too. For YouTube, the channel's link or ID." />
+            hint="One a line, up to 10. A Twitch name works too. For YouTube, the channel's link." />
           <Field name="streams_where" label="Post their alerts in" type="channel" channelTypes={["text", "announcement"]}
             hint="Leave it empty for the alerts channel." />
           <Field name="streams_ping" label="Ping for these" type="role" hint="Leave it empty for the server's ping role." />
         </Button>
+        <Text size="sm" tone="muted" when={bot.data("streams_overview").full_line}>{bot.data("streams_overview").full_line}</Text>
         <Table of={bot.data("streams_channels", { scope: "server" }).rows} paged limit={25} opens="channel" search="Search by name"
           filters={[{ name: "show", label: "Show", choices: [
             { label: "Everything", value: "all" }, { label: "Twitch", value: "twitch" },
             { label: "YouTube", value: "youtube" }, { label: "Needs a look", value: "trouble" }] }]}
           columns={[
             { key: "name", label: "Channel" },
-            { key: "platform_name", label: "Platform" },
+            { key: "status", label: "Status", tag: "status_tone" },
+            { key: "last_at", label: "Last alert", format: "relative" },
             { key: "post_channel", label: "Posts in", format: "channel" },
             { key: "ping_role", label: "Pings", format: "role" },
-            { key: "last_at", label: "Last alert", format: "relative" },
-            { key: "status", label: "Status", tag: "status_tone" },
+            { key: "platform_name", label: "Platform" },
           ]}
           empty="No channels yet. Press Add channels to follow a Twitch or YouTube channel." />
       </Tab>
@@ -71,12 +72,12 @@ export default (
             { label: "Everyone", value: "all" }, { label: "Held back", value: "held" }, { label: "Blocked", value: "blocked" }] }]}
           columns={[
             { key: "member", label: "Member", format: "user" },
-            { key: "name", label: "Twitch channel" },
-            { key: "post_channel", label: "Posts in", format: "channel" },
-            { key: "last_at", label: "Last alert", format: "relative" },
             { key: "status", label: "Status", tag: "status_tone" },
+            { key: "name", label: "Twitch channel" },
+            { key: "last_at", label: "Last alert", format: "relative" },
+            { key: "post_channel", label: "Posts in", format: "channel" },
           ]}
-          empty="No member has linked a channel." />
+          empty="No member has linked a channel. Members link theirs from the panel." />
       </Tab>
 
       <Tab title="History">
@@ -107,7 +108,7 @@ export default (
             <Field name="streams_ping_role" label="Ping role" type="role" default={bot.data("streams_overview").settings.pingRole}
               hint="Pinged by each alert. Members add or drop it with Notify me. It must allow anyone to @mention it. Leave it empty to ping nobody." />
             <Field name="liveMessage" label="Live message" type="text" max={300} default={bot.data("streams_overview").settings.liveMessage}
-              hint="The line above each live alert. {ping} is the ping role. {name} is the channel. You can also use {title} and {game}." />
+              hint="The line above each live alert. {name} is the channel, {ping} the ping role, {platform} Twitch. You can also use {title} and {game}. Words between ** show in bold." />
             <Field name="videoMessage" label="New video message" type="text" max={300} default={bot.data("streams_overview").settings.videoMessage}
               hint="The line above each new video. The video's link goes under it." />
             <Field name="ended" label="When a stream ends" type="select" default={bot.data("streams_overview").settings.ended}
@@ -156,38 +157,36 @@ export default (
         <Section>
           <Person name={row.name} detail={row.handle_line} />
           <Text tone="warning" when={row.trouble_line}>{row.trouble_line}</Text>
-          <Section title="Platform" fact>
-            <Tag text={row.platform_name} />
-          </Section>
           <Section title="Status" fact>
             <Tag text={row.status} tone={row.status_tone} />
           </Section>
           <Section title="Posts in" fact when={row.post_channel}>
             <Text format="channel">{row.post_channel}</Text>
           </Section>
+          <Section title="Pings" fact when={row.ping_role}>
+            <Text format="role">{row.ping_role}</Text>
+          </Section>
           <Section title="Last alert" fact when={row.last_at}>
             <Text format="relative">{row.last_at}</Text>
           </Section>
+          <Form action={bot.method("streams_edit")} args={{ id: row.id }} submit="Save">
+            <Field name="streams_where" label="Posts in" type="channel" channelTypes={["text", "announcement"]}
+              default={bot.data("streams_preview", { id: row.id }).post_channel} hint="Leave it empty for the alerts channel." />
+            <Field name="streams_ping" label="Pings" type="role" default={bot.data("streams_preview", { id: row.id }).ping_role}
+              hint="Leave it empty for the server's ping role." />
+            <Field name="message" label="Message" type="text" max={300} default={bot.data("streams_preview", { id: row.id }).message}
+              hint={row.message_hint} />
+            <Message of={bot.data("streams_preview", { id: row.id }).preview} live />
+          </Form>
           <Section title="The last alert" when={bot.data("streams_preview", { id: row.id }).last}>
             <Message of={bot.data("streams_preview", { id: row.id }).last} />
             <DiscordLink channel={row.alert_channel} message={row.alert_id} label="Open the alert" when={row.alert_id} />
           </Section>
           <Text size="sm" tone="muted" when={bot.data("streams_preview", { id: row.id }).last_line}>{bot.data("streams_preview", { id: row.id }).last_line}</Text>
-          <Section title="Its own alerts">
-            <Form action={bot.method("streams_edit")} args={{ id: row.id }} submit="Save">
-              <Field name="streams_where" label="Posts in" type="channel" channelTypes={["text", "announcement"]}
-                default={bot.data("streams_preview", { id: row.id }).post_channel} hint="Leave it empty for the alerts channel." />
-              <Field name="streams_ping" label="Pings" type="role" default={bot.data("streams_preview", { id: row.id }).ping_role}
-                hint="Leave it empty for the server's ping role." />
-              <Field name="message" label="Its own message" type="text" max={300} default={bot.data("streams_preview", { id: row.id }).message}
-                hint={row.message_hint} />
-              <Message of={bot.data("streams_preview", { id: row.id }).preview} live />
-            </Form>
-          </Section>
           <Button action={bot.method("streams_remove")} args={{ id: row.id }} label="Remove channel" tone="danger"
-            confirm="Alerts already posted stay up.">
-            <Text title>Stop following {row.name}?</Text>
-            <Text>{row.remove_line}</Text>
+            confirm="Its alerts stop in this server.">
+            <Text title>Remove {row.name}?</Text>
+            <Text>Alerts already posted stay up.</Text>
           </Button>
         </Section>
       )}
@@ -204,7 +203,7 @@ export default (
             <Tag text={row.status} tone={row.status_tone} />
           </Section>
           <Section title="Member" fact>
-            <DiscordLink user={row.member_id} label="Open their profile" />
+            <DiscordLink user={row.member_id} name={row.member} />
           </Section>
           <Section title="Posts in" fact when={row.post_channel}>
             <Text format="channel">{row.post_channel}</Text>
@@ -213,9 +212,9 @@ export default (
             <Text format="relative">{row.last_at}</Text>
           </Section>
           <Button action={bot.method("streams_remove")} args={{ id: row.id }} label="Remove and block" tone="danger"
-            when={!row.blocked} confirm="Alerts already posted stay up.">
+            when={!row.blocked} confirm="Their alerts stop, and they can't link it again here.">
             <Text title>Remove {row.name}?</Text>
-            <Text>{row.remove_line}</Text>
+            <Text>Alerts already posted stay up.</Text>
           </Button>
         </Section>
       )}
