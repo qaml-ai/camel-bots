@@ -362,6 +362,8 @@ export async function pageClaim(database: BotDatabase, version: Pick<BotVersion,
       // The bot's own no (call.refuse) is answered again in the same words, cleaned again; any other failure as before.
       const words = known.result?.startsWith(REFUSED) ? refusalWords(known.result.slice(REFUSED.length)) : null;
       if (words !== null) return answer({ ok: false, reason: "refused", error: words, replayed: true });
+      // A call told the bot was busy is told so again.
+      if (known.result?.startsWith(BUSY)) return answer({ ok: false, reason: "page_calls_queued", error: known.result.slice(BUSY.length), replayed: true });
       return answer({ ok: false, reason: "code", error: known.result ?? "The method failed", replayed: true });
     }
     return answer({ ok: false, reason: "outcome_unknown", error: "This call started but its result was not saved (it may still be running, or it was cut off): check the page's data before trying it again" });
@@ -392,9 +394,12 @@ export async function pageClaim(database: BotDatabase, version: Pick<BotVersion,
  * retry can never read a crash as a refusal.
  */
 const REFUSED = "refused\n";
+/** As REFUSED, for a call told the bot was busy (`pageBusy`): a retry with its id is told so again, not a failure. */
+const BUSY = "page_calls_queued\n";
 const keptFailure = (outcome: EventOutcome) => {
   const text = outcome.error ?? "The method failed";
-  return (outcome.reason === "refused" && outcome.error ? REFUSED + text : text.startsWith(REFUSED) ? ` ${text}` : text).slice(0, 2000);
+  const marker = outcome.reason === "refused" && outcome.error ? REFUSED : outcome.reason === "page_calls_queued" ? BUSY : "";
+  return (marker ? marker + text : text.startsWith(REFUSED) || text.startsWith(BUSY) ? ` ${text}` : text).slice(0, 2000);
 };
 
 /** Record a failure in its own turn; the caller must not hold an open event. */

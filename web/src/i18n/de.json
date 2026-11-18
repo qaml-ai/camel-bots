@@ -2835,6 +2835,7 @@
   "You no longer have access": "Du hast keinen Zugriff mehr",
   "This page was updated. Reload": "Diese Seite wurde aktualisiert. Lade sie neu",
   "Too many updates; trying again in {seconds} s": "Zu viele Aktualisierungen; neuer Versuch in {seconds} s",
+  "The bot is busy. Try again in a moment.": "Der Bot ist gerade beschäftigt. Versuch es gleich noch einmal.",
   "Page": "Seite",
   "Test server": "Testserver",
   "Add this bot to a server to see its page there.": "Füge diesen Bot einem Server hinzu, um dort seine Seite zu sehen.",

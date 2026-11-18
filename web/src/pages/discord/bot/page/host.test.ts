@@ -38,3 +38,13 @@ describe("a refusal", () => {
     expect(refusalOf({ status: 400, code: "refused", message: " " })).toBeNull();
   });
 });
+
+describe("a busy bot (429: its pages' share of its Discord actions used up, or too many calls waiting)", () => {
+  it("is plain busy words for a method, which is never tried again by itself, and 'trying again' only for a fetch, which is", () => {
+    const busy = { status: 429, code: "page_calls_queued", message: "Couldn't load this. Try again.", retryAfterMs: 1000 };
+    expect(errorHeadline(busy, say, "do")).toBe("The bot is busy. Try again in a moment.");
+    expect(errorHeadline({ ...busy, code: "page_rate_limited", retryAfterMs: 4200 }, say, "do")).toBe("The bot is busy. Try again in a moment.");
+    expect(errorHeadline(busy, say)).toBe("Too many updates; trying again in 1 s");
+    expect(errorHeadline(busy, say, "load")).toBe("Too many updates; trying again in 1 s");
+  });
+});

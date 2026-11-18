@@ -2835,6 +2835,7 @@
   "You no longer have access": "अब आपके पास पहुँच नहीं है",
   "This page was updated. Reload": "यह पेज अपडेट हो गया है। दोबारा लोड करें",
   "Too many updates; trying again in {seconds} s": "बहुत ज़्यादा अपडेट; {seconds} सेकंड में फिर कोशिश होगी",
+  "The bot is busy. Try again in a moment.": "बॉट अभी व्यस्त है। थोड़ी देर बाद फिर कोशिश करें।",
   "Page": "पेज",
   "Test server": "टेस्ट सर्वर",
   "Add this bot to a server to see its page there.": "वहाँ इसका पेज देखने के लिए इस बॉट को किसी सर्वर में जोड़ें।",

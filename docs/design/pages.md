@@ -967,7 +967,9 @@ share throws "slow down: the bot's own Discord actions come first. Try again in 
 asking Discord. A handler that catches it goes on with what it has (moderation's dashboard shows fewer details). One
 that fails with it, uncaught (its error is those words, `PAGE_BUSY`, after the host refused one of its actions:
 `pageBusy` in `src/app/dispatcher.ts`), is the page's busy answer, as when too many page calls wait: 429
-`page_calls_queued` with a second's retry, "Too many updates; trying again in 1 s" (a fetch asks once more by itself).
+`page_calls_queued` with a second's retry. A fetch says "Too many updates; trying again in 1 s" and asks once more by
+itself. A method, which is never tried again by itself, says "The bot is busy. Try again in a moment." (any 429 of a
+method's), and its kept record says busy too (`BUSY`, as `REFUSED` is), so a retry with its call id is told busy again.
 It is not the bot failing, so it leaves no event row. A handler that catches the refusal and then fails for a bug of its
 own is that bug, with its row, as are the same words thrown when nothing was refused. A method's writes are rolled back as for any failure; what it did in Discord before the refusal
 stays done.

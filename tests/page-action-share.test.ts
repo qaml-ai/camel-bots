@@ -81,9 +81,9 @@ async function setup() {
   const member = (guild: string): PageViewer => ({ user: { id: USER, name: "ana" }, rights: "member", guild: { id: guild, name: "Cafe" }, surface: "web", preview: false });
   const reads = (guild: string) => rest.find("GET", members(guild)).length;
   let calls = 0;
-  /** One page call from the member, as a page (looped by hand or by a script) makes it. */
-  const call = async (target: Target, op: "data" | "method", name: string): Promise<EventOutcome> => {
-    const done = await node.dispatcher.dispatch(pageEvent({ bot: target.bot, op, name, args: {}, callId: `${target.bot}-call-${++calls}` }, member(target.guild)));
+  /** One page call from the member, as a page (looped by hand or by a script) makes it; `id`: its call id, new by default. */
+  const call = async (target: Target, op: "data" | "method", name: string, id = `${target.bot}-call-${++calls}`): Promise<EventOutcome> => {
+    const done = await node.dispatcher.dispatch(pageEvent({ bot: target.bot, op, name, args: {}, callId: id }, member(target.guild)));
     assert.equal(done.ran, true, JSON.stringify(done));
     return (done as { outcome: EventOutcome }).outcome;
   };
@@ -99,7 +99,7 @@ test("a member looping a page read, or a button, fills at most half of the bot's
   const spy = t.mock.method(console, "log", (...said: unknown[]) => { lines.push(said.map(String).join(" ")); });
   const loop = async (target: Target, op: "data" | "method", name: string) => {
     const outcomes: EventOutcome[] = [];
-    for (let i = 1; i <= 6; i++) outcomes.push(await call(target, op, name));
+    for (let i = 1; i <= 6; i++) outcomes.push(await call(target, op, name, `${target.bot}-loop-${i}`));
     return outcomes;
   };
   const peeks = await loop(PEEKS, "data", "peek");
@@ -119,6 +119,9 @@ test("a member looping a page read, or a button, fills at most half of the bot's
       assert.match(outcome.error!, /slow down: the bot's own Discord actions come first/, `${what} ${i + 4}`);
     }
   }
+  // A busy press tried again with its call id is told so again, without running (its kept record says busy).
+  const again = await call(POKES, "method", "poke", `${POKES.bot}-loop-6`);
+  assert.deepEqual([again.ok, again.reason, again.replayed], [false, "page_calls_queued", true]);
   // Discord was asked exactly the share: 3 × 30 + 10, and nothing for the refused ones.
   assert.deepEqual([reads(PEEKS.guild), reads(POKES.guild)], [share, share]);
   // Logged at most once a minute per limit and bot: a minute's turn mid-loop can say one again.
