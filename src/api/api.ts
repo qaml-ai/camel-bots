@@ -32,6 +32,7 @@ import type { TemplateStarts } from "./template-starts.ts";
 import { TEMPLATE_STARTS } from "../shared/template-starts.ts";
 import { startPath } from "../shared/create-flow-steps.ts";
 import { CHAT_PATH, type Builder } from "./builder.ts";
+import { BUILDER_V2_TOOLS_PATH } from "../app/builder-v2.ts";
 import type { ContactEmails } from "./contact-email.ts";
 import type { FrontDoorCounts } from "./front-door.ts";
 import { TEST_SERVER_EVENTS_PER_MINUTE, type TestServerCounter } from "../app/test-server-counts.ts";
@@ -1844,6 +1845,7 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
     try {
       // The builder's tools: camelRun calls them with its identity tokens, which serveTools checks.
       if (path === "/builder/mcp") return await (await builder().toolServer())(request);
+      if (path === BUILDER_V2_TOOLS_PATH) return await builder().toolServerV2(request);
       // The MCP endpoint and its OAuth server, with their own checks (bearer tokens; the pages' same-origin forms).
       if (mcp && path === "/mcp") return await changesVia("mcp", () => mcp(request));
       const oauthAnswer = config.mcp && await config.mcp.oauth.handle(request);
@@ -1906,7 +1908,8 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
       const handle = async () => {
         const context: Context = { session: await auth.session(request) };
         // camel-builder's chat: @camelai/run's agent handler, which checks the session itself.
-        if (path === CHAT_PATH) return await builder().chat(request);
+        if (path === CHAT_PATH && !builder().v2) return await builder().chat(request);
+        if (path === CHAT_PATH || path.startsWith(CHAT_PATH + "/")) return await builder().handleChat(request, context.session?.user.id);
         const found = match(request.method, path);
         if (!found) throw notFound();
         if ("allowed" in found) return json({ error: { code: "method_not_allowed", message: `Use ${found.allowed.join(" or ")}` } }, 405, { allow: found.allowed.join(", ") });

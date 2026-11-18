@@ -895,6 +895,7 @@ export class BuilderDm {
     try {
       try { await prompt(agent); }
       catch (error) {
+        if (builder.v2?.config.agentId === agent) throw error;
         const status = (error as { status?: number }).status;
         // Files camelRun couldn't fetch (a link Discord no longer serves, one too big): the words go without them, and
         // the person hears so. Files alone have nothing left to send.
@@ -1675,9 +1676,9 @@ export class BuilderDm {
           await this.save(turn);
           return;
         }
-        const next = resumeId(turn.request);
+        const next = this.options.builder.v2?.config.agentId === turn.agent ? turn.request : resumeId(turn.request);
         const resumed = await camelRun.requestOrNull(turn.agent, next, AbortSignal.any([signal, AbortSignal.timeout(40_000)]));
-        if (resumed) {
+        if (resumed && (next !== turn.request || resumed.status !== "input_required")) {
           turn.request = next;
           turn.state = "running";
           turn.stream = null;

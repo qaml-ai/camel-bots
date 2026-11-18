@@ -3,8 +3,8 @@ import { z } from "zod";
 import type { AgentInput } from "@camelai/run";
 import type { Db } from "../db.ts";
 import type { CamelRun } from "../app/camelrun.ts";
+import { resumeId } from "./builder.ts";
 import { TOKEN_IN_MESSAGE, containsToken } from "../discord/apps.ts";
-import { resumeId } from "../app/builder-dm.ts";
 import { REFUSAL_MESSAGE, providerRefusal } from "../app/refusal.ts";
 import { MAX_MESSAGE, TURN_LIMIT_REPLY, builderDayUsed, choiceForm, led, type Builder } from "./builder.ts";
 import { creditRefused, creditStopped, refusedAtStart } from "../app/credits.ts";
@@ -422,15 +422,17 @@ export function createMcp(config: McpConfig): (request: Request) => Promise<Resp
         if (all.length && !pending.length) {
           // The run that resumes it, once camelRun has made it (a moment after the answer).
           for (let tries = 0; tries < 20 && deadline - Date.now() > 1000; tries++) {
-            const resumed = await camelRun.requestOrNull(agent, resumeId(current));
-            if (resumed) { current = resumed.id; break; }
+            const next = builder.v2?.config.agentId === agent ? current : resumeId(current);
+            const resumed = await camelRun.requestOrNull(agent, next);
+            if (resumed && (next !== current || resumed.status !== "input_required")) { current = resumed.id; break; }
             await new Promise(resolve => setTimeout(resolve, 250));
           }
           continue;
         }
         if (pending.length) return { requestId, status: "needs_you", ...(reply ? { reply } : {}), ...await presentedFiles(agent, record.outcome?.result), asks: await Promise.all(pending.map(input => asked(owner, input))) };
-        const resumed = await camelRun.requestOrNull(agent, resumeId(current));
-        if (resumed) { current = resumed.id; continue; }
+        const next = builder.v2?.config.agentId === agent ? current : resumeId(current);
+        const resumed = await camelRun.requestOrNull(agent, next);
+        if (resumed && (next !== current || resumed.status !== "input_required")) { current = resumed.id; continue; }
         return { requestId, status: "done", ...(reply ? { reply } : {}), note: "What camel-builder asked was closed unanswered." };
       }
       // With paid credits on, a turn camelRun's end-user credit stopped (as it started, or mid-way): what it wrote, then
@@ -504,6 +506,7 @@ export function createMcp(config: McpConfig): (request: Request) => Promise<Resp
     try {
       try { await prompt(agent); }
       catch (error) {
+        if (builder.v2?.config.agentId === agent) throw error;
         if ((error as { status?: number }).status !== 404) throw error;
         // camelRun no longer has the agent (deleted, say): made again, and sent once more.
         await builder.forgetAgent(owner.id, agent);
