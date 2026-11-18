@@ -6,7 +6,7 @@ import type { Ctx, JsonSchema } from "camel-bots";
 import { fillTemplate, fitText, formatNumber, zoneOffset, type ModuleUi, type PageCaller } from "../core/index.ts";
 import { PAGE } from "./copy.ts";
 import { DAY, cmd, here, inWords, type Here } from "./format.ts";
-import { SETTINGS, boostOn, multiplierNow, type EconomyCore, type Values } from "./settings.ts";
+import { boostOn, multiplierNow, type EconomyCore, type SETTINGS, type Values } from "./settings.ts";
 import { getItem, inventory, listItems, listJobs, listPay, shopRoles, wallet, type Item } from "./store.ts";
 import { READY_MS, STREAK_MS } from "./daily.ts";
 import { MAX_JOBS } from "./work.ts";
@@ -630,32 +630,14 @@ async function staff(args: Args, who: PageCaller, ctx: Ctx, core: EconomyCore) {
   return { done: PAGE.boostStarted(times as number, inWords(length as number)) };
 }
 
-/**
- * The channels a save picked are this server's, of the kind the setting takes, as /settings' Discord picker offers
- * them: the page's picker does too, but what a page sends is the page's to choose. One read of the server's channels,
- * only when a channel was picked.
- */
-async function channelsHere(ctx: Ctx, who: PageCaller, changes: ReadonlyArray<[Shown, unknown]>): Promise<void> {
-  const picked = changes.flatMap(([key, value]) => (Array.isArray(value) ? value : typeof value === "string" && SETTINGS[key].kind === "channel" ? [value] : [])
-    .map(id => ({ key, id: String(id) })));
-  if (!picked.length) return;
-  const listed = await ctx.discord.listChannels(who.guild.id).catch(() => null);
-  if (!listed) who.refuse(PAGE.channelsUnchecked);
-  const found = new Map(listed.map(channel => [channel.id, channel.type]));
-  for (const { key, id } of picked) {
-    const type = found.get(id), only = (SETTINGS[key] as { channelTypes?: readonly string[] }).channelTypes;
-    if (!type) who.refuse(PAGE.notHere);
-    if (only && !only.includes(type)) who.refuse(PAGE.textOnly(SETTINGS[key].label));
-  }
-}
-
 /** The forms of the Earning and Settings tabs: a channel Field left empty is sent as nothing, so its form clears it. */
 const FORMS: Readonly<Record<string, readonly Shown[]>> = { channels: ["logChannel", "requestChannel"] };
 
 /**
  * What /settings does with the values the page sent: each checked by /settings' own checks (core.checkSetting, and the
- * money's name and emoji as /coins manage checks them), then core.setSetting for each. Economy has no settingsChanged,
- * so nothing is called after. A value that doesn't fit refuses the whole save, in /settings' words.
+ * money's name and emoji as /coins manage checks them), then core.setSetting for each. A picked channel is this
+ * server's, of the kind its Field takes: camel checks a picker's value before the method runs. Economy has no
+ * settingsChanged, so nothing is called after. A value that doesn't fit refuses the whole save, in /settings' words.
  */
 async function settings(args: Args, who: PageCaller, ctx: Ctx, core: EconomyCore) {
   const guild = who.guild.id, form = args.form === undefined ? undefined : choice(args.form, Object.keys(FORMS), who);
@@ -675,7 +657,6 @@ async function settings(args: Args, who: PageCaller, ctx: Ctx, core: EconomyCore
     changes.push([key, checked.value]);
   }
   if (!changes.length) who.refuse(PAGE.reload);
-  await channelsHere(ctx, who, changes);
   for (const [key, value] of changes) await core.setSetting(guild, key, value as never);
   // Economy has no settingsChanged: nothing in it follows a setting's change but the values it reads each event.
   return { done: PAGE.saved };

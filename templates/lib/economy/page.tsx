@@ -70,7 +70,7 @@ export default (
               </Section>
             )}
           </List>
-          <Text size="sm" tone="muted">Daily totals are kept 35 days, other changes 180 days.</Text>
+          <Text size="sm" tone="muted">Changes are kept for 180 days.</Text>
         </Section>
         <Section title="How the casino pays" fold when={bot.data("economy_me").casino}>
           <Text>{bot.data("economy_me").casino.flip_line}</Text>

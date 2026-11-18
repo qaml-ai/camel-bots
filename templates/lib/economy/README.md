@@ -173,8 +173,8 @@ Methods. Done answers `{ done }`, the words shown after the press; a refusal is 
   empty lines are written for you), Role pay and Coin boost, with the card's own choices.
 - `economy_settings` (Manage Server): any shown setting, by its Field's name, and `form` (channels: an empty channel
   Field clears it). What `/settings` does: `core.checkSetting` for each value (and the money's name and emoji as
-  `/coins manage` checks them), a picked channel this server's and of the kind the setting takes (one read of the
-  server's channels), then `core.setSetting` for each. Economy has no `settingsChanged`. The boost and the done-once
+  `/coins manage` checks them; camel checks a picked channel is this server's and of the Field's kind), then
+  `core.setSetting` for each. Economy has no `settingsChanged`. The boost and the done-once
   flags aren't settable here.
 
 Economy sends no DMs, here or in Discord, and kicks or bans no one: every message goes to a channel (`core.post`) or

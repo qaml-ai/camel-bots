@@ -73,8 +73,6 @@ export const PAGE = {
   ticketNo: "Tickets couldn't open one for it, so your item wasn't used. Try again later.",
 
   // Members and the member window.
-  everyoneLabel: "Everyone",
-  heldBy: (members: number) => `${plural(members, "member")} with some`,
   casinoOn: (share: string) => `The casino is on. It paid back ${share} of what was bet here in the last 30 days.`,
   casinoQuiet: "The casino is on. Nobody has played in the last 30 days.",
   casinoOff: "The casino is off.",
@@ -107,7 +105,6 @@ export const PAGE = {
 
   // History lines (LOG_TEXT's words, with names in place of mentions).
   aMember: "a member",
-  staff: "Staff",
 
   // Requests.
   usedItem: (item: string, id: number) => `Used ${item} (request ${id}).`,
@@ -137,7 +134,6 @@ export const PAGE = {
   inShop: (name: string) => `${name} is in the shop again.`,
   hidden: (name: string) => `${name} is hidden from the shop.`,
   deleted: (name: string) => `Deleted ${name}. Members keep what they bought.`,
-  roleCheckFailed: "Couldn't check that role. Try again shortly.",
 
   // Earning.
   pay: (low: string, high: string) => (low === high ? low : `${low} to ${high}`),
@@ -161,9 +157,5 @@ export const PAGE = {
   // Settings.
   nameLength: "A name is 1 to 24 characters.",
   notEmoji: "That isn't an emoji. Pick one from the emoji list, or one of this server's.",
-  type: (label: string) => `Fill in ${label}.`,
-  notHere: "That channel isn't in this server. Pick one from the list.",
-  textOnly: (label: string) => `${label} takes a text channel. Pick one from the list.`,
-  channelsUnchecked: "Couldn't check this server's channels. Try again shortly.",
   inDiscord: (command: string) => `Reset everyone, export, Starter shop, posting the shop and announcing a boost are on ${command} in Discord.`,
 } as const;
