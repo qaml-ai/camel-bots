@@ -8,7 +8,6 @@ import { SETTINGS, hiddenKeys, type VerificationCore } from "./settings.ts";
 import { isVerified } from "./check.ts";
 import { robloxApi, robloxLine } from "./roblox.ts";
 import { panelMode, roleProblem, settingsChanged } from "./setup.ts";
-import { kickHold } from "./kicks.ts";
 import { approve, deny, denyAll, postPanelAgain, raidEnd, raidKeep, raidOn, removeVerification, resetRecord, unlinkMinecraft, verifyNow, type Result } from "./staff.ts";
 import { countEvents, getLink, getMember, getServer, signalsOf, type EventKind, type Member } from "./store.ts";
 import { bare, madeAt, pageWords as words, panelCard, parseList, plain, sentence, span } from "./views.ts";
@@ -148,7 +147,7 @@ async function overview(args: Args, who: PageCaller, ctx: Ctx, core: Verificatio
   const clean = raid ? await reasonsOf(ctx, guild, [raid.reason]) : plain;
   // The module's own problems, as /settings shows them, newest first: core's words name no channel ("the channel"), and
   // the row's channel id is shown beside them as Discord shows a channel.
-  const problems = (await core.problems(guild) as Array<Awaited<ReturnType<VerificationCore["problems"]>>[number] & { channel?: string }>).slice(0, 3)
+  const problems = (await core.problems(guild)).slice(0, 3)
     .map(problem => ({ id: problem.purpose, text: plain(problem.text), ...(problem.channel ? { channel: problem.channel } : {}) })).filter(problem => problem.text);
   return {
     waiting, passed, missed, unfinished: unfinished?.n ?? 0, set_up: setUp, ...(!setUp ? { setup_line: PAGE.setup(core.command("setup")) } : {}),
@@ -257,8 +256,7 @@ async function people(args: Args, who: PageCaller, ctx: Ctx, core: VerificationC
   if (view === "waiting") {
     const clean = await reasonsOf(ctx, guild, found.flatMap(row => [row.reason, ...parseList(row.signals)]));
     const names = roblox && found.length ? await roblox.namesOf(guild, found.map(row => row.user_id)) : {};
-    // The remove toggle shows only while the viewer may kick and Camel's app holds no removals (the method checks again).
-    const kick = KICKS && staff && found.some(row => row.user_id !== who.user.id) && (await access.may("kick")) && !(await kickHold(core, guild));
+    const kick = KICKS && staff && found.some(row => row.user_id !== who.user.id) ? await access.may("kick") : false;
     for (const row of found) {
       const can = staff && row.user_id !== who.user.id, reason = clean(row.reason), signals = signalsLine(row.signals, clean);
       rows.push({ ...rowOf(row), account_line: PAGE.account(span(now - (row.account_at || madeAt(row.user_id))), row.joined_at ? span(now - row.joined_at) : null),
@@ -302,8 +300,7 @@ async function person(args: Args, who: PageCaller, ctx: Ctx, core: VerificationC
   const misses = (await signalsOf(ctx, guild, user, 0)).today;
   const link = GAME === "minecraft" ? await getLink(ctx, guild, user) : null;
   const roblox = await robloxLine(core, guild, user, (name, rank) => PAGE.roblox(plain(name), rank ? plain(rank) : null));
-  const mayKick = KICKS && can && waiting ? await access.may("kick") : false;
-  const hold = mayKick ? await kickHold(core, guild) : null, kick = mayKick && !hold;
+  const kick = KICKS && can && waiting ? await access.may("kick") : false;
   let remove = can && !!member && verified, missing = "";
   if (remove) {
     try {
@@ -315,7 +312,7 @@ async function person(args: Args, who: PageCaller, ctx: Ctx, core: VerificationC
     }
   }
   if (!staff) missing = PAGE.missing.notStaff;
-  else if (!missing && KICKS && can && waiting) missing = !mayKick ? PAGE.missing.kick : hold ? PAGE.missing.kickCap(span(hold)) : "";
+  else if (!missing && KICKS && can && waiting && !kick) missing = PAGE.missing.kick;
   const signals = waiting && row ? signalsLine(row.signals, clean) : "";
   return {
     status_line: status, account_at: row?.account_at || madeAt(user), ...(member ? { joined_at: member.joinedAt } : {}), ...(row?.rules_at ? { rules_at: row.rules_at } : {}),
@@ -379,18 +376,11 @@ async function act(args: Args, who: PageCaller, ctx: Ctx, core: VerificationCore
 }
 
 type Key = keyof typeof SETTINGS;
-type SettingCheck = { ok: true; value: unknown } | { ok: false; words: string };
-type CheckIn = { checkSettingIn?(guild: string, key: string, value: unknown): Promise<SettingCheck> };
-/** /settings' own check; with core's checkSettingIn, a channel or role is also checked to be in this server. */
-async function checkIn(core: VerificationCore, guild: string, key: Key, value: unknown): Promise<SettingCheck> {
-  const checkSettingIn = (core as VerificationCore & CheckIn).checkSettingIn;
-  return checkSettingIn ? checkSettingIn.call(core, guild, key, value) : core.checkSetting(key, value);
-}
 const sameValue = (a: unknown, b: unknown) => JSON.stringify(Array.isArray(a) ? [...a].sort() : a) === JSON.stringify(Array.isArray(b) ? [...b].sort() : b);
 
 /**
  * One part of the Settings tab, saved as /settings saves it: each field checked by /settings' own checks
- * (core.checkSetting), a Verified or Also give role with staff powers refused before anything is saved, the changed
+ * (core.checkSettingIn), a Verified or Also give role with staff powers refused before anything is saved, the changed
  * ones written (core.setSetting; staff roles through core.setGeneral), then the module's settingsChanged once.
  */
 async function settings(args: Args, who: PageCaller, ctx: Ctx, core: VerificationCore) {
@@ -410,7 +400,8 @@ async function settings(args: Args, who: PageCaller, ctx: Ctx, core: Verificatio
     // A picker left empty sends nothing: no channel or role. A switch, number or choice the form didn't send stays.
     const sent = args[name] ?? (setting.kind === "role" || setting.kind === "channel" ? null : setting.kind === "roles" ? [] : undefined);
     if (sent === undefined) continue;
-    const checked = await checkIn(core, guild, key, sent);
+    // /settings' own checks, and a channel or role must be this server's (one read for a picker).
+    const checked = await core.checkSettingIn(guild, key, sent);
     if (!checked.ok) who.refuse(fitText(plain(checked.words), 200));
     const was = current[key];
     // Text comes back as the page showed it, with any mention as a word: unchanged then, so the mention stays.

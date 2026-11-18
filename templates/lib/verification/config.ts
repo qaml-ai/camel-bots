@@ -45,15 +45,6 @@ export const ROLE_CHANGES_PER_MINUTE = 100;
 /** camel stops a bot's kicks and bans for 30 minutes past 20 in 10 minutes: its own kicks stay under that line. */
 export const KICKS_PER_WINDOW = 20;
 export const KICK_WINDOW_MS = 10 * MINUTE;
-/**
- * Camel's app (docs/operations/camel-app-rules.md): 10 kicks and bans an hour and 30 a day per bot, in all its servers,
- * with every module's counted. The bot can't tell it is on Camel's app until a kick is refused: then removals wait an
- * hour (each person on their own kick timer, given up after a day), Deny's "Also remove them" says why, and /settings
- * and the page show it. A bot on its own app never meets this.
- */
-export const CAMEL_KICKS_PER_HOUR = 10;
-export const CAMEL_KICKS_PER_DAY = 30;
-export const KICK_HOLD_MS = 60 * MINUTE;
 
 // Raid mode ("Raid mode at" and "Raid mode lasts" are settings): presses counted together, joins counted together
 // (with the Server Members intent), the age under which an account counts as new, the any-age multiple (old accounts
@@ -204,7 +195,8 @@ export const TEXT = {
   timedOut: "You're timed out in this server, so you can't do that until it ends.",
   needKick: "You need Kick Members to remove them from the server. Deny without removing them, or ask someone who has it.",
   ownRecord: "That's your own record. Ask another staff member to do it.",
-  kickCapped: (wait: string) => `Nothing changed. This bot reached Camel's app's limit of ${CAMEL_KICKS_PER_HOUR} removals an hour and ${CAMEL_KICKS_PER_DAY} a day. Try again in ${wait}, or deny without removing. A bot on its own app has no such limit.`,
+  /** Deny's "Also remove them" that Camel's app's kick limit stopped: `used` is core's words (kickBanLimit). */
+  deniedNotRemoved: (used: string) => `Turned away, but not removed from the server. ${used}`,
   letIn: (staff: string, when: string) => `✅ ${staff} let them in ${when}.`,
   saidNo: (staff: string, when: string, reason: string | null) => `🛑 ${staff} said no ${when}.${reason ? ` They were told ${quote(reason)}.` : ""}`,
   alreadyLetIn: (staff: string) => `${staff} already let them in.`,
@@ -269,8 +261,6 @@ export const TEXT = {
   },
   auditPassed: "Verification: passed the check", auditSetup: "Verification: setup", auditTurnedAway: "Verification: turned away by staff",
   kickNoVerify: (after: string) => `Verification: didn't verify within ${after}`,
-  /** /settings' problem while Camel's app holds removals (and the page's problem line, the same words). */
-  kicksHeld: `Removals are paused. Bots on Camel's app can remove ${CAMEL_KICKS_PER_HOUR} people an hour and ${CAMEL_KICKS_PER_DAY} a day, counting every server and module, and this bot reached that. The bot tries each one again in an hour. A bot on its own app has no such limit. Ask camel-builder to move it.`,
   kickMisses: "Verification: missed the check 6 times in a day",
 
   raidTitle: "🚨 Raid mode is on",
@@ -439,7 +429,6 @@ export const PAGE = {
   missing: {
     notStaff: "You can read this because you made or edit the bot. To act here, you need Manage Server in this server.",
     kick: "You need Kick Members to remove them from the server too.",
-    kickCap: (wait: string) => `The bot can't remove anyone for ${wait}. Bots on Camel's app can remove ${CAMEL_KICKS_PER_HOUR} people an hour and ${CAMEL_KICKS_PER_DAY} a day, and this one reached that.`,
   },
 
   refusal: {
@@ -447,7 +436,6 @@ export const PAGE = {
     timedOut: TEXT.timedOut,
     kick: TEXT.needKick,
     own: TEXT.ownRecord,
-    kickCap: (wait: string) => TEXT.kickCapped(wait),
     nothingToReset: "There's nothing to reset for them. Reload the page to see where they are.",
     letIn: (who: string) => `${who} already let them in.`,
     saidNo: (who: string) => `${who} already turned them away.`,
@@ -477,7 +465,9 @@ export const PAGE = {
     roleRefused: "Approved, but the bot couldn't give the Verified role. In Server Settings > Roles, drag the bot's role above it.",
     left: "They left the server. If they come back, they get in with one tap.",
     denied: "Turned away. They see your reason the next time they press Verify.",
-    deniedRemoved: "Turned away. They're being removed from the server too.",
+    deniedRemoved: "Turned away and removed from the server.",
+    deniedQueued: "Turned away. They're being removed from the server too.",
+    deniedNotRemoved: (used: string) => TEXT.deniedNotRemoved(used),
     deniedAll: (count: number, left: number) => `Turned away ${count}.${left ? ` ${people(left)} who started waiting since ${left === 1 ? "is" : "are"} still waiting.` : ""}`,
     verified: "Verified. They have the Verified role now.",
     verifyRefused: "The bot couldn't give the Verified role. In Server Settings > Roles, drag the bot's role above it.",

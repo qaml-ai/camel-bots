@@ -165,7 +165,7 @@ text, which holds mentions.
 - **Letting people in**: `gate.ts` (`grant`, the role changes, the log lines, `toStaff`).
 - **Staff's side**: `review.ts` (the review card, `pending`, `lookup`), `raid.ts` (counts, the alert, `/verify raid`),
   and `staff.ts` (each staff action as a plain function the cards and the dashboard both call).
-- **Removing people** (`KICKS`): `kicks.ts` (camel's line, Camel's app's limit) and `join.ts` (`kickJob`).
+- **Removing people** (`KICKS`): `kicks.ts` (camel's line) and `join.ts` (`kickJob`, Deny's `removeNow`).
 - **Setup and the daily check**: `setup.ts`; what the bot does to channels: `channels.ts`.
 - **The look**: `views.ts`. **Settings**: `settings.ts`. **Commands and customIds**: `index.ts`.
 - **Defaults and new settings**: `settings.ts`; a new one is read with `(await core.settings(guild)).<key>`.
@@ -184,10 +184,9 @@ row per person who pressed Verify or was let in), `verification_attempts` (one l
 - The manifest asks for Manage Roles and the Server Members intent, plus Manage Channels with `CHANNELS`, Kick/Ban/
   Moderate Members/Manage Nicknames with `KICKS`. Never `messages`: nobody is DMed.
 - On Camel's app a bot may kick or ban 10 people an hour and 30 a day, every server and module counted (a bot on its
-  own app has no such cap). The module can't tell where it runs until a kick is refused: then removals wait an hour
-  (each on its own kick timer, given up after a day), /settings and the page show why, and Deny's "Also remove them"
-  says when to try again. Deny all never removes anyone by itself; "Remove people who haven't verified after" may,
-  later, and waits the same way.
+  own app has no such limit). A removal that limit stops stays undone and isn't tried again: the log says so in core's
+  words (`kickBanLimit`), and Deny's "Also remove them" (which removes in the press, on the card and the page) turns
+  them away and says they weren't removed, in the same words. Deny all never removes anyone by itself.
 - One `ctx.decide` a check at most (an answer's questions and the name, or the name alone). When the day's AI budget is
   used up the name check is skipped and answers are judged by the code checks alone (logged once a day: "The AI check was
   skipped…"), with staff looking when it isn't sure. Camel saying wait is never a pass or a miss: the person presses

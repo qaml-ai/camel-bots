@@ -17,7 +17,7 @@ import { postPanel } from "./setup.ts";
 import type { VerificationCore } from "./settings.ts";
 import { clearMisses, denyAllPending, dropLink, getMember, getServer, pending, saveMember, type Member } from "./store.ts";
 import { plain, sentence, span } from "./views.ts";
-import { kickHold } from "./kicks.ts";
+import { removeNow } from "./join.ts";
 
 /** Who is acting: their Discord id and name (a raid's reason names them). */
 export type Actor = { id: string; name: string };
@@ -26,9 +26,9 @@ export type Actor = { id: string; name: string };
  * Why not. staff: not staff here. timedOut: staff, but timed out now. permission: without the action's own Discord
  * permission (Kick Members to remove someone on Deny). own: their own record. target: the roles keep the actor off this
  * member. gone: no such person, or not in the server. handled: someone did it first, or it is done already. nothing:
- * there is nothing to do. cap: Camel's app's kick limit holds removals (kicks.ts). discord: Discord didn't answer.
+ * there is nothing to do. discord: Discord didn't answer.
  */
-export type Why = "staff" | "timedOut" | "permission" | "own" | "target" | "gone" | "handled" | "nothing" | "cap" | "discord";
+export type Why = "staff" | "timedOut" | "permission" | "own" | "target" | "gone" | "handled" | "nothing" | "discord";
 /** `text`: what a card answers its presser ("" when it answers by changing the card). `page`: the page's words. */
 export type Refused = { ok: false; why: Why; text: string; page: string };
 export type Result<T = unknown> = ({ ok: true; text: string; page: string } & T) | Refused;
@@ -102,14 +102,12 @@ export async function deny(ctx: Ctx, core: VerificationCore, guild: string, acto
   if (refused) return refused;
   const row = await getMember(ctx, guild, member);
   if (row?.status !== "pending") return handled(core, guild, actor, row);
-  // "Also remove them": the presser's Kick Members, the roles' order, then Camel's app's hold, before anything is written.
+  // "Also remove them": the presser's Kick Members and the roles' order, before anything is written.
   const kick = KICKS && remove;
   if (kick) {
     if (!(await permissionsOf(ctx, guild, actor.id)).some(permission => permission === "kick" || permission === "administrator")) return refuse("permission", TEXT.needKick, PAGE.refusal.kick);
     const target = await mayRemove(core, guild, actor, member);
     if (target) return target;
-    const hold = await kickHold(core, guild);
-    if (hold) return refuse("cap", TEXT.kickCapped(span(hold)), PAGE.refusal.kickCap(span(hold)));
   }
   const settings = await core.settings(guild);
   const denied = await saveMember(ctx, guild, member, { status: "denied", by: actor.id, at: Date.now(), deny_reason: reason, denials: row.denials + 1 });
@@ -118,8 +116,10 @@ export async function deny(ctx: Ctx, core: VerificationCore, guild: string, acto
   await refreshCard(ctx, core, guild, denied, also);
   await tellInVerify(ctx, core, guild, TEXT.pingLooked(userMention(member)));
   await log(core, guild, settings, TEXT.log.denied(userMention(actor.id), userMention(member), reason), false);
-  if (kick) await core.queue.add(guild, "kick", [{ user: member, reason: reason ?? TEXT.auditTurnedAway }], "moderation");
-  return done("", kick ? PAGE.done.deniedRemoved : PAGE.done.denied);
+  // The removal comes after the denial, which stands whatever Camel's app's kick limit says.
+  const removed = kick ? await removeNow(ctx, core, guild, member, reason ?? TEXT.auditTurnedAway) : "none";
+  if (typeof removed === "object") return done(TEXT.deniedNotRemoved(removed.limit), PAGE.done.deniedNotRemoved(removed.limit));
+  return done("", removed === "removed" ? PAGE.done.deniedRemoved : removed === "queued" ? PAGE.done.deniedQueued : PAGE.done.denied);
 }
 
 export async function denyAll(ctx: Ctx, core: VerificationCore, guild: string, actor: Actor, before: number): Promise<Result<{ count: number }>> {
