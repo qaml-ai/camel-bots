@@ -72,8 +72,7 @@ function SwitchRows({ place, children }: { place: Place; children: ReactNode }) 
 
 /**
  * The kit this renderer draws (docs/design/pages.md, Kit 2). A tree that needs a newer one asks for a reload. It draws
- * kit 5's parts (a Form's `Submit`, a window opened over a window: `opensOver`), so it is at least 5 whatever
- * `PAGE_KIT` the shared types say yet.
+ * kit 5's parts (a Form's `Submit`, a window opened over a window: `opensOver`).
  */
 export const KIT = PAGE_KIT;
 
