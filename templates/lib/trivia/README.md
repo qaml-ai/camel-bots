@@ -40,7 +40,91 @@ month and all time, weekly results, and staff tools for questions and points. Sp
 
 How people answer, Questions a round, Time to answer, Difficulty, Trivia channels, Language for AI questions, AI rounds
 a day, Daily question channel and time, Daily questions from, Daily topic, Weekly results, and Weekly champion role
-(only with `TRIVIA_CHAMPION`). The time zone is core's (General page).
+(only with `TRIVIA_CHAMPION`). The time zone is core's (General page). The dashboard's Settings tab changes the same
+ones, but the champion role and the time zone (below).
+
+## Dashboard (`page.tsx`, `dashboard.ts`, words in `PAGE` in `copy.ts`)
+
+`page.tsx` is a bot's `ui/trivia.tsx`. Everyone in the server opens it (`access="member"`, `refresh="off"`, `order={30}`:
+the games combo is trivia 30, counting 31, dice 32). From the top: four tiles (Your points this week, Your place this
+week, Daily streak, Players this week) and tabs Leaderboard, You and Rounds for everyone; Questions (its count is the
+reported and benched questions) and Settings only for Manage Server, pruned for everyone else.
+
+Who sees what. A member sees what the server's cards already show everyone: names, points, places and wins on the
+leaderboard, and the latest round of each channel they can open. Their own stats, streaks and daily answers are theirs
+alone, as My stats and the daily replies are private in Discord. No member read touches a question that can still be
+asked: never the server's own questions, the AI-written ones, or the open question of the day's answer (a day's answer
+shows on You only once a newer day has posted, as Discord takes answers to the latest day until then). A round in a
+channel the viewer can't open isn't listed, so a staff room's topic and players stay there. Managers see and change
+everything here, and every action asks Discord for Manage Server again on each press. The bot's owner and its editors
+read everything in servers the bot reached without a public link.
+
+What it asks Discord: nothing, except the Rounds tab for someone who doesn't manage the server (one read of their
+permissions, then one per channel for the first 10 channels the list would show, only while the tab is open; a manager
+asks nothing) and Give or take points (one read of the member).
+
+- **Leaderboard**: the board for this week, this month, all time or last week, paged with search; a manager's row
+  button Change points; Points (managers): Give or take points, Reset everyone's points; How points work (a fold, built
+  from `config.ts`'s numbers).
+- **You**: this month, all time (place), right answers (%), best streak, rounds played and won; the question of the
+  day as it stands for the viewer, a link to it, when it closes or the next comes, the best daily streak, and the
+  Mention me switch (40 people at most); their last 30 daily answers.
+- **Rounds**: the latest round of each channel from the last 7 days (a channel keeps only its last round, its answers
+  7 days), playing now first: what it is about, how far it got, who leads or won, who started it.
+- **Questions**: counts; Reported by players (Keep, Remove); Your questions (Add a question, Add many at once by paste,
+  Edit, Remove; search, filters All, Benched, Typed only).
+- **Settings**: Rounds, AI questions (today's AI rounds and answer checks, the last 7 days), Question of the day (on or
+  off, channel, time, where questions come from, topic) and the weekly results switch. The time zone is read-only here
+  (`zone_line` says to change it with /settings), as it is the whole server's.
+
+Data (read-only, `guild_id = ?` first on every read; a field that doesn't apply is left out):
+
+- `trivia_board` (`needs: []`): `view` (board, rounds), `when` (week, month, all, last), `page` (1,000 at most),
+  `limit` (50 at most; rounds 25), `q`. `rows`, `total`, `empty_line` (rounds). Board rows `id user_id avatar place name
+  points` (`avatar` is Discord's default picture for the id: no picture is stored). Round rows `id channel_id title tag
+  tone progress_line result_line started_line? at?`.
+- `trivia_me` (`needs: []`): no args. The viewer's own: `week_points month_points all_points week_players
+  week_place_line all_place_line? right answered right_hint best_streak rounds wins daily_streak streak_unit daily_best
+  notify notify_hint daily_on today_line today_closes_at? today_channel_id? today_message_id? next_at? days points_line
+  rounds_line me_line?`; `days` rows `id day_line question answer_line? tag tone`.
+- `trivia_questions` (Manage Server): `view` (own, reported), `show` (all, benched, typed), `page`, `limit` (10 at
+  most), `q`. Own rows `id question_id question answer wrong also category answer_line wrong_line also_line?
+  category_line? tag? tone?` (the raw parts are the Edit window's defaults). Reported rows `id key question answer_line
+  wrong_line from_line reports_line keep_line remove_line tag tone`: the AI-written cache is read only by the keys of
+  this server's own reports and bench (questions already played here).
+- `trivia_admin` (Manage Server): no args. `settings` (every shown key), `daily`, counts (`own own_benched benched
+  reported`), AI use (`ai_today ai_max checks_today ai_days`), `daily_line next_at? zone_line reset_line` and the hints.
+
+Methods (`{ done }`, the words to show after the press; a refusal is `who.refuse` with page words):
+
+- `trivia_settings` (Manage Server): any of the 12 shown keys (pickers as `trivia_questionTime`, `trivia_channels`,
+  `trivia_dailyChannel`), `daily` (on, off). What /settings does: each value through `core.checkSetting`, only the keys
+  that changed through `core.setSetting`, then the module's own `settingsChanged` (one function for both). A change of
+  where daily questions come from, or of the topic, writes a batch on the topic now and counts it as one of the day's
+  AI rounds; with none left it saves and writes nothing now (the topic's questions come after the next question of the
+  day posts), so saving the topic again and again can't spend the bot's AI.
+- `trivia_question` (Manage Server): `what` (add, edit, remove, import, keep, drop) with `question answer trivia_wrong
+  trivia_also category`, `question_id`, `key` or `text` (the paste, 4,000 characters on the page). The card's Add
+  (`addQuestion`), Import (`importQuestions`, the file's plan), Remove (`forgetOwn`), Keep and Remove on a benched or
+  reported question (`keepReported`, `removeReported`). Edit is new: it saves the question under a new number and
+  forgets the old one, so old reports never stick to new words ("Saved as question 57."). Each checks at the press that
+  the question or report is still this server's.
+- `trivia_points` (Manage Server): `member` (a row) or `trivia_member` (the picker), `what` (give, take, reset),
+  `amount` (1 to 100,000), or `everyone: true`. `/trivia points` (`changePoints`, `resetMember`) and the Reset everyone
+  card (`resetEveryone`). Refuses bots and someone neither in the server nor on its board.
+- `trivia_notify` (`needs: []`): `on`. For the person pressing only (`setNotify`, beside the 🔔 button's
+  `toggleNotify`): the state they want, so the switch's last press wins; refused past `NOTIFY_MAX`. No Discord call.
+
+DMs: trivia sends none, and kicks or bans nobody. The question of the day's mentions are pings in its channel post.
+
+Safe to change: the page's layout and fixed words (keep each true for every case it shows on), the tabs and their
+order, page sizes (`most` in `pageOf`: each list stays under 64,000 characters), the words in `PAGE`.
+
+Not safe to change, as bots keep old copies of the page: a released handler's name, args and fields (add-only:
+`released-ui.json` and `tests/templates-pages-copy.test.ts` guard it); `needs` (only grows); the member reads' rules
+above (own rows only, no question an answer could still be asked for, the channel check on Rounds); `guild_id = ?` on
+every read; `pageOf` as the one place page and limit are read; data stays read-only. Refusals use `PAGE`'s words,
+never a card's text, which holds mentions and slash commands.
 
 ## Where to change what
 

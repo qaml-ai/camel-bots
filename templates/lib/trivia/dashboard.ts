@@ -91,6 +91,42 @@ function periodOf(when: "week" | "month" | "last" | "all", zone: string, now: nu
   return when === "month" ? periodsAt(now, zone).month : periodsAt(when === "last" ? now - 7 * DAY : now, zone).week;
 }
 
+// ── The reads' SQL: whole statements made of fixed pieces, every value a `?` ──
+
+/** The board, all time or one period: everyone with points, placed best first over the whole board (ties by id). */
+const ALL_TIME = "select user_id, name, points, row_number() over (order by points desc, user_id) as place from trivia_scores where guild_id = ? and points > 0";
+const IN_PERIOD = `select p.user_id, coalesce(s.name, '') as name, p.points, row_number() over (order by p.points desc, p.user_id) as place
+  from trivia_periods p left join trivia_scores s on s.guild_id = p.guild_id and s.user_id = p.user_id where p.guild_id = ? and p.period = ? and p.points > 0`;
+/** A search keeps the names it matches, each with its place on the whole board. */
+const NAMED = "(? = '' or name like ? escape '\\' collate nocase)";
+/** Rounds the list shows: playing now, or asked in the last 7 days (one that ended before its first question isn't). */
+const LISTED_ROUNDS = "guild_id = ? and (state <> 'done' or asked_at >= ?)";
+/** A member's list: only the channels Discord said they can view (a manager's: every channel). */
+const SEEN = "(? = 0 or channel_id in (select value from json_each(?)))";
+const NEWEST = "order by (state <> 'done' and due_at >= ?) desc, asked_at desc, channel_id";
+/** The server's own questions: all, benched or typed only, searched in the question and its answer. */
+const OWN = `from trivia_questions q left join trivia_benched b on b.guild_id = q.guild_id and b.qkey = 'q:' || q.id
+  where q.guild_id = ? and q.source = 'own' and (? = 'all' or (? = 'benched' and b.state = 'benched') or (? = 'typed' and q.kind = 'typed'))
+  and (? = '' or q.question like ? escape '\\' collate nocase or q.answer like ? escape '\\' collate nocase)`;
+/** Questions this server reported or benched, but not those it removed. */
+const LISTED = `with r as (select qkey, count(*) as reports, max(at) as last from trivia_reports where guild_id = ? group by qkey),
+  k as (select qkey from r union select qkey from trivia_benched where guild_id = ? and state = 'benched'),
+  listed as (select k.qkey, coalesce(r.reports, 0) as reports, coalesce(r.last, 0) as last, coalesce(b.state, '') as state from k
+    left join r on r.qkey = k.qkey left join trivia_benched b on b.guild_id = ? and b.qkey = k.qkey where coalesce(b.state, '') <> 'removed')`;
+const SQL = {
+  allCount: `with ranked as (${ALL_TIME}) select count(*) as n from ranked where ${NAMED}`,
+  allPage: `with ranked as (${ALL_TIME}) select * from ranked where ${NAMED} order by place limit ? offset ?`,
+  periodCount: `with ranked as (${IN_PERIOD}) select count(*) as n from ranked where ${NAMED}`,
+  periodPage: `with ranked as (${IN_PERIOD}) select * from ranked where ${NAMED} order by place limit ? offset ?`,
+  roundChannels: `select channel_id from trivia_rounds where ${LISTED_ROUNDS} ${NEWEST} limit ?`,
+  roundCount: `select count(*) as n from trivia_rounds where ${LISTED_ROUNDS} and ${SEEN}`,
+  roundPage: `select * from trivia_rounds where ${LISTED_ROUNDS} and ${SEEN} ${NEWEST} limit ? offset ?`,
+  ownCount: `select count(*) as n ${OWN}`,
+  ownPage: `select q.id, q.question, q.answer, q.also, q.wrong, q.category, q.kind, b.state ${OWN} order by q.id limit ? offset ?`,
+  listedCount: `${LISTED} select count(*) as n from listed`,
+  listedPage: `${LISTED} select qkey, reports, state from listed order by (state = 'benched') desc, last desc, qkey limit ? offset ?`,
+} as const;
+
 // ── Reads for everyone in the server ──
 
 /** The leaderboard: one page of a period's players, best first, each with their place on the whole board. */
@@ -99,15 +135,10 @@ async function leaderboard(args: Args, who: PageCaller, ctx: Ctx, core: TriviaCo
   const q = search(args, who), { limit, offset } = pageOf(args, 50), guild = who.guild.id;
   const period = periodOf(when, await core.timezone(guild), Date.now());
   // Places are counted over the whole board, then a search keeps the names it matches.
-  const ranked = period === null
-    ? "select user_id, name, points, row_number() over (order by points desc, user_id) as place from trivia_scores where guild_id = ? and points > 0"
-    : `select p.user_id, coalesce(s.name, '') as name, p.points, row_number() over (order by p.points desc, p.user_id) as place
-       from trivia_periods p left join trivia_scores s on s.guild_id = p.guild_id and s.user_id = p.user_id where p.guild_id = ? and p.period = ? and p.points > 0`;
   const values = period === null ? [guild] : [guild, period];
-  const matches = "(? = '' or name like ? escape '\\' collate nocase)";
-  const [count] = await ctx.sql.query<{ n: number }>(`with ranked as (${ranked}) select count(*) as n from ranked where ${matches}`, ...values, q, like(q));
+  const [count] = await ctx.sql.query<{ n: number }>(period === null ? SQL.allCount : SQL.periodCount, ...values, q, like(q));
   const found = await ctx.sql.query<{ user_id: string; name: string; points: number; place: number }>(
-    `with ranked as (${ranked}) select * from ranked where ${matches} order by place limit ? offset ?`, ...values, q, like(q), limit, offset);
+    period === null ? SQL.allPage : SQL.periodPage, ...values, q, like(q), limit, offset);
   return {
     rows: found.map(row => ({ id: row.user_id, user_id: row.user_id, avatar: avatarOf(row.user_id), place: row.place, name: nameOf(row.name), points: row.points })),
     total: count?.n ?? 0,
@@ -157,21 +188,17 @@ const MEMBER_CHANNELS = 10;
 async function rounds(args: Args, who: PageCaller, ctx: Ctx) {
   // The page shows one list of up to 25, newest first (a page and limit still work, for a list someone pages).
   const guild = who.guild.id, now = Date.now(), { limit, offset } = pageOf(args, 25, 25);
-  // A round that ended before its first question has nothing to show (and no time kept): not listed.
-  const shown = "guild_id = ? and (state <> 'done' or asked_at >= ?)";
-  const order = "order by (state <> 'done' and due_at >= ?) desc, asked_at desc, channel_id";
   const manager = await who.can("manageServer").catch(() => false);
   let channels: string[] | null = null, failed = false;
   if (!manager) {
-    const first = await ctx.sql.query<{ channel_id: string }>(`select channel_id from trivia_rounds where ${shown} ${order} limit ?`, guild, now - 7 * DAY, now - STUCK_MS, MEMBER_CHANNELS);
+    const first = await ctx.sql.query<{ channel_id: string }>(SQL.roundChannels, guild, now - 7 * DAY, now - STUCK_MS, MEMBER_CHANNELS);
     const read = await viewable(ctx, who, first.map(row => row.channel_id));
     channels = read.seen;
     failed = first.length > 0 && read.failed === first.length;
   }
   const only = channels === null ? [0, "[]"] : [1, JSON.stringify(channels)];
-  const within = "(? = 0 or channel_id in (select value from json_each(?)))";
-  const [count] = await ctx.sql.query<{ n: number }>(`select count(*) as n from trivia_rounds where ${shown} and ${within}`, guild, now - 7 * DAY, ...only);
-  const found = await ctx.sql.query<RoundRow>(`select * from trivia_rounds where ${shown} and ${within} ${order} limit ? offset ?`, guild, now - 7 * DAY, ...only, now - STUCK_MS, limit, offset);
+  const [count] = await ctx.sql.query<{ n: number }>(SQL.roundCount, guild, now - 7 * DAY, ...only);
+  const found = await ctx.sql.query<RoundRow>(SQL.roundPage, guild, now - 7 * DAY, ...only, now - STUCK_MS, limit, offset);
   // Each listed round's players, best first as its end card has them (points, right answers, time): one read.
   const players = found.length ? await ctx.sql.query<Player>(
     `select a.channel_id, a.user_id, max(a.name) as name, sum(a.points) as points from trivia_answers a
@@ -258,12 +285,9 @@ function answerLines(answer: string, wrong: readonly string[], also: readonly st
 async function ownQuestions(args: Args, who: PageCaller, ctx: Ctx) {
   const show = choice(args.show, ["all", "benched", "typed"] as const, who, "all");
   const q = search(args, who), { limit, offset } = pageOf(args, 10), guild = who.guild.id;
-  const where = `q.guild_id = ? and q.source = 'own' and (? = 'all' or (? = 'benched' and b.state = 'benched') or (? = 'typed' and q.kind = 'typed'))
-    and (? = '' or q.question like ? escape '\\' collate nocase or q.answer like ? escape '\\' collate nocase)`;
   const values = [guild, show, show, show, q, like(q), like(q)];
-  const from = "from trivia_questions q left join trivia_benched b on b.guild_id = q.guild_id and b.qkey = 'q:' || q.id";
-  const [count] = await ctx.sql.query<{ n: number }>(`select count(*) as n ${from} where ${where}`, ...values);
-  const found = await ctx.sql.query<OwnRow>(`select q.id, q.question, q.answer, q.also, q.wrong, q.category, q.kind, b.state ${from} where ${where} order by q.id limit ? offset ?`, ...values, limit, offset);
+  const [count] = await ctx.sql.query<{ n: number }>(SQL.ownCount, ...values);
+  const found = await ctx.sql.query<OwnRow>(SQL.ownPage, ...values, limit, offset);
   return {
     rows: found.map(row => {
       // The Edit window starts from these: an import's other right answers are cut to the form's 10.
@@ -285,13 +309,8 @@ async function ownQuestions(args: Args, who: PageCaller, ctx: Ctx) {
  */
 async function reportedQuestions(args: Args, who: PageCaller, ctx: Ctx) {
   const { limit, offset } = pageOf(args, 10), guild = who.guild.id;
-  const keys = `with r as (select qkey, count(*) as reports, max(at) as last from trivia_reports where guild_id = ? group by qkey),
-    k as (select qkey from r union select qkey from trivia_benched where guild_id = ? and state = 'benched'),
-    listed as (select k.qkey, coalesce(r.reports, 0) as reports, coalesce(r.last, 0) as last, coalesce(b.state, '') as state from k
-      left join r on r.qkey = k.qkey left join trivia_benched b on b.guild_id = ? and b.qkey = k.qkey where coalesce(b.state, '') <> 'removed')`;
-  const [count] = await ctx.sql.query<{ n: number }>(`${keys} select count(*) as n from listed`, guild, guild, guild);
-  const found = await ctx.sql.query<{ qkey: string; reports: number; state: string }>(
-    `${keys} select qkey, reports, state from listed order by (state = 'benched') desc, last desc, qkey limit ? offset ?`, guild, guild, guild, limit, offset);
+  const [count] = await ctx.sql.query<{ n: number }>(SQL.listedCount, guild, guild, guild);
+  const found = await ctx.sql.query<{ qkey: string; reports: number; state: string }>(SQL.listedPage, guild, guild, guild, limit, offset);
   const rows: Row[] = [];
   for (const row of found) {
     const question = await questionByKey(ctx, guild, row.qkey), benched = row.state === "benched", own = row.qkey.startsWith("q:");
