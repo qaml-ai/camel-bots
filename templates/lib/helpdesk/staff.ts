@@ -148,7 +148,8 @@ export async function cardClick(event: InteractionEvent, ctx: Ctx, core: Helpdes
 }
 
 type QuestionAction = "take" | "done" | "dismiss" | "teach" | "answer";
-export type Worked = { posted?: boolean; saved?: boolean; told?: boolean; title?: string; same?: number };
+/** `fallback` (an answer it couldn't post): "reply" when it went into the bot's own reply there, else "none". */
+export type Worked = { posted?: boolean; saved?: boolean; told?: boolean; title?: string; same?: number; fallback?: "reply" | "none" };
 
 /** A staff action from a card or page. `say` keeps private card replies at the same point as the work they describe. */
 export async function workQuestion(
@@ -222,11 +223,13 @@ export async function workQuestion(
   await update([fillTemplate(COPY.answeredBy, { staff }), ...(saved ? [COPY.savedAsNote] : [])], { status: "answered" });
   if (posted) return { ok: true, text: "", posted, saved };
   const where = channelMention(row.channel_id);
-  if (!row.answer_id) return say({ ok: true, text: fillTemplate(COPY.couldntReach, { channel: where }), posted, saved });
+  if (!row.answer_id) return say({ ok: true, text: fillTemplate(COPY.couldntReach, { channel: where }), posted, saved, fallback: "none" });
   const block = `${fillTemplate(COPY.staffAnsweredHere, { staff })}\n${fitText(answer, 1_200)}`;
   await updateQuestion(ctx, guild, row.id, { staff_answer: block });
-  await refreshAnswer(ctx, guild, { ...row, staff_answer: block }, staffWay(core, await core.settings(guild), await readState(ctx, guild)));
-  return say({ ok: true, text: fillTemplate(COPY.couldntPost, { channel: where, link: messageLink(guild, row.channel_id, row.answer_id) }), posted, saved });
+  // The card says it went into the reply whatever the edit did (as before); a page says what happened.
+  const edited = await refreshAnswer(ctx, guild, { ...row, staff_answer: block }, staffWay(core, await core.settings(guild), await readState(ctx, guild)));
+  const fallback = edited ? "reply" as const : "none" as const;
+  return say({ ok: true, text: fillTemplate(COPY.couldntPost, { channel: where, link: messageLink(guild, row.channel_id, row.answer_id) }), posted, saved, fallback });
 }
 
 /** Keep synced channels, staff availability and the weekly timer in step with settings. */

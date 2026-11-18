@@ -275,6 +275,7 @@ export const PAGE = {
   saidNot: (count: number) => `${count} said it didn't`,
   writtenOff: "Written answers are off, so I answer with notes as written.",
   down: "I can't post in the help requests channel, so my answers don't offer Ask the staff. Check that I'm added there and can send messages, then check it again.",
+  problem: "Something stopped my posts in the help requests channel. Fix what it says here, then check the channel again.",
   paused: "AI answers are paused until midnight UTC, because the bot's AI allowance for today is used. I'm answering with notes as written.",
   setupNotes: "I have no notes yet, so I can't answer anything. Add some in the Notes tab, or import a channel like #rules there.",
   setupRequests: "Pick a help requests channel in Settings, so members can reach the staff from my answers.",
@@ -297,8 +298,6 @@ export const PAGE = {
   },
   /** The Notes table's mark on a note whose 👎 outnumber its 👍 by 3 or more (`faq notes` shows ⚠️). */
   flagged: "Rated down",
-  /** A note's row, as `faq notes` counts it. */
-  stats: (uses: number, helpful: number, unhelpful: number) => `Used ${times(uses)} · 👍 ${helpful} · 👎 ${unhelpful}`,
   uses: (uses: number, recent: number, helpful: number, unhelpful: number) =>
     `Used ${times(uses)}, ${recent} in the last 30 days. ${helpful} said it helped and ${unhelpful} said it didn't.`,
   detach: "It came from a synced channel. Saving it here stops it following that message.",
@@ -321,7 +320,6 @@ export const PAGE = {
   /** What it said, when it posted nothing: a help channel's question it didn't know stays quiet. */
   quiet: "Nothing. It was asked in a help channel, and I stay quiet there when I don't know.",
   nobody: "Nobody has taken it yet.",
-  answerLine: (name: string) => `I'll post your answer where ${name} asked, and mention them.`,
   teachLine: (count: number) => (count > 1 ? `This answers the ${count} questions worded like this.` : "This answers their question."),
   dismissLine: (count: number) => (count > 1 ? `The ${count} questions worded like this leave the list too. Nobody is told.` : "It leaves the list. Nobody is told."),
   tellOld: "It's over 7 days old, so I won't tell them.",
@@ -341,6 +339,8 @@ export const PAGE = {
     taught: (title: string) => `Saved ${title}. I'll answer from it from now on.`,
     told: (name: string) => `I told ${name} in their channel.`,
     answeredOnly: "Marked answered.",
+    noNote: "No note was saved.",
+    notTold: (name: string) => `I couldn't post where ${name} asked, so they weren't told.`,
     dismissed: (count: number) => (count > 1 ? `Dismissed the ${count} questions worded like this.` : "Dismissed."),
     pingOn: "I'll ping you for new help requests.",
     pingOff: "I won't ping you for new help requests any more.",
@@ -384,6 +384,6 @@ export const PAGE = {
     busy: COPY.busy,
     number: (label: string) => `Write a number for ${label}.`,
     zone: "I don't know that time zone. Write one like Europe/London or America/New_York.",
-    setting: (label: string) => `That doesn't fit ${label}. Check it and save again.`,
+    roles: "Those staff roles didn't save. Pick them again, then save.",
   },
 } as const;

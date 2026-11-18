@@ -142,12 +142,16 @@ async function hiddenFromEveryone(ctx: Ctx, guild: string, channel: string): Pro
   }
 }
 
-/** Import a channel's notes and report what changed, for a command or page. */
-export async function importChannel(ctx: Ctx, core: HelpdeskCore, guild: string, channel: string, by: Person): Promise<Imported> {
+/**
+ * Import a channel's notes and report what changed, for a command or page. `listed`: only a channel in the server's
+ * own channel list (a page's id may be anything; a command's picker is the server's).
+ */
+export async function importChannel(ctx: Ctx, core: HelpdeskCore, guild: string, channel: string, by: Person, listed = false): Promise<Imported> {
   const settings = await core.settings(guild);
   // The help requests channel is the staff's own talk: never made into answers anyone can get.
   if (channel === settings.staffChannel) return { kind: "staff" };
   const { name, hidden } = await hiddenFromEveryone(ctx, guild, channel);
+  if (listed && !name) return { kind: "unreadable", name };
   // The newest LIMITS.importMessages messages, oldest first, 100 at a time while the event has time.
   const messages: FetchedMessage[] = [];
   let all = false;

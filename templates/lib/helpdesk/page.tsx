@@ -15,7 +15,7 @@ export default (
 
     <Section tone="danger" when={bot.data("helpdesk_overview").down_line}>
       <Text>{bot.data("helpdesk_overview").down_line}</Text>
-      <Text format="channel">{bot.data("helpdesk_overview").staff_channel}</Text>
+      <Text size="sm" when={bot.data("helpdesk_overview").problems_line}>{bot.data("helpdesk_overview").problems_line}</Text>
       <Button action={bot.method("helpdesk_settings")} args={{ action: "recheck" }} label="Check the channel again" />
     </Section>
     <Section tone="warning" when={bot.data("helpdesk_overview").paused_line}>
@@ -69,7 +69,7 @@ export default (
               <Text size="sm" tone="muted" format="channel" when={row.channel_id}>{row.channel_id}</Text>
               <Text size="sm" tone="muted" when={row.where_line}>{row.where_line}</Text>
               <Button action={bot.method("helpdesk_question")} args={{ action: "teach", question: row.id }} label="Teach me the answer" when={row.can_teach}
-                confirm="I'll answer from it from now on." submit="Save the answer">
+                confirm="Write the answer they needed." submit="Save the answer">
                 <Text title>Teach me the answer</Text>
                 <Text>{row.teach_line}</Text>
                 <Field name="answer" label="The answer" type="text" multiline max={1500} required />
@@ -278,7 +278,7 @@ export default (
           </Button>
           <Button action={bot.method("helpdesk_question")} args={{ action: "done", question: row.id }} label="Done" when={row.can_done} />
           <Button action={bot.method("helpdesk_question")} args={{ action: "teach", question: row.id }} label="Teach me the answer" when={row.can_teach}
-            confirm="I'll answer from it from now on." submit="Save the answer">
+            confirm="Write the answer they needed." submit="Save the answer">
             <Text title>Teach me the answer</Text>
             <Text>{row.teach_line}</Text>
             <Field name="answer" label="The answer" type="text" multiline max={1500} required />
