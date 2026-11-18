@@ -110,9 +110,10 @@ export function eventLane(event: BotEvent): "interactive" | "background" | "barr
 const SHED_KINDS: readonly string[] = ["message", "reaction", "member", "audit", "messageEdited", "messageDeleted"];
 
 /**
- * Whether a new gateway event is shed, given the bot's waiting events (`waiting`) and how many of them are interactive
- * (`interactive`): background work past BACKLOG_CAP; a message addressed to the bot only past ADDRESSED_CAP of its own
- * lane, never for background work queued ahead of it.
+ * Whether a new gateway event is shed, given the bot's own waiting events (`waiting`: `ownBacklog`) and how many of them
+ * are interactive (`interactive`): background work past BACKLOG_CAP; a message addressed to the bot only past
+ * ADDRESSED_CAP of its own lane, never for background work queued ahead of it. Page calls waiting aren't counted: a
+ * burst of page reads never makes the bot drop its own events.
  */
 export function shedAtBacklog(event: BotEvent, waiting: number, interactive = 0): boolean {
   if (!SHED_KINDS.includes(event.kind)) return false;
@@ -122,12 +123,22 @@ export function shedAtBacklog(event: BotEvent, waiting: number, interactive = 0)
 }
 
 /**
- * How long a moderation action past its rate may wait now, given the bot's waiting events (`waiting`) and how many of
- * them are background work (ms). It holds its bot's turn, in any lane: so none while a person or an agent waits behind
- * it, and not long while its bot is backlogged. It fails, saying so, and the bot can try again.
+ * How long a moderation action past its rate may wait now, given the bot's own waiting events (`waiting`: `ownBacklog`)
+ * and how many of them are background work (ms). It holds its bot's turn, in any lane: so none while a person or an
+ * agent waits behind it, and not long while its bot is backlogged. It fails, saying so, and the bot can try again.
  */
 export function moderationWaitAllowed(waiting: number, background: number): number {
   return waiting > background ? 0 : waiting >= BACKLOGGED ? BACKLOGGED_RATE_WAIT_MS : Infinity;
+}
+
+/**
+ * The bot's own events waiting for its turn: its backlog less the page calls waiting (StorageTurns and BotDatabase
+ * `pages`). Only these decide its shedding (`shedAtBacklog`), BACKLOGGED and its moderation waits, so page calls, however
+ * many wait, never drop its events or cut their waits short. Page calls are bounded by their own limits instead
+ * (PageGuard, PAGE_LIMITS.queuedPerBot, their deadline).
+ */
+export function ownBacklog(turns: { backlog: number; pages: number }): number {
+  return Math.max(0, turns.backlog - turns.pages);
 }
 
 /** A forward to the owner that got no good answer: refused there, or ownership moved under it. It may not have run. */
@@ -352,7 +363,7 @@ export async function pageClaim(database: BotDatabase, version: Pick<BotVersion,
     // Nothing ran. If the record landed after all, a retry finds it started: outcome_unknown, never a second run.
     return answer({ ok: false, reason: "host", error: `The call could not be recorded, so it did not run: ${(error as Error).message}` });
   }
-  try { await database.beginEvent("barrier", { deadline: pageDeadline(event) }); }
+  try { await database.beginEvent("barrier", { deadline: pageDeadline(event), page: true }); }
   catch (error) {
     if (!(error instanceof TurnExpired)) throw error;
     // The claim is durable, but the method never ran. Keep a definite failure for retries.
@@ -380,7 +391,7 @@ const keptFailure = (outcome: EventOutcome) => {
 /** Record a failure in its own turn; the caller must not hold an open event. */
 async function recordPageFailure(database: BotDatabase, claimed: PageCallRecord, outcome: EventOutcome): Promise<void> {
   try {
-    await database.beginEvent("barrier");
+    await database.beginEvent("barrier", { page: true });
     await database.commitEvent({ page: { ...claimed, state: "failed", result: keptFailure(outcome) } });
   } catch (error) { console.error(JSON.stringify({ type: "page_call_record_failed", bot: database.bot, error: (error as Error).message })); }
 }
@@ -881,7 +892,7 @@ export class Dispatcher {
   private async runUncapped(event: BotEvent, place?: Place): Promise<Dispatched> {
     const database = await this.options.store.open(event.bot);
     const backlog = this.storageTurns.get(event.bot) ?? database;
-    if (shedAtBacklog(event, backlog.backlog, backlog.waitingIn("interactive"))) {
+    if (shedAtBacklog(event, ownBacklog(backlog), backlog.waitingIn("interactive", { pages: false }))) {
       // Counting it must not turn the shed into a retry: a raid's database hiccup would re-send what was shed.
       await this.options.db.query(`insert into bot_overloads (bot) values ($1)
         on conflict (bot) do update set
@@ -937,7 +948,7 @@ export class Dispatcher {
     if (event.kind === "message" && !metadata.handlers) void this.learnHandlers(version);
     const hostLogs: EventOutcome["logs"] = [];
     // A background event's Discord calls don't wait long on a rate limit while its bot is backlogged.
-    const rateWaitMs = eventLane(event) === "background" ? () => backlog.backlog >= BACKLOGGED ? BACKLOGGED_RATE_WAIT_MS : Infinity : undefined;
+    const rateWaitMs = eventLane(event) === "background" ? () => ownBacklog(backlog) >= BACKLOGGED ? BACKLOGGED_RATE_WAIT_MS : Infinity : undefined;
     // Its time counts from its turn. A background event stops waiting on slow calls while its bot's others wait, as its
     // Discord calls do on a rate limit: a flood's events go by at the usual pace. So does any event on a draining node,
     // which Fargate stops 120 s after the drain began.
@@ -945,9 +956,9 @@ export class Dispatcher {
       wallMs: event.kind === "tool" ? toolLimits(version.manifest, event.name).wallMs : event.kind === "page" ? PAGE_LIMITS.wallMs : EVENT_LIMITS.defaults.wallMs,
       maxMs: event.kind === "page" ? PAGE_LIMITS.wallMs : EVENT_LIMITS.defaults.waitingWallMs,
       ...(event.kind === "page" ? { deadline: pageDeadline(event) } : {}),
-      mayWait: () => event.kind !== "page" && !this.draining && (eventLane(event) !== "background" || backlog.backlog < BACKLOGGED),
+      mayWait: () => event.kind !== "page" && !this.draining && (eventLane(event) !== "background" || ownBacklog(backlog) < BACKLOGGED),
     });
-    const moderationWaitMs = () => moderationWaitAllowed(backlog.backlog, backlog.waitingIn("background"));
+    const moderationWaitMs = () => moderationWaitAllowed(ownBacklog(backlog), backlog.waitingIn("background"));
     // A page call's Discord actions, as its lookups, take room only while the bot's window is under half full: however
     // many people loop a page's reads and presses, the bot's own events keep the other half.
     const { host: discord, shared } = await this.discordHost(event, version.manifest, hostLogs, clock, rateWaitMs, moderationWaitMs, metadata.hasOtherServers === true, metadata.publicLinkOn === true,
@@ -1013,9 +1024,10 @@ export class Dispatcher {
     const asked = Date.now();
     if (place) await place.ready;
     const waiting = backlog.queued;
-    const turn = queue ? queue.enter(eventLane(event), event.kind === "page" ? pageDeadline(event) : undefined) : null;
+    // A page call's turn is counted apart (`ownBacklog`).
+    const turn = queue ? queue.enter(eventLane(event), event.kind === "page" ? pageDeadline(event) : undefined, event.kind === "page") : null;
     // Legacy bots still enter their database queue here, before letting the next arrival through.
-    const databaseTurn = !queue ? database.beginEvent(eventLane(event), { readOnly: pageRead(event), ...(event.kind === "page" ? { deadline: pageDeadline(event) } : {}) }) : null;
+    const databaseTurn = !queue ? database.beginEvent(eventLane(event), { readOnly: pageRead(event), ...(event.kind === "page" ? { deadline: pageDeadline(event), page: true } : {}) }) : null;
     place?.go();
     let releaseTurn: (() => void) | undefined;
     try {
@@ -1049,7 +1061,7 @@ export class Dispatcher {
         host.shared = { sql: stores.sharedSql(database) };
         try { await stores.prepare(database); }
         catch (error) { if (error instanceof MigrationError) error.version = version; throw error; }
-        await database.beginEvent(eventLane(event), { readOnly: pageRead(event), ...(event.kind === "page" ? { deadline: pageDeadline(event) } : {}) });
+        await database.beginEvent(eventLane(event), { readOnly: pageRead(event), ...(event.kind === "page" ? { deadline: pageDeadline(event), page: true } : {}) });
       }
     if (event.kind === "page") {
       const denied = await this.pageAuthorization(event, Date.now() - asked);

@@ -748,7 +748,16 @@ those limits and rejects 70,000-character results. Chunked returns are deferred.
 
 
 Page admission permits at most 2,000 queued or running page calls per bot per node, shared by live and preview calls.
-Excess calls return `page_calls_queued` and record `limitHit`. The image proxy requires sign-in, charges the viewer's
+Excess calls return `page_calls_queued` and record `limitHit`. Page calls waiting for the bot's turn are counted apart
+from its own events (`pages` in `StorageTurns` and `BotDatabase`, since 2026-11-18): only the bot's own waits
+(`ownBacklog`) decide its shedding (`BACKLOG_CAP`, `ADDRESSED_CAP`, and the `bot_overloads` notice), `BACKLOGGED` and
+its moderation waits. So however many page calls wait, the bot's own addressed messages and background events are
+never dropped for them, and its own waits aren't cut short. The order in the turn doesn't change: a page read still
+passes the bot's background work, as a click does, and a method keeps its place. Page calls are bounded by their own
+limits: each viewer's 300 a minute per bot (burst 60, `PageGuard`, on each web node), at most 30 fetches a request,
+these 2,000 per bot per node, and each call's 30 s deadline, at which a call still waiting leaves the line.
+
+The image proxy requires sign-in, charges the viewer's
 300/minute guard (burst 60), and permits four concurrent fetches per viewer within 16 per node. Image responses are cached privately.
 
 ## 9. Kit 2

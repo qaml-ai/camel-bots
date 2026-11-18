@@ -3,13 +3,16 @@
 // retry joins the waiting run rather than queueing again (Dispatcher.runOnce), and an interaction that waited past the
 // inbox's deadline, given up on already, is not run late. A bot's events queue in the order they came (bot-order.ts);
 // messages addressed to it pass background work, and are shed only past their own cap; a background event's Discord
-// call doesn't wait long on a rate limit while its bot is backlogged. On a real node over Postgres, v8-exec and SQLite.
+// call doesn't wait long on a rate limit while its bot is backlogged. Page calls waiting are counted apart: they never
+// shed the bot's own events nor make it backlogged (ownBacklog). On a real node over Postgres, v8-exec and SQLite.
 import { test, after, type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
 import { createNode, type BotsNode } from "../src/app/index.ts";
-import { ADDRESSED_CAP, BACKLOG_CAP, BACKLOGGED, shedAtBacklog, type Dispatched } from "../src/app/dispatcher.ts";
+import { ADDRESSED_CAP, BACKLOG_CAP, BACKLOGGED, moderationWaitAllowed, ownBacklog, shedAtBacklog, type Dispatched } from "../src/app/dispatcher.ts";
 import { Inbox, INBOX_LIMITS } from "../src/app/inbox.ts";
+import { pageEvent, type PageViewer } from "../src/app/page-calls.ts";
+import { StorageTurns } from "../src/app/storage-turns.ts";
 import { bundleBot, V8Exec, v8ExecBinary } from "../src/runtime/index.ts";
 import { MemoryObjectStore, type BotStore } from "../src/storage/index.ts";
 import type { EventOutcome, InteractionEvent, MessageEvent } from "../src/types.ts";
@@ -24,6 +27,10 @@ const CHANNEL = "200000000000000001";
 const BOT_ID = "backlog";
 
 const BOT = `
+  export const ui = {
+    data: { look: { access: "member", async run() { return "looked"; } } },
+    methods: { press: { access: "member", async run() { return { done: "Pressed" }; } } },
+  };
   export default {
     async message(event, ctx) {
       await ctx.sql.exec("create table if not exists runs (id integer primary key, what text not null)");
@@ -344,4 +351,69 @@ test("a release that takes only messages addressed to it skips one routed to it 
   assert.deepEqual(await node.dispatcher.dispatch(message("chatter", undefined, false)), { ran: false, reason: "the bot takes only messages addressed to it", skipped: true });
   assert.equal((await node.dispatcher.dispatch(message("hello"))).ran, true);
   assert.deepEqual(await runs(), ["hello"]);
+});
+
+/** A member of the bot's server, with a page open. */
+const viewer: PageViewer = { user: { id: "300000000000000002", name: "bo" }, rights: "member", guild: { id: GUILD, name: "Cafe" }, surface: "web", preview: false };
+
+test("page calls waiting for the bot's turn are counted apart: however many wait, its own addressed and background messages aren't shed, and no overload is recorded", { skip, timeout: 60_000 }, async () => {
+  const { node, store, message, runs } = await setup();
+  await node.dispatcher.dispatch(message("first"));
+  const db = await store.open(BOT_ID);
+  await db.beginEvent();
+  // Real page calls, a member's three reads and a press, each waiting for the turn as a page call.
+  const pages = [
+    ...[1, 2, 3].map(i => node.dispatcher.dispatch(pageEvent({ bot: BOT_ID, op: "data", name: "look", args: {}, callId: `backlog-read-${i}` }, viewer))),
+    node.dispatcher.dispatch(pageEvent({ bot: BOT_ID, op: "method", name: "press", args: {}, callId: "backlog-press-1" }, viewer)),
+  ];
+  await waitFor(() => db.pages === 4);
+  // As many more as pass every cap, standing in for page reads without running 200 handlers.
+  const more = Array.from({ length: BACKLOG_CAP + 1 }, () => db.beginEvent("interactive", { page: true }).then(() => db.commitEvent()));
+  assert.deepEqual([db.backlog, db.waitingIn("interactive")], [BACKLOG_CAP + 5, BACKLOG_CAP + 4]);
+  assert.ok(db.backlog > BACKLOG_CAP && db.waitingIn("interactive") > ADDRESSED_CAP && db.backlog >= BACKLOGGED, "past every cap, counted together");
+  // The bot's own: none waiting. So its moderation actions may wait for room, as when nothing waits.
+  assert.deepEqual([ownBacklog(db), db.waitingIn("interactive", { pages: false })], [0, 0]);
+  assert.equal(moderationWaitAllowed(ownBacklog(db), db.waitingIn("background")), Infinity);
+  // A message addressed to the bot and a plain one join the line instead of being shed.
+  const mention = node.dispatcher.dispatch(message("mention"));
+  const plain = node.dispatcher.dispatch(message("plain", undefined, false));
+  await waitFor(() => ownBacklog(db) === 2);
+  await db.commitEvent();
+  assert.equal((await mention).ran, true);
+  assert.equal((await plain).ran, true);
+  for (const page of await Promise.all(pages)) assert.ok(page.ran && page.outcome.ok, JSON.stringify(page));
+  await Promise.all(more);
+  assert.deepEqual(await runs(), ["first", "mention", "plain"]);
+  const { rowCount } = await node.db.query("select 1 from bot_overloads where bot = $1", [BOT_ID]);
+  assert.equal(rowCount, 0, "nothing dropped, so no overload notice for its owner");
+});
+
+test("page calls waiting don't make the bot backlogged: its background event's Discord call still waits out Discord's rate limit", { skip, timeout: 60_000 }, async () => {
+  const { node, rest, store, message } = await setup();
+  await node.dispatcher.dispatch(message("first"));
+  const db = await store.open(BOT_ID);
+  const posts = () => rest.requests.filter(req => req.method === "POST" && req.path === `/channels/${CHANNEL}/messages`).length;
+  // Discord makes the first post wait 3 s: longer than a backlogged bot's background call may (BACKLOGGED_RATE_WAIT_MS).
+  rest.handler = req => req.method === "POST" && req.path === `/channels/${CHANNEL}/messages` && posts() === 1
+    ? { status: 429, body: { message: "You are being rate limited.", retry_after: 3, global: false } }
+    : req.method === "GET" && /\/commands$/.test(req.path) ? { body: [] } : undefined;
+  const posting = node.dispatcher.dispatch(message("post", undefined, false));
+  await waitFor(() => posts() === 1);
+  // Then more than BACKLOGGED page calls wait behind it: not the bot's own, so it is not backlogged.
+  const waiting = Array.from({ length: BACKLOGGED + 1 }, () => db.beginEvent("interactive", { page: true }).then(() => db.commitEvent()));
+  const result = await posting;
+  assert.ok(result.ran && result.outcome.ok, JSON.stringify(result));
+  assert.equal(posts(), 2, "sent again once Discord's wait was over");
+  await Promise.all(waiting);
+});
+
+test("StorageTurns counts page calls apart, as BotDatabase does", async () => {
+  const turns = new StorageTurns();
+  const held = await turns.enter("barrier");
+  const waiting = [turns.enter("interactive", undefined, true), turns.enter("barrier", undefined, true), turns.enter("interactive"), turns.enter("background")];
+  assert.deepEqual([turns.backlog, turns.pages, ownBacklog(turns)], [4, 2, 2]);
+  assert.deepEqual([turns.waitingIn("interactive"), turns.waitingIn("interactive", { pages: false }), turns.waitingIn("background")], [2, 1, 1]);
+  held();
+  for (const turn of waiting) (await turn)();
+  assert.deepEqual([turns.backlog, turns.pages], [0, 0]);
 });
