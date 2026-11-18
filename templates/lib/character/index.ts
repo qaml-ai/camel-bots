@@ -40,9 +40,6 @@ export default defineModule({
   // messageEvents "all": it answers every message in chat channels, hears its name anywhere and follow-ups, joins in,
   // and notes when people are around (NOTES.md says so). Most messages cost one query of its own (listen.ts).
   manifest: {
-    // Only for the dashboard's needs, until core reads a page caller's own permissions
-    // without it (thread A's core PR, lib/core 6): then remove.
-    roles: true,
     messageEvents: "all",
     ...(DM_CHAT ? { dmChat: true } : {}),
     ...(HEAR_BOTS ? { hearBots: "camel" as const } : {}),

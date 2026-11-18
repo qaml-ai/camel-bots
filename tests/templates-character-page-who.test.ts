@@ -136,15 +136,16 @@ for (const storage of ["bot", "server"] as const) describe(`character page permi
     try {
       await seed(rig);
       const before = snapshot(rig);
+      const settings = [IDS.guildA, IDS.guildB].map(guild => storedSettings(rig, guild));
+      const runs = rig.runs.length;
       for (const [op, handlers] of [["data", DATA], ["method", [...METHODS, ["forget", { scope: "server", count: 1 }]]]] as const) {
         for (const [name, args] of handlers) {
-          const run = await rig.page(op, `character_${name}`, args, { guild: "" });
-          assert.equal(run.outcome.ok, false, `${op} ${name}`);
-          if (run.sql.some(sql => sql.includes("core_migrations"))) assert.equal(run.outcome.error, PAGE.reload);
-          assert.ok(!run.sql.some(sql => /(?:delete|update|insert).*character_/i.test(sql)));
+          assert.throws(() => rig.page(op, `character_${name}`, args, { guild: "" }), /the call's server is malformed/, `${op} ${name}`);
         }
       }
+      assert.equal(rig.runs.length, runs, "the host refuses before running bot code");
       assert.deepEqual(snapshot(rig), before);
+      assert.deepEqual([IDS.guildA, IDS.guildB].map(guild => storedSettings(rig, guild)), settings);
     } finally { rig.close(); }
   });
 

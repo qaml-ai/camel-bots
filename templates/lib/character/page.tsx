@@ -1,7 +1,7 @@
 import { Page, Section, Text, Stat, Progress, Tabs, Tab, Table, Form, Field, Switch, Button, Person, Tag, Window, bot } from "@camel/ui";
 
 export default (
-  <Page title="Character" access="guildAdmin" refresh="live">
+  <Page title="Character" access="guildAdmin" refresh="live" order={40}>
     <Section>
       <Person name={bot.data("character_overview").name} detail={bot.data("character_overview").one_line} />
       <Tag text={bot.data("character_overview").state} tone={bot.data("character_overview").state_tone} when={bot.data("character_overview").state} />
@@ -54,7 +54,7 @@ export default (
         </Section>
         <Section title="Where it talks">
           <Form action={bot.method("character_set")} submit="Save channels">
-            <Field name="character_chatChannels" label="Chat channels" type="channel" multiple max={10} channelTypes={["text", "thread", "voice"]}
+            <Field name="character_chatChannels" label="Chat channels" type="channel" multiple max={10}
               default={bot.data("character_overview").chat_channels}
               hint="Here it answers every message, not only the ones for it. Pick a channel made for talking with it. (With the help desk in this bot, its help channels stay the help desk's.)" />
             <Field name="character_quietChannels" label="Quiet channels" type="channel" multiple max={25}

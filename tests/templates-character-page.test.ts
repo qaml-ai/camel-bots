@@ -35,7 +35,6 @@ let compiling: ReturnType<typeof compile> | undefined;
 const compiled = () => compiling ??= compile();
 
 test("the character bot, page and all, checks without problems or warnings", options, async () => {
-  // Kept as the requested contract: the current compiler rejects the authored controlled Table's dynamic empty.
   const { checked } = await compiled();
   assert.deepEqual([checked.problems, checked.warnings], [[], []]);
 });
@@ -43,9 +42,10 @@ test("the character bot, page and all, checks without problems or warnings", opt
 test("the compiled parts, exactly three fetches, two methods and the page's bytes", options, async () => {
   const { files, page } = await compiled();
   assert.deepEqual([page.access, lit(page.title)], ["guildAdmin", "Character"]);
+  assert.equal(page.order, 40);
   const parts: Record<string, number> = {};
   for (const node of nodes(page.root)) parts[node.t] = (parts[node.t] ?? 0) + 1;
-  assert.deepEqual(parts, { Page: 1, Section: 21, Person: 2, Tag: 1, Text: 21, Progress: 1, Stat: 3,
+  assert.deepEqual(parts, { Page: 1, Section: 21, Person: 2, Tag: 1, Text: 22, Progress: 1, Stat: 3,
     Tabs: 1, Tab: 3, Switch: 3, Form: 3, Field: 6, Table: 2, Button: 2, Window: 1 });
   const fetches = page.data.map(fetch => [fetch.name, Object.fromEntries(Object.entries(fetch.args).map(([key, value]) => [key, valueOf(value)]))]);
   const treeBytes = Buffer.byteLength(JSON.stringify(page)), sourceBytes = Buffer.byteLength(files["ui/character.tsx"]!);
@@ -66,7 +66,8 @@ test("every Switch and Field holds settings.ts's labels, hints and bounds exactl
     assert.deepEqual([lit(control.p?.label), lit(control.p?.hint)], [setting.label, setting.help], name);
     if (setting.kind === "channels") {
       assert.equal(lit(control.p?.max), setting.max, name);
-      assert.deepEqual(lit(control.p?.channelTypes), "channelTypes" in setting ? [...setting.channelTypes] : undefined, name);
+      // /settings can keep threads; the page picker cannot list them, so it must not restrict channel types.
+      assert.equal(control.p?.channelTypes, undefined, name);
     } else if (setting.kind === "number") assert.deepEqual([lit(control.p?.min), lit(control.p?.max)], [setting.min, setting.max]);
     else if (setting.kind === "text") assert.equal(lit(control.p?.max), setting.max);
   }

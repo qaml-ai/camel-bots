@@ -213,6 +213,9 @@ still start fresh after `FRESH_DAYS` (30) days or `FRESH_START_TURNS` (300) turn
   on older platforms.
 - **Pictures can't be counted or limited per person**: the day's caps count *asks* (the `picture` check above 0.7).
 - **A DM isn't a stream target from another event**, so DMs never wait for room; they're asked to send again.
+- **Camel's app rules** (docs/operations/camel-app-rules.md): a DM the bot isn't allowed to send there (DMs paused,
+  or an invite link) fails quietly: its own short lines in a DM are skipped and logged, and Chat in DMs answers "I
+  can't send you a DM right now. Try again later."
 - **`stream: true` into a camel-app DM from the DM's own agent event** is untested live (scenario 30).
 - **No help channels in the help desk's api**: a channel picked as both a help channel and a chat channel is answered
   as a chat channel for what the help desk doesn't STOP. The Chat channels help says to keep them apart.

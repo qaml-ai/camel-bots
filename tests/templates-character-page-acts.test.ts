@@ -69,6 +69,10 @@ for (const storage of ["bot", "server"] as const) describe(`character page actio
       assert.deepEqual(a.map(({ due, ...row }) => row), b.map(({ due, ...row }) => row));
       for (const { due } of [...a, ...b]) assert.ok(due >= now + 3 * 3_600_000 && due <= Date.now() + 3 * 3_600_000);
       assert.equal(storedSettings(page).serverNotes, "Board games on Fridays.\nBring a friend.");
+      done(await act(page, "set", { serverNotes: "   " }), PAGE.saved);
+      ok(await card.click("core:s:ask:character:serverNotes", { messageId, modal: "core-text", fields: { value: "   " } }));
+      assert.deepEqual(storedSettings(page), storedSettings(card));
+      assert.equal(storedSettings(page).serverNotes, "");
     } finally { page.close(); card.close(); }
   });
 
@@ -107,6 +111,15 @@ for (const storage of ["bot", "server"] as const) describe(`character page actio
         assert.deepEqual(snapshot(rig), before);
         assert.deepEqual((await read(rig, "overview")).changes, []);
       }
+      const tooMany = await act(rig, "set", { character_chatChannels: Array.from({ length: 11 }, (_, n) => String(400000000000000001n + BigInt(n))) });
+      assert.equal(tooMany.outcome.ok, false);
+      assert.ok(tooMany.outcome.reason === "request" || tooMany.outcome.reason === "refused");
+      assert.ok(tooMany.outcome.error);
+      assert.deepEqual(tooMany.actions, []);
+      if (tooMany.outcome.reason === "refused") said(tooMany, PAGE.notTaken.chatChannels!);
+      assert.deepEqual(storedSettings(rig), settings);
+      assert.deepEqual(snapshot(rig), before);
+      assert.deepEqual((await read(rig, "overview")).changes, []);
       // The requested integer input rejects 2.5 at camel's door, before the handler's PAGE wording can run.
       const fraction = await act(rig, "set", { dailyReplies: 2.5 });
       assert.deepEqual([fraction.outcome.ok, fraction.outcome.reason, fraction.sql, fraction.calls], [false, "request", [], []]);
@@ -196,18 +209,32 @@ for (const storage of ["bot", "server"] as const) describe(`character page actio
   });
 });
 
-test("the optional core checker supplies safe words; legacy errors and a fractional number use PAGE's fallback", async () => {
+test("the core checker uses PAGE's setting refusals and only passes safe words for other settings", async () => {
   const handler = dashboardUi.methods!.set!.run;
   const who = { guild: { id: IDS.guildA, name: "Guild A" }, user: PAGE_PEOPLE.owner.user, refuse(words: string): never { throw new Error(words); } } as PageCaller;
   // Call the handler directly for 2.5: its integer schema normally stops that value earlier.
   assert.equal(cleanValue(SETTINGS.dailyReplies, 2.5), undefined);
-  for (const words of [undefined, "", "x".repeat(201), "Missing period", "Bad <@123>.", "Bad <#123>.", "Bad <t:123:R>.", "Bad </settings:123>.", "Bad 123456789012345.", "Please choose fewer replies."]) {
-    const core = { settings: async () => ({}), setSetting: async () => { throw new Error("An internal error that must never reach the page"); },
-      ...(words !== undefined ? { checkSetting: async () => ({ ok: false, words }) } : {}),
+  const refused = async (key: keyof typeof SETTINGS, value: unknown, words: string | undefined, expected: string) => {
+    const checked: unknown[][] = [];
+    const core = { settings: async () => ({}), setSetting: async () => { assert.fail("a refused setting cannot be stored"); },
+      checkSetting: (key: string, value: unknown) => { checked.push([key, value]); return { ok: false, words }; },
     } as unknown as CharacterCore;
-    const expected = words === "Please choose fewer replies." ? words : PAGE.notTaken.dailyReplies!;
-    await assert.rejects(async () => handler({ dailyReplies: 2.5 }, who, {} as Ctx, core), error => error instanceof Error && error.message === expected);
+    const input = key === "chatChannels" || key === "quietChannels" ? `character_${key}` : key;
+    await assert.rejects(async () => handler({ [input]: value }, who, {} as Ctx, core), error => error instanceof Error && error.message === expected);
+    assert.deepEqual(checked, [[key, value]]);
     refusals.push(expected);
+  };
+  for (const words of [undefined, "", "x".repeat(201), "Missing period", "Bad <@123>.", "Bad <#123>.", "Bad <t:123:R>.", "Bad </settings:123>.", "Bad 123456789012345."]) {
+    await refused("dailyReplies", 2.5, words, PAGE.notTaken.dailyReplies!);
+    await refused("joinIn", "bad", words, PAGE.reload);
+  }
+  await refused("dailyReplies", 2.5, "Please choose fewer replies.", PAGE.notTaken.dailyReplies!);
+  await refused("joinIn", "bad", "Please choose when to join in.", "Please choose when to join in.");
+  for (const key of ["chatChannels", "quietChannels"] as const) {
+    const ids = Array.from({ length: SETTINGS[key].max + 1 }, (_, n) => String(400000000000000001n + BigInt(n)));
+    await refused(key, ids, "Please choose fewer channels.", PAGE.notTaken[key]!);
+    await refused(key, ["abc"], "Please choose a channel.", PAGE.reload);
+    await refused(key, ids.map(() => IDS.general), "Please choose a channel.", PAGE.reload);
   }
 });
 

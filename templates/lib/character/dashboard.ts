@@ -6,7 +6,7 @@ import { fitText, joinList, type ModuleUi, type PageCaller } from "../core/index
 import { PAGE } from "./copy.ts";
 import { CHARACTER } from "./persona.ts";
 import { DM_CHAT, PICTURES } from "./config.ts";
-import { SETTINGS, settingsChanged, type CharacterCore, type CharacterSettings } from "./settings.ts";
+import { SETTINGS, settingsChanged, type CharacterCore } from "./settings.ts";
 import { forgetNotes, forgetServer } from "./memory.ts";
 import { DAY, utcDay } from "./store.ts";
 import { restingUntil } from "./converse.ts";
@@ -14,7 +14,6 @@ import { restingUntil } from "./converse.ts";
 type Args = Record<string, unknown>;
 type Row = Record<string, unknown>;
 type Key = keyof typeof SETTINGS;
-type Check = { ok: true; value: unknown } | { ok: false; words: string };
 const needs = ["manageServer"] as const;
 const keys = Object.keys(SETTINGS) as Key[];
 const cleanText = (text: string) => text.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, "");
@@ -113,7 +112,7 @@ async function people(args: Args, who: PageCaller, ctx: Ctx, _core: CharacterCor
   const show = args.show === undefined ? "notes" : args.show;
   if (show !== "notes" && show !== "off") who.refuse(PAGE.reload);
   if (args.q !== undefined && typeof args.q !== "string") who.refuse(PAGE.reload);
-  const q = ((args.q ?? "") as string).slice(0, 100).replace(/<@|!|>|\s/g, "");
+  const q = ((args.q ?? "") as string).substring(0, 100).replace(/<@|!|>|\s/g, "");
   if (q && !/^\d+$/.test(q)) return { rows: [], total: 0 };
   const { limit, offset } = pageOf(args);
   const rows = show === "notes" ? await ctx.sql.query<PersonRow>(
@@ -157,6 +156,9 @@ async function person(args: Args, who: PageCaller, ctx: Ctx, _core: CharacterCor
   };
 }
 
+const shapeCheck = (core: CharacterCore, key: Key, value: unknown) => core.checkSetting(key, value);
+/** core.checkSettingIn's shape (thread A's next core tip): checkSetting, and a channel or role id must be in `guild`. */
+declare function checkIn(guild: string, key: Key, value: unknown): Promise<ReturnType<typeof shapeCheck>>;
 const inputName = (key: Key) => ["channel", "channels", "role", "roles", "duration"].includes(SETTINGS[key].kind) ? `character_${key}` : key;
 const safeWords = (words: string, fallback: string) => !words || words.length > 200 || !words.endsWith(".") || /<@|<#|<t:|<\/|\d{15,}/.test(words) ? fallback : words;
 
@@ -166,20 +168,18 @@ async function set(args: Args, who: PageCaller, ctx: Ctx, core: CharacterCore): 
   if (!given.length) who.refuse(PAGE.reload);
   if (given.includes("pictures") && !PICTURES) who.refuse(PAGE.noPictures);
   const before = JSON.parse(JSON.stringify(await core.settings(guild))) as Row;
-  const check = (core as unknown as { checkSetting?: (key: string, value: unknown) => Check | Promise<Check> }).checkSetting;
   for (const key of given) {
-    let value = args[inputName(key)];
-    if (key === "serverNotes" && typeof value === "string") value = value.trim();
-    const fallback = PAGE.notTaken[key] ?? PAGE.reload;
-    if (check) {
-      const checked = await check.call(core, key, value);
-      if (!checked.ok) who.refuse(safeWords(checked.words, fallback));
-      await core.setSetting(guild, key, checked.value as CharacterSettings[Key]);
-    } else {
-      // setSetting validates at runtime too; on older core it is the only check.
-      try { await core.setSetting(guild, key, value as CharacterSettings[Key]); }
-      catch { who.refuse(fallback); }
+    const value = args[inputName(key)];
+    // Channels are also checked to be in this server (core.checkSettingIn). Until core's next tip has it, the shape check.
+    const inServer = (core as unknown as { checkSettingIn?: typeof checkIn }).checkSettingIn;
+    const checked = SETTINGS[key].kind === "channels" && inServer ? await inServer.call(core, guild, key, value) : core.checkSetting(key, value);
+    if (!checked.ok) {
+      if (key === "chatChannels" || key === "quietChannels") {
+        who.refuse(Array.isArray(value) && new Set(value).size > SETTINGS[key].max ? PAGE.notTaken[key]! : PAGE.reload);
+      }
+      who.refuse(PAGE.notTaken[key] ?? safeWords(checked.words, PAGE.reload));
     }
+    await core.setSetting(guild, key, checked.value);
   }
   // Core updates its settings cache on each setSetting, so this includes this event's writes.
   const after = await core.settings(guild);
@@ -233,17 +233,16 @@ const overviewFields: Record<string, JsonSchema> = {
   changes: { type: "array", items: object({ id: integer, at: number, ...fields(string, "by what member") }, ["id", "at", "by", "what"]) },
 };
 const optionalOverview = "state state_tone state_line likes dislikes backstory memory_line memories_line forget_line".split(" ");
-const setFields: Record<string, JsonSchema> = {};
-for (const key of keys) {
-  const setting = SETTINGS[key];
+function schemaOf(setting: typeof SETTINGS[Key]): JsonSchema {
   switch (setting.kind) {
-    case "toggle": setFields[inputName(key)] = boolean; break;
-    case "channels": setFields[inputName(key)] = { type: "array", items: member, maxItems: 50 }; break;
-    case "choice": setFields[inputName(key)] = oneOf(...Object.keys(setting.choices)); break;
-    case "number": setFields[inputName(key)] = setting.integer ? integer : number; break;
-    case "text": setFields[inputName(key)] = string; break;
+    case "toggle": return boolean;
+    case "channels": return { type: "array", items: member, maxItems: 50 };
+    case "choice": return oneOf(...Object.keys(setting.choices));
+    case "number": return setting.integer ? integer : number;
+    case "text": return string;
   }
 }
+const setFields: Record<string, JsonSchema> = Object.fromEntries(keys.map(key => [inputName(key), schemaOf(SETTINGS[key])]));
 const method = (input: JsonSchema, run: typeof set) => ({ needs, input, output: object({ done: string }), run });
 
 export const dashboardUi: ModuleUi<typeof SETTINGS> = {

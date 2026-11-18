@@ -17,6 +17,8 @@ export const SAY = {
   // DMs
   dmAi: "-# I'm an AI character. Ask me what I remember about you any time.",
   dmOwnApp: "Send me a direct message any time. I answer there.",
+  /** Chat in DMs, when the DM couldn't be sent (Camel's app paused DMs, say). */
+  dmCantOpen: "I can't send you a DM right now. Try again later.",
   rememberButton: "What do you remember about me?",
   chatInDms: "Chat in DMs",
 
@@ -135,6 +137,8 @@ export const PAGE = {
   noPictures: "This bot doesn't make pictures. The bot's owner can turn them on by asking camel-builder.",
   /** A value /settings wouldn't take, by setting (an old tab's text box can send one); any other is `reload`. */
   notTaken: {
+    chatChannels: "Pick at most 10 chat channels.",
+    quietChannels: "Pick at most 25 quiet channels.",
     dailyReplies: "Replies a day is a whole number from 20 to 20,000.",
     serverNotes: "What it should know can be at most 1,000 characters.",
   } as Readonly<Record<string, string>>,
