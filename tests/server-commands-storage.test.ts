@@ -336,7 +336,8 @@ test("renames retain page subcommands and token resync repairs every own-app ser
   await bots.resyncCommands(BOT);
   assert.equal(writes.filter(write => write.path.includes("/guilds/")).length, 0);
   await drain(db, directory, rest, admin.registrar);
-  assert.deepEqual(writes.filter(write => write.path.includes("/guilds/")).map(write => [write.path, write.body.map((command: any) => command.name)]), [
+  // The worker runs a claimed batch of servers at once (Promise.all), so the two servers' PUTs may land in either order.
+  assert.deepEqual(writes.filter(write => write.path.includes("/guilds/")).map(write => [write.path, write.body.map((command: any) => command.name)]).sort(), [
     [`/applications/${APP}/guilds/${GUILD}/commands`, ["rules"]],
     [`/applications/${APP}/guilds/${G2}/commands`, ["ip"]],
   ]);
