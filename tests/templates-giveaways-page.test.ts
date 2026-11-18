@@ -267,7 +267,7 @@ function findRow(list: Answer[], number: number) {
   return row;
 }
 
-/** The channels a board read asked Discord about, in order. */
+/** Each Discord read, with null for a server-wide permission check. */
 const asked = (run: Run) => run.calls.map(call => [call.method, call.args[2]]);
 
 test("Running shows a member the giveaways in the two channels with the newest ones and a manager every channel's, by end time, with Cy's entries, chances and prize to claim", options, async () => {
@@ -277,9 +277,9 @@ test("Running shows a member the giveaways in the two channels with the newest o
   assert.deepEqual(asked(member), [["memberPermissions", CHANNELS.events], ["memberPermissions", CHANNELS.staff]]);
   const cy = await read(rig, "board", {}, "member");
   assert.deepEqual([cy.running_count, numbers(cy, "running")], [3, [14, 16, 17]]);
-  // Ada owns the server: the first channel's answer holds Manage Server, so she sees every channel's, with no more reads.
+  // Ada's server-wide permissions give her every channel's giveaways.
   const run = await rig.pageAs("owner", "data", "giveaways_board", {});
-  assert.deepEqual(asked(run), [["memberPermissions", CHANNELS.events]]);
+  assert.deepEqual(asked(run), [["memberPermissions", null]]);
   const home = await read(rig, "board", {}, "owner");
   assert.equal(home.running_count, 5);
   assert.deepEqual(numbers(home, "running"), [15, 14, 16, 13, 17]);
@@ -307,21 +307,20 @@ test("a giveaway staff start in a third channel shows at once, and for a member 
   t.after(() => rig.close());
   const started = await rig.command("giveaway start", { prize: "Server t-shirt", duration: "2d", channel: CHANNELS.giveaways });
   assert.ok(started.outcome.ok, started.outcome.error);
-  // Cy: #giveaways (#21) and #events (#17), so #16 in #staff-room drops out. Ada, a manager: #21's channel alone, and
-  // every channel's giveaways.
+  // Cy sees #giveaways (#21) and #events (#17), so #16 in #staff-room drops out. Ada still sees every channel.
   for (const [viewer, channels, shown] of [
     ["member", [CHANNELS.giveaways, CHANNELS.events], [15, 14, 21, 13, 17]],
-    ["owner", [CHANNELS.giveaways], [15, 14, 16, 21, 13, 17]],
+    ["owner", [null], [15, 14, 16, 21, 13, 17]],
   ] as const) {
     const run = await rig.pageAs(viewer, "data", "giveaways_board", {});
     assert.deepEqual(asked(run), channels.map(channel => ["memberPermissions", channel]), viewer);
     const home = await read(rig, "board", {}, viewer);
     assert.deepEqual([numbers(home, "running"), home.running_count], [shown, shown.length], viewer);
   }
-  // Results and Yours ask the same way, or not at all: a manager's Results asks about #events (#19 ended last) alone.
+  // Results checks the newest ended channels for Cy and the server for Ada. Yours needs no permissions.
   const ended = await rig.pageAs("member", "data", "giveaways_board", { view: "ended", ...firstPage });
   assert.deepEqual(asked(ended).map(([, channel]) => channel).sort(), [CHANNELS.giveaways, CHANNELS.events].sort());
-  assert.deepEqual(asked(await rig.pageAs("owner", "data", "giveaways_board", { view: "ended", ...firstPage })), [["memberPermissions", CHANNELS.events]]);
+  assert.deepEqual(asked(await rig.pageAs("owner", "data", "giveaways_board", { view: "ended", ...firstPage })), [["memberPermissions", null]]);
   assert.deepEqual((await rig.pageAs("member", "data", "giveaways_board", { view: "mine", ...firstPage })).calls, []);
 });
 

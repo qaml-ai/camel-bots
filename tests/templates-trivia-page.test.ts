@@ -109,21 +109,21 @@ test("Trivia checks clean alone, with the other games, with economy and alongsid
   }
 });
 
-test("The compiled Trivia page fits its byte limits and has 147 parts, six fetches and four methods.", options, async () => {
+test("The compiled Trivia page fits its byte limits and has 161 parts, six fetches and four methods.", options, async () => {
   const { files, page } = await compiled();
   assert.deepEqual([lit(page.title), page.kit, page.access, page.refresh, page.order], ["Trivia", 4, "member", "off", 30]);
   const parts: Record<string, number> = {};
   for (const node of nodes(page.root)) parts[node.t] = (parts[node.t] ?? 0) + 1;
-  assert.deepEqual(parts, { Page: 1, Section: 23, Stat: 14, Tabs: 1, Tab: 5, Table: 1, Button: 9, Text: 45, Field: 28,
-    DiscordLink: 2, Switch: 2, List: 4, Tag: 4, Form: 3, Progress: 2, Chart: 1, Window: 1, Person: 1 });
-  assert.equal(Object.values(parts).reduce((sum, n) => sum + n, 0), 147);
+  assert.deepEqual(parts, { Page: 1, Person: 2, Section: 22, Stat: 15, Tabs: 1, Tab: 5, Table: 1, Button: 12, Text: 50, Field: 33,
+    DiscordLink: 2, Switch: 2, List: 4, Tag: 4, Form: 3, Progress: 2, Chart: 1, Window: 1 });
+  assert.equal(Object.values(parts).reduce((sum, n) => sum + n, 0), 161);
   assert.deepEqual(plan(page), fetches);
   assert.deepEqual([...page.methods].sort(), methods);
   assert.ok(Buffer.byteLength(JSON.stringify(page)) <= PAGE_LIMITS.treeBytes);
   assert.ok(Buffer.byteLength(files["ui/trivia.tsx"]) <= PAGE_LIMITS.sourceBytes);
 });
 
-test("Pruning keeps three tabs, the notify switch and the player window's name, place and points for members, and all five tabs, four methods, Change points and the reset box for managers and owners.", options, async () => {
+test("Members can see each player's standings, while managers and owners also get the Questions and Settings tabs and the buttons to change points.", options, async () => {
   const { page, ui } = await compiled();
   const access = {
     data: Object.fromEntries(Object.entries(ui.data).map(([k, v]) => [k, v.access])),
@@ -148,10 +148,13 @@ test("Pruning keeps three tabs, the notify switch and the player window's name, 
     assert.deepEqual(parts.filter(n => n.t === "Tab").map(n => lit(n.p?.title)),
       member ? ["Leaderboard", "You", "Rounds"] : ["Leaderboard", "You", "Rounds", "Questions", "Settings"]);
     assert.equal(parts.some(n => n.t === "Section" && lit(n.p?.tone) === "danger"), !member);
-    assert.equal(parts.some(n => n.t === "Button" && lit(n.p?.label) === "Change points"), !member);
     assert.equal(parts.some(n => n.t === "Button" && lit(n.p?.label) === "Change someone's points"), !member);
     const window = parts.find(n => n.t === "Window");
-    assert.deepEqual([...nodes(window!.row!)].filter(n => n.t !== "Section").map(n => n.t), member ? ["Person", "Stat", "Stat"] : ["Person", "Stat", "Stat", "Button", "Text", "Field", "Field"], who);
+    const player = [...nodes(window!.row!)].filter(n => n.t !== "Section");
+    const stats = ["Person", "Stat", "Stat", "Stat"];
+    assert.deepEqual(player.map(n => n.t), member ? stats : [...stats, "Button", "Text", "Field", "Button", "Text", "Field", "Button", "Text"], who);
+    assert.deepEqual(player.filter(n => n.t === "Stat").map(n => lit(n.p?.label)), ["This week", "This month", "All time"]);
+    assert.deepEqual(player.filter(n => n.t === "Button").map(n => lit(n.p?.label)), member ? [] : ["Give points", "Take points", "Reset points"]);
   }
 });
 
@@ -193,10 +196,21 @@ function ranked(when: Period) {
     ...PLAYERS.map(([id, name], i) => ({ id, name, week: i < 36 ? 2480 - i * 64 : 0,
       month: i < 36 ? 5200 - i * 120 : 400, all: 12600 - i * 270, last: 2200 - i * 50 })),
   ];
-  return players.filter(p => p[when] > 0).sort((a, b) => b[when] - a[when] || a.id.localeCompare(b.id)).map((p, i) => ({
-    id: p.id, user_id: p.id, avatar: `https://cdn.discordapp.com/embed/avatars/${Number((BigInt(p.id) >> 22n) % 6n)}.png`,
-    place: i + 1, place_label: `#${i + 1}`, name: p.name === SNEAKY ? "kaignilrats" : p.name, points: p[when],
-  }));
+  const order = (period: Period) => players.filter(p => p[period] > 0).sort((a, b) => b[period] - a[period] || a.id.localeCompare(b.id));
+  const lines = (period: Period) => {
+    const board = order(period);
+    return new Map(board.map((p, i) => [p.id, `#${i + 1} of ${board.length} players`]));
+  };
+  const week = lines("week"), month = lines("month"), all = lines("all");
+  return order(when).map((p, i) => {
+    const name = p.name === SNEAKY ? "kaignilrats" : p.name;
+    return {
+      id: p.id, user_id: p.id, avatar: `https://cdn.discordapp.com/embed/avatars/${Number((BigInt(p.id) >> 22n) % 6n)}.png`,
+      place: i + 1, place_label: `#${i + 1}`, name, row_name: p.id === ADA.id ? "Ada (you)" : name, points: p[when],
+      week_points: p.week, ...(p.week ? { week_line: week.get(p.id) } : {}),
+      month_points: p.month, month_line: month.get(p.id), all_points: p.all, all_line: all.get(p.id),
+    };
+  });
 }
 
 test("Each leaderboard puts the best scores first, breaks ties by user id and keeps places and totals across pages.", options, async t => {
@@ -206,7 +220,7 @@ test("Each leaderboard puts the best scores first, breaks ties by user id and ke
     for (let page = 1; page <= Math.ceil(all.length / 10) + 1; page++) {
       assert.deepEqual(await read(rig, "board", { view: "board", when, page }), { total: all.length, rows: all.slice((page - 1) * 10, page * 10) }, `${when} page ${page}`);
     }
-    assert.deepEqual(await read(rig, "board", { when, q: "aDa" }), { total: 2, rows: all.filter(p => p.name.toLowerCase().includes("ada")) });
+    assert.deepEqual(await read(rig, "board", { when, q: "aDa" }), { total: 1, rows: all.filter(p => p.id === ADA.id) });
   }
 });
 
@@ -234,9 +248,9 @@ test("Rounds shows the live game first, then the four recent results with their 
   assert.deepEqual(await read(rig, "board", { view: "rounds" }), { total: 5, empty_line: "No rounds from the last 7 days.", rows: [
     { id: CHANNELS.general, channel_id: CHANNELS.general, title: "Mixed trivia", at: now - 5000, started_line: "Started by Mika",
       tag: "Playing now", tone: "success", progress_line: "Question 4 of 10.", result_line: "Ada leads with 450 points. 5 players so far." },
-    ended(CHANNELS.night, "Science trivia", now - 2 * HOUR, "Rowan", "All 10 questions played.", "kai won with 1,250 points. 6 played."),
-    ended(CHANNELS.staff, "Trivia with our questions", now - 5 * HOUR, "Bo", "All 5 questions played.", "Bo won with 600 points. 2 played."),
-    ended(CHANNELS.movies, "Trivia about 90s cartoons", now - 26 * HOUR, "Jun Park", "Ended after question 4 of 10.", "Jun Park won with 300 points. 3 played."),
+    ended(CHANNELS.night, "Science trivia", now - 2 * HOUR, "Rowan", "All 10 questions played.", "kai won with 1,250 points. 6 players."),
+    ended(CHANNELS.staff, "Trivia with our questions", now - 5 * HOUR, "Bo", "All 5 questions played.", "Bo won with 600 points. 2 players."),
+    ended(CHANNELS.movies, "Trivia about 90s cartoons", now - 26 * HOUR, "Jun Park", "Ended after question 4 of 10.", "Jun Park won with 300 points. 3 players."),
     ended(CHANNELS.offTopic, "Geography trivia", now - 3 * DAY, "Theo", "All 5 questions played.", "Theo played alone and scored 475 points."),
   ] });
 });
@@ -257,10 +271,13 @@ const shortDate = (date: string) => new Date(`${date}T12:00:00Z`).toLocaleDateSt
 const weekday = (date: string) => new Date(`${date}T12:00:00Z`).toLocaleDateString("en-US", { timeZone: "UTC", weekday: "short" });
 const suffix = { one: "st", two: "nd", few: "rd" } as Record<string, string>;
 const ordinal = suffix[new Intl.PluralRules("en", { type: "ordinal" }).select(STREAK_FROM)] ?? "th";
-const pointsLine = `In a round, a right answer scores ${POINTS.e} for an easy question, ${POINTS.m} for a medium one and ${POINTS.h} for a hard one. `
-  + `With buttons, a fast answer scores up to ${Math.round(SPEED_SHARE * 100)}% more. A typed answer scores half once the hint shows. `
-  + `From your ${STREAK_FROM}${ordinal} right answer in a row, each one scores ${STREAK_BONUS} more. `
-  + `The question of the day scores ${DAILY_POINTS.base}, plus ${DAILY_POINTS.perDay} for each day of your streak after the first, up to ${DAILY_POINTS.most}.`;
+const pointsLine = [
+  `A right answer in a round scores ${POINTS.e} for an easy question, ${POINTS.m} for a medium one and ${POINTS.h} for a hard one.`,
+  `When you pick from the choices, a fast answer scores up to ${Math.round(SPEED_SHARE * 100)}% more.`,
+  "When you type the answer, it scores half once the bot shows how many letters it has.",
+  `Your ${STREAK_FROM}${ordinal} right answer in a row, and each one after it, scores ${STREAK_BONUS} extra.`,
+  `The question of the day scores ${DAILY_POINTS.base}, plus ${DAILY_POINTS.perDay} for each day of your streak after the first, up to ${DAILY_POINTS.most}.`,
+].join("\n");
 const roundsLine = "Each channel keeps its latest round for 7 days. Start one in Discord with </play>.";
 
 test("You shows Ada's places, accuracy, streaks and her newest 10 answered days, while Cy sees an invitation to play.", options, async t => {
@@ -269,15 +286,17 @@ test("You shows Ada's places, accuracy, streaks and her newest 10 answered days,
     .filter(({ day }) => day < 30 && day !== 3 && day !== 11).map(({ day, date, snap }) => {
       const { q, a, cat } = JSON.parse(snap);
       const right = day !== 8 && day !== 23;
-      return { id: String(day), question: q, day_line: `Day ${day} · ${cat} · ${shortDate(date)}`, answer_line: `The answer was ${a}.`,
-        tag: right ? "Right" : "Not this time", tone: right ? "success" : "default" };
+      return { id: String(day), question: q, day_line: `${cat} · ${shortDate(date)}`, answer_line: `The answer was ${a}.`,
+        tag: right ? "Right" : "Wrong", tone: right ? "success" : "default" };
     }).slice(0, 10);
   const open = { daily_on: true, today_line: "Today's question is open. You haven't answered it yet.", today_closes_at: now + 21 * HOUR,
-    today_channel_id: CHANNELS.daily, today_message_id: "800000000000000030", notify_hint: "Up to 40 people can ask.",
+    today_channel_id: CHANNELS.daily, today_message_id: "800000000000000030",
     points_line: pointsLine, rounds_line: roundsLine, streak_unit: "days" };
-  assert.deepEqual(await read(rig, "me"), { ...open, week_points: 1315, month_points: 3890, all_points: 8420, week_place: "#20", week_place_hint: "of 38 players", all_place_line: "#17 of 44",
+  assert.deepEqual(await read(rig, "me"), { ...open, name: "Ada", avatar: "https://cdn.discordapp.com/embed/avatars/0.png",
+    week_points: 1315, month_points: 3890, all_points: 8420, week_place: "#20", week_place_hint: "of 38 players this week", all_place_line: "#17 of 44 players",
     right: 310, answered: 402, right_hint: "77% of 402", best_streak: 7, rounds: 44, wins: 9, daily_streak: 6, daily_best: 12, notify: true, days });
-  assert.deepEqual(await read(rig, "me", {}, "member"), { ...open, week_points: 0, month_points: 0, all_points: 0, week_place: "No points yet",
+  assert.deepEqual(await read(rig, "me", {}, "member"), { ...open, name: "Cy", avatar: "https://cdn.discordapp.com/embed/avatars/0.png",
+    week_points: 0, month_points: 0, all_points: 0, week_place: "No points yet",
     right: 0, answered: 0, right_hint: "0% of 0", best_streak: 0, rounds: 0, wins: 0, daily_streak: 0, daily_best: 0, notify: false, days: [],
     me_line: "You have no trivia points yet. Play a round in Discord with </play>, or answer the question of the day." });
 });
@@ -290,14 +309,14 @@ test("Today's line distinguishes right, wrong, waiting and off, and only a newer
   assert.deepEqual([me.days[0].id, me.days[0].tag, Object.hasOwn(me.days[0], "answer_line")], ["30", "Right", false]);
   rig.exec("update trivia_daily_answers set correct = 0 where guild_id = ? and day = 30 and user_id = ?", GUILD, ADA.id);
   const wrong = await read(rig, "me");
-  assert.deepEqual([wrong.today_line, wrong.days[0].tag], ["You answered today's question. Not this time.", "Not this time"]);
+  assert.deepEqual([wrong.today_line, wrong.days[0].tag], ["You answered today's question, and got it wrong.", "Wrong"]);
   rig.exec("update trivia_daily set closes_at = ? where guild_id = ? and day = 30", now - 1, GUILD);
   const waiting = await read(rig, "me");
   assert.equal(waiting.today_line, "No question of the day is open right now.");
   assert.equal(Object.hasOwn(waiting.days[0], "answer_line"), false);
   assert.equal(waiting.today_closes_at, undefined);
   assert.ok(waiting.next_at > now);
-  const off = await saveSettings(rig, { daily: "off" });
+  const off = await saveSettings(rig, { daily: false });
   assert.equal(off.outcome.ok, true, off.outcome.error);
   const disabled = await read(rig, "me");
   assert.deepEqual([disabled.daily_on, disabled.today_line, disabled.next_at], [false, "The question of the day is off in this server.", undefined]);
@@ -319,7 +338,7 @@ function ownRows() {
   return OWN_QUESTIONS.split("\n").map((line, i) => {
     const id = i + 1, [question, answers, ...rest] = line.split("|"), [answer, ...also] = answers.split(";");
     const wrong = rest.slice(0, 3), category = rest[3] ?? "", benched = id === 6 || id === 7;
-    return { id: String(id), question_id: id, question, answer, wrong, also, category, answer_line: `The answer is ${answer}`,
+    return { id: String(id), question_id: id, question, short: question, answer, wrong, also, category, answer_line: `The answer is ${answer}`,
       wrong_line: wrong.length ? `Wrong options are ${listWords(wrong)}` : "Asked typed only, as it has no wrong options",
       ...(also.length ? { also_line: `${listWords(also)} ${also.length === 1 ? "is" : "are"} right too` } : {}), ...(category ? { category_line: category } : {}),
       ...(benched ? { tag: "On hold", tone: "warning" } : wrong.length ? {} : { tag: "Typed only", tone: "default" }) };
@@ -343,22 +362,22 @@ test("Your questions shows the edit defaults and display lines for all 42 in num
 test("Reported puts benched questions first and then the newest reports, explains each source and action, and excludes removed keys from both counts.", options, async t => {
   const { rig } = await seeded(t);
   const own = ownRows();
-  function row(key: string, question: string, answer: string, wrong: string[], from_line: string, reports: number, benched: boolean) {
-    return { id: key, key, question, answer_line: `The answer is ${answer}`, wrong_line: `Wrong options are ${listWords(wrong)}`, from_line,
+  function row(key: string, question: string, answer: string, wrong: string[], from_line: string, reports: number, benched: boolean, short = question) {
+    return { id: key, key, question, short, answer_line: `The answer is ${answer}`, wrong_line: `Wrong options are ${listWords(wrong)}`, from_line,
       reports_line: reports === 1 ? "Reported by 1 player" : "Reported by 2 players",
       tag: benched ? "On hold" : "Reported", tone: benched ? "warning" : "default",
       keep_line: benched ? "It goes back into rounds, and players can report it again." : "It stays in rounds, and players can report it again.",
-      remove_line: key.startsWith("q:") ? `Question ${key.slice(2)} is deleted for good.` : "It won't be asked in this server again." };
+      remove_line: key.startsWith("q:") ? "It's deleted for good, with its reports." : "It won't be asked in this server again." };
   }
   const reportedOwn = (id: number, reports: number) => {
-    const { question, answer, wrong } = own[id - 1];
-    return row(`q:${id}`, question, answer, wrong, `Your question ${id}`, reports, true);
+    const { question, answer, wrong, also, category } = own[id - 1];
+    return { ...row(`q:${id}`, question, answer, wrong, "Your question", reports, true), question_id: id, answer, wrong, also, category };
   };
   const rows = [
     row("b:sci07", "What is the closest star to Earth?", "The Sun", ["Proxima Centauri", "Sirius", "Polaris"], "Built-in · Science", 2, true),
     reportedOwn(7, 1), reportedOwn(6, 2),
     row("a:1", "Which 90s cartoon featured a pair of mischievous squirrels named Chip and Dale?", "Chip 'n Dale: Rescue Rangers",
-      ["DuckTales", "TaleSpin", "Darkwing Duck"], "Written by AI · 90s cartoons", 1, false),
+      ["DuckTales", "TaleSpin", "Darkwing Duck"], "Written by AI · 90s cartoons", 1, false, "Which 90s cartoon featured a pair of mischievous squirrels…"),
     row("b:geo12", "What is the capital of Spain?", "Madrid", ["Barcelona", "Seville", "Valencia"], "Built-in · Geography", 1, false),
   ];
   const check = async (expected: typeof rows) => {
@@ -379,12 +398,12 @@ test("The admin view shows all twelve settings, the server's question and player
   const after = Date.now();
   assert.deepEqual(admin, { settings: { answerMode: "buttons", questions: 10, questionTime: 20000, difficulty: "mixed", channels: [], language: "English",
     aiRounds: 20, dailyChannel: CHANNELS.daily, dailyHour: "18", dailySource: "bank", dailyTopic: "", weekly: true },
-    daily: "on", own: 42, own_hint: "of 500", own_benched: 2, benched: 3, reported: 5,
+    daily_on: true, own: 42, own_hint: "of 500", own_benched: 2, benched: 3, reported: 5,
     report_line: "Players report a wrong question from a round's end card. Reports from 2 players take it out of this server's rounds until you keep or remove it, and one from the server's owner does at once.",
     own_line: "They play when someone picks Our questions, and in the question of the day when it's set to use them. A server keeps 500 at most.",
     ai_today: 6, ai_max: 20, checks_today: 234, checks_max: 2000, ai_days: usage.map(row => ({ id: row.date, day: weekday(row.date), rounds: row.ai_rounds })),
     daily_line: "On. It posts every day at 18:00.", zone_line: "Times are in New York time. Change it with /settings in Discord.",
-    reset_line: "44 members have points now." });
+    reset_line: "44 players have points, all time." });
   // Seven days in a row: seven different weekdays, short enough for a phone's chart.
   assert.equal(new Set(admin.ai_days.map((row: Answer) => row.day)).size, 7);
   assert.deepEqual(admin.ai_days.map((row: Answer) => row.rounds), [3, 5, 0, 2, 7, 4, 6]);

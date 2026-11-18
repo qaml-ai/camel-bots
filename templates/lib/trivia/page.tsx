@@ -2,6 +2,7 @@ import { Page, Section, Text, Stat, Progress, Chart, Tabs, Tab, Table, List, For
 
 export default (
   <Page title="Trivia" access="member" refresh="off" order={30}>
+    <Person name={bot.data("trivia_me").name} avatar={bot.data("trivia_me").avatar} when={bot.data("trivia_me").name} />
     <Section columns={3}>
       <Stat label="Your points this week" value={bot.data("trivia_me").week_points} format="number" icon="trophy" />
       <Stat label="Your place this week" value={bot.data("trivia_me").week_place} hint={bot.data("trivia_me").week_place_hint} icon="medal" />
@@ -16,7 +17,7 @@ export default (
             { label: "All time", value: "all" }, { label: "Last week", value: "last" }] }]}
           columns={[
             { key: "place", label: "Place", format: "number" },
-            { key: "name", label: "Player", avatar: "avatar" },
+            { key: "row_name", label: "Player", avatar: "avatar" },
             { key: "points", label: "Points", format: "number", align: "end" },
           ]}
           empty="No one to show. Players show up here once they score." />
@@ -50,17 +51,17 @@ export default (
             <Text format="number">{bot.data("trivia_me").daily_best}</Text>
           </Section>
           <Switch label="Mention me when it posts" value={bot.data("trivia_me").notify} action={bot.method("trivia_notify")}
-            hint={bot.data("trivia_me").notify_hint} when={bot.data("trivia_me").daily_on} />
+            when={bot.data("trivia_me").daily_on} />
         </Section>
         <Section columns={3}>
           <Stat label="This month" value={bot.data("trivia_me").month_points} format="number" unit="points" />
           <Stat label="All time" value={bot.data("trivia_me").all_points} format="number" unit="points" hint={bot.data("trivia_me").all_place_line} />
           <Stat label="Right answers" value={bot.data("trivia_me").right} format="number" hint={bot.data("trivia_me").right_hint} />
-          <Stat label="Best streak in a round" value={bot.data("trivia_me").best_streak} format="number" />
+          <Stat label="Best round streak" value={bot.data("trivia_me").best_streak} format="number" />
           <Stat label="Rounds played" value={bot.data("trivia_me").rounds} format="number" />
           <Stat label="Rounds won" value={bot.data("trivia_me").wins} format="number" />
         </Section>
-        <Section title="Your answers" fold>
+        <Section title="Your daily answers" fold>
           <List of={bot.data("trivia_me").days} limit={10} empty="You haven't answered a question of the day yet.">
             {(row) => (
               <Section>
@@ -112,11 +113,22 @@ export default (
                 <Button action={bot.method("trivia_question")} args={{ what: "keep", key: row.key }} label="Keep question"
                   confirm="Its reports are cleared." submit="Keep">
                   <Text title>Keep this question?</Text>
+                  <Text quote>{row.short}</Text>
                   <Text>{row.keep_line}</Text>
+                </Button>
+                <Button action={bot.method("trivia_question")} args={{ what: "edit", question_id: row.question_id }} label="Edit question"
+                  when={row.question_id} confirm="Its reports start again." submit="Save">
+                  <Text title>Edit this question</Text>
+                  <Field name="question" label="Question" type="text" multiline max={300} default={row.question} required />
+                  <Field name="answer" label="Right answer" type="text" max={80} default={row.answer} required />
+                  <Field name="trivia_wrong" label="Wrong options" type="text" multiple max={3} default={row.wrong} hint="Three, for buttons. None to ask it typed only." />
+                  <Field name="trivia_also" label="Other right answers" type="text" multiple max={10} default={row.also} hint="Used when people type their answers." />
+                  <Field name="category" label="Category" type="text" max={40} default={row.category} />
                 </Button>
                 <Button action={bot.method("trivia_question")} args={{ what: "drop", key: row.key }} label="Remove question" tone="danger"
                   confirm="This can't be undone." submit="Remove">
                   <Text title>Remove this question?</Text>
+                  <Text quote>{row.short}</Text>
                   <Text>{row.remove_line}</Text>
                 </Button>
               </Section>
@@ -155,7 +167,7 @@ export default (
                 <Text size="sm" tone="muted" when={row.category_line}>{row.category_line}</Text>
                 <Button action={bot.method("trivia_question")} args={{ what: "edit", question_id: row.question_id }} label="Edit question"
                   confirm="Its reports start again." submit="Save">
-                  <Text title>Edit question {row.question_id}</Text>
+                  <Text title>Edit this question</Text>
                   <Field name="question" label="Question" type="text" multiline max={300} default={row.question} required />
                   <Field name="answer" label="Right answer" type="text" max={80} default={row.answer} required />
                   <Field name="trivia_wrong" label="Wrong options" type="text" multiple max={3} default={row.wrong} hint="Three, for buttons. None to ask it typed only." />
@@ -163,9 +175,9 @@ export default (
                   <Field name="category" label="Category" type="text" max={40} default={row.category} />
                 </Button>
                 <Button action={bot.method("trivia_question")} args={{ what: "remove", question_id: row.question_id }} label="Remove question" tone="danger"
-                  confirm="This can't be undone." submit="Remove">
-                  <Text title>Remove question {row.question_id}?</Text>
-                  <Text>It's deleted for good, with its reports.</Text>
+                  confirm="It's deleted for good, with its reports." submit="Remove">
+                  <Text title>Remove this question?</Text>
+                  <Text quote>{row.short}</Text>
                 </Button>
               </Section>
             )}
@@ -188,10 +200,9 @@ export default (
           </Form>
         </Section>
         <Section title="AI questions" icon="sparkles">
-          <Section columns={2}>
-            <Progress label="AI rounds today" value={bot.data("trivia_admin").ai_today} max={bot.data("trivia_admin").ai_max} />
-            <Progress label="Answer checks today" value={bot.data("trivia_admin").checks_today} max={bot.data("trivia_admin").checks_max} />
-          </Section>
+          <Progress label="AI rounds today" value={bot.data("trivia_admin").ai_today} max={bot.data("trivia_admin").ai_max} />
+          <Progress label="Answer checks today" value={bot.data("trivia_admin").checks_today} max={bot.data("trivia_admin").checks_max}
+            hint="Typed answers that don't match exactly are checked by AI." />
           <Chart of={bot.data("trivia_admin").ai_days} kind="bar" x="day" y="rounds" names={{ rounds: "AI rounds" }} label="AI rounds, the last 7 days" />
           <Form action={bot.method("trivia_settings")} args={{ was: bot.data("trivia_admin").settings }} submit="Save">
             <Field name="language" label="Language for AI questions" type="text" max={30} default={bot.data("trivia_admin").settings.language}
@@ -207,8 +218,7 @@ export default (
             <Text format="relative">{bot.data("trivia_admin").next_at}</Text>
           </Section>
           <Form action={bot.method("trivia_settings")} args={{ was: bot.data("trivia_admin").settings }} submit="Save">
-            <Field name="daily" label="Post it" type="select" default={bot.data("trivia_admin").daily}
-              choices={[{ label: "Every day", value: "on" }, { label: "Off", value: "off" }]} />
+            <Field name="daily" label="Post a question every day" type="boolean" default={bot.data("trivia_admin").daily_on} />
             <Field name="trivia_dailyChannel" label="Channel" type="channel" channelTypes={["text", "announcement"]}
               default={bot.data("trivia_admin").settings.dailyChannel} />
             <Field name="dailyHour" label="Time" type="select" default={bot.data("trivia_admin").settings.dailyHour}
@@ -232,7 +242,7 @@ export default (
         <Section tone="danger">
           <Text>{bot.data("trivia_admin").reset_line}</Text>
           <Button action={bot.method("trivia_points")} args={{ everyone: true }} label="Reset everyone's points" tone="danger" submit="Reset everyone"
-            confirm="Every member goes back to 0 points, this week's and this month's too, and streaks start again. This can't be undone.">
+            confirm="Everyone goes back to 0 points, this week's and this month's too, and streaks start again. This can't be undone.">
             <Text title>Reset everyone's trivia points?</Text>
             <Text>{bot.data("trivia_admin").reset_line}</Text>
           </Button>
@@ -244,17 +254,27 @@ export default (
       {(row) => (
         <Section>
           <Person name={row.name} avatar={row.avatar} />
-          <Section columns={2}>
-            <Stat label="Place" value={row.place_label} />
-            <Stat label="Points" value={row.points} format="number" unit="points" />
+          <Section columns={3}>
+            <Stat label="This week" value={row.week_points} format="number" unit="points"
+              hint={row.week_line} icon="trophy" />
+            <Stat label="This month" value={row.month_points} format="number" unit="points"
+              hint={row.month_line} icon="calendar" />
+            <Stat label="All time" value={row.all_points} format="number" unit="points"
+              hint={row.all_line} icon="medal" />
           </Section>
-          <Button action={bot.method("trivia_points")} args={{ member: row.user_id }} label="Change points"
-            confirm="Their all-time, this week's and this month's points change together." submit="Change points">
-            <Text title>Change {row.name}'s points</Text>
-            <Field name="what" label="What to do" type="select" default="give"
-              choices={[{ label: "Give points", value: "give" }, { label: "Take points", value: "take" }, { label: "Reset their points and streaks", value: "reset" }]} />
-            <Field name="amount" label="How many points" type="number" min={1} max={100000} required
-              showIf={{ key: "what", equals: ["give", "take"] }} />
+          <Button action={bot.method("trivia_points")} args={{ action: "give", member: row.user_id }} label="Give points"
+            confirm="Their all-time, this week's and this month's points go up together." submit="Give points">
+            <Text title>Give {row.name} points?</Text>
+            <Field name="amount" label="How many points" type="number" min={1} max={100000} required />
+          </Button>
+          <Button action={bot.method("trivia_points")} args={{ action: "take", member: row.user_id }} label="Take points"
+            confirm="Their all-time, this week's and this month's points go down together." submit="Take points">
+            <Text title>Take points from {row.name}?</Text>
+            <Field name="amount" label="How many points" type="number" min={1} max={100000} required />
+          </Button>
+          <Button action={bot.method("trivia_points")} args={{ action: "reset", member: row.user_id }} label="Reset points" tone="danger"
+            confirm="Their points go back to 0, this week's and this month's too, and their streaks start again." submit="Reset points">
+            <Text title>Reset {row.name}'s points?</Text>
           </Button>
         </Section>
       )}

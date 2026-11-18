@@ -46,8 +46,9 @@ ones, but the champion role and the time zone (below).
 ## Dashboard (`page.tsx`, `dashboard.ts`, words in `PAGE` in `copy.ts`)
 
 `page.tsx` is a bot's `ui/trivia.tsx`. Everyone in the server opens it (`access="member"`, `refresh="off"`, `order={30}`:
-the games combo is trivia 30, counting 31, dice 32). From the top: three tiles (Your points this week, Your place this
-week as "#20" with "of 38 players" under it, Daily streak) and tabs Leaderboard, You and Rounds for everyone; Questions (its count is the
+the games combo is trivia 30, counting 31, dice 32). From the top: the viewer's name and picture (as leveling's card
+has), three tiles (Your points this week, Your place this week as "#20" with "of 38 players this week" under it, Daily
+streak) and tabs Leaderboard, You and Rounds for everyone; Questions (its count is the
 reported and benched questions) and Settings only for Manage Server, pruned for everyone else.
 
 Who sees what. A member sees what the server's cards already show everyone: names, points, places and wins on the
@@ -59,32 +60,39 @@ channel the viewer can't open isn't listed, so a staff room's topic and players 
 everything here, and every action asks Discord for Manage Server again on each press. The bot's owner and its editors
 read everything in servers the bot reached without a public link.
 
-What it asks Discord: nothing, except the Rounds tab (one read of the viewer's permissions in the newest round's
-channel, which also says whether they manage the server: a manager then sees every channel's rounds; anyone else, one
-more for the second channel, so two reads at most however many channels played, and one member reloading the page
-can't fill the bot's Discord actions; with no round to list, nothing), Change points (one read of the member) and a
+What it asks Discord: nothing, except the Rounds tab (whether the viewer manages the server is camel's answer,
+`who.can("manageServer")`: no read for a manager or a member, one read of their server permissions for the bot's
+owner or an editor; a manager sees every channel's rounds; anyone else, one read of their permissions in each of the
+newest rounds' first 2 channels, so two reads at most however many channels played, and one member reloading the
+page can't fill the bot's Discord actions; a channel's answer never makes anyone a manager; with no round to list,
+nothing), Change points (one read of the member) and a
 settings save that picks a new channel (one read of the server's channels for each channel setting it changes). Rounds
 in further channels aren't listed for members. On Rounds, a read that fails hides that channel's round. Anyone but a
 manager whose list is empty reads one line, "No rounds to show yet.", whatever the reason (no round, rounds only in
 channels they can't see, reads that failed), so it never says that rounds ran where they can't look. With no round at
 all, everyone reads it (who manages the server isn't known without a read); a manager's empty list otherwise says
 there were none in the last 7 days. In a server that added the bot by its public link without allowing roles, those
-reads are refused before they reach Discord: camel's word on a manager then shows them everything, and a member
+reads are refused before they reach Discord: camel's word on a manager still shows them everything, and a member
 nothing.
 
-- **Leaderboard**: the board for this week, this month, all time or last week, paged with search; a row opens the
-  player's window (their name, place and points, from the row alone; a manager's Change points); Change someone's
-  points (managers); How points work (a fold, built from `config.ts`'s numbers).
+- **Leaderboard**: the board for this week, this month, all time or last week, paged with search, the viewer's own row
+  ending in " (you)"; a row opens the player's window (their name, and their points and place this week, this month and
+  all time, from the row alone, as the board's Show choices show anyone; a manager's Give, Take and Reset points);
+  Change someone's points (managers); How points work (a fold, one rule a line, built from `config.ts`'s numbers).
 - **You**: the question of the day as it stands for the viewer, a link to it, when it closes or the next comes, the
   best daily streak, and the Mention me switch (40 people at most); then this month, all time (place), right answers
-  (%), best streak, rounds played and won; their last 10 daily answers in a fold.
+  (%), best round streak, rounds played and won; their last 10 daily answers in a fold ("Your daily answers", Right or
+  Wrong).
 - **Rounds**: the latest round of each channel from the last 7 days (a channel keeps only its last round, its answers
   7 days), playing now first: what it is about, how far it got, who leads or won, who started it. A member gets those
   of the newest rounds' first 2 channels they can open.
-- **Questions**: counts; Reported by players (Keep, Remove); Your questions (Add a question, Add many at once by paste,
-  Edit, Remove; search, filters All, On hold, Typed only). The page says "On hold" where the cards say benched.
-- **Settings**: Rounds, AI questions (today's AI rounds and answer checks as two bars, the last 7 days by weekday),
-  Question of the day (on or off, channel, time, where questions come from, topic) and the weekly results switch, then
+- **Questions**: counts; Reported by players (Keep, Remove, and Edit for the server's own); Your questions (Add a
+  question, Add many at once by paste, Edit, Remove; search, filters All, On hold, Typed only). The page says "On hold"
+  where the cards say benched. The lists show no question numbers, so the windows name a question by its first words
+  (`short`) and the done words name no number.
+- **Settings**: Rounds, AI questions (one card: today's AI rounds and answer checks as two bars, the last 7 days by
+  weekday), Question of the day (a "Post a question every day" switch in its form, channel, time, where questions come
+  from, topic) and the weekly results switch, then
   Reset everyone's points in a danger box. The time zone is read-only here (`zone_line` says to change it with
   /settings), as it is the whole server's.
 
@@ -92,26 +100,31 @@ Data (read-only, `guild_id = ?` first on every read; a field that doesn't apply 
 
 - `trivia_board` (`needs: []`): `view` (board, rounds), `when` (week, month, all, last), `page` (1,000 at most),
   `limit` (50 at most; rounds 25), `q`. `rows`, `total`, `empty_line` (rounds). Board rows `id user_id avatar place
-  place_label name points` (`avatar` is Discord's default picture for the id: no picture is stored). Round rows `id channel_id title tag
+  place_label name row_name points`, and the player window's `week_points month_points all_points week_line?
+  month_line? all_line?` (each "#3 of 38 players" on that board; one ranking query each a page, so the window needs no
+  fetch: a member-readable fetch taking the row's id draws the compiler's member_row_data warning, which the catalog
+  check refuses). `row_name` is the viewer's own name with " (you)". `avatar` is Discord's default picture for the
+  id: no picture is stored. Round rows `id channel_id title tag
   tone progress_line result_line started_line? at?`.
-- `trivia_me` (`needs: []`): no args. The viewer's own: `week_points month_points all_points week_place
+- `trivia_me` (`needs: []`): no args. The viewer's own: `name avatar week_points month_points all_points week_place
   week_place_hint? all_place_line? right answered right_hint best_streak rounds wins daily_streak streak_unit daily_best
-  notify notify_hint daily_on today_line today_closes_at? today_channel_id? today_message_id? next_at? days points_line
+  notify daily_on today_line today_closes_at? today_channel_id? today_message_id? next_at? days points_line
   rounds_line me_line?` (`rounds_line` and `me_line` are markdown, for the command's pill); `days` rows (the last 10)
   `id day_line question answer_line? tag tone`.
 - `trivia_questions` (Manage Server): `view` (own, reported), `show` (all, benched, typed), `page`, `limit` (10 at
   most), `q`. Own rows `id question_id question answer wrong also category answer_line wrong_line also_line?
-  category_line? tag? tone?` (the raw parts are the Edit window's defaults). Reported rows `id key question answer_line
-  wrong_line from_line reports_line keep_line remove_line tag tone`: the AI-written cache is read only by the keys of
+  category_line? tag? tone? short` (the raw parts are the Edit window's defaults). Reported rows `id key question short
+  answer_line wrong_line from_line reports_line keep_line remove_line tag tone`, and for the server's own the Edit
+  window's `question_id answer wrong also category` (one read of their rows): the AI-written cache is read only by the keys of
   this server's own reports and bench (questions already played here).
-- `trivia_admin` (Manage Server): no args. `settings` (every shown key; each settings form sends it back as `was`), `daily`, counts (`own own_benched benched
+- `trivia_admin` (Manage Server): no args. `settings` (every shown key; each settings form sends it back as `was`), `daily_on`, counts (`own own_benched benched
   reported`), AI use (`ai_today ai_max checks_today checks_max ai_days`, each day's `day` a short weekday), `daily_line
   next_at? zone_line reset_line` and the hints.
 
 Methods (`{ done }`, the words to show after the press; a refusal is `who.refuse` with page words):
 
 - `trivia_settings` (Manage Server): any of the 12 shown keys (pickers as `trivia_questionTime`, `trivia_channels`,
-  `trivia_dailyChannel`), `daily` (on, off), and `was`: what the form or switch opened with (`trivia_admin`'s
+  `trivia_dailyChannel`), `daily` (true or false: the question of the day's switch), and `was`: what the form or switch opened with (`trivia_admin`'s
   `settings`; a call without it is refused in the page's reload words). What /settings does: each value through
   `core.checkSetting`; a key whose value is as the form opened with it is never saved, even where the setting moved
   since (a tab opened before a change in /settings or another tab never puts an old value back, and the daily question
@@ -130,9 +143,10 @@ Methods (`{ done }`, the words to show after the press; a refusal is `who.refuse
   trivia_also category`, `question_id`, `key` or `text` (the paste, 4,000 characters on the page). The card's Add
   (`addQuestion`), Import (`importQuestions`, the file's plan), Remove (`forgetOwn`), Keep and Remove on a benched or
   reported question (`keepReported`, `removeReported`). Edit is new: it saves the question under a new number and
-  forgets the old one, so old reports never stick to new words ("Saved as question 57."). Each checks at the press that
+  forgets the old one, so old reports never stick to new words ("Saved. Its reports start again."). Each checks at the press that
   the question or report is still this server's.
-- `trivia_points` (Manage Server): `member` (a row) or `trivia_member` (the picker), `what` (give, take, reset),
+- `trivia_points` (Manage Server): `member` (a row) or `trivia_member` (the picker), `what` (the picker window's
+  give, take, reset) or `action` (the player window's Give, Take and Reset buttons, the same three; never both),
   `amount` (1 to 100,000), or `everyone: true`. `/trivia points` (`changePoints`, `resetMember`) and the Reset everyone
   card (`resetEveryone`). Refuses bots and someone neither in the server nor on its board.
 - `trivia_notify` (`needs: []`): `on`. For the person pressing only (`setNotify`, beside the 🔔 button's

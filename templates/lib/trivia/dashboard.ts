@@ -1,6 +1,7 @@
 // Trivia's dashboard reads and actions (the page is page.tsx, a bot's ui/trivia.tsx). Member reads show only what any
 // member of the server may see: names, points, places and wins (the cards make those public), the viewer's own stats
-// and daily answers (private in Discord), and the latest rounds in channels the viewer can view. No member read touches
+// and daily answers (private in Discord), each listed player's week, month and all-time points and places (what the
+// board's Show choices already show), and the latest rounds in channels the viewer can view. No member read touches
 // a question an answer could still be asked for: the server's own questions, the AI cache, or an open daily
 // question's answer. Admin reads and actions need Manage Server, and call the same plain functions as the cards and
 // commands. Words are copy.ts's PAGE.
@@ -29,6 +30,8 @@ const cleanText = (text: string) => text.replace(/[\u0000-\u0008\u000b\u000c\u00
 const bare = (text: string) => text.replace(/[‎‏‪-‮⁦-⁩]/g, "");
 /** Member-written words as the page shows them: cleaned, on one line, cut. */
 const words = (text: string, most: number) => fitText(bare(cleanText(text)).replace(/\s+/g, " ").trim(), most);
+/** A question's first words, cut: how a row's windows name it (the lists show no numbers). */
+const shortOf = (question: string) => words(question, 60);
 /** A player's name, as the cards show it ("Someone" when none was kept). */
 const nameOf = (name: string) => words(name, 32) || PAGE.someone;
 /** Discord's default picture for a person: its own pick from the id, as Discord shows someone with none. */
@@ -123,6 +126,9 @@ const SQL = {
   allPage: `with ranked as (${ALL_TIME}) select * from ranked where ${NAMED} order by place limit ? offset ?`,
   periodCount: `with ranked as (${IN_PERIOD}) select count(*) as n from ranked where ${NAMED}`,
   periodPage: `with ranked as (${IN_PERIOD}) select * from ranked where ${NAMED} order by place limit ? offset ?`,
+  /** Some players' points and places on a whole board, and how many are on it: the player window's. */
+  allStanding: `with ranked as (${ALL_TIME}) select user_id, points, place, (select count(*) from ranked) as players from ranked where user_id in (select value from json_each(?))`,
+  periodStanding: `with ranked as (${IN_PERIOD}) select user_id, points, place, (select count(*) from ranked) as players from ranked where user_id in (select value from json_each(?))`,
   roundChannels: `select channel_id from trivia_rounds where ${LISTED_ROUNDS} ${NEWEST} limit ?`,
   roundCount: `select count(*) as n from trivia_rounds where ${LISTED_ROUNDS} and ${SEEN}`,
   roundPage: `select * from trivia_rounds where ${LISTED_ROUNDS} and ${SEEN} ${NEWEST} limit ? offset ?`,
@@ -134,18 +140,37 @@ const SQL = {
 
 // ── Reads for everyone in the server ──
 
-/** The leaderboard: one page of a period's players, best first, each with their place on the whole board. */
+/**
+ * The leaderboard: one page of a period's players, best first, each with their place on the whole board. Each row also
+ * holds that player's points and place this week, this month and all time (the player window's, so it needs no fetch
+ * of its own): what the board's Show choices show anyone in the server, one query for each.
+ */
 async function leaderboard(args: Args, who: PageCaller, ctx: Ctx, core: TriviaCore) {
   const when = choice(args.when, ["week", "month", "all", "last"] as const, who, "week");
-  const q = search(args, who), { limit, offset } = pageOf(args, 50), guild = who.guild.id;
-  const period = periodOf(when, await core.timezone(guild), Date.now());
+  const q = search(args, who), { limit, offset } = pageOf(args, 50), guild = who.guild.id, now = Date.now();
+  const zone = await core.timezone(guild), period = periodOf(when, zone, now);
   // Places are counted over the whole board, then a search keeps the names it matches.
   const values = period === null ? [guild] : [guild, period];
   const [count] = await ctx.sql.query<{ n: number }>(period === null ? SQL.allCount : SQL.periodCount, ...values, q, like(q));
   const found = await ctx.sql.query<{ user_id: string; name: string; points: number; place: number }>(
     period === null ? SQL.allPage : SQL.periodPage, ...values, q, like(q), limit, offset);
+  const ids = JSON.stringify(found.map(row => row.user_id));
+  /** The page's players on one board: "#3 of 38 players" and their points, by id. */
+  const standing = async (on: string | null) => new Map((found.length ? await ctx.sql.query<{ user_id: string; points: number; place: number; players: number }>(
+    on === null ? SQL.allStanding : SQL.periodStanding, ...(on === null ? [guild] : [guild, on]), ids) : []).map(row => [row.user_id, row]));
+  const { week, month } = periodsAt(now, zone);
+  const [weeks, months, ever] = [await standing(week), await standing(month), await standing(null)];
+  const on = (board: Map<string, { points: number; place: number; players: number }>, id: string, key: "week" | "month" | "all") => {
+    const mine = board.get(id);
+    return { [`${key}_points`]: mine?.points ?? 0, ...(mine ? { [`${key}_line`]: PAGE.place(mine.place, mine.players) } : {}) };
+  };
   return {
-    rows: found.map(row => ({ id: row.user_id, user_id: row.user_id, avatar: avatarOf(row.user_id), place: row.place, place_label: `#${formatNumber(row.place)}`, name: nameOf(row.name), points: row.points })),
+    // `row_name` is the Player column's: the viewer's own ends in " (you)". The window's head and buttons take `name`.
+    rows: found.map(row => ({
+      id: row.user_id, user_id: row.user_id, avatar: avatarOf(row.user_id), place: row.place, place_label: `#${formatNumber(row.place)}`, name: nameOf(row.name),
+      row_name: row.user_id === who.user.id ? PAGE.you(nameOf(row.name)) : nameOf(row.name), points: row.points,
+      ...on(weeks, row.user_id, "week"), ...on(months, row.user_id, "month"), ...on(ever, row.user_id, "all"),
+    })),
     total: count?.n ?? 0,
   };
 }
@@ -181,26 +206,19 @@ function roundRow(round: RoundRow, players: readonly Player[], now: number): Row
 const MEMBER_CHANNELS = 2;
 
 /**
- * What Discord says of the viewer in `channels` (the newest rounds' first), asked one at a time: the channels they can
- * view, and whether an answer shows they manage the server (Manage Server or Administrator), which stops the asking.
- * A read that fails is can't view. Where every read was refused before it reached Discord (a
- * server that added the bot by its public link without allowing roles), camel's word on a manager settles it
- * (who.can: no read for a manager). The builder's preview has no Discord: who.can follows who they view the page as.
+ * Whether the viewer sees every channel's rounds (they manage the server: who.can, which camel answers in a read with
+ * no call to Discord for a manager and for a member, and asks once for the bot's owner or an editor), and if not, the
+ * channels of `channels` (the newest rounds' first) Discord says they can view, asked one at a time. A read that fails
+ * is can't view, so a server that added the bot by its public link without allowing roles shows a member none. In the
+ * builder's preview, who.can follows who they view the page as.
  */
 async function viewer(ctx: Ctx, who: PageCaller, channels: readonly string[]): Promise<{ manager: boolean; seen: string[] }> {
-  if (who.preview && await who.can("manageServer")) return { manager: true, seen: [] };
+  if (await who.can("manageServer").catch(() => false)) return { manager: true, seen: [] };
   const seen: string[] = [];
-  let refused = 0;
   for (const channel of channels) {
-    let held: readonly string[] | null;
-    try { held = await ctx.discord.memberPermissions(who.guild.id, who.user.id, channel); } catch (error) {
-      if (errorText(error).startsWith("This server hasn't allowed ")) refused++;
-      continue;
-    }
-    if (!who.preview && held && (held.includes("manageServer") || held.includes("administrator"))) return { manager: true, seen: [] };
+    const held = await ctx.discord.memberPermissions(who.guild.id, who.user.id, channel).catch(() => null);
     if (held?.includes("view")) seen.push(channel);
   }
-  if (!who.preview && refused === channels.length && await who.can("manageServer").catch(() => false)) return { manager: true, seen: [] };
   return { manager: false, seen };
 }
 
@@ -208,8 +226,8 @@ async function viewer(ctx: Ctx, who: PageCaller, channels: readonly string[]): P
  * Rounds: the latest round of each channel, playing now or played in the last 7 days (a channel keeps only its last
  * one, and its answers 7 days). A manager sees every channel's. Anyone else sees those of the newest rounds' first 2
  * channels (MEMBER_CHANNELS) that Discord says they can view, and none further, so a round in a staff channel shows
- * its topic and players only to those who can open it. The first channel's answer says whether they manage the
- * server, so a manager costs one read and a member two at most. With no round to list, Discord is asked nothing.
+ * its topic and players only to those who can open it. Whether they manage the server is camel's answer (viewer), so
+ * a manager costs no read and a member two at most. With no round to list, Discord is asked nothing.
  * Anyone but a manager gets one line whenever their list is empty (no round at all, rounds only in channels they
  * can't see, or reads that failed), so it never says that rounds ran where they can't look.
  */
@@ -276,7 +294,7 @@ async function me(_args: Args, who: PageCaller, ctx: Ctx, core: TriviaCore) {
   const days = answered.map(row => {
     const asked = JSON.parse(row.snap) as Asked;
     return {
-      id: String(row.day), day_line: PAGE.dayLine(row.day, words(asked.cat, 40), dateWords(row.date)), question: words(asked.q, 300),
+      id: String(row.day), day_line: PAGE.dayLine(words(asked.cat, 40), dateWords(row.date)), question: words(asked.q, 300),
       ...(latest && row.day < latest.day ? { answer_line: PAGE.answerWas(words(asked.a, 80)) } : {}),
       tag: row.correct ? PAGE.dayTag.right : PAGE.dayTag.wrong, tone: row.correct ? "success" : "default",
     };
@@ -285,13 +303,15 @@ async function me(_args: Args, who: PageCaller, ctx: Ctx, core: TriviaCore) {
   const today_line = !daily ? PAGE.today.off : !open ? PAGE.today.waiting : !todays ? PAGE.today.open : todays.correct ? PAGE.today.right : PAGE.today.wrong;
   const nothing = !mine || (!mine.points && !mine.answered && !mine.daily_best);
   return {
+    // The You head: the viewer's name and Discord's picture, as leveling's card has.
+    name: nameOf(who.user.name), avatar: avatarOf(user),
     week_points: weekPoints, month_points: monthPoints, all_points: all,
-    // As leveling's rank: "#20", with "of 38 players" under it.
+    // As leveling's rank: "#20", with "of 38 players this week" under it.
     ...(weekPoints > 0 ? { week_place: PAGE.rank((weekly?.above ?? 0) + 1), week_place_hint: PAGE.ofPlayers(weekly?.players ?? 1) } : { week_place: PAGE.noPlace }),
     ...(all > 0 ? { all_place_line: PAGE.place((ever?.above ?? 0) + 1, ever?.players ?? 1) } : {}),
     right: mine?.correct ?? 0, answered: mine?.answered ?? 0, right_hint: PAGE.rightHint(mine?.correct ?? 0, mine?.answered ?? 0),
     best_streak: mine?.best_streak ?? 0, rounds: mine?.rounds ?? 0, wins: mine?.wins ?? 0,
-    daily_streak: streak, streak_unit: PAGE.days(streak), daily_best: mine?.daily_best ?? 0, notify: mine?.notify === 1, notify_hint: PAGE.notifyHint(NOTIFY_MAX),
+    daily_streak: streak, streak_unit: PAGE.days(streak), daily_best: mine?.daily_best ?? 0, notify: mine?.notify === 1,
     daily_on: daily, today_line,
     ...(open ? { today_closes_at: latest.closes_at, ...(latest.message_id ? { today_channel_id: latest.channel_id, today_message_id: latest.message_id } : {}) } : {}),
     ...(daily && !open ? { next_at: nextDaily(now, zone, settings.dailyHour) } : {}),
@@ -312,6 +332,19 @@ function answerLines(answer: string, wrong: readonly string[], also: readonly st
   };
 }
 
+/**
+ * An own question's Edit window, as it starts: its words as written (an import's other right answers cut to the form's
+ * 10), its number (the method's), and its first words, which name it in its windows.
+ */
+type OwnWords = Pick<OwnRow, "id" | "question" | "answer" | "also" | "wrong" | "category">;
+function editOf(row: OwnWords) {
+  return {
+    id: String(row.id), question_id: row.id, short: shortOf(row.question), question: cleanText(row.question).slice(0, 300), answer: cleanText(row.answer).slice(0, 80),
+    wrong: (JSON.parse(row.wrong) as string[]).slice(0, 3).map(item => fitText(item, 80)), also: (JSON.parse(row.also) as string[]).slice(0, 10).map(item => fitText(item, 80)),
+    category: cleanText(row.category).slice(0, 40),
+  };
+}
+
 /** The server's own questions, by number: all of them, the benched ones or the typed-only ones, searched by words. */
 async function ownQuestions(args: Args, who: PageCaller, ctx: Ctx) {
   const show = choice(args.show, ["all", "benched", "typed"] as const, who, "all");
@@ -321,12 +354,9 @@ async function ownQuestions(args: Args, who: PageCaller, ctx: Ctx) {
   const found = await ctx.sql.query<OwnRow>(SQL.ownPage, ...values, limit, offset);
   return {
     rows: found.map(row => {
-      // The Edit window starts from these: an import's other right answers are cut to the form's 10.
-      const wrong = (JSON.parse(row.wrong) as string[]).slice(0, 3).map(item => fitText(item, 80)), also = (JSON.parse(row.also) as string[]).slice(0, 10).map(item => fitText(item, 80));
-      const benched = row.state === "benched", typed = row.kind === "typed";
+      const benched = row.state === "benched", typed = row.kind === "typed", edit = editOf(row);
       return {
-        id: String(row.id), question_id: row.id, question: cleanText(row.question).slice(0, 300), answer: cleanText(row.answer).slice(0, 80), wrong, also,
-        category: cleanText(row.category).slice(0, 40), ...answerLines(row.answer, wrong, also), ...(row.category ? { category_line: words(row.category, 40) } : {}),
+        ...edit, ...answerLines(row.answer, edit.wrong, edit.also), ...(row.category ? { category_line: words(row.category, 40) } : {}),
         ...(benched ? { tag: PAGE.questionTag.benched, tone: "warning" } : typed ? { tag: PAGE.questionTag.typed, tone: "default" } : {}),
       };
     }),
@@ -342,15 +372,22 @@ async function reportedQuestions(args: Args, who: PageCaller, ctx: Ctx) {
   const { limit, offset } = pageOf(args, 10), guild = who.guild.id;
   const [count] = await ctx.sql.query<{ n: number }>(SQL.listedCount, guild, guild, guild);
   const found = await ctx.sql.query<{ qkey: string; reports: number; state: string }>(SQL.listedPage, guild, guild, guild, limit, offset);
+  // The server's own among them, as written, for their Edit window: one read.
+  const ownIds = found.filter(row => row.qkey.startsWith("q:")).map(row => Number(row.qkey.slice(2)));
+  const owned = new Map(ownIds.length ? (await ctx.sql.query<OwnWords>(
+    "select id, question, answer, also, wrong, category from trivia_questions where guild_id = ? and source = 'own' and id in (select value from json_each(?))", guild, JSON.stringify(ownIds)))
+    .map(row => [row.id, row]) : []);
   const rows: Row[] = [];
   for (const row of found) {
     const question = await questionByKey(ctx, guild, row.qkey), benched = row.state === "benched", own = row.qkey.startsWith("q:");
-    const id = Number(row.qkey.slice(2));
+    const mine = own ? owned.get(Number(row.qkey.slice(2))) : undefined;
     rows.push({
-      id: row.qkey, key: row.qkey, question: question ? words(question.q, 300) : PAGE.gone, ...(question ? answerLines(question.a, question.wrong, []) : {}),
-      from_line: row.qkey.startsWith("b:") ? PAGE.from.bank(question?.cat) : own ? PAGE.from.own(id) : PAGE.from.ai(question ? words(question.cat, 60) : undefined),
+      id: row.qkey, key: row.qkey, question: question ? words(question.q, 300) : PAGE.gone, short: question ? shortOf(question.q) : PAGE.gone,
+      ...(question ? answerLines(question.a, question.wrong, []) : {}),
+      ...(mine ? { ...editOf(mine), id: row.qkey } : {}),
+      from_line: row.qkey.startsWith("b:") ? PAGE.from.bank(question?.cat) : own ? PAGE.from.own : PAGE.from.ai(question ? words(question.cat, 60) : undefined),
       reports_line: PAGE.reports(row.reports), tag: benched ? PAGE.questionTag.benched : PAGE.questionTag.reported, tone: benched ? "warning" : "default",
-      keep_line: benched ? PAGE.keepBenched : PAGE.keepReported, remove_line: own ? PAGE.removeOwn(id) : PAGE.removeOther,
+      keep_line: benched ? PAGE.keepBenched : PAGE.keepReported, remove_line: own ? PAGE.removeOwn : PAGE.removeOther,
     });
   }
   return { rows, total: count?.n ?? 0 };
@@ -390,7 +427,7 @@ async function admin(_args: Args, who: PageCaller, ctx: Ctx, core: TriviaCore) {
   const used = new Map((await ctx.sql.query<{ date: string; ai_rounds: number }>("select date, ai_rounds from trivia_usage where guild_id = ? and date in (select value from json_each(?))", guild, JSON.stringify(dates))).map(row => [row.date, row.ai_rounds]));
   const [players] = await ctx.sql.query<{ n: number }>("select count(*) as n from trivia_scores where guild_id = ? and points > 0", guild);
   return {
-    settings: shownSettings(settings), daily: settings.dailyChannel ? "on" : "off",
+    settings: shownSettings(settings), daily_on: Boolean(settings.dailyChannel),
     own: own?.n ?? 0, own_hint: PAGE.ownHint(OWN_MAX), own_benched: own?.benched ?? 0, benched: benched?.n ?? 0, reported: await reportedCount(ctx, guild),
     report_line: PAGE.reportLine(REPORTS_TO_BENCH), own_line: PAGE.ownLine(OWN_MAX),
     ai_today: today.ai_rounds, ai_max: settings.aiRounds, checks_today: today.ai_checks, checks_max: AI_CHECKS_A_DAY,
@@ -446,7 +483,7 @@ function opened(core: TriviaCore, key: Shown, value: unknown): unknown {
  * same function /settings calls). Every check comes before the first write, so a refused form saves nothing. Nothing
  * changed when no value differs from `was`. The page's pickers check their ids too, but only where this bot's page
  * offers the method, and a bot can have the method without the page (an update never adds one).
- * `daily`: "off" clears the daily channel, "on" needs one (sent, or kept).
+ * `daily` (the question of the day's on/off switch): off clears the daily channel, on needs one (sent, or kept).
  */
 async function saveSettings(args: Args, who: PageCaller, ctx: Ctx, core: TriviaCore) {
   const guild = who.guild.id, was = openedWith(args.was, who), stored = await core.settings(guild);
@@ -455,12 +492,13 @@ async function saveSettings(args: Args, who: PageCaller, ctx: Ctx, core: TriviaC
     const arg = (Object.entries(FIELD_KEYS).find(([, setting]) => setting === key)?.[0] ?? key) as keyof typeof args;
     if (args[arg] !== undefined) sent[key] = args[arg];
   }
-  // A form without the on/off choice (another section's, an old tab's) leaves the daily channel as it sends it.
-  // The question of the day was on when the form opened if it opened with a channel (admin's `daily`).
-  const daily = args.daily === undefined ? null : choice(args.daily, ["on", "off"] as const, who);
-  let touched = daily !== null && daily !== (was.dailyChannel ? "on" : "off");
-  if (daily === "off") sent.dailyChannel = null;
-  else if (daily === "on" && sent.dailyChannel === undefined && !was.dailyChannel && !stored.dailyChannel) who.refuse(PAGE.pickChannel);
+  // A form without the on/off switch (another section's, an old tab's) leaves the daily channel as it sends it.
+  // The question of the day was on when the form opened if it opened with a channel (admin's `daily_on`).
+  if (args.daily !== undefined && typeof args.daily !== "boolean") who.refuse(PAGE.reload);
+  const daily = typeof args.daily === "boolean" ? args.daily : null;
+  let touched = daily !== null && daily !== Boolean(was.dailyChannel);
+  if (daily === false) sent.dailyChannel = null;
+  else if (daily === true && sent.dailyChannel === undefined && !was.dailyChannel && !stored.dailyChannel) who.refuse(PAGE.pickChannel);
   // Typed words as /settings reads them: trimmed, and empty is the default.
   for (const key of ["language", "dailyTopic"] as const) {
     if (typeof sent[key] === "string") sent[key] = (sent[key] as string).trim() || SETTINGS[key].default;
@@ -533,14 +571,15 @@ async function question(args: Args, who: PageCaller, ctx: Ctx) {
       await forgetOwn(ctx, guild, id);
     }
     const added = await addQuestion(ctx, guild, item, who.user.id, now);
-    if (!added.ok) return who.refuse(added.why === "right" ? COPY.wrongIsRight : added.why === "full" ? COPY.full : added.why === "duplicate" ? COPY.duplicate(added.id!) : COPY.needThree);
-    return { done: what === "edit" ? PAGE.savedAs(added.id) : added.typed ? COPY.addedTyped(added.id) : COPY.added(added.id) };
+    if (!added.ok) return who.refuse(added.why === "right" ? COPY.wrongIsRight : added.why === "full" ? COPY.full : added.why === "duplicate" ? PAGE.duplicate : COPY.needThree);
+    // The page's lists show no numbers, so its done words name none.
+    return { done: what === "edit" ? PAGE.savedAgain : added.typed ? PAGE.addedTyped : PAGE.added };
   }
   if (what === "remove") {
     const id = idArg(args.question_id, who);
     await ownQuestion(ctx, who, id);
     await forgetOwn(ctx, guild, id);
-    return { done: COPY.removed(id) };
+    return { done: PAGE.removed };
   }
   if (what === "import") {
     const text = textArg(args.text, who);
@@ -554,15 +593,19 @@ async function question(args: Args, who: PageCaller, ctx: Ctx) {
     return { done: benched ? COPY.kept : PAGE.keptReported };
   }
   await removeReported(ctx, guild, key);
-  return { done: key.startsWith("q:") ? COPY.removed(Number(key.slice(2))) : COPY.dropped };
+  return { done: key.startsWith("q:") ? PAGE.removed : COPY.dropped };
 }
 
-/** Give, take or reset one member's points, or reset everyone's, as `trivia points` does. */
+/**
+ * Give, take or reset one member's points, or reset everyone's, as `trivia points` does. The picker's window sends its
+ * "What to do" pick as `what`; the player window's Give, Take and Reset buttons send theirs as `action`.
+ */
 async function points(args: Args, who: PageCaller, ctx: Ctx, core: TriviaCore) {
   const guild = who.guild.id;
   if (args.everyone !== undefined && args.everyone !== true) who.refuse(PAGE.reload);
   if (args.everyone === true) return { done: COPY.resetAllDone(await resetEveryone(ctx, guild)) };
-  const what = choice(args.what, ["give", "take", "reset"] as const, who);
+  if (args.what !== undefined && args.action !== undefined) who.refuse(PAGE.reload);
+  const what = choice(args.what ?? args.action, ["give", "take", "reset"] as const, who);
   // The member picker's field, or a leaderboard row's.
   const member = memberArg(args.trivia_member ?? args.member, who);
   const found = await core.member(guild, member).catch(() => who.refuse(PAGE.discordBusy));
@@ -604,23 +647,24 @@ const done = object({ done: string });
 const manager = ["manageServer"] as const;
 
 const boardRow = object({
-  ...fields(string, "id user_id avatar name place_label channel_id title tag tone progress_line result_line started_line"), ...fields(integer, "place points"), at: number,
+  ...fields(string, "id user_id avatar name row_name place_label week_line month_line all_line channel_id title tag tone progress_line result_line started_line"),
+  ...fields(integer, "place points week_points month_points all_points"), at: number,
 }, ["id"]);
 const meOutput = object({
   ...fields(integer, "week_points month_points all_points right answered best_streak rounds wins daily_streak daily_best"),
-  ...fields(string, "week_place week_place_hint all_place_line right_hint streak_unit notify_hint today_line today_channel_id today_message_id points_line rounds_line me_line"),
+  ...fields(string, "name avatar week_place week_place_hint all_place_line right_hint streak_unit today_line today_channel_id today_message_id points_line rounds_line me_line"),
   ...fields(boolean, "notify daily_on"), ...fields(number, "today_closes_at next_at"),
   days: { type: "array", items: object({ ...fields(string, "id day_line question answer_line tag tone") }, ["id", "day_line", "question", "tag", "tone"]) },
-}, ["week_points", "month_points", "all_points", "week_place", "right", "answered", "right_hint", "best_streak", "rounds", "wins", "daily_streak", "streak_unit", "daily_best", "notify", "notify_hint", "daily_on", "today_line", "days", "points_line", "rounds_line"]);
+}, ["week_points", "month_points", "all_points", "week_place", "right", "answered", "right_hint", "best_streak", "rounds", "wins", "daily_streak", "streak_unit", "daily_best", "notify", "daily_on", "today_line", "days", "points_line", "rounds_line"]);
 /** Before trivia's tables exist: nothing yet, the question of the day off (the default), and how points work. */
 const meEmpty = {
   week_points: 0, month_points: 0, all_points: 0, week_place: PAGE.noPlace, right: 0, answered: 0, right_hint: PAGE.rightHint(0, 0),
-  best_streak: 0, rounds: 0, wins: 0, daily_streak: 0, streak_unit: PAGE.days(0), daily_best: 0, notify: false, notify_hint: PAGE.notifyHint(NOTIFY_MAX),
+  best_streak: 0, rounds: 0, wins: 0, daily_streak: 0, streak_unit: PAGE.days(0), daily_best: 0, notify: false,
   daily_on: false, today_line: PAGE.today.off, days: [], points_line: PAGE.pointsLine(POINTS, SPEED_SHARE, STREAK_FROM, STREAK_BONUS, DAILY_POINTS),
   rounds_line: PAGE.roundsLine(),
 };
 const questionRow = object({
-  ...fields(string, "id key question answer category answer_line wrong_line also_line category_line from_line reports_line keep_line remove_line tag tone"),
+  ...fields(string, "id key question short answer category answer_line wrong_line also_line category_line from_line reports_line keep_line remove_line tag tone"),
   question_id: integer, wrong: strings, also: strings,
 }, ["id"]);
 const settingsFields = {
@@ -629,10 +673,10 @@ const settingsFields = {
 };
 const settingsOutput = object(settingsFields, ["answerMode", "questions", "questionTime", "difficulty", "channels", "language", "aiRounds", "dailyHour", "dailySource", "dailyTopic", "weekly"]);
 const adminOutput = object({
-  settings: settingsOutput, daily: oneOf("on", "off"),
+  settings: settingsOutput, daily_on: boolean,
   ...fields(integer, "own own_benched benched reported ai_today ai_max checks_today checks_max"), ...fields(string, "own_hint own_line report_line daily_line zone_line reset_line"),
   next_at: number, ai_days: { type: "array", items: object({ id: string, day: string, rounds: integer }) },
-}, ["settings", "daily", "own", "own_hint", "own_benched", "benched", "reported", "report_line", "own_line", "ai_today", "ai_max", "checks_today", "checks_max", "ai_days", "daily_line", "zone_line", "reset_line"]);
+}, ["settings", "daily_on", "own", "own_hint", "own_benched", "benched", "reported", "report_line", "own_line", "ai_today", "ai_max", "checks_today", "checks_max", "ai_days", "daily_line", "zone_line", "reset_line"]);
 /** What the page gets before trivia's tables exist: the defaults, and nothing counted. */
 const adminEmpty = (() => {
   const settings: Record<string, Json> = Object.fromEntries(SHOWN.filter(key => key !== "dailyChannel").map(key => {
@@ -640,7 +684,7 @@ const adminEmpty = (() => {
     return [key, key === "channels" ? [] : setting.default ?? null];
   }));
   return {
-    settings, daily: "off", own: 0, own_hint: PAGE.ownHint(OWN_MAX), own_benched: 0, benched: 0, reported: 0, report_line: PAGE.reportLine(REPORTS_TO_BENCH), own_line: PAGE.ownLine(OWN_MAX), ai_today: 0, ai_max: SETTINGS.aiRounds.default,
+    settings, daily_on: false, own: 0, own_hint: PAGE.ownHint(OWN_MAX), own_benched: 0, benched: 0, reported: 0, report_line: PAGE.reportLine(REPORTS_TO_BENCH), own_line: PAGE.ownLine(OWN_MAX), ai_today: 0, ai_max: SETTINGS.aiRounds.default,
     checks_today: 0, checks_max: AI_CHECKS_A_DAY, ai_days: [], daily_line: PAGE.dailyOff, zone_line: PAGE.zone("UTC", "settings"), reset_line: PAGE.resetLine(0),
   };
 })();
@@ -664,7 +708,7 @@ export const dashboardUi: ModuleUi<typeof SETTINGS> = {
       needs: manager, run: saveSettings, output: done,
       input: object({
         answerMode: oneOf(...Object.keys(SETTINGS.answerMode.choices)), questions: integer, trivia_questionTime: integer, difficulty: oneOf(...Object.keys(SETTINGS.difficulty.choices)),
-        trivia_channels: { type: "array", items: text(20), maxItems: 25 }, language: text(200), aiRounds: integer, daily: oneOf("on", "off"), trivia_dailyChannel: text(20),
+        trivia_channels: { type: "array", items: text(20), maxItems: 25 }, language: text(200), aiRounds: integer, daily: boolean, trivia_dailyChannel: text(20),
         dailyHour: oneOf(...HOURS), dailySource: oneOf(...Object.keys(SETTINGS.dailySource.choices)), dailyTopic: text(500), weekly: boolean,
         // What the form opened with: trivia_admin's settings, as the page binds them. A call without it is refused in
         // the page's reload words (saveSettings); one of another shape is turned away before the module runs.
@@ -681,7 +725,7 @@ export const dashboardUi: ModuleUi<typeof SETTINGS> = {
     },
     points: {
       needs: manager, run: points, output: done,
-      input: object({ member: text(20), trivia_member: text(20), what: oneOf("give", "take", "reset"), amount: integer, everyone: boolean }, []),
+      input: object({ member: text(20), trivia_member: text(20), what: oneOf("give", "take", "reset"), action: oneOf("give", "take", "reset"), amount: integer, everyone: boolean }, []),
     },
     notify: { needs: [], run: notify, output: done, input: object({ on: boolean }) },
   },

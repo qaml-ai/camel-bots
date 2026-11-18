@@ -26,7 +26,7 @@ const runningChannel = (rank: number) => channelId((rank * 5 + 3) % 12);
 const running = sequence(RUNNING, LARGE).reverse(); // soonest end first, and the newest first
 /**
  * A member's lists ask Discord about 2 channels a call, those of the newest giveaways first. Rows elsewhere are left
- * out. A manager's (the owner's: Manage Server in the first answer) ask about the first alone and show every channel's.
+ * out. Ada's server-wide permissions give her every channel's giveaways.
  */
 const VIEW_CHANNELS = 2;
 const newestChannels = (channels: readonly string[]) => [...new Set(channels)].slice(0, VIEW_CHANNELS);
@@ -140,11 +140,11 @@ function reader(rig: TemplateRig, caller: Caller, timings: Timing[]) {
     assert.ok(schema, handler);
     assert.equal(jsonValueProblem(schema, value, Infinity), null, handler);
     if (handler === "giveaways_board" && args.view !== "mine") {
-      // Running and Results: one read for each of the 2 channels a member's show, the first alone for the owner (a
-      // manager), and none of anything else.
+      // Running and Results check the server for Ada and the two newest channels for a member.
       const asked = run.calls.map(call => [call.method, call.args[2]]);
-      const shown = (args.view === "ended" ? endedChannels : runningChannels).slice(0, caller === "owner" ? 1 : VIEW_CHANNELS);
-      assert.deepEqual(asked, shown.map(channel => ["memberPermissions", channel]), `${caller} ${JSON.stringify(args)}`);
+      const channels = args.view === "ended" ? endedChannels : runningChannels;
+      const expected = caller === "owner" ? [["memberPermissions", null]] : caller === "member" ? channels.map(channel => ["memberPermissions", channel]) : [];
+      assert.deepEqual(asked, expected, `${caller} ${JSON.stringify(args)}`);
     }
     if (handler === "giveaways_board" && args.view === "mine") assert.deepEqual(run.calls, []);
     return value as T;

@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
 import { test } from "node:test";
 import { V8Exec, v8ExecBinary } from "../src/runtime/index.ts";
-import { TemplateRig, type Run } from "./template-harness.ts";
+import { IDS, TemplateRig, type Run } from "./template-harness.ts";
 import { CHANNELS, seedServer } from "./templates-giveaways-page-seed.ts";
 
 const skip = !existsSync(v8ExecBinary()) && !process.env.CI && "v8-exec is not built (npm run build:v8-exec)";
@@ -18,25 +18,30 @@ function answered<T>(run: Run): T {
   return run.outcome.result as T;
 }
 
-/** A giveaway in the seed's #giveaways, and what the owner's Running shows and asks. */
+/** The owner can see the giveaway in either rig. A member needs a visible #giveaways channel. */
 async function tryServer(rig: TemplateRig) {
   answered(await rig.command("giveaway start", { prize: "Game key", duration: "1d", channel: CHANNELS.giveaways }));
-  const read = await rig.pageAs("owner", "data", "giveaways_board", {});
-  return {
-    asked: read.calls.map(call => [call.method, call.args[2]]),
-    running: answered<{ running: Array<{ number: number }> }>(read).running.map(row => row.number),
-  };
+  rig.inServer.set(`${IDS.guildA}:${IDS.cy}`, ["view"]);
+  async function running(who: "owner" | "member") {
+    const read = await rig.pageAs(who, "data", "giveaways_board", {});
+    return {
+      asked: read.calls.map(call => [call.method, call.args[2]]),
+      running: answered<{ running: Array<{ number: number }> }>(read).running.map(row => row.number),
+    };
+  }
+  return { owner: await running("owner"), member: await running("member") };
 }
 
 test("the seed's channels are the server's while its rig is open, and the next rig gets the plain test server", options, async () => {
+  const owner = { asked: [["memberPermissions", null]], running: [1] };
+  const asked = [["memberPermissions", CHANNELS.giveaways]];
   const seeded = await TemplateRig.start(["giveaways"], pool);
   try {
     seedServer(seeded);
-    assert.deepEqual(await tryServer(seeded), { asked: [["memberPermissions", CHANNELS.giveaways]], running: [1] });
+    assert.deepEqual(await tryServer(seeded), { owner, member: { asked, running: [1] } });
   } finally { seeded.close(); }
   const plain = await TemplateRig.start(["giveaways"], pool);
   try {
-    // The test server has no #giveaways: the owner's view of it can't be read, so it isn't shown.
-    assert.deepEqual(await tryServer(plain), { asked: [["memberPermissions", CHANNELS.giveaways]], running: [] });
+    assert.deepEqual(await tryServer(plain), { owner, member: { asked, running: [] } });
   } finally { plain.close(); }
 });

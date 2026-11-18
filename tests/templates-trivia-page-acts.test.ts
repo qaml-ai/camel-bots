@@ -111,12 +111,13 @@ const addOnCard = (rig: TemplateRig, messageId: string, item: Parts) => rig.clic
 
 test("Adding a question saves the same options and author as the Discord form, and omitting wrong options makes it typed only.", options, async t => {
   const { page, card } = await twins(t), panel = await cardId(card, "trivia questions");
-  for (const [id, item, words] of [
-    [43, parts, "Added question 43. It plays in Our questions rounds."],
-    [44, { question: "What is the oldest club?", answer: "Chess" } as Parts, "Added question 44. It's asked typed only, since it has no wrong options."],
+  for (const [id, item, pageWords, cardWords] of [
+    [43, parts, "Added. It plays in this server's rounds from now on.", "Added question 43. It plays in Our questions rounds."],
+    [44, { question: "What is the oldest club?", answer: "Chess" } as Parts,
+      "Added. It's asked typed only, since it has no wrong options.", "Added question 44. It's asked typed only, since it has no wrong options."],
   ] as const) {
-    said(await method(page, "question", { what: "add", ...fields(item) }), words);
-    assert.equal(message(await addOnCard(card, panel, item)), words);
+    said(await method(page, "question", { what: "add", ...fields(item) }), pageWords);
+    assert.equal(message(await addOnCard(card, panel, item)), cardWords);
     assert.deepEqual(ownRows(page), ownRows(card));
     assert.deepEqual(ownRows(page).at(-1), { id, question: item.question, answer: item.answer, also: JSON.stringify(item.also ?? []),
       wrong: JSON.stringify(item.wrong ?? []), category: item.category ?? "", kind: item.wrong ? "any" : "typed", added_by: ADA.id });
@@ -125,13 +126,13 @@ test("Adding a question saves the same options and author as the Discord form, a
 
 test("The page and the Add form refuse two wrong options, the right answer among them and a question already in the list.", options, async t => {
   const { page, card } = await twins(t), panel = await cardId(card, "trivia questions");
-  for (const [item, words] of [
+  for (const [item, words, cardWords] of [
     [{ ...parts, wrong: ["Coins", "Shells"] }, "Give three wrong options, or leave them empty."],
     [{ ...parts, wrong: ["Coins", "STAMPS", "Shells"] }, "One of the wrong options is the right answer."],
-    [{ ...parts, question: ownRows(page)[0]!.question }, "That question is in your list already (question 1)."],
+    [{ ...parts, question: ownRows(page)[0]!.question }, "That question is in your list already.", "That question is in your list already (question 1)."],
   ] as const) {
     await refused(page, "question", { what: "add", ...fields(item) }, words);
-    assert.equal(message(await addOnCard(card, panel, item)), words);
+    assert.equal(message(await addOnCard(card, panel, item)), cardWords ?? words);
     assert.deepEqual(ownRows(card), ownRows(page));
   }
 });
@@ -210,8 +211,8 @@ test("Editing a benched question replaces it under a fresh number just as removi
   noWrites(same);
   assert.deepEqual(state(page), before);
   // If the replacement can't be added, the original keeps its number, reports and history.
-  await refused(page, "question", { what: "edit", question_id: 6, ...fields({ ...parts, question: ownRows(page)[0]!.question }) }, "That question is in your list already (question 1).");
-  said(await method(page, "question", { what: "edit", question_id: 6, ...fields(parts) }), "Saved as question 43.");
+  await refused(page, "question", { what: "edit", question_id: 6, ...fields({ ...parts, question: ownRows(page)[0]!.question }) }, "That question is in your list already.");
+  said(await method(page, "question", { what: "edit", question_id: 6, ...fields(parts) }), "Saved. Its reports start again.");
   ok(await card.click("trivia:q:remove:0", { messageId: panel, values: ["6"] }));
   assert.equal(message(await addOnCard(card, panel, parts)), "Added question 43. It plays in Our questions rounds.");
   gone(page, 6);
@@ -223,7 +224,7 @@ test("Editing a benched question replaces it under a fresh number just as removi
 test("Removing an own question clears its reports, bench and seen history just like the card's Remove select.", options, async t => {
   const { page, card } = await twins(t), panel = await cardId(card, "trivia questions");
   for (const rig of [page, card]) markSeen(rig, 7);
-  said(await method(page, "question", { what: "remove", question_id: 7 }), "Removed question 7.");
+  said(await method(page, "question", { what: "remove", question_id: 7 }), "Removed. It's deleted for good, with its reports.");
   assert.ok(message(await card.click("trivia:q:remove:0", { messageId: panel, values: ["7"] })).includes("Removed question 7."));
   gone(page, 7);
   assert.deepEqual(ownRows(page), ownRows(card));
@@ -245,7 +246,7 @@ for (const what of ["keep", "drop"] as const) {
       if (!benched) card.exec("delete from trivia_benched where guild_id = ? and qkey = ?", GUILD, key);
       assert.deepEqual(reports(page), reports(card));
       const keep = what === "keep", dropped = "Removed. It won't be asked here again.", kept = "Kept. It's back in rounds.";
-      const words = keep ? (benched ? kept : "Kept. Its reports are cleared.") : (key === "q:6" ? "Removed question 6." : dropped);
+      const words = keep ? (benched ? kept : "Kept. Its reports are cleared.") : (key === "q:6" ? "Removed. It's deleted for good, with its reports." : dropped);
       said(await method(page, "question", { what, key }), words);
       assert.ok(message(await card.click(button, { messageId: panel })).includes(keep ? kept : dropped));
       assert.deepEqual(reports(page), reports(card));
@@ -272,7 +273,8 @@ test("Giving, taking and resetting points from the picker or a leaderboard row c
     ["give", 500, 2650, 920, 1530], ["take", 1000, 1650, 0, 530], ["take", 100000, 0, 0, 0],
   ] as const) {
     const line = `has ${all.toLocaleString("en-US")} points now (${thisWeek} this week).`;
-    said(await method(page, "points", { what, amount, [what === "give" ? "trivia_member" : "member"]: BO.id }), `Bo ${line}`);
+    const target = what === "give" ? { what, trivia_member: BO.id } : { action: what, member: BO.id };
+    said(await method(page, "points", { ...target, amount }), `Bo ${line}`);
     assert.equal(message(await card.command("trivia points", { action: what, member: BO.id, amount })), `<@${BO.id}> ${line}`);
     assert.deepEqual(scores(page), scores(card));
     assert.deepEqual(periods(page), periods(card));
@@ -281,7 +283,8 @@ test("Giving, taking and resetting points from the picker or a leaderboard row c
       assert.equal(periods(page).find(row => row.user_id === BO.id && row.period === period)?.points, value);
     }
   }
-  said(await method(page, "points", { what: "reset", member: BO.id }), "Bo's trivia points and streaks are reset.");
+  await refused(page, "points", { action: "take", what: "give", member: BO.id, amount: 1 }, "That didn't work. Reload the page and try again.");
+  said(await method(page, "points", { action: "reset", member: BO.id }), "Bo's trivia points and streaks are reset.");
   assert.equal(message(await card.command("trivia points", { action: "reset", member: BO.id })), `<@${BO.id}>'s trivia points and streaks are reset.`);
   assert.deepEqual(scores(page), scores(card));
   assert.deepEqual(periods(page), periods(card));
@@ -411,18 +414,18 @@ test("All twelve page settings store the values their pickers, forms and switche
 
 test("An invalid setting refuses the entire form and turning the daily question back on requires a channel.", options, async t => {
   const { page, card } = await twins(t), panel = await cardId(card, "settings");
-  await refused(page, "settings", { answerMode: "typed", questions: 21, daily: "off" }, "Questions a round takes a whole number from 3 to 20.");
-  said(await method(page, "settings", { daily: "off" }), "Saved.");
+  await refused(page, "settings", { answerMode: "typed", questions: 21, daily: false }, "Questions a round takes a whole number from 3 to 20.");
+  said(await method(page, "settings", { daily: false }), "Saved.");
   ok(await changePanel(card, panel, "dailyChannel", pick()));
   assert.deepEqual(stored(page), stored(card));
   assert.equal(stored(page).dailyChannel, null);
   assert.equal(due(page, "daily"), undefined);
-  await refused(page, "settings", { daily: "on" }, "Pick a channel for the question of the day.");
-  said(await method(page, "settings", { daily: "on", trivia_dailyChannel: CHANNELS.offTopic }), "Saved.");
+  await refused(page, "settings", { daily: true }, "Pick a channel for the question of the day.");
+  said(await method(page, "settings", { daily: true, trivia_dailyChannel: CHANNELS.offTopic }), "Saved.");
   ok(await changePanel(card, panel, "dailyChannel", pick(CHANNELS.offTopic)));
   assert.deepEqual(stored(page), stored(card));
   assert.equal(due(page, "daily"), due(card, "daily"));
-  const kept = await method(page, "settings", { daily: "on" });
+  const kept = await method(page, "settings", { daily: true });
   said(kept, "Nothing changed.");
   noWrites(kept);
 });
@@ -442,8 +445,8 @@ test("A new channel must be one of this server's that the bot can see, of the se
     // without the page. Another server's channel isn't listed, so it is read on its own (getChannel needs `channels`,
     // which trivia hasn't: a no); a voice channel is listed, of a kind the question of the day doesn't take.
     for (const [args, words, asked] of [
-      [{ daily: "on", trivia_dailyChannel: IDS.otherGeneral }, daily, ["listChannels", "getChannel"]],
-      [{ daily: "on", trivia_dailyChannel: IDS.lounge }, daily, ["listChannels"]],
+      [{ daily: true, trivia_dailyChannel: IDS.otherGeneral }, daily, ["listChannels", "getChannel"]],
+      [{ daily: true, trivia_dailyChannel: IDS.lounge }, daily, ["listChannels"]],
       [{ trivia_channels: [CHANNELS.night, IDS.otherGeneral] }, "Trivia channels takes up to 25 channels of this server that the bot can see.", ["listChannels", "getChannel"]],
       // Beside a change that passes (the difficulty, checked first): nothing is saved, as every check comes first.
       [{ difficulty: "hard", trivia_dailyChannel: IDS.otherGeneral }, daily, ["listChannels", "getChannel"]],
@@ -452,7 +455,7 @@ test("A new channel must be one of this server's that the bot can see, of the se
     const moved = await method(page, "settings", { trivia_channels: [CHANNELS.night, CHANNELS.movies] });
     said(moved, "Saved.");
     assert.deepEqual(reads(moved), ["listChannels"]);
-    const today = await method(page, "settings", { daily: "on", trivia_dailyChannel: CHANNELS.offTopic });
+    const today = await method(page, "settings", { daily: true, trivia_dailyChannel: CHANNELS.offTopic });
     said(today, "Saved.");
     assert.deepEqual([stored(page).channels, stored(page).dailyChannel, reads(today)], [[CHANNELS.night, CHANNELS.movies], CHANNELS.offTopic, ["listChannels"]]);
     const kept = await method(page, "settings", { trivia_channels: [CHANNELS.night, CHANNELS.movies], trivia_dailyChannel: CHANNELS.offTopic });
@@ -471,7 +474,7 @@ test("A form from a tab opened before a /settings change saves only what was cha
   ok(await changePanel(rig, panel, "channels", pick(CHANNELS.night)));
   assert.deepEqual([stored(rig).dailyChannel, due(rig, "daily")], [null, undefined]);
   // Bo changes only the hour. The old tab sends the rest as it opened: on, in #daily.
-  const hour = await method(rig, "settings", { was, daily: "on", trivia_dailyChannel: CHANNELS.daily, dailyHour: "9", dailySource: was.dailySource });
+  const hour = await method(rig, "settings", { was, daily: true, trivia_dailyChannel: CHANNELS.daily, dailyHour: "9", dailySource: was.dailySource });
   said(hour, "Saved.");
   assert.deepEqual([stored(rig).dailyChannel, stored(rig).dailyHour], [null, "9"], "still off, at the new hour");
   assert.equal(due(rig, "daily"), undefined, "no daily timer comes back");
@@ -480,7 +483,7 @@ test("A form from a tab opened before a /settings change saves only what was cha
   said(await method(rig, "settings", { was, answerMode: was.answerMode, questions: was.questions, trivia_questionTime: was.questionTime, difficulty: "hard", trivia_channels: was.channels }), "Saved.");
   assert.deepEqual([stored(rig).difficulty, stored(rig).channels], ["hard", [CHANNELS.night]]);
   // The old tab's form sent as it opened: nothing changed, nothing written, though what is stored differs from it.
-  const untouched = await method(rig, "settings", { was, daily: "on", trivia_dailyChannel: CHANNELS.daily, dailyHour: was.dailyHour, dailySource: was.dailySource });
+  const untouched = await method(rig, "settings", { was, daily: true, trivia_dailyChannel: CHANNELS.daily, dailyHour: was.dailyHour, dailySource: was.dailySource });
   said(untouched, "Nothing changed.");
   noWrites(untouched);
   assert.deepEqual([stored(rig).dailyChannel, stored(rig).dailyHour], [null, "9"]);
@@ -624,8 +627,8 @@ test("After quick topic saves, the writer runs at most as many batches as the AI
 test("Zero AI rounds defers the saved topic and explains when writing can resume with the daily question on or off.", options, async t => {
   const rig = await seeded(t);
   for (const [daily, topic, words] of [
-    ["on", "Space", "Saved. AI rounds a day is 0, so I'll write questions about Space after the next question of the day posts."],
-    ["off", "Stars", "Saved. AI rounds a day is 0, so I'll write questions about Stars once the question of the day is on and posts."],
+    [true, "Space", "Saved. AI rounds a day is 0, so I'll write questions about Space after the next question of the day posts."],
+    [false, "Stars", "Saved. AI rounds a day is 0, so I'll write questions about Stars once the question of the day is on and posts."],
   ] as const) {
     said(await method(rig, "settings", { daily, aiRounds: 0, dailySource: "topic", dailyTopic: topic }), words);
     assert.equal(stored(rig).dailyTopic, topic);

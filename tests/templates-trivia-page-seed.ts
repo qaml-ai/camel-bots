@@ -55,7 +55,7 @@ export const ADA = { id: IDS.ada, name: "Ada" }, BO = { id: IDS.bo, name: "Bo" }
 /** A name with a right-to-left override: the page shows it without the control. */
 export const SNEAKY = "kai‮gnilrats";
 const NAMES = [
-  "Mika", "Rowan", "Ada Lin", "Noor", "kai", "Jun Park", "Priya", "Theo", "Lena", "Sam", "✦ starlight ✦", "Zoë", "Mateus", "Hana",
+  "Mika", "Rowan", "Iris Lin", "Noor", "kai", "Jun Park", "Priya", "Theo", "Lena", "Sam", "✦ starlight ✦", "Zoë", "Mateus", "Hana",
   "QuizGoblinOfTheNorthernServerLol", "Ifeoma", "Tomás", "Wren", "Bao", "Élodie", "Rafa", "Kenji", "Ola", "Dev", "Sofía", "Marek",
   "🍵 matcha", "Yusuf", "Ines", "Luca", "Asha", "Finn", "Grace", "Omar", SNEAKY, "Pip", "Ravi", "Nell", "Arjun", "Bea", "Cass", "Dmitri",
 ];
@@ -154,7 +154,7 @@ function round(rig: TemplateRig, channel: string, fields: { starter: string; sou
 export async function seed(rig: TemplateRig, now = Date.now()) {
   serverChannels();
   // Settings through the page's own method (as a manager saves them), which brings the tables up first.
-  ok(await saveSettings(rig, { daily: "on", trivia_dailyChannel: CHANNELS.daily, dailyHour: "18", aiRounds: 20 }), "settings");
+  ok(await saveSettings(rig, { daily: true, trivia_dailyChannel: CHANNELS.daily, dailyHour: "18", aiRounds: 20 }), "settings");
   rig.exec("insert into core_settings (guild, module, value) values (?, 'core', ?) on conflict (guild, module) do update set value = excluded.value", GUILD, JSON.stringify({ timezone: ZONE }));
   if (rig.version.manifest.storage === "server") {
     rig.execIn(null, "insert into core_settings (guild, module, value) values (?, 'core', ?) on conflict (guild, module) do update set value = excluded.value", GUILD, JSON.stringify({ timezone: ZONE }));

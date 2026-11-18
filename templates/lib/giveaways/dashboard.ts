@@ -2,10 +2,10 @@
 // nothing. Actions call the same plain functions as the buttons and commands (joinGiveaway, leaveGiveaway, claimPrize,
 // startGiveaway, endGiveaway, rerollGiveaway, cancelNow), which check the state again at the press.
 //
-// Anyone in the server reads `board` and presses `entry`, for themselves alone. A member sees a giveaway only in a
-// channel Discord says they can view: the distinct channels a list would show (at most VIEW_CHANNELS, the newest
-// giveaways' first), one memberPermissions each per call, and the SQL kept to those channels, so paging and totals
-// stay right. A Join makes its free SQL checks first and at most one Discord read of its own (that channel's view); the
+// Anyone in the server reads `board` and presses `entry`, for themselves alone. A manager (camel's who.can, no Discord
+// call for a manager or a member) sees every channel's giveaways. Anyone else sees a giveaway only in a channel Discord
+// says they can view: the distinct channels a list would show (at most VIEW_CHANNELS, the newest giveaways' first), one
+// memberPermissions each per call, and the SQL kept to those channels, so paging and totals stay right. A Join makes its free SQL checks first and at most one Discord read of its own (that channel's view); the
 // member facts its rules need come from core's member read at the page's door, which core shares. Manage Server reads
 // `admin` and `preview` and runs `run` and `settings`.
 import type { Ctx, JsonSchema } from "camel-bots";
@@ -102,25 +102,22 @@ function channelViews(ctx: Ctx, who: PageCaller) {
     }
     return found;
   };
-  const can = (channel: string): Promise<boolean> => (who.preview ? Promise.resolve(true) : held(channel).then(got => got.includes("view")));
-  /** Whether that answer shows a manager (Manage Server, or Administrator): they see every channel's giveaways, as Manage does. */
-  can.manages = (channel: string): Promise<boolean> =>
-    (who.preview ? Promise.resolve(false) : held(channel).then(got => got.includes("manageServer") || got.includes("administrator")));
-  return can;
+  return (channel: string): Promise<boolean> => (who.preview ? Promise.resolve(true) : held(channel).then(got => got.includes("view")));
 }
 
 /**
- * The channels a member's list may show: those of the giveaways it would list (`which`: running, or settled ended
- * ones), the first VIEW_CHANNELS of them by their newest giveaway (the latest started, or the latest ended), that the
- * person can view.
+ * The channels a list may show: for a manager, every channel of the giveaways it would list (`which`: running, or
+ * settled ended ones); for anyone else, the first VIEW_CHANNELS of them by their newest giveaway (the latest started,
+ * or the latest ended) that the person can view. Whether they manage the server is camel's answer (who.can: in a read,
+ * no Discord call for a manager or a member; one for the bot's owner or an editor), never a channel's permissions,
+ * which a channel overwrite could give Manage Server. In the builder's preview it follows who they view the page as.
  */
 async function shownChannels(ctx: Ctx, who: PageCaller, which: "running" | "ended", can: ReturnType<typeof channelViews>): Promise<string[]> {
   const rows = which === "running"
     ? await ctx.sql.query<{ channel_id: string }>("select channel_id, max(number) as newest from giveaways_giveaways where guild_id = ? and status = 'running' group by channel_id order by newest desc limit ?", who.guild.id, VIEW_CHANNELS)
     : await ctx.sql.query<{ channel_id: string }>("select channel_id, max(ended_at) as latest, max(number) as newest from giveaways_giveaways where guild_id = ? and status = 'ended' and step = '' group by channel_id order by latest desc, newest desc limit ?", who.guild.id, VIEW_CHANNELS);
-  // The first check's answer also says whether they manage the server: a manager sees every channel's giveaways, with
-  // no more Discord reads (one more query for the channels).
-  if (rows[0] && await can.manages(rows[0].channel_id)) {
+  // A manager sees every channel's giveaways, with no channel read (one more query for the channels).
+  if (rows.length && await who.can("manageServer").catch(() => false)) {
     return (which === "running"
       ? await ctx.sql.query<{ channel_id: string }>("select distinct channel_id from giveaways_giveaways where guild_id = ? and status = 'running'", who.guild.id)
       : await ctx.sql.query<{ channel_id: string }>("select distinct channel_id from giveaways_giveaways where guild_id = ? and status = 'ended' and step = ''", who.guild.id)).map(row => row.channel_id);

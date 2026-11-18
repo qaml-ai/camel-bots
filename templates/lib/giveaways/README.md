@@ -91,14 +91,16 @@ latest started, or the latest ended; giveaways in further channels are left out,
 always shows), asks Discord once per channel per call (`memberPermissions(guild, them, channel)`, which a page call
 may read for its own caller with no `roles` flag), and keeps its SQL to those channels, so paging and totals stay
 right. Each ask takes one of the bot's Discord actions, which all its servers share, so it stays this small. A read
-that fails, a server that hasn't allowed the bot to read roles, or someone not in the server: not shown. The first
-ask's answer also says whether they manage the server (Manage Server or Administrator): a manager then sees every
-channel's giveaways, as Manage does, with no more asks.
+that fails, a server that hasn't allowed the bot to read roles, or someone not in the server: not shown. Whether they
+manage the server is camel's answer (`who.can("manageServer")`: no Discord read for a manager or a member, one read
+of their server permissions for the bot's owner or an editor), never a channel's answer, which an overwrite could
+raise: a manager sees every channel's giveaways, as Manage does, with no channel asks.
 Yours needs no Discord read: they pressed Join, so they saw it. Members never see other entrants' names, who was
 skipped, the draw key or cancelled giveaways; Results shows winners, claims, redraws and a skipped count, as the
 Discord Results card does. Names are the stored ones, cleaned, never `format="user"`.
 
-Discord reads, per call: Running and Results up to 2 each (one per channel; a manager's one), Yours none, the admin
+Discord reads, per call: Running and Results up to 2 each (one per channel; a manager's none; the bot's owner or an
+editor one more, for who.can), Yours none, the admin
 reads none. A member's Join costs one read in all when it is refused on a free check (gone, cancelled, ended, being
 drawn, already in, account too new: the gate's own member read, which core shares), and two when it gets further (that
 read, then their view of the giveaway's channel; the rules use the member core already read). Leave and Claim make

@@ -192,11 +192,13 @@ const people = (count: number) => `${n(count)} ${count === 1 ? "player" : "playe
 export const PAGE = {
   someone: "Someone",
   reload: "That didn't work. Reload the page and try again.",
+  // A board row's name when it is the viewer's.
+  you: (name: string) => `${name} (you)`,
 
-  // You
-  place: (place: number, of: number) => `#${n(place)} of ${n(of)}`,
+  // You, and the player window
+  place: (place: number, of: number) => `#${n(place)} of ${people(of)}`,
   rank: (place: number) => `#${n(place)}`,
-  ofPlayers: (of: number) => `of ${people(of)}`,
+  ofPlayers: (of: number) => `of ${people(of)} this week`,
   noPlace: "No points yet",
   rightHint: (right: number, answered: number) => `${answered ? Math.round((right / answered) * 100) : 0}% of ${n(answered)}`,
   meNone: (play: string) => `You have no trivia points yet. Play a round in Discord with </${play}>, or answer the question of the day.`,
@@ -206,18 +208,19 @@ export const PAGE = {
     waiting: "No question of the day is open right now.",
     open: "Today's question is open. You haven't answered it yet.",
     right: "You answered today's question, and you got it right.",
-    wrong: "You answered today's question. Not this time.",
+    wrong: "You answered today's question, and got it wrong.",
   },
-  dayLine: (day: number, category: string, date: string) => `Day ${n(day)} · ${category} · ${date}`,
+  dayLine: (category: string, date: string) => `${category} · ${date}`,
   answerWas: (answer: string) => `The answer was ${answer}.`,
-  dayTag: { right: "Right", wrong: "Not this time" },
-  notifyHint: (most: number) => `Up to ${n(most)} people can ask.`,
-  /** How points work, from config.ts's numbers, so it stays true when they change. */
-  pointsLine: (base: { e: number; m: number; h: number }, speed: number, streakFrom: number, streakBonus: number, daily: { base: number; perDay: number; most: number }) =>
-    `In a round, a right answer scores ${n(base.e)} for an easy question, ${n(base.m)} for a medium one and ${n(base.h)} for a hard one. `
-    + `With buttons, a fast answer scores up to ${Math.round(speed * 100)}% more. A typed answer scores half once the hint shows. `
-    + `From your ${ordinal(streakFrom)} right answer in a row, each one scores ${n(streakBonus)} more. `
-    + `The question of the day scores ${n(daily.base)}, plus ${n(daily.perDay)} for each day of your streak after the first, up to ${n(daily.most)}.`,
+  dayTag: { right: "Right", wrong: "Wrong" },
+  /** How points work, from config.ts's numbers, so it stays true when they change: one rule a line (a Text keeps newlines). */
+  pointsLine: (base: { e: number; m: number; h: number }, speed: number, streakFrom: number, streakBonus: number, daily: { base: number; perDay: number; most: number }) => [
+    `A right answer in a round scores ${n(base.e)} for an easy question, ${n(base.m)} for a medium one and ${n(base.h)} for a hard one.`,
+    `When you pick from the choices, a fast answer scores up to ${Math.round(speed * 100)}% more.`,
+    "When you type the answer, it scores half once the bot shows how many letters it has.",
+    `Your ${ordinal(streakFrom)} right answer in a row, and each one after it, scores ${n(streakBonus)} extra.`,
+    `The question of the day scores ${n(daily.base)}, plus ${n(daily.perDay)} for each day of your streak after the first, up to ${n(daily.most)}.`,
+  ].join("\n"),
 
   // Rounds
   roundTag: { on: "Playing now", ended: "Ended" },
@@ -229,9 +232,9 @@ export const PAGE = {
     early: (at: number, total: number) => `Ended after question ${at} of ${total}.`,
   },
   result: {
-    won: (name: string, points: number, players: number) => `${name} won with ${n(points)} points. ${n(players)} played.`,
+    won: (name: string, points: number, players: number) => `${name} won with ${n(points)} points. ${people(players)}.`,
     solo: (name: string, points: number) => `${name} played alone and scored ${plural(points, "point")}.`,
-    noScore: (players: number) => `Nobody scored. ${n(players)} played.`,
+    noScore: (players: number) => `Nobody scored. ${people(players)}.`,
     nobody: "Nobody answered.",
     leads: (name: string, points: number, players: number) => `${name} leads with ${n(points)} points. ${people(players)} so far.`,
     noLead: (players: number) => `${people(players)} so far. Nobody has scored yet.`,
@@ -253,10 +256,10 @@ export const PAGE = {
   from: {
     bank: (category?: string) => (category ? `Built-in · ${category}` : "Built-in"),
     ai: (topic?: string) => (topic ? `Written by AI · ${topic}` : "Written by AI"),
-    own: (id: number) => `Your question ${id}`,
+    own: "Your question",
   },
   reports: (count: number) => (count ? `Reported by ${people(count)}` : "Put on hold after reports"),
-  removeOwn: (id: number) => `Question ${id} is deleted for good.`,
+  removeOwn: "It's deleted for good, with its reports.",
   removeOther: "It won't be asked in this server again.",
   // Under Keep's "Its reports are cleared." (page.tsx).
   keepBenched: "It goes back into rounds, and players can report it again.",
@@ -268,10 +271,11 @@ export const PAGE = {
 
   // Settings
   dailyOn: (hour: string) => `On. It posts every day at ${hour}:00.`,
-  dailyOff: "Off. Pick a channel, set it to post every day, and save.",
+  dailyOff: "Off. Turn on Post a question every day, pick a channel, and save.",
   zone: (zone: string, settings: string) => `Times are in ${zone}. Change it with /${settings} in Discord.`,
   zoneName: (city: string) => `${city} time`,
-  resetLine: (count: number) => (count ? `${count === 1 ? "1 member has" : `${n(count)} members have`} points now.` : "Nobody has points now."),
+  // Players, as the board and the places count them: everyone with points, all time.
+  resetLine: (count: number) => (count ? `${count === 1 ? "1 player has" : `${n(count)} players have`} points, all time.` : "Nobody has points now."),
 
   // Done, and saying no
   saved: "Saved.",
@@ -280,7 +284,12 @@ export const PAGE = {
   usedUp: (topic: string, aiOff: boolean, dailyOn: boolean) =>
     `Saved. ${aiOff ? "AI rounds a day is 0" : "Today's AI rounds are used up"}, so I'll write questions about ${topic} ${dailyOn ? "after the next question of the day posts" : "once the question of the day is on and posts"}.`,
   pickChannel: "Pick a channel for the question of the day.",
-  savedAs: (id: number) => `Saved as question ${id}.`,
+  // The Questions tab's done words: its lists show no numbers, so these name none.
+  added: "Added. It plays in this server's rounds from now on.",
+  addedTyped: "Added. It's asked typed only, since it has no wrong options.",
+  savedAgain: "Saved. Its reports start again.",
+  removed: "Removed. It's deleted for good, with its reports.",
+  duplicate: "That question is in your list already.",
   questionGone: "That question is gone.",
   writeQuestion: "Write the question and its right answer.",
   tooLong: "An answer or option is 80 characters at most.",
