@@ -114,6 +114,9 @@ export default (
       </Tab>
 
       <Tab title="Level-up messages">
+        <Section tone="warning" when={bot.data("leveling_admin", { view: "settings" }).problem_line}>
+          <Text>{bot.data("leveling_admin", { view: "settings" }).problem_line}</Text>
+        </Section>
         <Switch label="Level-up messages" value={bot.data("leveling_admin", { view: "settings" }).announce} action={bot.method("leveling_settings")}
           args={{ what: "announce" }} name="announce" hint="Say so when someone reaches a new level." />
         <Text tone="muted" when={bot.data("leveling_admin", { view: "settings" }).announce_line}>{bot.data("leveling_admin", { view: "settings" }).announce_line}</Text>

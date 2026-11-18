@@ -7,8 +7,8 @@ import assert from "node:assert/strict";
 import { assembleTemplate } from "../src/templates/assemble.ts";
 import { jsonValueProblem } from "../src/shared/bot-ui.ts";
 import { isPageNode, PAGE_LIMITS, prunePage, type PageItemAccess, type PageNode, type PageProp, type PageTree, type PageValue } from "../src/shared/pages/tree.ts";
-import { checkBotClean, IDS, TemplateRig, type Checked } from "./template-harness.ts";
-import { pool, read, rigWith, skip, plainWords, type Answer } from "./templates-leveling-page-rig.ts";
+import { checkBotClean, IDS, pageBudgetProblems, TemplateRig, type Checked } from "./template-harness.ts";
+import { act, pool, read, rigWith, skip, plainWords, type Answer } from "./templates-leveling-page-rig.ts";
 import { fitText } from "../templates/lib/core/text.ts";
 import { ADA_BAR, ADA_XP, BOOSTER, GUILD, LEFT, ODD, ON_BOARD, REWARDS, seed } from "./templates-leveling-page-seed.ts";
 import { PAGE, TEXT } from "../templates/lib/leveling/config.ts";
@@ -82,7 +82,8 @@ test("the compiled page: a member page that doesn't refresh by itself, 20th in t
     ["leveling_admin", { view: "rewards" }],
     ["leveling_admin", { view: "stats" }],
     ["leveling_admin", { view: "settings" }],
-    ["leveling_admin", { view: "preview" }],
+    // The live preview gets its Form's args too.
+    ["leveling_admin", { view: "preview", what: "messages" }],
     ["leveling_admin", { view: "member", member: "row.user_id" }],
   ]);
   assert.deepEqual([...page.methods].sort(), ["leveling_reward", "leveling_settings", "leveling_xp"]);
@@ -344,4 +345,86 @@ test("every answer fits its output's schema, and every word it shows is plain: n
       for (const key of ["name", "tag", "next_line", "progress_label", "place_label"]) if (row[key] !== undefined) plainWords(String(row[key]), `${name} row.${key}`);
     }
   }
+});
+
+test("leveling and moderation compile beside welcome and tickets, with distinct page fields and working leveling handlers and /level rank", options, async () => {
+  const { files } = await assembleTemplate(["moderation", "leveling", "welcome", "tickets"]);
+  const checked = await checkBotClean(files, { pool });
+  assert.deepEqual([checked.problems, checked.warnings], [[], []]);
+  const pages = ["moderation", "leveling"].map(id => {
+    const page = checked.pages?.find(tree => tree.id === id);
+    assert.ok(page, `compiled ${id} page`);
+    return page;
+  });
+  const ui = checked.manifest!.ui!;
+  const byModule = Object.fromEntries(pages.map(({ id }) => [id, {
+    data: Object.fromEntries(Object.entries(ui.data).filter(([name]) => name.startsWith(`${id}_`))),
+    methods: Object.fromEntries(Object.entries(ui.methods).filter(([name]) => name.startsWith(`${id}_`))),
+  }]));
+  assert.deepEqual(pageBudgetProblems(byModule), []);
+  const data = ["leveling_admin", "leveling_board"], methods = ["leveling_reward", "leveling_settings", "leveling_xp"];
+  assert.deepEqual(Object.keys(byModule.leveling.data).sort(), data);
+  assert.deepEqual(Object.keys(byModule.leveling.methods).sort(), methods);
+  const leveling = pages.find(page => page.id === "leveling")!;
+  assert.deepEqual([...new Set(leveling.data.map(fetch => fetch.name))].sort(), data);
+  assert.deepEqual([...leveling.methods].sort(), methods);
+
+  const fields = pages.flatMap(page => fieldsOf(page).map(field => ({
+    page: page.id, name: String(lit(field.p?.name)), type: String(lit(field.p?.type)), multiple: lit(field.p?.multiple) === true,
+  })));
+  for (const field of fields) {
+    if (field.multiple || ["channel", "role", "member", "duration", "date", "datetime", "color", "emoji", "time"].includes(field.type)) {
+      assert.ok(!fields.some(other => other.page !== field.page && other.name === field.name), `${field.name} belongs to ${field.page}`);
+    }
+  }
+
+  const rig = await TemplateRig.start(files, pool);
+  opened.push(rig);
+  assert.equal(rig.version.manifest.storage, "server");
+  assert.ok(rig.version.manifest.commands?.some(cmd => cmd.group === "level" && cmd.name === "rank"));
+  assert.equal((await act(rig, "settings", { what: "earning", xpMin: 125, xpMax: 125 })).done, PAGE.saved);
+  const message = await rig.message("hello");
+  assert.equal(message.outcome.ok, true, message.outcome.error);
+  const card = await read(rig, "board", { view: "card" });
+  assert.deepEqual([card.user_id, card.xp, card.level, card.rank_label, card.how_line],
+    [IDS.ada, 125, 1, "#1", "Each message earns 125 XP, at most once a minute."]);
+  const rank = await rig.command("level rank");
+  assert.equal(rank.outcome.ok, true, rank.outcome.error);
+  const reply = JSON.stringify(rank.actions.filter(action => action.type === "reply"));
+  assert.match(reply, /Level 1\*\* · Rank #1/);
+  assert.match(reply, /125 XP in all/);
+});
+
+test("a refused level-up message shows on the Level-up messages tab in /settings' plain words, and goes once one gets through", options, async () => {
+  const rig = await rigWith();
+  opened.push(rig);
+  await rig.message("hello");
+  rig.exec("insert into core_settings (guild, module, value) values (?, 'leveling', ?) on conflict (guild, module) do update set value = excluded.value", GUILD,
+    JSON.stringify({ xpMin: 150, xpMax: 150, cooldown: 0, channel: IDS.levels }));
+  const newbie = { id: "900000000000000002", name: "Newbie" };
+  rig.refusals.set(`send:${IDS.levels}`, "Missing Permissions (50013)");
+  await rig.message("my first message", { user: newbie });
+  rig.refusals.delete(`send:${IDS.levels}`);
+  const line = (await read(rig, "admin", { view: "settings" })).problem_line as string;
+  assert.match(line, /^The bot can't post in (#\S+|the channel): its role needs Send Messages \(and Embed Links\) there\.$/);
+  plainWords(line, "problem_line");
+  await rig.message("my second message", { user: newbie });
+  assert.equal("problem_line" in await read(rig, "admin", { view: "settings" }), false, "a level-up message got through");
+});
+
+test("Rewards' walk line: nothing while no walk runs, the rate while one does, on hold once a role was refused; Check reward roles only when there's something to check", options, async () => {
+  const rig = await rigWith();
+  opened.push(rig);
+  await rig.message("hello");
+  const rewards = () => read(rig, "admin", { view: "rewards" });
+  const none = await rewards();
+  assert.deepEqual(["walk_line" in none, none.can_recheck, "recheck_line" in none], [false, false, false], "no rewards, no walk");
+  rig.exec("insert into leveling_rewards (guild_id, level, role_id, role_name) values (?, 5, ?, 'Regular')", GUILD, REWARDS[1].role_id);
+  const idle = await rewards();
+  assert.deepEqual(["walk_line" in idle, idle.can_recheck, idle.recheck_line], [false, true, PAGE.recheckLine]);
+  rig.exec("create table if not exists kv (key text primary key not null, value text not null)");
+  rig.exec("insert into kv (key, value) values (?, ?)", `leveling:walk:${GUILD}`, JSON.stringify({ phase: "walk", reset: false, from: 5, take: [], after: "" }));
+  assert.equal((await rewards()).walk_line, PAGE.walking.replace("{rate}", "20"));
+  rig.exec("insert into kv (key, value) values (?, ?)", `leveling:role-problem:${GUILD}`, JSON.stringify(REWARDS[1].role_id));
+  assert.equal((await rewards()).walk_line, PAGE.held);
 });

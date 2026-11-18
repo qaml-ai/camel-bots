@@ -4,8 +4,7 @@
 // words, and none of them holds Discord markup.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
-import { IDS, TemplateRig, textOf, type Run } from "./template-harness.ts";
+import { IDS, lastMessage, TemplateRig, textOf, type Run } from "./template-harness.ts";
 import { ABSENT, act, BOTS, plainWords, refused, rigWith, roleCalls, ROLES, skip, stateOf } from "./templates-leveling-page-rig.ts";
 import { PAGE, TEXT, WALK_ROLES_A_RUN, MAX_REWARDS } from "../templates/lib/leveling/config.ts";
 import { resetWords } from "../templates/lib/leveling/admin.ts";
@@ -14,18 +13,16 @@ import { progress } from "../templates/lib/leveling/xp.ts";
 const options = { skip, timeout: 300_000 };
 const A = IDS.guildA;
 const ADA = { id: IDS.ada, name: "Ada" }, BO = { id: IDS.bo, name: "Bo" }, CY = { id: IDS.cy, name: "Cy" };
-/** core.checkSetting comes with lib/core 6 (thread A's core PR): the settings tests wait for it. */
-const checks = readFileSync(new URL("../templates/lib/core/core.ts", import.meta.url), "utf8").includes("checkSetting");
-const settingsOptions = { ...options, skip: skip || (!checks && "core.checkSetting isn't in lib/core yet (lib/core 6)") };
 const opened: TemplateRig[] = [];
 test.after(() => { for (const rig of opened) rig.close(); });
 
 const ok = (run: Run | undefined) => assert.equal(run?.outcome.ok, true, `${run?.outcome.error}\n${run?.logs.join("\n")}`);
 const replyOf = (run: Run) => run.actions.filter(action => action.type === "reply").map(action => textOf((action as { message: unknown }).message)).join("\n");
-const editOf = (run: Run) => run.calls.filter(call => call.method === "edit").map(call => textOf(call.args[1])).join("\n");
 const rows = (rig: TemplateRig) => rig.query<{ user_id: string; xp: number; level: number; was_level: number }>("select user_id, xp, level, was_level from leveling_members where guild_id = ? order by user_id", A);
 const rewardRows = (rig: TemplateRig) => rig.query("select level, role_id, role_name from leveling_rewards where guild_id = ? order by level", A);
-const walkOf = (rig: TemplateRig) => rig.query<{ value: string }>("select value from kv where key = ?", `leveling:walk:${A}`)[0]?.value ?? null;
+/** The server's walk as ctx.kv keeps it (its table comes with the first event that uses it). */
+const walkOf = (rig: TemplateRig) => rig.query("select 1 from sqlite_master where name = 'kv'").length
+  ? rig.query<{ value: string }>("select value from kv where key = ?", `leveling:walk:${A}`)[0]?.value ?? null : null;
 const held = (rig: TemplateRig, user: string) => [...rig.roles.get(user) ?? []].sort();
 const count = (rig: TemplateRig, table: string, where = "") => Number(rig.query<{ n: number }>(`select count(*) as n from ${table} ${where}`)[0]!.n);
 /** The card's words, with each mention said as the page says it. */
@@ -69,23 +66,17 @@ function same(card: TemplateRig, page: TemplateRig, what: string) {
 
 test("Give, Take, Set and Reset from the page do what /xp does: the same row, the same role changes, and the card's words with their name for the mention", options, async () => {
   const [card, page] = await twins();
-  const steps: Array<[string, { id: string; name: string }, number | undefined]> = [["give", BO, 500], ["take", BO, 200], ["set", CY, 1300], ["give", ADA, 99_999_999], ["take", ADA, 3_000], ["reset", BO, undefined]];
+  const steps: Array<[string, { id: string; name: string }, number | undefined]> = [["give", BO, 500], ["take", BO, 200], ["set", CY, 1300], ["give", ADA, 10_000_000], ["take", ADA, 3_000], ["reset", BO, undefined]];
   for (const [action, who, amount] of steps) {
     const what = `${action} ${who.name} ${amount ?? ""}`;
     const said = await card.command("xp", { action, member: who.id, ...(amount !== undefined ? { amount } : {}) });
     ok(said);
     // A member window's buttons send `action` and the row's `target`; the XP form sends its `change` and picked `leveling_member`.
-    const args = { ...(who === CY ? { change: action, leveling_member: who.id } : { action, target: who.id }), ...(amount !== undefined && amount <= 10_000_000 ? { amount } : {}) };
-    if (amount !== undefined && amount > 10_000_000) {
-      // The page's field stops at 10,000,000: the most XP anyone can have, which giving more reaches too.
-      const run = await page.pageAs("owner", "method", "leveling_xp", { ...args, amount: 10_000_000 });
-      ok(run);
-      assert.equal((run.outcome.result as { done: string }).done, named(replyOf(said), { [who.id]: who.name }), what);
-    } else {
-      const { run, done } = await act(page, "xp", args);
-      assert.equal(done, named(replyOf(said), { [who.id]: who.name }), what);
-      assert.deepEqual(roleCalls(run), roleCalls(said), `${what}: role changes`);
-    }
+    // Giving 10,000,000 to someone with XP stops at the most anyone can have, on both.
+    const args = { ...(who === CY ? { change: action, leveling_member: who.id } : { action, target: who.id }), ...(amount !== undefined ? { amount } : {}) };
+    const { run, done } = await act(page, "xp", args);
+    assert.equal(done, named(replyOf(said), { [who.id]: who.name }), what);
+    assert.deepEqual(roleCalls(run), roleCalls(said), `${what}: role changes`);
     same(card, page, what);
   }
   assert.deepEqual(held(page, IDS.cy), [ROLES.bronze.id, ROLES.silver.id, ROLES.gold.id].sort(), "Cy, set to level 6, has every reward");
@@ -99,7 +90,7 @@ test("Reset everyone's XP from the page does what the card's Reset everyone does
   ok(pressed);
   const { done } = await act(page, "xp", { action: "everyone" });
   assert.equal(done, resetWords({ count: 2, remaining: 0, taking: true }));
-  assert.ok(editOf(pressed).includes(done), `the card says it too: ${editOf(pressed)}`);
+  assert.ok(textOf(lastMessage(pressed)).includes(done), `the card says it too: ${textOf(lastMessage(pressed))}`);
   same(card, page, "after the press");
   await finishWalk(card);
   await finishWalk(page);
@@ -196,7 +187,7 @@ test("someone with Manage Server and Manage Roles who doesn't own the server (Bo
   for (const rig of [card, page]) {
     rig.roles.set(IDS.bo, new Set([ROLES.helper.id]));
     rig.inServer.set(`${A}:${IDS.bo}`, ["manageServer", "manageRoles"]);
-    rig.exec("insert into leveling_rewards (guild_id, level, role_id, role_name) values (?, 9, ?, 'Above Helper')", A, ROLES.high.id);
+    rig.exec("insert into leveling_rewards (guild_id, level, role_id, role_name) values (?, 9, ?, 'Some Bot')", A, ROLES.managed.id);
   }
   const asBo = { user: BO, permissions: ["manageRoles" as const] };
   const before = stateOf(page);
@@ -218,6 +209,8 @@ test("Check reward roles does what /settings' Recheck does: the problem cleared,
   const [card, page] = await twins();
   for (const rig of [card, page]) {
     rig.exec("insert into core_problems (guild, module, purpose, channel_id, failures, kind, detail, at) values (?, 'leveling', 'Reward roles', '', 1, 'other', 'x', ?)", A, Date.now());
+    // ctx.kv makes its table in the first event that uses it.
+    rig.exec("create table if not exists kv (key text primary key not null, value text not null)");
     rig.exec("insert into kv (key, value) values (?, ?)", `leveling:role-problem:${A}`, JSON.stringify(ROLES.gold.id));
   }
   ok(await card.click("core:s:recheck:leveling:Reward roles"));
@@ -240,7 +233,7 @@ test("Check reward roles does what /settings' Recheck does: the problem cleared,
 
 const setOf = (rig: TemplateRig) => JSON.parse(rig.query<{ value: string }>("select value from core_settings where guild = ? and module = 'leveling'", A)[0]?.value ?? "{}");
 
-test("each settings form saves as /settings does: the same values, the module's settingsChanged (a new reward mode walks), Nothing changed when nothing did", settingsOptions, async () => {
+test("each settings form saves as /settings does: the same values, the module's settingsChanged (a new reward mode walks), Nothing changed when nothing did", options, async () => {
   const [card, page] = await twins();
   // /settings: one setting a click or a form.
   ok(await card.click("core:s:ask:leveling:xpMin", { modal: "core:s:ask:leveling:xpMin", fields: { value: "40" } }));
@@ -274,4 +267,31 @@ test("no refusal or done words hold Discord markup, an id, or nothing", () => {
   for (const [name, words] of Object.entries(PAGE)) if (typeof words === "string" && !/\{(name|level|xp|rate|max|members|left|levels|times|every|next|role)\}/.test(words)) plainWords(words, `PAGE.${name}`);
   for (const words of [TEXT.busy, TEXT.botsNoXp, TEXT.nobodyToReset, TEXT.badLevel, TEXT.everyoneRole, TEXT.belowYours, TEXT.belowYoursOld, TEXT.roleMissing, TEXT.recheckPost]) plainWords(words, words);
   plainWords(resetWords({ count: 1, remaining: 1, taking: true }), "resetWords");
+});
+
+// ── Camel's app rules (docs/operations/camel-app-rules.md) ──
+
+test("leveling never DMs, kicks or bans, on the cards or the page: a level-up message goes to its channel, a refused one isn't retried or sent anywhere else, and every page action and the walks they start stay in the server", options, async () => {
+  const rig = await twin();
+  rig.exec("insert into core_settings (guild, module, value) values (?, 'leveling', ?) on conflict (guild, module) do update set value = excluded.value", A,
+    JSON.stringify({ xpMin: 1000, xpMax: 1000, cooldown: 0, channel: IDS.levels }));
+  const levelUp = await rig.message("hi", { user: CY });
+  ok(levelUp);
+  assert.deepEqual(levelUp.calls.filter(call => call.method === "send").map(call => call.args[0]), [IDS.levels], "the level-up message, in its channel");
+  // Discord refuses the channel: the bot notes it for /settings and stops there.
+  rig.refusals.set(`send:${IDS.levels}`, "Missing Permissions (50013)");
+  const refusedUp = await rig.message("again", { user: CY });
+  ok(refusedUp);
+  rig.refusals.delete(`send:${IDS.levels}`);
+  assert.deepEqual(refusedUp.calls.filter(call => call.method === "send").map(call => call.args[0]), [IDS.levels], "tried once, in its channel only");
+  assert.equal(count(rig, "core_queue"), 0, "nothing waits to try it again");
+  // Every page action, then the walks they start.
+  for (const [name, args] of [
+    ["xp", { action: "give", target: IDS.bo, amount: 5_000 }], ["xp", { action: "take", target: IDS.bo, amount: 4_000 }], ["xp", { action: "set", target: IDS.ada, amount: 300 }],
+    ["xp", { action: "reset", target: IDS.ada }], ["reward", { action: "add", level: 2, leveling_role: ROLES.helper.id }], ["reward", { action: "change", level: 3, leveling_role: ROLES.green.id }],
+    ["reward", { action: "remove", level: 1 }], ["settings", { what: "rewards", rewardMode: "replace" }], ["settings", { what: "recheck" }], ["xp", { action: "everyone" }],
+  ] as const) await act(rig, name, args);
+  await finishWalk(rig);
+  const reached = rig.runs.flatMap(run => run.calls).filter(call => ["dm", "kick", "ban"].includes(call.method));
+  assert.deepEqual(reached, [], "no DM, kick or ban");
 });

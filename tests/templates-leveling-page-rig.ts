@@ -36,13 +36,16 @@ export const ROLES = {
 } as const;
 /** People the host answers as bots, and people it says aren't in the server. */
 export const BOTS = new Set<string>(), ABSENT = new Set<string>();
+/** The test people's names, as Discord's member read gives them (the host's own is "user <id>"). */
+export const NAMES: Record<string, string> = { [IDS.ada]: "Ada", [IDS.bo]: "Bo", [IDS.cy]: "Cy" };
 const host = RecordingDiscordHost.prototype;
 const originalRoles = host.listRoles, originalMember = host.fetchMember;
 host.listRoles = async function (guild) { return [...await originalRoles.call(this, guild), ...Object.values(ROLES)]; };
 host.fetchMember = async function (guild, user) {
   if (ABSENT.has(user)) return null as never;
   const found = await originalMember.call(this, guild, user);
-  return BOTS.has(user) ? { ...found, bot: true } : found;
+  const named = NAMES[user] ? { ...found, name: NAMES[user] } : found;
+  return BOTS.has(user) ? { ...named, bot: true } : named;
 };
 test.after(() => { host.listRoles = originalRoles; host.fetchMember = originalMember; });
 

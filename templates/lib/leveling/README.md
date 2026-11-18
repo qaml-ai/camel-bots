@@ -68,6 +68,81 @@ A jump across a fifth level or a reward level qualifies for that announcement ch
 - `leveling:level-up` emits `{ guild, user, name, level, from }` when a message earns a new level. Economy pays for
   it. Staff XP changes emit nothing. Announcement settings do not change the event.
 
+## Dashboard (`page.tsx`, `dashboard.ts`, words in `PAGE` in `config.ts`)
+
+`page.tsx` is a bot's `ui/leveling.tsx`. Everyone in the server opens it (`access="member"`), including people in a
+server that added the bot through its public link. It doesn't refresh by itself (`refresh="off"`): XP changes on most
+messages, so a live board would refetch for every open tab all the time. It still reloads after the viewer's own press.
+
+What members see is what `/rank` and `/leaderboard` already show anyone in the server. From the top: their own card
+(level, rank among members with XP, total XP, the bar to the next level, the next reward), or "No XP yet" for someone
+with none or who left, as `/rank` says. Then two tabs:
+
+- **Leaderboard**: everyone with XP, in `/leaderboard`'s order (XP, then id), 25 a page, searchable by name. A search
+  keeps each member's place on the board. A click opens the member's window from the row alone (no fetch). Under the
+  board, how XP is earned here, from the settings, naming no channel or role.
+- **Rewards**: each reward's level and role, how many members here reached it, and how far the viewer is.
+
+Staff (Manage Server) also get, on the same page:
+
+- **Rewards**: Change role and Remove reward on each row, Add a reward, "Reward roles kept", the walk's state while it
+  runs, and Check reward roles. Changing rewards takes Manage Roles too; without it the tab says so in one line.
+- **XP**: three tiles (members with XP, members who earned XP this week, members who left with XP kept), Change
+  someone's XP (pick a member, give, take, set or reset), the Earning XP settings, and Reset everyone's XP.
+- **Level-up messages**: a warning when Discord refused the last level-up message (/settings' own words, from
+  `core.problems`), the on/off switch, which levels get a message, the message, the channel, and a live preview of the
+  message as the bot would post it for the viewer.
+- The member window's last XP time, why their messages earn more or nothing, and Give, Take, Set and Reset their XP.
+
+Every staff sentence comes from `leveling_admin` (a `_line` field), so a member's page drops the XP and Level-up
+messages tabs whole, and keeps only the member parts of Rewards and the member window.
+
+Data (read-only, `guild_id = ?` on every query, in both storage modes; a field that doesn't apply is left out):
+
+- `leveling_board` (needs nothing): `view` card or top.
+  - `card`: the caller's own, never anyone else's (it takes no member). `user_id name avatar has_xp level xp into
+    needed progress_label how_line`, `rank_label rank_line` (with XP) or `none_line` (without), `next_line`,
+    `rewards_line`, and `rewards` (`id level role_id reached tag tone`). Two counts and one grouped count, no Discord
+    call. Someone who left has no rank, as on `/rank`.
+  - `top`: `page` (1,000 at most), `limit` (25 at most), `q` (100 characters; `%` and `_` are letters). `rows` (`id
+    user_id place place_label name avatar level xp into needed progress_label next_line`) and `total`. Names are the
+    table's (rewritten on each XP message), cleaned of control and direction characters, 100 characters at most, or
+    "Member …1234" when none was kept. No last XP time, role flags, or anyone who left.
+- `leveling_admin` (Manage Server): `view` settings (every setting's value, `channels_line`, `announce_line`,
+  `problem_line`: one SQL read, and one channel list only when a problem names a channel), stats
+  (`members active_week left_kept reset_line can_reset`), rewards (`can_edit`, asked from Discord once, `full`,
+  `rewardMode`, `missing_line full_line walk_line recheck_line can_recheck`), member (`member`: `last_at flags_line`),
+  preview (the level-up form's values: `what announceLevels message leveling_channel`; `preview.content`, filled as
+  `earn.ts` fills it, at the next level that would get a message).
+
+Methods (each asks Discord fresh on every press, owner and editors too; done answers `{ done }`; a refusal says why in
+plain words with names, never mentions):
+
+- `leveling_xp` (Manage Server): `action` (give, take, set, reset, everyone) with the window's `target`, or the XP
+  form's `change` with its picked `leveling_member`; `amount` (10,000,000 at most). Reads the member once (in the
+  server, not a bot), then `changeXp` in `admin.ts`, what `/xp` calls. `everyone` is `resetEveryone`, what the card's
+  Reset everyone calls: the first 20,000 rows now, the rest and the reward roles by the walk.
+- `leveling_reward` (Manage Server and Manage Roles): `action` (add, change, remove), `level`, `leveling_role`.
+  `setLevelReward`, what `/level-reward` calls, with every check it makes (the role below the presser's highest, not a
+  bot's, no staff powers, not a staff or Verified role, not another level's). A row's Change role and Remove reward on a
+  reward removed since are refused, never made again.
+- `leveling_settings` (Manage Server): `what` (earning, messages, announce, rewards) saves that form's settings only:
+  each value through `core.checkSetting` (/settings' own checks; least XP above most is allowed, as there), then
+  `core.setSetting` for each that changed, then `settingsChanged` (a new reward mode walks). An emptied field is the
+  setting's default (an emptied channel is "where they leveled up"). `recheck` is /settings' Recheck for Reward roles.
+  Bot-wide settings aren't on the page.
+
+Leveling sends no DMs, kicks or bans, on the cards or the page: level-up messages go to a channel through `core.post`,
+so Camel's app limits on DMs (docs/operations/camel-app-rules.md) never apply to it.
+
+Safe to change: the page's layout and fixed words (keep each true for every case; the confirm words say "about 20 a
+minute", `WALK_ROLES_A_RUN`), which tabs show and their order, and the words in `PAGE`.
+
+Not safe to change, as bots keep old copies of the page: a released handler's name, args and fields (add-only;
+`released-ui.json` and `tests/templates-pages-copy.test.ts` guard it); `needs` (only grows); the plain functions'
+checks, which the cards share; `guild_id = ?` on every read; the board's bounds (25 a page, page 1,000); data stays
+read-only. Field names of pickers, durations and lists carry `leveling_`, so another module's page can't clash.
+
 ## Where to change what
 
 | Change | File |
@@ -78,14 +153,16 @@ A jump across a fifth level or a reward level qualifies for that announcement ch
 | XP per message, announcements, extra level-up hooks | `rollXp` in `xp.ts`, `earnXp` in `earn.ts` |
 | Rank card, board, reward panel | `views.ts` |
 | Command definitions; staff actions | `COMMANDS` in `index.ts`; `admin.ts` |
+| The dashboard | `page.tsx`; its handlers in `dashboard.ts`; its words in `PAGE` in `config.ts` |
 | Earned roles, direct changes and heal timers | `rewards.ts` |
 | Server walks and reset phases | `walk.ts` |
 | Queries and schema | `store.ts` |
 
 `leveling_members` has guild_id, user_id, name, xp, level, last_at, left_at, was_level, roles_at, no_xp and bonus.
 `leveling_rewards` has guild_id, level, role_id and role_name. The XP index is (guild_id, xp desc, user_id), only
-for rows with left_at = 0. These tables have not shipped yet, so their three migrations are defined in place. After
-release, append a migration for schema changes; never edit a released one.
+for rows with left_at = 0. These tables have shipped (`store.ts` is in `templates/released.json`): append a migration
+for a schema change and never edit a released one. The dashboard added no table, column or index, so it keeps no
+pictures: a row sends Discord's default avatar for its user id.
 
 ## What to test when
 
@@ -100,6 +177,7 @@ Run `tests/templates-leveling.test.ts` one file at a time with the repository's 
 | Membership handling | Leave/join, verification gate, absent reads, message restoring presence |
 | Public cards or names | Safe names, next reward, computed levels, paging, per-server ranks |
 | Schema | Seeded rows and partial index queries; the migration count in `tests/templates.test.ts` |
+| The dashboard | `tests/templates-leveling-page.test.ts` (answers, words, pruning), `-page-acts` (each method against its command or button), `-page-who` (every person, both storage modes, another server's ids), `-page-scale` (250,000 members, 50 rewards) |
 
 Also run `templates`, `templates-core`, `templates-giveaways`, `templates-welcome` and `templates-draft`, separately.
 The assembled bot must check without warnings and stay under the module's bundle budget.

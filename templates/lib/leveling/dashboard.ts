@@ -159,9 +159,12 @@ async function board(args: Args, who: PageCaller, ctx: Ctx, core: LevelingCore) 
 
 // ── What staff read ──
 
+/** The settings as saved, and the last refused level-up message (post()'s problem, as /settings shows it). */
 async function settingsView(who: PageCaller, core: LevelingCore) {
   const s = await core.settings(who.guild.id);
+  const refused = (await core.problems(who.guild.id)).find(problem => problem.purpose === "level-up");
   return {
+    ...(refused ? { problem_line: refused.text } : {}),
     announce: s.announce, announceLevels: s.announceLevels, message: s.message, cooldown: s.cooldown, xpMin: s.xpMin, xpMax: s.xpMax,
     ...(s.channel ? { channel: s.channel } : {}), rewardMode: s.rewardMode, bonusRoles: s.bonusRoles, bonusMultiplier: s.bonusMultiplier,
     ignoredChannels: s.ignoredChannels, ignoredRoles: s.ignoredRoles, channels_line: PAGE.channels, ...(s.announce ? {} : { announce_line: PAGE.announceOff }),
@@ -181,8 +184,9 @@ async function statsView(who: PageCaller, ctx: Ctx) {
 /** What Rewards shows staff: whether they may change rewards (Manage Roles, asked once), the walk, Recheck. */
 async function rewardsView(who: PageCaller, ctx: Ctx, core: LevelingCore) {
   const guild = who.guild.id, rewards = await listRewards(ctx, guild), settings = await core.settings(guild);
-  const walk = await ctx.kv.get<Walk>(`leveling:walk:${guild}`);
-  const refused = walk?.phase === "walk" && await ctx.kv.get(`leveling:role-problem:${guild}`) !== null;
+  // ctx.kv answers a missing key with undefined.
+  const walk = await ctx.kv.get<Walk>(`leveling:walk:${guild}`) ?? null;
+  const refused = walk?.phase === "walk" && await ctx.kv.get(`leveling:role-problem:${guild}`) != null;
   const can_edit = await who.can("manageServer", "manageRoles").catch(() => false), full = rewards.length >= MAX_REWARDS;
   const walk_line = !walk ? "" : walk.phase === "zero" ? PAGE.zeroing : walk.phase === "clean" ? PAGE.cleaning : refused ? PAGE.held : say(PAGE.walking, { rate: WALK_ROLES_A_RUN });
   const can_recheck = rewards.length > 0 || walk !== null;
@@ -321,11 +325,6 @@ function emptyOf(key: Key): unknown {
   return setting.default;
 }
 
-type Checked = { ok: true; value: unknown } | { ok: false; words: string };
-/** /settings' own value checks for one setting (core.checkSetting, lib/core 6). */
-const checkSetting = (core: LevelingCore, key: Key, value: unknown): Promise<Checked> | Checked =>
-  (core as unknown as { checkSetting(key: Key, value: unknown): Promise<Checked> | Checked }).checkSetting(key, value);
-
 /**
  * A settings form saved, as /settings saves: each value checked by /settings' checks, core.setSetting for each one that
  * changed, then the module's settingsChanged with those keys. Or Check reward roles: /settings' Recheck.
@@ -345,7 +344,7 @@ async function saveSettings(args: Args, who: PageCaller, ctx: Ctx, core: Levelin
   const values = new Map<Key, unknown>();
   for (const key of keys) {
     const sent = args[fieldOf(key)];
-    const checked = await checkSetting(core, key, sent === undefined ? emptyOf(key) : sent);
+    const checked = core.checkSetting(key, sent === undefined ? emptyOf(key) : sent);
     if (!checked.ok) who.refuse(checked.words);
     if (JSON.stringify(checked.value) !== JSON.stringify(now[key])) values.set(key, checked.value);
   }
@@ -381,7 +380,7 @@ const settingsFields = {
   bonusRoles: ids, bonusMultiplier: number, ignoredChannels: ids, ignoredRoles: ids,
 };
 const adminOutput = object({
-  ...settingsFields, ...fields(string, "channels_line announce_line reset_line missing_line full_line walk_line recheck_line flags_line"),
+  ...settingsFields, ...fields(string, "channels_line announce_line problem_line reset_line missing_line full_line walk_line recheck_line flags_line"),
   ...fields(integer, "members active_week left_kept"), ...fields(boolean, "can_reset can_edit full can_recheck"), last_at: number,
   preview: object({ content: string }),
 }, []);
