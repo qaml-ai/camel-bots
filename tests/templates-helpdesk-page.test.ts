@@ -60,7 +60,7 @@ test("the compiled page has its five fetches in tab order, four methods and the 
   const tree = [...nodes(page.root)];
   const counts: Record<string, number> = {};
   for (const node of tree) counts[node.t] = (counts[node.t] ?? 0) + 1;
-  assert.deepEqual(counts, { Page: 1, Section: 33, Text: 69, Button: 16, Chart: 1, DiscordLink: 3, Field: 34, FieldList: 1, Form: 7,
+  assert.deepEqual(counts, { Page: 1, Section: 33, Text: 70, Button: 16, Chart: 1, DiscordLink: 3, Field: 33, FieldList: 1, Form: 7,
     List: 4, Person: 6, Progress: 1, Stat: 7, Switch: 1, Tab: 5, Table: 1, Tabs: 1, Tag: 3, Window: 2 });
   assert.deepEqual(page.data.map(f => [f.name, Object.fromEntries(Object.entries(f.args).map(([k, v]) => [k, literal(v)]))]), fetches);
   const methods = ["helpdesk_add", "helpdesk_note", "helpdesk_question", "helpdesk_settings"];
@@ -118,7 +118,7 @@ test("the overview counts the month's questions, ratings, notes and synced messa
     asked_hint: PAGE.askedOf(total("asked")), ...(total("unhelpful") ? { unhelped_hint: PAGE.saidNot(total("unhelpful")) } : {}),
     written: seed.days.at(-1)!.written, daily_answers: 300, ping_on: false, notes: 40, notes_unit: PAGE.notesUnit(250), flagged: 2,
     used_week: used.size, used_unit: PAGE.notesUnit(40), synced: [{ id: RULES, channel_id: RULES, notes_line: PAGE.syncedNotes(12) }],
-    files_line: PAGE.files("import-notes", "export-notes"), show_help_channels: true, show_ping_role: false, days_any: true,
+    files_line: PAGE.files("import-notes", "export-notes"), staff_roles_line: PAGE.staffRoles([IDS.roleA]), show_help_channels: true, show_ping_role: false, days_any: true,
     settings: { helpChannels: [HELP, FAQ], staffChannel: STAFF, answerAddressed: true, topic: "Lantern Club walks and open studios", confidence: "balanced",
       whenUnknown: "say", unknownToStaff: "each", dailyAnswers: 300, perPerson: 15, staffRoles: [IDS.roleA], timezone: "Europe/London" },
     days: seed.days.map(d => ({ id: d.day, label: new Date(d.day).toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" }),
@@ -272,7 +272,7 @@ function inspect(value: unknown, path: string, problems: string[]) {
   } else if (typeof value === "string") {
     // Tabs and line breaks are the person's own; any other control or direction character isn't kept.
     if (/[^\P{Cc}\t\n]|\p{Bidi_Control}|[\u200b-\u200d\u2060\ufeff]/u.test(value)) problems.push(path + " contains control, direction or zero-width characters");
-    const exempt = /\.(channel_id|message_id|source_channel|source_message|question_md|said|staff_answer|body|files_line)$|\.synced\[\]\.id$|\.settings\.(staffChannel|pingRole|staffRoles\[\]|helpChannels\[\])$/;
+    const exempt = /\.(channel_id|message_id|source_channel|source_message|question_md|said|staff_answer|body|files_line|staff_roles_line)$|\.synced\[\]\.id$|\.settings\.(staffChannel|pingRole|staffRoles\[\]|helpChannels\[\])$/;
     if (!exempt.test(path) && markup.test(value)) problems.push(path + " contains Discord markup or a bare ID");
   }
 }
@@ -364,8 +364,8 @@ test("a new server's page shows the code's defaults and its first setup step, an
     whenUnknown: SETTINGS.whenUnknown.default, unknownToStaff: SETTINGS.unknownToStaff.default, dailyAnswers: DAILY_ANSWERS,
     perPerson: SETTINGS.perPerson.default, staffRoles: [], timezone: "UTC",
   });
-  assert.deepEqual([empty.daily_answers, empty.notes, empty.setup_line, empty.files_line, empty.days, empty.days_any, empty.written_off_line],
-    [DAILY_ANSWERS, 0, PAGE.setupNotes, PAGE.filesUnnamed, [], undefined, undefined]);
+  assert.deepEqual([empty.daily_answers, empty.notes, empty.setup_line, empty.files_line, empty.staff_roles_line, empty.days, empty.days_any, empty.written_off_line],
+    [DAILY_ANSWERS, 0, PAGE.setupNotes, PAGE.filesUnnamed, PAGE.staffRoles([]), [], undefined, undefined]);
   assert.deepEqual(dashboardUi.data!.notes!.empty, { rows: [], total: 0 });
   // The page draws the setup notice from that answer, and the chart only once a day has a question.
   const page = (await compiled()).pages!.find(p => p.id === "helpdesk")!;

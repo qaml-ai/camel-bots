@@ -233,9 +233,8 @@ export default (
           </Form>
         </Section>
         <Section title="Staff and time zone">
+          <Text format="markdown" tone="muted">{bot.data("helpdesk_overview").staff_roles_line}</Text>
           <Form action={bot.method("helpdesk_settings")} args={{ action: "save", part: "staff" }} submit="Save">
-            <Field name="helpdesk_staffRoles" label="Staff roles" type="role" multiple max={25} default={bot.data("helpdesk_overview").settings.staffRoles}
-              hint="Who may press the buttons in the help requests channel. The owner and anyone with Manage Server always may. Other parts of the bot use these roles too." />
             <Field name="timezone" label="Time zone" type="text" max={64} default={bot.data("helpdesk_overview").settings.timezone}
               hint="The weekly summary goes out on Mondays at 10:00 here. Write a city or a zone, like Europe/London. Other parts of the bot use it too." />
           </Form>

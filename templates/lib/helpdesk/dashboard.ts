@@ -255,6 +255,7 @@ async function overview(_args: Args, who: PageCaller, ctx: Ctx, core: HelpdeskCo
       ...(noteCount ? { used_unit: PAGE.notesUnit(noteCount) } : {}),
       synced: settings.syncChannels.map(id => ({ id, channel_id: id, notes_line: PAGE.syncedNotes(perChannel.get(id) ?? 0) })),
       files_line: PAGE.files(core.command("import-notes"), core.command("export-notes")),
+      staff_roles_line: PAGE.staffRoles(await core.staffRoles(guild)),
       days: chart, ...(chart.some(day => day.written + day.quoted + day.unknown + day.handed > 0) ? { days_any: true } : {}),
       settings: {
         helpChannels: settings.helpChannels, answerAddressed: settings.answerAddressed,
@@ -533,11 +534,13 @@ async function settings(args: Args, who: PageCaller, ctx: Ctx, core: HelpdeskCor
     if (args.action === undefined) who.refuse(PAGE.refusal.reload);
     // Only the fields this action or form can send are accepted, including fields hidden by code defaults.
     const part = choice(args.part, ["where", "how", "requests", "staff"], who);
+    // The staff roles are shared by every part of the bot: the page only shows them, and /settings changes them.
+    if (args.helpdesk_staffRoles !== undefined) who.refuse(PAGE.refusal.staffRoles);
     const parts: Record<string, string[]> = {
       where: ADDRESSED_ONLY ? ["answerAddressed"] : ["helpChannels", "answerAddressed", "whenUnknown"],
       how: ["topic", "confidence", "dailyAnswers", "perPerson"],
       requests: ROLE_PINGS ? ["staffChannel", "pingRole", "unknownToStaff"] : ["staffChannel", "unknownToStaff"],
-      staff: ["staffRoles", "timezone"],
+      staff: ["timezone"],
     };
     if (action === "save" && args.part === undefined) who.refuse(PAGE.refusal.reload);
     const keys = parts[part]!;
@@ -576,13 +579,8 @@ async function settings(args: Args, who: PageCaller, ctx: Ctx, core: HelpdeskCor
       await core.setSetting(guild, key, value as never);
       changed.push(key);
     }
-    // The server's staff roles and time zone are General's, shared by every module: only through core.setGeneral.
+    // The server's time zone is General's, shared by every module: only through core.setGeneral.
     if (part === "staff") {
-      const roles = [...new Set(idsArg(args.helpdesk_staffRoles ?? [], who))];
-      if (JSON.stringify(roles) !== JSON.stringify(await core.staffRoles(guild))) {
-        await general(who, () => core.setGeneral(guild, "staffRoles", roles), PAGE.refusal.roles);
-        changed.push("core.staffRoles");
-      }
       // Read as /settings reads a typed zone ("london" is Europe/London); empty is UTC.
       const zone = canonicalZone(textArg(args.timezone, who).trim() || "UTC");
       if (zone === null) who.refuse(PAGE.refusal.zone);
@@ -627,7 +625,7 @@ const defaultSettings = {
 
 const overviewOutput = object({
   ...fields(integer, "waiting unanswered asked answered helped unhelped written daily_answers notes used_week flagged"),
-  ...fields(string, "asked_hint unhelped_hint written_off_line down_line problems_line paused_line setup_line tickets_line notes_unit used_unit files_line"),
+  ...fields(string, "asked_hint unhelped_hint written_off_line down_line problems_line paused_line setup_line tickets_line notes_unit used_unit files_line staff_roles_line"),
   ...fields(boolean, "ping_on show_help_channels show_ping_role days_any"), problem_channel: id,
   days: listOf(object({ id: string, label: string, ...fields(integer, "written quoted unknown handed") }), 31),
   synced: listOf(object({ id: string, channel_id: id, notes_line: string }), 10),
@@ -645,7 +643,7 @@ const overviewEmpty = {
   ...((DAILY_ANSWERS as number) === 0 ? { written_off_line: PAGE.writtenOff } : {}), notes: STARTER_NOTES.length, used_week: 0,
   ...(STARTER_NOTES.length ? { used_unit: PAGE.notesUnit(STARTER_NOTES.length) } : {}),
   flagged: 0, notes_unit: PAGE.notesUnit(LIMITS.notes), ping_on: false, show_help_channels: !ADDRESSED_ONLY, show_ping_role: ROLE_PINGS,
-  setup_line: setupLine(STARTER_NOTES.length, { staffChannel: null, helpChannels: [] }), files_line: PAGE.filesUnnamed,
+  setup_line: setupLine(STARTER_NOTES.length, { staffChannel: null, helpChannels: [] }), files_line: PAGE.filesUnnamed, staff_roles_line: PAGE.staffRoles([]),
   days: [], synced: [], settings: defaultSettings,
 };
 

@@ -149,7 +149,7 @@ Methods (each needs Manage Server, asked fresh; done answers `{ done }`):
 - `helpdesk_add`: `helpdesk_new` (up to 10 rows of `title body helpdesk_also`). `faq note`, at the 250-note cap.
 - `helpdesk_settings`: `action` (save, import, reread, unsync, recheck), `part` (where, how, requests, staff), the
   part's fields (`helpdesk_helpChannels answerAddressed whenUnknown`, `topic confidence dailyAnswers perPerson`,
-  `helpdesk_staffChannel helpdesk_pingRole unknownToStaff`, `helpdesk_staffRoles timezone`), `helpdesk_channel`
+  `helpdesk_staffChannel helpdesk_pingRole unknownToStaff`, `timezone`; the staff roles are shown read only, a hand-sent `helpdesk_staffRoles` is refused), `helpdesk_channel`
   (import), `synced` (reread, unsync). /settings' own checks, each channel and role as this server's
   (`core.checkSettingIn`), all before anything is saved, then `core.setSetting` per changed key,
   then `settingsChanged` (a new help requests channel clears the old one's problems, in /settings too); staff roles and

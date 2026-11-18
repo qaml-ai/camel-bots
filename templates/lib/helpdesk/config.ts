@@ -300,6 +300,9 @@ export const PAGE = {
   notesUnit: (most: number) => `of ${most}`,
   /** A markdown line: the commands as pills (`</faq import-notes>`). */
   files: (importNotes: string, exportNotes: string) => `To import a .txt or .md file, or download every note, use </${importNotes}> or </${exportNotes}> in Discord.`,
+  /** The staff roles, read only: a markdown line of role mentions (this page doesn't save them). */
+  staffRoles: (roles: readonly string[]) => (roles.length ? `Staff roles: ${roles.map(role => `<@&${role}>`).join(" ")}.` : "Staff roles: none set.")
+    + " They are shared by every part of the bot. Change them in /settings in Discord.",
   /** The same, before the bot has run here (a new server's page can't name the commands, which depend on the bot). */
   filesUnnamed: "To import a .txt or .md file, or download every note, use the help desk's import and export commands in Discord.",
   syncedNotes: (count: number) => n(count, "note"),
@@ -409,6 +412,6 @@ export const PAGE = {
     busy: COPY.busy,
     number: (label: string) => `Write a number for ${label}.`,
     zone: "I don't know that time zone. Write one like Europe/London or America/New_York.",
-    roles: "Those staff roles didn't save. Pick them again, then save.",
+    staffRoles: "Staff roles are shared by every part of the bot. Change them in /settings in Discord.",
   },
 } as const;
