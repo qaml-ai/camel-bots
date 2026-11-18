@@ -111,8 +111,8 @@ test("a new server shows the default panel, settings and filters with one SQL re
     verification_removeAfter: 0, removeMisses: false };
   assert.deepEqual(empty, {
     waiting: 0, passed: 0, unfinished: 0, missed: 0, days: [], active: false, set_up: false,
-    setup_line: "Not set up yet. In Discord, run the verify setup command in the channel where the Verify button should go.",
-    help_line: "Staff without Manage Server use the cards and the verify commands in Discord.",
+    setup_line: "Not set up yet. In Discord, run the bot's verification setup command in the channel where the Verify button should go.",
+    help_line: "Staff without Manage Server use the cards and the bot's verification commands in Discord.",
     quiet: { raid_at: 10, young: 0, hint_line: "Raid mode turns on at 10.", start_line: mode, can_start: false },
     settings: { challenge: "emoji", question, goodAnswer: "", verification_newAccounts: 7 * DAY, checkNames: true, agreeRules: false, rules,
       review: "unsure", verification_staffYounger: 0, verification_staffRoles: [], verification_alsoGive: [], panelMessage: panelWords, beforeSetup: true,
@@ -408,4 +408,10 @@ test("Needs fixing keeps the module's own explanations and uses the page's words
   rig.exec("update core_problems set channel_id = '' where guild = ? and module = 'verification' and purpose = 'review'", A);
   const withoutChannel = (await read(rig, "overview")).problems.find((p: Args) => p.id === "review");
   assert.deepEqual(withoutChannel, { id: "review", text: PAGE.problemPost });
+
+  // A refusal core knows the kind of is said in the page's words by that kind, with no colon join.
+  rig.refuse.set(LOGS, "Missing Permissions");
+  ok(await press(rig, account(520, "Tam")));
+  assert.deepEqual((await read(rig, "overview")).problems.find((p: Args) => p.id === "log"), { id: "log", channel: LOGS, text: PAGE.problemKind.no_permission });
+  for (const words of Object.values(PAGE.problemKind)) assert.doesNotMatch(words, /: /);
 });

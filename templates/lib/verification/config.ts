@@ -395,9 +395,9 @@ const people = (count: number) => `${number(count)} ${count === 1 ? "person" : "
 export const PAGE = {
   setup: (setup: string) => `Not set up yet. Run /${setup} in Discord, in the channel where the Verify button should go.`,
   /** A new server's page, before the module's tables exist: the same steps, without the command as this bot names it. */
-  setupNew: "Not set up yet. In Discord, run the verify setup command in the channel where the Verify button should go.",
+  setupNew: "Not set up yet. In Discord, run the bot's verification setup command in the channel where the Verify button should go.",
   help: (pending: string, lookup: string) => `Staff without Manage Server use the cards, /${pending} and /${lookup}.`,
-  helpNew: "Staff without Manage Server use the cards and the verify commands in Discord.",
+  helpNew: "Staff without Manage Server use the cards and the bot's verification commands in Discord.",
   oldest: (wait: string) => `Longest wait ${wait}`,
   never: (count: number) => `${people(count)} joined in the last 7 days and never pressed Verify.`,
 
@@ -431,6 +431,13 @@ export const PAGE = {
   yourServer: "your server",
   staffRoles: "Staff roles",
   problemPost: "Discord refused the bot's message in the channel. Check the bot's permissions there, or pick another channel in Settings.",
+  /** A refused post's problem line by core's kind, in the page's words (core's own name the channel with a colon join). */
+  problemKind: {
+    not_added: "The bot isn't added to the channel. Add it there, or pick another channel in Settings.",
+    no_permission: "The bot can't post in the channel. Give its role Send Messages and Embed Links there.",
+    no_access: "The bot can't see the channel. Give its role View Channel there.",
+    gone: "The channel was deleted. Pick another one in Settings.",
+  } as Record<string, string>,
 
   tag: { left: "Left" },
   /** What each kind of event is called in Activity and a member's last 30 days, and the What filter's first choice. */

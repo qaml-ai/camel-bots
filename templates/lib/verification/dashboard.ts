@@ -142,11 +142,11 @@ async function overview(args: Args, who: PageCaller, ctx: Ctx, core: Verificatio
   });
   const initial = fieldsOf(settings, await core.staffRoles(guild), hiddenKeys(core));
   const clean = raid ? await reasonsOf(ctx, guild, [raid.reason]) : plain;
-  // The module's own problems, as /settings shows them, newest first: core's words name no channel ("the channel"), and
-  // the row's channel id is shown beside them as Discord shows a channel.
-  // A refusal of a post may quote Discord or camel: the page says it in its own words.
+  // The module's own problems, as /settings shows them, newest first, with the row's channel id shown beside them as
+  // Discord shows a channel. A refused post is said in the page's own words by its kind (core's join the channel with a
+  // colon, and an invalid or other refusal may quote Discord or camel); the module's own problems keep their words.
   const problems = (await core.problems(guild)).slice(0, 3)
-    .map(problem => ({ id: problem.purpose, text: problem.kind === "invalid" || (problem.kind === "other" && problem.channel) ? PAGE.problemPost : plain(problem.text),
+    .map(problem => ({ id: problem.purpose, text: PAGE.problemKind[problem.kind] ?? (problem.kind === "invalid" || (problem.kind === "other" && problem.channel) ? PAGE.problemPost : plain(problem.text)),
       ...(problem.channel ? { channel: problem.channel } : {}) })).filter(problem => problem.text);
   return {
     waiting, passed, missed, unfinished: unfinished?.n ?? 0, set_up: setUp, ...(!setUp ? { setup_line: PAGE.setup(core.command("setup")) } : {}),
