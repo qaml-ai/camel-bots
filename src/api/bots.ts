@@ -1051,12 +1051,16 @@ export class Bots {
     return { ...build, config, guild: { id: guild, name: guild }, generation: undefined };
   }
 
-  /** The open draft against its isolated preview database, with the same authorization and read-only runtime as pages. */
+  /**
+   * The open draft against its isolated preview database, with the same authorization and read-only runtime as pages:
+   * for its owner and a shared bot's collaborators (and its manager agent, as a brief's person), as the web's preview.
+   */
   async previewUi(user: { id: string; name: string }, bot: string, input: PreviewUiInput, draft: Draft) {
-    const { previewGeneration: generation } = await this.owned(user.id, bot);
+    const { previewGeneration: generation, owner } = await this.worked(user.id, bot);
     const revision = await this.pageRevision(bot);
+    // Builds count against the bot's owner, whoever asks, as pageBuild's do.
     const build = draft.problems.length ? { ok: false as const, problems: draft.problems }
-      : await this.pagePreviewBuild(user.id, bot, sourceHash(draft.files), generation, revision?.savedHash, draft.files);
+      : await this.pagePreviewBuild(owner, bot, sourceHash(draft.files), generation, revision?.savedHash, draft.files);
     if (!build.ok) return { mode: "browserless" as const, as: input.as ?? "owner", compileErrors: build.problems, warnings: "warnings" in build ? build.warnings ?? [] : [],
       tree: null, data: [], dataErrors: [], callErrors: [], stepErrors: [], assertions: [], pages: [], outline: "Fix the compile errors before previewing this page." };
     const loaded = await this.pageBuild(user.id, bot, true, null, { draft, build });
