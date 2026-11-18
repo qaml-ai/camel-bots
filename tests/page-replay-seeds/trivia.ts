@@ -6,6 +6,7 @@
 // real one has (fetchMember, for Give or take points' done words).
 import { RecordingDiscordHost } from "../../src/app/preview.ts";
 import type { ReplaySeed } from "../page-replay.ts";
+import type { TemplateRig } from "../template-harness.ts";
 import { ADA, BO, CHANNELS, CY, PLAYERS, seed as seedServer } from "../templates-trivia-page-seed.ts";
 
 const NAMES: Record<string, string> = {
@@ -31,7 +32,7 @@ function serverOf() {
 const seed: ReplaySeed = {
   module: "trivia",
   names: { users: PEOPLE, channels: NAMES },
-  async seed(rig) {
+  async seed(rig: TemplateRig) {
     serverOf();
     const { own } = await seedServer(rig);
     const mika = PLAYERS[0]![0];

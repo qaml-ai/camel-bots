@@ -61,7 +61,9 @@ read everything in servers the bot reached without a public link.
 
 What it asks Discord: nothing, except the Rounds tab for someone who doesn't manage the server (one read of their
 permissions, then one per channel for the first 10 channels the list would show, only while the tab is open; a manager
-asks nothing) and Give or take points (one read of the member).
+asks nothing) and Give or take points (one read of the member). A read that fails hides that channel's round. Where
+every read fails, as in a server that added the bot by its public link without allowing roles, the tab lists nothing
+and says the bot can't check.
 
 - **Leaderboard**: the board for this week, this month, all time or last week, paged with search; a manager's row
   button Change points; Points (managers): Give or take points, Reset everyone's points; How points work (a fold, built
