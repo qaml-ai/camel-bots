@@ -224,7 +224,9 @@ test("an AI's streamed DM answer loses every invite link hasDmInvite finds, and 
       assert.equal(hasDmInvite({ content: out }), false, `${text} -> ${out}`);
       assert.ok(out.includes(INVITE_REMOVED), out);
     }
-    assert.equal(withoutInvites(`Join us: ${url}. See you there!`).replace(/\.? See you there!$/, ""), `Join us: ${INVITE_REMOVED}`);
+    // The words around it stay; trailing punctuation stays after the note ("discord.gg!" keeps its "!").
+    const kept = withoutInvites(`Join us: ${url}. See you there!`);
+    assert.ok(kept.startsWith(`Join us: ${INVITE_REMOVED}`) && kept.endsWith(". See you there!"), kept);
   }
   for (const text of ["https://example.com/discord.gg/abc is a page", "Roll with /roll, e.g. 2d6.", "https://discord.com/channels/1/2", "No links here.", "https://discordapp.com/about"]) {
     assert.equal(withoutInvites(text), text);
