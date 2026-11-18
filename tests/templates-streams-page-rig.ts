@@ -1,6 +1,7 @@
-// The stream dashboard's shared seed and readers. seedServer also serves the replay mock: it needs only a
-// TemplateRig, and never calls Twitch or feeds or installs a fake on the caller's rig.
+// The stream dashboard's shared seed and readers. The replay uses the same server and rows.
 import assert from "node:assert/strict";
+import type { WireMessage } from "../src/runtime/rpc.ts";
+import type { ChannelInfo, GuildRole } from "../src/types.ts";
 import { assembleTemplate, botTs } from "../src/templates/assemble.ts";
 import { jsonValueProblem } from "../src/shared/bot-ui.ts";
 import { logEvent, logPrefix, type LogEntry } from "../templates/lib/streams/history.ts";
@@ -15,20 +16,103 @@ export type Answer = Record<string, any>;
 export const RETRO = "UCabcdefghijkl1234567890";
 export const OTHER_ALERTS = "200000000000000043", OTHER_MEMBERS = "200000000000000044";
 export const OTHER_PING = "400000000000000003";
+const OTHER_OWN_ROLE = "400000000000000005";
 export const DATA: Array<[string, Args]> = [["overview", {}], ["channels", { scope: "server" }],
   ["channels", { scope: "members" }], ["history", {}], ["preview", { part: "alerts" }]];
 
 /** The text channels these tests post in, by name: the replay seed's names for the mock's channel pickers and pills. */
 export const TEXT_CHANNELS: Readonly<Record<string, string>> = { [IDS.general]: "general", [ALERTS]: "stream-alerts", [MEMBERS]: "member-streams" };
+export const MANAGED = "400000000000000004";
+function role(id: string, name: string, mentionable = true): GuildRole {
+  return { id, name, mentionable, managed: id === MANAGED, permissions: [], color: 0, hoist: false, position: 1 };
+}
+function channels(guild: string, names: Readonly<Record<string, string>>): ChannelInfo[] {
+  return Object.entries(names).map(([id, name], position) => ({ id, guild, name, position, type: "text",
+    topic: null, category: null, overwrites: [], nsfw: false, slowmode: 0 }));
+}
+interface Server { channels: ChannelInfo[]; roles: GuildRole[] }
+interface Hosts { servers: Map<string, Server>; handles: Map<string, { id: string; title: string }> }
+const hosts = new WeakMap<TemplateRig, Hosts>();
 
-export async function pageBot(storage: "server" | "bot" = "server") {
+/** TemplateRig makes a fresh host per event and exposes no server-list or fetch fixture. Supply those replies
+ * on this rig's connection only. The harness still records the calls and enforces its caps and refusals. */
+export function streamsHosts(rig: TemplateRig): Hosts {
+  const existing = hosts.get(rig);
+  if (existing) return existing;
+  const fixture: Hosts = { handles: new Map(), servers: new Map([
+    [IDS.guildA, { channels: channels(IDS.guildA, TEXT_CHANNELS), roles: [role(PING, "Moderator"), role(QUIET, "Member", false), role(MANAGED, "Integration")] }],
+    [IDS.guildB, { channels: channels(IDS.guildB, { [OTHER_ALERTS]: "other-alerts", [OTHER_MEMBERS]: "other-members" }),
+      roles: [role(OTHER_PING, "Other pings"), role(OTHER_OWN_ROLE, "Other crew", false)] }],
+  ]) };
+  const local = fixture.servers.get(IDS.guildA)!;
+  local.channels.push({ ...local.channels[0]!, id: IDS.lounge, name: "Lounge", type: "voice" });
+  hosts.set(rig, fixture);
+  const realPool = rig.pool, close = rig.close;
+  const localPool = Object.create(realPool) as typeof realPool;
+  localPool.open = () => {
+    const guest = realPool.open(), replies = new Map<string, unknown>();
+    const { listen, send } = guest;
+    guest.listen = (receive, closed) => listen(message => {
+      const request = message as WireMessage;
+      if (request.type === "request" && request.method === "tool") {
+        const { name, args } = request.params, server = fixture.servers.get(args.guild);
+        if (server && name === "discord_list_channels") replies.set(request.id, server.channels);
+        if (server && name === "discord_list_roles") replies.set(request.id, server.roles);
+        if (server && name === "discord_get_role") replies.set(request.id, server.roles.find(role => role.id === args.role) ?? null);
+        if (name === "fetch") {
+          const url = new URL(args.url);
+          if (url.origin === "https://www.googleapis.com" && url.pathname === "/youtube/v3/channels" && url.searchParams.has("forHandle")) {
+            const found = fixture.handles.get(url.searchParams.get("forHandle")!);
+            replies.set(request.id, { status: 200, headers: {}, body: JSON.stringify({ items: found ? [{ id: found.id, snippet: { title: found.title } }] : [] }) });
+          }
+        }
+      }
+      receive(message);
+    }, closed);
+    guest.send = message => {
+      if (message.type === "response" && replies.has(message.id)) {
+        if (message.error === undefined) message = { ...message, result: JSON.stringify(replies.get(message.id)) };
+        replies.delete(message.id);
+      }
+      send(message);
+    };
+    return guest;
+  };
+  Object.assign(rig, { pool: localPool });
+  rig.close = () => { Object.assign(rig, { pool: realPool, close }); hosts.delete(rig); close.call(rig); };
+  return fixture;
+}
+
+export async function pageBot(storage: "server" | "bot" = "server", othersGuild?: string) {
   const { files, modules } = await assembleTemplate(["streams"]);
   files["bot.ts"] = botTs(modules, true, storage);
+  // This runtime doesn't supply othersServer yet. Give the real card and page handlers the flag in this guild only.
+  if (othersGuild) files["bot.ts"] += `
+const inGuild = (ctx: import("camel-bots").Ctx, guild: string | null) =>
+  guild === ${JSON.stringify(othersGuild)} ? { ...ctx, othersServer: true } : ctx;
+const interaction = bot.handlers.interaction!;
+bot.handlers.interaction = (event, ctx) => interaction(event, inGuild(ctx, event.guild));
+const add = ui.methods.streams_add!;
+const runAdd = add.run;
+add.run = (args, ctx, call) => runAdd(args, inGuild(ctx, call.guild.id), call);
+`;
   const rig = await TemplateRig.start(files, pool), twitch = new FakeTwitch(), feeds = new FakeFeeds();
+  streamsHosts(rig);
   rig.twitchApi = twitch;
   rig.feedsApi = feeds;
   ok(await rig.command("help"));
   return { rig, twitch, feeds };
+}
+
+export function seedYouTubeRows(rig: TemplateRig, count: number, guild: string = IDS.guildA) {
+  for (let i = 0; i < count; i++) addRow(rig, { platform: "youtube", key: `UC${String(i).padStart(22, "a")}` }, guild);
+}
+
+// 50 non-blocked Twitch rows, with room on both lists. A gone member still has a row but no active member link.
+export function seedTwitchShare(rig: TemplateRig) {
+  for (let i = 0; i < 24; i++) addRow(rig, { platform: "twitch", key: `staff_${i}` });
+  for (let i = 0; i < 26; i++) addRow(rig, { platform: "twitch", key: `member_${i}`, source: "member",
+    member_id: String(300000000000000100n + BigInt(i)), state: i < 24 ? "on" : "gone" });
 }
 
 export async function read(rig: TemplateRig, name: string, args: Args = {}, who: PagePerson = "owner", as: PageAs = {}): Promise<Answer> {
@@ -83,10 +167,12 @@ interface SeedOptions { now?: number; guild?: string; channel?: string; memberCh
 
 /** Twenty-five own channels, twelve members' channels (one blocked), and forty events across ten days. */
 export async function seedServer(rig: TemplateRig, guild: string = IDS.guildA, options: SeedOptions = {}) {
+  streamsHosts(rig);
   guild = options.guild ?? guild;
   ok(await rig.command("help", {}, { guild }));
-  const now = options.now ?? Date.now(), channel = options.channel ?? ALERTS, memberChannel = options.memberChannel ?? MEMBERS;
-  const pingRole = options.pingRole ?? PING, ownRole = options.ownRole ?? QUIET, prefix = options.namePrefix ?? "";
+  const now = options.now ?? Date.now(), other = guild === IDS.guildB;
+  const channel = options.channel ?? (other ? OTHER_ALERTS : ALERTS), memberChannel = options.memberChannel ?? (other ? OTHER_MEMBERS : MEMBERS);
+  const pingRole = options.pingRole ?? (other ? OTHER_PING : PING), ownRole = options.ownRole ?? (other ? OTHER_OWN_ROLE : QUIET), prefix = options.namePrefix ?? "";
   const name = (text: string) => prefix + text;
   const alert = (n: number) => String(800000000000000000n + BigInt(guild.slice(-3)) * 1000n + BigInt(n));
   const settings = { channel, pingRole, memberAdds: true, memberChannel, memberTopic: "Minecraft on our server" };
@@ -121,6 +207,7 @@ export async function seedServer(rig: TemplateRig, guild: string = IDS.guildA, o
     ["ollie_orbits", "Ollie Orbits"], ["piper_puzzles", "Piper Puzzles"], ["rae_racing", "Rae Racing"], ["sage_stories", "Sage Stories"],
   ];
   for (const [i, [key, shown]] of creators.entries()) add({ platform: "twitch", key: key!, name: shown!, ...(i === 0 ? { state: "gone" } : {}) });
+  const ari = own.find(row => row.key === "ari_afterhours")!;
   const cy = add({ platform: "twitch", key: "cy_mines", name: "Cy Mines", source: "member", member_id: IDS.cy,
     started_at: now - 5 * HOUR, ended_at: now - 4 * HOUR });
   const bo = add({ platform: "twitch", key: "bo_blocks", name: "Bo Blocks", source: "member", member_id: IDS.bo, skipped: "topic" });
@@ -137,10 +224,11 @@ export async function seedServer(rig: TemplateRig, guild: string = IDS.guildA, o
     entry(retro, "video", now - 3 * HOUR, { title: "Saving a Game Boy with a broken screen", url: "https://www.youtube.com/watch?v=retrorepair", channel, alert: alert(3) }),
     entry(cy, "ended", now - 4 * HOUR, { ms: HOUR, title: "Building the community mine", game: "Minecraft" }),
     entry(cy, "live", now - 5 * HOUR, { title: "Building the community mine", game: "Minecraft", channel: memberChannel, alert: alert(4) }),
-    entry(bo, "held", now - 6 * HOUR, { why: "topic" }),
+    entry(bo, "held", now - 6 * HOUR, { why: "topic", title: "Climbing the mountain", game: "Celeste" }),
     entry(kim, "ended", now - DAY, { ms: 192 * 60_000, title: kim.title!, game: kim.game! }),
     entry(kim, "live", kim.started_at!, { title: kim.title!, game: kim.game!, channel: memberChannel, alert: kim.alert_id! }),
     entry(lee, "gone", now - 2 * DAY), entry(nova, "failed", now - 3 * DAY + HOUR, { why: "no_permission", channel }),
+    entry(ari, "failed", now - 3 * DAY, { why: "no_permission", channel }),
     entry(nova, "ended", now - 3 * DAY, { ms: 2 * HOUR, title: nova.title!, game: nova.game! }),
     entry(nova, "live", nova.started_at!, { title: nova.title!, game: nova.game!, channel, alert: alert(5) }),
     entry(retro, "video", now - 4 * DAY, { short: true, title: "One minute soldering tip", channel, alert: alert(6), url: "https://www.youtube.com/shorts/soldertip" }),

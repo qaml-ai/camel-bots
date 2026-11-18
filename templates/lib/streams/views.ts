@@ -317,7 +317,7 @@ export const PAGE = {
     unsafe: "Its title or channel name looked against the rules here.",
     topic: "It didn't seem to fit the server's topic. If it does, change Only members' streams about in Settings.",
     mature: "Twitch marks it for mature audiences, and this server doesn't post those. Turn on Members' 18+ streams in Settings to post these.",
-    role: "They don't have the role this server needs for it. Give them the role, or change Who may link their own in Settings.",
+    role: "They don't have the role this server needs for it. Give them the role, or change Who may link their own with the bot's settings command in Discord.",
   } as Readonly<Record<string, string>>,
   heldLine: (why: string) => `Their last stream wasn't posted. ${PAGE.held[why] ?? ""}`.trim(),
   /** A member's channel staff removed: blocked from when they did, until the daily sweep deletes it (BLOCK_MS). */

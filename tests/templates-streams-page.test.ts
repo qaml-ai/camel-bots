@@ -8,9 +8,8 @@ import { checkBotClean, components, type Checked } from "./template-harness.ts";
 import { dashboardUi } from "../templates/lib/streams/dashboard.ts";
 import { SETTINGS } from "../templates/lib/streams/settings.ts";
 import { setupCard } from "../templates/lib/streams/views.ts";
-import { lengthText } from "../templates/lib/streams/links.ts";
 import { logPrefix } from "../templates/lib/streams/history.ts";
-import { ALERTS, DATA, DAY, HOUR, IDS, MEMBERS, PAGE, PING, QUIET, TemplateRig, logEntry, ok, pageBot, pool, read, seedServer, setStreams, skip, type Answer } from "./templates-streams-page-rig.ts";
+import { addRow, ALERTS, DATA, DAY, HOUR, IDS, MEMBERS, PAGE, PING, QUIET, TemplateRig, logEntry, ok, pageBot, pool, read, seedServer, setStreams, skip, type Answer } from "./templates-streams-page-rig.ts";
 
 const options = { skip, timeout: 300_000 };
 const opened: TemplateRig[] = [];
@@ -82,20 +81,20 @@ test("the streams bot and page check with no problems or warnings", options, asy
   assert.deepEqual([checked.problems, checked.warnings], [[], []]);
 });
 
-test("the compiled page has 108 parts, seven fetches in order, five methods and order 50, within the page byte limits", options, async () => {
+test("the compiled page has 117 parts, seven fetches in order, five methods and order 50, within the page byte limits", options, async () => {
   const { page, files } = await compiled();
   const parts: Record<string, number> = {};
   for (const node of nodes(page.root)) parts[node.t] = (parts[node.t] ?? 0) + 1;
   const fetches = page.data.map(fetch => [fetch.name, Object.fromEntries(Object.entries(fetch.args).map(([key, value]) => [key, shown(value)]))]);
   const treeBytes = Buffer.byteLength(JSON.stringify(page)), sourceBytes = Buffer.byteLength(files["ui/streams.tsx"]!);
   console.log(JSON.stringify({ streamsPage: { parts, fetches, treeBytes, sourceBytes } }));
-  assert.deepEqual(parts, { Page: 1, Section: 19, Stat: 4, List: 3, Text: 30, Button: 6, Person: 4, Tag: 4, DiscordLink: 4, Tabs: 1, Tab: 4, Field: 18, Table: 2, Form: 3, Message: 3, Window: 2 });
-  assert.equal(Object.values(parts).reduce((sum, n) => sum + n, 0), 108);
+  assert.deepEqual(parts, { Page: 1, Section: 22, Stat: 4, List: 3, Text: 36, Button: 6, Person: 4, Tag: 4, DiscordLink: 4, Tabs: 1, Tab: 4, Field: 18, Table: 2, Form: 3, Message: 3, Window: 2 });
+  assert.equal(Object.values(parts).reduce((sum, n) => sum + n, 0), 117);
   assert.deepEqual([page.access, lit(page.title), page.order], ["guildAdmin", "Stream alerts", 50]);
   assert.deepEqual(fetches, [
     ["streams_overview", {}], ["streams_channels", { scope: "server", show: "all", page: 1, limit: 25 }],
     ["streams_channels", { scope: "members", show: "all", page: 1, limit: 25 }], ["streams_history", { show: "all", page: 1, limit: 25 }],
-    ["streams_preview", { part: "alerts" }], ["streams_preview", { id: "row.id" }], ["streams_preview", { id: "row.id" }],
+    ["streams_preview", { part: "alerts" }], ["streams_preview", { id: "row.id" }], ["streams_preview", { id: "row.id", form: true }],
   ]);
   assert.deepEqual([...page.methods].sort(), ["streams_add", "streams_edit", "streams_remove", "streams_run", "streams_settings"]);
   assert.ok(treeBytes <= PAGE_LIMITS.treeBytes && sourceBytes <= PAGE_LIMITS.sourceBytes, `${treeBytes} / ${sourceBytes}`);
@@ -103,6 +102,30 @@ test("the compiled page has 108 parts, seven fetches in order, five methods and 
   const troubleTile = [...nodes(page.root)].find(node => node.t === "Stat" && lit(node.p?.label) === "Needs a look")!;
   assert.deepEqual(channelTab.p?.count, { data: 0, path: ["own_trouble"] });
   assert.deepEqual(troubleTile.p?.value, { data: 0, path: ["trouble"] });
+});
+
+test("the notice and channel windows put actions beside their rows", options, async () => {
+  const { page } = await compiled(), parts = [...nodes(page.root)];
+  const list = (field: string) => parts.find(node => node.t === "List" && node.p?.of && "data" in node.p.of && node.p.of.path[0] === field)!;
+  const testAlert = [...nodes(list("notices"))].find(node => node.t === "Button");
+  assert.equal(lit(testAlert?.p?.label), "Test alert");
+  assert.deepEqual(testAlert?.p?.when, { row: ["can_test"] });
+  assert.deepEqual(testAlert?.p?.args, { args: { action: { lit: "test" } } });
+  const live = [...nodes(list("live_now"))].filter(node => node.t === "Text").flatMap(node => node.c ?? []);
+  assert.ok(live.some(value => "row" in value && Array.isArray(value.row) && value.row[0] === "live_line"));
+  const window = parts.find(node => node.t === "Window" && lit(node.p?.id) === "channel")!;
+  const form = [...nodes(window)].find(node => node.t === "Form");
+  assert.deepEqual(form?.p?.args, { args: { id: { row: ["id"] }, form: { lit: true } } });
+  const fold = [...nodes(window)].find(node => node.t === "Section" && lit(node.p?.title) === "Remove channel")!;
+  assert.equal(lit(fold.p?.fold), true);
+  assert.ok((fold.c ?? []).filter(isPageNode).some(node => node.t === "Button" && lit(node.p?.label) === "Remove channel"));
+  const table = parts.find(node => node.t === "Table" && lit(node.p?.opens) === "member");
+  const columns = lit(table?.p?.columns) as Array<{ key: string }>;
+  assert.deepEqual(columns.map(col => col.key), ["member", "status", "name", "last_at"]);
+  const member = parts.find(node => node.t === "Window" && lit(node.p?.id) === "member")!;
+  const quote = [...nodes(member)].find(node => node.t === "Text" && lit(node.p?.quote));
+  assert.deepEqual(quote?.c, [{ row: ["held_title"] }]);
+  assert.ok(parts.some(node => node.t === "Text" && node.c?.some(child => "data" in child && child.path[0] === "own_ping_line")));
 });
 
 test("every Settings label and select choice is the setting's own, and the shared button labels appear on the setup card", options, async () => {
@@ -113,17 +136,45 @@ test("every Settings label and select choice is the setting's own, and the share
     ended: "ended", shorts: "shorts", memberAdds: "memberAdds", memberTopic: "memberTopic", memberMature: "memberMature" };
   for (const [key, setting] of Object.entries(SETTINGS)) {
     const field = fields.get(names[key as keyof typeof SETTINGS]);
+    if (key === "memberRole") {
+      assert.equal(field, undefined);
+      continue;
+    }
     assert.ok(field, key);
     assert.equal(lit(field.p?.label), setting.label, key);
     if (setting.kind === "choice") assert.deepEqual(lit(field.p?.choices), Object.entries(setting.choices).map(([value, label]) => ({ label, value })));
   }
-  assert.equal([...fields.values()].filter(node => lit(node.p?.type) === "select").length, 1);
+  assert.deepEqual([...fields.keys()].filter(key => lit(fields.get(key)?.p?.type) === "select"), ["pingMode", "ended"]);
+  assert.deepEqual(lit(fields.get("streams_ping_role")?.p?.showIf), { key: "pingMode", equals: "role" });
+  assert.deepEqual(lit(fields.get("pingMode")?.p?.choices), [{ label: "A role", value: "role" }, { label: "No role", value: "none" }]);
   const card = setupCard({ rows: [], channel: ALERTS, memberChannel: MEMBERS, pingRole: null, memberAdds: true, problems: [], names: new Map(), everyone: false, settingsCommand: "/settings", joinRole: null });
   const labels = components(card).map(part => part.label);
   for (const label of ["Add channels", "Test alert", "Make a ping role"]) {
     assert.ok(labels.includes(label));
     assert.ok([...nodes(page.root)].some(node => node.t === "Button" && lit(node.p?.label) === label));
   }
+});
+
+test("members' settings show Who may link their own as a role or Anyone beside the form", options, async () => {
+  const { page } = await compiled();
+  const section = [...nodes(page.root)].find(node => node.t === "Section" && lit(node.p?.title) === "Members' channels");
+  assert.ok(section);
+  const parts = (section.c ?? []).filter(isPageNode);
+  const form = parts.find(node => node.t === "Form");
+  assert.ok(form);
+  assert.deepEqual(form.p?.args, { args: { part: { lit: "members" } } });
+  assert.deepEqual((form.c ?? []).filter(isPageNode).map(field => lit(field.p?.name)),
+    ["memberAdds", "streams_member_channel", "memberTopic", "memberMature"]);
+  const facts = parts.filter(node => node.t === "Section" && lit(node.p?.title) === SETTINGS.memberRole.label && lit(node.p?.fact));
+  const role = { data: 0, path: ["member_role"] };
+  assert.deepEqual(facts.map(node => node.p?.when), [role, { data: 0, path: ["member_role_anyone"] }]);
+  const [roleText, anyone] = facts.flatMap(node => (node.c ?? []).filter(isPageNode));
+  assert.equal(lit(roleText?.p?.format), "role");
+  assert.deepEqual(roleText?.c, [role]);
+  assert.deepEqual(anyone?.c, [{ lit: "Anyone" }]);
+  const hint = parts.find(node => node.t === "Text" && node.c?.some(child => "lit" in child &&
+    child.lit === "Change this with the bot's settings command in Discord, which also allows Twitch subscriber and booster roles."));
+  assert.deepEqual(hint?.p?.when, { data: 0, path: ["member_adds"] });
 });
 
 test("a member gets no page while managers and the owner keep every fetch, method and populated Window", options, async () => {
@@ -154,7 +205,7 @@ test("before any tables exist every handler returns its declared empty, fitting 
   }
 });
 
-test("the shared replay seed works on a plain rig without fakes and supplies 25 own channels, 12 member rows and 40 events", options, async () => {
+test("the shared replay seed needs no Twitch or feeds and supplies 25 own channels, 12 member rows and 40 events", options, async () => {
   const rig = await TemplateRig.start(["streams"], pool); opened.push(rig);
   assert.deepEqual([rig.twitchApi, rig.feedsApi], [undefined, undefined]);
   const seed = await seedServer(rig);
@@ -166,21 +217,34 @@ test("the shared replay seed works on a plain rig without fakes and supplies 25 
   await read(rig, "overview");
 });
 
-test("the overview pins every tile, notice in row order, made role, panel instructions, live row and saved settings", options, async () => {
+test("the overview shows grouped notices, room, ping settings and time live", options, async () => {
   const { rig, now, ids, settings, alert } = await board();
   assert.deepEqual(await read(rig, "overview"), {
-    own: 25, own_max: 25, members: 11, members_max: 25, live: 1, trouble: 4, own_trouble: 4, held: 1,
-    own_hint: "of 25", members_hint: "of 25", twitch_on: true, member_adds: true, can_make_role: false,
-    // Nova's last alert didn't post, which a test can prove fixed; the server follows 25, the most it can.
-    can_test: true, full: true, full_line: PAGE.full, members_line: PAGE.membersOn,
-    notices: [{ id: `row:${ids.pixel}`, line: PAGE.feedQuiet("Pixel Workshop", 3) }, { id: "row:twitch:hazel_draws", line: PAGE.gone("Hazel Draws") },
-      { id: `row:${ids.lee}`, line: PAGE.gone("Lee Builds") }, { id: `row:${ids.nova}`, line: PAGE.failed("Nova Speedruns", "no_permission"), channel_id: ALERTS }],
-    role_line: PAGE.madeRole, panel_line: PAGE.panel("setup"),
-    live_now: [{ id: ids.sam, name: "Sam Plays", detail: "Twitch", title: "Ranked grind with viewers | !discord", game: "VALORANT", started_at: now - 2 * HOUR, alert_channel: ALERTS, alert_id: alert(1) }],
+    own: 25, own_max: 25, members: 11, members_max: 25, live: 1, trouble: 4, own_trouble: 5, held: 1,
+    own_hint: "of 25", members_hint: "of 25", twitch_on: true, member_adds: true, member_role_anyone: true, can_make_role: false,
+    full: true, room_line: PAGE.full, members_line: PAGE.membersOn, ping_mode: "role", own_ping_line: PAGE.ownPing(1),
+    notices: [{ id: `row:${ids.pixel}`, line: PAGE.feedQuiet("Pixel Workshop", 3) },
+      { id: `failed:${ALERTS}:no_permission`, line: PAGE.failed(["Ari After Hours", "Nova Speedruns"], 0, "no_permission", { test: true, pick: "alerts" }), channel_id: ALERTS, can_test: true },
+      { id: "row:twitch:hazel_draws", line: PAGE.gone("Hazel Draws") }, { id: `row:${ids.lee}`, line: PAGE.gone("Lee Builds") }],
+    panel_line: PAGE.panel("setup"),
+    live_now: [{ id: ids.sam, name: "Sam Plays", detail: "Twitch", title: "Ranked grind with viewers | !discord", game: "VALORANT", started_at: now - 2 * HOUR,
+      live_line: "Live for 2 hours", alert_channel: ALERTS, alert_id: alert(1) }],
     settings: { liveMessage: SETTINGS.liveMessage.default, videoMessage: SETTINGS.videoMessage.default, ended: "edit", quietFor: 2 * HOUR,
       shorts: false, memberMature: false, ...settings },
   });
   assert.deepEqual(rig.runs.at(-1)!.calls, []);
+});
+
+test("Add channels shows how many more fit", options, async () => {
+  const { rig } = await start();
+  for (let n = 1; n <= 24; n++) {
+    addRow(rig, { platform: "twitch", key: `stream_${n}` });
+    if ([15, 16, 24].includes(n)) {
+      const overview = await read(rig, "overview");
+      assert.equal(overview.full, false);
+      assert.equal(overview.room_line, n === 15 ? undefined : PAGE.room(25 - n));
+    }
+  }
 });
 
 test("the named channels and members answer field by field, including gone, failed, quiet, held and blocked rows", options, async () => {
@@ -194,7 +258,7 @@ test("the named channels and members answer field by field, including gone, fail
     base(ids.sam, "Sam Plays", { status: "Live", status_tone: "danger", live: true, last_at: now - 2 * HOUR, title: "Ranked grind with viewers | !discord", game: "VALORANT", alert_channel: ALERTS, alert_id: alert(1) }),
     base(ids.kim, "Kim Cooks", { post_channel: MEMBERS, ping_role: QUIET, last_at: now - DAY, alert_channel: MEMBERS, alert_id: alert(2) }),
     base(ids.lee, "Lee Builds", { status: "Needs a look", status_tone: "warning", trouble_line: PAGE.gone("Lee Builds") }),
-    base(ids.nova, "Nova Speedruns", { status: "Needs a look", status_tone: "warning", last_at: now - 3 * DAY, trouble_line: PAGE.failed("Nova Speedruns", "no_permission") }),
+    base(ids.nova, "Nova Speedruns", { status: "Needs a look", status_tone: "warning", last_at: now - 3 * DAY, trouble_line: PAGE.failed(["Nova Speedruns"], 0, "no_permission", { test: true, pick: "alerts" }) }),
     { id: ids.pixel, key: ids.pixel.split(":")[1], name: "Pixel Workshop", platform: "youtube", platform_name: "YouTube", handle_line: "YouTube channel",
       status: "Needs a look", status_tone: "warning", post_channel: ALERTS, ping_role: PING, live: false, trouble_line: PAGE.feedQuiet("Pixel Workshop", 3), message_hint: PAGE.messageHint.youtube },
   ];
@@ -202,14 +266,14 @@ test("the named channels and members answer field by field, including gone, fail
   const member = (id: string, name: string, user: string, more: Answer = {}) => ({ id, key: id.split(":")[1], name, platform: "twitch", platform_name: "Twitch",
     handle_line: `twitch.tv/${id.split(":")[1]}`, status: "Posting", status_tone: "success", post_channel: MEMBERS, member: user, member_id: user, ...more });
   assert.deepEqual(members.find(row => row.id === ids.cy), member(ids.cy, "Cy Mines", IDS.cy, { last_at: now - 4 * HOUR }));
-  assert.deepEqual(members.find(row => row.id === ids.bo), member(ids.bo, "Bo Blocks", IDS.bo, { status: PAGE.heldTag.topic, status_tone: "warning", held_line: PAGE.heldLine("topic") }));
-  const blocked = member(ids.blocked, "Dee Digs", "300000000000000004", { status: "Blocked", status_tone: "muted", blocked: true, blocked_line: PAGE.blockedLine });
+  assert.deepEqual(members.find(row => row.id === ids.bo), member(ids.bo, "Bo Blocks", IDS.bo, { status: PAGE.heldTag.topic, status_tone: "warning", held_line: PAGE.heldLine("topic"), held_title: "Climbing the mountain" }));
+  const blocked = member(ids.blocked, "Dee Digs", "300000000000000004", { status: "Blocked", status_tone: "muted", blocked: true, blocked_line: PAGE.blockedLine(89) });
   assert.deepEqual(members.find(row => row.id === ids.blocked), blocked);
 });
 
 test("both channel scopes and History page, filter and search with exact totals and rows", options, async () => {
   const { rig, history, ids } = await board();
-  for (const [scope, show, total] of [["server", "all", 25], ["server", "twitch", 23], ["server", "youtube", 2], ["server", "trouble", 4],
+  for (const [scope, show, total] of [["server", "all", 25], ["server", "twitch", 23], ["server", "youtube", 2], ["server", "trouble", 5],
     ["members", "all", 12], ["members", "held", 1], ["members", "blocked", 1]] as const) {
     const full = await read(rig, "channels", { scope, show, limit: 50 });
     assert.equal(full.total, total, `${scope} ${show}`);
@@ -226,15 +290,23 @@ test("both channel scopes and History page, filter and search with exact totals 
   const tones = { live: "success", ended: "muted", video: "success", held: "warning", failed: "danger", gone: "warning", back: "success", renamed: "default" };
   const expected = history.map(entry => ({ id: entry.id, at: entry.at, kind: entry.kind, tag: PAGE.tag[entry.short ? "short" : entry.kind], tone: tones[entry.kind], name: entry.name,
     detail: entry.member ? PAGE.memberDetail : PAGE.platform[entry.platform],
-    line: entry.kind === "live" ? PAGE.wentLive(entry.game ?? "") : entry.kind === "ended" ? PAGE.ended(lengthText(entry.ms!)) : entry.kind === "video" ? PAGE.video(!!entry.short)
-      : entry.kind === "held" ? PAGE.heldEntry(entry.why!) : entry.kind === "failed" ? PAGE.failedEntry(entry.why!) : entry.kind === "gone" ? PAGE.goneEntry : entry.kind === "back" ? PAGE.backEntry : PAGE.renamed(entry.from!),
-    ...(["live", "ended", "video"].includes(entry.kind) && entry.title ? { title: entry.title } : {}), ...(entry.kind === "failed" ? { channel_id: entry.channel } : {}),
+    line: entry.kind === "live" ? PAGE.wentLive(entry.game ?? "") : entry.kind === "ended" ? PAGE.ended(PAGE.length(entry.ms!)) : entry.kind === "video" ? PAGE.video(!!entry.short)
+      : entry.kind === "held" ? PAGE.heldEntry(entry.why!, entry.game ?? "") : entry.kind === "failed" ? PAGE.failedEntry(entry.why!) : entry.kind === "gone" ? PAGE.goneEntry : entry.kind === "back" ? PAGE.backEntry : PAGE.renamed(entry.from!),
+    ...(["live", "ended", "video", "held"].includes(entry.kind) && entry.title ? { title: entry.title } : {}), ...(entry.kind === "failed" ? { channel_id: entry.channel } : {}),
     ...(["live", "video"].includes(entry.kind) && entry.alert ? { alert_channel: entry.channel, alert_id: entry.alert } : {}) }));
-  assert.deepEqual(await read(rig, "history", { limit: 50 }), { rows: expected, total: 40 });
+  const all = await read(rig, "history", { limit: 50 });
+  assert.deepEqual(all, { rows: expected, total: 40 });
+  const held = all.rows.find((row: Answer) => row.kind === "held");
+  assert.ok(held, "the seeded history includes Bo's held stream");
+  assert.equal(held.title, "Climbing the mountain");
+  assert.match(held.line, /^A stream in Celeste was held back\./);
   for (const [show, included] of Object.entries(kinds)) {
     const wanted = expected.filter(row => included.includes(row.kind));
     for (let page = 1; page <= Math.ceil(wanted.length / 2) + 1; page++) assert.deepEqual(await read(rig, "history", { show, limit: 2, page }), { rows: wanted.slice((page - 1) * 2, page * 2), total: wanted.length });
   }
+  assert.ok(expected.some(row => row.line === "The stream ended after 1 hour."));
+  assert.ok(expected.some(row => row.line === "The stream ended after 3 hours 12 minutes."));
+  assert.ok(expected.some(row => row.kind === "live" && row.tag === "Went live"));
   const pasta = expected.filter(row => row.title === "Sunday pasta from scratch");
   assert.deepEqual(await read(rig, "history", { q: "PASTA" }), { rows: pasta, total: 2 });
   for (const [handler, args] of [["history", { q: "' OR 1=1 --" }], ["channels", { scope: "server", q: "%" }]] as const) {
@@ -252,8 +324,11 @@ test("previews draw saved Twitch and YouTube messages, refuse member and foreign
   assert.equal(firstText(kim.preview), `<@&${QUIET}> Kim Cooks is cooking! Sunday pasta from scratch`);
   assert.deepEqual([kim.post_channel, kim.ping_role, kim.message], [MEMBERS, QUIET, "{ping} {name} is cooking! {title}"]);
   assert.match(JSON.stringify(kim.last), /was live/);
+  assert.equal(sam.message, SETTINGS.liveMessage.default);
+  assert.equal(firstText((await read(rig, "preview", { id: ids.kim, form: true })).preview), `<@&${PING}> **Kim Cooks** is live on Twitch!`);
   const video = await read(rig, "preview", { id: ids.retro });
   assert.equal(video.preview.content, `<@&${PING}> **Retro Repair Shop** posted a new video!\nhttps://www.youtube.com/channel/${ids.retro.split(":")[1]}`);
+  assert.equal(video.message, SETTINGS.videoMessage.default);
   assert.equal(video.last_line, "Last video: Saving a Game Boy with a broken screen");
   for (const id of [ids.cy, ids.blocked, "twitch:only_elsewhere", "wrong:id"]) assert.deepEqual(await read(rig, "preview", { id }), { found: false });
   assert.equal(firstText((await read(rig, "preview", { id: ids.sam, streams_ping: QUIET, message: "x {name}" })).preview), "x Sam Plays");
@@ -274,13 +349,15 @@ test("real core problems come first in Needs a look, each with its channel, a li
   ok(await rig.click("streams:test"));
   const withTest = await read(rig, "overview");
   // The server's own problems come first, each with the channel it is about.
-  assert.deepEqual(withTest.notices[0], { id: "problem:test", line: PAGE.postProblem("test", "no_permission"), channel_id: ALERTS });
+  assert.deepEqual(withTest.notices[0], { id: "problem:test", line: PAGE.postProblem("test", "no_permission", "", { test: true, pick: "alerts" }), channel_id: ALERTS, can_test: true });
   assert.deepEqual(rig.runs.at(-1)!.calls, []);
-  assert.equal(withTest.trouble, 5); assert.equal(withTest.own_trouble, 4);
+  assert.equal(withTest.trouble, 5); assert.equal(withTest.own_trouble, 5);
   rig.execIn(IDS.guildA, "delete from core_problems where purpose = 'test'");
   ok(await rig.click("streams:who", { values: [QUIET] }));
   const withRole = await read(rig, "overview");
   assert.equal(withRole.notices[0].id, "problem:ping-role");
+  assert.equal(withRole.role_line, PAGE.pickedRole);
+  assert.equal(withRole.panel_line, undefined);
   assert.match(withRole.notices[0].line, /can't be pinged by bots\. In Server Settings, Roles, .+, turn on Allow anyone to @mention this role\.$/);
   assert.doesNotMatch(lines(withRole), /⚠|\*\*|→|<@&/);
   assert.deepEqual(rig.runs.at(-1)!.calls, []);
@@ -288,10 +365,10 @@ test("real core problems come first in Needs a look, each with its channel, a li
   setStreams(rig, { pingRole: null });
   twitch.know("nova_speedruns").goLive("nova_speedruns", { id: "new-failed", title: "New run" });
   ok(await rig.twitch("online", "nova_speedruns", { id: "new-failed", name: "Nova Speedruns", title: "New run" }));
-  assert.ok(!lines(await read(rig, "overview")).includes(PAGE.postProblem("live", "no_permission")));
+  assert.ok(!lines(await read(rig, "overview")).includes(PAGE.postProblem("live", "no_permission", "", { test: true, pick: "alerts" })));
   rig.execIn(null, "delete from kv where key like ? and json_extract(value, '$.kind') = 'failed'", `${logPrefix(IDS.guildA)}%`);
   const withoutRow = await read(rig, "overview");
-  assert.ok(withoutRow.notices.some((notice: Answer) => notice.line === PAGE.postProblem("live", "no_permission")));
+  assert.ok(withoutRow.notices.some((notice: Answer) => notice.line === PAGE.postProblem("live", "no_permission", "", { test: true, pick: "alerts" })));
   assert.deepEqual(rig.runs.at(-1)!.calls, []);
 });
 
@@ -306,6 +383,16 @@ test("a stranger's name, title and game lose controls, bidi marks, mentions and 
   const dirty = "hi\u0000\u202E <@&123456789012345678> @everyone **bold** 123456789012345678";
   rig.execIn(null, "update streams_channels set name = ?, title = ?, game = ? where key = 'sam_plays'", dirty, dirty, dirty);
   await logEntry(rig, IDS.guildA, { at: Date.now(), kind: "live", platform: "twitch", key: "sam_plays", name: dirty, title: dirty, game: dirty });
+  const unsafe = addRow(rig, { key: "unsafe_member", platform: "twitch", source: "member", member_id: IDS.ada, skipped: "unsafe", title: "Hidden title" });
+  await logEntry(rig, IDS.guildA, { at: Date.now(), kind: "held", platform: "twitch", key: unsafe.key, name: unsafe.name, member: true,
+    why: "unsafe", title: "Hidden title", game: dirty });
+  const [member] = (await read(rig, "channels", { scope: "members", q: unsafe.key })).rows;
+  const [held] = (await read(rig, "history", { show: "held", q: unsafe.key })).rows;
+  assert.equal(member.status, PAGE.heldTag.unsafe);
+  assert.equal(held.kind, "held");
+  assert.equal(member.held_title, undefined);
+  assert.equal(held.title, undefined);
+  assert.ok(!JSON.stringify([member, held]).includes("Hidden title"));
   const answers = [await read(rig, "overview"), await read(rig, "channels", { scope: "server", q: "sam_plays" }), await read(rig, "history", { q: "sam_plays" }), await read(rig, "preview", { id: ids.sam })];
   // A stranger's own words stay as written (**bold**, @everyone): on the page they are plain text that formats and pings nothing.
   for (const answer of answers) for (const [path, words] of plainFields(answer)) {

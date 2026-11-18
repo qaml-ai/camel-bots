@@ -6,6 +6,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { IDS, lastMessage, textOf, type Run } from "./template-harness.ts";
+import { pageBot, RETRO, seedTwitchShare, seedYouTubeRows } from "./templates-streams-page-rig.ts";
 import {
   addChannels, addRow, ALERTS, answer, bareBot, bo, cy, DAY, edits, events, feedUrl, fireAll, held, HOUR, kv, MEMBERS, mentions, ok, PING,
   pool, problems, QUIET, rowFor, rows, sent, sends, setStreams, setup, skip, streamsBot, streamsFiles, streamsSettings, sweep, timers,
@@ -129,6 +130,55 @@ test("5. A YouTube channel is added by one read of its uploads feed and one watc
     const gone = await addChannels(rig, ["youtube.com/channel/UCnope"]);
     assert.match(answer(gone), /I can't find that YouTube channel\. Paste its link, like youtube\.com\/channel\/UC…/);
     assert.equal(rowFor(rig, "youtube", "UCnope"), undefined);
+  } finally { rig.close(); }
+});
+
+test("Add channels stops at ten YouTube channels in someone else's server, including during one form", { skip, timeout: 120_000 }, async () => {
+  const { rig, feeds } = await pageBot("server", IDS.guildA);
+  try {
+    seedYouTubeRows(rig, 9);
+    feeds.serve(YT).serve(feedUrl(RETRO));
+    const limit = "This server follows 10 YouTube channels, the most the bot's owner allows here. Remove one first.";
+    const batch = answer(await addChannels(rig, [UC, RETRO]));
+    assert.ok(batch.includes(limit), batch);
+    assert.equal(rows(rig).length, 10);
+    assert.equal(rowFor(rig, "youtube", UC)?.source, "staff");
+    assert.equal(rowFor(rig, "youtube", RETRO), undefined);
+    assert.equal(answer(await addChannels(rig, [RETRO])), limit);
+    assert.deepEqual(feeds.reads, [YT]);
+    assert.deepEqual(feeds.watches, [YT]);
+
+    seedYouTubeRows(rig, 10, IDS.guildB);
+    ok(await addChannels(rig, [RETRO], { guild: IDS.guildB, channel: OTHER }));
+    assert.equal(rowFor(rig, "youtube", RETRO, IDS.guildB)?.source, "staff");
+    assert.equal(rows(rig, IDS.guildB).length, 11);
+  } finally { rig.close(); }
+});
+
+test("at fifty Twitch channels Add channels and Link my channel refuse, and a blocked row frees a slot", { skip, timeout: 120_000 }, async () => {
+  const { rig, twitch } = await pageBot("server", IDS.guildA);
+  try {
+    seedTwitchShare(rig);
+    setStreams(rig, { memberAdds: true });
+    twitch.know("bo_live");
+    assert.equal(answer(await addChannels(rig, ["bo_live"])),
+      "This server follows 50 Twitch channels, the most the bot's owner allows here. Remove one first.");
+    ok(await rig.click("streams:link", { user: bo }));
+    const link = () => rig.click("streams:linkform", { user: bo, modal: "streams-link", fields: { link: "bo_live" } });
+    assert.equal(answer(await link()), "This server follows as many Twitch channels as the bot's owner allows here. Ask the staff.");
+    assert.equal(kv(rig, `streams:proof:${IDS.guildA}:${IDS.bo}`), undefined);
+    assert.equal(rowFor(rig, "twitch", "bo_live"), undefined);
+    assert.deepEqual(twitch.calls, []);
+
+    ok(await rig.click("streams:remove", { values: ["twitch:member_0"] }));
+    assert.equal(rowFor(rig, "twitch", "member_0")?.state, "blocked");
+    const proof = said(ok(await link()));
+    const code = /Add \*\*(cb-[A-Z0-9]{5})\*\*/.exec(proof)?.[1];
+    assert.ok(code, proof);
+    twitch.know("bo_live", { description: code });
+    ok(await rig.click("streams:proof", { user: bo }));
+    assert.equal(rowFor(rig, "twitch", "bo_live")?.member_id, IDS.bo);
+    assert.equal(rows(rig).filter(row => row.state !== "blocked").length, 50);
   } finally { rig.close(); }
 });
 

@@ -115,7 +115,7 @@ members' streams about, Members' 18+ streams. The four members' settings hide wh
   and one `ctx.decide` call per members' go-live (about 0.3 s and about $0.00001; it has its own $0.25 a day first,
   then the bot's AI budget). Out of budget, busy, or no answer: the alert posts without the title, the topic check
   passes, and the log says which. Alerts never wait for the AI.
-- **Size**: the module's own code is **126.1 KB** (129,128 bytes, about 45 KB of it the dashboard and its log) bundled with every
+- **Size**: the module's own code is **136.0 KB** (139,302 bytes, the dashboard and its log among it) bundled with every
   core helper, against the tier-3 target of 120 KB and the 300 KB ceiling (streams.md section 14 says what to cut
   first: the topic check, `YOUTUBE_KEY` @names, Shorts, members' channels).
 

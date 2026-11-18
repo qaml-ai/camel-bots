@@ -283,7 +283,7 @@ export async function runTest(ctx: Ctx, core: StreamsCore, guild: string): Promi
   };
   const { alerts, members } = await testChannels(ctx, guild, settings);
   // Members' alerts post in the alerts channel when they have none of their own: one test there proves both.
-  const shared = TWITCH && settings.memberAdds && !members ? ["member-live"] : [];
+  const shared = TWITCH && settings.memberAdds && !members ? ["member-live", "member-test"] : [];
   const posts = [await testPost(ctx, core, guild, alerts, view, ["live", ...shared], "alerts")];
   if (members) posts.push(await testPost(ctx, core, guild, members, { ...view, notifyRole: null }, ["member-live"], "members"));
   // Each channel's test has its own purpose, so core counts their refusals apart: one's success clears only its own.

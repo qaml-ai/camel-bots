@@ -7,7 +7,7 @@ import { checkBotClean } from "./template-harness.ts";
 import { logPrefix } from "../templates/lib/streams/history.ts";
 import { dashboardUi } from "../templates/lib/streams/dashboard.ts";
 import {
-  addRow, ALERTS, call, DATA, DAY, FakeFeeds, FakeTwitch, IDS, logEntry, logs, MEMBERS, ok, OTHER_ALERTS, OTHER_MEMBERS,
+  addRow, ALERTS, call, DATA, DAY, FakeFeeds, FakeTwitch, IDS, kv, logEntry, logs, MEMBERS, ok, OTHER_ALERTS, OTHER_MEMBERS,
   OTHER_PING, PAGE, PAGE_PEOPLE, pageBot, PING, pool, read, refused, rows, seedServer, sends, setStreams, skip,
   streamsSettings, TemplateRig, type Args, type Run,
 } from "./templates-streams-page-rig.ts";
@@ -38,7 +38,7 @@ function strings(value: unknown): string[] {
 const touches = (run: Run, marks: readonly string[]) => strings(run.calls.map(call => call.args)).filter(arg => marks.includes(arg));
 function stateOf(rig: TemplateRig, guild: string = IDS.guildA) {
   return JSON.stringify({ rows: rows(rig, guild), settings: streamsSettings(rig, guild),
-    kv: rig.queryIn(null, "select key, value from kv where key like ? or key = ? or key like 'streams:yt:%' order by key", `${logPrefix(guild)}%`, `streams:join:${guild}`),
+    kv: rig.queryIn(null, "select key, value from kv where key like ? or key in (?, ?) or key like 'streams:yt:%' order by key", `${logPrefix(guild)}%`, `streams:join:${guild}`, `streams:tested:${guild}`),
     core: [guild, null].map(store => ({ settings: rig.queryIn(store, "select * from core_settings where guild = ? order by module", guild),
       problems: rig.queryIn(store, "select * from core_problems where guild = ? order by module, purpose", guild) })) });
 }
@@ -107,13 +107,11 @@ for (const storage of ["bot", "server"] as const) describe(`streams page permiss
     for (const [guild, channel, error] of [[IDS.guildA, ALERTS, "Missing Permissions"], [IDS.guildB, OTHER_ALERTS, "Missing Access"]] as const) {
       rig.refuse.set(channel, error); ok(await rig.click("streams:test", { guild })); rig.refuse.clear();
     }
-    // B's deliberately different role isn't in the preview's fixed role list. Keep this test focused on post problems.
-    for (const store of [IDS.guildB, null]) rig.execIn(store, "delete from core_problems where guild = ? and purpose = 'ping-role'", IDS.guildB);
     const aMarks = [ALERTS, MEMBERS, PING, "A {ping} {name}", ...logs(rig).flatMap(entry => [entry.id, ...(entry.alert ? [entry.alert] : [])])];
     const bMarks = [OTHER_ALERTS, OTHER_MEMBERS, OTHER_PING, "B {ping} {name}", ...logs(rig, IDS.guildB).flatMap(entry => [entry.id, ...(entry.alert ? [entry.alert] : [])])];
     // The two real problems have different failure kinds, so each notice can be attributed to its server.
-    for (const [who, forbidden, prefix, otherProblem] of [["owner", bMarks, "Guild B ", PAGE.postProblem("test", "no_access")],
-      ["otherServer", aMarks, "Guild A ", PAGE.postProblem("test", "no_permission")]] as const) {
+    for (const [who, forbidden, prefix, otherProblem] of [["owner", bMarks, "Guild B ", PAGE.postProblem("test", "no_access", "", { test: true, pick: "alerts" })],
+      ["otherServer", aMarks, "Guild A ", PAGE.postProblem("test", "no_permission", "", { test: true, pick: "alerts" })]] as const) {
       for (const [name, args] of [...DATA, ["preview", { id: a.ids.sam }], ["channels", { scope: "server", limit: 50 }],
         ["channels", { scope: "members", limit: 50 }], ["history", { limit: 50 }]] as Array<[string, Args]>) {
         const result = await read(rig, name, args, who), json = JSON.stringify(result);
@@ -123,7 +121,7 @@ for (const storage of ["bot", "server"] as const) describe(`streams page permiss
       }
       const overview = await read(rig, "overview", {}, who);
       assert.equal(overview.settings.channel, who === "owner" ? ALERTS : OTHER_ALERTS);
-      assert.ok((overview.notices as Array<{ line: string }>).some(notice => notice.line === PAGE.postProblem("test", who === "owner" ? "no_permission" : "no_access")));
+      assert.ok((overview.notices as Array<{ line: string }>).some(notice => notice.line === PAGE.postProblem("test", who === "owner" ? "no_permission" : "no_access", "", { test: true, pick: "alerts" })));
     }
     rig.execIn(null, "update streams_channels set live = 0, alert_id = null, alert_channel = null, ended_at = null, last_ping_at = null where key = 'sam_plays'");
     twitch.know("sam_plays", { name: "Sam Plays" }).goLive("sam_plays", { title: "Both servers" });
@@ -137,6 +135,35 @@ for (const storage of ["bot", "server"] as const) describe(`streams page permiss
       const history = await read(rig, "history", {}, who);
       assert.equal(history.rows[0].alert_id, post.alert);
       assert.ok(!JSON.stringify(history).includes(foreign.alert!));
+    }
+  });
+
+  test("a test in B leaves A's failed alerts alone", options, async () => {
+    const { rig } = await start();
+    await seedServer(rig);
+    await seedServer(rig, IDS.guildB, { channel: OTHER_ALERTS, memberChannel: OTHER_MEMBERS, pingRole: OTHER_PING });
+    const before = await read(rig, "overview");
+    const key = (guild: string) => `streams:tested:${guild}`;
+    assert.equal(kv(rig, key(IDS.guildA)), undefined);
+    await call(rig, "run", { action: "test" }, "otherServer");
+    assert.deepEqual(Object.keys(kv<Record<string, number>>(rig, key(IDS.guildB))!).sort(), [OTHER_ALERTS, OTHER_MEMBERS]);
+    assert.equal(kv(rig, key(IDS.guildA)), undefined);
+    const after = await read(rig, "overview");
+    assert.deepEqual([after.notices, after.own_trouble], [before.notices, 5]);
+    assert.equal((await read(rig, "overview", {}, "otherServer")).own_trouble, 3);
+  });
+
+  test("grouped notices name only this server's channels", options, async () => {
+    const { rig } = await start();
+    await seedServer(rig, IDS.guildA, { namePrefix: "A " });
+    await seedServer(rig, IDS.guildB, { namePrefix: "B ", channel: OTHER_ALERTS, memberChannel: OTHER_MEMBERS, pingRole: OTHER_PING });
+    for (const [who, prefix, channel] of [["owner", "A", ALERTS], ["otherServer", "B", OTHER_ALERTS]] as const) {
+      const overview = await read(rig, "overview", {}, who);
+      assert.deepEqual(overview.notices.filter((line: { can_test?: boolean }) => line.can_test), [{
+        id: `failed:${channel}:no_permission`, channel_id: channel, can_test: true,
+        line: PAGE.failed([`${prefix} Ari After Hours`, `${prefix} Nova Speedruns`], 0, "no_permission", { test: true, pick: "alerts" }),
+      }]);
+      assert.equal(overview.trouble, 4);
     }
   });
 

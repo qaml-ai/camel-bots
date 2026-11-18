@@ -1,7 +1,7 @@
 // Stream alerts' recorded page (tests/page-replay.ts): a creator community's server, from the page tests' own seed
-// (seedServer in templates-streams-page-rig.ts): 24 Twitch and YouTube channels it follows, one live now, one Twitch
-// can't find, one whose last alert couldn't post and a YouTube feed that has gone quiet; 12 members' channels, one held back and one blocked; about 40 things in its history over ten days, a
-// long title among them. The presses are the page's everyday ones, in an order the server allows (a channel removed
+// (seedServer in templates-streams-page-rig.ts): 24 Twitch and YouTube channels it follows, one live now, two Twitch
+// can't find, two whose alerts failed in the same channel, and a quiet YouTube feed. Bo's held stream has a title
+// and game. The history includes a long title. The presses are the page's everyday ones, in an order the server allows (a channel removed
 // before one is added). `empty` is a new server: nothing followed yet, Add channels open.
 import type { ReplayNames, ReplaySeed } from "../page-replay.ts";
 import { SETTINGS } from "../../templates/lib/streams/settings.ts";
@@ -22,7 +22,7 @@ const NAMES: ReplayNames = {
 
 /** What the Settings form's live preview asks with as it loads (what Save would send): the saved values. */
 const settingsForm = (channel: string | null, role: string | null) => ({
-  part: "alerts", ...(channel ? { streams_channel: channel } : {}), ...(role ? { streams_ping_role: role } : {}),
+  part: "alerts", pingMode: role ? "role" : "none", ...(channel ? { streams_channel: channel } : {}), ...(role ? { streams_ping_role: role } : {}),
   liveMessage: SETTINGS.liveMessage.default, videoMessage: SETTINGS.videoMessage.default, ended: "edit", streams_quiet_for: 7_200_000, shorts: false,
 });
 
@@ -43,7 +43,7 @@ const seed: ReplaySeed = {
     return {
       press: [
         { method: "streams_run", args: { action: "test" } },
-        { method: "streams_edit", args: { id: ids.kim, streams_where: MEMBERS, streams_ping: QUIET, message: "{ping} {name} is cooking again! {title}" } },
+        { method: "streams_edit", args: { id: ids.kim, form: true, streams_where: MEMBERS, streams_ping: QUIET, message: "{ping} {name} is cooking again! {title}" } },
         { method: "streams_settings", args: settingsForm(ALERTS, PING) },
         { method: "streams_remove", args: { id: ids.lee } },
         { method: "streams_add", args: { links: "tess_tinkers" } },

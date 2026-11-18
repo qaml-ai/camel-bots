@@ -2,20 +2,21 @@
 // then exercise the page-only checks, real history writers, pruning and Camel's app rules (#819).
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { RecordingDiscordHost } from "../src/app/preview.ts";
+import { feedState } from "../templates/lib/streams/youtube.ts";
+import { NOT_LISTED } from "../templates/lib/streams/setup.ts";
 import { SETTINGS } from "../templates/lib/streams/settings.ts";
 import { logPrefix, LOG_KEEP, type LogEntry } from "../templates/lib/streams/history.ts";
 import {
-  addChannels, addRow, ALERTS, call, DAY, HOUR, IDS, kv, logEntry, logRows, logs, MEMBERS, ok, PAGE,
-  pageBot, PING, pool, problems, putKv, QUIET, read, refused, rowFor, rows, seedServer, sent, sends, setStreams,
-  setup, skip, streamsSettings, sweep, TemplateRig, UC, YT, YT_SHORTS, type Args, type Run,
+  addChannels, addRow, ALERTS, answer, call, DAY, feedUrl, HOUR, IDS, kv, logEntry, logRows, logs, MANAGED, MEMBERS, ok, OTHER_ALERTS, OTHER_PING, PAGE,
+  pageBot, PING, pool, problems, putKv, QUIET, read, refused, rowFor, rows, seedServer, seedTwitchShare, seedYouTubeRows, sent, sends, setStreams,
+  RETRO, setup, skip, streamsHosts, streamsSettings, sweep, TemplateRig, UC, YT, YT_SHORTS, type Answer, type Args, type Run,
 } from "./templates-streams-page-rig.ts";
 
 const options = { skip, timeout: 180_000 }, opened: TemplateRig[] = [];
 type Bot = Awaited<ReturnType<typeof pageBot>>;
 const words: string[] = [];
-const start = async (storage: "bot" | "server" = "server") => {
-  const bot = await pageBot(storage); opened.push(bot.rig); return bot;
+const start = async (storage: "bot" | "server" = "server", othersGuild?: string) => {
+  const bot = await pageBot(storage, othersGuild); opened.push(bot.rig); return bot;
 };
 test.after(async () => { for (const rig of opened) rig.close(); await pool.close(); });
 const method = (rig: TemplateRig, name: string, args: Args) => rig.pageAs("owner", "method", `streams_${name}`, args);
@@ -28,8 +29,9 @@ async function no(rig: TemplateRig, name: string, args: Args, expected: string) 
   return rig.runs.at(-1)!;
 }
 function state(rig: TemplateRig) {
+  const hasKv = rig.queryIn(null, "select name from sqlite_schema where type = 'table' and name = 'kv'").length > 0;
   return JSON.stringify({ rows: rows(rig), settings: streamsSettings(rig), problems: problems(rig),
-    kv: rig.queryIn(null, "select key, value from kv order by key") });
+    kv: hasKv ? rig.queryIn(null, "select key, value from kv order by key") : [] });
 }
 /** Random message/role ids and wall times have the same names in each twin. */
 function steady(value: unknown, names: ReadonlyMap<string, string>): unknown {
@@ -76,7 +78,7 @@ test("Add channels accepts names, links and YouTube ids exactly as the card does
     { links: ["sam_plays"], done: "Following Sam Plays on Twitch. I'll post in the alerts channel when they go live." },
     { links: ["https://www.twitch.tv/kimcooks"], done: "Following Kim Cooks on Twitch. I'll post in the alerts channel when they go live." },
     { links: [UC], done: "Following Pixel Workshop on YouTube. New videos go to the alerts channel, usually within 15 minutes." },
-    // The page reads no picked channel or role from Discord (ruling A): #general here is the alerts channel, and the role is unnamed.
+    // Both picks are already the server's saved settings.
     { links: ["sam_plays"], where: IDS.general, ping: PING, done: "Following Sam Plays on Twitch. I'll post in the alerts channel when they go live. Their alerts ping the role you picked." },
   ]) {
     const result = await twins(() => {}, async ({ rig }) => { const { id } = await setup(rig); return addChannels(rig, example.links, { ...example, messageId: id }); },
@@ -118,6 +120,90 @@ test("Add channels takes the first ten of twelve lines and stops at the server's
   await no(pair.page.rig, "add", { links: "kimcooks" }, "This server follows 25 channels, the most it can. Remove one first.");
 });
 
+test("the page accepts the tenth YouTube channel in someone else's server and refuses the eleventh", options, async () => {
+  const { rig, feeds } = await start("server", IDS.guildA);
+  seedYouTubeRows(rig, 9);
+  seedYouTubeRows(rig, 10, IDS.guildB);
+  addRow(rig, { platform: "twitch", key: "sam_plays" });
+  feeds.serve(YT).serve(feedUrl(RETRO));
+  await call(rig, "add", { links: UC });
+  assert.equal(rowFor(rig, "youtube", UC)?.source, "staff");
+  await no(rig, "add", { links: RETRO }, "This server follows 10 YouTube channels, the most the bot's owner allows here. Remove one first.");
+  assert.deepEqual(feeds.watches, [YT]);
+
+  await call(rig, "add", { links: RETRO }, "owner", { guild: IDS.guildB });
+  assert.equal(rowFor(rig, "youtube", RETRO, IDS.guildB)?.source, "staff");
+  assert.equal(rows(rig, IDS.guildB).length, 11);
+});
+
+test("at fifty Twitch channels the page can update a staff row and take over a member's row", options, async () => {
+  const { rig, twitch } = await start("server", IDS.guildA);
+  seedTwitchShare(rig);
+  twitch.know("new_stream");
+  await no(rig, "add", { links: "new_stream" }, "This server follows 50 Twitch channels, the most the bot's owner allows here. Remove one first.");
+  await call(rig, "add", { links: "staff_0", streams_where: ALERTS });
+  assert.equal(rowFor(rig, "twitch", "staff_0")?.post_channel, ALERTS);
+  await call(rig, "add", { links: "member_0" });
+  const promoted = rowFor(rig, "twitch", "member_0");
+  assert.ok(promoted);
+  assert.deepEqual([promoted.source, promoted.member_id, promoted.state], ["staff", null, "on"]);
+  assert.equal(rows(rig).length, 50);
+  assert.deepEqual(twitch.calls, []);
+});
+
+const handleWait = "Wait a few seconds before adding more channels by @name.";
+const lookups = (rig: TemplateRig) => rig.fetches.map(fetch => new URL(fetch.url).searchParams.get("forHandle"));
+const handleCooldown = (rig: TemplateRig) => rig.query<{ until: number }>(
+  "select until from core_cooldowns where module = 'streams' and guild = ? and user_id = ? and name = 'youtube-handle'", IDS.guildA, IDS.guildA);
+
+test("two @names share a form and the next Add waits", options, async () => {
+  const { rig, feeds } = await start();
+  rig.secrets.add("YOUTUBE_KEY");
+  const hosts = streamsHosts(rig), next = "UC0000000000000000000003";
+  for (const [handle, id] of [["@pixel", UC], ["@retro", RETRO], ["@books", next]] as const) {
+    hosts.handles.set(handle, { id, title: handle.slice(1) });
+    feeds.serve(feedUrl(id));
+  }
+  await call(rig, "add", { links: "@pixel\n@retro" });
+  assert.deepEqual(lookups(rig), ["@pixel", "@retro"]);
+  assert.deepEqual(rows(rig).map(row => row.key).sort(), [UC, RETRO].sort());
+  const cooldown = handleCooldown(rig);
+  await no(rig, "add", { links: "@books" }, handleWait);
+  assert.equal(answer(await addChannels(rig, ["@books"])), handleWait);
+  assert.deepEqual(lookups(rig), ["@pixel", "@retro"]);
+  assert.deepEqual(handleCooldown(rig), cooldown);
+  expire(rig, "youtube-handle");
+  await call(rig, "add", { links: "@books" });
+  assert.equal(rowFor(rig, "youtube", next)?.name, "books");
+  assert.deepEqual(lookups(rig), ["@pixel", "@retro", "@books"]);
+});
+
+test("a missing YouTube @name keeps the wait", options, async () => {
+  const { rig } = await start();
+  rig.secrets.add("YOUTUBE_KEY");
+  await done(rig, "add", { links: "@missing" }, "I can't find that YouTube channel. Paste its link, like youtube.com/channel/UC…");
+  assert.deepEqual(rows(rig), []);
+  assert.deepEqual(lookups(rig), ["@missing"]);
+  assert.ok(handleCooldown(rig)[0]!.until > Date.now());
+  assert.equal(answer(await addChannels(rig, ["@another"])), handleWait);
+  assert.deepEqual(lookups(rig), ["@missing"]);
+});
+
+test("Twitch names and @names without a key start no wait", options, async () => {
+  const bot = await start(); await base(bot); const { rig } = bot;
+  rig.secrets.add("YOUTUBE_KEY");
+  await call(rig, "add", { links: "sam_plays\nkimcooks" });
+  assert.deepEqual(handleCooldown(rig), []);
+  rig.secrets.clear();
+  for (const links of ["@pixel", "@retro"]) {
+    const reason = await refused(rig, "add", { links });
+    assert.match(reason, /For a YouTube @name, I need the channel's ID/);
+    assert.match(answer(await addChannels(rig, [links])), /For a YouTube @name, I need the channel's ID/);
+    assert.deepEqual(handleCooldown(rig), []);
+  }
+  assert.deepEqual(rig.fetches, []);
+});
+
 test("Remove deletes a staff channel and unfollows its last subscription, while a member's channel stays blocked", options, async () => {
   for (const member of [false, true]) {
     const pair = await twins(({ rig }) => { addRow(rig, { platform: "twitch", key: "sam_plays", name: "Sam Plays", added_at: 1,
@@ -127,6 +213,7 @@ test("Remove deletes a staff channel and unfollows its last subscription, while 
       ? "Removed sam_plays. That member can't link it again unless you add it back." : "Stopped following Sam Plays.");
     assert.equal(rowFor(pair.page.rig, "twitch", "sam_plays")?.state, member ? "blocked" : undefined);
     assert.deepEqual(pair.page.twitch.unfollows, ["sam_plays"]);
+    assert.equal(answer(await pair.card.rig.click("streams:remove", { values: ["twitch:sam_plays"] })), NOT_LISTED);
     await no(pair.page.rig, "remove", { id: "twitch:sam_plays" }, PAGE.notListed);
   }
   const bot = await start(); await base(bot);
@@ -156,33 +243,186 @@ test("Test alert says an unmentionable ping role can't be pinged yet, and Needs 
   assert.ok(notices.some(notice => /turn on Allow anyone to @mention this role\.$/.test(notice.line)), JSON.stringify(notices));
 });
 
-test("Test alert explains a failed members' post, refuses a failed alerts post or missing destination, and enforces ten seconds", options, async () => {
-  const pair = await twins(({ rig }) => { setStreams(rig, { memberAdds: true, memberChannel: MEMBERS }); rig.refuse.set(MEMBERS, "Missing Permissions"); },
-    ({ rig }) => rig.click("streams:test"), ({ rig }) => method(rig, "run", { action: "test" }));
-  // plain() keeps complete sentences within 200 characters; the final role sentence fits only when there is room.
-  assert.equal((pair.pageRuns[0]!.outcome.result as { done: string }).done,
-    `${PAGE.tested(false)} ${PAGE.membersTestFailed("no_permission")} ${PAGE.testedRole.ok}`);
-  await no(pair.page.rig, "run", { action: "test" }, PAGE.testWait);
-  pair.page.rig.execIn(IDS.guildA, "update core_cooldowns set until = 0 where name = 'test'");
-  pair.page.rig.refuse.clear();
-  await done(pair.page.rig, "run", { action: "test" }, `${PAGE.tested(true)} ${PAGE.testedRole.ok}`);
-  const bad = await start(); await base(bad); bad.rig.refuse.set(IDS.general, "Missing Permissions");
-  await no(bad.rig, "run", { action: "test" }, PAGE.testFailed("no_permission"));
-  bad.rig.refuse.clear(); setStreams(bad.rig, { channel: null }); bad.rig.refusals.set("getServer", "No system channel");
-  await no(bad.rig, "run", { action: "test" }, PAGE.testFailed("no_channel"));
+const testAlert = { action: "test" };
+const sendPermissions = "In Discord, open that channel's settings, then Permissions, and let the bot's role Send Messages and Embed Links.";
+const expire = (rig: TemplateRig, name = "test") =>
+  rig.execIn(IDS.guildA, "update core_cooldowns set until = until - 10000 where module = 'streams' and name = ?", name);
+const tested = (rig: TemplateRig) => kv<Record<string, number>>(rig, `streams:tested:${IDS.guildA}`);
+function problem(rig: TemplateRig, purpose: string, channel = "", kind = "no_permission", detail = "Missing Permissions") {
+  rig.execIn(IDS.guildA, "insert into core_problems (guild, module, purpose, channel_id, failures, kind, detail, at) values (?, 'streams', ?, ?, 1, ?, ?, ?)",
+    IDS.guildA, purpose, channel, kind, detail, Date.now() - DAY);
+}
+async function failedRow(rig: TemplateRig, name: string, channel = ALERTS, own = false, why = "no_permission") {
+  const row = addRow(rig, { platform: "twitch", key: name.toLowerCase(), name, post_channel: own ? channel : null });
+  await logEntry(rig, IDS.guildA, { at: Date.now() - HOUR, kind: "failed", platform: "twitch", key: row.key, name, why, channel });
+}
+
+test("a failed Test alert keeps its count and wait", options, async () => {
+  const { rig } = await start();
+  setStreams(rig, { channel: ALERTS });
+  rig.refuse.set(ALERTS, "Missing Permissions");
+  const expected = `The test didn't post in the alerts channel. ${sendPermissions} ${PAGE.testedRole.none}`;
+  for (const failures of [1, 2]) {
+    await done(rig, "run", testAlert, expected);
+    assert.deepEqual(rig.query("select kind, failures, channel_id from core_problems where purpose = 'test'"), [{ kind: "no_permission", failures, channel_id: ALERTS }]);
+    assert.equal(tested(rig), undefined);
+    await no(rig, "run", testAlert, PAGE.testWait);
+    expire(rig);
+  }
 });
 
-test("Make a ping role matches the card, refuses an existing made role, replaces a deleted role and explains a refusal", options, async t => {
+test("a test with no destination explains where to pick one", options, async () => {
+  const { rig } = await start();
+  rig.refusals.set("getServer", "No system channel");
+  await done(rig, "run", testAlert, `${PAGE.testFailed("no_channel", false)} ${PAGE.testedRole.none}`);
+});
+
+test("Test alert explains missing access and a busy Discord", options, async () => {
+  const { rig } = await start();
+  setStreams(rig, { channel: ALERTS });
+  rig.refuse.set(ALERTS, "Missing Access");
+  await done(rig, "run", testAlert, "The test didn't post in the alerts channel. The bot can't see that channel. In Discord, open its settings, then Permissions, and let the bot's role View Channel.");
+  expire(rig);
+  rig.refuse.set(ALERTS, "Discord rate limit");
+  await done(rig, "run", testAlert, `The test didn't post in the alerts channel. Discord was busy just then. Try again in a minute. ${PAGE.testedRole.none}`);
+});
+
+test("a failed members' test leaves the alerts test in place", options, async () => {
+  const pair = await twins(({ rig }) => { setStreams(rig, { memberAdds: true, memberChannel: MEMBERS }); rig.refuse.set(MEMBERS, "Missing Permissions"); },
+    ({ rig }) => rig.click("streams:test"), ({ rig }) => method(rig, "run", testAlert));
+  assert.deepEqual(pair.pageRuns[0]!.outcome.result, { done: `${PAGE.tested(false)} The members' test didn't post. ${sendPermissions}` });
+  assert.deepEqual(Object.keys(tested(pair.page.rig)!), [IDS.general]);
+  assert.deepEqual((await read(pair.page.rig, "overview")).notices, [{ id: "problem:member-test", channel_id: MEMBERS, can_test: true,
+    line: `The last test in the members' channel didn't post. ${sendPermissions} Then press Test alert.` }]);
+  expire(pair.page.rig);
+  pair.page.rig.refuse.clear();
+  await done(pair.page.rig, "run", testAlert, `${PAGE.tested(true)} ${PAGE.fixed(1)} ${PAGE.testedRole.ok}`);
+  assert.deepEqual((await read(pair.page.rig, "overview")).notices, []);
+});
+
+test("a working members' test counts even when the alerts test fails", options, async () => {
+  const { rig } = await start();
+  setStreams(rig, { channel: ALERTS, memberAdds: true, memberChannel: MEMBERS });
+  problem(rig, "member-live", MEMBERS);
+  rig.refuse.set(ALERTS, "Missing Permissions");
+  const run = await done(rig, "run", testAlert, `The test posted in the members' channel, not the alerts channel. ${sendPermissions}`);
+  assert.deepEqual(sends(run).map(post => post.channel), [MEMBERS]);
+  assert.ok(!problems(rig).some(row => row.purpose === "member-live"));
+  assert.deepEqual(Object.keys(tested(rig)!), [MEMBERS]);
+  assert.deepEqual(rig.query("select purpose, kind, failures, channel_id from core_problems"),
+    [{ purpose: "test", kind: "no_permission", failures: 1, channel_id: ALERTS }]);
+});
+
+test("a good test clears Nova's failed alert", options, async () => {
+  const { rig } = await start();
+  setStreams(rig, { channel: ALERTS });
+  await failedRow(rig, "Nova");
+  await failedRow(rig, "Kim", MEMBERS, true);
+  const before = await read(rig, "overview");
+  const line = (name: string, where: string, own: boolean) => ({ id: `failed:${where}:no_permission`, channel_id: where,
+    line: PAGE.failed([name], 0, "no_permission", { test: !own, pick: own ? "own" : "alerts" }), ...(own ? {} : { can_test: true }) });
+  assert.deepEqual(before.notices, [line("Kim", MEMBERS, true), line("Nova", ALERTS, false)]);
+  assert.equal(before.own_trouble, 2);
+  await done(rig, "run", testAlert, `${PAGE.tested(false)} ${PAGE.fixed(1)} ${PAGE.testedRole.none}`);
+  const after = await read(rig, "overview");
+  assert.deepEqual(after.notices, [line("Kim", MEMBERS, true)]);
+  assert.equal(after.own_trouble, 1);
+  assert.ok(tested(rig)![ALERTS]! > logs(rig).find(row => row.key === "nova")!.at);
+});
+
+test("a good test clears live problems only in its channel", options, async () => {
+  const { rig } = await start();
+  setStreams(rig, { channel: ALERTS });
+  for (const channel of [ALERTS, "", MEMBERS]) {
+    problem(rig, "live", channel);
+    await call(rig, "run", testAlert);
+    assert.equal(problems(rig).some(row => row.purpose === "live"), channel === MEMBERS);
+    expire(rig);
+  }
+});
+
+test("one alerts test clears members' trouble in the same channel", options, async () => {
+  const { rig } = await start();
+  setStreams(rig, { channel: ALERTS, memberAdds: true, memberChannel: null });
+  problem(rig, "member-live", ALERTS);
+  const run = await done(rig, "run", testAlert, `${PAGE.tested(false)} ${PAGE.fixed(1)} ${PAGE.testedRole.none}`);
+  assert.deepEqual(sends(run).map(post => post.channel), [ALERTS]);
+  assert.ok(!problems(rig).some(row => row.purpose === "member-live"));
+});
+
+test("video and panel problems never offer Test alert", options, async () => {
+  const { rig } = await start();
+  setStreams(rig, { channel: ALERTS });
+  for (const purpose of ["video", "panel"]) problem(rig, purpose, ALERTS);
+  const notices = (await read(rig, "overview")).notices as Answer[];
+  assert.deepEqual(notices.map(line => line.id).sort(), ["problem:panel", "problem:video"]);
+  assert.ok(notices.every(line => line.can_test === undefined));
+});
+
+test("without an alerts channel only the members' destination offers Test alert", options, async () => {
+  const { rig } = await start();
+  setStreams(rig, { channel: null, memberAdds: true, memberChannel: MEMBERS });
+  problem(rig, "test");
+  await failedRow(rig, "Kim", MEMBERS, true);
+  const notices = (await read(rig, "overview")).notices as Answer[];
+  assert.deepEqual(notices.map(line => [line.id, line.channel_id, line.can_test]), [
+    ["problem:test", undefined, undefined], [`failed:${MEMBERS}:no_permission`, MEMBERS, true],
+  ]);
+  rig.refusals.set("getServer", "No system channel");
+  await call(rig, "run", testAlert);
+  assert.deepEqual(sends(rig.runs.at(-1)!).map(post => post.channel), [MEMBERS]);
+  assert.deepEqual((await read(rig, "overview")).notices.map((line: Answer) => line.id), ["problem:test"]);
+});
+
+test("moving a channel leaves its old refusal behind", options, async () => {
+  const { rig } = await start();
+  setStreams(rig, { channel: ALERTS });
+  await failedRow(rig, "Nova");
+  assert.equal((await read(rig, "overview")).own_trouble, 1);
+  await call(rig, "edit", { id: "twitch:nova", streams_where: MEMBERS });
+  assert.equal((await read(rig, "overview")).own_trouble, 0);
+  assert.deepEqual((await read(rig, "channels", { scope: "server", show: "trouble" })).rows, []);
+});
+
+test("failures in the same channel share one notice", options, async () => {
+  const { rig } = await start();
+  setStreams(rig, { channel: ALERTS });
+  await failedRow(rig, "Ari");
+  await failedRow(rig, "Nova");
+  for (const more of [0, 1]) {
+    if (more) await failedRow(rig, "Zed");
+    const overview = await read(rig, "overview");
+    assert.deepEqual([overview.trouble, overview.own_trouble], [1, 2 + more]);
+    assert.deepEqual(overview.notices, [{ id: `failed:${ALERTS}:no_permission`, channel_id: ALERTS, can_test: true,
+      line: PAGE.failed(["Ari", "Nova"], more, "no_permission", { test: true, pick: "alerts" }) }]);
+    assert.ok(overview.notices[0].line.startsWith(`The last alerts for ${more ? "Ari, Nova and 1 more" : "Ari and Nova"} didn't post.`));
+  }
+  await failedRow(rig, "Bo", ALERTS, false, "no_access");
+  const split = await read(rig, "overview");
+  assert.deepEqual([split.trouble, split.own_trouble], [2, 4]);
+  assert.deepEqual(split.notices.map((line: Answer) => line.id), [`failed:${ALERTS}:no_permission`, `failed:${ALERTS}:no_access`]);
+});
+
+test("a live problem shows its own explanation", options, async () => {
+  const { rig } = await start();
+  const reason = "Pick an Alerts channel on this page.";
+  addRow(rig, { platform: "twitch", key: "nova" });
+  rig.refusals.set("getServer", "No system channel");
+  ok(await rig.twitch("online", "nova", { title: "New run", game: "Celeste" }));
+  assert.ok(problems(rig).some(row => row.purpose === "live" && row.detail === reason));
+  await call(rig, "remove", { id: "twitch:nova" });
+  assert.deepEqual((await read(rig, "overview")).notices, [{ id: "problem:live", line: `Live alerts aren't posting. ${reason}` }]);
+});
+
+test("Make a ping role matches the card, refuses an existing made role, replaces a deleted role and explains a refusal", options, async () => {
   const pair = await twins(() => {}, ({ rig }) => rig.click("streams:role"), ({ rig }) => method(rig, "run", { action: "make_role" }));
   assert.equal((pair.pageRuns[0]!.outcome.result as { done: string }).done, PAGE.roleMade);
   const made = String(streamsSettings(pair.page.rig).pingRole);
   assert.equal(kv(pair.page.rig, `streams:join:${IDS.guildA}`), made);
-  const original = RecordingDiscordHost.prototype.listRoles;
-  const listed = t.mock.method(RecordingDiscordHost.prototype, "listRoles", async function(this: RecordingDiscordHost, guild: string) {
-    return [...await original.call(this, guild), { id: made, name: "Stream pings", color: 0, position: 1, hoist: false, mentionable: true, managed: false, permissions: [] }];
-  });
+  const roles = streamsHosts(pair.page.rig).servers.get(IDS.guildA)!.roles;
+  roles.push({ ...roles[0]!, id: made, name: "Stream pings" });
   await no(pair.page.rig, "run", { action: "make_role" }, PAGE.roleThere("Stream pings"));
-  listed.mock.restore();
+  roles.pop();
   await done(pair.page.rig, "run", { action: "make_role" }, PAGE.roleMade);
   assert.notEqual(streamsSettings(pair.page.rig).pingRole, made);
   pair.page.rig.refusals.set("createRole", "Missing Permissions");
@@ -191,19 +431,19 @@ test("Make a ping role matches the card, refuses an existing made role, replaces
 
 test("Alerts settings match the setup selects and Shorts matches the settings flip, watching its feed once", options, async () => {
   const pair = await twins(({ rig }) => setStreams(rig, { channel: ALERTS }), async ({ rig }) => [await rig.click("streams:where", { values: [IDS.general] }), await rig.click("streams:who", { values: [QUIET] })],
-    ({ rig }) => method(rig, "settings", { part: "alerts", streams_channel: IDS.general, streams_ping_role: QUIET }));
+    ({ rig }) => method(rig, "settings", { part: "alerts", pingMode: "role", streams_channel: IDS.general, streams_ping_role: QUIET }));
   assert.equal((pair.pageRuns[0]!.outcome.result as { done: string }).done, PAGE.saved);
   assert.ok(problems(pair.page.rig).some(problem => problem.purpose === "ping-role"));
   const shorts = await twins(async ({ rig }) => { ok(await addChannels(rig, [UC])); }, async ({ rig }) => {
     const panel = ok(await rig.command("settings")); return rig.click("core:s:flip:streams:shorts", { messageId: rig.lastMessageId(panel) });
-  }, ({ rig }) => method(rig, "settings", { part: "alerts", streams_channel: IDS.general, streams_ping_role: PING, shorts: true }));
+  }, ({ rig }) => method(rig, "settings", { part: "alerts", pingMode: "role", streams_channel: IDS.general, streams_ping_role: PING, shorts: true }));
   assert.equal(rowFor(shorts.page.rig, "youtube", UC)!.shorts, 1);
   assert.equal(shorts.page.feeds.watches.filter(url => url === YT_SHORTS).length, 1);
-  await done(shorts.page.rig, "settings", { part: "alerts", streams_channel: IDS.general, streams_ping_role: PING, shorts: true }, PAGE.saved);
+  await done(shorts.page.rig, "settings", { part: "alerts", pingMode: "role", streams_channel: IDS.general, streams_ping_role: PING, shorts: true }, PAGE.saved);
   assert.equal(shorts.page.feeds.watches.filter(url => url === YT_SHORTS).length, 1);
 });
 
-test("Settings resets empty and whitespace messages, clears emptied channels and preserves disabled members' settings", options, async () => {
+test("Settings resets empty and whitespace messages and clears emptied channels", options, async () => {
   const bot = await start(); await base(bot);
   for (const empty of ["", " \t\n "]) {
     setStreams(bot.rig, { liveMessage: "custom", videoMessage: "custom" });
@@ -212,37 +452,121 @@ test("Settings resets empty and whitespace messages, clears emptied channels and
     assert.equal(streamsSettings(bot.rig).videoMessage, SETTINGS.videoMessage.default);
     assert.equal(streamsSettings(bot.rig).channel, null);
   }
-  const members = { memberRole: PING, memberChannel: MEMBERS, memberTopic: "Minecraft", memberMature: true };
-  setStreams(bot.rig, { memberAdds: true, ...members });
-  await done(bot.rig, "settings", { part: "members", memberAdds: false }, PAGE.saved);
-  for (const [key, value] of Object.entries(members)) assert.equal(streamsSettings(bot.rig)[key], value);
-  await done(bot.rig, "settings", { part: "members", memberAdds: true, memberTopic: "Minecraft", memberMature: true }, PAGE.saved);
-  assert.equal(streamsSettings(bot.rig).memberRole, null);
 });
 
-// Ruling A: every channel and role these methods take is a picker Field's, which the page API checks on every call
-// before the method runs (this server's, of the Field's channelTypes). The rig calls the methods directly and doesn't run
-// that check, so another server's channel or role in Settings, Add channels or Edit is refused by the platform, not the
-// module: these tests prove what the module itself still refuses.
-test("a channel or role the module can judge alone is refused by Settings, Add channels and Edit, and nothing is saved: an id that isn't one, and @everyone", options, async () => {
+test("the members form saves its four fields and preserves the managed role picked in Discord", options, async () => {
+  const { rig } = await start();
+  const form = { part: "members", memberAdds: true, streams_member_channel: MEMBERS, memberTopic: "Minecraft", memberMature: true };
+  await done(rig, "settings", form, PAGE.saved);
+  const members = { memberAdds: true, memberChannel: MEMBERS, memberTopic: "Minecraft", memberMature: true };
+  assert.deepEqual(streamsSettings(rig), members);
+  const anyone = await read(rig, "overview");
+  assert.equal(anyone.member_role_anyone, true);
+  assert.equal(anyone.member_role, undefined);
+
+  const panel = ok(await rig.command("settings"));
+  ok(await rig.click("core:s:set:streams:memberRole", { messageId: rig.lastMessageId(panel), values: [MANAGED] }));
+  await done(rig, "settings", { ...form, memberTopic: "Celeste" }, PAGE.saved);
+  assert.deepEqual(streamsSettings(rig), { ...members, memberTopic: "Celeste", memberRole: MANAGED });
+  const gated = await read(rig, "overview");
+  assert.equal(gated.member_role, MANAGED);
+  assert.equal(gated.member_role_anyone, undefined);
+
+  await done(rig, "settings", { part: "members", memberAdds: false }, PAGE.saved);
+  assert.deepEqual(streamsSettings(rig), { ...members, memberAdds: false, memberTopic: "Celeste", memberRole: MANAGED });
+  const off = await read(rig, "overview");
+  assert.equal(off.member_role, undefined);
+  assert.equal(off.member_role_anyone, undefined);
+});
+
+test("sending Who may link their own refuses the whole settings submission", options, async () => {
+  const { rig } = await start();
+  setStreams(rig, { memberAdds: false, memberRole: MANAGED, memberChannel: ALERTS, memberTopic: "Minecraft", memberMature: false });
+  await no(rig, "settings", { part: "members", memberAdds: true, streams_member_role: PING, streams_member_channel: MEMBERS,
+    memberTopic: "Celeste", memberMature: true }, "Change this in Discord.");
+  await no(rig, "settings", { part: "alerts", streams_channel: MEMBERS, streams_member_role: PING }, "Change this in Discord.");
+});
+
+test("Add, Edit and Settings refuse foreign picks", options, async () => {
   const bot = await start(); await base(bot); const { rig } = bot;
-  setStreams(rig, { channel: ALERTS, memberAdds: true, memberChannel: MEMBERS });
-  // core.checkSetting's words: a channel or role setting takes an id.
+  addRow(rig, { platform: "twitch", key: "kimcooks" });
+  const forms: Array<[string, Args]> = [["add", { links: "sam_plays" }], ["edit", { id: "twitch:kimcooks" }]];
+  for (const [method, args] of forms) {
+    for (const channel of [OTHER_ALERTS, IDS.lounge]) await no(rig, method, { ...args, streams_where: channel }, PAGE.pickChannel);
+    for (const role of [OTHER_PING, IDS.guildA, MANAGED]) await no(rig, method, { ...args, streams_ping: role }, PAGE.pickRole);
+  }
+  for (const channel of [OTHER_ALERTS, IDS.lounge]) {
+    await no(rig, "settings", { part: "alerts", streams_channel: channel }, "Alerts channel takes a channel of this server that the bot can see (text or announcement), or none.");
+  }
+  for (const role of [OTHER_PING, IDS.guildA, MANAGED]) {
+    await no(rig, "settings", { part: "alerts", pingMode: "role", streams_ping_role: role }, "Ping role takes a role of this server, or none.");
+  }
   await no(rig, "settings", { part: "alerts", streams_channel: "abc" }, "Alerts channel takes a channel, or none.");
   await no(rig, "settings", { part: "members", memberAdds: true, streams_member_channel: "abc" }, "Members' alerts channel takes a channel, or none.");
-  await no(rig, "settings", { part: "alerts", streams_channel: ALERTS, streams_ping_role: IDS.guildA }, PAGE.pickRole);
-  await no(rig, "settings", { part: "members", memberAdds: true, streams_member_channel: MEMBERS, streams_member_role: IDS.guildA }, PAGE.pickRole);
-  bot.twitch.know("tess_tinkers", { name: "Tess Tinkers" });
-  await no(rig, "add", { links: "tess_tinkers", streams_ping: IDS.guildA }, PAGE.pickRole);
-  addRow(rig, { platform: "twitch", key: "sam_plays", name: "Sam Plays" });
-  await no(rig, "edit", { id: "twitch:sam_plays", streams_ping: IDS.guildA }, PAGE.pickRole);
-  // None of them asks Discord about a picked channel or role.
-  assert.deepEqual(rig.runs.flatMap(run => run.calls.filter(call => ["listChannels", "listRoles", "getChannel", "getRole"].includes(call.method))), []);
+  const managed = streamsHosts(rig).servers.get(IDS.guildA)!.roles.find(role => role.id === MANAGED)!;
+  managed.managed = false;
+  await call(rig, "edit", { id: "twitch:kimcooks", streams_ping: MANAGED });
+  assert.equal(rowFor(rig, "twitch", "kimcooks")!.ping_role, MANAGED);
+});
+
+test("saved picks cost no reads and Settings checks a new ping role twice", options, async () => {
+  const bot = await start(); await base(bot); const { rig } = bot;
+  setStreams(rig, { channel: ALERTS });
+  const reads = () => rig.runs.at(-1)!.calls.map(call => call.method).filter(name => ["listChannels", "getChannel", "listRoles", "getRole"].includes(name));
+  await call(rig, "add", { links: "sam_plays", streams_where: ALERTS, streams_ping: PING });
+  assert.deepEqual(reads(), []);
+  await call(rig, "edit", { id: "twitch:sam_plays", streams_where: ALERTS, streams_ping: PING });
+  assert.deepEqual(reads(), []);
+  await call(rig, "settings", { part: "alerts", pingMode: "role", streams_channel: ALERTS, streams_ping_role: PING });
+  assert.deepEqual(reads(), []);
+  await call(rig, "add", { links: "kimcooks", streams_where: MEMBERS });
+  assert.deepEqual(reads(), ["listChannels"]);
+  await call(rig, "edit", { id: "twitch:sam_plays", streams_ping: QUIET });
+  assert.deepEqual(reads(), ["listRoles"]);
+  await call(rig, "settings", { part: "alerts", pingMode: "role", streams_channel: MEMBERS, streams_ping_role: PING });
+  assert.deepEqual(reads(), ["listChannels"]);
+  await call(rig, "settings", { part: "alerts", pingMode: "role", streams_channel: MEMBERS, streams_ping_role: QUIET });
+  assert.deepEqual(reads(), ["listRoles", "listRoles"]);
+});
+
+test("No role clears the ping in Settings and its preview", options, async () => {
+  const bot = await start(); await base(bot); const { rig } = bot;
+  await no(rig, "settings", { part: "alerts", pingMode: "role" }, PAGE.pickPingRole);
+  const args = { part: "alerts", pingMode: "none", streams_ping_role: PING, liveMessage: "{ping} Preview" };
+  const { preview } = await read(rig, "preview", args);
+  assert.equal(preview.layout[0].content, "Preview");
+  assert.deepEqual(preview.pingRoles ?? [], []);
+  await done(rig, "settings", args, PAGE.saved);
+  assert.equal(streamsSettings(rig).pingRole, null);
+  const overview = await read(rig, "overview");
+  assert.equal(overview.ping_mode, "none");
+  assert.equal(overview.role_line, PAGE.noPing(false, true));
+});
+
+test("Edit keeps following the server's message", options, async () => {
+  const { rig } = await start();
+  for (const [platform, key, setting] of [["twitch", "nova", "liveMessage"], ["youtube", UC, "videoMessage"]] as const) {
+    setStreams(rig, { [setting]: "{name} from the server" });
+    addRow(rig, { platform, key, message: "Old line" });
+    const args = { id: `${platform}:${key}`, form: true };
+    await call(rig, "edit", { ...args, message: "{name} from the server" });
+    assert.equal(rowFor(rig, platform, key)!.message, null);
+    setStreams(rig, { [setting]: "Updated server line" });
+    assert.equal((await read(rig, "preview", args)).message, "Updated server line");
+    await call(rig, "edit", { ...args, message: "Own line" });
+    assert.equal(rowFor(rig, platform, key)!.message, "Own line");
+  }
+});
+
+test("Remove keeps underscores in a channel name", options, async () => {
+  const { rig } = await start();
+  addRow(rig, { platform: "twitch", key: "xx__gamer" });
+  await done(rig, "remove", { id: "twitch:xx__gamer" }, "Stopped following xx__gamer.");
 });
 
 test("Edit previews Kim's next real alert and saves its destination, role and line, with clear refusals for rows it cannot edit", options, async () => {
   const bot = await start(), { rig, twitch } = bot; const seed = await seedServer(rig);
-  const args = { id: seed.ids.kim, streams_where: IDS.general, streams_ping: PING, message: "{ping} {name}: {title}" };
+  const args = { id: seed.ids.kim, form: true, streams_where: IDS.general, streams_ping: PING, message: "{ping} {name}: {title}" };
   const preview = await read(rig, "preview", args);
   await done(rig, "edit", args, PAGE.savedChannel("Kim Cooks"));
   twitch.know("kimcooks", { name: "Kim Cooks" }).goLive("kimcooks", { title: "Sunday pasta from scratch", game: "Food & Drink" });
@@ -275,8 +599,8 @@ test("real live, ended, failed, held, renamed, gone, back and video events write
   assert.ok((await read(rig, "history", { show: "problems" })).rows.some((row: { line: string }) => row.line === PAGE.failedEntry("no_permission")));
   setStreams(rig, { memberAdds: true, memberMature: false });
   addRow(rig, { platform: "twitch", key: "cy_mines", source: "member", member_id: IDS.cy });
-  twitch.know("cy_mines").goLive("cy_mines", { mature: true }); ok(await rig.twitch("online", "cy_mines"));
-  assert.ok(logs(rig).some(entry => entry.kind === "held" && entry.why === "mature" && entry.member));
+  twitch.know("cy_mines").goLive("cy_mines", { mature: true, title: "Late game", game: "Minecraft" }); ok(await rig.twitch("online", "cy_mines"));
+  assert.ok(logs(rig).some(entry => entry.kind === "held" && entry.why === "mature" && entry.member && entry.title === "Late game" && entry.game === "Minecraft"));
   // The harness derives the streamer's stable Twitch id from the event's login. Give Sam that id before the rename.
   rig.execIn(null, "update streams_channels set ext_id = 'tw-sam_new' where key = 'sam_plays'");
   twitch.know("sam_new", { name: "Sam New" }).goLive("sam_new");
@@ -292,7 +616,7 @@ test("real live, ended, failed, held, renamed, gone, back and video events write
   assert.ok(logs(rig).some(entry => entry.kind === "video" && entry.key === UC && entry.title === "Repair day"));
 });
 
-test("a throwing fan part rolls its row back and writes a failed error entry without losing the other server's alert", options, async () => {
+test("a throwing fan part keeps its problem and no history", options, async () => {
   const bot = await start(); await base(bot); const { rig, twitch } = bot;
   ok(await rig.command("help", {}, { guild: IDS.guildB })); setStreams(rig, { channel: MEMBERS }, IDS.guildB);
   for (const guild of [IDS.guildA, IDS.guildB]) addRow(rig, { platform: "twitch", key: "sam_plays" }, guild);
@@ -302,9 +626,92 @@ test("a throwing fan part rolls its row back and writes a failed error entry wit
   twitch.goLive("sam_plays"); const run = ok(await rig.twitch("online", "sam_plays"));
   assert.ok(run.logs.some(line => line.includes("fan part test failure")));
   assert.equal(rowFor(rig, "twitch", "sam_plays")!.live, 0);
-  assert.ok(logs(rig).some(entry => entry.kind === "failed" && entry.why === "error"));
+  assert.deepEqual(logs(rig), []);
+  assert.ok(problems(rig).some(row => row.purpose === "live" && row.detail.includes("fan part test failure")));
   assert.ok(logs(rig, IDS.guildB).some(entry => entry.kind === "live"));
   assert.equal(rowFor(rig, "twitch", "sam_plays", IDS.guildB)!.live, 1);
+});
+
+test("a rolled back rename leaves neither login in history", options, async () => {
+  const bot = await start(); await base(bot); const { rig } = bot;
+  addRow(rig, { platform: "twitch", key: "old_name", ext_id: "tw-new_name" });
+  rig.execIn(null, `create trigger fail_rename before insert on streams_channels when new.key = 'new_name'
+    begin select raise(abort, 'save after rename failed'); end`);
+  ok(await rig.twitch("online", "new_name", { title: "New run", game: "Celeste" }));
+  assert.equal(rowFor(rig, "twitch", "old_name")?.live, 0);
+  assert.equal(rowFor(rig, "twitch", "new_name"), undefined);
+  assert.deepEqual(logs(rig), []);
+  assert.ok(problems(rig).some(row => row.purpose === "live" && row.detail.includes("save after rename failed")));
+});
+
+test("Twitch logs gone and back in every following server", options, async () => {
+  const { rig, twitch } = await start();
+  // More subscriptions than the old one-kv-write-per-server loop could record within its 1,000 calls.
+  const guilds = Array.from({ length: 1_001 }, (_, n) => String(BigInt(IDS.guildA) + BigInt(n)));
+  rig.execIn(null, `insert into streams_channels (guild_id, platform, key, name, source)
+    select value, 'twitch', 'nova', 'Nova', case when key % 2 = 0 then 'staff' else 'member' end from json_each(?)`, JSON.stringify(guilds));
+  for (const [status, kind] of [["not_found", "gone"], ["listening", "back"]] as const) {
+    twitch.hear("nova", status, "follow");
+    await sweep(rig);
+    const entries = rig.queryIn<{ key: string; value: string }>(null,
+      "select key, value from kv where key like 'streams:log:%' and json_extract(value, '$.kind') = ? order by key", kind);
+    assert.equal(entries.length, guilds.length);
+    for (const [i, saved] of entries.entries()) {
+      const { at, ...entry } = JSON.parse(saved.value);
+      assert.ok(Number.isSafeInteger(at));
+      assert.ok(saved.key.startsWith(logPrefix(guilds[i]!)));
+      assert.deepEqual(entry, { kind, platform: "twitch", key: "nova", name: "Nova", ...(i % 2 ? { member: true } : {}) });
+    }
+  }
+});
+
+test("a failed history prune keeps the daily checks", options, async () => {
+  const { rig, twitch } = await start();
+  addRow(rig, { platform: "twitch", key: "nova" });
+  addRow(rig, { platform: "youtube", key: UC });
+  twitch.hear("nova", "not_found");
+  const now = Date.now(), entry = { kind: "live", platform: "twitch", key: "nova", name: "Nova" } as const;
+  const old = await logEntry(rig, IDS.guildA, { ...entry, at: now - 31 * DAY });
+  const recent = await logRows(IDS.guildA, Array.from({ length: LOG_KEEP + 1 }, (_, i) => ({ ...entry, at: now - DAY - i })));
+  rig.execIn(null, "insert into kv (key, value) select json_extract(value, '$.key'), json_extract(value, '$.value') from json_each(?)", JSON.stringify(recent));
+  // The age cut has already deleted the oldest row when the count cut reaches this one.
+  rig.execIn(null, `create trigger fail_prune before delete on kv when old.key = '${recent.at(-1)!.key}'
+    begin select case when (select state from streams_channels where key = 'nova') = 'gone'
+      and (select json_extract(value, '$.fails') from kv where key = 'streams:yt:${UC}') = 1
+      then raise(abort, 'prune after both daily checks') else raise(abort, 'pruned too early') end; end`);
+  const run = await sweep(rig);
+  assert.ok(run.logs.some(line => line.includes("prune after both daily checks")), run.logs.join("\n"));
+  assert.equal(rowFor(rig, "twitch", "nova")?.state, "gone");
+  assert.ok(logs(rig).some(entry => entry.kind === "gone"));
+  assert.ok(logs(rig).some(entry => entry.id === old));
+  assert.equal(kv<{ fails: number }>(rig, `streams:yt:${UC}`)?.fails, 1);
+  rig.execIn(null, "drop trigger fail_prune");
+  await sweep(rig);
+  assert.ok(!logs(rig).some(entry => entry.id === old));
+});
+
+test("new YouTube channels have separate feed states", async () => {
+  const ctx = { shared: { kv: { get: async () => null } } } as unknown as Parameters<typeof feedState>[0];
+  const first = await feedState(ctx, UC), second = await feedState(ctx, RETRO);
+  first.fails++;
+  assert.equal(second.fails, 0);
+});
+
+test("a third failed feed check keeps the problem's date", options, async () => {
+  const { rig } = await start();
+  addRow(rig, { platform: "youtube", key: UC });
+  const purpose = `youtube ${UC}`;
+  const dates = () => rig.queryIn<{ at: number }>(null,
+    "select at from core_problems where guild = ? and module = 'streams' and purpose = ?", IDS.guildA, purpose);
+  await sweep(rig);
+  assert.deepEqual(dates(), []);
+  await sweep(rig);
+  assert.equal(dates().length, 1);
+  const secondDay = Date.now() - DAY;
+  rig.execIn(null, "update core_problems set at = ? where guild = ? and purpose = ?", secondDay, IDS.guildA, purpose);
+  await sweep(rig);
+  assert.equal(kv<{ fails: number }>(rig, `streams:yt:${UC}`)?.fails, 3);
+  assert.deepEqual(dates(), [{ at: secondDay }]);
 });
 
 for (const storage of ["server", "bot"] as const) test(`only the shared daily sweep prunes history to five hundred and thirty days with ${storage} storage`, options, async () => {
@@ -347,7 +754,7 @@ test("streams never sends a DM, kicks or bans across its events and every dashbo
 function wordProblems(text: string): string[] {
   const found: string[] = [];
   if (!text.trim()) found.push("no words");
-  if (!text.endsWith(".")) found.push("no full stop");
+  if (!/[.…]$/.test(text.trimEnd())) found.push("no sentence ending");
   if (text.length > 200) found.push("over 200 characters");
   if (/<@|<#|<t:|\*\*|\d{15,}/.test(text)) found.push("Discord markup or an id");
   return found;

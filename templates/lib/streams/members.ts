@@ -141,6 +141,8 @@ export async function checkProof(event: InteractionEvent, ctx: Ctx, core: Stream
   const taken = await getRow(ctx, guild, "twitch", proof.login);
   const conflict = taken && takenText(taken, user);
   if (conflict) return void await say(conflict);
+  // The share may have filled while they were editing their bio.
+  if (mine?.state !== "on" && await overShare(ctx, guild, "twitch")) return void await say("This server follows as many Twitch channels as the bot's owner allows here. Ask the staff.");
   try {
     await ctx.twitch.follow(proof.login);
   } catch (error) {

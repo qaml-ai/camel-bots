@@ -1,6 +1,6 @@
 {
   "module": "streams",
-  "recordedAt": 1795035653854,
+  "recordedAt": 1795040105076,
   "tree": {
     "v": 1,
     "kit": 4,
@@ -89,6 +89,9 @@
             "row": [
               "id"
             ]
+          },
+          "form": {
+            "lit": true
           }
         }
       }
@@ -101,7 +104,7 @@
       "streams_remove"
     ],
     "configKeys": [],
-    "sourceHash": "4db3cf07ed75b78a",
+    "sourceHash": "b7a2aa3da038d33d",
     "root": {
       "t": "Page",
       "p": {
@@ -277,51 +280,50 @@
                         ]
                       }
                     ]
+                  },
+                  {
+                    "t": "Button",
+                    "p": {
+                      "action": {
+                        "lit": "streams_run"
+                      },
+                      "args": {
+                        "args": {
+                          "action": {
+                            "lit": "test"
+                          }
+                        }
+                      },
+                      "label": {
+                        "lit": "Test alert"
+                      },
+                      "when": {
+                        "row": [
+                          "can_test"
+                        ]
+                      },
+                      "confirm": {
+                        "lit": "A sample alert posts in the alerts channel. Nobody is pinged."
+                      }
+                    },
+                    "c": [
+                      {
+                        "t": "Text",
+                        "p": {
+                          "title": {
+                            "lit": true
+                          }
+                        },
+                        "c": [
+                          {
+                            "lit": "Send a test alert?"
+                          }
+                        ]
+                      }
+                    ]
                   }
                 ]
               }
-            },
-            {
-              "t": "Button",
-              "p": {
-                "action": {
-                  "lit": "streams_run"
-                },
-                "args": {
-                  "args": {
-                    "action": {
-                      "lit": "test"
-                    }
-                  }
-                },
-                "label": {
-                  "lit": "Test alert"
-                },
-                "when": {
-                  "data": 0,
-                  "path": [
-                    "can_test"
-                  ]
-                },
-                "confirm": {
-                  "lit": "A sample alert posts in the alerts channel. Nobody is pinged."
-                }
-              },
-              "c": [
-                {
-                  "t": "Text",
-                  "p": {
-                    "title": {
-                      "lit": true
-                    }
-                  },
-                  "c": [
-                    {
-                      "lit": "Send a test alert?"
-                    }
-                  ]
-                }
-              ]
             }
           ]
         },
@@ -368,11 +370,6 @@
                         "row": [
                           "detail"
                         ]
-                      },
-                      "time": {
-                        "row": [
-                          "started_at"
-                        ]
                       }
                     }
                   },
@@ -386,6 +383,24 @@
                         "lit": "danger"
                       }
                     }
+                  },
+                  {
+                    "t": "Text",
+                    "p": {
+                      "size": {
+                        "lit": "sm"
+                      },
+                      "tone": {
+                        "lit": "muted"
+                      }
+                    },
+                    "c": [
+                      {
+                        "row": [
+                          "live_line"
+                        ]
+                      }
+                    ]
                   },
                   {
                     "t": "Text",
@@ -495,7 +510,7 @@
                       ]
                     },
                     "confirm": {
-                      "lit": "Their alerts post here when they go live or post a video."
+                      "lit": "The bot posts an alert when they go live or post a video."
                     }
                   },
                   "c": [
@@ -592,7 +607,7 @@
                     "when": {
                       "data": 0,
                       "path": [
-                        "full_line"
+                        "room_line"
                       ]
                     }
                   },
@@ -600,7 +615,7 @@
                     {
                       "data": 0,
                       "path": [
-                        "full_line"
+                        "room_line"
                       ]
                     }
                   ]
@@ -790,11 +805,6 @@
                           "key": "last_at",
                           "label": "Last alert",
                           "format": "relative"
-                        },
-                        {
-                          "key": "post_channel",
-                          "label": "Posts in",
-                          "format": "channel"
                         }
                       ]
                     },
@@ -1061,6 +1071,38 @@
                           "t": "Field",
                           "p": {
                             "name": {
+                              "lit": "pingMode"
+                            },
+                            "label": {
+                              "lit": "Who gets pinged"
+                            },
+                            "type": {
+                              "lit": "select"
+                            },
+                            "default": {
+                              "data": 0,
+                              "path": [
+                                "ping_mode"
+                              ]
+                            },
+                            "choices": {
+                              "lit": [
+                                {
+                                  "label": "A role",
+                                  "value": "role"
+                                },
+                                {
+                                  "label": "No role",
+                                  "value": "none"
+                                }
+                              ]
+                            }
+                          }
+                        },
+                        {
+                          "t": "Field",
+                          "p": {
+                            "name": {
                               "lit": "streams_ping_role"
                             },
                             "label": {
@@ -1068,6 +1110,12 @@
                             },
                             "type": {
                               "lit": "role"
+                            },
+                            "showIf": {
+                              "lit": {
+                                "key": "pingMode",
+                                "equals": "role"
+                              }
                             },
                             "default": {
                               "data": 0,
@@ -1077,7 +1125,7 @@
                               ]
                             },
                             "hint": {
-                              "lit": "Pinged by each alert. Members add or drop it with Notify me. It must allow anyone to @mention it. Leave it empty to ping nobody."
+                              "lit": "Pinged by each alert. Members add or drop it with Notify me. It must allow anyone to @mention it."
                             }
                           }
                         },
@@ -1251,6 +1299,28 @@
                         "when": {
                           "data": 0,
                           "path": [
+                            "own_ping_line"
+                          ]
+                        }
+                      },
+                      "c": [
+                        {
+                          "data": 0,
+                          "path": [
+                            "own_ping_line"
+                          ]
+                        }
+                      ]
+                    },
+                    {
+                      "t": "Text",
+                      "p": {
+                        "tone": {
+                          "lit": "muted"
+                        },
+                        "when": {
+                          "data": 0,
+                          "path": [
                             "role_line"
                           ]
                         }
@@ -1404,36 +1474,6 @@
                           "t": "Field",
                           "p": {
                             "name": {
-                              "lit": "streams_member_role"
-                            },
-                            "label": {
-                              "lit": "Who may link their own"
-                            },
-                            "type": {
-                              "lit": "role"
-                            },
-                            "showIf": {
-                              "lit": {
-                                "key": "memberAdds",
-                                "equals": true
-                              }
-                            },
-                            "default": {
-                              "data": 0,
-                              "path": [
-                                "settings",
-                                "memberRole"
-                              ]
-                            },
-                            "hint": {
-                              "lit": "Only members with this role, like a Streamer role. Leave it empty for everyone."
-                            }
-                          }
-                        },
-                        {
-                          "t": "Field",
-                          "p": {
-                            "name": {
                               "lit": "streams_member_channel"
                             },
                             "label": {
@@ -1528,6 +1568,91 @@
                               "lit": "Post members' streams that Twitch marks for mature audiences."
                             }
                           }
+                        }
+                      ]
+                    },
+                    {
+                      "t": "Section",
+                      "p": {
+                        "title": {
+                          "lit": "Who may link their own"
+                        },
+                        "fact": {
+                          "lit": true
+                        },
+                        "when": {
+                          "data": 0,
+                          "path": [
+                            "member_role"
+                          ]
+                        }
+                      },
+                      "c": [
+                        {
+                          "t": "Text",
+                          "p": {
+                            "format": {
+                              "lit": "role"
+                            }
+                          },
+                          "c": [
+                            {
+                              "data": 0,
+                              "path": [
+                                "member_role"
+                              ]
+                            }
+                          ]
+                        }
+                      ]
+                    },
+                    {
+                      "t": "Section",
+                      "p": {
+                        "title": {
+                          "lit": "Who may link their own"
+                        },
+                        "fact": {
+                          "lit": true
+                        },
+                        "when": {
+                          "data": 0,
+                          "path": [
+                            "member_role_anyone"
+                          ]
+                        }
+                      },
+                      "c": [
+                        {
+                          "t": "Text",
+                          "p": {},
+                          "c": [
+                            {
+                              "lit": "Anyone"
+                            }
+                          ]
+                        }
+                      ]
+                    },
+                    {
+                      "t": "Text",
+                      "p": {
+                        "size": {
+                          "lit": "sm"
+                        },
+                        "tone": {
+                          "lit": "muted"
+                        },
+                        "when": {
+                          "data": 0,
+                          "path": [
+                            "member_adds"
+                          ]
+                        }
+                      },
+                      "c": [
+                        {
+                          "lit": "Change this with the bot's settings command in Discord, which also allows Twitch subscriber and booster roles."
                         }
                       ]
                     },
@@ -1747,6 +1872,9 @@
                         "row": [
                           "id"
                         ]
+                      },
+                      "form": {
+                        "lit": true
                       }
                     }
                   },
@@ -1762,7 +1890,7 @@
                         "lit": "streams_where"
                       },
                       "label": {
-                        "lit": "Posts in"
+                        "lit": "Its own channel"
                       },
                       "type": {
                         "lit": "channel"
@@ -1791,7 +1919,7 @@
                         "lit": "streams_ping"
                       },
                       "label": {
-                        "lit": "Pings"
+                        "lit": "Its own ping role"
                       },
                       "type": {
                         "lit": "role"
@@ -1927,58 +2055,71 @@
                 ]
               },
               {
-                "t": "Button",
+                "t": "Section",
                 "p": {
-                  "action": {
-                    "lit": "streams_remove"
-                  },
-                  "args": {
-                    "args": {
-                      "id": {
-                        "row": [
-                          "id"
-                        ]
-                      }
-                    }
-                  },
-                  "label": {
+                  "title": {
                     "lit": "Remove channel"
                   },
-                  "tone": {
-                    "lit": "danger"
-                  },
-                  "confirm": {
-                    "lit": "Its alerts stop in this server."
+                  "fold": {
+                    "lit": true
                   }
                 },
                 "c": [
                   {
-                    "t": "Text",
+                    "t": "Button",
                     "p": {
-                      "title": {
-                        "lit": true
+                      "action": {
+                        "lit": "streams_remove"
+                      },
+                      "args": {
+                        "args": {
+                          "id": {
+                            "row": [
+                              "id"
+                            ]
+                          }
+                        }
+                      },
+                      "label": {
+                        "lit": "Remove channel"
+                      },
+                      "tone": {
+                        "lit": "danger"
+                      },
+                      "confirm": {
+                        "lit": "Its alerts stop in this server."
                       }
                     },
                     "c": [
                       {
-                        "lit": "Remove "
-                      },
-                      {
-                        "row": [
-                          "name"
+                        "t": "Text",
+                        "p": {
+                          "title": {
+                            "lit": true
+                          }
+                        },
+                        "c": [
+                          {
+                            "lit": "Remove "
+                          },
+                          {
+                            "row": [
+                              "name"
+                            ]
+                          },
+                          {
+                            "lit": "?"
+                          }
                         ]
                       },
                       {
-                        "lit": "?"
-                      }
-                    ]
-                  },
-                  {
-                    "t": "Text",
-                    "p": {},
-                    "c": [
-                      {
-                        "lit": "Alerts already posted stay up."
+                        "t": "Text",
+                        "p": {},
+                        "c": [
+                          {
+                            "lit": "Alerts already posted stay up."
+                          }
+                        ]
                       }
                     ]
                   }
@@ -2032,6 +2173,26 @@
                   {
                     "row": [
                       "held_line"
+                    ]
+                  }
+                ]
+              },
+              {
+                "t": "Text",
+                "p": {
+                  "quote": {
+                    "lit": true
+                  },
+                  "when": {
+                    "row": [
+                      "held_title"
+                    ]
+                  }
+                },
+                "c": [
+                  {
+                    "row": [
+                      "held_title"
                     ]
                   }
                 ]
@@ -2373,8 +2534,8 @@
       "twitch_on": true,
       "member_adds": false,
       "can_make_role": true,
-      "can_test": false,
       "full": false,
+      "ping_mode": "none",
       "notices": [],
       "live_now": [],
       "settings": {
@@ -2387,7 +2548,7 @@
         "memberTopic": "",
         "memberMature": false
       },
-      "role_line": "Alerts ping nobody. Pick a Ping role, or press Make a ping role."
+      "role_line": "Alerts ping nobody. Choose A role, or press Make a ping role for one members join with Notify me."
     },
     "streams_preview": {
       "found": false
@@ -2404,17 +2565,24 @@
         "members_max": 25,
         "live": 1,
         "trouble": 4,
-        "own_trouble": 4,
+        "own_trouble": 5,
         "held": 1,
         "own_hint": "of 25",
         "members_hint": "of 25",
         "twitch_on": true,
         "member_adds": true,
+        "member_role_anyone": true,
         "can_make_role": false,
         "notices": [
           {
             "id": "row:youtube:UC1234567890abcdefghijkl",
             "line": "YouTube hasn't answered about Pixel Workshop for 3 days. The bot keeps trying."
+          },
+          {
+            "id": "failed:200000000000000041:no_permission",
+            "line": "The last alerts for Ari After Hours and Nova Speedruns didn't post. In Discord, open that channel's settings, then Permissions, and let the bot's role Send Messages and Embed Links. Then press Test alert.",
+            "channel_id": "200000000000000041",
+            "can_test": true
           },
           {
             "id": "row:twitch:hazel_draws",
@@ -2423,17 +2591,13 @@
           {
             "id": "row:twitch:lee_builds",
             "line": "Twitch can't find Lee Builds any more. They may have changed their name. Add the new name, then remove this one."
-          },
-          {
-            "id": "row:twitch:nova_speedruns",
-            "line": "The last alert for Nova Speedruns didn't post. The bot needs Send Messages and Embed Links in the channel it posts in.",
-            "channel_id": "200000000000000041"
           }
         ],
-        "can_test": true,
         "full": false,
+        "room_line": "There's room for 1 more.",
         "members_line": "Members link their own Twitch channel from the panel in Discord.",
-        "role_line": "Each alert has a Notify me button. Members press it to get pinged next time.",
+        "ping_mode": "role",
+        "own_ping_line": "1 channel has its own ping role, so this doesn't change it.",
         "panel_line": "To post the members' panel, use /setup in Discord, in the channel where it should go, and press Post the panel.",
         "live_now": [
           {
@@ -2442,7 +2606,8 @@
             "detail": "Twitch",
             "title": "Ranked grind with viewers | !discord",
             "game": "VALORANT",
-            "started_at": 1795028453835,
+            "started_at": 1795032905054,
+            "live_line": "Live for 2 hours",
             "alert_channel": "200000000000000041",
             "alert_id": "800000000000001001"
           }
@@ -2479,19 +2644,20 @@
         "total": 24,
         "rows": [
           {
-            "id": "youtube:UC1234567890abcdefghijkl",
-            "key": "UC1234567890abcdefghijkl",
-            "name": "Pixel Workshop",
-            "platform": "youtube",
-            "platform_name": "YouTube",
-            "handle_line": "YouTube channel",
+            "id": "twitch:ari_afterhours",
+            "key": "ari_afterhours",
+            "name": "Ari After Hours",
+            "platform": "twitch",
+            "platform_name": "Twitch",
+            "handle_line": "twitch.tv/ari_afterhours",
             "status": "Needs a look",
             "status_tone": "warning",
-            "trouble_line": "YouTube hasn't answered about Pixel Workshop for 3 days. The bot keeps trying.",
+            "last_at": 1794676505054,
+            "trouble_line": "The last alert for Ari After Hours didn't post. In Discord, open that channel's settings, then Permissions, and let the bot's role Send Messages and Embed Links. Then press Test alert.",
             "post_channel": "200000000000000041",
             "ping_role": "100000000000000011",
             "live": false,
-            "message_hint": "Leave it empty for the server's message. {name} is the channel, {title} the video's title."
+            "message_hint": "The line above its alerts. {ping} is the ping role, {name} the channel, {platform} Twitch, {title} the stream's title. Empty it for the server's message."
           },
           {
             "id": "twitch:hazel_draws",
@@ -2506,7 +2672,7 @@
             "post_channel": "200000000000000041",
             "ping_role": "100000000000000011",
             "live": false,
-            "message_hint": "Leave it empty for the server's message. {name} is the channel, {title} the stream's title."
+            "message_hint": "The line above its alerts. {ping} is the ping role, {name} the channel, {platform} Twitch, {title} the stream's title. Empty it for the server's message."
           },
           {
             "id": "twitch:lee_builds",
@@ -2521,7 +2687,7 @@
             "post_channel": "200000000000000041",
             "ping_role": "100000000000000011",
             "live": false,
-            "message_hint": "Leave it empty for the server's message. {name} is the channel, {title} the stream's title."
+            "message_hint": "The line above its alerts. {ping} is the ping role, {name} the channel, {platform} Twitch, {title} the stream's title. Empty it for the server's message."
           },
           {
             "id": "twitch:nova_speedruns",
@@ -2532,12 +2698,27 @@
             "handle_line": "twitch.tv/nova_speedruns",
             "status": "Needs a look",
             "status_tone": "warning",
-            "last_at": 1794776453835,
-            "trouble_line": "The last alert for Nova Speedruns didn't post. The bot needs Send Messages and Embed Links in the channel it posts in.",
+            "last_at": 1794780905054,
+            "trouble_line": "The last alert for Nova Speedruns didn't post. In Discord, open that channel's settings, then Permissions, and let the bot's role Send Messages and Embed Links. Then press Test alert.",
             "post_channel": "200000000000000041",
             "ping_role": "100000000000000011",
             "live": false,
-            "message_hint": "Leave it empty for the server's message. {name} is the channel, {title} the stream's title."
+            "message_hint": "The line above its alerts. {ping} is the ping role, {name} the channel, {platform} Twitch, {title} the stream's title. Empty it for the server's message."
+          },
+          {
+            "id": "youtube:UC1234567890abcdefghijkl",
+            "key": "UC1234567890abcdefghijkl",
+            "name": "Pixel Workshop",
+            "platform": "youtube",
+            "platform_name": "YouTube",
+            "handle_line": "YouTube channel",
+            "status": "Needs a look",
+            "status_tone": "warning",
+            "trouble_line": "YouTube hasn't answered about Pixel Workshop for 3 days. The bot keeps trying.",
+            "post_channel": "200000000000000041",
+            "ping_role": "100000000000000011",
+            "live": false,
+            "message_hint": "The line above its new videos. {ping} is the ping role, {name} the channel, {title} the video's title. Empty it for the server's message."
           },
           {
             "id": "twitch:sam_plays",
@@ -2548,7 +2729,7 @@
             "handle_line": "twitch.tv/sam_plays",
             "status": "Live",
             "status_tone": "danger",
-            "last_at": 1795028453835,
+            "last_at": 1795032905054,
             "post_channel": "200000000000000041",
             "ping_role": "100000000000000011",
             "live": true,
@@ -2556,38 +2737,7 @@
             "alert_id": "800000000000001001",
             "title": "Ranked grind with viewers | !discord",
             "game": "VALORANT",
-            "message_hint": "Leave it empty for the server's message. {name} is the channel, {title} the stream's title."
-          },
-          {
-            "id": "youtube:UCabcdefghijkl1234567890",
-            "key": "UCabcdefghijkl1234567890",
-            "name": "Retro Repair Shop",
-            "platform": "youtube",
-            "platform_name": "YouTube",
-            "handle_line": "YouTube channel",
-            "status": "Posting",
-            "status_tone": "success",
-            "last_at": 1795024853835,
-            "post_channel": "200000000000000041",
-            "ping_role": "100000000000000011",
-            "live": false,
-            "last_title": "Saving a Game Boy with a broken screen",
-            "message_hint": "Leave it empty for the server's message. {name} is the channel, {title} the video's title."
-          },
-          {
-            "id": "twitch:ari_afterhours",
-            "key": "ari_afterhours",
-            "name": "Ari After Hours",
-            "platform": "twitch",
-            "platform_name": "Twitch",
-            "handle_line": "twitch.tv/ari_afterhours",
-            "status": "Posting",
-            "status_tone": "success",
-            "last_at": 1794672053835,
-            "post_channel": "200000000000000041",
-            "ping_role": "100000000000000011",
-            "live": false,
-            "message_hint": "Leave it empty for the server's message. {name} is the channel, {title} the stream's title."
+            "message_hint": "The line above its alerts. {ping} is the ping role, {name} the channel, {platform} Twitch, {title} the stream's title. Empty it for the server's message."
           },
           {
             "id": "twitch:bea_bookclub",
@@ -2598,11 +2748,11 @@
             "handle_line": "twitch.tv/bea_bookclub",
             "status": "Posting",
             "status_tone": "success",
-            "last_at": 1794654053835,
+            "last_at": 1794658505054,
             "post_channel": "200000000000000041",
             "ping_role": "100000000000000011",
             "live": false,
-            "message_hint": "Leave it empty for the server's message. {name} is the channel, {title} the stream's title."
+            "message_hint": "The line above its alerts. {ping} is the ping role, {name} the channel, {platform} Twitch, {title} the stream's title. Empty it for the server's message."
           },
           {
             "id": "twitch:cedar_coop",
@@ -2613,11 +2763,11 @@
             "handle_line": "twitch.tv/cedar_coop",
             "status": "Posting",
             "status_tone": "success",
-            "last_at": 1794636053835,
+            "last_at": 1794640505054,
             "post_channel": "200000000000000041",
             "ping_role": "100000000000000011",
             "live": false,
-            "message_hint": "Leave it empty for the server's message. {name} is the channel, {title} the stream's title."
+            "message_hint": "The line above its alerts. {ping} is the ping role, {name} the channel, {platform} Twitch, {title} the stream's title. Empty it for the server's message."
           },
           {
             "id": "twitch:dani_drums",
@@ -2628,11 +2778,11 @@
             "handle_line": "twitch.tv/dani_drums",
             "status": "Posting",
             "status_tone": "success",
-            "last_at": 1794618053835,
+            "last_at": 1794622505054,
             "post_channel": "200000000000000041",
             "ping_role": "100000000000000011",
             "live": false,
-            "message_hint": "Leave it empty for the server's message. {name} is the channel, {title} the stream's title."
+            "message_hint": "The line above its alerts. {ping} is the ping role, {name} the channel, {platform} Twitch, {title} the stream's title. Empty it for the server's message."
           },
           {
             "id": "twitch:elio_explores",
@@ -2643,11 +2793,11 @@
             "handle_line": "twitch.tv/elio_explores",
             "status": "Posting",
             "status_tone": "success",
-            "last_at": 1794600053835,
+            "last_at": 1794604505054,
             "post_channel": "200000000000000041",
             "ping_role": "100000000000000011",
             "live": false,
-            "message_hint": "Leave it empty for the server's message. {name} is the channel, {title} the stream's title."
+            "message_hint": "The line above its alerts. {ping} is the ping role, {name} the channel, {platform} Twitch, {title} the stream's title. Empty it for the server's message."
           },
           {
             "id": "twitch:fern_farms",
@@ -2658,11 +2808,11 @@
             "handle_line": "twitch.tv/fern_farms",
             "status": "Posting",
             "status_tone": "success",
-            "last_at": 1794582053835,
+            "last_at": 1794586505054,
             "post_channel": "200000000000000041",
             "ping_role": "100000000000000011",
             "live": false,
-            "message_hint": "Leave it empty for the server's message. {name} is the channel, {title} the stream's title."
+            "message_hint": "The line above its alerts. {ping} is the ping role, {name} the channel, {platform} Twitch, {title} the stream's title. Empty it for the server's message."
           },
           {
             "id": "twitch:gus_guitar",
@@ -2673,11 +2823,11 @@
             "handle_line": "twitch.tv/gus_guitar",
             "status": "Posting",
             "status_tone": "success",
-            "last_at": 1794564053835,
+            "last_at": 1794568505054,
             "post_channel": "200000000000000041",
             "ping_role": "100000000000000011",
             "live": false,
-            "message_hint": "Leave it empty for the server's message. {name} is the channel, {title} the stream's title."
+            "message_hint": "The line above its alerts. {ping} is the ping role, {name} the channel, {platform} Twitch, {title} the stream's title. Empty it for the server's message."
           },
           {
             "id": "twitch:hana_hikes",
@@ -2688,11 +2838,11 @@
             "handle_line": "twitch.tv/hana_hikes",
             "status": "Posting",
             "status_tone": "success",
-            "last_at": 1794546053835,
+            "last_at": 1794550505054,
             "post_channel": "200000000000000041",
             "ping_role": "100000000000000011",
             "live": false,
-            "message_hint": "Leave it empty for the server's message. {name} is the channel, {title} the stream's title."
+            "message_hint": "The line above its alerts. {ping} is the ping role, {name} the channel, {platform} Twitch, {title} the stream's title. Empty it for the server's message."
           },
           {
             "id": "twitch:ivy_indiegames",
@@ -2703,11 +2853,11 @@
             "handle_line": "twitch.tv/ivy_indiegames",
             "status": "Posting",
             "status_tone": "success",
-            "last_at": 1794528053835,
+            "last_at": 1794532505054,
             "post_channel": "200000000000000041",
             "ping_role": "100000000000000011",
             "live": false,
-            "message_hint": "Leave it empty for the server's message. {name} is the channel, {title} the stream's title."
+            "message_hint": "The line above its alerts. {ping} is the ping role, {name} the channel, {platform} Twitch, {title} the stream's title. Empty it for the server's message."
           },
           {
             "id": "twitch:jo_journeys",
@@ -2718,11 +2868,11 @@
             "handle_line": "twitch.tv/jo_journeys",
             "status": "Posting",
             "status_tone": "success",
-            "last_at": 1794510053835,
+            "last_at": 1794514505054,
             "post_channel": "200000000000000041",
             "ping_role": "100000000000000011",
             "live": false,
-            "message_hint": "Leave it empty for the server's message. {name} is the channel, {title} the stream's title."
+            "message_hint": "The line above its alerts. {ping} is the ping role, {name} the channel, {platform} Twitch, {title} the stream's title. Empty it for the server's message."
           },
           {
             "id": "twitch:kai_kart",
@@ -2733,11 +2883,11 @@
             "handle_line": "twitch.tv/kai_kart",
             "status": "Posting",
             "status_tone": "success",
-            "last_at": 1794492053835,
+            "last_at": 1794496505054,
             "post_channel": "200000000000000041",
             "ping_role": "100000000000000011",
             "live": false,
-            "message_hint": "Leave it empty for the server's message. {name} is the channel, {title} the stream's title."
+            "message_hint": "The line above its alerts. {ping} is the ping role, {name} the channel, {platform} Twitch, {title} the stream's title. Empty it for the server's message."
           },
           {
             "id": "twitch:kimcooks",
@@ -2748,13 +2898,13 @@
             "handle_line": "twitch.tv/kimcooks",
             "status": "Posting",
             "status_tone": "success",
-            "last_at": 1794949253835,
+            "last_at": 1794953705054,
             "post_channel": "200000000000000042",
             "ping_role": "100000000000000012",
             "live": false,
             "alert_channel": "200000000000000042",
             "alert_id": "800000000000001002",
-            "message_hint": "Leave it empty for the server's message. {name} is the channel, {title} the stream's title."
+            "message_hint": "The line above its alerts. {ping} is the ping role, {name} the channel, {platform} Twitch, {title} the stream's title. Empty it for the server's message."
           },
           {
             "id": "twitch:luna_lofi",
@@ -2765,11 +2915,11 @@
             "handle_line": "twitch.tv/luna_lofi",
             "status": "Posting",
             "status_tone": "success",
-            "last_at": 1794474053835,
+            "last_at": 1794478505054,
             "post_channel": "200000000000000041",
             "ping_role": "100000000000000011",
             "live": false,
-            "message_hint": "Leave it empty for the server's message. {name} is the channel, {title} the stream's title."
+            "message_hint": "The line above its alerts. {ping} is the ping role, {name} the channel, {platform} Twitch, {title} the stream's title. Empty it for the server's message."
           },
           {
             "id": "twitch:milo_makes",
@@ -2780,11 +2930,11 @@
             "handle_line": "twitch.tv/milo_makes",
             "status": "Posting",
             "status_tone": "success",
-            "last_at": 1794456053835,
+            "last_at": 1794460505054,
             "post_channel": "200000000000000041",
             "ping_role": "100000000000000011",
             "live": false,
-            "message_hint": "Leave it empty for the server's message. {name} is the channel, {title} the stream's title."
+            "message_hint": "The line above its alerts. {ping} is the ping role, {name} the channel, {platform} Twitch, {title} the stream's title. Empty it for the server's message."
           },
           {
             "id": "twitch:nori_nights",
@@ -2795,11 +2945,11 @@
             "handle_line": "twitch.tv/nori_nights",
             "status": "Posting",
             "status_tone": "success",
-            "last_at": 1794438053835,
+            "last_at": 1794442505054,
             "post_channel": "200000000000000041",
             "ping_role": "100000000000000011",
             "live": false,
-            "message_hint": "Leave it empty for the server's message. {name} is the channel, {title} the stream's title."
+            "message_hint": "The line above its alerts. {ping} is the ping role, {name} the channel, {platform} Twitch, {title} the stream's title. Empty it for the server's message."
           },
           {
             "id": "twitch:ollie_orbits",
@@ -2810,11 +2960,11 @@
             "handle_line": "twitch.tv/ollie_orbits",
             "status": "Posting",
             "status_tone": "success",
-            "last_at": 1794420053835,
+            "last_at": 1794424505054,
             "post_channel": "200000000000000041",
             "ping_role": "100000000000000011",
             "live": false,
-            "message_hint": "Leave it empty for the server's message. {name} is the channel, {title} the stream's title."
+            "message_hint": "The line above its alerts. {ping} is the ping role, {name} the channel, {platform} Twitch, {title} the stream's title. Empty it for the server's message."
           },
           {
             "id": "twitch:piper_puzzles",
@@ -2825,11 +2975,11 @@
             "handle_line": "twitch.tv/piper_puzzles",
             "status": "Posting",
             "status_tone": "success",
-            "last_at": 1794402053835,
+            "last_at": 1794406505054,
             "post_channel": "200000000000000041",
             "ping_role": "100000000000000011",
             "live": false,
-            "message_hint": "Leave it empty for the server's message. {name} is the channel, {title} the stream's title."
+            "message_hint": "The line above its alerts. {ping} is the ping role, {name} the channel, {platform} Twitch, {title} the stream's title. Empty it for the server's message."
           },
           {
             "id": "twitch:rae_racing",
@@ -2840,11 +2990,27 @@
             "handle_line": "twitch.tv/rae_racing",
             "status": "Posting",
             "status_tone": "success",
-            "last_at": 1794384053835,
+            "last_at": 1794388505054,
             "post_channel": "200000000000000041",
             "ping_role": "100000000000000011",
             "live": false,
-            "message_hint": "Leave it empty for the server's message. {name} is the channel, {title} the stream's title."
+            "message_hint": "The line above its alerts. {ping} is the ping role, {name} the channel, {platform} Twitch, {title} the stream's title. Empty it for the server's message."
+          },
+          {
+            "id": "youtube:UCabcdefghijkl1234567890",
+            "key": "UCabcdefghijkl1234567890",
+            "name": "Retro Repair Shop",
+            "platform": "youtube",
+            "platform_name": "YouTube",
+            "handle_line": "YouTube channel",
+            "status": "Posting",
+            "status_tone": "success",
+            "last_at": 1795029305054,
+            "post_channel": "200000000000000041",
+            "ping_role": "100000000000000011",
+            "live": false,
+            "last_title": "Saving a Game Boy with a broken screen",
+            "message_hint": "The line above its new videos. {ping} is the ping role, {name} the channel, {title} the video's title. Empty it for the server's message."
           }
         ]
       },
@@ -2883,12 +3049,13 @@
             "platform": "twitch",
             "platform_name": "Twitch",
             "handle_line": "twitch.tv/bo_blocks",
-            "status": "Held: off topic",
+            "status": "Held back: not about the topic",
             "status_tone": "warning",
             "post_channel": "200000000000000042",
             "member": "@Bo",
             "member_id": "300000000000000002",
-            "held_line": "Their last stream wasn't posted. It didn't seem to fit the server's topic. If it does, change Only members' streams about in Settings."
+            "held_line": "Their last stream wasn't posted. It didn't seem to fit the server's topic. If it does, change Only members' streams about in Settings.",
+            "held_title": "Climbing the mountain"
           },
           {
             "id": "twitch:cy_mines",
@@ -2899,7 +3066,7 @@
             "handle_line": "twitch.tv/cy_mines",
             "status": "Posting",
             "status_tone": "success",
-            "last_at": 1795021253835,
+            "last_at": 1795025705054,
             "post_channel": "200000000000000042",
             "member": "@Cy",
             "member_id": "300000000000000003"
@@ -3034,7 +3201,7 @@
             "member": "@Dee",
             "member_id": "300000000000000004",
             "blocked": true,
-            "blocked_line": "Staff removed it. To post it again, add it with Add channels. It becomes one of the server's channels."
+            "blocked_line": "Staff removed it. They can link it again in 89 days. To post its alerts sooner, add it with Add channels. It becomes one of the server's channels."
           }
         ]
       },
@@ -3055,10 +3222,10 @@
         "total": 40,
         "rows": [
           {
-            "id": "8204971546164:live:twitch:sam_plays",
-            "at": 1795028453835,
+            "id": "8204967094945:live:twitch:sam_plays",
+            "at": 1795032905054,
             "kind": "live",
-            "tag": "Live",
+            "tag": "Went live",
             "tone": "success",
             "name": "Sam Plays",
             "detail": "Twitch",
@@ -3068,8 +3235,8 @@
             "alert_id": "800000000000001001"
           },
           {
-            "id": "8204975146164:video:youtube:UCabcdefghijkl1234567890",
-            "at": 1795024853835,
+            "id": "8204970694945:video:youtube:UCabcdefghijkl1234567890",
+            "at": 1795029305054,
             "kind": "video",
             "tag": "Video",
             "tone": "success",
@@ -3081,21 +3248,21 @@
             "alert_id": "800000000000001003"
           },
           {
-            "id": "8204978746164:ended:twitch:cy_mines",
-            "at": 1795021253835,
+            "id": "8204974294945:ended:twitch:cy_mines",
+            "at": 1795025705054,
             "kind": "ended",
             "tag": "Ended",
             "tone": "muted",
             "name": "Cy Mines",
             "detail": "A member's channel",
-            "line": "The stream ended after 1 h.",
+            "line": "The stream ended after 1 hour.",
             "title": "Building the community mine"
           },
           {
-            "id": "8204982346164:live:twitch:cy_mines",
-            "at": 1795017653835,
+            "id": "8204977894945:live:twitch:cy_mines",
+            "at": 1795022105054,
             "kind": "live",
-            "tag": "Live",
+            "tag": "Went live",
             "tone": "success",
             "name": "Cy Mines",
             "detail": "A member's channel",
@@ -3105,31 +3272,32 @@
             "alert_id": "800000000000001004"
           },
           {
-            "id": "8204985946164:held:twitch:bo_blocks",
-            "at": 1795014053835,
+            "id": "8204981494945:held:twitch:bo_blocks",
+            "at": 1795018505054,
             "kind": "held",
             "tag": "Held",
             "tone": "warning",
             "name": "Bo Blocks",
             "detail": "A member's channel",
-            "line": "The stream was held back. It didn't seem to fit the server's topic. If it does, change Only members' streams about in Settings."
+            "line": "A stream in Celeste was held back. It didn't seem to fit the server's topic. If it does, change Only members' streams about in Settings.",
+            "title": "Climbing the mountain"
           },
           {
-            "id": "8205050746164:ended:twitch:kimcooks",
-            "at": 1794949253835,
+            "id": "8205046294945:ended:twitch:kimcooks",
+            "at": 1794953705054,
             "kind": "ended",
             "tag": "Ended",
             "tone": "muted",
             "name": "Kim Cooks",
             "detail": "Twitch",
-            "line": "The stream ended after 3 h 12 min.",
+            "line": "The stream ended after 3 hours 12 minutes.",
             "title": "Sunday pasta from scratch"
           },
           {
-            "id": "8205062266164:live:twitch:kimcooks",
-            "at": 1794937733835,
+            "id": "8205057814945:live:twitch:kimcooks",
+            "at": 1794942185054,
             "kind": "live",
-            "tag": "Live",
+            "tag": "Went live",
             "tone": "success",
             "name": "Kim Cooks",
             "detail": "Twitch",
@@ -3139,8 +3307,8 @@
             "alert_id": "800000000000001002"
           },
           {
-            "id": "8205137146164:gone:twitch:lee_builds",
-            "at": 1794862853835,
+            "id": "8205132694945:gone:twitch:lee_builds",
+            "at": 1794867305054,
             "kind": "gone",
             "tag": "Not found",
             "tone": "warning",
@@ -3149,32 +3317,43 @@
             "line": "Twitch couldn't find this channel. They may have changed their name."
           },
           {
-            "id": "8205219946164:failed:twitch:nova_speedruns",
-            "at": 1794780053835,
+            "id": "8205215494945:failed:twitch:nova_speedruns",
+            "at": 1794784505054,
             "kind": "failed",
             "tag": "Didn't post",
             "tone": "danger",
             "name": "Nova Speedruns",
             "detail": "Twitch",
-            "line": "The alert didn't post. The bot needs Send Messages and Embed Links in the channel it posts in.",
+            "line": "The alert didn't post. The bot wasn't allowed to post there.",
             "channel_id": "200000000000000041"
           },
           {
-            "id": "8205223546164:ended:twitch:nova_speedruns",
-            "at": 1794776453835,
+            "id": "8205219094945:ended:twitch:nova_speedruns",
+            "at": 1794780905054,
             "kind": "ended",
             "tag": "Ended",
             "tone": "muted",
             "name": "Nova Speedruns",
             "detail": "Twitch",
-            "line": "The stream ended after 2 h.",
+            "line": "The stream ended after 2 hours.",
             "title": "A new route through the mountain"
           },
           {
-            "id": "8205230746164:live:twitch:nova_speedruns",
-            "at": 1794769253835,
+            "id": "8205219094945:failed:twitch:ari_afterhours",
+            "at": 1794780905054,
+            "kind": "failed",
+            "tag": "Didn't post",
+            "tone": "danger",
+            "name": "Ari After Hours",
+            "detail": "Twitch",
+            "line": "The alert didn't post. The bot wasn't allowed to post there.",
+            "channel_id": "200000000000000041"
+          },
+          {
+            "id": "8205226294945:live:twitch:nova_speedruns",
+            "at": 1794773705054,
             "kind": "live",
-            "tag": "Live",
+            "tag": "Went live",
             "tone": "success",
             "name": "Nova Speedruns",
             "detail": "Twitch",
@@ -3184,8 +3363,8 @@
             "alert_id": "800000000000001005"
           },
           {
-            "id": "8205309946164:video:youtube:UCabcdefghijkl1234567890",
-            "at": 1794690053835,
+            "id": "8205305494945:video:youtube:UCabcdefghijkl1234567890",
+            "at": 1794694505054,
             "kind": "video",
             "tag": "Short",
             "tone": "success",
@@ -3197,21 +3376,21 @@
             "alert_id": "800000000000001006"
           },
           {
-            "id": "8205327946164:ended:twitch:ari_afterhours",
-            "at": 1794672053835,
+            "id": "8205323494945:ended:twitch:ari_afterhours",
+            "at": 1794676505054,
             "kind": "ended",
             "tag": "Ended",
             "tone": "muted",
             "name": "Ari After Hours",
             "detail": "Twitch",
-            "line": "The stream ended after 1 h.",
+            "line": "The stream ended after 1 hour.",
             "title": "A relaxed evening building the riverside station with the community, testing every redstone door, and finishing the roof before our…"
           },
           {
-            "id": "8205345946164:live:twitch:bea_bookclub",
-            "at": 1794654053835,
+            "id": "8205341494945:live:twitch:bea_bookclub",
+            "at": 1794658505054,
             "kind": "live",
-            "tag": "Live",
+            "tag": "Went live",
             "tone": "success",
             "name": "Bea's Book Club",
             "detail": "Twitch",
@@ -3221,21 +3400,21 @@
             "alert_id": "800000000000001011"
           },
           {
-            "id": "8205363946164:ended:twitch:cedar_coop",
-            "at": 1794636053835,
+            "id": "8205359494945:ended:twitch:cedar_coop",
+            "at": 1794640505054,
             "kind": "ended",
             "tag": "Ended",
             "tone": "muted",
             "name": "Cedar Co-op",
             "detail": "Twitch",
-            "line": "The stream ended after 1 h 6 min.",
+            "line": "The stream ended after 1 hour 6 minutes.",
             "title": "Evening games and catching up with chat"
           },
           {
-            "id": "8205381946164:live:twitch:dani_drums",
-            "at": 1794618053835,
+            "id": "8205377494945:live:twitch:dani_drums",
+            "at": 1794622505054,
             "kind": "live",
-            "tag": "Live",
+            "tag": "Went live",
             "tone": "success",
             "name": "Dani Drums",
             "detail": "Twitch",
@@ -3245,21 +3424,21 @@
             "alert_id": "800000000000001013"
           },
           {
-            "id": "8205399946164:ended:twitch:elio_explores",
-            "at": 1794600053835,
+            "id": "8205395494945:ended:twitch:elio_explores",
+            "at": 1794604505054,
             "kind": "ended",
             "tag": "Ended",
             "tone": "muted",
             "name": "Elio Explores",
             "detail": "Twitch",
-            "line": "The stream ended after 1 h 12 min.",
+            "line": "The stream ended after 1 hour 12 minutes.",
             "title": "Evening games and catching up with chat"
           },
           {
-            "id": "8205417946164:live:twitch:fern_farms",
-            "at": 1794582053835,
+            "id": "8205413494945:live:twitch:fern_farms",
+            "at": 1794586505054,
             "kind": "live",
-            "tag": "Live",
+            "tag": "Went live",
             "tone": "success",
             "name": "Fern Farms",
             "detail": "Twitch",
@@ -3269,21 +3448,21 @@
             "alert_id": "800000000000001015"
           },
           {
-            "id": "8205435946164:ended:twitch:gus_guitar",
-            "at": 1794564053835,
+            "id": "8205431494945:ended:twitch:gus_guitar",
+            "at": 1794568505054,
             "kind": "ended",
             "tag": "Ended",
             "tone": "muted",
             "name": "Gus on Guitar",
             "detail": "Twitch",
-            "line": "The stream ended after 1 h 18 min.",
+            "line": "The stream ended after 1 hour 18 minutes.",
             "title": "Evening games and catching up with chat"
           },
           {
-            "id": "8205453946164:live:twitch:hana_hikes",
-            "at": 1794546053835,
+            "id": "8205449494945:live:twitch:hana_hikes",
+            "at": 1794550505054,
             "kind": "live",
-            "tag": "Live",
+            "tag": "Went live",
             "tone": "success",
             "name": "Hana Hikes",
             "detail": "Twitch",
@@ -3293,21 +3472,21 @@
             "alert_id": "800000000000001017"
           },
           {
-            "id": "8205471946164:ended:twitch:ivy_indiegames",
-            "at": 1794528053835,
+            "id": "8205467494945:ended:twitch:ivy_indiegames",
+            "at": 1794532505054,
             "kind": "ended",
             "tag": "Ended",
             "tone": "muted",
             "name": "Ivy's Indie Games",
             "detail": "Twitch",
-            "line": "The stream ended after 1 h 24 min.",
+            "line": "The stream ended after 1 hour 24 minutes.",
             "title": "Evening games and catching up with chat"
           },
           {
-            "id": "8205489946164:live:twitch:jo_journeys",
-            "at": 1794510053835,
+            "id": "8205485494945:live:twitch:jo_journeys",
+            "at": 1794514505054,
             "kind": "live",
-            "tag": "Live",
+            "tag": "Went live",
             "tone": "success",
             "name": "Jo Journeys",
             "detail": "Twitch",
@@ -3317,21 +3496,21 @@
             "alert_id": "800000000000001019"
           },
           {
-            "id": "8205507946164:ended:twitch:kai_kart",
-            "at": 1794492053835,
+            "id": "8205503494945:ended:twitch:kai_kart",
+            "at": 1794496505054,
             "kind": "ended",
             "tag": "Ended",
             "tone": "muted",
             "name": "Kai Kart",
             "detail": "Twitch",
-            "line": "The stream ended after 1 h 30 min.",
+            "line": "The stream ended after 1 hour 30 minutes.",
             "title": "Evening games and catching up with chat"
           },
           {
-            "id": "8205525946164:live:twitch:luna_lofi",
-            "at": 1794474053835,
+            "id": "8205521494945:live:twitch:luna_lofi",
+            "at": 1794478505054,
             "kind": "live",
-            "tag": "Live",
+            "tag": "Went live",
             "tone": "success",
             "name": "Luna Lo-fi",
             "detail": "Twitch",
@@ -3339,17 +3518,6 @@
             "title": "Evening games and catching up with chat",
             "alert_channel": "200000000000000041",
             "alert_id": "800000000000001021"
-          },
-          {
-            "id": "8205543946164:ended:twitch:milo_makes",
-            "at": 1794456053835,
-            "kind": "ended",
-            "tag": "Ended",
-            "tone": "muted",
-            "name": "Milo Makes",
-            "detail": "Twitch",
-            "line": "The stream ended after 1 h 36 min.",
-            "title": "Evening games and catching up with chat"
           }
         ]
       },
@@ -3392,7 +3560,7 @@
                 },
                 {
                   "type": "text",
-                  "content": "-# Started <t:1795035654:R>"
+                  "content": "-# Started <t:1795040105:R>"
                 }
               ]
             }
@@ -3412,6 +3580,22 @@
         "total": 22,
         "rows": [
           {
+            "id": "twitch:ari_afterhours",
+            "key": "ari_afterhours",
+            "name": "Ari After Hours",
+            "platform": "twitch",
+            "platform_name": "Twitch",
+            "handle_line": "twitch.tv/ari_afterhours",
+            "status": "Needs a look",
+            "status_tone": "warning",
+            "last_at": 1794676505054,
+            "trouble_line": "The last alert for Ari After Hours didn't post. In Discord, open that channel's settings, then Permissions, and let the bot's role Send Messages and Embed Links. Then press Test alert.",
+            "post_channel": "200000000000000041",
+            "ping_role": "100000000000000011",
+            "live": false,
+            "message_hint": "The line above its alerts. {ping} is the ping role, {name} the channel, {platform} Twitch, {title} the stream's title. Empty it for the server's message."
+          },
+          {
             "id": "twitch:hazel_draws",
             "key": "hazel_draws",
             "name": "Hazel Draws",
@@ -3424,7 +3608,7 @@
             "post_channel": "200000000000000041",
             "ping_role": "100000000000000011",
             "live": false,
-            "message_hint": "Leave it empty for the server's message. {name} is the channel, {title} the stream's title."
+            "message_hint": "The line above its alerts. {ping} is the ping role, {name} the channel, {platform} Twitch, {title} the stream's title. Empty it for the server's message."
           },
           {
             "id": "twitch:lee_builds",
@@ -3439,7 +3623,7 @@
             "post_channel": "200000000000000041",
             "ping_role": "100000000000000011",
             "live": false,
-            "message_hint": "Leave it empty for the server's message. {name} is the channel, {title} the stream's title."
+            "message_hint": "The line above its alerts. {ping} is the ping role, {name} the channel, {platform} Twitch, {title} the stream's title. Empty it for the server's message."
           },
           {
             "id": "twitch:nova_speedruns",
@@ -3450,12 +3634,12 @@
             "handle_line": "twitch.tv/nova_speedruns",
             "status": "Needs a look",
             "status_tone": "warning",
-            "last_at": 1794776453835,
-            "trouble_line": "The last alert for Nova Speedruns didn't post. The bot needs Send Messages and Embed Links in the channel it posts in.",
+            "last_at": 1794780905054,
+            "trouble_line": "The last alert for Nova Speedruns didn't post. In Discord, open that channel's settings, then Permissions, and let the bot's role Send Messages and Embed Links. Then press Test alert.",
             "post_channel": "200000000000000041",
             "ping_role": "100000000000000011",
             "live": false,
-            "message_hint": "Leave it empty for the server's message. {name} is the channel, {title} the stream's title."
+            "message_hint": "The line above its alerts. {ping} is the ping role, {name} the channel, {platform} Twitch, {title} the stream's title. Empty it for the server's message."
           },
           {
             "id": "twitch:sam_plays",
@@ -3466,7 +3650,7 @@
             "handle_line": "twitch.tv/sam_plays",
             "status": "Live",
             "status_tone": "danger",
-            "last_at": 1795028453835,
+            "last_at": 1795032905054,
             "post_channel": "200000000000000041",
             "ping_role": "100000000000000011",
             "live": true,
@@ -3474,22 +3658,7 @@
             "alert_id": "800000000000001001",
             "title": "Ranked grind with viewers | !discord",
             "game": "VALORANT",
-            "message_hint": "Leave it empty for the server's message. {name} is the channel, {title} the stream's title."
-          },
-          {
-            "id": "twitch:ari_afterhours",
-            "key": "ari_afterhours",
-            "name": "Ari After Hours",
-            "platform": "twitch",
-            "platform_name": "Twitch",
-            "handle_line": "twitch.tv/ari_afterhours",
-            "status": "Posting",
-            "status_tone": "success",
-            "last_at": 1794672053835,
-            "post_channel": "200000000000000041",
-            "ping_role": "100000000000000011",
-            "live": false,
-            "message_hint": "Leave it empty for the server's message. {name} is the channel, {title} the stream's title."
+            "message_hint": "The line above its alerts. {ping} is the ping role, {name} the channel, {platform} Twitch, {title} the stream's title. Empty it for the server's message."
           },
           {
             "id": "twitch:bea_bookclub",
@@ -3500,11 +3669,11 @@
             "handle_line": "twitch.tv/bea_bookclub",
             "status": "Posting",
             "status_tone": "success",
-            "last_at": 1794654053835,
+            "last_at": 1794658505054,
             "post_channel": "200000000000000041",
             "ping_role": "100000000000000011",
             "live": false,
-            "message_hint": "Leave it empty for the server's message. {name} is the channel, {title} the stream's title."
+            "message_hint": "The line above its alerts. {ping} is the ping role, {name} the channel, {platform} Twitch, {title} the stream's title. Empty it for the server's message."
           },
           {
             "id": "twitch:cedar_coop",
@@ -3515,11 +3684,11 @@
             "handle_line": "twitch.tv/cedar_coop",
             "status": "Posting",
             "status_tone": "success",
-            "last_at": 1794636053835,
+            "last_at": 1794640505054,
             "post_channel": "200000000000000041",
             "ping_role": "100000000000000011",
             "live": false,
-            "message_hint": "Leave it empty for the server's message. {name} is the channel, {title} the stream's title."
+            "message_hint": "The line above its alerts. {ping} is the ping role, {name} the channel, {platform} Twitch, {title} the stream's title. Empty it for the server's message."
           },
           {
             "id": "twitch:dani_drums",
@@ -3530,11 +3699,11 @@
             "handle_line": "twitch.tv/dani_drums",
             "status": "Posting",
             "status_tone": "success",
-            "last_at": 1794618053835,
+            "last_at": 1794622505054,
             "post_channel": "200000000000000041",
             "ping_role": "100000000000000011",
             "live": false,
-            "message_hint": "Leave it empty for the server's message. {name} is the channel, {title} the stream's title."
+            "message_hint": "The line above its alerts. {ping} is the ping role, {name} the channel, {platform} Twitch, {title} the stream's title. Empty it for the server's message."
           },
           {
             "id": "twitch:elio_explores",
@@ -3545,11 +3714,11 @@
             "handle_line": "twitch.tv/elio_explores",
             "status": "Posting",
             "status_tone": "success",
-            "last_at": 1794600053835,
+            "last_at": 1794604505054,
             "post_channel": "200000000000000041",
             "ping_role": "100000000000000011",
             "live": false,
-            "message_hint": "Leave it empty for the server's message. {name} is the channel, {title} the stream's title."
+            "message_hint": "The line above its alerts. {ping} is the ping role, {name} the channel, {platform} Twitch, {title} the stream's title. Empty it for the server's message."
           },
           {
             "id": "twitch:fern_farms",
@@ -3560,11 +3729,11 @@
             "handle_line": "twitch.tv/fern_farms",
             "status": "Posting",
             "status_tone": "success",
-            "last_at": 1794582053835,
+            "last_at": 1794586505054,
             "post_channel": "200000000000000041",
             "ping_role": "100000000000000011",
             "live": false,
-            "message_hint": "Leave it empty for the server's message. {name} is the channel, {title} the stream's title."
+            "message_hint": "The line above its alerts. {ping} is the ping role, {name} the channel, {platform} Twitch, {title} the stream's title. Empty it for the server's message."
           },
           {
             "id": "twitch:gus_guitar",
@@ -3575,11 +3744,11 @@
             "handle_line": "twitch.tv/gus_guitar",
             "status": "Posting",
             "status_tone": "success",
-            "last_at": 1794564053835,
+            "last_at": 1794568505054,
             "post_channel": "200000000000000041",
             "ping_role": "100000000000000011",
             "live": false,
-            "message_hint": "Leave it empty for the server's message. {name} is the channel, {title} the stream's title."
+            "message_hint": "The line above its alerts. {ping} is the ping role, {name} the channel, {platform} Twitch, {title} the stream's title. Empty it for the server's message."
           },
           {
             "id": "twitch:hana_hikes",
@@ -3590,11 +3759,11 @@
             "handle_line": "twitch.tv/hana_hikes",
             "status": "Posting",
             "status_tone": "success",
-            "last_at": 1794546053835,
+            "last_at": 1794550505054,
             "post_channel": "200000000000000041",
             "ping_role": "100000000000000011",
             "live": false,
-            "message_hint": "Leave it empty for the server's message. {name} is the channel, {title} the stream's title."
+            "message_hint": "The line above its alerts. {ping} is the ping role, {name} the channel, {platform} Twitch, {title} the stream's title. Empty it for the server's message."
           },
           {
             "id": "twitch:ivy_indiegames",
@@ -3605,11 +3774,11 @@
             "handle_line": "twitch.tv/ivy_indiegames",
             "status": "Posting",
             "status_tone": "success",
-            "last_at": 1794528053835,
+            "last_at": 1794532505054,
             "post_channel": "200000000000000041",
             "ping_role": "100000000000000011",
             "live": false,
-            "message_hint": "Leave it empty for the server's message. {name} is the channel, {title} the stream's title."
+            "message_hint": "The line above its alerts. {ping} is the ping role, {name} the channel, {platform} Twitch, {title} the stream's title. Empty it for the server's message."
           },
           {
             "id": "twitch:jo_journeys",
@@ -3620,11 +3789,11 @@
             "handle_line": "twitch.tv/jo_journeys",
             "status": "Posting",
             "status_tone": "success",
-            "last_at": 1794510053835,
+            "last_at": 1794514505054,
             "post_channel": "200000000000000041",
             "ping_role": "100000000000000011",
             "live": false,
-            "message_hint": "Leave it empty for the server's message. {name} is the channel, {title} the stream's title."
+            "message_hint": "The line above its alerts. {ping} is the ping role, {name} the channel, {platform} Twitch, {title} the stream's title. Empty it for the server's message."
           },
           {
             "id": "twitch:kai_kart",
@@ -3635,11 +3804,11 @@
             "handle_line": "twitch.tv/kai_kart",
             "status": "Posting",
             "status_tone": "success",
-            "last_at": 1794492053835,
+            "last_at": 1794496505054,
             "post_channel": "200000000000000041",
             "ping_role": "100000000000000011",
             "live": false,
-            "message_hint": "Leave it empty for the server's message. {name} is the channel, {title} the stream's title."
+            "message_hint": "The line above its alerts. {ping} is the ping role, {name} the channel, {platform} Twitch, {title} the stream's title. Empty it for the server's message."
           },
           {
             "id": "twitch:kimcooks",
@@ -3650,13 +3819,13 @@
             "handle_line": "twitch.tv/kimcooks",
             "status": "Posting",
             "status_tone": "success",
-            "last_at": 1794949253835,
+            "last_at": 1794953705054,
             "post_channel": "200000000000000042",
             "ping_role": "100000000000000012",
             "live": false,
             "alert_channel": "200000000000000042",
             "alert_id": "800000000000001002",
-            "message_hint": "Leave it empty for the server's message. {name} is the channel, {title} the stream's title."
+            "message_hint": "The line above its alerts. {ping} is the ping role, {name} the channel, {platform} Twitch, {title} the stream's title. Empty it for the server's message."
           },
           {
             "id": "twitch:luna_lofi",
@@ -3667,11 +3836,11 @@
             "handle_line": "twitch.tv/luna_lofi",
             "status": "Posting",
             "status_tone": "success",
-            "last_at": 1794474053835,
+            "last_at": 1794478505054,
             "post_channel": "200000000000000041",
             "ping_role": "100000000000000011",
             "live": false,
-            "message_hint": "Leave it empty for the server's message. {name} is the channel, {title} the stream's title."
+            "message_hint": "The line above its alerts. {ping} is the ping role, {name} the channel, {platform} Twitch, {title} the stream's title. Empty it for the server's message."
           },
           {
             "id": "twitch:milo_makes",
@@ -3682,11 +3851,11 @@
             "handle_line": "twitch.tv/milo_makes",
             "status": "Posting",
             "status_tone": "success",
-            "last_at": 1794456053835,
+            "last_at": 1794460505054,
             "post_channel": "200000000000000041",
             "ping_role": "100000000000000011",
             "live": false,
-            "message_hint": "Leave it empty for the server's message. {name} is the channel, {title} the stream's title."
+            "message_hint": "The line above its alerts. {ping} is the ping role, {name} the channel, {platform} Twitch, {title} the stream's title. Empty it for the server's message."
           },
           {
             "id": "twitch:nori_nights",
@@ -3697,11 +3866,11 @@
             "handle_line": "twitch.tv/nori_nights",
             "status": "Posting",
             "status_tone": "success",
-            "last_at": 1794438053835,
+            "last_at": 1794442505054,
             "post_channel": "200000000000000041",
             "ping_role": "100000000000000011",
             "live": false,
-            "message_hint": "Leave it empty for the server's message. {name} is the channel, {title} the stream's title."
+            "message_hint": "The line above its alerts. {ping} is the ping role, {name} the channel, {platform} Twitch, {title} the stream's title. Empty it for the server's message."
           },
           {
             "id": "twitch:ollie_orbits",
@@ -3712,11 +3881,11 @@
             "handle_line": "twitch.tv/ollie_orbits",
             "status": "Posting",
             "status_tone": "success",
-            "last_at": 1794420053835,
+            "last_at": 1794424505054,
             "post_channel": "200000000000000041",
             "ping_role": "100000000000000011",
             "live": false,
-            "message_hint": "Leave it empty for the server's message. {name} is the channel, {title} the stream's title."
+            "message_hint": "The line above its alerts. {ping} is the ping role, {name} the channel, {platform} Twitch, {title} the stream's title. Empty it for the server's message."
           },
           {
             "id": "twitch:piper_puzzles",
@@ -3727,11 +3896,11 @@
             "handle_line": "twitch.tv/piper_puzzles",
             "status": "Posting",
             "status_tone": "success",
-            "last_at": 1794402053835,
+            "last_at": 1794406505054,
             "post_channel": "200000000000000041",
             "ping_role": "100000000000000011",
             "live": false,
-            "message_hint": "Leave it empty for the server's message. {name} is the channel, {title} the stream's title."
+            "message_hint": "The line above its alerts. {ping} is the ping role, {name} the channel, {platform} Twitch, {title} the stream's title. Empty it for the server's message."
           },
           {
             "id": "twitch:rae_racing",
@@ -3742,11 +3911,11 @@
             "handle_line": "twitch.tv/rae_racing",
             "status": "Posting",
             "status_tone": "success",
-            "last_at": 1794384053835,
+            "last_at": 1794388505054,
             "post_channel": "200000000000000041",
             "ping_role": "100000000000000011",
             "live": false,
-            "message_hint": "Leave it empty for the server's message. {name} is the channel, {title} the stream's title."
+            "message_hint": "The line above its alerts. {ping} is the ping role, {name} the channel, {platform} Twitch, {title} the stream's title. Empty it for the server's message."
           }
         ]
       },
@@ -3791,7 +3960,7 @@
             "post_channel": "200000000000000041",
             "ping_role": "100000000000000011",
             "live": false,
-            "message_hint": "Leave it empty for the server's message. {name} is the channel, {title} the video's title."
+            "message_hint": "The line above its new videos. {ping} is the ping role, {name} the channel, {title} the video's title. Empty it for the server's message."
           },
           {
             "id": "youtube:UCabcdefghijkl1234567890",
@@ -3802,12 +3971,12 @@
             "handle_line": "YouTube channel",
             "status": "Posting",
             "status_tone": "success",
-            "last_at": 1795024853835,
+            "last_at": 1795029305054,
             "post_channel": "200000000000000041",
             "ping_role": "100000000000000011",
             "live": false,
             "last_title": "Saving a Game Boy with a broken screen",
-            "message_hint": "Leave it empty for the server's message. {name} is the channel, {title} the video's title."
+            "message_hint": "The line above its new videos. {ping} is the ping role, {name} the channel, {title} the video's title. Empty it for the server's message."
           }
         ]
       },
@@ -3832,22 +4001,23 @@
         "show": "trouble"
       },
       "value": {
-        "total": 4,
+        "total": 5,
         "rows": [
           {
-            "id": "youtube:UC1234567890abcdefghijkl",
-            "key": "UC1234567890abcdefghijkl",
-            "name": "Pixel Workshop",
-            "platform": "youtube",
-            "platform_name": "YouTube",
-            "handle_line": "YouTube channel",
+            "id": "twitch:ari_afterhours",
+            "key": "ari_afterhours",
+            "name": "Ari After Hours",
+            "platform": "twitch",
+            "platform_name": "Twitch",
+            "handle_line": "twitch.tv/ari_afterhours",
             "status": "Needs a look",
             "status_tone": "warning",
-            "trouble_line": "YouTube hasn't answered about Pixel Workshop for 3 days. The bot keeps trying.",
+            "last_at": 1794676505054,
+            "trouble_line": "The last alert for Ari After Hours didn't post. In Discord, open that channel's settings, then Permissions, and let the bot's role Send Messages and Embed Links. Then press Test alert.",
             "post_channel": "200000000000000041",
             "ping_role": "100000000000000011",
             "live": false,
-            "message_hint": "Leave it empty for the server's message. {name} is the channel, {title} the video's title."
+            "message_hint": "The line above its alerts. {ping} is the ping role, {name} the channel, {platform} Twitch, {title} the stream's title. Empty it for the server's message."
           },
           {
             "id": "twitch:hazel_draws",
@@ -3862,7 +4032,7 @@
             "post_channel": "200000000000000041",
             "ping_role": "100000000000000011",
             "live": false,
-            "message_hint": "Leave it empty for the server's message. {name} is the channel, {title} the stream's title."
+            "message_hint": "The line above its alerts. {ping} is the ping role, {name} the channel, {platform} Twitch, {title} the stream's title. Empty it for the server's message."
           },
           {
             "id": "twitch:lee_builds",
@@ -3877,7 +4047,7 @@
             "post_channel": "200000000000000041",
             "ping_role": "100000000000000011",
             "live": false,
-            "message_hint": "Leave it empty for the server's message. {name} is the channel, {title} the stream's title."
+            "message_hint": "The line above its alerts. {ping} is the ping role, {name} the channel, {platform} Twitch, {title} the stream's title. Empty it for the server's message."
           },
           {
             "id": "twitch:nova_speedruns",
@@ -3888,12 +4058,27 @@
             "handle_line": "twitch.tv/nova_speedruns",
             "status": "Needs a look",
             "status_tone": "warning",
-            "last_at": 1794776453835,
-            "trouble_line": "The last alert for Nova Speedruns didn't post. The bot needs Send Messages and Embed Links in the channel it posts in.",
+            "last_at": 1794780905054,
+            "trouble_line": "The last alert for Nova Speedruns didn't post. In Discord, open that channel's settings, then Permissions, and let the bot's role Send Messages and Embed Links. Then press Test alert.",
             "post_channel": "200000000000000041",
             "ping_role": "100000000000000011",
             "live": false,
-            "message_hint": "Leave it empty for the server's message. {name} is the channel, {title} the stream's title."
+            "message_hint": "The line above its alerts. {ping} is the ping role, {name} the channel, {platform} Twitch, {title} the stream's title. Empty it for the server's message."
+          },
+          {
+            "id": "youtube:UC1234567890abcdefghijkl",
+            "key": "UC1234567890abcdefghijkl",
+            "name": "Pixel Workshop",
+            "platform": "youtube",
+            "platform_name": "YouTube",
+            "handle_line": "YouTube channel",
+            "status": "Needs a look",
+            "status_tone": "warning",
+            "trouble_line": "YouTube hasn't answered about Pixel Workshop for 3 days. The bot keeps trying.",
+            "post_channel": "200000000000000041",
+            "ping_role": "100000000000000011",
+            "live": false,
+            "message_hint": "The line above its new videos. {ping} is the ping role, {name} the channel, {title} the video's title. Empty it for the server's message."
           }
         ]
       },
@@ -3927,12 +4112,13 @@
             "platform": "twitch",
             "platform_name": "Twitch",
             "handle_line": "twitch.tv/bo_blocks",
-            "status": "Held: off topic",
+            "status": "Held back: not about the topic",
             "status_tone": "warning",
             "post_channel": "200000000000000042",
             "member": "@Bo",
             "member_id": "300000000000000002",
-            "held_line": "Their last stream wasn't posted. It didn't seem to fit the server's topic. If it does, change Only members' streams about in Settings."
+            "held_line": "Their last stream wasn't posted. It didn't seem to fit the server's topic. If it does, change Only members' streams about in Settings.",
+            "held_title": "Climbing the mountain"
           }
         ]
       },
@@ -3966,7 +4152,7 @@
             "member": "@Dee",
             "member_id": "300000000000000004",
             "blocked": true,
-            "blocked_line": "Staff removed it. To post it again, add it with Add channels. It becomes one of the server's channels."
+            "blocked_line": "Staff removed it. They can link it again in 89 days. To post its alerts sooner, add it with Add channels. It becomes one of the server's channels."
           }
         ]
       },
@@ -3987,10 +4173,21 @@
         "total": 40,
         "rows": [
           {
-            "id": "8205561946164:live:twitch:nori_nights",
-            "at": 1794438053835,
+            "id": "8205539494945:ended:twitch:milo_makes",
+            "at": 1794460505054,
+            "kind": "ended",
+            "tag": "Ended",
+            "tone": "muted",
+            "name": "Milo Makes",
+            "detail": "Twitch",
+            "line": "The stream ended after 1 hour 36 minutes.",
+            "title": "Evening games and catching up with chat"
+          },
+          {
+            "id": "8205557494945:live:twitch:nori_nights",
+            "at": 1794442505054,
             "kind": "live",
-            "tag": "Live",
+            "tag": "Went live",
             "tone": "success",
             "name": "Nori Nights",
             "detail": "Twitch",
@@ -4000,21 +4197,21 @@
             "alert_id": "800000000000001023"
           },
           {
-            "id": "8205579946164:ended:twitch:ollie_orbits",
-            "at": 1794420053835,
+            "id": "8205575494945:ended:twitch:ollie_orbits",
+            "at": 1794424505054,
             "kind": "ended",
             "tag": "Ended",
             "tone": "muted",
             "name": "Ollie Orbits",
             "detail": "Twitch",
-            "line": "The stream ended after 1 h 42 min.",
+            "line": "The stream ended after 1 hour 42 minutes.",
             "title": "Evening games and catching up with chat"
           },
           {
-            "id": "8205597946164:live:twitch:piper_puzzles",
-            "at": 1794402053835,
+            "id": "8205593494945:live:twitch:piper_puzzles",
+            "at": 1794406505054,
             "kind": "live",
-            "tag": "Live",
+            "tag": "Went live",
             "tone": "success",
             "name": "Piper Puzzles",
             "detail": "Twitch",
@@ -4024,21 +4221,21 @@
             "alert_id": "800000000000001025"
           },
           {
-            "id": "8205615946164:ended:twitch:rae_racing",
-            "at": 1794384053835,
+            "id": "8205611494945:ended:twitch:rae_racing",
+            "at": 1794388505054,
             "kind": "ended",
             "tag": "Ended",
             "tone": "muted",
             "name": "Rae Racing",
             "detail": "Twitch",
-            "line": "The stream ended after 1 h 48 min.",
+            "line": "The stream ended after 1 hour 48 minutes.",
             "title": "Evening games and catching up with chat"
           },
           {
-            "id": "8205633946164:live:twitch:sage_stories",
-            "at": 1794366053835,
+            "id": "8205629494945:live:twitch:sage_stories",
+            "at": 1794370505054,
             "kind": "live",
-            "tag": "Live",
+            "tag": "Went live",
             "tone": "success",
             "name": "Sage Stories",
             "detail": "Twitch",
@@ -4048,19 +4245,19 @@
             "alert_id": "800000000000001027"
           },
           {
-            "id": "8205651946164:ended:twitch:ari_afterhours",
-            "at": 1794348053835,
+            "id": "8205647494945:ended:twitch:ari_afterhours",
+            "at": 1794352505054,
             "kind": "ended",
             "tag": "Ended",
             "tone": "muted",
             "name": "Ari After Hours",
             "detail": "Twitch",
-            "line": "The stream ended after 1 h 54 min.",
+            "line": "The stream ended after 1 hour 54 minutes.",
             "title": "Evening games and catching up with chat"
           },
           {
-            "id": "8205655546164:gone:twitch:hazel_draws",
-            "at": 1794344453835,
+            "id": "8205651094945:gone:twitch:hazel_draws",
+            "at": 1794348905054,
             "kind": "gone",
             "tag": "Not found",
             "tone": "warning",
@@ -4069,10 +4266,10 @@
             "line": "Twitch couldn't find this channel. They may have changed their name."
           },
           {
-            "id": "8205669946164:live:twitch:bea_bookclub",
-            "at": 1794330053835,
+            "id": "8205665494945:live:twitch:bea_bookclub",
+            "at": 1794334505054,
             "kind": "live",
-            "tag": "Live",
+            "tag": "Went live",
             "tone": "success",
             "name": "Bea's Book Club",
             "detail": "Twitch",
@@ -4082,21 +4279,21 @@
             "alert_id": "800000000000001029"
           },
           {
-            "id": "8205687946164:ended:twitch:cedar_coop",
-            "at": 1794312053835,
+            "id": "8205683494945:ended:twitch:cedar_coop",
+            "at": 1794316505054,
             "kind": "ended",
             "tag": "Ended",
             "tone": "muted",
             "name": "Cedar Co-op",
             "detail": "Twitch",
-            "line": "The stream ended after 2 h.",
+            "line": "The stream ended after 2 hours.",
             "title": "Evening games and catching up with chat"
           },
           {
-            "id": "8205705946164:live:twitch:dani_drums",
-            "at": 1794294053835,
+            "id": "8205701494945:live:twitch:dani_drums",
+            "at": 1794298505054,
             "kind": "live",
-            "tag": "Live",
+            "tag": "Went live",
             "tone": "success",
             "name": "Dani Drums",
             "detail": "Twitch",
@@ -4106,19 +4303,19 @@
             "alert_id": "800000000000001031"
           },
           {
-            "id": "8205723946164:ended:twitch:elio_explores",
-            "at": 1794276053835,
+            "id": "8205719494945:ended:twitch:elio_explores",
+            "at": 1794280505054,
             "kind": "ended",
             "tag": "Ended",
             "tone": "muted",
             "name": "Elio Explores",
             "detail": "Twitch",
-            "line": "The stream ended after 2 h 6 min.",
+            "line": "The stream ended after 2 hours 6 minutes.",
             "title": "Evening games and catching up with chat"
           },
           {
-            "id": "8205741946164:back:twitch:lee_builds",
-            "at": 1794258053835,
+            "id": "8205737494945:back:twitch:lee_builds",
+            "at": 1794262505054,
             "kind": "back",
             "tag": "Found",
             "tone": "success",
@@ -4127,10 +4324,10 @@
             "line": "Twitch found this channel again."
           },
           {
-            "id": "8205741946164:live:twitch:fern_farms",
-            "at": 1794258053835,
+            "id": "8205737494945:live:twitch:fern_farms",
+            "at": 1794262505054,
             "kind": "live",
-            "tag": "Live",
+            "tag": "Went live",
             "tone": "success",
             "name": "Fern Farms",
             "detail": "Twitch",
@@ -4140,19 +4337,8 @@
             "alert_id": "800000000000001033"
           },
           {
-            "id": "8205759946164:ended:twitch:gus_guitar",
-            "at": 1794240053835,
-            "kind": "ended",
-            "tag": "Ended",
-            "tone": "muted",
-            "name": "Gus on Guitar",
-            "detail": "Twitch",
-            "line": "The stream ended after 2 h 12 min.",
-            "title": "Evening games and catching up with chat"
-          },
-          {
-            "id": "8205828346164:renamed:twitch:sam_plays",
-            "at": 1794171653835,
+            "id": "8205823894945:renamed:twitch:sam_plays",
+            "at": 1794176105054,
             "kind": "renamed",
             "tag": "Renamed",
             "tone": "default",
@@ -4171,13 +4357,13 @@
         "show": "lives"
       },
       "value": {
-        "total": 32,
+        "total": 31,
         "rows": [
           {
-            "id": "8204971546164:live:twitch:sam_plays",
-            "at": 1795028453835,
+            "id": "8204967094945:live:twitch:sam_plays",
+            "at": 1795032905054,
             "kind": "live",
-            "tag": "Live",
+            "tag": "Went live",
             "tone": "success",
             "name": "Sam Plays",
             "detail": "Twitch",
@@ -4187,21 +4373,21 @@
             "alert_id": "800000000000001001"
           },
           {
-            "id": "8204978746164:ended:twitch:cy_mines",
-            "at": 1795021253835,
+            "id": "8204974294945:ended:twitch:cy_mines",
+            "at": 1795025705054,
             "kind": "ended",
             "tag": "Ended",
             "tone": "muted",
             "name": "Cy Mines",
             "detail": "A member's channel",
-            "line": "The stream ended after 1 h.",
+            "line": "The stream ended after 1 hour.",
             "title": "Building the community mine"
           },
           {
-            "id": "8204982346164:live:twitch:cy_mines",
-            "at": 1795017653835,
+            "id": "8204977894945:live:twitch:cy_mines",
+            "at": 1795022105054,
             "kind": "live",
-            "tag": "Live",
+            "tag": "Went live",
             "tone": "success",
             "name": "Cy Mines",
             "detail": "A member's channel",
@@ -4211,21 +4397,21 @@
             "alert_id": "800000000000001004"
           },
           {
-            "id": "8205050746164:ended:twitch:kimcooks",
-            "at": 1794949253835,
+            "id": "8205046294945:ended:twitch:kimcooks",
+            "at": 1794953705054,
             "kind": "ended",
             "tag": "Ended",
             "tone": "muted",
             "name": "Kim Cooks",
             "detail": "Twitch",
-            "line": "The stream ended after 3 h 12 min.",
+            "line": "The stream ended after 3 hours 12 minutes.",
             "title": "Sunday pasta from scratch"
           },
           {
-            "id": "8205062266164:live:twitch:kimcooks",
-            "at": 1794937733835,
+            "id": "8205057814945:live:twitch:kimcooks",
+            "at": 1794942185054,
             "kind": "live",
-            "tag": "Live",
+            "tag": "Went live",
             "tone": "success",
             "name": "Kim Cooks",
             "detail": "Twitch",
@@ -4235,21 +4421,21 @@
             "alert_id": "800000000000001002"
           },
           {
-            "id": "8205223546164:ended:twitch:nova_speedruns",
-            "at": 1794776453835,
+            "id": "8205219094945:ended:twitch:nova_speedruns",
+            "at": 1794780905054,
             "kind": "ended",
             "tag": "Ended",
             "tone": "muted",
             "name": "Nova Speedruns",
             "detail": "Twitch",
-            "line": "The stream ended after 2 h.",
+            "line": "The stream ended after 2 hours.",
             "title": "A new route through the mountain"
           },
           {
-            "id": "8205230746164:live:twitch:nova_speedruns",
-            "at": 1794769253835,
+            "id": "8205226294945:live:twitch:nova_speedruns",
+            "at": 1794773705054,
             "kind": "live",
-            "tag": "Live",
+            "tag": "Went live",
             "tone": "success",
             "name": "Nova Speedruns",
             "detail": "Twitch",
@@ -4259,21 +4445,21 @@
             "alert_id": "800000000000001005"
           },
           {
-            "id": "8205327946164:ended:twitch:ari_afterhours",
-            "at": 1794672053835,
+            "id": "8205323494945:ended:twitch:ari_afterhours",
+            "at": 1794676505054,
             "kind": "ended",
             "tag": "Ended",
             "tone": "muted",
             "name": "Ari After Hours",
             "detail": "Twitch",
-            "line": "The stream ended after 1 h.",
+            "line": "The stream ended after 1 hour.",
             "title": "A relaxed evening building the riverside station with the community, testing every redstone door, and finishing the roof before our…"
           },
           {
-            "id": "8205345946164:live:twitch:bea_bookclub",
-            "at": 1794654053835,
+            "id": "8205341494945:live:twitch:bea_bookclub",
+            "at": 1794658505054,
             "kind": "live",
-            "tag": "Live",
+            "tag": "Went live",
             "tone": "success",
             "name": "Bea's Book Club",
             "detail": "Twitch",
@@ -4283,21 +4469,21 @@
             "alert_id": "800000000000001011"
           },
           {
-            "id": "8205363946164:ended:twitch:cedar_coop",
-            "at": 1794636053835,
+            "id": "8205359494945:ended:twitch:cedar_coop",
+            "at": 1794640505054,
             "kind": "ended",
             "tag": "Ended",
             "tone": "muted",
             "name": "Cedar Co-op",
             "detail": "Twitch",
-            "line": "The stream ended after 1 h 6 min.",
+            "line": "The stream ended after 1 hour 6 minutes.",
             "title": "Evening games and catching up with chat"
           },
           {
-            "id": "8205381946164:live:twitch:dani_drums",
-            "at": 1794618053835,
+            "id": "8205377494945:live:twitch:dani_drums",
+            "at": 1794622505054,
             "kind": "live",
-            "tag": "Live",
+            "tag": "Went live",
             "tone": "success",
             "name": "Dani Drums",
             "detail": "Twitch",
@@ -4307,21 +4493,21 @@
             "alert_id": "800000000000001013"
           },
           {
-            "id": "8205399946164:ended:twitch:elio_explores",
-            "at": 1794600053835,
+            "id": "8205395494945:ended:twitch:elio_explores",
+            "at": 1794604505054,
             "kind": "ended",
             "tag": "Ended",
             "tone": "muted",
             "name": "Elio Explores",
             "detail": "Twitch",
-            "line": "The stream ended after 1 h 12 min.",
+            "line": "The stream ended after 1 hour 12 minutes.",
             "title": "Evening games and catching up with chat"
           },
           {
-            "id": "8205417946164:live:twitch:fern_farms",
-            "at": 1794582053835,
+            "id": "8205413494945:live:twitch:fern_farms",
+            "at": 1794586505054,
             "kind": "live",
-            "tag": "Live",
+            "tag": "Went live",
             "tone": "success",
             "name": "Fern Farms",
             "detail": "Twitch",
@@ -4331,21 +4517,21 @@
             "alert_id": "800000000000001015"
           },
           {
-            "id": "8205435946164:ended:twitch:gus_guitar",
-            "at": 1794564053835,
+            "id": "8205431494945:ended:twitch:gus_guitar",
+            "at": 1794568505054,
             "kind": "ended",
             "tag": "Ended",
             "tone": "muted",
             "name": "Gus on Guitar",
             "detail": "Twitch",
-            "line": "The stream ended after 1 h 18 min.",
+            "line": "The stream ended after 1 hour 18 minutes.",
             "title": "Evening games and catching up with chat"
           },
           {
-            "id": "8205453946164:live:twitch:hana_hikes",
-            "at": 1794546053835,
+            "id": "8205449494945:live:twitch:hana_hikes",
+            "at": 1794550505054,
             "kind": "live",
-            "tag": "Live",
+            "tag": "Went live",
             "tone": "success",
             "name": "Hana Hikes",
             "detail": "Twitch",
@@ -4355,21 +4541,21 @@
             "alert_id": "800000000000001017"
           },
           {
-            "id": "8205471946164:ended:twitch:ivy_indiegames",
-            "at": 1794528053835,
+            "id": "8205467494945:ended:twitch:ivy_indiegames",
+            "at": 1794532505054,
             "kind": "ended",
             "tag": "Ended",
             "tone": "muted",
             "name": "Ivy's Indie Games",
             "detail": "Twitch",
-            "line": "The stream ended after 1 h 24 min.",
+            "line": "The stream ended after 1 hour 24 minutes.",
             "title": "Evening games and catching up with chat"
           },
           {
-            "id": "8205489946164:live:twitch:jo_journeys",
-            "at": 1794510053835,
+            "id": "8205485494945:live:twitch:jo_journeys",
+            "at": 1794514505054,
             "kind": "live",
-            "tag": "Live",
+            "tag": "Went live",
             "tone": "success",
             "name": "Jo Journeys",
             "detail": "Twitch",
@@ -4379,21 +4565,21 @@
             "alert_id": "800000000000001019"
           },
           {
-            "id": "8205507946164:ended:twitch:kai_kart",
-            "at": 1794492053835,
+            "id": "8205503494945:ended:twitch:kai_kart",
+            "at": 1794496505054,
             "kind": "ended",
             "tag": "Ended",
             "tone": "muted",
             "name": "Kai Kart",
             "detail": "Twitch",
-            "line": "The stream ended after 1 h 30 min.",
+            "line": "The stream ended after 1 hour 30 minutes.",
             "title": "Evening games and catching up with chat"
           },
           {
-            "id": "8205525946164:live:twitch:luna_lofi",
-            "at": 1794474053835,
+            "id": "8205521494945:live:twitch:luna_lofi",
+            "at": 1794478505054,
             "kind": "live",
-            "tag": "Live",
+            "tag": "Went live",
             "tone": "success",
             "name": "Luna Lo-fi",
             "detail": "Twitch",
@@ -4403,21 +4589,21 @@
             "alert_id": "800000000000001021"
           },
           {
-            "id": "8205543946164:ended:twitch:milo_makes",
-            "at": 1794456053835,
+            "id": "8205539494945:ended:twitch:milo_makes",
+            "at": 1794460505054,
             "kind": "ended",
             "tag": "Ended",
             "tone": "muted",
             "name": "Milo Makes",
             "detail": "Twitch",
-            "line": "The stream ended after 1 h 36 min.",
+            "line": "The stream ended after 1 hour 36 minutes.",
             "title": "Evening games and catching up with chat"
           },
           {
-            "id": "8205561946164:live:twitch:nori_nights",
-            "at": 1794438053835,
+            "id": "8205557494945:live:twitch:nori_nights",
+            "at": 1794442505054,
             "kind": "live",
-            "tag": "Live",
+            "tag": "Went live",
             "tone": "success",
             "name": "Nori Nights",
             "detail": "Twitch",
@@ -4427,21 +4613,21 @@
             "alert_id": "800000000000001023"
           },
           {
-            "id": "8205579946164:ended:twitch:ollie_orbits",
-            "at": 1794420053835,
+            "id": "8205575494945:ended:twitch:ollie_orbits",
+            "at": 1794424505054,
             "kind": "ended",
             "tag": "Ended",
             "tone": "muted",
             "name": "Ollie Orbits",
             "detail": "Twitch",
-            "line": "The stream ended after 1 h 42 min.",
+            "line": "The stream ended after 1 hour 42 minutes.",
             "title": "Evening games and catching up with chat"
           },
           {
-            "id": "8205597946164:live:twitch:piper_puzzles",
-            "at": 1794402053835,
+            "id": "8205593494945:live:twitch:piper_puzzles",
+            "at": 1794406505054,
             "kind": "live",
-            "tag": "Live",
+            "tag": "Went live",
             "tone": "success",
             "name": "Piper Puzzles",
             "detail": "Twitch",
@@ -4451,21 +4637,21 @@
             "alert_id": "800000000000001025"
           },
           {
-            "id": "8205615946164:ended:twitch:rae_racing",
-            "at": 1794384053835,
+            "id": "8205611494945:ended:twitch:rae_racing",
+            "at": 1794388505054,
             "kind": "ended",
             "tag": "Ended",
             "tone": "muted",
             "name": "Rae Racing",
             "detail": "Twitch",
-            "line": "The stream ended after 1 h 48 min.",
+            "line": "The stream ended after 1 hour 48 minutes.",
             "title": "Evening games and catching up with chat"
           },
           {
-            "id": "8205633946164:live:twitch:sage_stories",
-            "at": 1794366053835,
+            "id": "8205629494945:live:twitch:sage_stories",
+            "at": 1794370505054,
             "kind": "live",
-            "tag": "Live",
+            "tag": "Went live",
             "tone": "success",
             "name": "Sage Stories",
             "detail": "Twitch",
@@ -4485,24 +4671,24 @@
         "show": "lives"
       },
       "value": {
-        "total": 32,
+        "total": 31,
         "rows": [
           {
-            "id": "8205651946164:ended:twitch:ari_afterhours",
-            "at": 1794348053835,
+            "id": "8205647494945:ended:twitch:ari_afterhours",
+            "at": 1794352505054,
             "kind": "ended",
             "tag": "Ended",
             "tone": "muted",
             "name": "Ari After Hours",
             "detail": "Twitch",
-            "line": "The stream ended after 1 h 54 min.",
+            "line": "The stream ended after 1 hour 54 minutes.",
             "title": "Evening games and catching up with chat"
           },
           {
-            "id": "8205669946164:live:twitch:bea_bookclub",
-            "at": 1794330053835,
+            "id": "8205665494945:live:twitch:bea_bookclub",
+            "at": 1794334505054,
             "kind": "live",
-            "tag": "Live",
+            "tag": "Went live",
             "tone": "success",
             "name": "Bea's Book Club",
             "detail": "Twitch",
@@ -4512,21 +4698,21 @@
             "alert_id": "800000000000001029"
           },
           {
-            "id": "8205687946164:ended:twitch:cedar_coop",
-            "at": 1794312053835,
+            "id": "8205683494945:ended:twitch:cedar_coop",
+            "at": 1794316505054,
             "kind": "ended",
             "tag": "Ended",
             "tone": "muted",
             "name": "Cedar Co-op",
             "detail": "Twitch",
-            "line": "The stream ended after 2 h.",
+            "line": "The stream ended after 2 hours.",
             "title": "Evening games and catching up with chat"
           },
           {
-            "id": "8205705946164:live:twitch:dani_drums",
-            "at": 1794294053835,
+            "id": "8205701494945:live:twitch:dani_drums",
+            "at": 1794298505054,
             "kind": "live",
-            "tag": "Live",
+            "tag": "Went live",
             "tone": "success",
             "name": "Dani Drums",
             "detail": "Twitch",
@@ -4536,21 +4722,21 @@
             "alert_id": "800000000000001031"
           },
           {
-            "id": "8205723946164:ended:twitch:elio_explores",
-            "at": 1794276053835,
+            "id": "8205719494945:ended:twitch:elio_explores",
+            "at": 1794280505054,
             "kind": "ended",
             "tag": "Ended",
             "tone": "muted",
             "name": "Elio Explores",
             "detail": "Twitch",
-            "line": "The stream ended after 2 h 6 min.",
+            "line": "The stream ended after 2 hours 6 minutes.",
             "title": "Evening games and catching up with chat"
           },
           {
-            "id": "8205741946164:live:twitch:fern_farms",
-            "at": 1794258053835,
+            "id": "8205737494945:live:twitch:fern_farms",
+            "at": 1794262505054,
             "kind": "live",
-            "tag": "Live",
+            "tag": "Went live",
             "tone": "success",
             "name": "Fern Farms",
             "detail": "Twitch",
@@ -4558,17 +4744,6 @@
             "title": "Evening games and catching up with chat",
             "alert_channel": "200000000000000041",
             "alert_id": "800000000000001033"
-          },
-          {
-            "id": "8205759946164:ended:twitch:gus_guitar",
-            "at": 1794240053835,
-            "kind": "ended",
-            "tag": "Ended",
-            "tone": "muted",
-            "name": "Gus on Guitar",
-            "detail": "Twitch",
-            "line": "The stream ended after 2 h 12 min.",
-            "title": "Evening games and catching up with chat"
           }
         ]
       }
@@ -4584,8 +4759,8 @@
         "total": 2,
         "rows": [
           {
-            "id": "8204975146164:video:youtube:UCabcdefghijkl1234567890",
-            "at": 1795024853835,
+            "id": "8204970694945:video:youtube:UCabcdefghijkl1234567890",
+            "at": 1795029305054,
             "kind": "video",
             "tag": "Video",
             "tone": "success",
@@ -4597,8 +4772,8 @@
             "alert_id": "800000000000001003"
           },
           {
-            "id": "8205309946164:video:youtube:UCabcdefghijkl1234567890",
-            "at": 1794690053835,
+            "id": "8205305494945:video:youtube:UCabcdefghijkl1234567890",
+            "at": 1794694505054,
             "kind": "video",
             "tag": "Short",
             "tone": "success",
@@ -4623,14 +4798,15 @@
         "total": 1,
         "rows": [
           {
-            "id": "8204985946164:held:twitch:bo_blocks",
-            "at": 1795014053835,
+            "id": "8204981494945:held:twitch:bo_blocks",
+            "at": 1795018505054,
             "kind": "held",
             "tag": "Held",
             "tone": "warning",
             "name": "Bo Blocks",
             "detail": "A member's channel",
-            "line": "The stream was held back. It didn't seem to fit the server's topic. If it does, change Only members' streams about in Settings."
+            "line": "A stream in Celeste was held back. It didn't seem to fit the server's topic. If it does, change Only members' streams about in Settings.",
+            "title": "Climbing the mountain"
           }
         ]
       }
@@ -4643,11 +4819,11 @@
         "show": "problems"
       },
       "value": {
-        "total": 3,
+        "total": 4,
         "rows": [
           {
-            "id": "8205137146164:gone:twitch:lee_builds",
-            "at": 1794862853835,
+            "id": "8205132694945:gone:twitch:lee_builds",
+            "at": 1794867305054,
             "kind": "gone",
             "tag": "Not found",
             "tone": "warning",
@@ -4656,19 +4832,30 @@
             "line": "Twitch couldn't find this channel. They may have changed their name."
           },
           {
-            "id": "8205219946164:failed:twitch:nova_speedruns",
-            "at": 1794780053835,
+            "id": "8205215494945:failed:twitch:nova_speedruns",
+            "at": 1794784505054,
             "kind": "failed",
             "tag": "Didn't post",
             "tone": "danger",
             "name": "Nova Speedruns",
             "detail": "Twitch",
-            "line": "The alert didn't post. The bot needs Send Messages and Embed Links in the channel it posts in.",
+            "line": "The alert didn't post. The bot wasn't allowed to post there.",
             "channel_id": "200000000000000041"
           },
           {
-            "id": "8205655546164:gone:twitch:hazel_draws",
-            "at": 1794344453835,
+            "id": "8205219094945:failed:twitch:ari_afterhours",
+            "at": 1794780905054,
+            "kind": "failed",
+            "tag": "Didn't post",
+            "tone": "danger",
+            "name": "Ari After Hours",
+            "detail": "Twitch",
+            "line": "The alert didn't post. The bot wasn't allowed to post there.",
+            "channel_id": "200000000000000041"
+          },
+          {
+            "id": "8205651094945:gone:twitch:hazel_draws",
+            "at": 1794348905054,
             "kind": "gone",
             "tag": "Not found",
             "tone": "warning",
@@ -4705,7 +4892,7 @@
             "handle_line": "twitch.tv/sam_plays",
             "status": "Live",
             "status_tone": "danger",
-            "last_at": 1795028453835,
+            "last_at": 1795032905054,
             "post_channel": "200000000000000041",
             "ping_role": "100000000000000011",
             "live": true,
@@ -4713,7 +4900,7 @@
             "alert_id": "800000000000001001",
             "title": "Ranked grind with viewers | !discord",
             "game": "VALORANT",
-            "message_hint": "Leave it empty for the server's message. {name} is the channel, {title} the stream's title."
+            "message_hint": "The line above its alerts. {ping} is the ping role, {name} the channel, {platform} Twitch, {title} the stream's title. Empty it for the server's message."
           }
         ]
       },
@@ -4783,10 +4970,10 @@
         "total": 2,
         "rows": [
           {
-            "id": "8204971546164:live:twitch:sam_plays",
-            "at": 1795028453835,
+            "id": "8204967094945:live:twitch:sam_plays",
+            "at": 1795032905054,
             "kind": "live",
-            "tag": "Live",
+            "tag": "Went live",
             "tone": "success",
             "name": "Sam Plays",
             "detail": "Twitch",
@@ -4796,8 +4983,8 @@
             "alert_id": "800000000000001001"
           },
           {
-            "id": "8205828346164:renamed:twitch:sam_plays",
-            "at": 1794171653835,
+            "id": "8205823894945:renamed:twitch:sam_plays",
+            "at": 1794176105054,
             "kind": "renamed",
             "tag": "Renamed",
             "tone": "default",
@@ -4827,6 +5014,7 @@
         "ended": "edit",
         "liveMessage": "{ping} **{name}** is live on {platform}!",
         "part": "alerts",
+        "pingMode": "role",
         "shorts": false,
         "streams_channel": "200000000000000041",
         "streams_ping_role": "100000000000000011",
@@ -4861,7 +5049,7 @@
                 },
                 {
                   "type": "text",
-                  "content": "-# Started <t:1795035654:R>"
+                  "content": "-# Started <t:1795040105:R>"
                 },
                 {
                   "type": "row",
@@ -4892,25 +5080,119 @@
     {
       "name": "streams_preview",
       "args": {
-        "id": "youtube:UC1234567890abcdefghijkl"
+        "id": "twitch:ari_afterhours"
       },
       "value": {
         "found": true,
-        "id": "youtube:UC1234567890abcdefghijkl",
-        "message_hint": "Leave it empty for the server's message. {name} is the channel, {title} the video's title.",
-        "trouble_line": "YouTube hasn't answered about Pixel Workshop for 3 days. The bot keeps trying.",
+        "id": "twitch:ari_afterhours",
+        "message": "{ping} **{name}** is live on {platform}!",
+        "message_hint": "The line above its alerts. {ping} is the ping role, {name} the channel, {platform} Twitch, {title} the stream's title. Empty it for the server's message.",
+        "trouble_line": "The last alert for Ari After Hours didn't post. In Discord, open that channel's settings, then Permissions, and let the bot's role Send Messages and Embed Links. Then press Test alert.",
         "preview": {
-          "content": "<@&100000000000000011> **Pixel Workshop** posted a new video!\nhttps://www.youtube.com/channel/UC1234567890abcdefghijkl",
-          "components": [
+          "layout": [
             {
-              "type": "row",
+              "type": "text",
+              "content": "<@&100000000000000011> **Ari After Hours** is live on Twitch!"
+            },
+            {
+              "type": "container",
+              "accentColor": 9520895,
               "components": [
                 {
-                  "type": "button",
-                  "customId": "streams:ping:100000000000000011",
-                  "label": "Notify me",
-                  "emoji": "🔔",
-                  "style": "secondary"
+                  "type": "section",
+                  "text": [
+                    "### 🔴 [Ari After Hours](https://www.twitch.tv/ari_afterhours) is live",
+                    "**Your stream title**",
+                    "🎮 Just Chatting"
+                  ],
+                  "accessory": {
+                    "type": "button",
+                    "style": "link",
+                    "label": "Watch on Twitch",
+                    "url": "https://www.twitch.tv/ari_afterhours"
+                  }
+                },
+                {
+                  "type": "text",
+                  "content": "-# Started <t:1795040106:R>"
+                },
+                {
+                  "type": "row",
+                  "components": [
+                    {
+                      "type": "button",
+                      "customId": "streams:ping:100000000000000011",
+                      "label": "Notify me",
+                      "emoji": "🔔",
+                      "style": "secondary"
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      },
+      "mentions": {
+        "roles": {
+          "100000000000000011": {
+            "name": "Stream pings",
+            "color": 9520895
+          }
+        }
+      }
+    },
+    {
+      "name": "streams_preview",
+      "args": {
+        "form": true,
+        "id": "twitch:ari_afterhours"
+      },
+      "value": {
+        "found": true,
+        "id": "twitch:ari_afterhours",
+        "message": "{ping} **{name}** is live on {platform}!",
+        "message_hint": "The line above its alerts. {ping} is the ping role, {name} the channel, {platform} Twitch, {title} the stream's title. Empty it for the server's message.",
+        "trouble_line": "The last alert for Ari After Hours didn't post. In Discord, open that channel's settings, then Permissions, and let the bot's role Send Messages and Embed Links. Then press Test alert.",
+        "preview": {
+          "layout": [
+            {
+              "type": "text",
+              "content": "<@&100000000000000011> **Ari After Hours** is live on Twitch!"
+            },
+            {
+              "type": "container",
+              "accentColor": 9520895,
+              "components": [
+                {
+                  "type": "section",
+                  "text": [
+                    "### 🔴 [Ari After Hours](https://www.twitch.tv/ari_afterhours) is live",
+                    "**Your stream title**",
+                    "🎮 Just Chatting"
+                  ],
+                  "accessory": {
+                    "type": "button",
+                    "style": "link",
+                    "label": "Watch on Twitch",
+                    "url": "https://www.twitch.tv/ari_afterhours"
+                  }
+                },
+                {
+                  "type": "text",
+                  "content": "-# Started <t:1795040106:R>"
+                },
+                {
+                  "type": "row",
+                  "components": [
+                    {
+                      "type": "button",
+                      "customId": "streams:ping:100000000000000011",
+                      "label": "Notify me",
+                      "emoji": "🔔",
+                      "style": "secondary"
+                    }
+                  ]
                 }
               ]
             }
@@ -4934,7 +5216,8 @@
       "value": {
         "found": true,
         "id": "twitch:hazel_draws",
-        "message_hint": "Leave it empty for the server's message. {name} is the channel, {title} the stream's title.",
+        "message": "{ping} **{name}** is live on {platform}!",
+        "message_hint": "The line above its alerts. {ping} is the ping role, {name} the channel, {platform} Twitch, {title} the stream's title. Empty it for the server's message.",
         "trouble_line": "Twitch can't find Hazel Draws any more. They may have changed their name. Add the new name, then remove this one.",
         "preview": {
           "layout": [
@@ -4962,7 +5245,73 @@
                 },
                 {
                   "type": "text",
-                  "content": "-# Started <t:1795035654:R>"
+                  "content": "-# Started <t:1795040106:R>"
+                },
+                {
+                  "type": "row",
+                  "components": [
+                    {
+                      "type": "button",
+                      "customId": "streams:ping:100000000000000011",
+                      "label": "Notify me",
+                      "emoji": "🔔",
+                      "style": "secondary"
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      },
+      "mentions": {
+        "roles": {
+          "100000000000000011": {
+            "name": "Stream pings",
+            "color": 9520895
+          }
+        }
+      }
+    },
+    {
+      "name": "streams_preview",
+      "args": {
+        "form": true,
+        "id": "twitch:hazel_draws"
+      },
+      "value": {
+        "found": true,
+        "id": "twitch:hazel_draws",
+        "message": "{ping} **{name}** is live on {platform}!",
+        "message_hint": "The line above its alerts. {ping} is the ping role, {name} the channel, {platform} Twitch, {title} the stream's title. Empty it for the server's message.",
+        "trouble_line": "Twitch can't find Hazel Draws any more. They may have changed their name. Add the new name, then remove this one.",
+        "preview": {
+          "layout": [
+            {
+              "type": "text",
+              "content": "<@&100000000000000011> **Hazel Draws** is live on Twitch!"
+            },
+            {
+              "type": "container",
+              "accentColor": 9520895,
+              "components": [
+                {
+                  "type": "section",
+                  "text": [
+                    "### 🔴 [Hazel Draws](https://www.twitch.tv/hazel_draws) is live",
+                    "**Your stream title**",
+                    "🎮 Just Chatting"
+                  ],
+                  "accessory": {
+                    "type": "button",
+                    "style": "link",
+                    "label": "Watch on Twitch",
+                    "url": "https://www.twitch.tv/hazel_draws"
+                  }
+                },
+                {
+                  "type": "text",
+                  "content": "-# Started <t:1795040106:R>"
                 },
                 {
                   "type": "row",
@@ -4998,7 +5347,8 @@
       "value": {
         "found": true,
         "id": "twitch:lee_builds",
-        "message_hint": "Leave it empty for the server's message. {name} is the channel, {title} the stream's title.",
+        "message": "{ping} **{name}** is live on {platform}!",
+        "message_hint": "The line above its alerts. {ping} is the ping role, {name} the channel, {platform} Twitch, {title} the stream's title. Empty it for the server's message.",
         "trouble_line": "Twitch can't find Lee Builds any more. They may have changed their name. Add the new name, then remove this one.",
         "preview": {
           "layout": [
@@ -5026,7 +5376,73 @@
                 },
                 {
                   "type": "text",
-                  "content": "-# Started <t:1795035654:R>"
+                  "content": "-# Started <t:1795040106:R>"
+                },
+                {
+                  "type": "row",
+                  "components": [
+                    {
+                      "type": "button",
+                      "customId": "streams:ping:100000000000000011",
+                      "label": "Notify me",
+                      "emoji": "🔔",
+                      "style": "secondary"
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      },
+      "mentions": {
+        "roles": {
+          "100000000000000011": {
+            "name": "Stream pings",
+            "color": 9520895
+          }
+        }
+      }
+    },
+    {
+      "name": "streams_preview",
+      "args": {
+        "form": true,
+        "id": "twitch:lee_builds"
+      },
+      "value": {
+        "found": true,
+        "id": "twitch:lee_builds",
+        "message": "{ping} **{name}** is live on {platform}!",
+        "message_hint": "The line above its alerts. {ping} is the ping role, {name} the channel, {platform} Twitch, {title} the stream's title. Empty it for the server's message.",
+        "trouble_line": "Twitch can't find Lee Builds any more. They may have changed their name. Add the new name, then remove this one.",
+        "preview": {
+          "layout": [
+            {
+              "type": "text",
+              "content": "<@&100000000000000011> **Lee Builds** is live on Twitch!"
+            },
+            {
+              "type": "container",
+              "accentColor": 9520895,
+              "components": [
+                {
+                  "type": "section",
+                  "text": [
+                    "### 🔴 [Lee Builds](https://www.twitch.tv/lee_builds) is live",
+                    "**Your stream title**",
+                    "🎮 Just Chatting"
+                  ],
+                  "accessory": {
+                    "type": "button",
+                    "style": "link",
+                    "label": "Watch on Twitch",
+                    "url": "https://www.twitch.tv/lee_builds"
+                  }
+                },
+                {
+                  "type": "text",
+                  "content": "-# Started <t:1795040106:R>"
                 },
                 {
                   "type": "row",
@@ -5062,8 +5478,9 @@
       "value": {
         "found": true,
         "id": "twitch:nova_speedruns",
-        "message_hint": "Leave it empty for the server's message. {name} is the channel, {title} the stream's title.",
-        "trouble_line": "The last alert for Nova Speedruns didn't post. The bot needs Send Messages and Embed Links in the channel it posts in.",
+        "message": "{ping} **{name}** is live on {platform}!",
+        "message_hint": "The line above its alerts. {ping} is the ping role, {name} the channel, {platform} Twitch, {title} the stream's title. Empty it for the server's message.",
+        "trouble_line": "The last alert for Nova Speedruns didn't post. In Discord, open that channel's settings, then Permissions, and let the bot's role Send Messages and Embed Links. Then press Test alert.",
         "preview": {
           "layout": [
             {
@@ -5090,7 +5507,7 @@
                 },
                 {
                   "type": "text",
-                  "content": "-# Started <t:1795035654:R>"
+                  "content": "-# Started <t:1795040106:R>"
                 },
                 {
                   "type": "row",
@@ -5121,12 +5538,156 @@
     {
       "name": "streams_preview",
       "args": {
+        "form": true,
+        "id": "twitch:nova_speedruns"
+      },
+      "value": {
+        "found": true,
+        "id": "twitch:nova_speedruns",
+        "message": "{ping} **{name}** is live on {platform}!",
+        "message_hint": "The line above its alerts. {ping} is the ping role, {name} the channel, {platform} Twitch, {title} the stream's title. Empty it for the server's message.",
+        "trouble_line": "The last alert for Nova Speedruns didn't post. In Discord, open that channel's settings, then Permissions, and let the bot's role Send Messages and Embed Links. Then press Test alert.",
+        "preview": {
+          "layout": [
+            {
+              "type": "text",
+              "content": "<@&100000000000000011> **Nova Speedruns** is live on Twitch!"
+            },
+            {
+              "type": "container",
+              "accentColor": 9520895,
+              "components": [
+                {
+                  "type": "section",
+                  "text": [
+                    "### 🔴 [Nova Speedruns](https://www.twitch.tv/nova_speedruns) is live",
+                    "**A new route through the mountain**",
+                    "🎮 Celeste"
+                  ],
+                  "accessory": {
+                    "type": "button",
+                    "style": "link",
+                    "label": "Watch on Twitch",
+                    "url": "https://www.twitch.tv/nova_speedruns"
+                  }
+                },
+                {
+                  "type": "text",
+                  "content": "-# Started <t:1795040106:R>"
+                },
+                {
+                  "type": "row",
+                  "components": [
+                    {
+                      "type": "button",
+                      "customId": "streams:ping:100000000000000011",
+                      "label": "Notify me",
+                      "emoji": "🔔",
+                      "style": "secondary"
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      },
+      "mentions": {
+        "roles": {
+          "100000000000000011": {
+            "name": "Stream pings",
+            "color": 9520895
+          }
+        }
+      }
+    },
+    {
+      "name": "streams_preview",
+      "args": {
+        "id": "youtube:UC1234567890abcdefghijkl"
+      },
+      "value": {
+        "found": true,
+        "id": "youtube:UC1234567890abcdefghijkl",
+        "message": "{ping} **{name}** posted a new video!",
+        "message_hint": "The line above its new videos. {ping} is the ping role, {name} the channel, {title} the video's title. Empty it for the server's message.",
+        "trouble_line": "YouTube hasn't answered about Pixel Workshop for 3 days. The bot keeps trying.",
+        "preview": {
+          "content": "<@&100000000000000011> **Pixel Workshop** posted a new video!\nhttps://www.youtube.com/channel/UC1234567890abcdefghijkl",
+          "components": [
+            {
+              "type": "row",
+              "components": [
+                {
+                  "type": "button",
+                  "customId": "streams:ping:100000000000000011",
+                  "label": "Notify me",
+                  "emoji": "🔔",
+                  "style": "secondary"
+                }
+              ]
+            }
+          ]
+        }
+      },
+      "mentions": {
+        "roles": {
+          "100000000000000011": {
+            "name": "Stream pings",
+            "color": 9520895
+          }
+        }
+      }
+    },
+    {
+      "name": "streams_preview",
+      "args": {
+        "form": true,
+        "id": "youtube:UC1234567890abcdefghijkl"
+      },
+      "value": {
+        "found": true,
+        "id": "youtube:UC1234567890abcdefghijkl",
+        "message": "{ping} **{name}** posted a new video!",
+        "message_hint": "The line above its new videos. {ping} is the ping role, {name} the channel, {title} the video's title. Empty it for the server's message.",
+        "trouble_line": "YouTube hasn't answered about Pixel Workshop for 3 days. The bot keeps trying.",
+        "preview": {
+          "content": "<@&100000000000000011> **Pixel Workshop** posted a new video!\nhttps://www.youtube.com/channel/UC1234567890abcdefghijkl",
+          "components": [
+            {
+              "type": "row",
+              "components": [
+                {
+                  "type": "button",
+                  "customId": "streams:ping:100000000000000011",
+                  "label": "Notify me",
+                  "emoji": "🔔",
+                  "style": "secondary"
+                }
+              ]
+            }
+          ]
+        }
+      },
+      "mentions": {
+        "roles": {
+          "100000000000000011": {
+            "name": "Stream pings",
+            "color": 9520895
+          }
+        }
+      }
+    },
+    {
+      "name": "streams_preview",
+      "args": {
         "id": "twitch:sam_plays"
       },
       "value": {
         "found": true,
         "id": "twitch:sam_plays",
-        "message_hint": "Leave it empty for the server's message. {name} is the channel, {title} the stream's title.",
+        "message": "{ping} **{name}** is live on {platform}!",
+        "message_hint": "The line above its alerts. {ping} is the ping role, {name} the channel, {platform} Twitch, {title} the stream's title. Empty it for the server's message.",
         "preview": {
           "layout": [
             {
@@ -5153,7 +5714,7 @@
                 },
                 {
                   "type": "text",
-                  "content": "-# Started <t:1795035654:R>"
+                  "content": "-# Started <t:1795040106:R>"
                 },
                 {
                   "type": "row",
@@ -5197,7 +5758,7 @@
                 },
                 {
                   "type": "text",
-                  "content": "-# Started <t:1795028453:R>"
+                  "content": "-# Started <t:1795032905:R>"
                 },
                 {
                   "type": "row",
@@ -5228,54 +5789,19 @@
     {
       "name": "streams_preview",
       "args": {
-        "id": "youtube:UCabcdefghijkl1234567890"
+        "form": true,
+        "id": "twitch:sam_plays"
       },
       "value": {
         "found": true,
-        "id": "youtube:UCabcdefghijkl1234567890",
-        "message_hint": "Leave it empty for the server's message. {name} is the channel, {title} the video's title.",
-        "preview": {
-          "content": "<@&100000000000000011> **Retro Repair Shop** posted a new video!\nhttps://www.youtube.com/channel/UCabcdefghijkl1234567890",
-          "components": [
-            {
-              "type": "row",
-              "components": [
-                {
-                  "type": "button",
-                  "customId": "streams:ping:100000000000000011",
-                  "label": "Notify me",
-                  "emoji": "🔔",
-                  "style": "secondary"
-                }
-              ]
-            }
-          ]
-        },
-        "last_line": "Last video: Saving a Game Boy with a broken screen"
-      },
-      "mentions": {
-        "roles": {
-          "100000000000000011": {
-            "name": "Stream pings",
-            "color": 9520895
-          }
-        }
-      }
-    },
-    {
-      "name": "streams_preview",
-      "args": {
-        "id": "twitch:ari_afterhours"
-      },
-      "value": {
-        "found": true,
-        "id": "twitch:ari_afterhours",
-        "message_hint": "Leave it empty for the server's message. {name} is the channel, {title} the stream's title.",
+        "id": "twitch:sam_plays",
+        "message": "{ping} **{name}** is live on {platform}!",
+        "message_hint": "The line above its alerts. {ping} is the ping role, {name} the channel, {platform} Twitch, {title} the stream's title. Empty it for the server's message.",
         "preview": {
           "layout": [
             {
               "type": "text",
-              "content": "<@&100000000000000011> **Ari After Hours** is live on Twitch!"
+              "content": "<@&100000000000000011> **Sam Plays** is live on Twitch!"
             },
             {
               "type": "container",
@@ -5284,20 +5810,64 @@
                 {
                   "type": "section",
                   "text": [
-                    "### 🔴 [Ari After Hours](https://www.twitch.tv/ari_afterhours) is live",
-                    "**Your stream title**",
-                    "🎮 Just Chatting"
+                    "### 🔴 [Sam Plays](https://www.twitch.tv/sam_plays) is live",
+                    "**Ranked grind with viewers \\| !discord**",
+                    "🎮 VALORANT"
                   ],
                   "accessory": {
                     "type": "button",
                     "style": "link",
                     "label": "Watch on Twitch",
-                    "url": "https://www.twitch.tv/ari_afterhours"
+                    "url": "https://www.twitch.tv/sam_plays"
                   }
                 },
                 {
                   "type": "text",
-                  "content": "-# Started <t:1795035654:R>"
+                  "content": "-# Started <t:1795040106:R>"
+                },
+                {
+                  "type": "row",
+                  "components": [
+                    {
+                      "type": "button",
+                      "customId": "streams:ping:100000000000000011",
+                      "label": "Notify me",
+                      "emoji": "🔔",
+                      "style": "secondary"
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        "last": {
+          "layout": [
+            {
+              "type": "text",
+              "content": "<@&100000000000000011> **Sam Plays** is live on Twitch!"
+            },
+            {
+              "type": "container",
+              "accentColor": 9520895,
+              "components": [
+                {
+                  "type": "section",
+                  "text": [
+                    "### 🔴 [Sam Plays](https://www.twitch.tv/sam_plays) is live",
+                    "**Ranked grind with viewers \\| !discord**",
+                    "🎮 VALORANT"
+                  ],
+                  "accessory": {
+                    "type": "button",
+                    "style": "link",
+                    "label": "Watch on Twitch",
+                    "url": "https://www.twitch.tv/sam_plays"
+                  }
+                },
+                {
+                  "type": "text",
+                  "content": "-# Started <t:1795032905:R>"
                 },
                 {
                   "type": "row",
@@ -5333,7 +5903,8 @@
       "value": {
         "found": true,
         "id": "twitch:bea_bookclub",
-        "message_hint": "Leave it empty for the server's message. {name} is the channel, {title} the stream's title.",
+        "message": "{ping} **{name}** is live on {platform}!",
+        "message_hint": "The line above its alerts. {ping} is the ping role, {name} the channel, {platform} Twitch, {title} the stream's title. Empty it for the server's message.",
         "preview": {
           "layout": [
             {
@@ -5360,7 +5931,72 @@
                 },
                 {
                   "type": "text",
-                  "content": "-# Started <t:1795035654:R>"
+                  "content": "-# Started <t:1795040106:R>"
+                },
+                {
+                  "type": "row",
+                  "components": [
+                    {
+                      "type": "button",
+                      "customId": "streams:ping:100000000000000011",
+                      "label": "Notify me",
+                      "emoji": "🔔",
+                      "style": "secondary"
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      },
+      "mentions": {
+        "roles": {
+          "100000000000000011": {
+            "name": "Stream pings",
+            "color": 9520895
+          }
+        }
+      }
+    },
+    {
+      "name": "streams_preview",
+      "args": {
+        "form": true,
+        "id": "twitch:bea_bookclub"
+      },
+      "value": {
+        "found": true,
+        "id": "twitch:bea_bookclub",
+        "message": "{ping} **{name}** is live on {platform}!",
+        "message_hint": "The line above its alerts. {ping} is the ping role, {name} the channel, {platform} Twitch, {title} the stream's title. Empty it for the server's message.",
+        "preview": {
+          "layout": [
+            {
+              "type": "text",
+              "content": "<@&100000000000000011> **Bea's Book Club** is live on Twitch!"
+            },
+            {
+              "type": "container",
+              "accentColor": 9520895,
+              "components": [
+                {
+                  "type": "section",
+                  "text": [
+                    "### 🔴 [Bea's Book Club](https://www.twitch.tv/bea_bookclub) is live",
+                    "**Your stream title**",
+                    "🎮 Just Chatting"
+                  ],
+                  "accessory": {
+                    "type": "button",
+                    "style": "link",
+                    "label": "Watch on Twitch",
+                    "url": "https://www.twitch.tv/bea_bookclub"
+                  }
+                },
+                {
+                  "type": "text",
+                  "content": "-# Started <t:1795040106:R>"
                 },
                 {
                   "type": "row",
@@ -5396,7 +6032,8 @@
       "value": {
         "found": true,
         "id": "twitch:cedar_coop",
-        "message_hint": "Leave it empty for the server's message. {name} is the channel, {title} the stream's title.",
+        "message": "{ping} **{name}** is live on {platform}!",
+        "message_hint": "The line above its alerts. {ping} is the ping role, {name} the channel, {platform} Twitch, {title} the stream's title. Empty it for the server's message.",
         "preview": {
           "layout": [
             {
@@ -5423,7 +6060,72 @@
                 },
                 {
                   "type": "text",
-                  "content": "-# Started <t:1795035654:R>"
+                  "content": "-# Started <t:1795040106:R>"
+                },
+                {
+                  "type": "row",
+                  "components": [
+                    {
+                      "type": "button",
+                      "customId": "streams:ping:100000000000000011",
+                      "label": "Notify me",
+                      "emoji": "🔔",
+                      "style": "secondary"
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      },
+      "mentions": {
+        "roles": {
+          "100000000000000011": {
+            "name": "Stream pings",
+            "color": 9520895
+          }
+        }
+      }
+    },
+    {
+      "name": "streams_preview",
+      "args": {
+        "form": true,
+        "id": "twitch:cedar_coop"
+      },
+      "value": {
+        "found": true,
+        "id": "twitch:cedar_coop",
+        "message": "{ping} **{name}** is live on {platform}!",
+        "message_hint": "The line above its alerts. {ping} is the ping role, {name} the channel, {platform} Twitch, {title} the stream's title. Empty it for the server's message.",
+        "preview": {
+          "layout": [
+            {
+              "type": "text",
+              "content": "<@&100000000000000011> **Cedar Co\\-op** is live on Twitch!"
+            },
+            {
+              "type": "container",
+              "accentColor": 9520895,
+              "components": [
+                {
+                  "type": "section",
+                  "text": [
+                    "### 🔴 [Cedar Co\\-op](https://www.twitch.tv/cedar_coop) is live",
+                    "**Your stream title**",
+                    "🎮 Just Chatting"
+                  ],
+                  "accessory": {
+                    "type": "button",
+                    "style": "link",
+                    "label": "Watch on Twitch",
+                    "url": "https://www.twitch.tv/cedar_coop"
+                  }
+                },
+                {
+                  "type": "text",
+                  "content": "-# Started <t:1795040106:R>"
                 },
                 {
                   "type": "row",
@@ -5459,7 +6161,8 @@
       "value": {
         "found": true,
         "id": "twitch:dani_drums",
-        "message_hint": "Leave it empty for the server's message. {name} is the channel, {title} the stream's title.",
+        "message": "{ping} **{name}** is live on {platform}!",
+        "message_hint": "The line above its alerts. {ping} is the ping role, {name} the channel, {platform} Twitch, {title} the stream's title. Empty it for the server's message.",
         "preview": {
           "layout": [
             {
@@ -5486,7 +6189,72 @@
                 },
                 {
                   "type": "text",
-                  "content": "-# Started <t:1795035654:R>"
+                  "content": "-# Started <t:1795040106:R>"
+                },
+                {
+                  "type": "row",
+                  "components": [
+                    {
+                      "type": "button",
+                      "customId": "streams:ping:100000000000000011",
+                      "label": "Notify me",
+                      "emoji": "🔔",
+                      "style": "secondary"
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      },
+      "mentions": {
+        "roles": {
+          "100000000000000011": {
+            "name": "Stream pings",
+            "color": 9520895
+          }
+        }
+      }
+    },
+    {
+      "name": "streams_preview",
+      "args": {
+        "form": true,
+        "id": "twitch:dani_drums"
+      },
+      "value": {
+        "found": true,
+        "id": "twitch:dani_drums",
+        "message": "{ping} **{name}** is live on {platform}!",
+        "message_hint": "The line above its alerts. {ping} is the ping role, {name} the channel, {platform} Twitch, {title} the stream's title. Empty it for the server's message.",
+        "preview": {
+          "layout": [
+            {
+              "type": "text",
+              "content": "<@&100000000000000011> **Dani Drums** is live on Twitch!"
+            },
+            {
+              "type": "container",
+              "accentColor": 9520895,
+              "components": [
+                {
+                  "type": "section",
+                  "text": [
+                    "### 🔴 [Dani Drums](https://www.twitch.tv/dani_drums) is live",
+                    "**Your stream title**",
+                    "🎮 Just Chatting"
+                  ],
+                  "accessory": {
+                    "type": "button",
+                    "style": "link",
+                    "label": "Watch on Twitch",
+                    "url": "https://www.twitch.tv/dani_drums"
+                  }
+                },
+                {
+                  "type": "text",
+                  "content": "-# Started <t:1795040106:R>"
                 },
                 {
                   "type": "row",
@@ -5522,7 +6290,8 @@
       "value": {
         "found": true,
         "id": "twitch:elio_explores",
-        "message_hint": "Leave it empty for the server's message. {name} is the channel, {title} the stream's title.",
+        "message": "{ping} **{name}** is live on {platform}!",
+        "message_hint": "The line above its alerts. {ping} is the ping role, {name} the channel, {platform} Twitch, {title} the stream's title. Empty it for the server's message.",
         "preview": {
           "layout": [
             {
@@ -5549,7 +6318,72 @@
                 },
                 {
                   "type": "text",
-                  "content": "-# Started <t:1795035654:R>"
+                  "content": "-# Started <t:1795040106:R>"
+                },
+                {
+                  "type": "row",
+                  "components": [
+                    {
+                      "type": "button",
+                      "customId": "streams:ping:100000000000000011",
+                      "label": "Notify me",
+                      "emoji": "🔔",
+                      "style": "secondary"
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      },
+      "mentions": {
+        "roles": {
+          "100000000000000011": {
+            "name": "Stream pings",
+            "color": 9520895
+          }
+        }
+      }
+    },
+    {
+      "name": "streams_preview",
+      "args": {
+        "form": true,
+        "id": "twitch:elio_explores"
+      },
+      "value": {
+        "found": true,
+        "id": "twitch:elio_explores",
+        "message": "{ping} **{name}** is live on {platform}!",
+        "message_hint": "The line above its alerts. {ping} is the ping role, {name} the channel, {platform} Twitch, {title} the stream's title. Empty it for the server's message.",
+        "preview": {
+          "layout": [
+            {
+              "type": "text",
+              "content": "<@&100000000000000011> **Elio Explores** is live on Twitch!"
+            },
+            {
+              "type": "container",
+              "accentColor": 9520895,
+              "components": [
+                {
+                  "type": "section",
+                  "text": [
+                    "### 🔴 [Elio Explores](https://www.twitch.tv/elio_explores) is live",
+                    "**Your stream title**",
+                    "🎮 Just Chatting"
+                  ],
+                  "accessory": {
+                    "type": "button",
+                    "style": "link",
+                    "label": "Watch on Twitch",
+                    "url": "https://www.twitch.tv/elio_explores"
+                  }
+                },
+                {
+                  "type": "text",
+                  "content": "-# Started <t:1795040106:R>"
                 },
                 {
                   "type": "row",
@@ -5585,7 +6419,8 @@
       "value": {
         "found": true,
         "id": "twitch:fern_farms",
-        "message_hint": "Leave it empty for the server's message. {name} is the channel, {title} the stream's title.",
+        "message": "{ping} **{name}** is live on {platform}!",
+        "message_hint": "The line above its alerts. {ping} is the ping role, {name} the channel, {platform} Twitch, {title} the stream's title. Empty it for the server's message.",
         "preview": {
           "layout": [
             {
@@ -5612,7 +6447,72 @@
                 },
                 {
                   "type": "text",
-                  "content": "-# Started <t:1795035655:R>"
+                  "content": "-# Started <t:1795040106:R>"
+                },
+                {
+                  "type": "row",
+                  "components": [
+                    {
+                      "type": "button",
+                      "customId": "streams:ping:100000000000000011",
+                      "label": "Notify me",
+                      "emoji": "🔔",
+                      "style": "secondary"
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      },
+      "mentions": {
+        "roles": {
+          "100000000000000011": {
+            "name": "Stream pings",
+            "color": 9520895
+          }
+        }
+      }
+    },
+    {
+      "name": "streams_preview",
+      "args": {
+        "form": true,
+        "id": "twitch:fern_farms"
+      },
+      "value": {
+        "found": true,
+        "id": "twitch:fern_farms",
+        "message": "{ping} **{name}** is live on {platform}!",
+        "message_hint": "The line above its alerts. {ping} is the ping role, {name} the channel, {platform} Twitch, {title} the stream's title. Empty it for the server's message.",
+        "preview": {
+          "layout": [
+            {
+              "type": "text",
+              "content": "<@&100000000000000011> **Fern Farms** is live on Twitch!"
+            },
+            {
+              "type": "container",
+              "accentColor": 9520895,
+              "components": [
+                {
+                  "type": "section",
+                  "text": [
+                    "### 🔴 [Fern Farms](https://www.twitch.tv/fern_farms) is live",
+                    "**Your stream title**",
+                    "🎮 Just Chatting"
+                  ],
+                  "accessory": {
+                    "type": "button",
+                    "style": "link",
+                    "label": "Watch on Twitch",
+                    "url": "https://www.twitch.tv/fern_farms"
+                  }
+                },
+                {
+                  "type": "text",
+                  "content": "-# Started <t:1795040106:R>"
                 },
                 {
                   "type": "row",
@@ -5648,7 +6548,8 @@
       "value": {
         "found": true,
         "id": "twitch:gus_guitar",
-        "message_hint": "Leave it empty for the server's message. {name} is the channel, {title} the stream's title.",
+        "message": "{ping} **{name}** is live on {platform}!",
+        "message_hint": "The line above its alerts. {ping} is the ping role, {name} the channel, {platform} Twitch, {title} the stream's title. Empty it for the server's message.",
         "preview": {
           "layout": [
             {
@@ -5675,7 +6576,72 @@
                 },
                 {
                   "type": "text",
-                  "content": "-# Started <t:1795035655:R>"
+                  "content": "-# Started <t:1795040106:R>"
+                },
+                {
+                  "type": "row",
+                  "components": [
+                    {
+                      "type": "button",
+                      "customId": "streams:ping:100000000000000011",
+                      "label": "Notify me",
+                      "emoji": "🔔",
+                      "style": "secondary"
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      },
+      "mentions": {
+        "roles": {
+          "100000000000000011": {
+            "name": "Stream pings",
+            "color": 9520895
+          }
+        }
+      }
+    },
+    {
+      "name": "streams_preview",
+      "args": {
+        "form": true,
+        "id": "twitch:gus_guitar"
+      },
+      "value": {
+        "found": true,
+        "id": "twitch:gus_guitar",
+        "message": "{ping} **{name}** is live on {platform}!",
+        "message_hint": "The line above its alerts. {ping} is the ping role, {name} the channel, {platform} Twitch, {title} the stream's title. Empty it for the server's message.",
+        "preview": {
+          "layout": [
+            {
+              "type": "text",
+              "content": "<@&100000000000000011> **Gus on Guitar** is live on Twitch!"
+            },
+            {
+              "type": "container",
+              "accentColor": 9520895,
+              "components": [
+                {
+                  "type": "section",
+                  "text": [
+                    "### 🔴 [Gus on Guitar](https://www.twitch.tv/gus_guitar) is live",
+                    "**Your stream title**",
+                    "🎮 Just Chatting"
+                  ],
+                  "accessory": {
+                    "type": "button",
+                    "style": "link",
+                    "label": "Watch on Twitch",
+                    "url": "https://www.twitch.tv/gus_guitar"
+                  }
+                },
+                {
+                  "type": "text",
+                  "content": "-# Started <t:1795040106:R>"
                 },
                 {
                   "type": "row",
@@ -5711,7 +6677,8 @@
       "value": {
         "found": true,
         "id": "twitch:hana_hikes",
-        "message_hint": "Leave it empty for the server's message. {name} is the channel, {title} the stream's title.",
+        "message": "{ping} **{name}** is live on {platform}!",
+        "message_hint": "The line above its alerts. {ping} is the ping role, {name} the channel, {platform} Twitch, {title} the stream's title. Empty it for the server's message.",
         "preview": {
           "layout": [
             {
@@ -5738,7 +6705,72 @@
                 },
                 {
                   "type": "text",
-                  "content": "-# Started <t:1795035655:R>"
+                  "content": "-# Started <t:1795040106:R>"
+                },
+                {
+                  "type": "row",
+                  "components": [
+                    {
+                      "type": "button",
+                      "customId": "streams:ping:100000000000000011",
+                      "label": "Notify me",
+                      "emoji": "🔔",
+                      "style": "secondary"
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      },
+      "mentions": {
+        "roles": {
+          "100000000000000011": {
+            "name": "Stream pings",
+            "color": 9520895
+          }
+        }
+      }
+    },
+    {
+      "name": "streams_preview",
+      "args": {
+        "form": true,
+        "id": "twitch:hana_hikes"
+      },
+      "value": {
+        "found": true,
+        "id": "twitch:hana_hikes",
+        "message": "{ping} **{name}** is live on {platform}!",
+        "message_hint": "The line above its alerts. {ping} is the ping role, {name} the channel, {platform} Twitch, {title} the stream's title. Empty it for the server's message.",
+        "preview": {
+          "layout": [
+            {
+              "type": "text",
+              "content": "<@&100000000000000011> **Hana Hikes** is live on Twitch!"
+            },
+            {
+              "type": "container",
+              "accentColor": 9520895,
+              "components": [
+                {
+                  "type": "section",
+                  "text": [
+                    "### 🔴 [Hana Hikes](https://www.twitch.tv/hana_hikes) is live",
+                    "**Your stream title**",
+                    "🎮 Just Chatting"
+                  ],
+                  "accessory": {
+                    "type": "button",
+                    "style": "link",
+                    "label": "Watch on Twitch",
+                    "url": "https://www.twitch.tv/hana_hikes"
+                  }
+                },
+                {
+                  "type": "text",
+                  "content": "-# Started <t:1795040106:R>"
                 },
                 {
                   "type": "row",
@@ -5774,7 +6806,8 @@
       "value": {
         "found": true,
         "id": "twitch:ivy_indiegames",
-        "message_hint": "Leave it empty for the server's message. {name} is the channel, {title} the stream's title.",
+        "message": "{ping} **{name}** is live on {platform}!",
+        "message_hint": "The line above its alerts. {ping} is the ping role, {name} the channel, {platform} Twitch, {title} the stream's title. Empty it for the server's message.",
         "preview": {
           "layout": [
             {
@@ -5801,7 +6834,72 @@
                 },
                 {
                   "type": "text",
-                  "content": "-# Started <t:1795035655:R>"
+                  "content": "-# Started <t:1795040106:R>"
+                },
+                {
+                  "type": "row",
+                  "components": [
+                    {
+                      "type": "button",
+                      "customId": "streams:ping:100000000000000011",
+                      "label": "Notify me",
+                      "emoji": "🔔",
+                      "style": "secondary"
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      },
+      "mentions": {
+        "roles": {
+          "100000000000000011": {
+            "name": "Stream pings",
+            "color": 9520895
+          }
+        }
+      }
+    },
+    {
+      "name": "streams_preview",
+      "args": {
+        "form": true,
+        "id": "twitch:ivy_indiegames"
+      },
+      "value": {
+        "found": true,
+        "id": "twitch:ivy_indiegames",
+        "message": "{ping} **{name}** is live on {platform}!",
+        "message_hint": "The line above its alerts. {ping} is the ping role, {name} the channel, {platform} Twitch, {title} the stream's title. Empty it for the server's message.",
+        "preview": {
+          "layout": [
+            {
+              "type": "text",
+              "content": "<@&100000000000000011> **Ivy's Indie Games** is live on Twitch!"
+            },
+            {
+              "type": "container",
+              "accentColor": 9520895,
+              "components": [
+                {
+                  "type": "section",
+                  "text": [
+                    "### 🔴 [Ivy's Indie Games](https://www.twitch.tv/ivy_indiegames) is live",
+                    "**Your stream title**",
+                    "🎮 Just Chatting"
+                  ],
+                  "accessory": {
+                    "type": "button",
+                    "style": "link",
+                    "label": "Watch on Twitch",
+                    "url": "https://www.twitch.tv/ivy_indiegames"
+                  }
+                },
+                {
+                  "type": "text",
+                  "content": "-# Started <t:1795040107:R>"
                 },
                 {
                   "type": "row",
@@ -5837,7 +6935,8 @@
       "value": {
         "found": true,
         "id": "twitch:jo_journeys",
-        "message_hint": "Leave it empty for the server's message. {name} is the channel, {title} the stream's title.",
+        "message": "{ping} **{name}** is live on {platform}!",
+        "message_hint": "The line above its alerts. {ping} is the ping role, {name} the channel, {platform} Twitch, {title} the stream's title. Empty it for the server's message.",
         "preview": {
           "layout": [
             {
@@ -5864,7 +6963,72 @@
                 },
                 {
                   "type": "text",
-                  "content": "-# Started <t:1795035655:R>"
+                  "content": "-# Started <t:1795040107:R>"
+                },
+                {
+                  "type": "row",
+                  "components": [
+                    {
+                      "type": "button",
+                      "customId": "streams:ping:100000000000000011",
+                      "label": "Notify me",
+                      "emoji": "🔔",
+                      "style": "secondary"
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      },
+      "mentions": {
+        "roles": {
+          "100000000000000011": {
+            "name": "Stream pings",
+            "color": 9520895
+          }
+        }
+      }
+    },
+    {
+      "name": "streams_preview",
+      "args": {
+        "form": true,
+        "id": "twitch:jo_journeys"
+      },
+      "value": {
+        "found": true,
+        "id": "twitch:jo_journeys",
+        "message": "{ping} **{name}** is live on {platform}!",
+        "message_hint": "The line above its alerts. {ping} is the ping role, {name} the channel, {platform} Twitch, {title} the stream's title. Empty it for the server's message.",
+        "preview": {
+          "layout": [
+            {
+              "type": "text",
+              "content": "<@&100000000000000011> **Jo Journeys** is live on Twitch!"
+            },
+            {
+              "type": "container",
+              "accentColor": 9520895,
+              "components": [
+                {
+                  "type": "section",
+                  "text": [
+                    "### 🔴 [Jo Journeys](https://www.twitch.tv/jo_journeys) is live",
+                    "**Your stream title**",
+                    "🎮 Just Chatting"
+                  ],
+                  "accessory": {
+                    "type": "button",
+                    "style": "link",
+                    "label": "Watch on Twitch",
+                    "url": "https://www.twitch.tv/jo_journeys"
+                  }
+                },
+                {
+                  "type": "text",
+                  "content": "-# Started <t:1795040107:R>"
                 },
                 {
                   "type": "row",
@@ -5900,7 +7064,8 @@
       "value": {
         "found": true,
         "id": "twitch:kai_kart",
-        "message_hint": "Leave it empty for the server's message. {name} is the channel, {title} the stream's title.",
+        "message": "{ping} **{name}** is live on {platform}!",
+        "message_hint": "The line above its alerts. {ping} is the ping role, {name} the channel, {platform} Twitch, {title} the stream's title. Empty it for the server's message.",
         "preview": {
           "layout": [
             {
@@ -5927,7 +7092,72 @@
                 },
                 {
                   "type": "text",
-                  "content": "-# Started <t:1795035655:R>"
+                  "content": "-# Started <t:1795040107:R>"
+                },
+                {
+                  "type": "row",
+                  "components": [
+                    {
+                      "type": "button",
+                      "customId": "streams:ping:100000000000000011",
+                      "label": "Notify me",
+                      "emoji": "🔔",
+                      "style": "secondary"
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      },
+      "mentions": {
+        "roles": {
+          "100000000000000011": {
+            "name": "Stream pings",
+            "color": 9520895
+          }
+        }
+      }
+    },
+    {
+      "name": "streams_preview",
+      "args": {
+        "form": true,
+        "id": "twitch:kai_kart"
+      },
+      "value": {
+        "found": true,
+        "id": "twitch:kai_kart",
+        "message": "{ping} **{name}** is live on {platform}!",
+        "message_hint": "The line above its alerts. {ping} is the ping role, {name} the channel, {platform} Twitch, {title} the stream's title. Empty it for the server's message.",
+        "preview": {
+          "layout": [
+            {
+              "type": "text",
+              "content": "<@&100000000000000011> **Kai Kart** is live on Twitch!"
+            },
+            {
+              "type": "container",
+              "accentColor": 9520895,
+              "components": [
+                {
+                  "type": "section",
+                  "text": [
+                    "### 🔴 [Kai Kart](https://www.twitch.tv/kai_kart) is live",
+                    "**Your stream title**",
+                    "🎮 Just Chatting"
+                  ],
+                  "accessory": {
+                    "type": "button",
+                    "style": "link",
+                    "label": "Watch on Twitch",
+                    "url": "https://www.twitch.tv/kai_kart"
+                  }
+                },
+                {
+                  "type": "text",
+                  "content": "-# Started <t:1795040107:R>"
                 },
                 {
                   "type": "row",
@@ -5966,7 +7196,7 @@
         "post_channel": "200000000000000042",
         "ping_role": "100000000000000012",
         "message": "{ping} {name} is cooking! {title}",
-        "message_hint": "Leave it empty for the server's message. {name} is the channel, {title} the stream's title.",
+        "message_hint": "The line above its alerts. {ping} is the ping role, {name} the channel, {platform} Twitch, {title} the stream's title. Empty it for the server's message.",
         "preview": {
           "layout": [
             {
@@ -5993,7 +7223,7 @@
                 },
                 {
                   "type": "text",
-                  "content": "-# Started <t:1795035655:R>"
+                  "content": "-# Started <t:1795040107:R>"
                 }
               ]
             }
@@ -6025,7 +7255,7 @@
                 },
                 {
                   "type": "text",
-                  "content": "-# Streamed <t:1794937733:f> to <t:1794949253:t>"
+                  "content": "-# Streamed <t:1794942185:f> to <t:1794953705:t>"
                 }
               ]
             }
@@ -6044,12 +7274,116 @@
     {
       "name": "streams_preview",
       "args": {
+        "form": true,
+        "id": "twitch:kimcooks"
+      },
+      "value": {
+        "found": true,
+        "id": "twitch:kimcooks",
+        "post_channel": "200000000000000042",
+        "ping_role": "100000000000000012",
+        "message": "{ping} {name} is cooking! {title}",
+        "message_hint": "The line above its alerts. {ping} is the ping role, {name} the channel, {platform} Twitch, {title} the stream's title. Empty it for the server's message.",
+        "preview": {
+          "layout": [
+            {
+              "type": "text",
+              "content": "<@&100000000000000011> **Kim Cooks** is live on Twitch!"
+            },
+            {
+              "type": "container",
+              "accentColor": 9520895,
+              "components": [
+                {
+                  "type": "section",
+                  "text": [
+                    "### 🔴 [Kim Cooks](https://www.twitch.tv/kimcooks) is live",
+                    "**Sunday pasta from scratch**",
+                    "🎮 Food & Drink"
+                  ],
+                  "accessory": {
+                    "type": "button",
+                    "style": "link",
+                    "label": "Watch on Twitch",
+                    "url": "https://www.twitch.tv/kimcooks"
+                  }
+                },
+                {
+                  "type": "text",
+                  "content": "-# Started <t:1795040107:R>"
+                },
+                {
+                  "type": "row",
+                  "components": [
+                    {
+                      "type": "button",
+                      "customId": "streams:ping:100000000000000011",
+                      "label": "Notify me",
+                      "emoji": "🔔",
+                      "style": "secondary"
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        "last": {
+          "layout": [
+            {
+              "type": "text",
+              "content": "<@&100000000000000012> Kim Cooks is cooking! Sunday pasta from scratch"
+            },
+            {
+              "type": "container",
+              "accentColor": 5198940,
+              "components": [
+                {
+                  "type": "section",
+                  "text": [
+                    "### ⚫ [Kim Cooks](https://www.twitch.tv/kimcooks) was live",
+                    "**Sunday pasta from scratch**",
+                    "🎮 Food & Drink · ⏱️ 3 h 12 min"
+                  ],
+                  "accessory": {
+                    "type": "button",
+                    "style": "link",
+                    "label": "Visit the channel",
+                    "url": "https://www.twitch.tv/kimcooks"
+                  }
+                },
+                {
+                  "type": "text",
+                  "content": "-# Streamed <t:1794942185:f> to <t:1794953705:t>"
+                }
+              ]
+            }
+          ]
+        }
+      },
+      "mentions": {
+        "roles": {
+          "100000000000000011": {
+            "name": "Stream pings",
+            "color": 9520895
+          },
+          "100000000000000012": {
+            "name": "Cooking crew",
+            "color": 15105570
+          }
+        }
+      }
+    },
+    {
+      "name": "streams_preview",
+      "args": {
         "id": "twitch:luna_lofi"
       },
       "value": {
         "found": true,
         "id": "twitch:luna_lofi",
-        "message_hint": "Leave it empty for the server's message. {name} is the channel, {title} the stream's title.",
+        "message": "{ping} **{name}** is live on {platform}!",
+        "message_hint": "The line above its alerts. {ping} is the ping role, {name} the channel, {platform} Twitch, {title} the stream's title. Empty it for the server's message.",
         "preview": {
           "layout": [
             {
@@ -6076,7 +7410,72 @@
                 },
                 {
                   "type": "text",
-                  "content": "-# Started <t:1795035655:R>"
+                  "content": "-# Started <t:1795040107:R>"
+                },
+                {
+                  "type": "row",
+                  "components": [
+                    {
+                      "type": "button",
+                      "customId": "streams:ping:100000000000000011",
+                      "label": "Notify me",
+                      "emoji": "🔔",
+                      "style": "secondary"
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      },
+      "mentions": {
+        "roles": {
+          "100000000000000011": {
+            "name": "Stream pings",
+            "color": 9520895
+          }
+        }
+      }
+    },
+    {
+      "name": "streams_preview",
+      "args": {
+        "form": true,
+        "id": "twitch:luna_lofi"
+      },
+      "value": {
+        "found": true,
+        "id": "twitch:luna_lofi",
+        "message": "{ping} **{name}** is live on {platform}!",
+        "message_hint": "The line above its alerts. {ping} is the ping role, {name} the channel, {platform} Twitch, {title} the stream's title. Empty it for the server's message.",
+        "preview": {
+          "layout": [
+            {
+              "type": "text",
+              "content": "<@&100000000000000011> **Luna Lo\\-fi** is live on Twitch!"
+            },
+            {
+              "type": "container",
+              "accentColor": 9520895,
+              "components": [
+                {
+                  "type": "section",
+                  "text": [
+                    "### 🔴 [Luna Lo\\-fi](https://www.twitch.tv/luna_lofi) is live",
+                    "**Your stream title**",
+                    "🎮 Just Chatting"
+                  ],
+                  "accessory": {
+                    "type": "button",
+                    "style": "link",
+                    "label": "Watch on Twitch",
+                    "url": "https://www.twitch.tv/luna_lofi"
+                  }
+                },
+                {
+                  "type": "text",
+                  "content": "-# Started <t:1795040107:R>"
                 },
                 {
                   "type": "row",
@@ -6112,7 +7511,8 @@
       "value": {
         "found": true,
         "id": "twitch:milo_makes",
-        "message_hint": "Leave it empty for the server's message. {name} is the channel, {title} the stream's title.",
+        "message": "{ping} **{name}** is live on {platform}!",
+        "message_hint": "The line above its alerts. {ping} is the ping role, {name} the channel, {platform} Twitch, {title} the stream's title. Empty it for the server's message.",
         "preview": {
           "layout": [
             {
@@ -6139,7 +7539,72 @@
                 },
                 {
                   "type": "text",
-                  "content": "-# Started <t:1795035655:R>"
+                  "content": "-# Started <t:1795040107:R>"
+                },
+                {
+                  "type": "row",
+                  "components": [
+                    {
+                      "type": "button",
+                      "customId": "streams:ping:100000000000000011",
+                      "label": "Notify me",
+                      "emoji": "🔔",
+                      "style": "secondary"
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      },
+      "mentions": {
+        "roles": {
+          "100000000000000011": {
+            "name": "Stream pings",
+            "color": 9520895
+          }
+        }
+      }
+    },
+    {
+      "name": "streams_preview",
+      "args": {
+        "form": true,
+        "id": "twitch:milo_makes"
+      },
+      "value": {
+        "found": true,
+        "id": "twitch:milo_makes",
+        "message": "{ping} **{name}** is live on {platform}!",
+        "message_hint": "The line above its alerts. {ping} is the ping role, {name} the channel, {platform} Twitch, {title} the stream's title. Empty it for the server's message.",
+        "preview": {
+          "layout": [
+            {
+              "type": "text",
+              "content": "<@&100000000000000011> **Milo Makes** is live on Twitch!"
+            },
+            {
+              "type": "container",
+              "accentColor": 9520895,
+              "components": [
+                {
+                  "type": "section",
+                  "text": [
+                    "### 🔴 [Milo Makes](https://www.twitch.tv/milo_makes) is live",
+                    "**Your stream title**",
+                    "🎮 Just Chatting"
+                  ],
+                  "accessory": {
+                    "type": "button",
+                    "style": "link",
+                    "label": "Watch on Twitch",
+                    "url": "https://www.twitch.tv/milo_makes"
+                  }
+                },
+                {
+                  "type": "text",
+                  "content": "-# Started <t:1795040107:R>"
                 },
                 {
                   "type": "row",
@@ -6175,7 +7640,8 @@
       "value": {
         "found": true,
         "id": "twitch:nori_nights",
-        "message_hint": "Leave it empty for the server's message. {name} is the channel, {title} the stream's title.",
+        "message": "{ping} **{name}** is live on {platform}!",
+        "message_hint": "The line above its alerts. {ping} is the ping role, {name} the channel, {platform} Twitch, {title} the stream's title. Empty it for the server's message.",
         "preview": {
           "layout": [
             {
@@ -6202,7 +7668,72 @@
                 },
                 {
                   "type": "text",
-                  "content": "-# Started <t:1795035655:R>"
+                  "content": "-# Started <t:1795040107:R>"
+                },
+                {
+                  "type": "row",
+                  "components": [
+                    {
+                      "type": "button",
+                      "customId": "streams:ping:100000000000000011",
+                      "label": "Notify me",
+                      "emoji": "🔔",
+                      "style": "secondary"
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      },
+      "mentions": {
+        "roles": {
+          "100000000000000011": {
+            "name": "Stream pings",
+            "color": 9520895
+          }
+        }
+      }
+    },
+    {
+      "name": "streams_preview",
+      "args": {
+        "form": true,
+        "id": "twitch:nori_nights"
+      },
+      "value": {
+        "found": true,
+        "id": "twitch:nori_nights",
+        "message": "{ping} **{name}** is live on {platform}!",
+        "message_hint": "The line above its alerts. {ping} is the ping role, {name} the channel, {platform} Twitch, {title} the stream's title. Empty it for the server's message.",
+        "preview": {
+          "layout": [
+            {
+              "type": "text",
+              "content": "<@&100000000000000011> **Nori Nights** is live on Twitch!"
+            },
+            {
+              "type": "container",
+              "accentColor": 9520895,
+              "components": [
+                {
+                  "type": "section",
+                  "text": [
+                    "### 🔴 [Nori Nights](https://www.twitch.tv/nori_nights) is live",
+                    "**Your stream title**",
+                    "🎮 Just Chatting"
+                  ],
+                  "accessory": {
+                    "type": "button",
+                    "style": "link",
+                    "label": "Watch on Twitch",
+                    "url": "https://www.twitch.tv/nori_nights"
+                  }
+                },
+                {
+                  "type": "text",
+                  "content": "-# Started <t:1795040107:R>"
                 },
                 {
                   "type": "row",
@@ -6238,7 +7769,8 @@
       "value": {
         "found": true,
         "id": "twitch:ollie_orbits",
-        "message_hint": "Leave it empty for the server's message. {name} is the channel, {title} the stream's title.",
+        "message": "{ping} **{name}** is live on {platform}!",
+        "message_hint": "The line above its alerts. {ping} is the ping role, {name} the channel, {platform} Twitch, {title} the stream's title. Empty it for the server's message.",
         "preview": {
           "layout": [
             {
@@ -6265,7 +7797,72 @@
                 },
                 {
                   "type": "text",
-                  "content": "-# Started <t:1795035655:R>"
+                  "content": "-# Started <t:1795040107:R>"
+                },
+                {
+                  "type": "row",
+                  "components": [
+                    {
+                      "type": "button",
+                      "customId": "streams:ping:100000000000000011",
+                      "label": "Notify me",
+                      "emoji": "🔔",
+                      "style": "secondary"
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      },
+      "mentions": {
+        "roles": {
+          "100000000000000011": {
+            "name": "Stream pings",
+            "color": 9520895
+          }
+        }
+      }
+    },
+    {
+      "name": "streams_preview",
+      "args": {
+        "form": true,
+        "id": "twitch:ollie_orbits"
+      },
+      "value": {
+        "found": true,
+        "id": "twitch:ollie_orbits",
+        "message": "{ping} **{name}** is live on {platform}!",
+        "message_hint": "The line above its alerts. {ping} is the ping role, {name} the channel, {platform} Twitch, {title} the stream's title. Empty it for the server's message.",
+        "preview": {
+          "layout": [
+            {
+              "type": "text",
+              "content": "<@&100000000000000011> **Ollie Orbits** is live on Twitch!"
+            },
+            {
+              "type": "container",
+              "accentColor": 9520895,
+              "components": [
+                {
+                  "type": "section",
+                  "text": [
+                    "### 🔴 [Ollie Orbits](https://www.twitch.tv/ollie_orbits) is live",
+                    "**Your stream title**",
+                    "🎮 Just Chatting"
+                  ],
+                  "accessory": {
+                    "type": "button",
+                    "style": "link",
+                    "label": "Watch on Twitch",
+                    "url": "https://www.twitch.tv/ollie_orbits"
+                  }
+                },
+                {
+                  "type": "text",
+                  "content": "-# Started <t:1795040107:R>"
                 },
                 {
                   "type": "row",
@@ -6301,7 +7898,8 @@
       "value": {
         "found": true,
         "id": "twitch:piper_puzzles",
-        "message_hint": "Leave it empty for the server's message. {name} is the channel, {title} the stream's title.",
+        "message": "{ping} **{name}** is live on {platform}!",
+        "message_hint": "The line above its alerts. {ping} is the ping role, {name} the channel, {platform} Twitch, {title} the stream's title. Empty it for the server's message.",
         "preview": {
           "layout": [
             {
@@ -6328,7 +7926,72 @@
                 },
                 {
                   "type": "text",
-                  "content": "-# Started <t:1795035655:R>"
+                  "content": "-# Started <t:1795040107:R>"
+                },
+                {
+                  "type": "row",
+                  "components": [
+                    {
+                      "type": "button",
+                      "customId": "streams:ping:100000000000000011",
+                      "label": "Notify me",
+                      "emoji": "🔔",
+                      "style": "secondary"
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      },
+      "mentions": {
+        "roles": {
+          "100000000000000011": {
+            "name": "Stream pings",
+            "color": 9520895
+          }
+        }
+      }
+    },
+    {
+      "name": "streams_preview",
+      "args": {
+        "form": true,
+        "id": "twitch:piper_puzzles"
+      },
+      "value": {
+        "found": true,
+        "id": "twitch:piper_puzzles",
+        "message": "{ping} **{name}** is live on {platform}!",
+        "message_hint": "The line above its alerts. {ping} is the ping role, {name} the channel, {platform} Twitch, {title} the stream's title. Empty it for the server's message.",
+        "preview": {
+          "layout": [
+            {
+              "type": "text",
+              "content": "<@&100000000000000011> **Piper Puzzles** is live on Twitch!"
+            },
+            {
+              "type": "container",
+              "accentColor": 9520895,
+              "components": [
+                {
+                  "type": "section",
+                  "text": [
+                    "### 🔴 [Piper Puzzles](https://www.twitch.tv/piper_puzzles) is live",
+                    "**Your stream title**",
+                    "🎮 Just Chatting"
+                  ],
+                  "accessory": {
+                    "type": "button",
+                    "style": "link",
+                    "label": "Watch on Twitch",
+                    "url": "https://www.twitch.tv/piper_puzzles"
+                  }
+                },
+                {
+                  "type": "text",
+                  "content": "-# Started <t:1795040107:R>"
                 },
                 {
                   "type": "row",
@@ -6364,7 +8027,8 @@
       "value": {
         "found": true,
         "id": "twitch:rae_racing",
-        "message_hint": "Leave it empty for the server's message. {name} is the channel, {title} the stream's title.",
+        "message": "{ping} **{name}** is live on {platform}!",
+        "message_hint": "The line above its alerts. {ping} is the ping role, {name} the channel, {platform} Twitch, {title} the stream's title. Empty it for the server's message.",
         "preview": {
           "layout": [
             {
@@ -6391,7 +8055,7 @@
                 },
                 {
                   "type": "text",
-                  "content": "-# Started <t:1795035655:R>"
+                  "content": "-# Started <t:1795040107:R>"
                 },
                 {
                   "type": "row",
@@ -6418,6 +8082,148 @@
           }
         }
       }
+    },
+    {
+      "name": "streams_preview",
+      "args": {
+        "form": true,
+        "id": "twitch:rae_racing"
+      },
+      "value": {
+        "found": true,
+        "id": "twitch:rae_racing",
+        "message": "{ping} **{name}** is live on {platform}!",
+        "message_hint": "The line above its alerts. {ping} is the ping role, {name} the channel, {platform} Twitch, {title} the stream's title. Empty it for the server's message.",
+        "preview": {
+          "layout": [
+            {
+              "type": "text",
+              "content": "<@&100000000000000011> **Rae Racing** is live on Twitch!"
+            },
+            {
+              "type": "container",
+              "accentColor": 9520895,
+              "components": [
+                {
+                  "type": "section",
+                  "text": [
+                    "### 🔴 [Rae Racing](https://www.twitch.tv/rae_racing) is live",
+                    "**Your stream title**",
+                    "🎮 Just Chatting"
+                  ],
+                  "accessory": {
+                    "type": "button",
+                    "style": "link",
+                    "label": "Watch on Twitch",
+                    "url": "https://www.twitch.tv/rae_racing"
+                  }
+                },
+                {
+                  "type": "text",
+                  "content": "-# Started <t:1795040107:R>"
+                },
+                {
+                  "type": "row",
+                  "components": [
+                    {
+                      "type": "button",
+                      "customId": "streams:ping:100000000000000011",
+                      "label": "Notify me",
+                      "emoji": "🔔",
+                      "style": "secondary"
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      },
+      "mentions": {
+        "roles": {
+          "100000000000000011": {
+            "name": "Stream pings",
+            "color": 9520895
+          }
+        }
+      }
+    },
+    {
+      "name": "streams_preview",
+      "args": {
+        "id": "youtube:UCabcdefghijkl1234567890"
+      },
+      "value": {
+        "found": true,
+        "id": "youtube:UCabcdefghijkl1234567890",
+        "message": "{ping} **{name}** posted a new video!",
+        "message_hint": "The line above its new videos. {ping} is the ping role, {name} the channel, {title} the video's title. Empty it for the server's message.",
+        "preview": {
+          "content": "<@&100000000000000011> **Retro Repair Shop** posted a new video!\nhttps://www.youtube.com/channel/UCabcdefghijkl1234567890",
+          "components": [
+            {
+              "type": "row",
+              "components": [
+                {
+                  "type": "button",
+                  "customId": "streams:ping:100000000000000011",
+                  "label": "Notify me",
+                  "emoji": "🔔",
+                  "style": "secondary"
+                }
+              ]
+            }
+          ]
+        },
+        "last_line": "Last video: Saving a Game Boy with a broken screen"
+      },
+      "mentions": {
+        "roles": {
+          "100000000000000011": {
+            "name": "Stream pings",
+            "color": 9520895
+          }
+        }
+      }
+    },
+    {
+      "name": "streams_preview",
+      "args": {
+        "form": true,
+        "id": "youtube:UCabcdefghijkl1234567890"
+      },
+      "value": {
+        "found": true,
+        "id": "youtube:UCabcdefghijkl1234567890",
+        "message": "{ping} **{name}** posted a new video!",
+        "message_hint": "The line above its new videos. {ping} is the ping role, {name} the channel, {title} the video's title. Empty it for the server's message.",
+        "preview": {
+          "content": "<@&100000000000000011> **Retro Repair Shop** posted a new video!\nhttps://www.youtube.com/channel/UCabcdefghijkl1234567890",
+          "components": [
+            {
+              "type": "row",
+              "components": [
+                {
+                  "type": "button",
+                  "customId": "streams:ping:100000000000000011",
+                  "label": "Notify me",
+                  "emoji": "🔔",
+                  "style": "secondary"
+                }
+              ]
+            }
+          ]
+        },
+        "last_line": "Last video: Saving a Game Boy with a broken screen"
+      },
+      "mentions": {
+        "roles": {
+          "100000000000000011": {
+            "name": "Stream pings",
+            "color": 9520895
+          }
+        }
+      }
     }
   ],
   "done": [
@@ -6426,11 +8232,12 @@
       "args": {
         "action": "test"
       },
-      "done": "Posted a test in the alerts channel and the members' one. The ping role can be pinged."
+      "done": "Posted a test in the alerts channel and the members' one. That clears a problem in Needs a look. The ping role can be pinged."
     },
     {
       "method": "streams_edit",
       "args": {
+        "form": true,
         "id": "twitch:kimcooks",
         "message": "{ping} {name} is cooking again! {title}",
         "streams_ping": "100000000000000012",
@@ -6444,6 +8251,7 @@
         "ended": "edit",
         "liveMessage": "{ping} **{name}** is live on {platform}!",
         "part": "alerts",
+        "pingMode": "role",
         "shorts": false,
         "streams_channel": "200000000000000041",
         "streams_ping_role": "100000000000000011",

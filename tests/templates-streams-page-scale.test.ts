@@ -94,10 +94,7 @@ function channelIds(all: BigRow[], log: Entry[], guild: string, scope: string, s
     && (!query || `${row.name}\n${row.key}`.toLowerCase().includes(query))
     && (show === "all" || row.platform === show || (show === "held" && row.state === "on" && row.skipped)
       || (show === "blocked" && row.state === "blocked") || (show === "trouble" && trouble(row, log))))
-    // What needs a look first (a problem, a held stream), then who is live, then the rest; blocked last; by platform and
-    // name within each, as the module's list keeps them.
-    .sort((a, b) => rank(a, log) - rank(b, log) || Number(a.state === "blocked") - Number(b.state === "blocked") || (a.platform === b.platform ? 0 : a.platform === "youtube" ? -1 : 1)
-      || (a.name.toLowerCase() < b.name.toLowerCase() ? -1 : a.name.toLowerCase() > b.name.toLowerCase() ? 1 : 0)).map(id);
+    .sort((a, b) => rank(a, log) - rank(b, log) || a.name.localeCompare(b.name, "en", { sensitivity: "base" })).map(id);
 }
 const rank = (row: BigRow, log: Entry[]) => row.state === "blocked" ? 3
   : trouble(row, log) || (row.source === "member" && row.skipped) ? 0 : row.live && row.state === "on" ? 1 : 2;
@@ -166,10 +163,13 @@ test("the overview and both previews stay bounded with maximum stored strings, a
     assert.equal(overview.live, own.filter(row => row.live && row.state === "on").length);
     assert.equal(overview.held, own.filter(row => row.source === "member" && row.state === "on" && row.skipped).length);
     assert.equal(overview.own_trouble, troubled.filter(row => row.source === "staff").length);
-    assert.equal(overview.trouble, troubled.length);
+    const lines = new Set(troubled.map(row => row.state === "gone" || row.key === "UC0000000000000000000020"
+      ? `row:${id(row)}` : `failed:${row.alert_channel}:no_permission`));
+    assert.equal(overview.trouble, lines.size);
     assert.equal(overview.live_now.length, overview.live);
     // Six lines at most (no core problem here), then how many more are in Channels.
-    if (troubled.length > 6) assert.deepEqual(overview.notices.at(-1), { id: "more", line: PAGE.more(troubled.length - 6) });
+    if (lines.size > 6) assert.deepEqual(overview.notices.at(-1), { id: "more", line: PAGE.more(lines.size - 6) });
+    else assert.deepEqual(new Set(overview.notices.map((notice: Answer) => notice.id)), lines);
     assert.ok(overview.notices.length <= 7);
     await read(rig, "preview", { part: "alerts" }, who);
     for (const row of own.filter(row => row.source === "staff")) await read(rig, "preview", { id: id(row) }, who);

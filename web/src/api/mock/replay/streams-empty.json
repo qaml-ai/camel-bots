@@ -1,6 +1,6 @@
 {
   "module": "streams",
-  "recordedAt": 1795035659090,
+  "recordedAt": 1795040111782,
   "tree": {
     "v": 1,
     "kit": 4,
@@ -89,6 +89,9 @@
             "row": [
               "id"
             ]
+          },
+          "form": {
+            "lit": true
           }
         }
       }
@@ -101,7 +104,7 @@
       "streams_remove"
     ],
     "configKeys": [],
-    "sourceHash": "4db3cf07ed75b78a",
+    "sourceHash": "b7a2aa3da038d33d",
     "root": {
       "t": "Page",
       "p": {
@@ -277,51 +280,50 @@
                         ]
                       }
                     ]
+                  },
+                  {
+                    "t": "Button",
+                    "p": {
+                      "action": {
+                        "lit": "streams_run"
+                      },
+                      "args": {
+                        "args": {
+                          "action": {
+                            "lit": "test"
+                          }
+                        }
+                      },
+                      "label": {
+                        "lit": "Test alert"
+                      },
+                      "when": {
+                        "row": [
+                          "can_test"
+                        ]
+                      },
+                      "confirm": {
+                        "lit": "A sample alert posts in the alerts channel. Nobody is pinged."
+                      }
+                    },
+                    "c": [
+                      {
+                        "t": "Text",
+                        "p": {
+                          "title": {
+                            "lit": true
+                          }
+                        },
+                        "c": [
+                          {
+                            "lit": "Send a test alert?"
+                          }
+                        ]
+                      }
+                    ]
                   }
                 ]
               }
-            },
-            {
-              "t": "Button",
-              "p": {
-                "action": {
-                  "lit": "streams_run"
-                },
-                "args": {
-                  "args": {
-                    "action": {
-                      "lit": "test"
-                    }
-                  }
-                },
-                "label": {
-                  "lit": "Test alert"
-                },
-                "when": {
-                  "data": 0,
-                  "path": [
-                    "can_test"
-                  ]
-                },
-                "confirm": {
-                  "lit": "A sample alert posts in the alerts channel. Nobody is pinged."
-                }
-              },
-              "c": [
-                {
-                  "t": "Text",
-                  "p": {
-                    "title": {
-                      "lit": true
-                    }
-                  },
-                  "c": [
-                    {
-                      "lit": "Send a test alert?"
-                    }
-                  ]
-                }
-              ]
             }
           ]
         },
@@ -368,11 +370,6 @@
                         "row": [
                           "detail"
                         ]
-                      },
-                      "time": {
-                        "row": [
-                          "started_at"
-                        ]
                       }
                     }
                   },
@@ -386,6 +383,24 @@
                         "lit": "danger"
                       }
                     }
+                  },
+                  {
+                    "t": "Text",
+                    "p": {
+                      "size": {
+                        "lit": "sm"
+                      },
+                      "tone": {
+                        "lit": "muted"
+                      }
+                    },
+                    "c": [
+                      {
+                        "row": [
+                          "live_line"
+                        ]
+                      }
+                    ]
                   },
                   {
                     "t": "Text",
@@ -495,7 +510,7 @@
                       ]
                     },
                     "confirm": {
-                      "lit": "Their alerts post here when they go live or post a video."
+                      "lit": "The bot posts an alert when they go live or post a video."
                     }
                   },
                   "c": [
@@ -592,7 +607,7 @@
                     "when": {
                       "data": 0,
                       "path": [
-                        "full_line"
+                        "room_line"
                       ]
                     }
                   },
@@ -600,7 +615,7 @@
                     {
                       "data": 0,
                       "path": [
-                        "full_line"
+                        "room_line"
                       ]
                     }
                   ]
@@ -790,11 +805,6 @@
                           "key": "last_at",
                           "label": "Last alert",
                           "format": "relative"
-                        },
-                        {
-                          "key": "post_channel",
-                          "label": "Posts in",
-                          "format": "channel"
                         }
                       ]
                     },
@@ -1061,6 +1071,38 @@
                           "t": "Field",
                           "p": {
                             "name": {
+                              "lit": "pingMode"
+                            },
+                            "label": {
+                              "lit": "Who gets pinged"
+                            },
+                            "type": {
+                              "lit": "select"
+                            },
+                            "default": {
+                              "data": 0,
+                              "path": [
+                                "ping_mode"
+                              ]
+                            },
+                            "choices": {
+                              "lit": [
+                                {
+                                  "label": "A role",
+                                  "value": "role"
+                                },
+                                {
+                                  "label": "No role",
+                                  "value": "none"
+                                }
+                              ]
+                            }
+                          }
+                        },
+                        {
+                          "t": "Field",
+                          "p": {
+                            "name": {
                               "lit": "streams_ping_role"
                             },
                             "label": {
@@ -1068,6 +1110,12 @@
                             },
                             "type": {
                               "lit": "role"
+                            },
+                            "showIf": {
+                              "lit": {
+                                "key": "pingMode",
+                                "equals": "role"
+                              }
                             },
                             "default": {
                               "data": 0,
@@ -1077,7 +1125,7 @@
                               ]
                             },
                             "hint": {
-                              "lit": "Pinged by each alert. Members add or drop it with Notify me. It must allow anyone to @mention it. Leave it empty to ping nobody."
+                              "lit": "Pinged by each alert. Members add or drop it with Notify me. It must allow anyone to @mention it."
                             }
                           }
                         },
@@ -1251,6 +1299,28 @@
                         "when": {
                           "data": 0,
                           "path": [
+                            "own_ping_line"
+                          ]
+                        }
+                      },
+                      "c": [
+                        {
+                          "data": 0,
+                          "path": [
+                            "own_ping_line"
+                          ]
+                        }
+                      ]
+                    },
+                    {
+                      "t": "Text",
+                      "p": {
+                        "tone": {
+                          "lit": "muted"
+                        },
+                        "when": {
+                          "data": 0,
+                          "path": [
                             "role_line"
                           ]
                         }
@@ -1404,36 +1474,6 @@
                           "t": "Field",
                           "p": {
                             "name": {
-                              "lit": "streams_member_role"
-                            },
-                            "label": {
-                              "lit": "Who may link their own"
-                            },
-                            "type": {
-                              "lit": "role"
-                            },
-                            "showIf": {
-                              "lit": {
-                                "key": "memberAdds",
-                                "equals": true
-                              }
-                            },
-                            "default": {
-                              "data": 0,
-                              "path": [
-                                "settings",
-                                "memberRole"
-                              ]
-                            },
-                            "hint": {
-                              "lit": "Only members with this role, like a Streamer role. Leave it empty for everyone."
-                            }
-                          }
-                        },
-                        {
-                          "t": "Field",
-                          "p": {
-                            "name": {
                               "lit": "streams_member_channel"
                             },
                             "label": {
@@ -1528,6 +1568,91 @@
                               "lit": "Post members' streams that Twitch marks for mature audiences."
                             }
                           }
+                        }
+                      ]
+                    },
+                    {
+                      "t": "Section",
+                      "p": {
+                        "title": {
+                          "lit": "Who may link their own"
+                        },
+                        "fact": {
+                          "lit": true
+                        },
+                        "when": {
+                          "data": 0,
+                          "path": [
+                            "member_role"
+                          ]
+                        }
+                      },
+                      "c": [
+                        {
+                          "t": "Text",
+                          "p": {
+                            "format": {
+                              "lit": "role"
+                            }
+                          },
+                          "c": [
+                            {
+                              "data": 0,
+                              "path": [
+                                "member_role"
+                              ]
+                            }
+                          ]
+                        }
+                      ]
+                    },
+                    {
+                      "t": "Section",
+                      "p": {
+                        "title": {
+                          "lit": "Who may link their own"
+                        },
+                        "fact": {
+                          "lit": true
+                        },
+                        "when": {
+                          "data": 0,
+                          "path": [
+                            "member_role_anyone"
+                          ]
+                        }
+                      },
+                      "c": [
+                        {
+                          "t": "Text",
+                          "p": {},
+                          "c": [
+                            {
+                              "lit": "Anyone"
+                            }
+                          ]
+                        }
+                      ]
+                    },
+                    {
+                      "t": "Text",
+                      "p": {
+                        "size": {
+                          "lit": "sm"
+                        },
+                        "tone": {
+                          "lit": "muted"
+                        },
+                        "when": {
+                          "data": 0,
+                          "path": [
+                            "member_adds"
+                          ]
+                        }
+                      },
+                      "c": [
+                        {
+                          "lit": "Change this with the bot's settings command in Discord, which also allows Twitch subscriber and booster roles."
                         }
                       ]
                     },
@@ -1747,6 +1872,9 @@
                         "row": [
                           "id"
                         ]
+                      },
+                      "form": {
+                        "lit": true
                       }
                     }
                   },
@@ -1762,7 +1890,7 @@
                         "lit": "streams_where"
                       },
                       "label": {
-                        "lit": "Posts in"
+                        "lit": "Its own channel"
                       },
                       "type": {
                         "lit": "channel"
@@ -1791,7 +1919,7 @@
                         "lit": "streams_ping"
                       },
                       "label": {
-                        "lit": "Pings"
+                        "lit": "Its own ping role"
                       },
                       "type": {
                         "lit": "role"
@@ -1927,58 +2055,71 @@
                 ]
               },
               {
-                "t": "Button",
+                "t": "Section",
                 "p": {
-                  "action": {
-                    "lit": "streams_remove"
-                  },
-                  "args": {
-                    "args": {
-                      "id": {
-                        "row": [
-                          "id"
-                        ]
-                      }
-                    }
-                  },
-                  "label": {
+                  "title": {
                     "lit": "Remove channel"
                   },
-                  "tone": {
-                    "lit": "danger"
-                  },
-                  "confirm": {
-                    "lit": "Its alerts stop in this server."
+                  "fold": {
+                    "lit": true
                   }
                 },
                 "c": [
                   {
-                    "t": "Text",
+                    "t": "Button",
                     "p": {
-                      "title": {
-                        "lit": true
+                      "action": {
+                        "lit": "streams_remove"
+                      },
+                      "args": {
+                        "args": {
+                          "id": {
+                            "row": [
+                              "id"
+                            ]
+                          }
+                        }
+                      },
+                      "label": {
+                        "lit": "Remove channel"
+                      },
+                      "tone": {
+                        "lit": "danger"
+                      },
+                      "confirm": {
+                        "lit": "Its alerts stop in this server."
                       }
                     },
                     "c": [
                       {
-                        "lit": "Remove "
-                      },
-                      {
-                        "row": [
-                          "name"
+                        "t": "Text",
+                        "p": {
+                          "title": {
+                            "lit": true
+                          }
+                        },
+                        "c": [
+                          {
+                            "lit": "Remove "
+                          },
+                          {
+                            "row": [
+                              "name"
+                            ]
+                          },
+                          {
+                            "lit": "?"
+                          }
                         ]
                       },
                       {
-                        "lit": "?"
-                      }
-                    ]
-                  },
-                  {
-                    "t": "Text",
-                    "p": {},
-                    "c": [
-                      {
-                        "lit": "Alerts already posted stay up."
+                        "t": "Text",
+                        "p": {},
+                        "c": [
+                          {
+                            "lit": "Alerts already posted stay up."
+                          }
+                        ]
                       }
                     ]
                   }
@@ -2032,6 +2173,26 @@
                   {
                     "row": [
                       "held_line"
+                    ]
+                  }
+                ]
+              },
+              {
+                "t": "Text",
+                "p": {
+                  "quote": {
+                    "lit": true
+                  },
+                  "when": {
+                    "row": [
+                      "held_title"
+                    ]
+                  }
+                },
+                "c": [
+                  {
+                    "row": [
+                      "held_title"
                     ]
                   }
                 ]
@@ -2373,8 +2534,8 @@
       "twitch_on": true,
       "member_adds": false,
       "can_make_role": true,
-      "can_test": false,
       "full": false,
+      "ping_mode": "none",
       "notices": [],
       "live_now": [],
       "settings": {
@@ -2387,7 +2548,7 @@
         "memberTopic": "",
         "memberMature": false
       },
-      "role_line": "Alerts ping nobody. Pick a Ping role, or press Make a ping role."
+      "role_line": "Alerts ping nobody. Choose A role, or press Make a ping role for one members join with Notify me."
     },
     "streams_preview": {
       "found": false
@@ -2412,11 +2573,10 @@
         "member_adds": false,
         "can_make_role": true,
         "notices": [],
-        "can_test": false,
         "full": false,
         "members_line": "Members can't link their own Twitch channels here. Turn it on in Settings.",
-        "role_line": "Alerts ping nobody. Pick a Ping role, or press Make a ping role.",
-        "panel_line": "To post the members' panel, use /setup in Discord, in the channel where it should go, and press Post the panel.",
+        "ping_mode": "none",
+        "role_line": "Alerts ping nobody. Choose A role, or press Make a ping role for one members join with Notify me.",
         "live_now": [],
         "settings": {
           "liveMessage": "{ping} **{name}** is live on {platform}!",
@@ -2501,7 +2661,7 @@
                 },
                 {
                   "type": "text",
-                  "content": "-# Started <t:1795035659:R>"
+                  "content": "-# Started <t:1795040111:R>"
                 }
               ]
             }
@@ -2710,6 +2870,7 @@
         "ended": "edit",
         "liveMessage": "{ping} **{name}** is live on {platform}!",
         "part": "alerts",
+        "pingMode": "none",
         "shorts": false,
         "streams_quiet_for": 7200000,
         "videoMessage": "{ping} **{name}** posted a new video!"
@@ -2742,7 +2903,7 @@
                 },
                 {
                   "type": "text",
-                  "content": "-# Started <t:1795035659:R>"
+                  "content": "-# Started <t:1795040112:R>"
                 }
               ]
             }
