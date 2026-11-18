@@ -107,8 +107,9 @@ it remembers, Notes kept), three tabs, and a fold, Changes made on this page.
   Forget their notes. Forget everything in this server is at the bottom. The forget windows say what goes and what
   happens next (it starts new notes when people talk to it, unless memory is off).
 
-Who sees what: managers see who it remembers and how many notes, **never what a note says** (the memories card's
-"Only you can see this list" stays true; the owner can still read the database). Nothing on the page reaches a DM
+Who sees what: managers see who it remembers and how many notes, **never what a note says**, and can clear them. The
+memories card tells members so ("Only you can see what this list says. This server's staff can see how many notes I
+keep about you and can clear them."); the owner can still read the database. Nothing on the page reaches a DM
 note or another server's notes: under per-server storage the page's database is this server's alone, and on one
 database every query has `guild_id = ?` with the page's server, which is never "" (DMs).
 
@@ -132,8 +133,10 @@ Methods (both `needs: ["manageServer"]`):
 
 - `character_set`: any of the settings, by their keys (the channel pickers as `character_chatChannels` and
   `character_quietChannels`, since a picker's name is held to one type across a bot's pages). Each is checked as
-  /settings checks it (`core.checkSetting`; the page API already checks a picker's channels on every call, so they are
-  this server's and of the Field's `channelTypes`) and stored with `core.setSetting`; a refusal is core's own sentence
+  /settings checks it (`core.checkSetting`; Chat and Quiet channels with `core.checkSettingIn`, so a new id must be one
+  of this server's channels the bot can see, at one read, and an id the setting already holds costs none, a thread
+  included; the handler can't count on the page's picker check, since a bot can have these handlers without
+  `ui/character.tsx`) and stored with `core.setSetting`; a refusal is core's own sentence
   ("Replies a day takes …"). An emptied What it should know arrives as "" (the Form's `args`; the web leaves an empty
   text field out). Then `settingsChanged` in `settings.ts` runs for the keys that changed, the same function /settings
   calls (Memory off notes the day for the sweep and tells DMs again; chat channels or Starts conversations arm the

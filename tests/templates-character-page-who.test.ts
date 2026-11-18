@@ -89,6 +89,25 @@ for (const storage of ["bot", "server"] as const) describe(`character page permi
     } finally { rig.close(); }
   });
 
+  test("a public-link server that refuses the caller's permission read stops every method before SQL", options, async () => {
+    const rig = await characterRig(storage);
+    try {
+      await seed(rig);
+      const before = snapshot(rig), settings = [IDS.guildA, IDS.guildB].map(guild => storedSettings(rig, guild));
+      rig.addedByPublicLink = true;
+      rig.refusals.set(`memberPermissions:${IDS.bo}`, "This server hasn't allowed Mochi to read permissions. Its link is off, so nobody can allow it there for now.");
+      for (const [name, args] of METHODS) {
+        const run = await act(rig, name, args, "manager");
+        refused(run, "The bot can't check your permissions in this server.");
+        assert.deepEqual(run.sql, []);
+        assert.deepEqual(run.calls.map(call => call.method), ["memberPermissions"]);
+        assert.deepEqual(snapshot(rig), before);
+        assert.deepEqual([IDS.guildA, IDS.guildB].map(guild => storedSettings(rig, guild)), settings);
+        assert.deepEqual((await read(rig, "overview")).changes, []);
+      }
+    } finally { rig.close(); }
+  });
+
   test("Flo in B sees B's counts alone; an A-only id is indistinguishable from an unknown id, and deletes leave A", options, async () => {
     const rig = await characterRig(storage);
     try {

@@ -8,7 +8,7 @@
 // `capped` (Replies a day reached here) and `memoryOff` (Memory turned off from the page).
 import type { ReplayNames, ReplaySeed } from "../page-replay.ts";
 import { IDS, type TemplateRig } from "../template-harness.ts";
-import { ready, seedRichServer } from "../templates-character-page-seed.ts";
+import { listServerChannels, ready, seedRichServer } from "../templates-character-page-seed.ts";
 
 const CHAT = IDS.levels, QUIET = IDS.spam;
 const NOTES = "We're a cozy art and games server. Friday is game night in #voice-hangout, and the monthly drawing challenge starts on the 1st. Our mascot is a sleepy fox called Biscuit. Be extra kind to new members.";
@@ -26,24 +26,27 @@ async function press(rig: TemplateRig, method: string, args: Record<string, unkn
 const seed: ReplaySeed = {
   module: "character",
   async seed(rig) {
-    const server = await seedRichServer(rig, IDS.guildA, 39);
-    await press(rig, "set", { character_chatChannels: [CHAT], character_quietChannels: [QUIET] });
-    await press(rig, "set", { joinIn: "sometimes" });
-    await press(rig, "set", { serverNotes: NOTES });
-    const left = server.people[20]!;
-    await press(rig, "forget", { scope: "person", member: left.id, count: left.texts.length });
-    const first = server.people[0]!;
-    return {
-      press: [
-        { method: "character_forget", args: { scope: "person", member: first.id, count: first.texts.length } },
-        { method: "character_forget", args: { scope: "person", character_member: server.people[1]!.id } },
-        { method: "character_set", args: { joinIn: "sometimes", content: "teen", dailyReplies: 800 } },
-        { method: "character_set", args: { memory: false } },
-        { method: "character_set", args: { pictures: false } },
-        { method: "character_set", args: { starter: false } },
-      ],
-      names: { ...CHANNELS, users: { ...server.names, [IDS.ada]: "Ada" } },
-    };
+    const restore = listServerChannels();
+    try {
+      const server = await seedRichServer(rig, IDS.guildA, 39);
+      await press(rig, "set", { character_chatChannels: [CHAT], character_quietChannels: [QUIET] });
+      await press(rig, "set", { joinIn: "sometimes" });
+      await press(rig, "set", { serverNotes: NOTES });
+      const left = server.people[20]!;
+      await press(rig, "forget", { scope: "person", member: left.id, count: left.texts.length });
+      const first = server.people[0]!;
+      return {
+        press: [
+          { method: "character_forget", args: { scope: "person", member: first.id, count: first.texts.length } },
+          { method: "character_forget", args: { scope: "person", character_member: server.people[1]!.id } },
+          { method: "character_set", args: { joinIn: "sometimes", content: "teen", dailyReplies: 800 } },
+          { method: "character_set", args: { memory: false } },
+          { method: "character_set", args: { pictures: false } },
+          { method: "character_set", args: { starter: false } },
+        ],
+        names: { ...CHANNELS, users: { ...server.names, [IDS.ada]: "Ada" } },
+      };
+    } finally { restore(); }
   },
 };
 export default seed;

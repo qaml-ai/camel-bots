@@ -132,33 +132,69 @@ for (const storage of ["bot", "server"] as const) describe(`character page actio
     } finally { rig.close(); }
   });
 
-  test("a picker's channels are checked by the page API on every call, so the handler checks their shape only: another server's id gets past it (lead's ruling A)", options, async () => {
+  test("a hand-made call cannot save another server's channel as a chat or quiet channel", options, async () => {
     const rig = await characterRig(storage);
     try {
       await ready(rig);
-      const run = await act(rig, "set", { character_chatChannels: [IDS.otherGeneral] });
-      done(run, PAGE.saved);
-      assert.ok(!run.calls.some(call => call.method === "listChannels" || call.method === "getChannel"), "no Discord read");
-      assert.deepEqual(storedSettings(rig).chatChannels, [IDS.otherGeneral]);
+      const cases = [
+        ["character_chatChannels", "Chat channels takes up to 10 channels of this server that the bot can see (text, thread or voice)."],
+        ["character_quietChannels", "Quiet channels takes up to 25 channels of this server that the bot can see."],
+      ] as const;
+      for (const [key, words] of cases) {
+        // The rig calls the method directly, without the page API's picker check.
+        const run = await act(rig, "set", { [key]: [IDS.otherGeneral] });
+        said(run, words);
+        assert.deepEqual(run.calls.filter(call => call.method === "listChannels").map(call => call.args), [[IDS.guildA]]);
+        assert.deepEqual(storedSettings(rig), {});
+        assert.deepEqual((await read(rig, "overview")).changes, []);
+      }
     } finally { rig.close(); }
   });
 
-  test("a thread picked as a chat channel in /settings stays when the page saves its channels unchanged; a quiet channel saves beside it", options, async () => {
+  test("a thread saved by /settings needs no channel read to keep; adding a listed channel costs one read", options, async () => {
     const rig = await characterRig(storage);
     try {
       await ready(rig);
       // A thread: /settings' picker offers threads (channelTypes); a page's picker can't list them yet.
       const THREAD = "200000000000000099";
-      setStored(rig, { chatChannels: [THREAD] });
+      const opened = await rig.command("settings"); ok(opened);
+      const messageId = rig.lastMessageId(opened);
+      ok(await rig.click("core:s:go", { messageId, values: ["character"] }));
+      ok(await rig.click("core:s:set:character:chatChannels", { messageId, values: [THREAD] }));
+      assert.deepEqual(storedSettings(rig).chatChannels, [THREAD]);
       const untouched = await act(rig, "set", { character_chatChannels: [THREAD] });
       done(untouched, PAGE.saved);
       assert.ok(!untouched.calls.some(call => call.method === "listChannels" || call.method === "getChannel"));
+      assert.deepEqual(storedSettings(rig).chatChannels, [THREAD]);
       assert.deepEqual((await read(rig, "overview")).changes, []);
-      const saved = await act(rig, "set", { character_chatChannels: [THREAD], character_quietChannels: [IDS.spam] });
-      ok(saved);
-      assert.deepEqual(saved.outcome.result, { done: PAGE.saved });
-      assert.deepEqual([storedSettings(rig).chatChannels, storedSettings(rig).quietChannels], [[THREAD], [IDS.spam]]);
+      const added = await act(rig, "set", { character_chatChannels: [THREAD, IDS.general] });
+      done(added, PAGE.saved);
+      assert.deepEqual(added.calls.map(call => call.method), ["memberPermissions", "listChannels"]);
+      assert.deepEqual(storedSettings(rig).chatChannels, [THREAD, IDS.general]);
+      assert.equal((await read(rig, "overview")).changes[0].what, PAGE.log.changed([SETTINGS.chatChannels.label]));
+      const saved = await act(rig, "set", { character_chatChannels: [THREAD, IDS.general], character_quietChannels: [IDS.spam] });
+      done(saved, PAGE.saved);
+      assert.deepEqual(saved.calls.map(call => call.method), ["memberPermissions", "listChannels"]);
+      assert.deepEqual([storedSettings(rig).chatChannels, storedSettings(rig).quietChannels], [[THREAD, IDS.general], [IDS.spam]]);
       assert.equal((await read(rig, "overview")).changes[0].what, PAGE.log.changed([SETTINGS.quietChannels.label]));
+    } finally { rig.close(); }
+  });
+
+  test("a refused or failed channel listing gives the page's words and stores nothing", options, async () => {
+    const rig = await characterRig(storage);
+    try {
+      await ready(rig);
+      rig.addedByPublicLink = true;
+      for (const error of ["This server hasn't allowed Mochi to read channels. Its link is off, so nobody can allow it there for now.", "Discord request failed"]) {
+        rig.refusals.set("listChannels", error);
+        for (const key of ["character_chatChannels", "character_quietChannels"]) {
+          const run = await act(rig, "set", { [key]: [IDS.general] });
+          said(run, PAGE.cantReadChannels);
+          assert.deepEqual(run.calls.map(call => call.method), ["memberPermissions", "listChannels"]);
+          assert.deepEqual(storedSettings(rig), {});
+          assert.deepEqual((await read(rig, "overview")).changes, []);
+        }
+      }
     } finally { rig.close(); }
   });
 
@@ -331,10 +367,11 @@ test("every setting refusal uses the core checker's safe sentence, falling back 
     const checked: unknown[][] = [];
     const core = { settings: async () => ({ serverNotes: "" }), setSetting: async () => { assert.fail("a refused setting cannot be stored"); },
       checkSetting: (key: string, value: unknown) => { checked.push([key, value]); return { ok: false, words }; },
+      checkSettingIn: async (guild: string, key: string, value: unknown) => { checked.push([guild, key, value]); return { ok: false, words }; },
     } as unknown as CharacterCore;
-    const input = key === "chatChannels" || key === "quietChannels" ? `character_${key}` : key;
+    const channel = key === "chatChannels" || key === "quietChannels", input = channel ? `character_${key}` : key;
     await assert.rejects(async () => handler({ [input]: value }, who, {} as Ctx, core), error => error instanceof Error && error.message === expected);
-    assert.deepEqual(checked, [[key, value]]);
+    assert.deepEqual(checked, [channel ? [IDS.guildA, key, value] : [key, value]]);
     refusals.push(expected);
   };
   for (const words of [undefined, "", "x".repeat(201), "Missing period", "Bad <@123>.", "Bad <#123>.", "Bad <t:123:R>.", "Bad </settings:123>.", "Bad 123456789012345."]) {
@@ -352,6 +389,24 @@ test("every setting refusal uses the core checker's safe sentence, falling back 
   }
 });
 
+test("a channel check that throws gives the page's refusal without a write", async () => {
+  const handler = dashboardUi.methods!.set!.run;
+  const who = { guild: { id: IDS.guildA, name: "Guild A" }, user: PAGE_PEOPLE.owner.user, refuse(words: string): never { throw new Error(words); } } as PageCaller;
+  for (const key of ["chatChannels", "quietChannels"] as const) {
+    const checked: unknown[][] = [];
+    const core = { settings: async () => ({}), setSetting: async () => { assert.fail("a refused setting cannot be stored"); },
+      checkSetting: () => { assert.fail("channel settings need the server check"); },
+      checkSettingIn: async (guild: string, checkedKey: string, value: unknown) => {
+        checked.push([guild, checkedKey, value]);
+        throw new Error("This server hasn't allowed Mochi to read channels.");
+      },
+    } as unknown as CharacterCore;
+    await assert.rejects(async () => handler({ [`character_${key}`]: [IDS.general] }, who, {} as Ctx, core), { message: PAGE.cantReadChannels });
+    assert.deepEqual(checked, [[IDS.guildA, key, [IDS.general]]]);
+    refusals.push(PAGE.cantReadChannels);
+  }
+});
+
 test("forgetServer rejects the DM scope before reading, and an empty server does not write", async () => {
   const calls: Array<[string, unknown[]]> = [];
   const ctx = { sql: {
@@ -365,7 +420,7 @@ test("forgetServer rejects the DM scope before reading, and an empty server does
 });
 
 test.after(() => {
-  // Sweep every refusal collected above, including the timeout gate and checkSetting's guarded words.
+  // Sweep every refusal collected above, including the timeout gate, channel reads and both checkers' guarded words.
   assert.ok(refusals.length > 0);
   for (const words of refusals) {
     assert.ok(words.length > 0 && words.length <= 200 && words.endsWith("."), words);

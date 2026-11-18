@@ -17,9 +17,13 @@ type Key = keyof typeof SETTINGS;
 const needs = ["manageServer"] as const;
 const keys = Object.keys(SETTINGS) as Key[];
 const cleanText = (text: string) => text.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, "");
-const bare = (text: string) => text.replace(/[\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, "");
+const bare = (text: string) => text.replace(/[\u061c\u200b-\u200f\u202a-\u202e\u2060\u2066-\u2069\ufeff]/g, "");
 const unmark = (text: string) => text.replace(/<@(?:!|&)?\d+>|<#\d+>|<t:\d+(?::[a-zA-Z])?>|<\/[^<>:]+:\d+>/g, "");
-const shown = (text: string, max: number) => fitText(unmark(bare(cleanText(text))).replace(/[ \t]+/g, " ").trim(), max);
+function shown(text: string, max: number): string {
+  text = bare(cleanText(text));
+  for (let next = unmark(text); next !== text; next = unmark(text)) text = next;
+  return fitText(text.replace(/(?<!\d)\d{15,}(?!\d)/g, "").replace(/[ \t]+/g, " ").trim(), max);
+}
 const sentence = (text: string) => text ? text[0]!.toUpperCase() + text.slice(1) + (/[.!?]$/.test(text) ? "" : ".") : "";
 
 function here(who: PageCaller): string {
@@ -175,8 +179,10 @@ async function set(args: Args, who: PageCaller, ctx: Ctx, core: CharacterCore): 
     const value = args[inputName(key)];
     // The page shows cleaned text, so saving it untouched must keep the original setting.
     if (key === "serverNotes" && value === cleanText(before.serverNotes as string)) continue;
-    // Picker values (Chat and Quiet channels) are already checked by the page API on every call: shape only here.
-    const checked = core.checkSetting(key, value);
+    // These handlers can exist without the page's pickers. Check new channels here; held ids need no read.
+    const checked = key === "chatChannels" || key === "quietChannels"
+      ? await core.checkSettingIn(guild, key, value).catch(() => who.refuse(PAGE.cantReadChannels))
+      : core.checkSetting(key, value);
     if (!checked.ok) who.refuse(safeWords(checked.words, PAGE.reload));
     await core.setSetting(guild, key, checked.value);
   }
