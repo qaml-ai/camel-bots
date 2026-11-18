@@ -46,13 +46,13 @@ it("each card shows its headline, then picture, command and DM facts, then its l
   ]);
 });
 
-it("a connected app uses its Discord name for DMs and the setup box even with a different draft name", () => {
+it("a connected app: the setup box says its Discord name, and DMs the name it will have (the draft name, applied at Create)", () => {
   const html = renderToStaticMarkup(
     <AppStep app="own" onApp={() => {}} name="brainy" appName="Brainy" look={look} emoji="🧠"
       connected="Marble" kind={KINDS.trivia} me={meSchema.parse({ id: "u1", name: "Rowan" })} nav={null} />,
   );
   const labels = [...html.matchAll(/<label\b[^>]*>(.*?)<\/label>/gs)];
-  expect(text(labels[1][1]).slice(-2)).toEqual(["Shows as Marble in DMs", "Connected: Marble"]);
+  expect(text(labels[1][1]).slice(-2)).toEqual(["Shows as Brainy in DMs", "Connected: Marble"]);
 });
 
 it("the comparison shows setup and safety first, with appearance and use behind More differences", () => {
