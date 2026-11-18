@@ -10,6 +10,7 @@ import { isKit3Data as isKit3PartsData, isKit3Method as isKit3PartsMethod, KIT3_
 import { LEADERBOARD_TREE, TICKETS_TREE } from "./pages-trees";
 import { isKit4PartsData, isKit4PartsMethod, KIT4_PARTS_ACCESS, kit4PartsBook, kit4PartsCall, kit4PartsData, KIT4_PARTS_TREES, type Kit4PartsBook } from "./pages-kit4-parts";
 import { isKit4FormsData, isKit4FormsMethod, KIT4_FORMS_ACCESS, KIT4_FORMS_TREES, kit4FormsCall, kit4FormsData, resetKit4Forms } from "./pages-kit4-forms";
+import { isReplaySet, replayAccess, replayCall, replayData, replayTrees } from "./pages-replay";
 
 /**
  * The pages routes, imitated (docs/design/pages.md §3–§4): bot_mochi has the doc's two example pages (the leaderboard
@@ -34,14 +35,15 @@ const ITEM_ACCESS = {
  * spec (1,240 cases, 300 people, a raid on, a ban that the bot refuses), `?mockPages=fixtures` every page of
  * tests/fixtures/pages/kit2 too, and the Follow-ups page (`FOLLOW_UPS`). `?mockPages=template` adds the moderation
  * template's own page instead (pages-template.ts: templates/lib/moderation/page.tsx, answered as its handlers answer;
- * `?mockMod=empty,noban,long` for a new server, a viewer without Ban Members and a record of two pages). Kept for the tab, so moving around the
- * app keeps them.
+ * `?mockMod=empty,noban,long` for a new server, a viewer without Ban Members and a record of two pages).
+ * `?mockPages=replay-<module>` (`replay` for all) adds a module's page with its real handlers' recorded answers
+ * (pages-replay.ts). Kept for the tab, so moving around the app keeps them.
  */
-type KitPages = "kit2" | "fixtures" | "kit3" | "kit4-parts" | "kit4-forms" | "template";
+type KitPages = "kit2" | "fixtures" | "kit3" | "kit4-parts" | "kit4-forms" | "template" | `replay${string}`;
 const KIT_PAGES: readonly string[] = ["kit2", "fixtures", "kit3", "kit4-parts", "kit4-forms", "template"];
-function kitPages(): KitPages | null {
+export function kitPages(): KitPages | null {
   const asked = new URLSearchParams(globalThis.window?.location?.search ?? "").get("mockPages");
-  const known = (kept: string | null) => (kept && KIT_PAGES.includes(kept) ? kept as KitPages : null);
+  const known = (kept: string | null) => (kept && (KIT_PAGES.includes(kept) || isReplaySet(kept)) ? kept as KitPages : null);
   try {
     if (asked) globalThis.sessionStorage?.setItem("mockPages", asked);
     return known(asked ?? globalThis.sessionStorage?.getItem("mockPages") ?? null);
@@ -167,7 +169,7 @@ function pagesOf(bot: string, preview = false): Array<{ id: string; title: strin
   if (bot !== "bot_mochi" && bot !== "b00000000000000aa") return [{ id: "index", title: "Settings", tree: SETTINGS_ONLY }];
   const kit = kitPages();
   const added = kit === "fixtures" ? [...KIT2_TREES, FOLLOW_UPS] : kit === "kit2" ? [MODERATION_TREE] : kit === "kit3" ? [GIVEAWAYS_TREE, ...KIT3_TREES]
-    : kit === "kit4-parts" ? [...KIT4_PARTS_TREES] : kit === "kit4-forms" ? [...KIT4_FORMS_TREES] : kit === "template" ? [TEMPLATE_MODERATION_TREE] : [];
+    : kit === "kit4-parts" ? [...KIT4_PARTS_TREES] : kit === "kit4-forms" ? [...KIT4_FORMS_TREES] : kit === "template" ? [TEMPLATE_MODERATION_TREE] : replayTrees(kit);
   const pages = [
     { id: "index", title: "Leaderboard", tree: LEADERBOARD_TREE },
     { id: "tickets", title: "Tickets", tree: TICKETS_TREE },
@@ -268,7 +270,7 @@ function checkVersion(scope: PageScope, version: number) {
 export const mockPages = {
   list(bot: string, viewer: PageViewer = "owner", preview = false): BotPageSummary[] {
     checkDraft(preview);
-    return pagesOf(bot, preview).filter(({ tree }) => prunePage(tree, viewer, ITEM_ACCESS))
+    return pagesOf(bot, preview).filter(({ tree }) => prunePage(tree, viewer, replayAccess(kitPages(), ITEM_ACCESS)))
       .map(({ id, title, tree }) => ({ id, title, access: tree.access, sourceHash: treeIn(tree, preview).sourceHash, ...(tree === SETTINGS_ONLY ? { generated: true } : {}) }));
   },
   /**
@@ -280,7 +282,7 @@ export const mockPages = {
     checkDraft(scope.preview);
     const found = pagesOf(bot, scope.preview).find(page => page.id === id);
     // As the server does: a page this person may not open answers as one that isn't there.
-    const pruned = found ? prunePage(treeIn(found.tree, scope.preview), viewer, ITEM_ACCESS) : null;
+    const pruned = found ? prunePage(treeIn(found.tree, scope.preview), viewer, replayAccess(kitPages(), ITEM_ACCESS)) : null;
     if (!found || !pruned) throw new ApiError(404, "not_found", "That page isn't here anymore.");
     const tree = !knowsKits && (pruned.kit ?? 1) > 1 ? { ...pruned, root: { ...pruned.root, c: [RELOAD_LINE, ...(pruned.root.c ?? [])] } } : pruned;
     return {
@@ -295,6 +297,9 @@ export const mockPages = {
     const book = bookOf(request.preview);
     return request.fetches.map((fetch): PageDataResult => {
       try {
+        // A recorded page's handlers answer as recorded (pages-replay.ts); a member asking for a manager's gets 403.
+        const replayed = failing(fetch.name) ? undefined : replayData(kitPages(), fetch.name, fetch.args, viewer);
+        if (replayed) return { ok: true, ...replayed };
         if (viewer === "member" && !["top", "week"].includes(fetch.name) && !isKit2Data(fetch.name) && !isKit3Data(fetch.name) && !isKit3PartsData(fetch.name)) throw new ApiError(403, "forbidden", "You no longer have access");
         // Kit 4's parts: answers with the server's names for the ids in them (`mentions`).
         if (isKit4PartsData(fetch.name) && !failing(fetch.name)) {
@@ -328,6 +333,8 @@ export const mockPages = {
     countPageCall();
     checkDraft(request.preview);
     checkVersion(request, request.version);
+    const replayed = replayCall(kitPages(), request.method, request.args, viewer);
+    if (replayed) return { ok: true, result: replayed };
     if (viewer === "member" && !isKit2Method(request.method) && !isKit3Method(request.method) && !isKit3PartsMethod(request.method) && !isKit4FormsMethod(request.method)) throw new ApiError(403, "forbidden", "You no longer have access");
     const book = bookOf(request.preview);
     const done = book.calls.get(request.id);
