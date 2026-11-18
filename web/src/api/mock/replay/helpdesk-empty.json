@@ -1,6 +1,6 @@
 {
   "module": "helpdesk",
-  "recordedAt": 1795033440794,
+  "recordedAt": 1795036496982,
   "tree": {
     "v": 1,
     "kit": 4,
@@ -91,7 +91,7 @@
       "helpdesk_note"
     ],
     "configKeys": [],
-    "sourceHash": "79656e2fec113399",
+    "sourceHash": "c7613d4a7f04477e",
     "root": {
       "t": "Page",
       "p": {
@@ -115,7 +115,7 @@
           },
           "c": [
             {
-              "lit": "Volunteer staff keep using the cards in the help requests channel, and the help desk's commands, in Discord."
+              "lit": "Your staff can keep using the help requests cards and commands in Discord."
             }
           ]
         },
@@ -191,7 +191,7 @@
               "t": "Stat",
               "p": {
                 "label": {
-                  "lit": "Helped this week"
+                  "lit": "Said it helped"
                 },
                 "value": {
                   "data": 0,
@@ -216,7 +216,7 @@
           "t": "Progress",
           "p": {
             "label": {
-              "lit": "Written answers today"
+              "lit": "AI answers today"
             },
             "value": {
               "data": 0,
@@ -231,7 +231,7 @@
               ]
             },
             "hint": {
-              "lit": "After this, I answer with notes as written."
+              "lit": "After this, I reply with the closest note, word for word."
             },
             "when": {
               "data": 0,
@@ -453,33 +453,6 @@
                   ]
                 },
                 {
-                  "t": "Switch",
-                  "p": {
-                    "label": {
-                      "lit": "Ping me for new help requests"
-                    },
-                    "value": {
-                      "data": 0,
-                      "path": [
-                        "ping_on"
-                      ]
-                    },
-                    "action": {
-                      "lit": "helpdesk_question"
-                    },
-                    "args": {
-                      "args": {
-                        "action": {
-                          "lit": "ping"
-                        }
-                      }
-                    },
-                    "hint": {
-                      "lit": "I'll mention you on each new request in the help requests channel."
-                    }
-                  }
-                },
-                {
                   "t": "List",
                   "p": {
                     "of": {
@@ -501,7 +474,7 @@
                       "lit": "Search the requests"
                     },
                     "empty": {
-                      "lit": "Nobody is waiting for the staff right now."
+                      "lit": "Nobody is waiting. When someone presses Ask the staff, they show up here."
                     }
                   },
                   "row": {
@@ -732,6 +705,64 @@
                             ]
                           },
                           {
+                            "t": "Person",
+                            "p": {
+                              "name": {
+                                "row": [
+                                  "name"
+                                ]
+                              },
+                              "time": {
+                                "row": [
+                                  "at"
+                                ]
+                              }
+                            }
+                          },
+                          {
+                            "t": "Text",
+                            "p": {
+                              "quote": {
+                                "lit": true
+                              },
+                              "when": {
+                                "row": [
+                                  "text"
+                                ]
+                              }
+                            },
+                            "c": [
+                              {
+                                "row": [
+                                  "text"
+                                ]
+                              }
+                            ]
+                          },
+                          {
+                            "t": "Text",
+                            "p": {
+                              "quote": {
+                                "lit": true
+                              },
+                              "spoiler": {
+                                "lit": true
+                              },
+                              "when": {
+                                "row": [
+                                  "spoiler_text"
+                                ]
+                              }
+                            },
+                            "c": [
+                              {
+                                "row": [
+                                  "spoiler_text"
+                                ]
+                              }
+                            ]
+                          },
+                          {
                             "t": "Field",
                             "p": {
                               "name": {
@@ -806,6 +837,33 @@
                       }
                     ]
                   }
+                },
+                {
+                  "t": "Switch",
+                  "p": {
+                    "label": {
+                      "lit": "Ping me for new help requests"
+                    },
+                    "value": {
+                      "data": 0,
+                      "path": [
+                        "ping_on"
+                      ]
+                    },
+                    "action": {
+                      "lit": "helpdesk_question"
+                    },
+                    "args": {
+                      "args": {
+                        "action": {
+                          "lit": "ping"
+                        }
+                      }
+                    },
+                    "hint": {
+                      "lit": "I'll mention you on each new request in the help requests channel."
+                    }
+                  }
                 }
               ]
             },
@@ -858,7 +916,7 @@
                       "lit": "Search the questions"
                     },
                     "empty": {
-                      "lit": "Nothing here. Questions I couldn't answer in the last 30 days show up here."
+                      "lit": "Nothing to teach me. When I can't answer a question, it shows up here."
                     }
                   },
                   "row": {
@@ -891,21 +949,6 @@
                           "tone": {
                             "row": [
                               "tone"
-                            ]
-                          }
-                        }
-                      },
-                      {
-                        "t": "Tag",
-                        "p": {
-                          "text": {
-                            "row": [
-                              "times_tag"
-                            ]
-                          },
-                          "when": {
-                            "row": [
-                              "times_tag"
                             ]
                           }
                         }
@@ -1003,6 +1046,29 @@
                         ]
                       },
                       {
+                        "t": "Text",
+                        "p": {
+                          "size": {
+                            "lit": "sm"
+                          },
+                          "tone": {
+                            "lit": "muted"
+                          },
+                          "when": {
+                            "row": [
+                              "times_line"
+                            ]
+                          }
+                        },
+                        "c": [
+                          {
+                            "row": [
+                              "times_line"
+                            ]
+                          }
+                        ]
+                      },
+                      {
                         "t": "Button",
                         "p": {
                           "action": {
@@ -1050,8 +1116,72 @@
                             ]
                           },
                           {
+                            "t": "Person",
+                            "p": {
+                              "name": {
+                                "row": [
+                                  "name"
+                                ]
+                              },
+                              "time": {
+                                "row": [
+                                  "at"
+                                ]
+                              }
+                            }
+                          },
+                          {
                             "t": "Text",
-                            "p": {},
+                            "p": {
+                              "quote": {
+                                "lit": true
+                              },
+                              "when": {
+                                "row": [
+                                  "text"
+                                ]
+                              }
+                            },
+                            "c": [
+                              {
+                                "row": [
+                                  "text"
+                                ]
+                              }
+                            ]
+                          },
+                          {
+                            "t": "Text",
+                            "p": {
+                              "quote": {
+                                "lit": true
+                              },
+                              "spoiler": {
+                                "lit": true
+                              },
+                              "when": {
+                                "row": [
+                                  "spoiler_text"
+                                ]
+                              }
+                            },
+                            "c": [
+                              {
+                                "row": [
+                                  "spoiler_text"
+                                ]
+                              }
+                            ]
+                          },
+                          {
+                            "t": "Text",
+                            "p": {
+                              "when": {
+                                "row": [
+                                  "teach_line"
+                                ]
+                              }
+                            },
                             "c": [
                               {
                                 "row": [
@@ -1208,7 +1338,7 @@
                             ]
                           },
                           "confirm": {
-                            "lit": "I stop listing it."
+                            "lit": "It leaves the list, and nobody is told."
                           },
                           "submit": {
                             "lit": "Dismiss"
@@ -1230,7 +1360,13 @@
                           },
                           {
                             "t": "Text",
-                            "p": {},
+                            "p": {
+                              "when": {
+                                "row": [
+                                  "dismiss_line"
+                                ]
+                              }
+                            },
                             "c": [
                               {
                                 "row": [
@@ -1299,6 +1435,12 @@
                         },
                         "format": {
                           "lit": "number"
+                        },
+                        "unit": {
+                          "data": 0,
+                          "path": [
+                            "used_unit"
+                          ]
                         }
                       }
                     },
@@ -1306,7 +1448,7 @@
                       "t": "Stat",
                       "p": {
                         "label": {
-                          "lit": "Didn't help"
+                          "lit": "Rated down"
                         },
                         "value": {
                           "data": 0,
@@ -1458,29 +1600,7 @@
                       },
                       "c": [
                         {
-                          "lit": "Import a channel like #rules or #faq, and its notes follow it."
-                        }
-                      ]
-                    },
-                    {
-                      "t": "Text",
-                      "p": {
-                        "tone": {
-                          "lit": "muted"
-                        },
-                        "when": {
-                          "data": 0,
-                          "path": [
-                            "sync_line"
-                          ]
-                        }
-                      },
-                      "c": [
-                        {
-                          "data": 0,
-                          "path": [
-                            "sync_line"
-                          ]
+                          "lit": "Import a channel like #rules or #faq, and its notes change when its messages do."
                         }
                       ]
                     },
@@ -1556,7 +1676,7 @@
                           ]
                         },
                         "empty": {
-                          "lit": "No synced channels yet. Import one, and its notes follow it."
+                          "lit": "No channels imported yet. Press Import a channel to add one."
                         }
                       },
                       "row": {
@@ -1746,7 +1866,7 @@
                               "value": "all"
                             },
                             {
-                              "label": "Didn't help",
+                              "label": "Rated down",
                               "value": "flagged"
                             },
                             {
@@ -1782,6 +1902,11 @@
                           "label": "Note"
                         },
                         {
+                          "key": "flag",
+                          "label": "Needs a look",
+                          "tag": "flag_tone"
+                        },
+                        {
                           "key": "tag",
                           "label": "From"
                         },
@@ -1799,11 +1924,6 @@
                           "key": "unhelpful",
                           "label": "Didn't help",
                           "format": "number"
-                        },
-                        {
-                          "key": "flag",
-                          "label": "Needs a look",
-                          "tag": "flag_tone"
                         }
                       ]
                     },
@@ -1857,20 +1977,26 @@
                       "lit": [
                         "written",
                         "quoted",
-                        "unknown",
-                        "handed"
+                        "handed",
+                        "unknown"
                       ]
                     },
                     "names": {
                       "lit": {
-                        "written": "Written answers",
-                        "quoted": "Notes as written",
-                        "unknown": "Couldn't answer",
-                        "handed": "Passed to staff"
+                        "written": "AI answers",
+                        "quoted": "Note word for word",
+                        "handed": "Passed to staff",
+                        "unknown": "Couldn't answer"
                       }
                     },
                     "label": {
                       "lit": "Questions each day"
+                    },
+                    "when": {
+                      "data": 0,
+                      "path": [
+                        "days_any"
+                      ]
                     }
                   }
                 },
@@ -1906,11 +2032,11 @@
                               "value": "all"
                             },
                             {
-                              "label": "Answered",
+                              "label": "AI answered",
                               "value": "answered"
                             },
                             {
-                              "label": "Note as written",
+                              "label": "Note word for word",
                               "value": "quoted"
                             },
                             {
@@ -1952,7 +2078,7 @@
                       ]
                     },
                     "empty": {
-                      "lit": "No questions here. Questions from the last 30 days show up here."
+                      "lit": "No questions here. When members ask me something, it shows up here."
                     }
                   },
                   "row": {
@@ -2409,7 +2535,7 @@
                               "lit": "dailyAnswers"
                             },
                             "label": {
-                              "lit": "Written answers a day"
+                              "lit": "AI answers a day"
                             },
                             "type": {
                               "lit": "number"
@@ -2431,7 +2557,7 @@
                               ]
                             },
                             "hint": {
-                              "lit": "After this many, I answer with the notes as the staff wrote them, which costs nothing."
+                              "lit": "After this many, I reply with the closest note, word for word, which costs nothing."
                             }
                           }
                         },
@@ -2761,7 +2887,7 @@
                               ]
                             },
                             "hint": {
-                              "lit": "Who may press the buttons in the help requests channel. The server's owner always may. Other parts of the bot use these roles too."
+                              "lit": "Who may press the buttons in the help requests channel. The owner and anyone with Manage Server always may. Other parts of the bot use these roles too."
                             }
                           }
                         },
@@ -2832,42 +2958,19 @@
               {
                 "t": "Text",
                 "p": {
-                  "quote": {
-                    "lit": true
+                  "format": {
+                    "lit": "markdown"
                   },
                   "when": {
                     "row": [
-                      "text"
+                      "question_md"
                     ]
                   }
                 },
                 "c": [
                   {
                     "row": [
-                      "text"
-                    ]
-                  }
-                ]
-              },
-              {
-                "t": "Text",
-                "p": {
-                  "quote": {
-                    "lit": true
-                  },
-                  "spoiler": {
-                    "lit": true
-                  },
-                  "when": {
-                    "row": [
-                      "spoiler_text"
-                    ]
-                  }
-                },
-                "c": [
-                  {
-                    "row": [
-                      "spoiler_text"
+                      "question_md"
                     ]
                   }
                 ]
@@ -3215,6 +3318,64 @@
                     ]
                   },
                   {
+                    "t": "Person",
+                    "p": {
+                      "name": {
+                        "row": [
+                          "name"
+                        ]
+                      },
+                      "time": {
+                        "row": [
+                          "at"
+                        ]
+                      }
+                    }
+                  },
+                  {
+                    "t": "Text",
+                    "p": {
+                      "quote": {
+                        "lit": true
+                      },
+                      "when": {
+                        "row": [
+                          "text"
+                        ]
+                      }
+                    },
+                    "c": [
+                      {
+                        "row": [
+                          "text"
+                        ]
+                      }
+                    ]
+                  },
+                  {
+                    "t": "Text",
+                    "p": {
+                      "quote": {
+                        "lit": true
+                      },
+                      "spoiler": {
+                        "lit": true
+                      },
+                      "when": {
+                        "row": [
+                          "spoiler_text"
+                        ]
+                      }
+                    },
+                    "c": [
+                      {
+                        "row": [
+                          "spoiler_text"
+                        ]
+                      }
+                    ]
+                  },
+                  {
                     "t": "Field",
                     "p": {
                       "name": {
@@ -3335,8 +3496,72 @@
                     ]
                   },
                   {
+                    "t": "Person",
+                    "p": {
+                      "name": {
+                        "row": [
+                          "name"
+                        ]
+                      },
+                      "time": {
+                        "row": [
+                          "at"
+                        ]
+                      }
+                    }
+                  },
+                  {
                     "t": "Text",
-                    "p": {},
+                    "p": {
+                      "quote": {
+                        "lit": true
+                      },
+                      "when": {
+                        "row": [
+                          "text"
+                        ]
+                      }
+                    },
+                    "c": [
+                      {
+                        "row": [
+                          "text"
+                        ]
+                      }
+                    ]
+                  },
+                  {
+                    "t": "Text",
+                    "p": {
+                      "quote": {
+                        "lit": true
+                      },
+                      "spoiler": {
+                        "lit": true
+                      },
+                      "when": {
+                        "row": [
+                          "spoiler_text"
+                        ]
+                      }
+                    },
+                    "c": [
+                      {
+                        "row": [
+                          "spoiler_text"
+                        ]
+                      }
+                    ]
+                  },
+                  {
+                    "t": "Text",
+                    "p": {
+                      "when": {
+                        "row": [
+                          "teach_line"
+                        ]
+                      }
+                    },
                     "c": [
                       {
                         "row": [
@@ -3493,7 +3718,7 @@
                     ]
                   },
                   "confirm": {
-                    "lit": "I stop listing it."
+                    "lit": "It leaves the list, and nobody is told."
                   },
                   "submit": {
                     "lit": "Dismiss"
@@ -3515,7 +3740,13 @@
                   },
                   {
                     "t": "Text",
-                    "p": {},
+                    "p": {
+                      "when": {
+                        "row": [
+                          "dismiss_line"
+                        ]
+                      }
+                    },
                     "c": [
                       {
                         "row": [
@@ -3748,7 +3979,7 @@
                     "lit": "Edit note"
                   },
                   "confirm": {
-                    "lit": "I answer from what you save here."
+                    "lit": "Members get this answer as you save it."
                   },
                   "submit": {
                     "lit": "Save note"
@@ -3915,13 +4146,7 @@
                   },
                   {
                     "t": "Text",
-                    "p": {
-                      "when": {
-                        "row": [
-                          "remove_line"
-                        ]
-                      }
-                    },
+                    "p": {},
                     "c": [
                       {
                         "row": [
@@ -4051,6 +4276,8 @@
       "ping_on": false,
       "show_help_channels": true,
       "show_ping_role": false,
+      "setup_line": "I have no notes yet, so I can't answer anything. Add some in the Notes tab, or import a channel like #rules there.",
+      "files_line": "To import a .txt or .md file, or download every note, use the help desk's import and export commands in Discord.",
       "days": [],
       "synced": [],
       "settings": {
@@ -4091,6 +4318,8 @@
         "ping_on": false,
         "show_help_channels": true,
         "show_ping_role": false,
+        "setup_line": "I have no notes yet, so I can't answer anything. Add some in the Notes tab, or import a channel like #rules there.",
+        "files_line": "To import a .txt or .md file, or download every note, use the help desk's import and export commands in Discord.",
         "days": [],
         "synced": [],
         "settings": {
