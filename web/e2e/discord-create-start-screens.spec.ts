@@ -233,7 +233,7 @@ test("a screen's own kind: a poll bot isn't named or shown as a trivia bot, unti
   await expect(box(page)).toHaveValue(/^Make \/poll with a question/);
   await button(page, "Continue").click();
   await expect(page).toHaveURL(/\/new\?for=poll&step=app$/);
-  await expect(page.getByText(/^Commands like \/(pip|biscuit|sprout|pebble)(-\d+)? hello$/)).toBeVisible();
+  await expect(page.getByText(/^Commands look like \/(pip|biscuit|sprout|pebble)(-\d+)? hello$/)).toBeVisible();
   await button(page, "Continue").click();
   await expect(name).toHaveValue(/^(pip|biscuit|sprout|pebble)(-\d+)?$/);
   // Words of your own: the kind is guessed from them again.

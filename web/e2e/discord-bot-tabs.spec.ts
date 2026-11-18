@@ -1032,10 +1032,9 @@ test("Switch app back to Camel's app: it keeps its name, and its old app is free
   const dialog = picker(page, "juniper");
   await expect(dialog.getByRole("radio", { name: /^Juniper/ })).toContainText("Your own app, used by this bot. Replies as Juniper everywhere, DMs too. Commands like /welcome.");
   await expect(dialog.getByRole("radio", { name: /^Juniper/ })).toBeFocused();
-  // As step 2's card says it.
   await expect(dialog.getByRole("radio", { name: /^Camel's app/ })).toContainText("Custom name and picture in your servers. Commands like /juniper welcome.");
-  // With its limits under it, as on step 2's card; your own apps have none.
-  await expect(dialog.getByRole("radio", { name: /^Camel's app/ }).locator("[data-slot=camel-limits]")).toHaveText("DMs only go to people who used your bot, and it can kick or ban up to 10 people an hour.");
+  // Only Camel's row has the quiet limits note.
+  await expect(dialog.getByRole("radio", { name: /^Camel's app/ }).locator("[data-slot=camel-limits]")).toHaveText("No welcome DMs. Only DMs you and people who use it. Up to 10 kicks or bans an hour.");
   await expect(dialog.locator("[data-slot=camel-limits]")).toHaveCount(1);
   await dialog.getByRole("radio", { name: /^Camel's app/ }).click();
   await dialog.getByRole("button", { name: "Continue" }).click();

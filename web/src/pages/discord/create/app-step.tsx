@@ -31,8 +31,8 @@ export function AppStep({ app, onApp, name, appName, look, emoji, connected, kin
   look: Look;
   /** Its picture: on Camel's app, its look in its servers is this emoji on its colour, as Create draws it. */
   emoji: string;
-  /** Your own app is connected already (after "Connect your Discord app"): its card says so. */
-  connected: boolean;
+  /** The connected app's name in Discord. The draft name can still change before Create. */
+  connected: string | null;
   kind: KindInfo;
   me: Me;
   nav: ReactNode;
@@ -46,7 +46,7 @@ export function AppStep({ app, onApp, name, appName, look, emoji, connected, kin
       <StepHead title={t("Choose your bot's Discord app")} focus><T source={"An app is your bot's account in Discord. Use ours, or make your own. You can switch later."} /></StepHead>
       <div className="grid gap-3 min-[1100px]:grid-cols-[440px_minmax(0,480px)] min-[1100px]:gap-9">
         <div className="grid content-start gap-2">
-          <AppCards app={app} onApp={onApp} name={name} appName={appName} camelName={camel.name} command={kind.command.name} connected={connected ? appName : null} className="min-[1100px]:grid-cols-1" />
+          <AppCards app={app} onApp={onApp} name={name} appName={appName} camelName={camel.name} command={kind.command.name} connected={connected} className="min-[1100px]:grid-cols-1" />
           {/* Right under the cards, so the button bar never covers it. It opens the comparison, which gives focus back to it. */}
           <CompareDialog
             open={comparing}
@@ -136,7 +136,7 @@ export function AppCards({ app, onApp, name, appName, camelName, command, connec
       facts: [
         <Fact key="look" icon={ImageIcon}><T source={"Its own name and picture everywhere"} /></Fact>,
         <Fact key="commands" icon={SquareSlash}><T source={"Commands look like"} /> <Pill>/{command}</Pill></Fact>,
-        <Fact key="dms" icon={MessageCircle}>{t("Shows as {name} in DMs", { name: connected ?? appName })}</Fact>,
+        <Fact key="dms" icon={MessageCircle}>{t("Shows as {name} in DMs", { name: appName })}</Fact>,
       ],
       catch: connected ? (
         <Catch icon={Check} title={t("Connected: {name}", { name: connected })} tone="done" />

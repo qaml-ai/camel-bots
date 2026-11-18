@@ -17,7 +17,10 @@ DM anyone. Afterwards camelBot kept making 100–700 refused DM sends an hour, m
 ## The rules
 
 All numbers are `CAMEL_APP_RULES` in [src/shared/camel-app-rules.ts](../../src/shared/camel-app-rules.ts), which
-[src/discord/camel-app-rules.ts](../../src/discord/camel-app-rules.ts) enforces and the create flow's app step shows.
+[src/discord/camel-app-rules.ts](../../src/discord/camel-app-rules.ts) enforces. On the create flow’s app step, the
+**Safety limits** box calls out welcome DMs, who the bot can DM and the hourly kick or ban limit. **See every
+difference** opens with setup and safety, including the per-bot and per-owner DM counts, the invite rule and the
+daily kick or ban limit. Switch app summarizes the two bullets in a quiet note under Camel’s app.
 
 | What | Rule on Camel's app |
 |---|---|
