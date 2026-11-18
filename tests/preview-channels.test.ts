@@ -437,7 +437,8 @@ test("copied-server #name warnings scan message text, embeds and layouts once pe
   assert.deepEqual(warnings, [
     "Says #roles, but Cozy Corner has no #roles channel.",
     `Says #Welcome as plain text: write <#${welcome}> so it links.`,
-    ...["title", "description", "footer", "author", "field", "value", "layout", "section"].map(name => `Says #${name}, but Cozy Corner has no #${name} channel.`),
+    "embeds[0].author left out: an embed sets title, description, url, color, fields, footer, image, thumbnail",
+    ...["title", "description", "footer", "field", "value", "layout", "section"].map(name => `Says #${name}, but Cozy Corner has no #${name} channel.`),
     `Says #Music as plain text: write <#${music}> so it links.`,
   ]);
   const oldWarnings: string[] = [];
