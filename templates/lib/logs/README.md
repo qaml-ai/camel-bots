@@ -4,27 +4,104 @@ A server log in a channel staff pick ("Server log" in /settings; off until set).
 they said, bulk deletes as one entry with a .txt of them, edited messages (before and after, only when the text
 changed), joins and leaves (only new accounts by default), role changes, staff's bans, kicks and timeouts in Discord,
 and server changes (channels, roles, permissions, webhooks, bots). Entries are posted within 5 seconds, 10 to a
-message. It never logs bots, the log channel itself, "Channels the log skips", this bot's own actions, or a deleted
-message it didn't see.
+message. It never logs bots, a channel the log posts in, "Channels the log skips", this bot's own actions, or a
+deleted message it didn't see.
 
 ## How it works
 
+- **Four groups** (`GROUPS` in `entries.ts`): messages (deleted and edited), joins and leaves, roles and staff
+  actions, server changes. Each posts in its own channel when one is set ("Channel for messages" and so on), else in
+  the server log. Nothing is logged without a server log. Each channel posts with its own `core.post` purpose (`log`
+  for the server log, `log-messages`, `log-joins`, `log-roles`, `log-server`), so one channel's refusals don't stop
+  the others. An entry buffered before groups posts in the server log.
 - **With moderation in the bot**, moderation keeps the message cache and tells the log (`moderation:deleted`,
   `moderation:edited` on the bus). Messages moderation deleted itself aren't logged (its cards cover them).
 - **Alone**, it keeps what people say for "Keep message text for" (24 hours) in `logs_messages`, only while a log
   channel is set: without one, a message costs nothing here.
 - Joins and leaves need Discord's Server Members intent (`members`); role, staff and server changes need View Audit
-  Log (`audit`). It reads nothing else and sends only to the log channel (`core.post`, purpose `log`).
+  Log (`audit`). It reads nothing else and sends only to the log's channels (`core.post`): no DMs, kicks or bans, so
+  Camel's app limits (`docs/operations/camel-app-rules.md`) never refuse it.
+- **After a settings change** (`settingsChanged` in `entries.ts`, run by /settings and by the dashboard): a new Keep
+  message text for moves the kept messages' `until` (from when each was sent), and a log channel moved, cleared or
+  set clears the log's problems (each was about the channel it had; the next entry tries the new one).
+- **Recheck** on a log channel's problem in /settings posts what waited at once (`recheckLog`, the dashboard's Post
+  them now for that channel).
 
 ## Where to change what
 
 1. **What's logged by default**: the toggles and choices in `settings.ts`.
-2. **What an entry says**: `copy.ts` (`LOG`), and the names of server changes (`SERVER_CHANGES`).
+2. **What an entry says**: `copy.ts` (`LOG`), and the names of server changes (`SERVER_CHANGES`). Each entry's embed
+   is built in one place, `ENTRY` in `entries.ts`; the dashboard's samples are built there too.
 3. **Which audit changes are logged**: `logAudit` in `entries.ts`; add an action to `SERVER_CHANGES` in `copy.ts`.
 4. **"New account" for joins**: `NEW_ACCOUNT_MS` in `entries.ts` (7 days).
-5. **A second log channel** (say, edits apart): a new channel setting in `settings.ts`, and `flush` in `entries.ts`
-   posts those entries there.
+5. **Which group an entry is in**: the group `entry()` is given in `entries.ts`.
 6. **How long text is kept** (alone): `keepText` in `settings.ts`. With moderation, its own setting is the one used.
+
+## Dashboard (`page.tsx`, `dashboard.ts`, words in `PAGE` in `copy.ts`)
+
+`page.tsx` is a bot's `ui/logs.tsx`, "Server log". Server managers open it (`access="guildAdmin"`, and every handler
+needs `manageServer`). The log itself stays in its channel: staff read it there, under the channel's own
+permissions, and the page never shows what a message said or a staff reason. Volunteer staff without Manage Server
+keep reading the channel.
+
+From the top: a line saying so; a notice while there's no log channel, with Pick a log channel; a notice while
+entries are stuck waiting to post (the oldest over a minute old), with why for each log channel that refused, and Post
+them now; then two tabs.
+
+- **What's logged**: a card per group. Messages: the deleted and edited switches, then Post in (The server log, or
+  Its own channel and its picker), Channels the log skips, and Keep message text for (alone only: with moderation, a
+  line says moderation's is used). Joins and leaves: the choice (Only new accounts, Everyone, Off) and Post in. Roles
+  and staff actions, Server changes: a switch and Post in. Each card folds out a sample of what it posts ("What it
+  looks like"), built by the log's own entry code (`ENTRY`) with the viewer as the person and sample words
+  (`PAGE.sample`): what lands in the channel, as Discord draws it.
+- **Where it goes**: the server log's channel, Send a test entry, and Stop logging.
+
+Before the module's tables exist (no event since logs was added) the page gets `empty` and says the settings show
+once the bot has seen something happen in the server.
+
+Data (read-only, SQL only, no Discord call; a field that doesn't apply is left out, never null):
+
+- `logs_overview`: no args. `ready`, `waiting` (entries in the buffer), every setting the page edits (`logChannel?`,
+  `logDeletes logEdits logRoles logServer logJoins logSkip keepText`, each group's own channel `messagesChannel?
+  joinsChannel? rolesChannel? serverChannel?`), where each group posts (`messages_to joins_to roles_to server_to`:
+  `log` or `own`), `keep_shown` (logs alone) or `keep_line`, `unset_line?` (no log channel), `waiting_line?` (the
+  oldest entry waited over a minute), `problem_line?` (with `waiting_line` only: why each log channel the log posts
+  in now refused, from `core.problems`, in `PAGE.why` words, newest first), and `samples` (`messages joins roles
+  server`: each a message as `core.post` sends it, for `<Message>`). `empty`: `{ ready: false, waiting: 0 }`.
+
+Methods (both `needs` Manage Server, asked of Discord on every press; a timed-out manager is told so by camel, as
+Discord leaves them no Manage Server). Logs' settings are Manage Server's, as /settings: there's no staff level, so
+every manager may change them. Done answers `{ done }`:
+
+- `logs_settings`: `action`:
+  - `switch`: `key` (`logDeletes logEdits logRoles logServer`) and `on`. The cards' switches.
+  - `save`: `group` `log` (`logs_logChannel`), or a group (`messages joins roles server`) with `post` (`log` or
+    `own`) and its channel `logs_messagesChannel logs_joinsChannel logs_rolesChannel logs_serverChannel` (needed with
+    `own`; a picker `post` hides isn't sent, so `log` clears the group's own channel), `logJoins` (joins), and
+    `logs_logSkip` and `logs_keepText` (messages; Keep message text for is refused with moderation in the bot). Only
+    changed keys are written. The forms.
+  - `off`: the server log set to none. Stop logging.
+
+  As /settings: every value checked first, a channel with `core.checkSettingIn` (it must be one of this server's),
+  the rest with `core.checkSetting` (one that doesn't fit is refused in `PAGE` words, and nothing is written), each changed key written with `core.setSetting`, then logs' `settingsChanged` with the
+  changed keys, the function /settings calls. Picker fields are named `logs_<key>` (one type per name across a bot's
+  pages); the method maps them back.
+- `logs_post`: `action` `now` (Post them now: each log channel's stop cleared, as /settings' Recheck clears it, then
+  the flush the next entry would run: `postWaiting` in `entries.ts`, which Recheck runs too) or `test` (Send a test entry: one to the server
+  log and to each on group's own channel, each stop cleared first: `sendTest`). Both need a log channel. When nothing
+  posted, the press is refused and every write undone (the stops and their counts stay as they were); when some did,
+  the done words name what still waits and why, in `PAGE.why` (never Discord's or core's own words).
+
+Safe to change: the page's layout and fixed words (each true for every case it shows on), the order of the cards and
+tabs, the sample words (`PAGE.sample`), and the words in `PAGE`.
+
+Not safe to change, as bots keep old copies of the page: a released handler's name, args and fields (add-only: new
+names, optional args and fields are free); `needs` (only grows); `guild_id = ?` on every read; data stays read-only
+and asks Discord nothing (a busy server's live tab reads it every 2 seconds); the settings method checks with
+`core.checkSettingIn` (channels: one of this server's) or `core.checkSetting`, writes with `core.setSetting` and runs
+`settingsChanged`, never core's tables; a refusal goes through `who.refuse` with `PAGE` words. The names
+`logs_events` and `logs_person` are kept for a later event index (recent entries and one person's, with the tabs in
+front of these): don't use them for anything else.
 
 ## For other modules
 
@@ -35,4 +112,5 @@ message it didn't see.
 
 ## Tables
 
-`logs_messages` (its own cache, alone only) and `logs_buffer` (entries waiting to post, an hour at most).
+`logs_messages` (its own cache, alone only) and `logs_buffer` (entries waiting to post, an hour at most; each row's
+`data` holds its embed, a bulk delete's file, and its group, `to`).
