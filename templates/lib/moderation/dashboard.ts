@@ -11,7 +11,7 @@ import { accountMadeAt } from "./checks.ts";
 import { answerFlag, removeFlagged, undoCase, actOnMember } from "./buttons.ts";
 import { addNote, removeStrike, type StaffAction } from "./commands.ts";
 import { answerAppeal, stopAppeals, allowAppeals } from "./appeals.ts";
-import { endRaid, banRaiders } from "./raid.ts";
+import { endRaid, banRaiders, signLines } from "./raid.ts";
 import { isId, type Result } from "./staff.ts";
 import type { ModCore, ModSettings, SETTINGS } from "./settings.ts";
 
@@ -457,7 +457,7 @@ async function overview(_args: Args, who: PageCaller, ctx: Ctx, core: ModCore) {
     const left = (JSON.parse(raid.raiders) as string[]).slice(counts.ban || 0), accounts = left.length;
     active = {
       raid_id: String(raid.raid_id), accounts,
-      started_line: PAGE.raidStarted(agoWords(now - raid.started_at), raid.signs.split("\n").filter(Boolean).join(" ")),
+      started_line: PAGE.raidStarted(agoWords(now - raid.started_at), signLines(raid.signs).join(" ")),
       done_line: PAGE.raidDone(RAID_TEXT.done(counts.deleted, counts.timedOut, counts.held, counts.banned, counts.ban)),
       // It's not a raid lifts the raid's timeouts, which takes Timeout Members (raid.ts endRaid).
       ban_title: PAGE.banTitle(accounts), ban_line: await banLine(ctx, guild, left), can_ban: accounts > 0 && await view.may("ban"), can_not: await view.may("timeout"),
