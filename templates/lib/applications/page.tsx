@@ -6,7 +6,7 @@ export default (
       <Stat label="Waiting" value={bot.data("applications_overview").waiting} format="number" hint={bot.data("applications_overview").waiting_hint} />
       <Stat label="Waiting longest" value={bot.data("applications_overview").oldest_ms} format="duration" hint={bot.data("applications_overview").oldest_hint} />
       <Stat label="Accepted in 30 days" value={bot.data("applications_overview").accepted} format="number" hint={bot.data("applications_overview").denied_hint} />
-      <Stat label="Time to decide" value={bot.data("applications_overview").decide_ms} format="duration" hint="Typical, in the last 30 days" />
+      <Stat label="Time to decide" value={bot.data("applications_overview").decide_ms} format="duration" hint={bot.data("applications_overview").decide_hint} />
     </Section>
     <Text tone="muted" when={bot.data("applications_overview").help_line}>{bot.data("applications_overview").help_line}</Text>
 
@@ -27,16 +27,7 @@ export default (
 
     <Tabs>
       <Tab title="Waiting" count={bot.data("applications_overview").waiting}>
-        <Switch label="Ping me for new ones" value={bot.data("applications_overview").pinged} action={bot.method("applications_review")}
-          args={{ action: "pings" }} hint={bot.data("applications_overview").ping_hint} />
-        <Table of={bot.data("applications_overview").positions} when={bot.data("applications_overview").many_positions}
-          columns={[
-            { key: "title", label: "Position" },
-            { key: "waiting", label: "Waiting", format: "number" },
-            { key: "oldest_ms", label: "Waiting longest", format: "duration" },
-            { key: "accepted", label: "Accepted in 30 days", format: "number" },
-            { key: "decide_ms", label: "Time to decide", format: "duration" },
-          ]} />
+        <Text tone="warning" when={bot.data("applications_overview").no_panel_line}>{bot.data("applications_overview").no_panel_line}</Text>
         <List of={bot.data("applications_list", { view: "waiting" }).rows} paged limit={10} opens="app"
           search="Search by name, ID or number"
           filters={[
@@ -57,6 +48,16 @@ export default (
             </Section>
           )}
         </List>
+        <Table of={bot.data("applications_overview").positions} when={bot.data("applications_overview").many_positions}
+          columns={[
+            { key: "title", label: "Position" },
+            { key: "waiting", label: "Waiting", format: "number" },
+            { key: "oldest_ms", label: "Waiting longest", format: "duration" },
+            { key: "accepted", label: "Accepted in 30 days", format: "number" },
+            { key: "decide_ms", label: "Time to decide", format: "duration" },
+          ]} />
+        <Switch label="Ping me for new ones" value={bot.data("applications_overview").pinged} action={bot.method("applications_review")}
+          args={{ action: "pings" }} hint={bot.data("applications_overview").ping_hint} />
       </Tab>
 
       <Tab title="History">
@@ -71,7 +72,7 @@ export default (
               { label: "Any time", value: "all" }, { label: "The last 30 days", value: "30d" },
               { label: "The last 90 days", value: "90d" }, { label: "The last year", value: "year" }] },
           ]}
-          empty="No applications here. Sent applications are listed here, and decided ones are kept a year.">
+          empty="No applications yet. Sent ones show up here, and decided ones are kept a year.">
           {(row) => (
             <Section>
               <Person name={row.name} avatar={row.avatar} time={row.sent_at} />
@@ -88,7 +89,7 @@ export default (
       <Tab title="Positions">
         <Text tone="muted">Members apply for these on the panel. Press one to change what it asks, the roles it gives and who reviews it.</Text>
         <Button action={bot.method("applications_position")} args={{ action: "new" }} label="New position"
-          disabled={bot.data("applications_setup").full} confirm="It is open on the panel as soon as it's made." submit="Make it">
+          disabled={bot.data("applications_setup").full} confirm="It's open on the panel as soon as it's made. Check its questions next." submit="Make it">
           <Text title>New position</Text>
           <Field name="preset" label="Start from" type="select" choices={bot.data("applications_setup").presets} default="blank" />
           <Field name="name" label="Name" type="text" max={40} hint="Leave it empty to use the name of what you start from." />
@@ -102,10 +103,14 @@ export default (
           <Text title>Post the panel</Text>
           <Field name="applications_panelChannel" label="Channel" type="channel" channelTypes={["text"]} required />
         </Button>
-        <List of={bot.data("applications_setup").positions} opens="position" empty="No positions yet. Make one with New position.">
+        <Text size="sm" tone="muted">{bot.data("applications_setup").panel_line}</Text>
+        <DiscordLink channel={bot.data("applications_setup").panel_channel} message={bot.data("applications_setup").panel_message} label="Open the panel"
+          when={bot.data("applications_setup").panel_message} />
+        <List of={bot.data("applications_setup").positions} opens="position" empty="No positions. Make one with New position so members can apply.">
           {(row) => (
             <Section>
               <Text>{row.title}</Text>
+              <Tag text="Closed" tone="muted" when={!row.open} />
               <Text size="sm" tone="muted">{row.facts_line}</Text>
               <Text size="sm" tone="muted">{row.who_line}</Text>
               <Text size="sm" tone="muted" when={row.origin_line}>{row.origin_line}</Text>
@@ -125,11 +130,11 @@ export default (
             <Field name="applications_pingRole" label="Ping a role" type="role"
               default={bot.data("applications_setup").settings.pingRole} hint="Pinged for each new application and its reminder. Off until you pick one." />
             <Field name="applications_remindAfter" label="Remind reviewers after" type="duration" min={0} max={2592000000}
-              default={bot.data("applications_setup").settings.remindAfter} hint="One reminder to the people who asked for pings when an application waits this long. 0 turns it off." />
+              default={bot.data("applications_setup").settings.remindAfter} hint="When an application waits this long, the bot reminds the reviewers who asked for pings, and the Ping a role, once. 0 turns it off." />
           </Form>
           <Text tone="warning" when={bot.data("applications_setup").ping_line}>{bot.data("applications_setup").ping_line}</Text>
           <Switch label="AI notes" value={bot.data("applications_setup").settings.aiNotes} action={bot.method("applications_settings")} name="aiNotes"
-            args={{ part: "ai" }} hint="Scores answers against what staff look for and flags low-effort or copied ones. It never decides. Off, no AI reads anything people write here." />
+            args={{ part: "ai" }} hint="Scores answers against what staff look for and flags low-effort or copied ones. It never decides. When it's off, no AI reads anything people write here." />
         </Section>
 
         <Section title="Applying">
@@ -196,8 +201,7 @@ export default (
           <Section title="Joined" fact when={bot.data("applications_app", { app: row.number }).joined_at}>
             <Text format="date">{bot.data("applications_app", { app: row.number }).joined_at}</Text>
           </Section>
-          <Text size="sm" tone="muted">{bot.data("applications_app", { app: row.number }).before_line}</Text>
-          <Text size="sm" tone="muted" when={bot.data("applications_app", { app: row.number }).finished_line}>{bot.data("applications_app", { app: row.number }).finished_line}</Text>
+          <Text size="sm" tone="muted">{bot.data("applications_app", { app: row.number }).about_line}</Text>
 
           <Section title="AI notes" when={bot.data("applications_app", { app: row.number }).ai_line}>
             <Text>{bot.data("applications_app", { app: row.number }).ai_line}</Text>
@@ -222,8 +226,8 @@ export default (
           </Section>
           <Text size="sm" tone="muted" when={bot.data("applications_app", { app: row.number }).deleted_line}>{bot.data("applications_app", { app: row.number }).deleted_line}</Text>
 
-          <Section title="Votes and notes">
-            <Text>{bot.data("applications_app", { app: row.number }).votes_line}</Text>
+          <Section title="Votes and notes" when={bot.data("applications_app", { app: row.number }).has_review}>
+            <Text when={bot.data("applications_app", { app: row.number }).votes_line}>{bot.data("applications_app", { app: row.number }).votes_line}</Text>
             <Text size="sm" tone="muted" when={bot.data("applications_app", { app: row.number }).my_vote_line}>{bot.data("applications_app", { app: row.number }).my_vote_line}</Text>
             <List of={bot.data("applications_app", { app: row.number }).voters} when={bot.data("applications_app", { app: row.number }).voters}>
               {(voter) => (
@@ -242,7 +246,7 @@ export default (
               <Text title>Note for the staff</Text>
               <Field name="note" label="Your note" type="text" multiline max={1000} required />
             </Button>
-            <List of={bot.data("applications_app", { app: row.number, part: "notes" }).rows} paged limit={5} empty="No notes yet.">
+            <List of={bot.data("applications_app", { app: row.number, part: "notes" }).rows} paged limit={5} when={bot.data("applications_app", { app: row.number }).has_notes}>
               {(note) => (
                 <Section>
                   <Text size="sm" format="user">{note.user_id}</Text>
@@ -264,11 +268,20 @@ export default (
             <Text tone="warning" when={bot.data("applications_app", { app: row.number }).problem_line}>{bot.data("applications_app", { app: row.number }).problem_line}</Text>
           </Section>
 
-          <Text size="sm" tone="muted" when={bot.data("applications_app", { app: row.number }).others_line}>{bot.data("applications_app", { app: row.number }).others_line}</Text>
           <DiscordLink channel={bot.data("applications_app", { app: row.number }).thread_id} label="Open their thread"
             when={bot.data("applications_app", { app: row.number }).thread_id} />
           <DiscordLink channel={bot.data("applications_app", { app: row.number }).review_channel} message={bot.data("applications_app", { app: row.number }).review_message_id}
             label="Open the review card" when={bot.data("applications_app", { app: row.number }).review_message_id} />
+
+          <Section title="Their records">
+            <Text size="sm" tone="muted">{bot.data("applications_app", { app: row.number }).records_line}</Text>
+            <Text size="sm" tone="muted" when={bot.data("applications_app", { app: row.number }).others_line}>{bot.data("applications_app", { app: row.number }).others_line}</Text>
+            <Button action={bot.method("applications_review")} args={{ app: row.number, action: "forget" }} label="Delete their records" tone="danger"
+              when={bot.data("applications_app", { app: row.number }).can_forget} confirm="This can't be undone." submit="Delete">
+              <Text title>Delete everything about {row.name}?</Text>
+              <Text>{bot.data("applications_app", { app: row.number }).forget_line}</Text>
+            </Button>
+          </Section>
           <Text tone="muted" when={bot.data("applications_app", { app: row.number }).missing_line}>{bot.data("applications_app", { app: row.number }).missing_line}</Text>
 
           <Button action={bot.method("applications_decide")} args={{ app: row.number, action: "accept" }} label="Accept"
@@ -300,11 +313,6 @@ export default (
           </Button>
           <Button action={bot.method("applications_decide")} args={{ app: row.number, action: "roles" }} label={bot.data("applications_app", { app: row.number }).roles_label}
             when={bot.data("applications_app", { app: row.number }).can_roles} />
-          <Button action={bot.method("applications_review")} args={{ app: row.number, action: "forget" }} label="Delete their records" tone="danger"
-            when={bot.data("applications_app", { app: row.number }).can_forget} confirm="This can't be undone." submit="Delete">
-            <Text title>Delete everything about {row.name}?</Text>
-            <Text>{bot.data("applications_app", { app: row.number }).forget_line}</Text>
-          </Button>
         </Section>
       )}
     </Window>
@@ -360,6 +368,7 @@ export default (
                 <Section>
                   <Text>{question.text}</Text>
                   <Tag text={question.kind_name} />
+                  <Tag text="Optional" tone="muted" when={!question.required} />
                   <Text size="sm" tone="muted" when={question.choices_line}>{question.choices_line}</Text>
                   <Text size="sm" tone="muted" when={question.help_line}>{question.help_line}</Text>
                   <Text size="sm" tone="muted" when={question.good_line}>{question.good_line}</Text>
@@ -394,7 +403,7 @@ export default (
           <Button action={bot.method("applications_position")} args={{ action: "remove", position: row.id }} label="Remove position" tone="danger"
             confirm="It leaves the panel. Applications already sent stay in History." submit="Remove">
             <Text title>Remove {row.name}?</Text>
-            <Text>{bot.data("applications_setup", { position: row.id }).position.remove_line}</Text>
+            <Text when={bot.data("applications_setup", { position: row.id }).position.remove_line}>{bot.data("applications_setup", { position: row.id }).position.remove_line}</Text>
           </Button>
         </Section>
       )}

@@ -104,31 +104,39 @@ panel while they still hold Manage Server, else the server's owner), not their o
 state now. A manager who isn't a reviewer of that position reads and gets one `missing_line` saying why. Delete their
 records takes the staff roles or the owner, as on the cards.
 
-- **Waiting**: Ping me for new ones (a Switch), a By position table when there are two or more, and the waiting list
-  (filters Position, Show, Order; search by name, user ID or number). **History**: every sent application (filters
-  Outcome, Position, Sent). **Positions**: New position, Post the panel, and each position with an Open switch.
+- **Waiting**: the waiting list first (filters Position, Show, Order; search by name, user ID or number), then a By
+  position table when there are two or more, then Ping me for new ones (a Switch). **History**: every sent application
+  (filters Outcome, Position, Sent). With no panel posted, Waiting says to post it. **Positions**: New position, Post
+  the panel, where the panel is (or that there's none yet), and each position with an Open switch (Closed when off).
   **Settings**: the 14 settings of /settings' Applications page in five forms, with live previews of the panel and the
   welcome post. Staff roles and the time zone stay on /settings' General page.
-- **Application** window (a click on a row): its facts, AI notes, the whole answers (10 a page), votes and notes, the
-  decision, their other applications here, links to the thread and the card, and Accept, Deny, Interview, Join their
-  thread, Reopen, Give the role again, Delete their records. **Position** window: what it says, roles and reviewers,
+- **Application** window (a click on a row): its facts, AI notes, the whole answers (10 a page), votes and notes (while
+  there are some, or the viewer can add one), the decision, links to the thread and the card, Their records (how many
+  it keeps, their other applications, Delete their records), and Accept, Deny, Interview, Join their thread, Reopen,
+  Give the role again at its foot. **Position** window: what it says, roles and reviewers,
   the questions (Add, Change, Remove, Required, drag to reorder), Use the bot's version, Remove position.
 
-Data (read-only, `guild_id = ?` first; a field that doesn't apply is left out, never null):
+Data (read-only, `guild_id = ?` first; a field that doesn't apply is left out, never null). Times on tiles and in the
+table are rounded down to whole days past a day, whole hours past an hour, else whole minutes. `empty` (what core
+serves before the tables are there) is `newServer()`: the answers of a server that changed nothing, from the code's
+positions and settings, with no command in the words (core can't know the bot's command names then).
 
-- `applications_overview`: no args. `waiting waiting_hint? oldest_ms? oldest_hint? accepted denied_hint? decide_ms?`,
-  `positions` (`id title waiting accepted oldest_ms? decide_ms?`), `many_positions`, `pinged`, `ping_hint`,
-  `no_cards`, `no_cards_line?`, `help_line`, `problems` (`id text at channel?`, from `core.problems`: the text says "the
-  channel", and the page shows `channel` by name). No Discord read.
+- `applications_overview`: no args. `waiting waiting_hint? oldest_ms? oldest_hint? accepted denied_hint? decide_ms?
+  decide_hint`, `positions` (`id title waiting accepted oldest_ms? decide_ms?`), `many_positions`, `pinged`, `ping_hint`,
+  `no_cards`, `no_cards_line?` (why: no review channel set, or the one set refused), `no_panel_line?`, `help_line`, `problems` (`id text
+  at channel?`, from `core.problems`: the text says "the channel", and the page shows `channel` by name; the module's
+  own `roles` and `thread` problems in `PAGE.problem`'s words, the roles one naming who was last accepted without
+  their role). No Discord read.
 - `applications_list`: `view` (waiting, history), `page` (1,000 at most), `limit` (25 at most), `q`, `position`, `show`
   (open, waiting, interview), `order` (oldest, newest), `outcome` (all, open, accepted, denied, withdrawn), `when` (all,
-  30d, 90d, year). `rows`, `total`, `positions` (the Position filter's choices). A row: `id number user_id name avatar
-  sent_at tag tone position`; waiting `votes_line ai_line? history_line?`; history `decided_line? reason?
-  deleted_line?`. No Discord read.
+  30d, 90d, year). `rows`, `total`, `positions` (the Position filter's choices). A row:
+  `id number user_id name avatar sent_at tag tone position` (a waiting row's tag is how long it has waited);
+  waiting `votes_line ai_line? history_line?` (phrases); history `decided_line? reason? deleted_line?`. No Discord
+  read.
 - `applications_app`: `app` (the number), `part` (answers, notes), `page`, `limit`. With no part, the window: `number
-  user_id tag tone position sent_at account_at joined_at? before_line finished_line?`, `ai_line? ai_summary? ai_done`,
-  `has_answers deleted_line?`, `votes_line my_vote_line? voters vote_for_label vote_against_label`, `decided_line?
-  decided_by? reason? again_line? roles_line? problem_line?`, `others_line?`, `thread_id? review_channel?
+  user_id tag tone position sent_at account_at joined_at? about_line`, `ai_line? ai_summary? ai_done`, `has_answers
+  deleted_line?`, `has_review has_notes votes_line? my_vote_line? voters vote_for_label vote_against_label`,
+  `decided_line? decided_by? reason? again_line? roles_line? problem_line?`, `records_line others_line?`, `thread_id? review_channel?
   review_message_id?`, the `can_*` flags (`accept deny interview vote note join reopen roles retry_ai forget`),
   `missing_line?`, and the windows' lines (`accept_line deny_line interview_line reopen_line forget_line roles_label
   again_choices again_default`). `part: "answers"`: one row a question (`question marks_line? answer? skipped?
@@ -136,7 +144,7 @@ Data (read-only, `guild_id = ?` first; a field that doesn't apply is left out, n
   member (and the server and their permissions on the panel poster's path), and one listRoles when it names roles.
 - `applications_setup`: no args, the Positions and Settings tabs (`positions` with `id name title open facts_line
   who_line origin_line?`, `presets`, `full full_line?`, `settings` (every setting by key), `ping_line?`,
-  `general_line`); `position` for its window (`position` with the form's defaults and lines, and `questions`); `part:
+  `general_line`, `panel_line panel_channel? panel_message?` (the newest panel)); `position` for its window (`position` with the form's defaults and lines, and `questions`); `part:
   "panel"` or `"welcome"` with the forms' values for the live previews. At most one listRoles.
 
 Methods (all `needs` Manage Server; each plain function checks the cards' rule again, fresh). Done answers `{ done }`,

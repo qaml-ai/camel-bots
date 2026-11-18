@@ -76,6 +76,9 @@ function toPosition(code: CodePosition | undefined, row: PositionRow | undefined
   };
 }
 
+/** The code's positions as a server that changed none of them has them. */
+export const defaultPositions = (): Position[] => DEFAULT_POSITIONS.map((code, index) => toPosition(code, undefined, index)!);
+
 /** Every position of a server, removed ones too (their waiting applications can still be decided), in panel order. */
 export async function listPositions(ctx: Ctx, guild: string): Promise<Position[]> {
   const rows = await ctx.sql.query<PositionRow>("select * from applications_positions where guild_id = ?", guild);

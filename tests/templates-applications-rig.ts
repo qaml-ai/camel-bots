@@ -137,7 +137,7 @@ export async function read(rig: TemplateRig, name: string, args: Args = {}, pers
 // A Discord id belongs in a typed id field. All other strings are displayed words, including nested rows.
 export const MARKUP = /<@|<#|<t:|<\/|\d{15,}|(?:^|\s)[.!?]+(?:\s|$)/;
 const idFields = new Set(["id", "user_id", "decided_by", "channel", "review_channel", "thread_id", "message_id", "review_message_id",
-  "reviewChannel", "announceChannel", "pingRole", "reviewerRoles", "blockedRoles", "review_in", "gives", "takes", "needs", "reviewers"]);
+  "reviewChannel", "announceChannel", "pingRole", "reviewerRoles", "blockedRoles", "review_in", "gives", "takes", "needs", "reviewers", "panel_channel", "panel_message"]);
 export function sweep(value: unknown, field = ""): void {
   if (typeof value === "string") {
     if (idFields.has(field) && /^\d{15,21}$/.test(value)) return;

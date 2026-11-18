@@ -281,35 +281,59 @@ export const COPY = {
 /** Times on the page are words ("3 days ago"): a page shows no Discord timestamp. */
 const ago = (ms: number) => `${inWords(Math.max(0, ms))} ago`;
 const upper = (text: string) => text.replace(/^./, first => first.toUpperCase());
+const times = (n: number) => (n === 1 ? "once" : n === 2 ? "twice" : `${n} times`);
 
 /**
  * The dashboard's words (page.tsx, dashboard.ts), in the cards' voice. Plain text only: no mention, channel, timestamp
  * or slash-command markup, as the page shows words as written. Names come cleaned (dashboard.ts), times as lengths.
  */
 export const PAGE = {
-  allPositions: "All positions", member: "Member", role: "a role", deletedRole: "a deleted role",
+  allPositions: "All positions", member: "Member", role: "a role", deletedRole: "a deleted role", someone: "someone",
   // The tiles, the line under them, the notice and Waiting's switch.
-  inInterview: (n: number) => `${n} in interview`,
-  pastReminder: (wait: string) => `Past the ${wait} reminder`,
+  inInterview: (n: number) => `${n} of them in interview`,
+  pastReminder: "Past the reminder",
+  noneWaiting: (interviews: boolean) => (interviews ? "Only interviews are open" : "Nothing is waiting"),
   denied: (n: number) => `${n} denied`,
-  help: (records: string) => `Reviewers who can't open this page keep using the review cards and /${records} in Discord.`,
-  noCards: (n: number) => `${plural(n, "waiting application")} ${n === 1 ? "has" : "have"} no review card. The review channel refused ${n === 1 ? "it" : "them"}, or none is set. Pick one on the Settings tab, or post them again.`,
-  pingHint: (most: number) => `Up to ${most} reviewers are pinged by name for each new application of a position they review.`,
+  usualTime: "Usual, last 30 days",
+  noDecisions: "Nothing decided in 30 days",
+  /** `records`: the records command, left out where the page can't know it (a new server's first answer). */
+  help: (records?: string) => `Reviewers who can't open this page keep using the review cards${records ? ` and /${records}` : ""} in Discord.`,
+  /** `unset`: no review channel is set for them, so picking one posts them. */
+  noCards: (n: number, unset: boolean) => `${plural(n, "waiting application")} ${n === 1 ? "has" : "have"} no review card. ${unset
+    ? `No review channel is set. Pick one on the Settings tab, and ${n === 1 ? "it's" : "they're"} posted there.`
+    : `The review channel refused ${n === 1 ? "it" : "them"}. Check the bot can post there, then post ${n === 1 ? "it" : "them"} again.`}`,
+  pingHint: (most: number) => `The bot pings you by name for each new application you can review, and for its reminder. It pings ${most} people at most.`,
   removed: (title: string) => `${title} (removed)`,
+  // The module's own problems in the page's words (core's post problems keep core's).
+  problem: {
+    roles: (name: string, take: boolean) => `The bot couldn't ${take ? "take a role away from" : "give a role to"} ${name} when it accepted them. Move the bot's role above it in Server Settings, then open their application in History and press ${take ? "Take the role away again" : "Give the role again"}.`,
+    thread: "The bot couldn't open a private thread for someone who pressed Apply in the channel. Give the bot's role Create Private Threads there, and they can apply again.",
+  },
+  noPanel: "There's no panel yet, so nobody can apply. Post it on the Positions tab.",
 
-  // A row's tag and its small lines.
+  // A row's tag and its small lines: short phrases, as the page joins them with dots. A waiting row's tag is how long.
   tag: { waiting: "Waiting", interview: "Interview", accepted: "Accepted", denied: "Denied", withdrawn: "Withdrawn" } as Record<string, string>,
-  waitingFor: (wait: string) => `Waiting ${wait}`,
   votes: (up: number, down: number, notes: number) => [
-    up || down ? `${up} for, ${down} against.` : notes ? "No votes yet." : "No votes or notes yet.", notes ? `${plural(notes, "note")}.` : "",
-  ].filter(Boolean).join(" "),
-  aiFit: (fit: number, toCheck: number) => `AI notes. Fits what you look for ${fit} of 5.${toCheck ? ` ${plural(toCheck, "answer")} to check.` : ""}`,
-  aiOnly: (toCheck: number) => (toCheck ? `AI notes. ${plural(toCheck, "answer")} to check.` : "AI notes. Nothing to check."),
-  aiReading: "AI notes. Reading the answers…",
-  aiMissing: (why: "budget" | "time") => `AI notes aren't here. ${why === "budget" ? "The bot's AI budget for today was used up." : "The AI didn't answer in time."}`,
+    up || down ? `${up} for, ${down} against` : notes ? "No votes yet" : "No votes or notes yet", notes ? plural(notes, "note") : "",
+  ].filter(Boolean).join(", "),
+  aiRow: (fit: number | undefined, toCheck: number) => fit === undefined
+    ? (toCheck ? `AI found ${plural(toCheck, "answer")} to check` : "AI found nothing to check")
+    : `AI rates it ${fit} of 5${toCheck ? `, ${toCheck} to check` : ""}`,
+  aiReadingRow: "AI is reading the answers",
+  aiMissingRow: (why: "budget" | "time") => (why === "budget" ? "No AI notes, today's AI budget ran out" : "No AI notes, the AI didn't answer in time"),
+  firstTimeRow: "First application here",
+  beforeRow: (n: number, outcome: string, ms: number) =>
+    `Applied ${times(n)} before${outcome ? `, ${n === 1 ? "" : "the last one "}${outcome}${ms > 0 ? ` ${ago(ms)}` : ""}` : ""}`,
+
+  // The application's window: its words in sentences.
+  waitingFor: (wait: string) => `Waiting ${wait}`,
+  aiFit: (fit: number, toCheck: number) => `AI rates it ${fit} of 5.${toCheck ? ` ${plural(toCheck, "answer")} to check.` : ""}`,
+  aiOnly: (toCheck: number) => (toCheck ? `AI found ${plural(toCheck, "answer")} to check.` : "AI found nothing to check."),
+  aiReading: "AI is reading the answers…",
+  aiMissing: (why: "budget" | "time") => `No AI notes. ${why === "budget" ? "The bot's AI budget for today was used up." : "The AI didn't answer in time."}`,
   firstTime: "First application here.",
   before: (n: number, outcome: string, ms: number) =>
-    `Applied ${n === 1 ? "once" : n === 2 ? "twice" : `${n} times`} before.${outcome ? ` The last one was ${outcome}${ms > 0 ? ` ${ago(ms)}` : ""}.` : ""}`,
+    `Applied ${times(n)} before.${outcome ? ` The last one was ${outcome}${ms > 0 ? ` ${ago(ms)}` : ""}.` : ""}`,
   outcomes: { accepted: "accepted", denied: "denied", withdrawn: "withdrawn", waiting: "still waiting", interview: "in interview" } as Record<string, string>,
   decided: (status: string, ms: number) => `${upper(status)} ${ago(ms)}.`,
   reopened: (ms: number) => `Reopened ${ago(ms)}. It waits for a decision again.`,
@@ -317,12 +341,12 @@ export const PAGE = {
   answersDeleted: (ms: number) => `Answers deleted ${ago(ms)}.`,
   answersDeletedKept: (ms: number, kept: string) => `Answers deleted ${ago(ms)}, ${kept} after the decision. The outcome and its reason are kept a year.`,
 
-  // The application's window.
+  withdrewKept: "They withdrew it, so their answers aren't kept.",
   finished: (time: string, newHere: boolean) => `Finished in ${time}.${newHere ? " In the server for less than a day." : ""}`,
-  fits: ["Doesn't answer it", "Weak", "Fair", "Strong"],
+  fits: ["AI says it doesn't answer the question", "AI says weak", "AI says fair", "AI says strong"],
   flags: { short: "very short", lowEffort: "low effort", notOwnWords: "may not be their own words", concern: "worth a closer look", steers: "tries to steer the AI notes" } as Record<string, string>,
   sameAs: (name: string) => `same as ${name}'s answer`,
-  /** An answer's fit and flags: "Fair. Low effort and same as Cy's answer." */
+  /** An answer's fit and flags: "AI says fair. Low effort and same as Cy's answer." */
   marks: (fit: string, flags: readonly string[]) => [fit, flags.length ? upper(joinList([...flags])) : ""].filter(Boolean).map(part => `${part}.`).join(" "),
   question: (i: number, text: string) => `${i}. ${text}`,
   files: (n: number) => `${plural(n, "file")}. Open the message in Discord to see ${n === 1 ? "it" : "them"}.`,
@@ -346,25 +370,27 @@ export const PAGE = {
   takeRefused: (roles: string) => `Discord refused to take ${roles} away. Move the bot's role above it in Server Settings, then press Take the role away again.`,
   grantFailed: "Verification couldn't let them in. Check their verification in Discord.",
   notTold: "They weren't told. Their thread is gone.",
-  others: (lines: readonly string[]) => `Their other applications here. ${lines.join(" ")}`,
-  other: (title: string, outcome: string, ms: number) => `${title}, ${outcome} ${ago(ms)}.`,
+  recordsLine: (name: string, n: number) => `The bot keeps ${plural(n, "application")} from ${name} here.`,
+  others: (lines: readonly string[]) => `They also applied for ${joinList([...lines])}.`,
+  /** `ms`: since it was decided, or undefined while it's open. */
+  other: (title: string, outcome: string, ms?: number) => `${title} (${outcome}${ms === undefined ? "" : ` ${ago(ms)}`})`,
   missing: {
     reviewer: (position: string) => `You can read this, but only ${position} reviewers can act on it. Reviewer roles are on the Settings tab, and a position's own on the Positions tab.`,
     own: "This is your own application, so you can't act on it.",
     timedOut: "You're timed out in this server, so you can't act on applications until it ends.",
     notStaff: "Only the staff roles and the server's owner can delete someone's records.",
   },
-  acceptLine: (name: string, position: string, gives: string, takes: string, lock: boolean, welcome: boolean) => [
-    `${name} is told in their thread that they're accepted as ${position}.`,
+  // A decision's window: its button's first sentence ("They're told in their thread.") is said before these.
+  acceptLine: (position: string, gives: string, takes: string, lock: boolean, welcome: boolean) => [
+    `They're accepted as ${position}.`,
     gives ? `They get ${gives}${takes ? ` and lose ${takes}` : ""}.` : `${position} gives no role, so they get none.`,
     lock ? "The thread is locked." : "The thread is archived, so they can still say thanks.",
     welcome ? "A welcome post goes up too." : "",
   ].filter(Boolean).join(" "),
-  denyLine: (name: string, lock: boolean) => `${name} is told in their thread, with your reason if you write one. The thread is ${lock ? "locked" : "archived"}.`,
-  interviewLine: (name: string) => `${name} is asked to talk in their thread before anyone decides, and you're added to it. It stays open until someone accepts or denies.`,
+  denyLine: (lock: boolean) => `Your reason goes with it if you write one. The thread is ${lock ? "locked" : "archived"}.`,
+  interviewLine: "Nobody decides yet. It stays open until someone accepts or denies.",
   /** `gave` and `took`: role names joined ("Moderator and Helper"), `many` when more than one. */
   reopenLine: (name: string, gave: string, gaveMany: boolean, took: string, tookMany: boolean, welcome: boolean) => [
-    "It waits for a decision again.",
     gave ? `${gave} ${gaveMany ? "are" : "is"} taken back.` : "",
     took ? `${took} ${tookMany ? "are" : "is"} given back.` : "",
     welcome ? "The welcome post is deleted." : "",
@@ -377,24 +403,29 @@ export const PAGE = {
   // Positions and settings.
   presets: { blank: "Blank", staff: "Staff", helper: "Helper", host: "Event host", partner: "Partnership", department: "Roleplay department", creator: "Content creator" } as Record<string, string>,
   full: "25 positions is the most a server can have.",
+  // A position's row (phrases, as a row's small lines are joined with dots).
   positionFacts: (questions: number, gives: string, waiting: number) =>
-    `${[plural(questions, "question"), gives ? `Gives ${gives}` : "Gives no role", waiting ? `${waiting} waiting` : ""].filter(Boolean).join(". ")}.`,
-  whoCanApply: (rules: readonly string[]) => (rules.length ? `Who can apply. ${upper(joinList([...rules]))}.` : "Anyone can apply."),
-  accountAge: (days: string) => `an account ${days} old`,
-  inServerFor: (days: string) => `in the server ${days}`,
-  needsRole: (roles: string) => `one of ${roles}`,
+    [plural(questions, "question"), gives ? `gives ${gives}` : "gives no role", waiting ? `${waiting} waiting` : ""].filter(Boolean).join(", "),
+  whoCanApply: (rules: readonly string[]) => (rules.length ? `Needs ${joinList([...rules])}` : "Anyone can apply"),
+  accountAge: (days: string) => `an account at least ${days} old`,
+  inServerFor: (days: string) => `at least ${days} in the server`,
+  needsRole: (roles: string, many: boolean) => (many ? `one of the roles ${roles}` : `the ${roles} role`),
+  botChangedRow: "The bot has a newer version",
   cameWithBot: "This position came with the bot. Saving what it says gives this server its own copy.",
   ownCopy: "This server uses its own copy of this position, so changes to the bot's version don't reach it.",
   botChanged: "The bot's version of this position has changed since it was edited here. This server still uses its own copy.",
   useNew: "Use the bot's new version",
   undoMine: "Undo my changes",
-  undoLine: "What was changed here goes: its name, description, what staff look for and questions.",
-  removeLine: (name: string, waiting: number) => `${name} leaves the panel.${waiting ? ` ${plural(waiting, "application")} waiting for it can still be decided.` : ""}`,
+  undoLine: "Its name, description, what staff look for and questions go back to the bot's version.",
+  removeLine: (waiting: number) => `${plural(waiting, "application")} waiting for it can still be decided.`,
   kindNames: { long: "Long answer", short: "Short answer", one: "Pick one", many: "Pick several", yesno: "Yes or no", file: "Picture or file" } as Record<string, string>,
-  choicesLine: (choices: readonly string[]) => `Choices. ${choices.join(", ")}.`,
-  hintLine: (hint: string) => `Hint. ${hint}`,
-  goodLine: (good: string) => `A good answer says. ${good}`,
-  general: (settings: string) => `Staff roles and the time zone are on the General page of /${settings} in Discord.`,
+  // A question's row.
+  choicesLine: (choices: readonly string[]) => `The choices are ${joinList([...choices])}`,
+  hintLine: (hint: string) => `Members see the hint “${hint}”`,
+  goodLine: (good: string) => `Reviewers look for “${good}”`,
+  /** `settings`: the settings command, left out where the page can't know it (a new server's first answer). */
+  general: (settings?: string) => `Staff roles and the time zone are on the General page of ${settings ? `/${settings}` : "the bot's settings command"} in Discord.`,
+  panelLine: (panels: number) => (panels ? `Members apply on the panel${panels > 1 ? ` in ${panels} channels` : ""}.` : "No panel yet. Post it so members can apply."),
   pingRoleOff: (role: string) => `${role} can't be pinged, because it isn't mentionable. Turn on Allow anyone to @mention this role in its settings, or pick another role.`,
 
   // Done: what happened, shown to whoever pressed.

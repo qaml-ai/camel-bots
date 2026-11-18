@@ -4,7 +4,7 @@ import { assembleTemplate } from "../src/templates/assemble.ts";
 import { jsonValueProblem } from "../src/shared/bot-ui.ts";
 import { isPageNode, PAGE_LIMITS, prunePage, resolveValue, type PageNode, type PageProp } from "../src/shared/pages/tree.ts";
 import { checkBotClean, components, IDS, PAGE_BUDGET, TemplateRig, textOf } from "./template-harness.ts";
-import { DAY, G, MEMBER, MODERATOR, appRow, doneOf, pageAs, pool, read, skip, sweep, type Args, type Row } from "./templates-applications-rig.ts";
+import { DAY, G, MEMBER, MODERATOR, appRow, doneOf, ok, pageAs, pool, read, skip, sweep, type Args, type Row } from "./templates-applications-rig.ts";
 import { seedApplications, longAnswer } from "./page-replay-seeds/applications.ts";
 import { COPY, PAGE, inWords } from "../templates/lib/applications/copy.ts";
 import { dashboardUi } from "../templates/lib/applications/dashboard.ts";
@@ -51,8 +51,8 @@ test("Compiled parts, fetches, permissions, manifest flags and window targets", 
   const parts: Record<string, number> = {};
   for (const node of nodes(page.root)) parts[node.t] = (parts[node.t] ?? 0) + 1;
   assert.deepEqual(parts, {
-    Page: 1, Section: 31, Stat: 4, Text: 78, List: 8, Button: 19, Tabs: 1, Tab: 4, Switch: 4,
-    Table: 1, Person: 3, Tag: 5, Field: 45, Form: 7, Message: 2, Window: 2, DiscordLink: 3
+    Page: 1, Section: 32, Stat: 4, Text: 80, List: 8, Button: 19, Tabs: 1, Tab: 4, Switch: 4,
+    Table: 1, Person: 3, Tag: 7, Field: 45, Form: 7, Message: 2, Window: 2, DiscordLink: 4
   });
   const count = Object.values(parts).reduce((a, b) => a + b, 0), bytes = Buffer.byteLength(JSON.stringify(page));
   console.log({ applicationsPage: { nodes: count, bytes, fetches: page.data.length, methods: page.methods.length } });
@@ -97,8 +97,40 @@ test("Each data handler returns its schema-valid empty before the first event", 
   } finally { rig.close(); }
 });
 
+test("A new server's page shows the code's defaults, as the handlers answer once the tables are there", options, async () => {
+  const empty = dashboardUi.data!;
+  const { overview, list, setup } = { overview: empty.overview!.empty, list: empty.list!.empty, setup: empty.setup!.empty } as Record<string, Row>;
+  // Staff, open; settings at their defaults (AI notes on, durations filled); the next step said.
+  assert.deepEqual(setup.positions.map((p: Row) => [p.id, p.open]), [["staff", true]]);
+  assert.deepEqual([setup.settings.aiNotes, setup.settings.remindAfter, setup.settings.panelTitle, setup.presets.length], [true, 3 * DAY, SETTINGS.panelTitle.default, Object.keys(PRESET_NAMES).length]);
+  assert.equal(setup.position.name, "Staff");
+  assert.deepEqual([setup.panel_line, overview.no_panel_line, overview.help_line, setup.general_line], [PAGE.panelLine(0), PAGE.noPanel, PAGE.help(), PAGE.general()]);
+  const rig = await TemplateRig.start(["applications"], pool);
+  try {
+    // A member's /apply status brings the tables up and writes nothing.
+    ok(await rig.command("apply status"));
+    assert.equal(rig.query("select name from sqlite_master where name = 'applications_positions'").length, 1);
+    assert.equal(rig.query("select * from applications_positions").length, 0);
+    const live = async (name: string, args: Args = {}) => {
+      const run = await pageAs(rig, "owner", "data", name, args);
+      assert.equal(run.outcome.ok, true, run.outcome.error);
+      return run.outcome.result as Row;
+    };
+    // Only the words that name a command differ: the bot's command names aren't known before its tables are.
+    assert.deepEqual({ ...await live("overview"), help_line: PAGE.help() }, overview);
+    for (const view of ["waiting", "history"]) assert.deepEqual(await live("list", { view }), list);
+    const { position, questions, ...tabs } = setup;
+    assert.deepEqual({ ...await live("setup"), general_line: PAGE.general() }, tabs);
+    assert.deepEqual(await live("setup", { position: "staff" }), { position, questions });
+  } finally { rig.close(); }
+});
+
 const title = (r: Row) => `${r.emoji} ${r.position_name}`.trim();
 const open = (r: Row) => ["waiting", "interview"].includes(r.status);
+const rounded = (ms: number) => {
+  const unit = ms >= DAY ? DAY : ms >= 3_600_000 ? 3_600_000 : 60_000;
+  return Math.max(1, Math.floor(ms / unit)) * unit;
+};
 const median = (rows: Row[]) => {
   const times = rows.map(r => r.decided_at - r.sent_at).sort((a, b) => a - b);
   return times.length ? (times[Math.floor((times.length - 1) / 2)]! + times[Math.floor(times.length / 2)]!) / 2 : undefined;
@@ -109,22 +141,24 @@ test("Overview counts decisions, waiting times, subscribers, missing cards and b
   const { rig } = await board(), apps = allApps(rig), now = Date.now();
   const ov = await read(rig, "overview"), waiting = apps.filter(open);
   const recent = apps.filter(r => ["accepted", "denied"].includes(r.status) && r.decided_at >= now - 30 * DAY);
-  assert.deepEqual([ov.waiting, ov.waiting_hint, ov.oldest_hint, ov.no_cards, ov.no_cards_line, ov.pinged, ov.ping_hint, ov.help_line],
-    [15, PAGE.inInterview(1), PAGE.pastReminder("3 days"), 2, PAGE.noCards(2), true, PAGE.pingHint(10), PAGE.help("records")]);
+  assert.deepEqual([ov.waiting, ov.waiting_hint, ov.oldest_hint, ov.no_cards, ov.no_cards_line, ov.pinged, ov.ping_hint, ov.help_line, ov.decide_hint],
+    [15, PAGE.inInterview(1), PAGE.pastReminder, 2, PAGE.noCards(2, false), true, PAGE.pingHint(10), PAGE.help("records"), PAGE.usualTime]);
   assert.equal((await read(rig, "overview", {}, "manager")).pinged, true);
   assert.equal((await read(rig, "overview", {}, "editor")).pinged, false);
   assert.equal(ov.accepted, recent.filter(r => r.status === "accepted").length);
   assert.equal(ov.denied_hint, PAGE.denied(recent.filter(r => r.status === "denied").length));
-  assert.equal(ov.decide_ms, median(recent));
+  assert.equal(ov.decide_ms, rounded(median(recent)!));
   const oldest = (rows: Row[]) => Math.min(...rows.filter(r => r.status === "waiting").map(r => r.sent_at));
-  const elapsed = (ms: number, at: number) => assert.ok(ms >= now - at && ms <= Date.now() - at);
+  // Waiting times are rounded down to whole days, hours or minutes.
+  const elapsed = (ms: number, at: number) => assert.ok([rounded(now - at), rounded(Date.now() - at)].includes(ms), `${ms} for ${now - at}`);
   elapsed(ov.oldest_ms, oldest(waiting));
   assert.equal(waiting.filter(r => r.status === "waiting" && now - r.sent_at > 3 * DAY).length, 3);
   assert.equal(ov.many_positions, true);
   assert.deepEqual(ov.positions.map((p: Row) => p.id), ["staff", "p-helper", "p-event-host", "p-partnership"]);
   for (const p of ov.positions) {
     const rows = apps.filter(r => r.position_id === p.id), decisions = recent.filter(r => r.position_id === p.id);
-    assert.deepEqual([p.title, p.waiting, p.accepted, p.decide_ms], [title(rows[0]!), rows.filter(open).length, decisions.filter(r => r.status === "accepted").length, median(decisions)]);
+    const typical = median(decisions);
+    assert.deepEqual([p.title, p.waiting, p.accepted, p.decide_ms], [title(rows[0]!), rows.filter(open).length, decisions.filter(r => r.status === "accepted").length, typical === undefined ? undefined : rounded(typical)]);
     if (Number.isFinite(oldest(rows))) elapsed(p.oldest_ms, oldest(rows)); else assert.equal(p.oldest_ms, undefined);
   }
   const problems = rig.query<Row>("select purpose,at from core_problems where guild=? and module='applications' order by at desc", G);
@@ -132,7 +166,8 @@ test("Overview counts decisions, waiting times, subscribers, missing cards and b
   assert.deepEqual(ov.problems.map((p: Row) => p.id), ["panel", "roles"]);
   assert.equal(ov.problems[0].channel, IDS.general);
   assert.equal(ov.problems[0].text, "The bot can't post in the channel: its role needs Send Messages (and Embed Links) there.");
-  assert.equal(ov.problems[1].text, COPY.roleProblem("the role"));
+  const [failed] = rig.query<Row>("select user_name from applications_apps where guild_id=? and status='accepted' and failed_roles != '[]' order by decided_at desc limit 1", G);
+  assert.equal(ov.problems[1].text, PAGE.problem.roles(failed!.user_name, false));
   assert.equal(ov.problems[1].channel, undefined);
   sweep(ov);
 });
@@ -158,14 +193,14 @@ test("Waiting and History show the stored rows in every filter, order and search
       };
       if (args.view === "waiting") {
         if (r.status === "waiting") {
-          base.tag = PAGE.waitingFor(inWords(now - r.sent_at));
+          base.tag = inWords(now - r.sent_at);
           if (now - r.sent_at > 3 * DAY) base.tone = "warning";
         }
         const votes = rig.query<Row>("select vote from applications_votes where guild_id=? and number=?", G, r.number);
         const notes = rig.query("select id from applications_notes where guild_id=? and number=?", G, r.number);
         base.votes_line = PAGE.votes(votes.filter(v => v.vote === 1).length, votes.filter(v => v.vote === -1).length, notes.length);
-        base.history_line = facts.before ? PAGE.before(facts.before, facts.lastOutcome, now - facts.lastAt) : PAGE.firstTime;
-        base.ai_line = ai.state === "reading" ? PAGE.aiReading : ai.state === "failed" ? PAGE.aiMissing(ai.why) : PAGE.aiFit(ai.overall + 1, Object.values(ai.flags).filter(v => (v as string[]).length).length);
+        base.history_line = facts.before ? PAGE.beforeRow(facts.before, facts.lastOutcome, now - facts.lastAt) : PAGE.firstTimeRow;
+        base.ai_line = ai.state === "reading" ? PAGE.aiReadingRow : ai.state === "failed" ? PAGE.aiMissingRow(ai.why) : PAGE.aiRow(ai.overall + 1, Object.values(ai.flags).filter(v => (v as string[]).length).length);
       } else {
         if (r.reason) base.reason = r.reason;
         if (r.status === "withdrawn") base.decided_line = PAGE.withdrawn(now - r.decided_at);
@@ -204,27 +239,32 @@ test("Application windows show every action, decision, link, scored answer, vote
       can_reopen: decided && kept, can_roles: r.status === "accepted" && !!failed.length, can_retry_ai: open(r) && ai?.state === "failed", can_forget: true
     };
     const votes = rig.query<Row>("select user_id,vote from applications_votes where guild_id=? and number=? order by at,user_id", G, r.number);
+    const noteCount = rig.query("select id from applications_notes where guild_id=? and number=?", G, r.number).length;
     const expected: Row = {
       ...flags, number: r.number, user_id: r.user_id, position: title(r), tag: PAGE.tag[r.status],
       tone: ({ accepted: "success", denied: "danger", withdrawn: "muted" } as Record<string, string>)[r.status] ?? "default",
-      before_line: facts.before ? PAGE.before(facts.before, facts.lastOutcome, now - facts.lastAt) : PAGE.firstTime,
+      about_line: `${facts.before ? PAGE.before(facts.before, facts.lastOutcome, now - facts.lastAt) : PAGE.firstTime} ${PAGE.finished(inWords(r.sent_at - r.started_at), r.sent_at - facts.joinedAt < DAY)}`,
       sent_at: r.sent_at, joined_at: facts.joinedAt, account_at: Number(BigInt(r.user_id) >> 22n) + 1420070400000,
-      finished_line: PAGE.finished(inWords(r.sent_at - r.started_at), r.sent_at - facts.joinedAt < DAY), has_answers: kept, ai_done: ai?.state === "done",
+      has_answers: kept, ai_done: ai?.state === "done",
       voters: votes.map(v => ({ id: v.user_id, user_id: v.user_id, tag: v.vote === 1 ? PAGE.voteFor : PAGE.voteAgainst, tone: v.vote === 1 ? "success" : "danger" })),
-      votes_line: PAGE.voteCount(votes.filter(v => v.vote === 1).length, votes.filter(v => v.vote === -1).length),
+      has_review: votes.length + noteCount > 0 || flags.can_vote || flags.can_note, has_notes: noteCount > 0,
       vote_for_label: PAGE.forLabel(false), vote_against_label: PAGE.againstLabel(false), again_choices: PAGE.againChoices("7 days"), again_default: "wait",
-      forget_line: PAGE.forgetLine(r.user_name, ownRows.length)
+      records_line: PAGE.recordsLine(r.user_name, ownRows.length), forget_line: PAGE.forgetLine(r.user_name, ownRows.length)
     };
+    // A waiting one says how long, as its row does, amber past the reminder.
+    if (r.status === "waiting") Object.assign(expected, { tag: PAGE.waitingFor(inWords(now - r.sent_at)), ...(now - r.sent_at > 3 * DAY ? { tone: "warning" } : {}) });
+    if (votes.length || flags.can_vote) expected.votes_line = PAGE.voteCount(votes.filter(v => v.vote === 1).length, votes.filter(v => v.vote === -1).length);
     if (ai) expected.ai_line = ai.state === "reading" ? PAGE.aiReading : ai.state === "failed" ? PAGE.aiMissing(ai.why) : PAGE.aiFit(ai.overall + 1, Object.values(ai.flags).filter(f => (f as string[]).length).length);
     if (ai?.summary) expected.ai_summary = ai.summary;
     if (kept && r.thread_id) expected.thread_id = r.thread_id;
     if (r.review_message_id) Object.assign(expected, { review_channel: r.review_channel, review_message_id: r.review_message_id });
     if (open(r)) {
-      expected.accept_line = PAGE.acceptLine(r.user_name, r.position_name, r.position_id === "staff" ? "Moderator" : "", r.position_id === "staff" ? "Member" : "", false, true);
-      expected.deny_line = PAGE.denyLine(r.user_name, true);
+      expected.accept_line = PAGE.acceptLine(r.position_name, r.position_id === "staff" ? "Moderator" : "", r.position_id === "staff" ? "Member" : "", false, true);
+      expected.deny_line = PAGE.denyLine(true);
     }
-    if (flags.can_interview) expected.interview_line = PAGE.interviewLine(r.user_name);
+    if (flags.can_interview) expected.interview_line = PAGE.interviewLine;
     if (r.answers_deleted_at) expected.deleted_line = PAGE.answersDeletedKept(now - r.answers_deleted_at, "7 days");
+    else if (r.status === "withdrawn") expected.deleted_line = PAGE.withdrewKept;
     if (decided) {
       expected.decided_line = PAGE.decided(PAGE.tag[r.status]!, now - r.decided_at);
       expected.decided_by = r.decided_by;
@@ -240,7 +280,7 @@ test("Application windows show every action, decision, link, scored answer, vote
     } else if (r.status === "withdrawn") expected.decided_line = PAGE.withdrawn(now - r.decided_at);
     else if (r.reopened_at) Object.assign(expected, { decided_line: PAGE.reopened(now - r.reopened_at), decided_by: r.reopened_by });
     const others = ownRows.filter(a => a.number !== r.number);
-    if (others.length) expected.others_line = PAGE.others(others.map(a => PAGE.other(title(a), PAGE.outcomes[a.status]!, now - (a.decided_at ?? a.sent_at))));
+    if (others.length) expected.others_line = PAGE.others(others.map(a => PAGE.other(title(a), PAGE.outcomes[a.status]!, open(a) || a.decided_at === null ? undefined : now - a.decided_at)));
     assert.deepEqual(head, expected, `application #${r.number}`);
     sweep(head);
     assert.ok(seed.names.users[r.user_id]);
@@ -317,6 +357,8 @@ test("Setup shows position defaults, questions, settings and live form previews"
   assert.equal(setup.full, false);
   assert.equal(setup.general_line, PAGE.general("settings"));
   assert.equal(setup.ping_line, undefined);
+  const [posted] = rig.query<Row>("select channel_id, message_id from applications_panels where guild_id=? order by at desc limit 1", G);
+  assert.deepEqual([setup.panel_line, setup.panel_channel, setup.panel_message], [PAGE.panelLine(1), posted!.channel_id, posted!.message_id]);
   const stored = rig.query<Row>("select * from applications_positions where guild_id=? order by sort", G);
   assert.equal(stored.length, 4);
   for (const [i, p] of stored.entries()) {
@@ -328,7 +370,7 @@ test("Setup shows position defaults, questions, settings and live form previews"
     const detail = await read(rig, "setup", { position: p.id });
     assert.deepEqual(detail.position, {
       name: c.name, emoji: c.emoji, description: c.description, criteria: c.criteria, gives: i === 0 ? [MODERATOR] : [], takes: i === 0 ? [MEMBER] : [], needs: [], reviewers: i === 2 ? [MEMBER] : [], ...(i === 2 ? { review_in: IDS.spam } : {}),
-      min_account: 7, min_member: 0, own: i === 0, ...(i === 0 ? { origin_line: PAGE.ownCopy } : {}), undo_label: PAGE.undoMine, undo_line: PAGE.undoLine, remove_line: PAGE.removeLine(c.name, count), questions_full: false
+      min_account: 7, min_member: 0, own: i === 0, ...(i === 0 ? { origin_line: PAGE.ownCopy } : {}), undo_label: PAGE.undoMine, undo_line: PAGE.undoLine, ...(count ? { remove_line: PAGE.removeLine(count) } : {}), questions_full: false
     });
     assert.deepEqual(detail.questions, c.questions.map((q: Question) => ({
       id: q.id, position: p.id, text: q.text, kind: q.kind, kind_name: PAGE.kindNames[q.kind],
