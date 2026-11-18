@@ -79,7 +79,7 @@ test("checkSetting: each kind of setting, clean and refused, as /settings checks
   assert.deepEqual(check("wait", "soon"), no("Wait takes a time like 30s, 5m, 2h or 1d (1m to 1d)."));
   assert.deepEqual(check("zone", "london"), yes("Europe/London"));
   assert.deepEqual(check("zone", "America/New_York"), yes("America/New_York"));
-  assert.deepEqual(check("zone", "Atlantis"), no('Time zone: I don\'t know "Atlantis". Type a time zone like Europe/London or America/New_York, or a big city near you.'));
+  assert.deepEqual(check("zone", "Atlantis"), no("Time zone takes a time zone like Europe/London or America/New_York, or a big city near you."));
   assert.deepEqual(check("zone", 5), no("Time zone takes a time zone like Europe/London or America/New_York, or a big city near you."));
   // A key the module doesn't have: a no, never a throw, whatever the key.
   for (const key of ["nope", "toString", "__proto__", ""]) assert.deepEqual(check(key, 1), no("That setting is gone."), key);
@@ -358,15 +358,15 @@ test("core.checkSettingIn on a page: a channel or role is saved only when it is 
         await no("alerts", { id: "general" }, "Alerts channel takes a channel, or none.", []);
         await yes("alerts", {}, null, []);
         await yes("rooms", { ids: [IDS.general, VOICE] }, [IDS.general, VOICE], ["listChannels"]);
-        await no("rooms", { ids: [IDS.general, FOREIGN] }, "Rooms: up to 3 channels of this server that the bot can see.");
+        await no("rooms", { ids: [IDS.general, FOREIGN] }, "Rooms takes up to 3 channels of this server that the bot can see.");
         await yes("rooms", { ids: [] }, [], []);
         // Roles: one listRoles read; without roles or moderation in the bot, one getRole each.
         const roleReads = (n: number) => roles ? ["listRoles"] : Array.from({ length: n }, () => "getRole");
         await yes("helper", { id: MODERATOR }, MODERATOR, roleReads(1));
-        await no("helper", { id: "400000000000000099" }, "Helper role: a role of this server, or none.", roleReads(1));
+        await no("helper", { id: "400000000000000099" }, "Helper role takes a role of this server, or none.", roleReads(1));
         await yes("helpers", { ids: [MODERATOR, MEMBER] }, [MODERATOR, MEMBER], roleReads(2));
-        await no("helpers", { ids: [MEMBER, "400000000000000099"] }, "Helper roles: up to 2 roles of this server.", roleReads(2));
-        await no("helpers", { ids: [MODERATOR, MEMBER, IDS.guildA] }, "Helper roles: up to 2 roles.", []);
+        await no("helpers", { ids: [MEMBER, "400000000000000099"] }, "Helper roles takes up to 2 roles of this server.", roleReads(2));
+        await no("helpers", { ids: [MODERATOR, MEMBER, IDS.guildA] }, "Helper roles takes up to 2 roles.", []);
         assert.deepEqual(rig.queryIn<{ value: string }>(IDS.guildA, "select value from core_settings where guild = ? and module = 'probs'", IDS.guildA).map(row => JSON.parse(row.value)),
           [{ alerts: null, rooms: [], helper: MODERATOR, helpers: [MODERATOR, MEMBER] }], "only what passed was saved");
       } finally { rig.close(); }
