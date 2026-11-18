@@ -42,6 +42,22 @@ function inviteIn(text: string): boolean {
   return /(?:^|[\s<(\[|*_])discord\.gg\/[\w-]+/i.test(text);
 }
 
+/** What a server invite link becomes in an AI's streamed DM answer on Camel's app (`withoutInvites`). */
+export const INVITE_REMOVED = "(invite link removed)";
+
+/**
+ * The text with every server invite link replaced by `INVITE_REMOVED`, found as `hasDmInvite` finds them. An AI's
+ * streamed answer in a DM goes out a piece at a time, so it can't be refused whole like a bot's own send: the link goes
+ * and the rest of the answer stays.
+ */
+export function withoutInvites(text: string): string {
+  const replaced = text.replace(urlToken, matched => {
+    const token = matched.replace(/[.,!;:*~]+$/, "");
+    return inviteIn(token) ? INVITE_REMOVED + matched.slice(token.length) : matched;
+  });
+  return replaced.replace(/(^|[\s<(\[|*_])discord\.gg\/[\w-]+/gi, (_, before: string) => before + INVITE_REMOVED);
+}
+
 /** Inspect strings separately, including nested embed fields and layout components. */
 export function hasDmInvite(payload: { content?: string | null; embeds?: unknown[]; components?: unknown[] }): boolean {
   const visit = (value: unknown, component: boolean): boolean => {

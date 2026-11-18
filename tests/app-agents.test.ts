@@ -162,6 +162,29 @@ test("a shared-app bot's answer in a DM: every message of the stream starts with
   assert.equal(posted, 4);
 });
 
+test("a Camel's-app bot's answer in a DM to someone other than its owner: invite links are taken out as it streams, and the first is told once", async () => {
+  const calls: Array<{ method: string; body: any }> = [];
+  const rest = {
+    post: async (_path: string, init?: { body?: unknown }) => { calls.push({ method: "POST", body: init?.body }); return { id: "900000000000000001" }; },
+    patch: async (_path: string, init?: { body?: unknown }) => { calls.push({ method: "PATCH", body: init?.body }); return { id: "x" }; },
+    delete: async () => {},
+  };
+  let held = 0;
+  const stream = (noInvites: boolean) => new TurnStream({
+    bot: BOT, rest: rest as any, directory: { recordSent: async () => {} }, state: { target: { kind: "channel", channel: "200000000000000099" }, messages: [] },
+    save: async () => {}, nameLine: "-# support", ...(noInvites ? { noInvites: { held: () => { held++; } } } : {}),
+  });
+  const held1 = stream(true);
+  await held1.finish("Join our server: https://discord.gg/acme and say hi. Or discord.com/invite/acme2.");
+  assert.deepEqual(calls.map(call => call.body.content), ["-# support\nJoin our server: (invite link removed) and say hi. Or (invite link removed)."]);
+  assert.equal(held, 1);
+  // To its owner (no noInvites), the link goes as written.
+  calls.length = 0;
+  await stream(false).finish("Here's the invite: https://discord.gg/acme");
+  assert.deepEqual(calls.map(call => call.body.content), ["-# support\nHere's the invite: https://discord.gg/acme"]);
+  assert.equal(held, 1);
+});
+
 test("how a turn reads: its end from the request's record, its text and status from its events", () => {
   const record = (result: object, extra: object = {}) => ({ id: "t", state: "completed", outcome: { result }, ...extra });
   assert.deepEqual(turnEnd(record({ reply: "hi", usage: { costUsd: 0.01, subagentCostUsd: 0.005 } }), 0.25, 1), { phase: "done", text: "hi", costUsd: 0.015 });
@@ -381,6 +404,36 @@ test("a shared-app bot's agent answering a DM: each message starts with the bot'
   await a.dms.settled();
   const counts = Object.fromEntries((await a.db.query("select kind, count::int as n from dm_counts")).rows.map(entry => [entry.kind, entry.n]));
   assert.deepEqual(counts, { bot_reply: 2 });
+});
+
+test("a shared-app bot's agent answering someone's DM: a server invite link is taken out and camel-builder will tell the owner; to its owner, it stays", { skip, timeout: 120_000 }, async () => {
+  const env = await setup();
+  const { camelRun, rest, a } = env;
+  const DM = "200000000000000098";
+  await a.db.query("update discord_bots set dm_chat_carried = true where bot = $1", [BOT]);
+  const answer = "You can join our server at https://discord.gg/acme for help.";
+  camelRun.state.script = async turn => {
+    await turn.say(answer);
+    return { reply: answer, costUsd: 0.001 };
+  };
+  const ask = async () => {
+    const event: MessageEvent = { ...env.message("How do I get help?"), guild: null, channel: DM };
+    const dispatched = await a.dispatcher.dispatch(event);
+    assert.ok(dispatched.ran && dispatched.outcome.ok, JSON.stringify(dispatched));
+  };
+  await ask();
+  const [row] = await env.delivered(1);
+  const shown = await env.shown(row.id, rest.find("POST", `/channels/${DM}/messages`));
+  assert.deepEqual(shown, ["-# support\nYou can join our server at (invite link removed) for help."]);
+  assert.deepEqual((await a.db.query("select rule, pending from camel_rule_hits where bot = $1", [BOT])).rows, [{ rule: "camel_app_dm_invite", pending: 1 }]);
+  // Its owner gets the link.
+  await a.db.query("insert into users (id, name) values ($1, 'Ana') on conflict do nothing", [USER.id]);
+  await a.db.query("insert into app_bots (bot, owner) values ($1, $2) on conflict (bot) do update set owner = excluded.owner", [BOT, USER.id]);
+  await ask();
+  const rows = await env.delivered(2);
+  const posts = rest.find("POST", `/channels/${DM}/messages`);
+  assert.deepEqual(await env.shown(rows[1].id, posts.slice(1)), [`-# support\n${answer}`]);
+  assert.equal((await a.db.query("select pending from camel_rule_hits where bot = $1", [BOT])).rows[0].pending, 1);
 });
 
 test("dispatched DMs: a shared-app bot's reply has its name line, shortened to fit with a warning, and is counted; an own app's bot's reply and agent answer have neither", { skip, timeout: 120_000 }, async () => {

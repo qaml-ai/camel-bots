@@ -286,9 +286,14 @@ export class Turns {
     const rest = preview ? (runs ? new PreviewRest(runs, row.bot, preview.run, keep) : undefined) : await this.options.discord(row.bot);
     if (!rest) return undefined;
     const until = new Date(row.created_at).getTime() + STREAM_LIMITS.interactionMs;
-    // A shared-app bot's answer in a DM starts each message with its name line, as its other DM messages do.
+    // A shared-app bot's answer in a DM starts each message with its name line, as its other DM messages do. Unless
+    // it's to the bot's owner, server invite links are taken out (docs/operations/camel-app-rules.md).
     const from = !preview ? await this.dmSender(row) : null;
-    const dm = from ? { nameLine: nameLine(from.bot, from.chats), posted: () => this.options.dms?.add("bot_reply") } : {};
+    const owner = from?.user ? await this.options.directory.dmRecipient(row.bot, from.user, null).then(recipient => recipient.owner, () => false) : false;
+    const dm = from ? {
+      nameLine: nameLine(from.bot, from.chats), posted: () => this.options.dms?.add("bot_reply"),
+      ...(owner ? {} : { noInvites: { held: () => this.inviteHeld(row.bot) } }),
+    } : {};
     return new TurnStream({
       bot: row.bot, dm: inDm(row), rest: inDm(row) && rest instanceof DiscordRest ? rest.within({ dm: true, dmSource: { kind: "bot", bot: row.bot, guild: row.guild } }) : rest, directory: row.preview ? { recordSent: async () => {} } : this.options.directory, state: row.stream, depth: row.chain ?? 1,
       ...(this.options.personas && !preview && rest instanceof DiscordRest ? { personas: { sends: this.options.personas, guild: guildOf(row, rest), ...replyOf(row) } } : {}),
@@ -297,6 +302,13 @@ export class Turns {
       download: (image, maxBytes) => this.options.agents.camelRun.download(row.agent_id, image, maxBytes),
       ...dm,
     });
+  }
+
+  /** A server invite link was taken out of a shared-app bot's DM answer: camel-builder tells its owner, as for a refused send. */
+  private inviteHeld(bot: string) {
+    limitHit("camel_app_dm_invite", bot, null);
+    void this.options.directory.recordCamelHit(bot, "camel_app_dm_invite")
+      .catch(error => console.error(JSON.stringify({ type: "camel_rule_hit_failed", bot, rule: "camel_app_dm_invite", error: (error as Error).message })));
   }
 
   /**

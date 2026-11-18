@@ -4,6 +4,7 @@
  * characters, and finished with the outcome's whole text. The bot never touches it; the host makes every message, with
  * no mentions allowed.
  */
+import { withoutInvites } from "../discord/camel-app-rules.ts";
 import { dmDeliveryRefused, finalDmRefusal } from "../discord/rest.ts";
 import type { Snowflake } from "../types.ts";
 import { FILE_LIMITS, MessageFlags, PersonaGone, asPersonaReply, checkFiles, type BotDirectory, type DiscordRest, type Persona, type Personas } from "../discord/index.ts";
@@ -102,6 +103,11 @@ export interface TurnStreamOptions {
   nameLine?: string;
   /** Told of each new message the answer posts (the DM counts, src/discord/dm-counts.ts). */
   posted?: () => void;
+  /**
+   * A Camel's-app bot's answer in a DM to someone other than its owner (docs/operations/camel-app-rules.md): server
+   * invite links are taken out of it, and `held` is told the first time one is.
+   */
+  noInvites?: { held: () => void };
   /** Messages the answer may take (STREAM_LIMITS.messages by default), and the line ending the last when it's cut. */
   messages?: number;
   cut?: string;
@@ -123,6 +129,7 @@ export class TurnStream {
   private flushing: Promise<void> = Promise.resolve();
   private stopped = false;
   private persona?: Promise<Persona | null>;
+  private inviteHeld = false;
 
   constructor(options: TurnStreamOptions) {
     this.options = options;
@@ -322,7 +329,12 @@ export class TurnStream {
    * each starting with the name line (a chunk and the line fit Discord's 2,000 characters).
    */
   private pieces(): string[] {
-    const body = [this.text.trim(), this.status ? `-# ${this.status}` : ""].filter(Boolean).join("\n\n");
+    const shown = [this.text.trim(), this.status ? `-# ${this.status}` : ""].filter(Boolean).join("\n\n");
+    const body = this.options.noInvites ? withoutInvites(shown) : shown;
+    if (body !== shown && !this.inviteHeld) {
+      this.inviteHeld = true;
+      this.options.noInvites!.held();
+    }
     if (!body) return [];
     const pieces = splitMessage(body);
     const most = this.options.messages ?? STREAM_LIMITS.messages;

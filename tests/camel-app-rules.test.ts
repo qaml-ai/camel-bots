@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { after, beforeEach, test } from "node:test";
 import type { BotEvent, MessageEvent } from "../src/types.ts";
-import { CAMEL_APP_RULES as limits, camelRuleMessage, hasDmInvite, type CamelRule } from "../src/discord/camel-app-rules.ts";
+import { CAMEL_APP_RULES as limits, INVITE_REMOVED, camelRuleMessage, hasDmInvite, withoutInvites, type CamelRule } from "../src/discord/camel-app-rules.ts";
 import type { OutgoingMail } from "../src/api/mail.ts";
 import { TurnStream, type StreamState } from "../src/app/stream.ts";
 import { resumeDmStop } from "./discord/dm-stops.ts";
@@ -211,6 +211,24 @@ test("invite hosts and paths are normalized in displayed URLs", () => {
     assert.equal(hasDmInvite({ content: url }), false, url);
   }
   assert.equal(hasDmInvite({ components: [{ custom_id: "discord.gg/abc" }] }), false);
+});
+
+test("an AI's streamed DM answer loses every invite link hasDmInvite finds, and nothing else", () => {
+  for (const url of ["www.discord.gg/join", "discord.com//invite/x", "discord.com/%2F/invite/x",
+    "https://dsc.gg/abc", "discord.me/abc", "discord.io/abc", "invite.gg/abc",
+    "https://www.disboard.org/server/join/123", "https://discord.gg:443/abc", "discord.gg!", "discord.com:443/invite/abc",
+    "https://discord.com/./invite/abc", "https://discord.com/a/%2e%2e/%69nvite%2Fabc",
+    "https://%64iscord.gg/abc", "discord%2Egg/abc", "canary.discordapp.com/INVITE/abc", "ptb.discord.com:8443/invite/abc"]) {
+    for (const text of [`Join us: ${url}. See you there!`, `[Join](${url})`, `**${url}**`, `Two: ${url} and https://discord.gg/second`]) {
+      const out = withoutInvites(text);
+      assert.equal(hasDmInvite({ content: out }), false, `${text} -> ${out}`);
+      assert.ok(out.includes(INVITE_REMOVED), out);
+    }
+    assert.equal(withoutInvites(`Join us: ${url}. See you there!`).replace(/\.? See you there!$/, ""), `Join us: ${INVITE_REMOVED}`);
+  }
+  for (const text of ["https://example.com/discord.gg/abc is a page", "Roll with /roll, e.g. 2d6.", "https://discord.com/channels/1/2", "No links here.", "https://discordapp.com/about"]) {
+    assert.equal(withoutInvites(text), text);
+  }
 });
 
 test("current choices can be answered at every cap, but invite and target checks still apply", async () => {
