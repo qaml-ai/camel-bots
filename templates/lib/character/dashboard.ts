@@ -5,10 +5,10 @@ import type { Ctx, JsonSchema } from "camel-bots";
 import { errorText, fitText, joinList, type ModuleUi, type PageCaller } from "../core/index.ts";
 import { PAGE } from "./copy.ts";
 import { CHARACTER } from "./persona.ts";
-import { DM_CHAT, PICTURES } from "./config.ts";
+import { DM_CHAT, OTHERS_DAILY_REPLIES, PICTURES } from "./config.ts";
 import { SETTINGS, settingsChanged, type CharacterCore } from "./settings.ts";
 import { forgetNotes, forgetServer } from "./memory.ts";
-import { DAY, nextMidnight, utcDay } from "./store.ts";
+import { DAY, dailyCap, nextMidnight, othersServer, utcDay } from "./store.ts";
 import { restingUntil } from "./converse.ts";
 
 type Args = Record<string, unknown>;
@@ -92,7 +92,7 @@ async function overview(_args: Args, who: PageCaller, ctx: Ctx, core: CharacterC
   const [today] = await ctx.sql.query<{ replies: number }>("select replies from character_servers where guild_id = ? and day = ?", guild, utcDay(now));
   const [week] = await ctx.sql.query<{ n: number }>("select count(*) as n from character_people where guild_id = ? and last_at > ?", guild, now - 7 * DAY);
   const [kept] = await ctx.sql.query<{ notes: number; people: number }>("select count(*) as notes, count(distinct user_id) as people from character_notes where guild_id = ?", guild);
-  const replies = today?.replies ?? 0, cap = settings.dailyReplies, notes = kept?.notes ?? 0, people = kept?.people ?? 0;
+  const replies = today?.replies ?? 0, cap = dailyCap(ctx, settings), notes = kept?.notes ?? 0, people = kept?.people ?? 0;
   const resting = await restingUntil(ctx, now);
   return {
     ...base, memory: settings.memory, pictures: settings.pictures, starter: settings.starter,
@@ -168,6 +168,8 @@ async function set(args: Args, who: PageCaller, ctx: Ctx, core: CharacterCore): 
   const given = keys.filter(key => Object.prototype.hasOwnProperty.call(args, inputName(key)));
   if (!given.length) who.refuse(PAGE.reload);
   if (given.includes("pictures") && !PICTURES) who.refuse(PAGE.noPictures);
+  // In someone else's server (a public link, a stranger's on the bot's own app) Replies a day goes no higher.
+  if (othersServer(ctx) && typeof args.dailyReplies === "number" && args.dailyReplies > OTHERS_DAILY_REPLIES) who.refuse(PAGE.othersDailyReplies(OTHERS_DAILY_REPLIES));
   const before = JSON.parse(JSON.stringify(await core.settings(guild))) as Row;
   for (const key of given) {
     const value = args[inputName(key)];

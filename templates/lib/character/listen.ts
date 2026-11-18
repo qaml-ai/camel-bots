@@ -8,7 +8,7 @@ import { DECIDE, DM_CHAT, FOLLOW_UPS, HEAR_BOTS, NAME_ANYWHERE, ONLY_CHAT_CHANNE
 import { SAY } from "./copy.ts";
 import { CHARACTER } from "./persona.ts";
 import type { CharacterCore, CharacterSettings } from "./settings.ts";
-import { DAY, HOUR, MINUTE, convoKey, countPerson, countServer, giveReply, jsonOf, nextMidnight, noteMessage, saveConvo, setStarterNext, type Convo, type Server } from "./store.ts";
+import { DAY, HOUR, MINUTE, convoKey, countPerson, countServer, dailyCap, giveReply, jsonOf, nextMidnight, noteMessage, saveConvo, setStarterNext, type Convo, type Server } from "./store.ts";
 import { answer, checksFor, flagsOf, limitLine, nouls, restLine, restingUntil, type Place, type Teller } from "./converse.ts";
 import { clean, type Heard } from "./turn.ts";
 import { joinIn } from "./chime.ts";
@@ -120,7 +120,7 @@ async function reply(event: MessageEvent, ctx: Ctx, core: CharacterCore, place: 
     return;
   }
   const server = await countServer(ctx, guild, now, 1, 0);
-  const capped = server.replies > settings.dailyReplies;
+  const capped = server.replies > dailyCap(ctx, settings);
   // A server at its cap counts nobody more (one query fewer for each message past it).
   const person = capped ? null : await countPerson(ctx, guild, event.user.id, now);
   const stop =!person ? "server" : person.hour_count > PER_PERSON.hour ? "hour" : person.day_count > PER_PERSON.day ? "day" : null;

@@ -2,7 +2,7 @@
 // a Discord timestamp ("in 3 hours"); `{name}` someone's name. The words that are the character's own (greeting, rest
 // line, emoji) are in persona.ts; ⟦bot⟧ lines are the bot's notes to the character, which people never see. PAGE is
 // what the dashboard (page.tsx, dashboard.ts) says to staff.
-import { joinList, plural } from "../core/index.ts";
+import { formatNumber, joinList, plural } from "../core/index.ts";
 import { MEMORIES_OWNER_LINE } from "./config.ts";
 
 export const SAY = {
@@ -157,6 +157,8 @@ export const PAGE = {
     `Something changed. It now keeps ${plural(notes, "note")} about ${plural(people, "person", "people")} here. Press Forget everything again to forget them all.`,
   noNotesHere: "It keeps no notes in this server.",
   noPictures: "This bot doesn't make pictures. The bot's owner can turn them on by asking camel-builder.",
+  /** Replies a day above the most allowed in a server someone else added the bot to. */
+  othersDailyReplies: (most: number) => `In this server the bot's owner allows up to ${formatNumber(most)} replies a day.`,
   // A value /settings wouldn't take is refused in core.checkSetting's own sentence ("Replies a day takes …").
 
   // Changes made on this page (its fold): one line each.

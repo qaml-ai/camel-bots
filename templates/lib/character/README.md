@@ -150,7 +150,9 @@ Methods (both `needs: ["manageServer"]`):
     notes, other servers' notes or anyone's own Stop remembering me.
 
 Replies a day counts replies sent: a message past it is given back (`giveReply` in listen.ts), as a person's own limit
-is, so raising Replies a day lets it answer at once.
+is, so raising Replies a day lets it answer at once. In a server someone else added the bot to (a public link, or a
+stranger's server on its own app: `ctx.othersServer`), it answers at most `OTHERS_DAILY_REPLIES` (800) a day whatever
+the setting says (`dailyCap` in store.ts), and the page refuses a higher Replies a day there.
 
 Changes made on this page are a list of the last 30 in the server's kv (`character:log:<server>`: when, who, what,
 and the member for a forget). /settings' own changes aren't in it.

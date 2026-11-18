@@ -3,6 +3,8 @@
 // time per bot, so a handler reads a conversation's row, changes it in memory and saves it (`saveConvo`) safely.
 // (In an upsert's `do update`, a bare column is the row's value before, and `excluded.x` the new one.)
 import type { Ctx } from "camel-bots";
+import { OTHERS_DAILY_REPLIES } from "./config.ts";
+import type { CharacterSettings } from "./settings.ts";
 
 export const MIGRATIONS = [
   // told: what the agent was told, and when ({"place":[hash,at],"<user>":[rev,at]}); lines: the last 6 messages
@@ -40,6 +42,12 @@ export const DAY = 24 * HOUR;
 export const utcDay = (at: number) => new Date(at).toISOString().slice(0, 10);
 /** The next midnight UTC: when the day's counts and the AI budget start over. */
 export const nextMidnight = (at: number) => Date.parse(utcDay(at)) + DAY;
+
+/** Whether someone else added the bot to this server (a public link, or a stranger's server on its own app). */
+export const othersServer = (ctx: Ctx) => (ctx as Ctx & { othersServer?: boolean }).othersServer === true;
+/** The replies it gives here a day: Replies a day, and no more than OTHERS_DAILY_REPLIES in someone else's server. */
+export const dailyCap = (ctx: Ctx, settings: CharacterSettings) =>
+  othersServer(ctx) ? Math.min(settings.dailyReplies, OTHERS_DAILY_REPLIES) : settings.dailyReplies;
 
 export function jsonOf<T>(text: string | null, empty: T): T {
   try { return text ? (JSON.parse(text) as T) : empty; } catch { return empty; }
