@@ -1259,8 +1259,9 @@ block list, no daily cap, no node cache). The design and its reasons: the kit 5 
 
 - **No public address.** A picture the bot posts goes to Discord as a file (`attachment://`), so Discord keeps its own
   copy and scans it as any attachment. On a dashboard it shows through a 10-minute presigned link on the bucket's own
-  Amazon host, made only for the bot's owner, its editors and that server's managers (`pictureHost` in the page view;
-  the renderer loads links from that host only). Our copies are private.
+  Amazon host, made for a viewer only where that viewer may read the fetch that names it: the owner, editors and that
+  server's managers, and members on a member page that shows it (they see it in the server anyway). `pictureHost` is in
+  the page view, and the renderer loads links from that host only. Our copies are private.
 - **Storage.** A private, unversioned bucket (`PAGES_PICTURE_BUCKET`, `camel-bots-pictures-<account>`, Terraform in
   `infra/terraform/s3.tf`, applied by the operator), so a removed picture is gone at once. Rows in `page_pictures`
   (bot, server, uploader, size, sha256, the moderation answer).
