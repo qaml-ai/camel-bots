@@ -9,7 +9,7 @@ import { getCard, getPerson, linkedTo, saveCard, type Card } from "./store.ts";
 import { givableRanks } from "./binds.ts";
 import { canRank, type RankTarget } from "./authority.ts";
 import { changeRank } from "./ranks.ts";
-import { isRobloxBusy, liveLinkOf } from "./reads.ts";
+import { blockedText, isRobloxBusy, liveLinkOf, rankingBlocked } from "./reads.ts";
 import { checkMember } from "./sync.ts";
 import { headshot, show } from "./views.ts";
 
@@ -42,6 +42,9 @@ export async function rankCommand(event: CommandEvent, ctx: Ctx, core: RobloxCor
 
 /** Draw a new rank card for `actor`, after canRank, as a private reply. */
 export async function openCard(ctx: Ctx, core: RobloxCore, guild: string, actor: string, member: string | null, username: string, reason: string): Promise<void> {
+  // Before Roblox is asked anything: a server ranking can't act in from here is told so at once.
+  const blocked = rankingBlocked(ctx, core, guild);
+  if (blocked) return void await ctx.reply(privately(blockedText(blocked)));
   const settings = await core.settings(guild);
   try {
     const found = await findTarget(ctx, guild, settings.group, member, username);
@@ -87,6 +90,8 @@ export type RankToResult =
 export async function rankTo(ctx: Ctx, core: RobloxCore, guild: string, settings: Values, actor: { id: string; name: string },
   who: { roblox: number; name: string; user: string | null }, pick: (ranks: RobloxRole[], current: number) => number | undefined, reason: string,
   readName?: () => Promise<string>): Promise<RankToResult> {
+  const blocked = rankingBlocked(ctx, core, guild);
+  if (blocked) return { ok: false, code: blocked, text: blockedText(blocked) };
   const memberships = await ctx.roblox.groups(who.roblox);
   const now = memberships.find(entry => entry.group.id === settings.group)?.role;
   // A card resolves its saved target's name after memberships, as it did before sharing this function.

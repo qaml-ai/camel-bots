@@ -17,7 +17,7 @@ import { boundGroups, wantedFromBinds } from "./binds.ts";
 import { heldLogLine, holdFor } from "./requirements.ts";
 import { nicknameFor } from "./nickname.ts";
 import { applicationRank } from "./ranks.ts";
-import { groupName, isRobloxBusy, logLine, rankingKey } from "./reads.ts";
+import { groupName, isRobloxBusy, logLine, rankingBlocked, rankingKey } from "./reads.ts";
 
 /**
  * Why a check runs: "staff" (an Update by staff) also takes the roles of someone kept by "Leave them until staff update";
@@ -95,9 +95,11 @@ export async function checkMember(ctx: Ctx, core: RobloxCore, guild: string, use
   const held = person.flag !== null && !person.allowed_by;
   const heldLine = held && person.flag !== wasFlag ? await heldLogLine(ctx, guild, person.flag!, person, settings, escapeMarkdown(await groupName(ctx, guild, settings.group)), now) : "";
 
+  // It waits, too, for an event in that server where the owner's key may rank: never a timer's, the queue's or the
+  // hourly trickle's with one database for every server, nor another server's (rankingBlocked).
   let pending = await getPending(ctx, guild, user);
   let applied = false;
-  if (pending && !held && settings.rankFromApplications && rankingKey(ctx, settings)) {
+  if (pending && !held && settings.rankFromApplications && rankingKey(ctx, settings) && !rankingBlocked(ctx, core, guild)) {
     const current = ranks[String(pending.group_id)]?.[0] ?? 0;
     if (current >= pending.rank) {
       await deletePending(ctx, guild, user);
