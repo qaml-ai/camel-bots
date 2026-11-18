@@ -197,11 +197,13 @@ for (const lang of ["en", "fr", "ja"] as const) {
         await expect(ask).toContainText("It goes to everyone in #announcements.");
         await expect(ask.getByRole("button", { name: "Post it now" })).toBeVisible();
         await still(ask);
-        // Round 5 (critic 2, item 9): on a computer its buttons keep their own widths, packed right.
+        // Round 5 (critic 2, item 9) as the approved confirm now has it: on a computer its two buttons are equal, packed right.
         if (!phone) {
           const [cancel, act, foot] = await Promise.all([ask.getByRole("button", { name: say(lang, "Go back") }).boundingBox(), ask.getByRole("button", { name: "Post it now" }).boundingBox(), ask.locator(".dash-modal-foot").boundingBox()]);
           expect(Math.abs(act!.x + act!.width - (foot!.x + foot!.width))).toBeLessThan(1);
-          expect(cancel!.x).toBeGreaterThan(foot!.x + 40);
+          // The approved confirm: two equal buttons, "Go back" at the left and the action at the right.
+          expect(Math.abs(cancel!.width - act!.width)).toBeLessThan(1);
+          expect(cancel!.x + cancel!.width).toBeLessThanOrEqual(act!.x);
         }
         await shot("03-submit-confirm");
         await ask.getByRole("button", { name: "Post it now" }).click();
