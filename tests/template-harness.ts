@@ -268,7 +268,13 @@ export function unacknowledged(warnings: readonly string[], acknowledged: Readon
  * to this list (pickerFieldProblems).
  */
 // Each batch adds its module's entries. Moderation's page has no channel or role Field.
-export const PICKER_FIELDS: Readonly<Record<string, Readonly<Record<string, string | null>>>> = {};
+export const PICKER_FIELDS: Readonly<Record<string, Readonly<Record<string, string | null>>>> = {
+  character: { character_chatChannels: "chatChannels", character_quietChannels: "quietChannels" },
+  roblox: {
+    roblox_linkedRole: "linkedRole", roblox_logChannel: "logChannel", roblox_rankLog: "rankLog",
+    roblox_gameChannel: "gameChannel", roblox_rankRoles: "rankRoles",
+  },
+};
 
 /** A setting as pickerFieldProblems compares it: templates/lib/core/module.ts's Setting, its kinds as plain strings. */
 export type PickerSetting = { kind: string; channelTypes?: readonly string[]; max?: number };
