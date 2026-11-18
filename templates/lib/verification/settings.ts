@@ -1,9 +1,9 @@
 // Verification's settings, as /settings shows them (in this order). Change a default here; add a setting here and read
-// it with `(await core.settings(guild)).<key>`. Some show only in some bots (index.ts's `hidden`): Hide the verify
+// it with `(await core.settings(guild)).<key>`. Some show only in some bots (hiddenKeys): Hide the verify
 // channel after with CHANNELS, the Roblox toggle with the roblox module, the Minecraft ones with GAME, the removals with
 // KICKS, and the Rules and Full rules channel without welcome (whose rules are the bot's then).
 import type { Core, SettingValues, Settings } from "../core/index.ts";
-import { DAY } from "./config.ts";
+import { CHANNELS, DAY, GAME, KICKS } from "./config.ts";
 
 const MINUTE = 60_000;
 
@@ -50,3 +50,14 @@ export const SETTINGS = {
 
 export type VerificationSettings = SettingValues<typeof SETTINGS>;
 export type VerificationCore = Core<typeof SETTINGS>;
+
+/** Shared by /settings and the dashboard, without importing the module's entry point. */
+export function hiddenKeys(core: VerificationCore): Array<keyof typeof SETTINGS> {
+  return [
+    ...(CHANNELS ? [] : ["hideVerify" as const]),
+    ...(core.module("roblox") ? [] : ["robloxRequired" as const]),
+    ...(GAME === "minecraft" ? [] : ["minecraftRequired" as const, "minecraftOnePer" as const, "minecraftNames" as const]),
+    ...(KICKS ? [] : ["removeAfter" as const, "removeMisses" as const]),
+    ...(core.module("welcome") ? ["rules" as const, "rulesChannel" as const] : []),
+  ];
+}

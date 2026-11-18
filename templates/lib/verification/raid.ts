@@ -11,6 +11,7 @@ import type { VerificationCore, VerificationSettings } from "./settings.ts";
 import { countEvents, eventCounts, getServer, pending, saveServer } from "./store.ts";
 import { buttons } from "./views.ts";
 import { denyAllAsk, staffOnly } from "./review.ts";
+import { raidEnd, raidKeep, raidOn } from "./staff.ts";
 
 const MINUTE = 60_000;
 
@@ -38,7 +39,7 @@ export async function countJoin(ctx: Ctx, core: VerificationCore, guild: string,
 }
 
 /** Start it (or keep it on), and post the alert when this started it: staff channel, else log channel, else /settings. */
-async function startRaid(ctx: Ctx, core: VerificationCore, guild: string, settings: VerificationSettings, reason: string, force: boolean, ms = settings.raidLasts): Promise<void> {
+export async function startRaid(ctx: Ctx, core: VerificationCore, guild: string, settings: VerificationSettings, reason: string, force: boolean, ms = settings.raidLasts): Promise<void> {
   if ((await core.raid.start(guild, { by: "verification", reason, ms, force })) !== "started") return;
   const channel = settings.staffChannel ?? settings.logChannel;
   if (!channel) return core.problem(guild, "raid", TEXT.raidNowhere);
@@ -46,7 +47,7 @@ async function startRaid(ctx: Ctx, core: VerificationCore, guild: string, settin
   if (posted.ok) await saveServer(ctx, guild, { alert_channel: channel, alert_message: posted.id });
 }
 
-async function alertCard(ctx: Ctx, guild: string, settings: VerificationSettings, raid: Raid): Promise<LayoutMessage> {
+export async function alertCard(ctx: Ctx, guild: string, settings: VerificationSettings, raid: Raid): Promise<LayoutMessage> {
   return card({
     color: COLORS.bad,
     text: [
@@ -99,35 +100,30 @@ export async function raidTick(timer: Timer, ctx: Ctx, core: VerificationCore): 
 /** `/verify raid state [for]`: on (for that long, or Raid mode lasts) or off. */
 export async function raidCommand(event: CommandEvent, ctx: Ctx, core: VerificationCore): Promise<void> {
   const guild = event.guild!;
-  const settings = await core.settings(guild);
   if (event.options.state === "off") {
-    await core.raid.end(guild, event.user.id);
-    await ctx.reply(privately(TEXT.raidIsOff));
+    await ctx.reply(privately((await raidEnd(ctx, core, guild, event.user)).text));
     return;
   }
+  const settings = await core.settings(guild);
   const ms = typeof event.options.for === "string" ? parseDuration(event.options.for) : settings.raidLasts;
   if (ms === null || ms < 5 * MINUTE || ms > 24 * 60 * MINUTE) {
     await ctx.reply(privately(TEXT.raidBadLength));
     return;
   }
-  await startRaid(ctx, core, guild, settings, TEXT.raidByStaff(event.user.name), true, ms);
-  const raid = await core.raid.get(guild);
-  await ctx.reply(privately(raid ? TEXT.raidOnUntil(timestamp(raid.until)) : TEXT.raidIsOff));
+  await ctx.reply(privately((await raidOn(ctx, core, guild, event.user, ms)).text));
 }
 
-/** The alert's buttons (staff only): end it (raidEnded changes the alert), keep it on for 2 hours, deny everyone waiting. */
+/** The alert's buttons: end it, keep it on for 2 hours, or open the Deny all ask. */
 export async function raidClick(event: InteractionEvent, ctx: Ctx, core: VerificationCore, action: string): Promise<void> {
   const guild = event.guild!;
-  if (!(await staffOnly(event, ctx, core))) return;
   if (action === "deny") {
+    if (!(await staffOnly(event, ctx, core))) return;
     await ctx.reply(await denyAllAsk(ctx, guild));
     return;
   }
   const raid = await core.raid.get(guild);
   const onAlert = !!event.message && event.message.id === (await getServer(ctx, guild))?.alert_message;
-  if (raid && action === "end") await core.raid.end(guild, event.user.id);
-  if (raid && action === "keep") await core.raid.start(guild, { by: "verification", reason: raid.reason, ms: 120 * MINUTE, force: true });
-  const now = await core.raid.get(guild);
-  if (onAlert && now && event.message) await ctx.discord.edit(event.message.id, await alertCard(ctx, guild, await core.settings(guild), now));
-  else if (!onAlert || !raid) await ctx.reply(privately(now ? TEXT.raidOnUntil(timestamp(now.until)) : TEXT.raidIsOff));
+  const result = action === "end" ? await raidEnd(ctx, core, guild, event.user) : await raidKeep(ctx, core, guild, event.user);
+  // raid:ended and raidKeep change the stored alert themselves.
+  if (!result.ok || !onAlert || !raid) await ctx.reply(privately(result.text));
 }

@@ -88,10 +88,10 @@ export async function pending(ctx: Ctx, guild: string, page = 0, size = 0): Prom
 }
 
 /** Turn away everyone waiting: who they were (their cards are changed after). */
-export async function denyAllPending(ctx: Ctx, guild: string, by: string, reason: string): Promise<Member[]> {
+export async function denyAllPending(ctx: Ctx, guild: string, by: string, reason: string, before: number): Promise<Member[]> {
   return ctx.sql.query<Member>(
-    "update verification_members set status = 'denied', by = ?, deny_reason = ?, at = ?, denials = denials + 1 where guild_id = ? and status = 'pending' returning *",
-    by, reason, Date.now(), guild,
+    "update verification_members set status = 'denied', by = ?, deny_reason = ?, at = ?, denials = denials + 1 where guild_id = ? and status = 'pending' and at <= ? returning *",
+    by, reason, Date.now(), guild, before,
   );
 }
 

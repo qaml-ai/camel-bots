@@ -1,0 +1,3757 @@
+{
+  "v": 1,
+  "kit": 4,
+  "id": "verification",
+  "title": {
+    "lit": "Verification"
+  },
+  "order": 20,
+  "access": "guildAdmin",
+  "refresh": "live",
+  "data": [
+    {
+      "name": "verification_overview",
+      "args": {}
+    },
+    {
+      "name": "verification_people",
+      "args": {
+        "view": {
+          "lit": "waiting"
+        },
+        "age": {
+          "lit": "any"
+        },
+        "page": {
+          "lit": 1
+        },
+        "limit": {
+          "lit": 10
+        }
+      }
+    },
+    {
+      "name": "verification_people",
+      "args": {
+        "view": {
+          "lit": "unfinished"
+        },
+        "since": {
+          "lit": "week"
+        },
+        "page": {
+          "lit": 1
+        },
+        "limit": {
+          "lit": 25
+        }
+      }
+    },
+    {
+      "name": "verification_people",
+      "args": {
+        "view": {
+          "lit": "turned"
+        },
+        "show": {
+          "lit": "denied"
+        },
+        "page": {
+          "lit": 1
+        },
+        "limit": {
+          "lit": 10
+        }
+      }
+    },
+    {
+      "name": "verification_people",
+      "args": {
+        "view": {
+          "lit": "activity"
+        },
+        "when": {
+          "lit": "day"
+        },
+        "page": {
+          "lit": 1
+        },
+        "limit": {
+          "lit": 25
+        }
+      }
+    },
+    {
+      "name": "verification_overview",
+      "args": {
+        "part": {
+          "lit": "panel"
+        }
+      }
+    },
+    {
+      "name": "verification_person",
+      "args": {
+        "member": {
+          "row": [
+            "user_id"
+          ]
+        }
+      }
+    },
+    {
+      "name": "verification_people",
+      "args": {
+        "view": {
+          "lit": "member"
+        },
+        "member": {
+          "row": [
+            "user_id"
+          ]
+        },
+        "page": {
+          "lit": 1
+        },
+        "limit": {
+          "lit": 10
+        }
+      }
+    }
+  ],
+  "methods": [
+    "verification_act",
+    "verification_settings"
+  ],
+  "configKeys": [],
+  "sourceHash": "75e22d8e4caba5e7",
+  "root": {
+    "t": "Page",
+    "p": {
+      "title": {
+        "lit": "Verification"
+      },
+      "access": {
+        "lit": "guildAdmin"
+      },
+      "refresh": {
+        "lit": "live"
+      },
+      "order": {
+        "lit": 20
+      }
+    },
+    "c": [
+      {
+        "t": "Section",
+        "p": {
+          "tone": {
+            "lit": "warning"
+          },
+          "when": {
+            "data": 0,
+            "path": [
+              "setup_line"
+            ]
+          }
+        },
+        "c": [
+          {
+            "t": "Text",
+            "p": {},
+            "c": [
+              {
+                "data": 0,
+                "path": [
+                  "setup_line"
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "t": "Section",
+        "p": {
+          "title": {
+            "lit": "Needs fixing"
+          },
+          "when": {
+            "data": 0,
+            "path": [
+              "problems"
+            ]
+          }
+        },
+        "c": [
+          {
+            "t": "List",
+            "p": {
+              "of": {
+                "data": 0,
+                "path": [
+                  "problems"
+                ]
+              }
+            },
+            "row": {
+              "t": "Section",
+              "p": {},
+              "c": [
+                {
+                  "t": "Text",
+                  "p": {},
+                  "c": [
+                    {
+                      "row": [
+                        "text"
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "t": "Text",
+                  "p": {
+                    "size": {
+                      "lit": "sm"
+                    },
+                    "tone": {
+                      "lit": "muted"
+                    },
+                    "format": {
+                      "lit": "channel"
+                    },
+                    "when": {
+                      "row": [
+                        "channel"
+                      ]
+                    }
+                  },
+                  "c": [
+                    {
+                      "row": [
+                        "channel"
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+          }
+        ]
+      },
+      {
+        "t": "Section",
+        "p": {
+          "columns": {
+            "lit": 4
+          }
+        },
+        "c": [
+          {
+            "t": "Stat",
+            "p": {
+              "label": {
+                "lit": "Waiting for staff"
+              },
+              "value": {
+                "data": 0,
+                "path": [
+                  "waiting"
+                ]
+              },
+              "format": {
+                "lit": "number"
+              },
+              "hint": {
+                "data": 0,
+                "path": [
+                  "oldest_line"
+                ]
+              }
+            }
+          },
+          {
+            "t": "Stat",
+            "p": {
+              "label": {
+                "lit": "Got in, last 24 hours"
+              },
+              "value": {
+                "data": 0,
+                "path": [
+                  "passed"
+                ]
+              },
+              "format": {
+                "lit": "number"
+              }
+            }
+          },
+          {
+            "t": "Stat",
+            "p": {
+              "label": {
+                "lit": "Didn't finish, last 7 days"
+              },
+              "value": {
+                "data": 0,
+                "path": [
+                  "unfinished"
+                ]
+              },
+              "format": {
+                "lit": "number"
+              }
+            }
+          },
+          {
+            "t": "Stat",
+            "p": {
+              "label": {
+                "lit": "Missed the check, last 24 hours"
+              },
+              "value": {
+                "data": 0,
+                "path": [
+                  "missed"
+                ]
+              },
+              "format": {
+                "lit": "number"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "t": "Text",
+        "p": {
+          "size": {
+            "lit": "sm"
+          },
+          "tone": {
+            "lit": "muted"
+          },
+          "when": {
+            "data": 0,
+            "path": [
+              "help_line"
+            ]
+          }
+        },
+        "c": [
+          {
+            "data": 0,
+            "path": [
+              "help_line"
+            ]
+          }
+        ]
+      },
+      {
+        "t": "Section",
+        "p": {
+          "title": {
+            "lit": "Raid mode is on"
+          },
+          "tone": {
+            "lit": "danger"
+          },
+          "when": {
+            "data": 0,
+            "path": [
+              "raid"
+            ]
+          }
+        },
+        "c": [
+          {
+            "t": "Text",
+            "p": {},
+            "c": [
+              {
+                "data": 0,
+                "path": [
+                  "raid",
+                  "started_line"
+                ]
+              }
+            ]
+          },
+          {
+            "t": "Text",
+            "p": {},
+            "c": [
+              {
+                "data": 0,
+                "path": [
+                  "raid",
+                  "mode_line"
+                ]
+              }
+            ]
+          },
+          {
+            "t": "Text",
+            "p": {},
+            "c": [
+              {
+                "data": 0,
+                "path": [
+                  "raid",
+                  "ends_line"
+                ]
+              }
+            ]
+          },
+          {
+            "t": "Button",
+            "p": {
+              "action": {
+                "lit": "verification_act"
+              },
+              "args": {
+                "args": {
+                  "action": {
+                    "lit": "raid_end"
+                  }
+                }
+              },
+              "label": {
+                "lit": "End raid mode"
+              },
+              "confirm": {
+                "lit": "This ends raid mode for every module of the bot."
+              }
+            },
+            "c": [
+              {
+                "t": "Text",
+                "p": {
+                  "title": {
+                    "lit": true
+                  }
+                },
+                "c": [
+                  {
+                    "lit": "End raid mode?"
+                  }
+                ]
+              },
+              {
+                "t": "Text",
+                "p": {},
+                "c": [
+                  {
+                    "lit": "Checks go back to normal. Anyone waiting for staff stays in Waiting."
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "t": "Button",
+            "p": {
+              "action": {
+                "lit": "verification_act"
+              },
+              "args": {
+                "args": {
+                  "action": {
+                    "lit": "raid_keep"
+                  }
+                }
+              },
+              "label": {
+                "lit": "Keep it on for 2 hours"
+              },
+              "confirm": {
+                "lit": "This keeps raid mode on for every module of the bot."
+              }
+            },
+            "c": [
+              {
+                "t": "Text",
+                "p": {
+                  "title": {
+                    "lit": true
+                  }
+                },
+                "c": [
+                  {
+                    "lit": "Keep raid mode on for 2 hours?"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "t": "Button",
+            "p": {
+              "action": {
+                "lit": "verification_act"
+              },
+              "args": {
+                "args": {
+                  "action": {
+                    "lit": "deny_all"
+                  },
+                  "before": {
+                    "data": 0,
+                    "path": [
+                      "newest_wait_at"
+                    ]
+                  }
+                }
+              },
+              "label": {
+                "lit": "Deny everyone waiting"
+              },
+              "tone": {
+                "lit": "danger"
+              },
+              "when": {
+                "data": 0,
+                "path": [
+                  "raid",
+                  "can_deny_all"
+                ]
+              },
+              "confirm": {
+                "lit": "They can press Verify and try again later."
+              }
+            },
+            "c": [
+              {
+                "t": "Text",
+                "p": {
+                  "title": {
+                    "lit": true
+                  }
+                },
+                "c": [
+                  {
+                    "data": 0,
+                    "path": [
+                      "deny_all_title"
+                    ]
+                  }
+                ]
+              },
+              {
+                "t": "Text",
+                "p": {},
+                "c": [
+                  {
+                    "data": 0,
+                    "path": [
+                      "deny_all_line"
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "t": "Section",
+        "p": {
+          "when": {
+            "data": 0,
+            "path": [
+              "quiet"
+            ]
+          }
+        },
+        "c": [
+          {
+            "t": "Progress",
+            "p": {
+              "label": {
+                "lit": "New accounts verifying, last 2 minutes"
+              },
+              "value": {
+                "data": 0,
+                "path": [
+                  "quiet",
+                  "young"
+                ]
+              },
+              "max": {
+                "data": 0,
+                "path": [
+                  "quiet",
+                  "raid_at"
+                ]
+              },
+              "hint": {
+                "data": 0,
+                "path": [
+                  "quiet",
+                  "hint_line"
+                ]
+              },
+              "when": {
+                "data": 0,
+                "path": [
+                  "quiet",
+                  "raid_at"
+                ]
+              }
+            }
+          },
+          {
+            "t": "Text",
+            "p": {
+              "size": {
+                "lit": "sm"
+              },
+              "tone": {
+                "lit": "muted"
+              },
+              "when": {
+                "data": 0,
+                "path": [
+                  "quiet",
+                  "manual_line"
+                ]
+              }
+            },
+            "c": [
+              {
+                "data": 0,
+                "path": [
+                  "quiet",
+                  "manual_line"
+                ]
+              }
+            ]
+          },
+          {
+            "t": "Button",
+            "p": {
+              "action": {
+                "lit": "verification_act"
+              },
+              "args": {
+                "args": {
+                  "action": {
+                    "lit": "raid_on"
+                  }
+                }
+              },
+              "label": {
+                "lit": "Turn on raid mode"
+              },
+              "when": {
+                "data": 0,
+                "path": [
+                  "quiet",
+                  "can_start"
+                ]
+              },
+              "confirm": {
+                "lit": "Raid mode is for every module of the bot, until it ends."
+              }
+            },
+            "c": [
+              {
+                "t": "Text",
+                "p": {
+                  "title": {
+                    "lit": true
+                  }
+                },
+                "c": [
+                  {
+                    "lit": "Turn on raid mode?"
+                  }
+                ]
+              },
+              {
+                "t": "Text",
+                "p": {},
+                "c": [
+                  {
+                    "data": 0,
+                    "path": [
+                      "quiet",
+                      "start_line"
+                    ]
+                  }
+                ]
+              },
+              {
+                "t": "Field",
+                "p": {
+                  "name": {
+                    "lit": "verification_raidFor"
+                  },
+                  "label": {
+                    "lit": "For how long"
+                  },
+                  "type": {
+                    "lit": "duration"
+                  },
+                  "min": {
+                    "lit": 300000
+                  },
+                  "max": {
+                    "lit": 86400000
+                  },
+                  "required": {
+                    "lit": true
+                  },
+                  "default": {
+                    "data": 0,
+                    "path": [
+                      "settings",
+                      "verification_raidLasts"
+                    ]
+                  }
+                }
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "t": "Tabs",
+        "p": {},
+        "c": [
+          {
+            "t": "Tab",
+            "p": {
+              "title": {
+                "lit": "Waiting"
+              },
+              "count": {
+                "data": 0,
+                "path": [
+                  "waiting"
+                ]
+              }
+            },
+            "c": [
+              {
+                "t": "Text",
+                "p": {
+                  "tone": {
+                    "lit": "muted"
+                  }
+                },
+                "c": [
+                  {
+                    "lit": "Who waits for staff, oldest first. Approve or deny each one."
+                  }
+                ]
+              },
+              {
+                "t": "List",
+                "p": {
+                  "of": {
+                    "data": 1,
+                    "path": [
+                      "rows"
+                    ]
+                  },
+                  "paged": {
+                    "lit": true
+                  },
+                  "limit": {
+                    "lit": 10
+                  },
+                  "opens": {
+                    "lit": "person"
+                  },
+                  "search": {
+                    "lit": "Search by name or ID"
+                  },
+                  "filters": {
+                    "lit": [
+                      {
+                        "name": "age",
+                        "label": "Account age",
+                        "choices": [
+                          {
+                            "label": "Any age",
+                            "value": "any"
+                          },
+                          {
+                            "label": "Under a day",
+                            "value": "day"
+                          },
+                          {
+                            "label": "Under 7 days",
+                            "value": "week"
+                          },
+                          {
+                            "label": "Under 30 days",
+                            "value": "month"
+                          },
+                          {
+                            "label": "30 days or older",
+                            "value": "older"
+                          }
+                        ]
+                      }
+                    ]
+                  },
+                  "empty": {
+                    "lit": "Nobody is waiting for staff."
+                  }
+                },
+                "row": {
+                  "t": "Section",
+                  "p": {},
+                  "c": [
+                    {
+                      "t": "Person",
+                      "p": {
+                        "name": {
+                          "row": [
+                            "name"
+                          ]
+                        },
+                        "avatar": {
+                          "row": [
+                            "avatar"
+                          ]
+                        },
+                        "time": {
+                          "row": [
+                            "at"
+                          ]
+                        }
+                      }
+                    },
+                    {
+                      "t": "Tag",
+                      "p": {
+                        "text": {
+                          "row": [
+                            "tag"
+                          ]
+                        },
+                        "tone": {
+                          "row": [
+                            "tone"
+                          ]
+                        },
+                        "when": {
+                          "row": [
+                            "tag"
+                          ]
+                        }
+                      }
+                    },
+                    {
+                      "t": "Text",
+                      "p": {
+                        "size": {
+                          "lit": "sm"
+                        },
+                        "tone": {
+                          "lit": "muted"
+                        }
+                      },
+                      "c": [
+                        {
+                          "row": [
+                            "account_line"
+                          ]
+                        }
+                      ]
+                    },
+                    {
+                      "t": "Text",
+                      "p": {
+                        "size": {
+                          "lit": "sm"
+                        },
+                        "tone": {
+                          "lit": "muted"
+                        },
+                        "when": {
+                          "row": [
+                            "why_line"
+                          ]
+                        }
+                      },
+                      "c": [
+                        {
+                          "row": [
+                            "why_line"
+                          ]
+                        }
+                      ]
+                    },
+                    {
+                      "t": "Text",
+                      "p": {
+                        "quote": {
+                          "lit": true
+                        },
+                        "when": {
+                          "row": [
+                            "answer"
+                          ]
+                        }
+                      },
+                      "c": [
+                        {
+                          "row": [
+                            "answer"
+                          ]
+                        }
+                      ]
+                    },
+                    {
+                      "t": "Text",
+                      "p": {
+                        "size": {
+                          "lit": "sm"
+                        },
+                        "tone": {
+                          "lit": "muted"
+                        },
+                        "when": {
+                          "row": [
+                            "signals_line"
+                          ]
+                        }
+                      },
+                      "c": [
+                        {
+                          "row": [
+                            "signals_line"
+                          ]
+                        }
+                      ]
+                    },
+                    {
+                      "t": "Text",
+                      "p": {
+                        "size": {
+                          "lit": "sm"
+                        },
+                        "tone": {
+                          "lit": "muted"
+                        },
+                        "when": {
+                          "row": [
+                            "roblox_line"
+                          ]
+                        }
+                      },
+                      "c": [
+                        {
+                          "row": [
+                            "roblox_line"
+                          ]
+                        }
+                      ]
+                    },
+                    {
+                      "t": "Button",
+                      "p": {
+                        "action": {
+                          "lit": "verification_act"
+                        },
+                        "args": {
+                          "args": {
+                            "action": {
+                              "lit": "approve"
+                            },
+                            "member": {
+                              "row": [
+                                "user_id"
+                              ]
+                            }
+                          }
+                        },
+                        "label": {
+                          "lit": "Approve"
+                        },
+                        "when": {
+                          "row": [
+                            "can_approve"
+                          ]
+                        }
+                      }
+                    },
+                    {
+                      "t": "Button",
+                      "p": {
+                        "action": {
+                          "lit": "verification_act"
+                        },
+                        "args": {
+                          "args": {
+                            "action": {
+                              "lit": "deny"
+                            },
+                            "member": {
+                              "row": [
+                                "user_id"
+                              ]
+                            }
+                          }
+                        },
+                        "label": {
+                          "lit": "Deny"
+                        },
+                        "tone": {
+                          "lit": "danger"
+                        },
+                        "when": {
+                          "row": [
+                            "can_deny"
+                          ]
+                        },
+                        "confirm": {
+                          "lit": "They see your reason the next time they press Verify."
+                        }
+                      },
+                      "c": [
+                        {
+                          "t": "Text",
+                          "p": {
+                            "title": {
+                              "lit": true
+                            }
+                          },
+                          "c": [
+                            {
+                              "lit": "Turn "
+                            },
+                            {
+                              "row": [
+                                "name"
+                              ]
+                            },
+                            {
+                              "lit": " away?"
+                            }
+                          ]
+                        },
+                        {
+                          "t": "Field",
+                          "p": {
+                            "name": {
+                              "lit": "reason"
+                            },
+                            "label": {
+                              "lit": "Reason (they'll see it)"
+                            },
+                            "type": {
+                              "lit": "text"
+                            },
+                            "multiline": {
+                              "lit": true
+                            },
+                            "max": {
+                              "lit": 200
+                            }
+                          }
+                        },
+                        {
+                          "t": "Field",
+                          "p": {
+                            "name": {
+                              "lit": "remove"
+                            },
+                            "label": {
+                              "lit": "Also remove them from the server"
+                            },
+                            "type": {
+                              "lit": "boolean"
+                            },
+                            "when": {
+                              "row": [
+                                "can_kick"
+                              ]
+                            },
+                            "hint": {
+                              "lit": "Someone removed gets no ping."
+                            }
+                          }
+                        }
+                      ]
+                    }
+                  ]
+                }
+              },
+              {
+                "t": "Button",
+                "p": {
+                  "action": {
+                    "lit": "verification_act"
+                  },
+                  "args": {
+                    "args": {
+                      "action": {
+                        "lit": "deny_all"
+                      },
+                      "before": {
+                        "data": 0,
+                        "path": [
+                          "newest_wait_at"
+                        ]
+                      }
+                    }
+                  },
+                  "label": {
+                    "data": 0,
+                    "path": [
+                      "deny_all_label"
+                    ]
+                  },
+                  "tone": {
+                    "lit": "danger"
+                  },
+                  "when": {
+                    "data": 0,
+                    "path": [
+                      "deny_all_label"
+                    ]
+                  },
+                  "confirm": {
+                    "lit": "They can press Verify and try again later."
+                  }
+                },
+                "c": [
+                  {
+                    "t": "Text",
+                    "p": {
+                      "title": {
+                        "lit": true
+                      }
+                    },
+                    "c": [
+                      {
+                        "data": 0,
+                        "path": [
+                          "deny_all_title"
+                        ]
+                      }
+                    ]
+                  },
+                  {
+                    "t": "Text",
+                    "p": {},
+                    "c": [
+                      {
+                        "data": 0,
+                        "path": [
+                          "deny_all_line"
+                        ]
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "t": "Tab",
+            "p": {
+              "title": {
+                "lit": "Didn't finish"
+              }
+            },
+            "c": [
+              {
+                "t": "Text",
+                "p": {
+                  "tone": {
+                    "lit": "muted"
+                  }
+                },
+                "c": [
+                  {
+                    "lit": "People who pressed Verify and stopped part-way, and where they stopped."
+                  }
+                ]
+              },
+              {
+                "t": "Table",
+                "p": {
+                  "of": {
+                    "data": 2,
+                    "path": [
+                      "rows"
+                    ]
+                  },
+                  "paged": {
+                    "lit": true
+                  },
+                  "limit": {
+                    "lit": 25
+                  },
+                  "opens": {
+                    "lit": "person"
+                  },
+                  "search": {
+                    "lit": "Search by name or ID"
+                  },
+                  "filters": {
+                    "lit": [
+                      {
+                        "name": "since",
+                        "label": "Pressed Verify",
+                        "choices": [
+                          {
+                            "label": "In the last 7 days",
+                            "value": "week"
+                          },
+                          {
+                            "label": "In the last 24 hours",
+                            "value": "day"
+                          },
+                          {
+                            "label": "In the last 30 days",
+                            "value": "month"
+                          },
+                          {
+                            "label": "In the last 90 days",
+                            "value": "quarter"
+                          }
+                        ]
+                      },
+                      {
+                        "name": "step",
+                        "label": "Stopped at",
+                        "choices": "steps"
+                      }
+                    ]
+                  },
+                  "columns": {
+                    "lit": [
+                      {
+                        "key": "name",
+                        "label": "Member",
+                        "avatar": "avatar"
+                      },
+                      {
+                        "key": "step_name",
+                        "label": "Stopped at"
+                      },
+                      {
+                        "key": "at",
+                        "label": "Pressed Verify",
+                        "format": "relative"
+                      },
+                      {
+                        "key": "account_age",
+                        "label": "Account age"
+                      },
+                      {
+                        "key": "misses",
+                        "label": "Misses, 24 hours",
+                        "format": "number"
+                      }
+                    ]
+                  },
+                  "empty": {
+                    "lit": "Nobody stopped part-way in this time."
+                  }
+                }
+              },
+              {
+                "t": "Text",
+                "p": {
+                  "size": {
+                    "lit": "sm"
+                  },
+                  "tone": {
+                    "lit": "muted"
+                  },
+                  "when": {
+                    "data": 0,
+                    "path": [
+                      "never_line"
+                    ]
+                  }
+                },
+                "c": [
+                  {
+                    "data": 0,
+                    "path": [
+                      "never_line"
+                    ]
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "t": "Tab",
+            "p": {
+              "title": {
+                "lit": "Turned away"
+              }
+            },
+            "c": [
+              {
+                "t": "Text",
+                "p": {
+                  "tone": {
+                    "lit": "muted"
+                  }
+                },
+                "c": [
+                  {
+                    "lit": "Who staff turned away, or took verification from. Reset lets them try again."
+                  }
+                ]
+              },
+              {
+                "t": "List",
+                "p": {
+                  "of": {
+                    "data": 3,
+                    "path": [
+                      "rows"
+                    ]
+                  },
+                  "paged": {
+                    "lit": true
+                  },
+                  "limit": {
+                    "lit": 10
+                  },
+                  "opens": {
+                    "lit": "person"
+                  },
+                  "search": {
+                    "lit": "Search by name or ID"
+                  },
+                  "filters": {
+                    "lit": [
+                      {
+                        "name": "show",
+                        "label": "Show",
+                        "choices": [
+                          {
+                            "label": "Turned away",
+                            "value": "denied"
+                          },
+                          {
+                            "label": "Verification removed",
+                            "value": "removed"
+                          }
+                        ]
+                      }
+                    ]
+                  },
+                  "empty": {
+                    "lit": "Nobody to show."
+                  }
+                },
+                "row": {
+                  "t": "Section",
+                  "p": {},
+                  "c": [
+                    {
+                      "t": "Person",
+                      "p": {
+                        "name": {
+                          "row": [
+                            "name"
+                          ]
+                        },
+                        "avatar": {
+                          "row": [
+                            "avatar"
+                          ]
+                        },
+                        "time": {
+                          "row": [
+                            "at"
+                          ]
+                        }
+                      }
+                    },
+                    {
+                      "t": "Tag",
+                      "p": {
+                        "text": {
+                          "row": [
+                            "tag"
+                          ]
+                        },
+                        "tone": {
+                          "row": [
+                            "tone"
+                          ]
+                        },
+                        "when": {
+                          "row": [
+                            "tag"
+                          ]
+                        }
+                      }
+                    },
+                    {
+                      "t": "Text",
+                      "p": {
+                        "size": {
+                          "lit": "sm"
+                        },
+                        "tone": {
+                          "lit": "muted"
+                        }
+                      },
+                      "c": [
+                        {
+                          "row": [
+                            "by_line"
+                          ]
+                        }
+                      ]
+                    },
+                    {
+                      "t": "Text",
+                      "p": {
+                        "quote": {
+                          "lit": true
+                        },
+                        "when": {
+                          "row": [
+                            "deny_reason"
+                          ]
+                        }
+                      },
+                      "c": [
+                        {
+                          "row": [
+                            "deny_reason"
+                          ]
+                        }
+                      ]
+                    },
+                    {
+                      "t": "Text",
+                      "p": {
+                        "size": {
+                          "lit": "sm"
+                        },
+                        "tone": {
+                          "lit": "muted"
+                        },
+                        "when": {
+                          "row": [
+                            "denials_line"
+                          ]
+                        }
+                      },
+                      "c": [
+                        {
+                          "row": [
+                            "denials_line"
+                          ]
+                        }
+                      ]
+                    },
+                    {
+                      "t": "Button",
+                      "p": {
+                        "action": {
+                          "lit": "verification_act"
+                        },
+                        "args": {
+                          "args": {
+                            "action": {
+                              "lit": "reset"
+                            },
+                            "member": {
+                              "row": [
+                                "user_id"
+                              ]
+                            }
+                          }
+                        },
+                        "label": {
+                          "lit": "Reset"
+                        },
+                        "when": {
+                          "row": [
+                            "can_reset"
+                          ]
+                        },
+                        "confirm": {
+                          "lit": "Their misses, breaks and any denial are cleared, so they can press Verify and try again."
+                        }
+                      },
+                      "c": [
+                        {
+                          "t": "Text",
+                          "p": {
+                            "title": {
+                              "lit": true
+                            }
+                          },
+                          "c": [
+                            {
+                              "lit": "Reset "
+                            },
+                            {
+                              "row": [
+                                "name"
+                              ]
+                            },
+                            {
+                              "lit": "?"
+                            }
+                          ]
+                        }
+                      ]
+                    }
+                  ]
+                }
+              }
+            ]
+          },
+          {
+            "t": "Tab",
+            "p": {
+              "title": {
+                "lit": "Activity"
+              }
+            },
+            "c": [
+              {
+                "t": "Chart",
+                "p": {
+                  "of": {
+                    "data": 0,
+                    "path": [
+                      "days"
+                    ]
+                  },
+                  "kind": {
+                    "lit": "bar"
+                  },
+                  "x": {
+                    "lit": "day"
+                  },
+                  "y": {
+                    "lit": [
+                      "passed",
+                      "waited",
+                      "missed"
+                    ]
+                  },
+                  "stacked": {
+                    "lit": true
+                  },
+                  "names": {
+                    "lit": {
+                      "passed": "Got in",
+                      "waited": "Waited for staff",
+                      "missed": "Missed"
+                    }
+                  },
+                  "label": {
+                    "lit": "People a day, the last 14 days"
+                  }
+                }
+              },
+              {
+                "t": "Table",
+                "p": {
+                  "of": {
+                    "data": 4,
+                    "path": [
+                      "rows"
+                    ]
+                  },
+                  "paged": {
+                    "lit": true
+                  },
+                  "limit": {
+                    "lit": 25
+                  },
+                  "opens": {
+                    "lit": "person"
+                  },
+                  "search": {
+                    "lit": "Search by name or ID"
+                  },
+                  "filters": {
+                    "lit": [
+                      {
+                        "name": "what",
+                        "label": "What",
+                        "choices": "whats"
+                      },
+                      {
+                        "name": "when",
+                        "label": "When",
+                        "choices": [
+                          {
+                            "label": "Last 24 hours",
+                            "value": "day"
+                          },
+                          {
+                            "label": "Last 7 days",
+                            "value": "week"
+                          },
+                          {
+                            "label": "Last 30 days",
+                            "value": "month"
+                          }
+                        ]
+                      }
+                    ]
+                  },
+                  "columns": {
+                    "lit": [
+                      {
+                        "key": "name",
+                        "label": "Member",
+                        "avatar": "avatar"
+                      },
+                      {
+                        "key": "what",
+                        "label": "What",
+                        "tag": "tone"
+                      },
+                      {
+                        "key": "at",
+                        "label": "When",
+                        "format": "relative"
+                      },
+                      {
+                        "key": "line",
+                        "label": "Details"
+                      }
+                    ]
+                  },
+                  "empty": {
+                    "lit": "Nothing happened in this time."
+                  }
+                }
+              }
+            ]
+          },
+          {
+            "t": "Tab",
+            "p": {
+              "title": {
+                "lit": "Settings"
+              }
+            },
+            "c": [
+              {
+                "t": "Text",
+                "p": {
+                  "tone": {
+                    "lit": "muted"
+                  }
+                },
+                "c": [
+                  {
+                    "lit": "The same settings as /settings in Discord. Each part saves on its own."
+                  }
+                ]
+              },
+              {
+                "t": "Section",
+                "p": {
+                  "title": {
+                    "lit": "The check"
+                  }
+                },
+                "c": [
+                  {
+                    "t": "Form",
+                    "p": {
+                      "action": {
+                        "lit": "verification_settings"
+                      },
+                      "args": {
+                        "args": {
+                          "part": {
+                            "lit": "check"
+                          }
+                        }
+                      },
+                      "submit": {
+                        "lit": "Save"
+                      }
+                    },
+                    "c": [
+                      {
+                        "t": "Field",
+                        "p": {
+                          "name": {
+                            "lit": "challenge"
+                          },
+                          "label": {
+                            "lit": "Challenge"
+                          },
+                          "type": {
+                            "lit": "select"
+                          },
+                          "default": {
+                            "data": 0,
+                            "path": [
+                              "settings",
+                              "challenge"
+                            ]
+                          },
+                          "choices": {
+                            "lit": [
+                              {
+                                "label": "Tap the emoji",
+                                "value": "emoji"
+                              },
+                              {
+                                "label": "Just press Verify",
+                                "value": "button"
+                              },
+                              {
+                                "label": "Answer the question",
+                                "value": "question"
+                              }
+                            ]
+                          },
+                          "hint": {
+                            "lit": "Two taps stop scripts that only press buttons, and bother nobody."
+                          }
+                        }
+                      },
+                      {
+                        "t": "Field",
+                        "p": {
+                          "name": {
+                            "lit": "question"
+                          },
+                          "label": {
+                            "lit": "Question"
+                          },
+                          "type": {
+                            "lit": "text"
+                          },
+                          "max": {
+                            "lit": 200
+                          },
+                          "default": {
+                            "data": 0,
+                            "path": [
+                              "settings",
+                              "question"
+                            ]
+                          },
+                          "hint": {
+                            "lit": "Easy for a person, useful for staff to read, hard for a script."
+                          }
+                        }
+                      },
+                      {
+                        "t": "Field",
+                        "p": {
+                          "name": {
+                            "lit": "goodAnswer"
+                          },
+                          "label": {
+                            "lit": "What counts as a good answer"
+                          },
+                          "type": {
+                            "lit": "text"
+                          },
+                          "max": {
+                            "lit": 300
+                          },
+                          "default": {
+                            "data": 0,
+                            "path": [
+                              "settings",
+                              "goodAnswer"
+                            ]
+                          },
+                          "hint": {
+                            "lit": "Empty means any real answer. For example, “It mentions Minecraft.”"
+                          }
+                        }
+                      },
+                      {
+                        "t": "Field",
+                        "p": {
+                          "name": {
+                            "lit": "verification_newAccounts"
+                          },
+                          "label": {
+                            "lit": "New accounts"
+                          },
+                          "type": {
+                            "lit": "duration"
+                          },
+                          "min": {
+                            "lit": 0
+                          },
+                          "max": {
+                            "lit": 31536000000
+                          },
+                          "required": {
+                            "lit": true
+                          },
+                          "default": {
+                            "data": 0,
+                            "path": [
+                              "settings",
+                              "verification_newAccounts"
+                            ]
+                          },
+                          "hint": {
+                            "lit": "Accounts younger than this also answer the question. 0 means never."
+                          }
+                        }
+                      },
+                      {
+                        "t": "Field",
+                        "p": {
+                          "name": {
+                            "lit": "checkNames"
+                          },
+                          "label": {
+                            "lit": "Check names"
+                          },
+                          "type": {
+                            "lit": "boolean"
+                          },
+                          "default": {
+                            "data": 0,
+                            "path": [
+                              "settings",
+                              "checkNames"
+                            ]
+                          },
+                          "hint": {
+                            "lit": "Names that pretend to be staff or advertise go to staff."
+                          }
+                        }
+                      },
+                      {
+                        "t": "Field",
+                        "p": {
+                          "name": {
+                            "lit": "agreeRules"
+                          },
+                          "label": {
+                            "lit": "Agree to the rules"
+                          },
+                          "type": {
+                            "lit": "boolean"
+                          },
+                          "default": {
+                            "data": 0,
+                            "path": [
+                              "settings",
+                              "agreeRules"
+                            ]
+                          },
+                          "hint": {
+                            "lit": "The check doubles as agreeing to the rules."
+                          }
+                        }
+                      }
+                    ]
+                  }
+                ]
+              },
+              {
+                "t": "Section",
+                "p": {
+                  "title": {
+                    "lit": "Rules"
+                  },
+                  "unless": {
+                    "data": 0,
+                    "path": [
+                      "welcome_on"
+                    ]
+                  }
+                },
+                "c": [
+                  {
+                    "t": "Form",
+                    "p": {
+                      "action": {
+                        "lit": "verification_settings"
+                      },
+                      "args": {
+                        "args": {
+                          "part": {
+                            "lit": "rules"
+                          }
+                        }
+                      },
+                      "submit": {
+                        "lit": "Save"
+                      }
+                    },
+                    "c": [
+                      {
+                        "t": "Field",
+                        "p": {
+                          "name": {
+                            "lit": "rules"
+                          },
+                          "label": {
+                            "lit": "Rules"
+                          },
+                          "type": {
+                            "lit": "text"
+                          },
+                          "multiline": {
+                            "lit": true
+                          },
+                          "max": {
+                            "lit": 1000
+                          },
+                          "default": {
+                            "data": 0,
+                            "path": [
+                              "settings",
+                              "rules"
+                            ]
+                          },
+                          "hint": {
+                            "lit": "Shown in the check when Agree to the rules is on."
+                          }
+                        }
+                      },
+                      {
+                        "t": "Field",
+                        "p": {
+                          "name": {
+                            "lit": "verification_rulesChannel"
+                          },
+                          "label": {
+                            "lit": "Full rules channel"
+                          },
+                          "type": {
+                            "lit": "channel"
+                          },
+                          "default": {
+                            "data": 0,
+                            "path": [
+                              "settings",
+                              "verification_rulesChannel"
+                            ]
+                          },
+                          "hint": {
+                            "lit": "Linked under the rules."
+                          }
+                        }
+                      }
+                    ]
+                  }
+                ]
+              },
+              {
+                "t": "Section",
+                "p": {
+                  "title": {
+                    "lit": "Staff review"
+                  }
+                },
+                "c": [
+                  {
+                    "t": "Form",
+                    "p": {
+                      "action": {
+                        "lit": "verification_settings"
+                      },
+                      "args": {
+                        "args": {
+                          "part": {
+                            "lit": "staff"
+                          }
+                        }
+                      },
+                      "submit": {
+                        "lit": "Save"
+                      }
+                    },
+                    "c": [
+                      {
+                        "t": "Field",
+                        "p": {
+                          "name": {
+                            "lit": "review"
+                          },
+                          "label": {
+                            "lit": "Staff review"
+                          },
+                          "type": {
+                            "lit": "select"
+                          },
+                          "default": {
+                            "data": 0,
+                            "path": [
+                              "settings",
+                              "review"
+                            ]
+                          },
+                          "choices": {
+                            "lit": [
+                              {
+                                "label": "When the checks aren't sure",
+                                "value": "unsure"
+                              },
+                              {
+                                "label": "Never",
+                                "value": "never"
+                              },
+                              {
+                                "label": "Everyone",
+                                "value": "everyone"
+                              }
+                            ]
+                          },
+                          "hint": {
+                            "lit": "A person looks at the unclear cases only."
+                          }
+                        }
+                      },
+                      {
+                        "t": "Field",
+                        "p": {
+                          "name": {
+                            "lit": "verification_staffYounger"
+                          },
+                          "label": {
+                            "lit": "Staff check accounts younger than"
+                          },
+                          "type": {
+                            "lit": "duration"
+                          },
+                          "min": {
+                            "lit": 0
+                          },
+                          "max": {
+                            "lit": 31536000000
+                          },
+                          "required": {
+                            "lit": true
+                          },
+                          "default": {
+                            "data": 0,
+                            "path": [
+                              "settings",
+                              "verification_staffYounger"
+                            ]
+                          },
+                          "hint": {
+                            "lit": "Holds brand-new accounts for staff. 0 means off."
+                          }
+                        }
+                      },
+                      {
+                        "t": "Field",
+                        "p": {
+                          "name": {
+                            "lit": "verification_staffChannel"
+                          },
+                          "label": {
+                            "lit": "Staff channel"
+                          },
+                          "type": {
+                            "lit": "channel"
+                          },
+                          "channelTypes": {
+                            "lit": [
+                              "text"
+                            ]
+                          },
+                          "default": {
+                            "data": 0,
+                            "path": [
+                              "settings",
+                              "verification_staffChannel"
+                            ]
+                          },
+                          "hint": {
+                            "lit": "Reviews and raid alerts."
+                          }
+                        }
+                      },
+                      {
+                        "t": "Field",
+                        "p": {
+                          "name": {
+                            "lit": "verification_staffRoles"
+                          },
+                          "label": {
+                            "lit": "Staff roles"
+                          },
+                          "type": {
+                            "lit": "role"
+                          },
+                          "multiple": {
+                            "lit": true
+                          },
+                          "max": {
+                            "lit": 25
+                          },
+                          "default": {
+                            "data": 0,
+                            "path": [
+                              "settings",
+                              "verification_staffRoles"
+                            ]
+                          },
+                          "hint": {
+                            "lit": "Who may let people in from the cards. Shared by the whole bot."
+                          }
+                        }
+                      },
+                      {
+                        "t": "Field",
+                        "p": {
+                          "name": {
+                            "lit": "verification_logChannel"
+                          },
+                          "label": {
+                            "lit": "Log channel"
+                          },
+                          "type": {
+                            "lit": "channel"
+                          },
+                          "channelTypes": {
+                            "lit": [
+                              "text"
+                            ]
+                          },
+                          "default": {
+                            "data": 0,
+                            "path": [
+                              "settings",
+                              "verification_logChannel"
+                            ]
+                          },
+                          "hint": {
+                            "lit": "Every pass, miss and decision."
+                          }
+                        }
+                      }
+                    ]
+                  }
+                ]
+              },
+              {
+                "t": "Section",
+                "p": {
+                  "title": {
+                    "lit": "Roles"
+                  }
+                },
+                "c": [
+                  {
+                    "t": "Form",
+                    "p": {
+                      "action": {
+                        "lit": "verification_settings"
+                      },
+                      "args": {
+                        "args": {
+                          "part": {
+                            "lit": "roles"
+                          }
+                        }
+                      },
+                      "submit": {
+                        "lit": "Save"
+                      }
+                    },
+                    "c": [
+                      {
+                        "t": "Field",
+                        "p": {
+                          "name": {
+                            "lit": "verification_verifiedRole"
+                          },
+                          "label": {
+                            "lit": "Verified role"
+                          },
+                          "type": {
+                            "lit": "role"
+                          },
+                          "default": {
+                            "data": 0,
+                            "path": [
+                              "settings",
+                              "verification_verifiedRole"
+                            ]
+                          },
+                          "hint": {
+                            "lit": "Opens the server. Passing gives it. A role the server already uses works too."
+                          }
+                        }
+                      },
+                      {
+                        "t": "Field",
+                        "p": {
+                          "name": {
+                            "lit": "verification_alsoGive"
+                          },
+                          "label": {
+                            "lit": "Also give"
+                          },
+                          "type": {
+                            "lit": "role"
+                          },
+                          "multiple": {
+                            "lit": true
+                          },
+                          "max": {
+                            "lit": 5
+                          },
+                          "default": {
+                            "data": 0,
+                            "path": [
+                              "settings",
+                              "verification_alsoGive"
+                            ]
+                          },
+                          "hint": {
+                            "lit": "More roles for people who pass, like a Member role."
+                          }
+                        }
+                      },
+                      {
+                        "t": "Field",
+                        "p": {
+                          "name": {
+                            "lit": "verification_unverifiedRole"
+                          },
+                          "label": {
+                            "lit": "Unverified role"
+                          },
+                          "type": {
+                            "lit": "role"
+                          },
+                          "default": {
+                            "data": 0,
+                            "path": [
+                              "settings",
+                              "verification_unverifiedRole"
+                            ]
+                          },
+                          "hint": {
+                            "lit": "For servers that gate with one. Taken when people pass."
+                          }
+                        }
+                      }
+                    ]
+                  }
+                ]
+              },
+              {
+                "t": "Section",
+                "p": {
+                  "title": {
+                    "lit": "The Verify button"
+                  }
+                },
+                "c": [
+                  {
+                    "t": "Form",
+                    "p": {
+                      "action": {
+                        "lit": "verification_settings"
+                      },
+                      "args": {
+                        "args": {
+                          "part": {
+                            "lit": "panel"
+                          }
+                        }
+                      },
+                      "submit": {
+                        "lit": "Save"
+                      }
+                    },
+                    "c": [
+                      {
+                        "t": "Field",
+                        "p": {
+                          "name": {
+                            "lit": "panelMessage"
+                          },
+                          "label": {
+                            "lit": "Panel message"
+                          },
+                          "type": {
+                            "lit": "text"
+                          },
+                          "multiline": {
+                            "lit": true
+                          },
+                          "max": {
+                            "lit": 1000
+                          },
+                          "default": {
+                            "data": 0,
+                            "path": [
+                              "settings",
+                              "panelMessage"
+                            ]
+                          },
+                          "hint": {
+                            "lit": "{server} is the server's name. The panel in Discord changes when you save."
+                          }
+                        }
+                      },
+                      {
+                        "t": "Message",
+                        "p": {
+                          "of": {
+                            "data": 5,
+                            "path": [
+                              "panel"
+                            ]
+                          },
+                          "live": {
+                            "lit": true
+                          }
+                        }
+                      }
+                    ]
+                  },
+                  {
+                    "t": "Form",
+                    "p": {
+                      "action": {
+                        "lit": "verification_settings"
+                      },
+                      "args": {
+                        "args": {
+                          "part": {
+                            "lit": "arrival"
+                          }
+                        }
+                      },
+                      "submit": {
+                        "lit": "Save"
+                      }
+                    },
+                    "c": [
+                      {
+                        "t": "Field",
+                        "p": {
+                          "name": {
+                            "lit": "verification_sendTo"
+                          },
+                          "label": {
+                            "lit": "Send them to"
+                          },
+                          "type": {
+                            "lit": "channel"
+                          },
+                          "default": {
+                            "data": 0,
+                            "path": [
+                              "settings",
+                              "verification_sendTo"
+                            ]
+                          },
+                          "hint": {
+                            "lit": "Named in the You're in message."
+                          }
+                        }
+                      },
+                      {
+                        "t": "Field",
+                        "p": {
+                          "name": {
+                            "lit": "beforeSetup"
+                          },
+                          "label": {
+                            "lit": "Members from before setup skip it"
+                          },
+                          "type": {
+                            "lit": "boolean"
+                          },
+                          "default": {
+                            "data": 0,
+                            "path": [
+                              "settings",
+                              "beforeSetup"
+                            ]
+                          },
+                          "hint": {
+                            "lit": "One tap for people already here."
+                          }
+                        }
+                      }
+                    ]
+                  },
+                  {
+                    "t": "Button",
+                    "p": {
+                      "action": {
+                        "lit": "verification_act"
+                      },
+                      "args": {
+                        "args": {
+                          "action": {
+                            "lit": "post_panel"
+                          }
+                        }
+                      },
+                      "label": {
+                        "lit": "Post the Verify button again"
+                      },
+                      "when": {
+                        "data": 0,
+                        "path": [
+                          "set_up"
+                        ]
+                      },
+                      "confirm": {
+                        "lit": "A new panel goes in the verify channel. The old one stays until you delete it."
+                      }
+                    },
+                    "c": [
+                      {
+                        "t": "Text",
+                        "p": {
+                          "title": {
+                            "lit": true
+                          }
+                        },
+                        "c": [
+                          {
+                            "lit": "Post the Verify button again?"
+                          }
+                        ]
+                      }
+                    ]
+                  }
+                ]
+              },
+              {
+                "t": "Section",
+                "p": {
+                  "title": {
+                    "lit": "Raid mode"
+                  }
+                },
+                "c": [
+                  {
+                    "t": "Form",
+                    "p": {
+                      "action": {
+                        "lit": "verification_settings"
+                      },
+                      "args": {
+                        "args": {
+                          "part": {
+                            "lit": "raid"
+                          }
+                        }
+                      },
+                      "submit": {
+                        "lit": "Save"
+                      }
+                    },
+                    "c": [
+                      {
+                        "t": "Field",
+                        "p": {
+                          "name": {
+                            "lit": "raidAt"
+                          },
+                          "label": {
+                            "lit": "Raid mode at"
+                          },
+                          "type": {
+                            "lit": "number"
+                          },
+                          "min": {
+                            "lit": 0
+                          },
+                          "max": {
+                            "lit": 100
+                          },
+                          "required": {
+                            "lit": true
+                          },
+                          "default": {
+                            "data": 0,
+                            "path": [
+                              "settings",
+                              "raidAt"
+                            ]
+                          },
+                          "hint": {
+                            "lit": "New accounts (under 30 days) starting to verify within 2 minutes. Three times as many of any age count too. 0 means only by hand."
+                          }
+                        }
+                      },
+                      {
+                        "t": "Field",
+                        "p": {
+                          "name": {
+                            "lit": "raidMode"
+                          },
+                          "label": {
+                            "lit": "When raid mode is on"
+                          },
+                          "type": {
+                            "lit": "select"
+                          },
+                          "default": {
+                            "data": 0,
+                            "path": [
+                              "settings",
+                              "raidMode"
+                            ]
+                          },
+                          "choices": {
+                            "lit": [
+                              {
+                                "label": "Stricter",
+                                "value": "stricter"
+                              },
+                              {
+                                "label": "Staff check everyone",
+                                "value": "staff"
+                              },
+                              {
+                                "label": "Pause",
+                                "value": "pause"
+                              }
+                            ]
+                          },
+                          "hint": {
+                            "lit": "Stricter keeps real people coming in."
+                          }
+                        }
+                      },
+                      {
+                        "t": "Field",
+                        "p": {
+                          "name": {
+                            "lit": "verification_raidLasts"
+                          },
+                          "label": {
+                            "lit": "Raid mode lasts"
+                          },
+                          "type": {
+                            "lit": "duration"
+                          },
+                          "min": {
+                            "lit": 300000
+                          },
+                          "max": {
+                            "lit": 86400000
+                          },
+                          "required": {
+                            "lit": true
+                          },
+                          "default": {
+                            "data": 0,
+                            "path": [
+                              "settings",
+                              "verification_raidLasts"
+                            ]
+                          },
+                          "hint": {
+                            "lit": "How long it stays on after the last burst."
+                          }
+                        }
+                      }
+                    ]
+                  }
+                ]
+              },
+              {
+                "t": "Section",
+                "p": {
+                  "title": {
+                    "lit": "Roblox"
+                  },
+                  "when": {
+                    "data": 0,
+                    "path": [
+                      "roblox_on"
+                    ]
+                  }
+                },
+                "c": [
+                  {
+                    "t": "Form",
+                    "p": {
+                      "action": {
+                        "lit": "verification_settings"
+                      },
+                      "args": {
+                        "args": {
+                          "part": {
+                            "lit": "roblox"
+                          }
+                        }
+                      },
+                      "submit": {
+                        "lit": "Save"
+                      }
+                    },
+                    "c": [
+                      {
+                        "t": "Field",
+                        "p": {
+                          "name": {
+                            "lit": "robloxRequired"
+                          },
+                          "label": {
+                            "lit": "Linking a Roblox account is required"
+                          },
+                          "type": {
+                            "lit": "boolean"
+                          },
+                          "default": {
+                            "data": 0,
+                            "path": [
+                              "settings",
+                              "robloxRequired"
+                            ]
+                          },
+                          "hint": {
+                            "lit": "The Roblox link replaces the emoji."
+                          }
+                        }
+                      }
+                    ]
+                  }
+                ]
+              },
+              {
+                "t": "Section",
+                "p": {
+                  "title": {
+                    "lit": "Minecraft"
+                  },
+                  "when": {
+                    "data": 0,
+                    "path": [
+                      "minecraft_on"
+                    ]
+                  }
+                },
+                "c": [
+                  {
+                    "t": "Form",
+                    "p": {
+                      "action": {
+                        "lit": "verification_settings"
+                      },
+                      "args": {
+                        "args": {
+                          "part": {
+                            "lit": "minecraft"
+                          }
+                        }
+                      },
+                      "submit": {
+                        "lit": "Save"
+                      }
+                    },
+                    "c": [
+                      {
+                        "t": "Field",
+                        "p": {
+                          "name": {
+                            "lit": "minecraftRequired"
+                          },
+                          "label": {
+                            "lit": "Linking is required"
+                          },
+                          "type": {
+                            "lit": "boolean"
+                          },
+                          "default": {
+                            "data": 0,
+                            "path": [
+                              "settings",
+                              "minecraftRequired"
+                            ]
+                          },
+                          "hint": {
+                            "lit": "Members enter their Minecraft name in the check."
+                          }
+                        }
+                      },
+                      {
+                        "t": "Field",
+                        "p": {
+                          "name": {
+                            "lit": "minecraftOnePer"
+                          },
+                          "label": {
+                            "lit": "One account per member"
+                          },
+                          "type": {
+                            "lit": "boolean"
+                          },
+                          "default": {
+                            "data": 0,
+                            "path": [
+                              "settings",
+                              "minecraftOnePer"
+                            ]
+                          },
+                          "hint": {
+                            "lit": "A name linked to someone else goes to staff."
+                          }
+                        }
+                      },
+                      {
+                        "t": "Field",
+                        "p": {
+                          "name": {
+                            "lit": "minecraftNames"
+                          },
+                          "label": {
+                            "lit": "Minecraft names"
+                          },
+                          "type": {
+                            "lit": "select"
+                          },
+                          "default": {
+                            "data": 0,
+                            "path": [
+                              "settings",
+                              "minecraftNames"
+                            ]
+                          },
+                          "choices": {
+                            "lit": [
+                              {
+                                "label": "Trust them",
+                                "value": "trust"
+                              },
+                              {
+                                "label": "Staff confirm them",
+                                "value": "staff"
+                              }
+                            ]
+                          },
+                          "hint": {
+                            "lit": "Names can't be proven."
+                          }
+                        }
+                      }
+                    ]
+                  }
+                ]
+              },
+              {
+                "t": "Section",
+                "p": {
+                  "title": {
+                    "lit": "Removing people"
+                  },
+                  "when": {
+                    "data": 0,
+                    "path": [
+                      "kicks_on"
+                    ]
+                  }
+                },
+                "c": [
+                  {
+                    "t": "Form",
+                    "p": {
+                      "action": {
+                        "lit": "verification_settings"
+                      },
+                      "args": {
+                        "args": {
+                          "part": {
+                            "lit": "kicks"
+                          }
+                        }
+                      },
+                      "submit": {
+                        "lit": "Save"
+                      }
+                    },
+                    "c": [
+                      {
+                        "t": "Field",
+                        "p": {
+                          "name": {
+                            "lit": "verification_removeAfter"
+                          },
+                          "label": {
+                            "lit": "Remove people who haven't verified after"
+                          },
+                          "type": {
+                            "lit": "duration"
+                          },
+                          "min": {
+                            "lit": 0
+                          },
+                          "max": {
+                            "lit": 2592000000
+                          },
+                          "required": {
+                            "lit": true
+                          },
+                          "default": {
+                            "data": 0,
+                            "path": [
+                              "settings",
+                              "verification_removeAfter"
+                            ]
+                          },
+                          "hint": {
+                            "lit": "0 means off. Without joins, only people who pressed Verify."
+                          }
+                        }
+                      },
+                      {
+                        "t": "Field",
+                        "p": {
+                          "name": {
+                            "lit": "removeMisses"
+                          },
+                          "label": {
+                            "lit": "Remove people after 6 misses in a day"
+                          },
+                          "type": {
+                            "lit": "boolean"
+                          },
+                          "default": {
+                            "data": 0,
+                            "path": [
+                              "settings",
+                              "removeMisses"
+                            ]
+                          }
+                        }
+                      }
+                    ]
+                  }
+                ]
+              },
+              {
+                "t": "Section",
+                "p": {
+                  "title": {
+                    "lit": "Hiding the verify channel"
+                  },
+                  "when": {
+                    "data": 0,
+                    "path": [
+                      "channels_on"
+                    ]
+                  }
+                },
+                "c": [
+                  {
+                    "t": "Form",
+                    "p": {
+                      "action": {
+                        "lit": "verification_settings"
+                      },
+                      "args": {
+                        "args": {
+                          "part": {
+                            "lit": "channels"
+                          }
+                        }
+                      },
+                      "submit": {
+                        "lit": "Save"
+                      }
+                    },
+                    "c": [
+                      {
+                        "t": "Field",
+                        "p": {
+                          "name": {
+                            "lit": "hideVerify"
+                          },
+                          "label": {
+                            "lit": "Hide the verify channel after"
+                          },
+                          "type": {
+                            "lit": "boolean"
+                          },
+                          "default": {
+                            "data": 0,
+                            "path": [
+                              "settings",
+                              "hideVerify"
+                            ]
+                          },
+                          "hint": {
+                            "lit": "Keeps verified members' channel list clean."
+                          }
+                        }
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "t": "Window",
+        "p": {
+          "id": {
+            "lit": "person"
+          },
+          "title": {
+            "lit": "Member"
+          }
+        },
+        "row": {
+          "t": "Section",
+          "p": {},
+          "c": [
+            {
+              "t": "Person",
+              "p": {
+                "name": {
+                  "row": [
+                    "name"
+                  ]
+                },
+                "avatar": {
+                  "row": [
+                    "avatar"
+                  ]
+                }
+              }
+            },
+            {
+              "t": "Text",
+              "p": {
+                "when": {
+                  "data": 6,
+                  "path": [
+                    "status_line"
+                  ]
+                }
+              },
+              "c": [
+                {
+                  "data": 6,
+                  "path": [
+                    "status_line"
+                  ]
+                }
+              ]
+            },
+            {
+              "t": "Section",
+              "p": {
+                "title": {
+                  "lit": "Account made"
+                },
+                "fact": {
+                  "lit": true
+                },
+                "when": {
+                  "data": 6,
+                  "path": [
+                    "account_at"
+                  ]
+                }
+              },
+              "c": [
+                {
+                  "t": "Text",
+                  "p": {
+                    "format": {
+                      "lit": "date"
+                    }
+                  },
+                  "c": [
+                    {
+                      "data": 6,
+                      "path": [
+                        "account_at"
+                      ]
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "t": "Section",
+              "p": {
+                "title": {
+                  "lit": "Joined"
+                },
+                "fact": {
+                  "lit": true
+                },
+                "when": {
+                  "data": 6,
+                  "path": [
+                    "joined_at"
+                  ]
+                }
+              },
+              "c": [
+                {
+                  "t": "Text",
+                  "p": {
+                    "format": {
+                      "lit": "date"
+                    }
+                  },
+                  "c": [
+                    {
+                      "data": 6,
+                      "path": [
+                        "joined_at"
+                      ]
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "t": "Section",
+              "p": {
+                "title": {
+                  "lit": "User ID"
+                },
+                "fact": {
+                  "lit": true
+                }
+              },
+              "c": [
+                {
+                  "t": "Text",
+                  "p": {},
+                  "c": [
+                    {
+                      "row": [
+                        "user_id"
+                      ]
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "t": "Section",
+              "p": {
+                "title": {
+                  "lit": "Agreed to the rules"
+                },
+                "fact": {
+                  "lit": true
+                },
+                "when": {
+                  "data": 6,
+                  "path": [
+                    "rules_at"
+                  ]
+                }
+              },
+              "c": [
+                {
+                  "t": "Text",
+                  "p": {
+                    "format": {
+                      "lit": "date"
+                    }
+                  },
+                  "c": [
+                    {
+                      "data": 6,
+                      "path": [
+                        "rules_at"
+                      ]
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "t": "Section",
+              "p": {
+                "title": {
+                  "lit": "Roblox"
+                },
+                "fact": {
+                  "lit": true
+                },
+                "when": {
+                  "data": 6,
+                  "path": [
+                    "roblox_line"
+                  ]
+                }
+              },
+              "c": [
+                {
+                  "t": "Text",
+                  "p": {},
+                  "c": [
+                    {
+                      "data": 6,
+                      "path": [
+                        "roblox_line"
+                      ]
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "t": "Section",
+              "p": {
+                "title": {
+                  "lit": "Minecraft"
+                },
+                "fact": {
+                  "lit": true
+                },
+                "when": {
+                  "data": 6,
+                  "path": [
+                    "minecraft_line"
+                  ]
+                }
+              },
+              "c": [
+                {
+                  "t": "Text",
+                  "p": {},
+                  "c": [
+                    {
+                      "data": 6,
+                      "path": [
+                        "minecraft_line"
+                      ]
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "t": "Section",
+              "p": {
+                "title": {
+                  "lit": "Their answer"
+                },
+                "when": {
+                  "data": 6,
+                  "path": [
+                    "answer"
+                  ]
+                }
+              },
+              "c": [
+                {
+                  "t": "Text",
+                  "p": {
+                    "size": {
+                      "lit": "sm"
+                    },
+                    "tone": {
+                      "lit": "muted"
+                    },
+                    "when": {
+                      "data": 6,
+                      "path": [
+                        "question_line"
+                      ]
+                    }
+                  },
+                  "c": [
+                    {
+                      "data": 6,
+                      "path": [
+                        "question_line"
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "t": "Text",
+                  "p": {
+                    "quote": {
+                      "lit": true
+                    }
+                  },
+                  "c": [
+                    {
+                      "data": 6,
+                      "path": [
+                        "answer"
+                      ]
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "t": "Text",
+              "p": {
+                "when": {
+                  "data": 6,
+                  "path": [
+                    "why_line"
+                  ]
+                }
+              },
+              "c": [
+                {
+                  "data": 6,
+                  "path": [
+                    "why_line"
+                  ]
+                }
+              ]
+            },
+            {
+              "t": "Text",
+              "p": {
+                "size": {
+                  "lit": "sm"
+                },
+                "tone": {
+                  "lit": "muted"
+                },
+                "when": {
+                  "data": 6,
+                  "path": [
+                    "signals_line"
+                  ]
+                }
+              },
+              "c": [
+                {
+                  "data": 6,
+                  "path": [
+                    "signals_line"
+                  ]
+                }
+              ]
+            },
+            {
+              "t": "Text",
+              "p": {
+                "size": {
+                  "lit": "sm"
+                },
+                "tone": {
+                  "lit": "muted"
+                },
+                "when": {
+                  "data": 6,
+                  "path": [
+                    "misses_line"
+                  ]
+                }
+              },
+              "c": [
+                {
+                  "data": 6,
+                  "path": [
+                    "misses_line"
+                  ]
+                }
+              ]
+            },
+            {
+              "t": "Text",
+              "p": {
+                "size": {
+                  "lit": "sm"
+                },
+                "tone": {
+                  "lit": "muted"
+                },
+                "when": {
+                  "data": 6,
+                  "path": [
+                    "break_line"
+                  ]
+                }
+              },
+              "c": [
+                {
+                  "data": 6,
+                  "path": [
+                    "break_line"
+                  ]
+                }
+              ]
+            },
+            {
+              "t": "Text",
+              "p": {
+                "tone": {
+                  "lit": "muted"
+                },
+                "when": {
+                  "data": 6,
+                  "path": [
+                    "missing_line"
+                  ]
+                }
+              },
+              "c": [
+                {
+                  "data": 6,
+                  "path": [
+                    "missing_line"
+                  ]
+                }
+              ]
+            },
+            {
+              "t": "Button",
+              "p": {
+                "action": {
+                  "lit": "verification_act"
+                },
+                "args": {
+                  "args": {
+                    "action": {
+                      "lit": "approve"
+                    },
+                    "member": {
+                      "row": [
+                        "user_id"
+                      ]
+                    }
+                  }
+                },
+                "label": {
+                  "lit": "Approve"
+                },
+                "when": {
+                  "data": 6,
+                  "path": [
+                    "can_approve"
+                  ]
+                }
+              }
+            },
+            {
+              "t": "Button",
+              "p": {
+                "action": {
+                  "lit": "verification_act"
+                },
+                "args": {
+                  "args": {
+                    "action": {
+                      "lit": "deny"
+                    },
+                    "member": {
+                      "row": [
+                        "user_id"
+                      ]
+                    }
+                  }
+                },
+                "label": {
+                  "lit": "Deny"
+                },
+                "tone": {
+                  "lit": "danger"
+                },
+                "when": {
+                  "data": 6,
+                  "path": [
+                    "can_deny"
+                  ]
+                },
+                "confirm": {
+                  "lit": "They see your reason the next time they press Verify."
+                }
+              },
+              "c": [
+                {
+                  "t": "Text",
+                  "p": {
+                    "title": {
+                      "lit": true
+                    }
+                  },
+                  "c": [
+                    {
+                      "lit": "Turn "
+                    },
+                    {
+                      "row": [
+                        "name"
+                      ]
+                    },
+                    {
+                      "lit": " away?"
+                    }
+                  ]
+                },
+                {
+                  "t": "Field",
+                  "p": {
+                    "name": {
+                      "lit": "reason"
+                    },
+                    "label": {
+                      "lit": "Reason (they'll see it)"
+                    },
+                    "type": {
+                      "lit": "text"
+                    },
+                    "multiline": {
+                      "lit": true
+                    },
+                    "max": {
+                      "lit": 200
+                    }
+                  }
+                },
+                {
+                  "t": "Field",
+                  "p": {
+                    "name": {
+                      "lit": "remove"
+                    },
+                    "label": {
+                      "lit": "Also remove them from the server"
+                    },
+                    "type": {
+                      "lit": "boolean"
+                    },
+                    "when": {
+                      "row": [
+                        "can_kick"
+                      ]
+                    },
+                    "hint": {
+                      "lit": "Someone removed gets no ping."
+                    }
+                  }
+                }
+              ]
+            },
+            {
+              "t": "Button",
+              "p": {
+                "action": {
+                  "lit": "verification_act"
+                },
+                "args": {
+                  "args": {
+                    "action": {
+                      "lit": "verify"
+                    },
+                    "member": {
+                      "row": [
+                        "user_id"
+                      ]
+                    }
+                  }
+                },
+                "label": {
+                  "lit": "Verify now"
+                },
+                "when": {
+                  "data": 6,
+                  "path": [
+                    "can_verify"
+                  ]
+                }
+              }
+            },
+            {
+              "t": "Button",
+              "p": {
+                "action": {
+                  "lit": "verification_act"
+                },
+                "args": {
+                  "args": {
+                    "action": {
+                      "lit": "remove"
+                    },
+                    "member": {
+                      "row": [
+                        "user_id"
+                      ]
+                    }
+                  }
+                },
+                "label": {
+                  "lit": "Remove verification"
+                },
+                "tone": {
+                  "lit": "danger"
+                },
+                "when": {
+                  "data": 6,
+                  "path": [
+                    "can_remove"
+                  ]
+                },
+                "confirm": {
+                  "lit": "They verify again from the start."
+                }
+              },
+              "c": [
+                {
+                  "t": "Text",
+                  "p": {
+                    "title": {
+                      "lit": true
+                    }
+                  },
+                  "c": [
+                    {
+                      "lit": "Remove "
+                    },
+                    {
+                      "row": [
+                        "name"
+                      ]
+                    },
+                    {
+                      "lit": "'s verification?"
+                    }
+                  ]
+                },
+                {
+                  "t": "Text",
+                  "p": {},
+                  "c": [
+                    {
+                      "lit": "The bot takes the Verified role and the roles that come with it. The next time they press Verify, they get the full check."
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "t": "Button",
+              "p": {
+                "action": {
+                  "lit": "verification_act"
+                },
+                "args": {
+                  "args": {
+                    "action": {
+                      "lit": "reset"
+                    },
+                    "member": {
+                      "row": [
+                        "user_id"
+                      ]
+                    }
+                  }
+                },
+                "label": {
+                  "lit": "Reset"
+                },
+                "when": {
+                  "data": 6,
+                  "path": [
+                    "can_reset"
+                  ]
+                },
+                "confirm": {
+                  "lit": "Their misses, breaks and any denial are cleared, so they can press Verify and try again."
+                }
+              },
+              "c": [
+                {
+                  "t": "Text",
+                  "p": {
+                    "title": {
+                      "lit": true
+                    }
+                  },
+                  "c": [
+                    {
+                      "lit": "Reset "
+                    },
+                    {
+                      "row": [
+                        "name"
+                      ]
+                    },
+                    {
+                      "lit": "?"
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "t": "Button",
+              "p": {
+                "action": {
+                  "lit": "verification_act"
+                },
+                "args": {
+                  "args": {
+                    "action": {
+                      "lit": "unlink"
+                    },
+                    "member": {
+                      "row": [
+                        "user_id"
+                      ]
+                    }
+                  }
+                },
+                "label": {
+                  "lit": "Unlink Minecraft"
+                },
+                "when": {
+                  "data": 6,
+                  "path": [
+                    "can_unlink"
+                  ]
+                },
+                "confirm": {
+                  "lit": "They can link a name again the next time they press Verify."
+                }
+              },
+              "c": [
+                {
+                  "t": "Text",
+                  "p": {
+                    "title": {
+                      "lit": true
+                    }
+                  },
+                  "c": [
+                    {
+                      "lit": "Unlink "
+                    },
+                    {
+                      "row": [
+                        "name"
+                      ]
+                    },
+                    {
+                      "lit": "'s Minecraft name?"
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "t": "Section",
+              "p": {
+                "title": {
+                  "lit": "The last 30 days"
+                }
+              },
+              "c": [
+                {
+                  "t": "List",
+                  "p": {
+                    "of": {
+                      "data": 7,
+                      "path": [
+                        "rows"
+                      ]
+                    },
+                    "paged": {
+                      "lit": true
+                    },
+                    "limit": {
+                      "lit": 10
+                    },
+                    "empty": {
+                      "lit": "Nothing in the last 30 days."
+                    }
+                  },
+                  "row": {
+                    "t": "Section",
+                    "p": {},
+                    "c": [
+                      {
+                        "t": "Tag",
+                        "p": {
+                          "text": {
+                            "row": [
+                              "what"
+                            ]
+                          },
+                          "tone": {
+                            "row": [
+                              "tone"
+                            ]
+                          }
+                        }
+                      },
+                      {
+                        "t": "Text",
+                        "p": {
+                          "size": {
+                            "lit": "sm"
+                          },
+                          "tone": {
+                            "lit": "muted"
+                          },
+                          "format": {
+                            "lit": "relative"
+                          }
+                        },
+                        "c": [
+                          {
+                            "row": [
+                              "at"
+                            ]
+                          }
+                        ]
+                      },
+                      {
+                        "t": "Text",
+                        "p": {
+                          "size": {
+                            "lit": "sm"
+                          },
+                          "tone": {
+                            "lit": "muted"
+                          },
+                          "when": {
+                            "row": [
+                              "line"
+                            ]
+                          }
+                        },
+                        "c": [
+                          {
+                            "row": [
+                              "line"
+                            ]
+                          }
+                        ]
+                      }
+                    ]
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      }
+    ]
+  }
+}

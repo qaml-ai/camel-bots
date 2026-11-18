@@ -550,7 +550,9 @@ test("26-31: staff cards approve and deny, a non-staff press is refused, Deny al
     assert.equal(privateAnswer(list), true);
     const all = await rig.click("verification:pend:all", { messageId: replyId(list), user: ada });
     assert.match(answer(all), /Deny all 14\? They'll be told “Too many new accounts at once\. Please try again later\.”/);
-    const yes = await rig.click("verification:pend:yes", { messageId: shown(rig, all), user: ada });
+    const yesId = String(components(lastMessage(all)).find(found => String(found.customId).startsWith("verification:pend:yes:"))?.customId);
+    assert.match(yesId, /^verification:pend:yes:\d+$/);
+    const yes = await rig.click(yesId, { messageId: shown(rig, all), user: ada });
     assert.match(answer(yes), /Turned away 14\./);
     assert.equal(sends(yes).length, 0, "no pings for Deny all");
     assert.equal(rig.query<{ n: number }>("select count(*) as n from verification_members where guild_id = ? and status = 'pending'", IDS.guildA)[0]!.n, 0);

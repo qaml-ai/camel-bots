@@ -11,7 +11,7 @@ import type { VerificationCore, VerificationSettings } from "./settings.ts";
 import { countEvents, getServer, saveServer, type Server } from "./store.ts";
 import { buttons, panelCard, type PanelMode } from "./views.ts";
 import { robloxApi } from "./roblox.ts";
-import { channelsCard, channelsClick, makeVerify, verifyChannelRights } from "./channels.ts";
+import { channelsCard, channelsClick, makeVerify, verifyChannelChanged, verifyChannelRights } from "./channels.ts";
 
 type InContainer = Exclude<LayoutComponent, { type: "container" }>;
 
@@ -97,15 +97,43 @@ export async function setupClick(event: InteractionEvent, ctx: Ctx, core: Verifi
   }
 }
 
-/** Why a role can't be the Verified (or an Also give) role, in plain words: it would hand out staff powers, or an
- * integration manages it. Null when it's fine (or one the bot can't read, where the give test catches what it can't do). */
-export async function roleRefusal(ctx: Ctx, core: VerificationCore, guild: string, role: string): Promise<string | null> {
-  if ((await core.staffRoles(guild)).includes(role)) return TEXT.roleIsStaff(roleMention(role));
-  const found = (await ctx.discord.listRoles(guild)).find(entry => entry.id === role);
+/** Powers a role verification gives must not carry: they make whoever has them staff here (staff.ts), or more. */
+const STAFF_POWERS: readonly string[] = ["kick", "timeout", "manageMessages", "manageRoles", "manageChannels"];
+
+/** Why a role can't be the Verified, an Also give or the Unverified role, in plain words: it would hand out staff
+ * powers, or an integration manages it. Null when it's fine (or one the bot can't read, where the give test catches what
+ * it can't do). */
+export async function roleProblem(ctx: Ctx, core: VerificationCore, guild: string, role: string): Promise<{ why: "staff" | "managed" | "strong" | "powers"; name: string | null } | null> {
+  const staff = (await core.staffRoles(guild)).includes(role);
+  // A staff role is refused even when the roles can't be read (its name is then unknown).
+  let roles: Awaited<ReturnType<Ctx["discord"]["listRoles"]>> = [];
+  try { roles = await ctx.discord.listRoles(guild); } catch (error) { if (!staff || isBusy(error)) throw error; }
+  const found = roles.find(entry => entry.id === role);
+  const name = found?.name ?? null;
+  if (staff) return { why: "staff", name };
   if (!found) return null;
-  if (found.managed) return TEXT.roleManaged(roleMention(role));
-  if (found.permissions.some(permission => permission === "administrator" || permission === "ban" || permission === "manageServer")) return TEXT.roleTooStrong(roleMention(role));
+  if (found.managed) return { why: "managed", name };
+  if (found.permissions.some(permission => permission === "administrator" || permission === "ban" || permission === "manageServer")) return { why: "strong", name };
+  if (found.permissions.some(permission => STAFF_POWERS.includes(permission))) return { why: "powers", name };
   return null;
+}
+
+export async function roleRefusal(ctx: Ctx, core: VerificationCore, guild: string, role: string): Promise<string | null> {
+  const problem = await roleProblem(ctx, core, guild, role);
+  if (!problem) return null;
+  const mention = roleMention(role);
+  return problem.why === "staff" ? TEXT.roleIsStaff(mention) : problem.why === "managed" ? TEXT.roleManaged(mention) : problem.why === "powers" ? TEXT.roleStaffPowers(mention) : TEXT.roleTooStrong(mention);
+}
+
+/**
+ * What a settings change does, for /settings and the page's settings method alike: the panel follows its words and
+ * kind, a Verified or Also give role with staff powers is undone, and with CHANNELS the verify channel's hiding.
+ */
+export async function settingsChanged(guild: string, changed: readonly string[], ctx: Ctx, core: VerificationCore): Promise<void> {
+  const panel = ["panelMessage", "robloxRequired", "minecraftRequired"] as const;
+  if (changed.some(key => (panel as readonly string[]).includes(key))) await editPanel(ctx, core, guild);
+  if (changed.some(key => key === "verifiedRole" || key === "alsoGive" || key === "unverifiedRole")) await refuseStrongRoles(ctx, core, guild);
+  if (CHANNELS && changed.some(key => key === "hideVerify" || key === "core.staffRoles")) await verifyChannelChanged(ctx, core, guild);
 }
 
 /**
@@ -126,6 +154,12 @@ export async function refuseStrongRoles(ctx: Ctx, core: VerificationCore, guild:
     else keep.push(role);
   }
   if (keep.length !== settings.alsoGive.length) await core.setSetting(guild, "alsoGive", keep);
+  // The Unverified role goes to everyone who joins, raiders too.
+  const unverified = settings.unverifiedRole ? await roleRefusal(ctx, core, guild, settings.unverifiedRole) : null;
+  if (unverified) {
+    said ??= unverified;
+    await core.setSetting(guild, "unverifiedRole", null);
+  }
   if (said) await core.problem(guild, "verified-role", said);
 }
 
@@ -193,7 +227,7 @@ export function panelMode(core: VerificationCore, settings: VerificationSettings
 }
 
 /** Post the panel in `channel` (the event's), and keep it: a gate's start too, when there was none. */
-async function postPanel(ctx: Ctx, core: VerificationCore, guild: string, channel: string): Promise<string> {
+export async function postPanel(ctx: Ctx, core: VerificationCore, guild: string, channel: string): Promise<string> {
   const settings = await core.settings(guild);
   const info = await ctx.discord.getServer(guild);
   try {
