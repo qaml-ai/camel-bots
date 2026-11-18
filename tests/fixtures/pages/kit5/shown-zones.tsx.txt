@@ -1,0 +1,4 @@
+import { Page, Section, Text, Stat, List, Table, Window, Form, Field, FieldList, Submit, Button, Switch, Tag, Message, Modal, bot, config } from "@camel/ui";
+export default <Page title="Kit 5">
+<Text format="datetime" zone="America/New_York">{bot.data("server").at}</Text><Stat label="When" value={bot.data("server").at} format="relative" zone={config.zone} /><Table of={bot.data("events").rows} columns={[{key:"at",label:"When",format:"date",zone:"UTC"},{key:"at",label:"Local",format:"datetime",zone:config.zone},{key:"at",label:"Server",format:"relative",zone:bot.data("events").tz}]} />
+</Page>;

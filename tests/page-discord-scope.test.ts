@@ -15,6 +15,7 @@ import {
   type DiscordHostOptions,
 } from "../src/discord/host.ts";
 import { TOOL_NAMES } from "../src/runtime/run.ts";
+import { serverCommandRefusal, type ServerCommands } from "../src/discord/server-commands.ts";
 import { forgetServerListings, lookupChannel } from "../src/discord/channel-lookups.ts";
 import { BREAKER_DEFAULTS, type BreakerLimits } from "../src/discord/breaker.ts";
 import { DiscordApiError, DiscordRest } from "../src/discord/rest.ts";
@@ -801,11 +802,45 @@ test("12. other events reach other servers as before: a message in GUILD sends, 
   }
 });
 
+test("12b. server commands and forms write only the page's server, even for owners; members and mismatched events are refused", async () => {
+  for (const b of [SHARED, OWN]) {
+    const writes: unknown[][] = [];
+    const serverCommands = { replace: async (...args: unknown[]) => {
+      writes.push(args);
+      return { commands: [], forms: {} };
+    } } as unknown as ServerCommands;
+    for (const rights of ["owner", "manager", "member"] as const) {
+      for (const guild of [GUILD, OTHER]) {
+        const event = { ...page(b.bot, rights), guild };
+        const h = host(b, event, { serverCommands });
+        for (const method of ["setServerCommands", "setServerForms"] as const) {
+          const value = method === "setServerCommands" ? [] : {};
+          const before = writes.length;
+          // Neither an extra server argument nor page args select where these methods write.
+          event.args = { guild: OTHER };
+          const save = () => Reflect.apply(h[method], h, [value, OTHER]);
+          if (rights !== "member" && guild === GUILD) {
+            await save();
+            assert.deepEqual(writes.at(-1), [b.bot, GUILD, PAT, method === "setServerCommands" ? "commands" : "forms", value]);
+            assert.equal(writes.length, before + 1);
+          } else {
+            await assert.rejects(save, { name: "HostError", message: serverCommandRefusal(method) });
+            assert.equal(writes.length, before);
+          }
+        }
+      }
+    }
+  }
+  assert.deepEqual(fake.requests, [], "saving settings sends no message, DM, invite or moderation request");
+});
+
 /**
  * Every tool a bot's code reaches Discord or voice through (src/runtime/run.ts TOOL_NAMES), and the test above that
  * shows a member's or admin's page call can't take it outside its server; or why it reaches no server.
  */
 const COVERAGE: Record<string, string> = {
+  discord_set_server_commands: "12b: setServerCommands; owner and manager methods write only call.guild.id, members refused",
+  discord_set_server_forms: "12b: setServerForms; owner and manager methods write only call.guild.id, members refused",
   discord_send: "2, 3, 5, 6, 9, 10, 11: send", discord_edit: "4, 5: edit", discord_delete_message: "4: delete (its own)",
   discord_delete_any_message: "4: deleteMessage", discord_delete_messages: "4: deleteMessages", discord_dm: "7: dm", discord_react: "4, 5: react",
   discord_create_thread: "2: createThread", discord_create_channel: "1: createChannel; 2b: its category", discord_add_member: "3: addMember",

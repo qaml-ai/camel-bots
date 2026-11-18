@@ -1,5 +1,6 @@
 import { resolveConfig } from "../shared/bot-config.ts";
 import { PAGE_LIMITS, READ_ONLY_REFUSAL, accessAllows, jsonValueProblem, pageCallProblem, type PageHandlerSpec } from "../shared/bot-ui.ts";
+import { serverCommandCaller } from "../discord/server-commands.ts";
 import { PAGE_LIMITS as PAGE_TREE_LIMITS } from "../shared/pages/tree.ts";
 import { readFileSync } from "node:fs";
 import { HANDLER_OF, HANDLERS, type AiImage, type BotEvent, type DecisionItem, type DecisionQuestion, type DecisionRequest, type DecisionState, type BotHost, type ExpressionImage, type BotVisibleEvent, type AudioInput, type BotVersion, type EventOutcome, type HandlerName, type ImageRequest, type Json, type OutgoingFile, type VoiceRecording, type OutgoingMessage, type PageEvent, type SqlRow, type SqlValue } from "../types.ts";
@@ -262,7 +263,7 @@ export function pageProblem(version: Pick<BotVersion, "manifest">, event: PageEv
 export const TOOL_NAMES = ["error_info", "reply", "discord_send", "discord_edit", "discord_delete_message", "discord_delete_any_message", "discord_delete_messages", "discord_dm", "discord_react", "discord_create_thread", "discord_create_channel", "discord_add_member",
   "discord_remove_member", "discord_edit_thread", "discord_delete_channel", "discord_get_channel", "discord_edit_channel", "discord_channel_everyone", "discord_clone_channel", "discord_fetch_messages", "discord_set_permissions", "discord_kick", "discord_ban", "discord_unban",
   "discord_timeout", "discord_set_nickname", "discord_add_role", "discord_remove_role", "discord_create_role", "discord_edit_role", "discord_delete_role", "discord_list_roles", "discord_bot_role", "discord_fetch_member", "discord_member_permissions", "discord_list_channels", "discord_get_server", "discord_list_members", "discord_get_presence", "discord_list_invites", "discord_fetch_audit_log", "discord_authorize_link", "discord_add_to_server", "discord_leave_server", "discord_move_member",
-  "discord_get_role", "discord_pin", "discord_unpin", "discord_list_pins", "discord_list_emojis", "discord_create_emoji", "discord_delete_emoji", "discord_list_stickers", "discord_create_sticker", "discord_delete_sticker",
+  "discord_get_role", "discord_pin", "discord_unpin", "discord_list_pins", "discord_list_emojis", "discord_create_emoji", "discord_delete_emoji", "discord_list_stickers", "discord_create_sticker", "discord_delete_sticker", "discord_set_server_commands", "discord_set_server_forms",
   "discord_list_events", "discord_create_event", "discord_edit_event", "discord_delete_event", "sql_exec", "sql_query", "sql_begin", "sql_commit", "sql_rollback", "games_status", "fetch", "ai", "schedule_every", "schedule_at", "schedule_cancel", "agent_send", "agent_stop", "agent_reset", "transcribe", "decide", "file_put", "file_read", "file_info", "images_generate", "voice_join", "voice_channel_of", "voice_leave", "voice_removed", "voice_stop", "voice_list",
   "voice_record_start", "voice_record_stop", "voice_record_get", "voice_record_delete", "voice_say", "voice_prompt", "voice_play", "voice_audio", "roblox_user", "roblox_users", "roblox_avatar", "roblox_groups", "roblox_group", "roblox_game", "roblox_linked", "roblox_link_url", "roblox_set_rank",
   "twitch_channel", "twitch_stream", "twitch_clips", "twitch_videos", "twitch_follow", "twitch_unfollow", "twitch_following",
@@ -721,6 +722,8 @@ function bridge(host: BotHost, event: BotEvent, transaction: { open: number; sha
     discord_authorize_link: args => host.discord.authorizeLink(record(args.options ?? {}, "options")),
     discord_move_member: args => host.discord.moveMember(string(args.guild, "guild"), string(args.user, "user"), optional(args.channel, "channel", string) ?? null, record(args.options ?? {}, "options")),
     discord_leave_server: args => host.discord.leaveServer(string(args.guild, "guild")),
+    discord_set_server_commands: args => host.discord.setServerCommands(args.commands as never),
+    discord_set_server_forms: args => host.discord.setServerForms(args.forms as never),
     discord_add_to_server: args => host.discord.addToServer(string(args.guild, "guild"), string(args.user, "user"), record(args.options ?? {}, "options")),
     discord_pin: args => host.discord.pin(channel(args.channel), string(args.messageId, "messageId"), record(args.options ?? {}, "options")),
     discord_unpin: args => host.discord.unpin(channel(args.channel), string(args.messageId, "messageId"), record(args.options ?? {}, "options")),
@@ -1016,6 +1019,9 @@ function bridge(host: BotHost, event: BotEvent, transaction: { open: number; sha
   return {
     names: [...TOOL_NAMES],
     async call(name, args) {
+      // These calls give the same specific refusal through ctx and a direct bridge call, including data handlers.
+      if (name === "discord_set_server_commands") serverCommandCaller(event, "setServerCommands");
+      if (name === "discord_set_server_forms") serverCommandCaller(event, "setServerForms");
       // A page's data handler reads: anything else is refused here, before the host sees it, whether the bot called it
       // through ctx or the sandbox's `tools` directly. SQL writes are refused by SQLite too (query_only, local-db.ts).
       if (readOnly && !READ_TOOLS.has(name)) throw new Error(`${CTX_OF[name] ?? name}: ${READ_ONLY_REFUSAL}`);

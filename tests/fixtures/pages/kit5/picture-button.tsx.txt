@@ -1,0 +1,6 @@
+import { Page, Button, Field, bot, config } from "@camel/ui";
+export default <Page title="Pictures">
+  <Button action={bot.method("save")} label="Set banner" confirm="Save this banner?">
+    <Field name="banner" label="Banner" type="picture" default={bot.data("welcome").banner} hint={config.help} required />
+  </Button>
+</Page>;

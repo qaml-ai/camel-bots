@@ -1,0 +1,4 @@
+import { Page, Section, Text, Stat, List, Table, Window, Form, Field, FieldList, Submit, Button, Switch, Tag, Message, Modal, bot, config } from "@camel/ui";
+export default <Page title="Kit 5">
+<List of={bot.data("rows")}>{(row) => <Section><Text>{row.name}</Text><Button action={bot.method("save")} label="Save" disabled={!row.enabled} /><Switch action={bot.method("save")} label="On" value={row.on} disabled={!row.enabled} /></Section>}</List>
+</Page>;

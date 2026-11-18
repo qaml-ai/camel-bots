@@ -33,10 +33,11 @@ locals {
   app_environment = merge(var.app_env, local.mail_environment, local.triage_environment, {
     PUBLIC_URL = "https://${var.hostname}"
     # The builder's tools accept agents' identity tokens for these too (an agent on an older definition revision).
-    PUBLIC_ALIASES = join(",", [for alias in var.aliases : "https://${alias}"])
-    S3_BUCKET      = aws_s3_bucket.snapshots.id
-    S3_PREFIX      = local.snapshot_prefix
-    AWS_REGION     = var.region
+    PUBLIC_ALIASES       = join(",", [for alias in var.aliases : "https://${alias}"])
+    S3_BUCKET            = aws_s3_bucket.snapshots.id
+    S3_PREFIX            = local.snapshot_prefix
+    PAGES_PICTURE_BUCKET = aws_s3_bucket.pictures.id
+    AWS_REGION           = var.region
     # Seals bring-your-own Discord apps' bot tokens (kms.tf).
     TOKEN_KMS_KEY_ID = aws_kms_key.app_tokens.arn
     # INTERNAL_URL is not set: each node takes its task's private IPv4 from the ECS metadata endpoint at startup
@@ -120,7 +121,7 @@ resource "aws_iam_role_policy" "task_execution_secrets" {
   })
 }
 
-# Used by the node: snapshots in S3, BYO apps' tokens in KMS, issue reports' email in SES, and ECS Exec.
+# Used by the node: snapshots and pictures in S3, BYO apps' tokens in KMS, issue reports' email in SES, and ECS Exec.
 resource "aws_iam_role" "task" {
   name               = "${var.name}-task"
   description        = "camel-bots ECS task"
@@ -132,7 +133,7 @@ resource "aws_iam_role_policy" "task" {
   role = aws_iam_role.task.name
   policy = jsonencode({
     Version = "2012-10-17"
-    Statement = concat(local.snapshot_statements, local.app_token_statements, local.mail_statements, local.triage_alarm_statements, [
+    Statement = concat(local.snapshot_statements, local.picture_statements, local.app_token_statements, local.mail_statements, local.triage_alarm_statements, [
       {
         Sid    = "EcsExec"
         Effect = "Allow"

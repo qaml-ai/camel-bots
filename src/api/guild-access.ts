@@ -132,6 +132,15 @@ export class GuildAccess {
     return { roles: await (await this.pickerAccess(session, guild, bot)).configRoles(guild, bot) };
   }
 
+  /** Pictures keep picker membership checks; non-owners also need an open, unblocked manager page. */
+  async pictureAccess(session: Session, guild: string, bot: string): Promise<void> {
+    await this.pickerAccess(session, guild, bot);
+    if (!await this.pageOwner(session, bot)) {
+      const { rights, closed } = await this.pageRights(session, bot, guild);
+      if (rights !== "manager" || closed) throw new ApiError(403, "page_forbidden", "You no longer have access");
+    }
+  }
+
   /** Server emojis, with the same rights as the role picker. */
   async emojis(session: Session, guild: string, bot: string): Promise<{ emojis: ConfigEmoji[] }> {
     // PageRoutes charged this request already, even when the shared copy answers it without a Discord read.

@@ -1,7 +1,7 @@
 #!/usr/bin/env -S node --experimental-strip-types --disable-warning=ExperimentalWarning
 // The operator's view of production (docs/operations/observability.md): reads bots.camelai.com's /ops/ API with the
 // operator token and prints compact tables. Writes: reply, budget, referral void, reward block/unblock and code new/disable,
-// ban, unban, dms pause and dms resume.
+// ban, unban, dms pause, dms resume and picture remove.
 // The token is read from ~/.config/camel-bots/ops-token (mode 0600; `login` writes it from Secrets Manager) and never printed.
 //
 //   scripts/ops.ts login                       fetch the token from Secrets Manager (camel-bots/OPS_TOKEN; AWS credentials)
@@ -41,6 +41,8 @@
 //   scripts/ops.ts ban bot <id|name> [reason...]        ban one bot: paused, public link off, out of every server (a write)
 //   scripts/ops.ts unban user <id> [reason...]          lift an account's ban, and its bots' banned with it (a write)
 //   scripts/ops.ts unban bot <id|name> [reason...]      lift a bot's ban; it stays paused until its owner resumes it (a write)
+//   scripts/ops.ts pictures <bot|server|user>       picture rows only (no links or bytes)
+//   scripts/ops.ts picture remove <id> [reason...] [--as <name>]   remove a picture (a write)
 //   scripts/ops.ts bans [--limit 50]                    what is banned now, and the latest bans and unbans
 //   scripts/ops.ts inbox                       event inbox backlog, retries, oldest pending
 //   scripts/ops.ts health                      nodes, releases, gateway, drains, deploys
@@ -477,6 +479,19 @@ const commands: Record<string, () => Promise<void> | void> = {
     console.log(`Unbanned account ${result.user}: it can sign in and build again.`);
     console.log(result.bots.length ? `Bots unbanned with it (still paused: its owner resumes them): ${result.bots.join(", ")}.` : "No bots were unbanned with it.");
     console.log("Its referral code and earned credits are back on if the ban turned them off. Its creator membership and editor places don't come back.");
+  },
+  async pictures() {
+    if (rest.length !== 1) die("usage: scripts/ops.ts pictures <bot|server|user>");
+    const body = await get(`pictures?target=${encodeURIComponent(rest[0]!)}`);
+    if (asJson) return void console.log(JSON.stringify(body, null, 2));
+    table("pictures", body.pictures);
+  },
+  async picture() {
+    const [action, id, ...words] = rest;
+    if (action !== "remove" || !id) die("usage: scripts/ops.ts picture remove <id> [reason...]");
+    const body = await get("picture/remove", { method: "POST", body: { id, reason: words.join(" "), author: author() } });
+    if (asJson) return void console.log(JSON.stringify(body, null, 2));
+    console.log(`Removed picture ${body.id}.`);
   },
   async bans() {
     const body = await get(`bans${limit ? `?limit=${encodeURIComponent(limit)}` : ""}`);

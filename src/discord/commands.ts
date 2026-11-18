@@ -10,7 +10,10 @@
  * guild).
  */
 
-import type { BotManifest, CommandEvent, CommandPermission, Resolved, Snowflake } from "../types.ts";
+import { createHash } from "node:crypto";
+import { commandWork, INVISIBLE, type CommandWorkLane } from "./command-work.ts";
+import { deferredServerCommandCreate } from "./server-commands.ts";
+import type { BotManifest, CommandEvent, CommandPermission, Resolved, ServerCommand, Snowflake } from "../types.ts";
 import {
   CHANNEL_KINDS, CommandType, Limits, OptionType, Permissions, avatarUrl, displayName,
   type RawApplicationCommand, type RawCommandOptionDef, type RawMember, type RawResolved,
@@ -369,10 +372,10 @@ const groupDescription = (group: string, members: ManifestCommand[]) => {
 };
 
 /** A bot's top-level command, or null when its manifest has no commands. Throws `ManifestError`. */
-export function botCommand(profile: BotProfile, manifest: BotManifest): CommandDef | null {
+export function botCommand(profile: BotProfile, manifest: BotManifest, page: readonly ServerCommand[] = []): CommandDef | null {
   const problems = manifestProblems(manifest);
   if (problems.length) throw new ManifestError(problems);
-  const commands = manifest.commands ?? [];
+  const commands = [...manifest.commands ?? [], ...mergeServerCommands(manifest, page).commands];
   if (commands.length === 0) return null;
   const def: CommandDef = {
     type: 1,
@@ -386,6 +389,23 @@ export function botCommand(profile: BotProfile, manifest: BotManifest): CommandD
   const total = characters(def);
   if (total > Limits.commandTotal) throw new ManifestError([`the commands' names, descriptions and choices add up to ${total} characters; Discord's limit is ${Limits.commandTotal}`]);
   return def;
+}
+
+/** Manifest entries always fit first. Remove clashes, then trim page entries from the end until the whole list fits. */
+export function mergeServerCommands(manifest: Pick<BotManifest, "commands">, page: readonly ServerCommand[]): { commands: ServerCommand[]; error: string | null } {
+  const fixed = manifest.commands ?? [];
+  const names = new Set(fixed.flatMap(command => [command.name, ...(command.group ? [command.group] : [])]));
+  const commands = page.filter(command => !names.has(command.name));
+  while (commands.length && (commandLayoutProblems([...fixed, ...commands]).length || commandSizeProblems([...fixed, ...commands]).length)) commands.pop();
+  const kept = new Set(commands.map(command => command.name));
+  const omitted = page.filter(command => !kept.has(command.name));
+  return { commands, error: omitted.length ? omitted.map(command => `/${command.name} didn't fit`).join("; ") : null };
+}
+
+/** Runtime shape of a page command (registration itself needs only its name and description). */
+export function serverCommand(command: ServerCommand): ManifestCommand {
+  const { form, ...rest } = command;
+  return { ...rest, ...(form ? { modal: form } : {}) };
 }
 
 /**
@@ -490,6 +510,51 @@ export interface SettledCommands {
 /** This process's settled overwrites, by app. Lost on a restart, which costs each such app one overwrite more. */
 const SETTLED = new Map<Snowflake, SettledCommands>();
 
+/** Guild memos never share the global app key; a page revision or manifest change invalidates the old settlement. */
+export class GuildSettlements extends Map<string, SettledCommands & { revision: string }> {
+  override get(key: string) {
+    const value = super.get(key);
+    if (value) { super.delete(key); super.set(key, value); }
+    return value;
+  }
+  override set(key: string, value: SettledCommands & { revision: string }): this {
+    super.delete(key);
+    super.set(key, value);
+    if (this.size > 512) super.delete(this.keys().next().value!);
+    return this;
+  }
+}
+const GUILD_SETTLED = new GuildSettlements();
+export const commandRevision = (...parts: unknown[]): string => createHash("sha256").update(JSON.stringify(parts)).digest("hex");
+export const missingCommandGuild = (error: unknown): error is DiscordApiError => error instanceof DiscordApiError
+  && ((error.status === 403 && error.code === 50001) || (error.status === 404 && error.code === 10004));
+export const refusedPageCommands = (error: unknown): error is DiscordApiError => error instanceof DiscordApiError && error.status >= 400 && error.status < 500 && error.status !== 429;
+
+/** Caller holds the app/server lock and has just read the desired state. Activity entry points stay out of this scope. */
+export async function syncAppGuildCommands(rest: DiscordRest, app: string, guild: string, commands: readonly ServerCommand[], revision: string,
+  charge: (names: string[], desired: string) => Promise<void> = async () => {}, settled = GUILD_SETTLED, deferCreates = false): Promise<{ changed: boolean; deferred?: boolean }> {
+  let desired: CommandDef[] = commands.map(command => ({ type: 1, name: command.name, description: command.description, options: [], default_member_permissions: null }));
+  const path = `/applications/${app}/guilds/${guild}/commands`;
+  const key = JSON.stringify([app, guild]);
+  const before = settled.get(key);
+  if (before?.revision !== revision) settled.delete(key);
+  const existing = ((await rest.get<RawApplicationCommand[]>(path)) ?? []).filter(command => command.type !== CommandType.PRIMARY_ENTRY_POINT);
+  const canUpdate = (command: CommandDef) => existing.some(current => current.name === command.name && (current.type ?? 1) === 1);
+  const deferred = deferCreates && desired.some(command => !canUpdate(command));
+  if (deferCreates) desired = desired.filter(canUpdate);
+  const want = commandsKey(desired), have = commandsKey(existing);
+  if (want === have) { settled.delete(key); return { changed: false, ...(deferred ? { deferred } : {}) }; }
+  const memo = settled.get(key);
+  if (memo?.sent === want && memo.kept === have) return { changed: false, ...(deferred ? { deferred } : {}) };
+  await charge(desired.filter(command => !existing.some(current => current.name === command.name && (current.type ?? 1) === 1)).map(command => command.name), commandRevision(revision, want));
+  // Charge once per desired revision and UTC day, before its first attempted write.
+  const answer = await rest.put<RawApplicationCommand[] | null>(path, { body: desired, retries: 0 });
+  const kept = Array.isArray(answer) ? commandsKey(answer.filter(command => command.type !== CommandType.PRIMARY_ENTRY_POINT)) : null;
+  if (kept !== null && kept !== want) settled.set(key, { revision, sent: want, kept });
+  else settled.delete(key);
+  return { changed: true, ...(deferred ? { deferred } : {}) };
+}
+
 /** A set of commands, compared in any order. */
 function commandsKey(defs: Array<{ name: string; description: string; options?: RawCommandOptionDef[]; type?: number; contexts?: number[] | null; integration_types?: number[] | null; default_member_permissions?: string | null }>): string {
   // Installed to servers only, when Discord leaves integration_types out.
@@ -562,7 +627,6 @@ export function readTopLevel(name: string | undefined, options: Array<{ name: st
  * Text as Discord keeps it: without the invisible characters it drops from descriptions and choices, emoji variation
  * selectors ("🖍️" comes back "🖍") and zero-width joiners ("🐈‍⬛" comes back "🐈⬛"), and the other zero-width ones.
  */
-const INVISIBLE = /[\u200B-\u200D\u2060\uFE00-\uFE0F]/g;
 const unvaried = <T,>(text: T): T => (typeof text === "string" ? text.replace(INVISIBLE, "") as T : text);
 
 /**
@@ -623,9 +687,13 @@ export class CommandRegistrar {
   async registerBot(bot: string): Promise<SyncResult[]> {
     const results: SyncResult[] = [];
     const failures: unknown[] = [];
-    const others = new Set(await this.#directory.publicGuilds(bot));
-    const guilds = (await this.#directory.botGuilds(bot)).filter(guild => !others.has(guild));
-    for (const guild of others) void this.syncGuild(guild, bot).catch(error => console.error(JSON.stringify({ type: "public_command_sync_failed", bot, guild, error: (error as Error).message })));
+    const publicGuilds = await this.#directory.publicGuilds(bot);
+    const bound = await this.#directory.botGuilds(bot);
+    // One short statement removes all scopes the page worker covers, without waiting for Discord work.
+    const queued = new Set((await this.#directory.serverCommands?.deferGuilds(null, [...new Set([...bound, ...publicGuilds])]))?.queued ?? []);
+    const others = new Set(publicGuilds.filter(guild => !queued.has(guild)));
+    const guilds = bound.filter(guild => !queued.has(guild) && !others.has(guild));
+    for (const guild of others) void this.syncGuild(guild, bot, "bulk").catch(error => console.error(JSON.stringify({ type: "public_command_sync_failed", bot, guild, error: (error as Error).message })));
     for (const [index, guild] of guilds.entries()) {
       try { results.push(await this.syncGuild(guild, bot)); }
       catch (error) {
@@ -645,8 +713,38 @@ export class CommandRegistrar {
    * Make a guild's registered commands match its bound bots' released manifests (`bot`: the one that asked, for the
    * log). One sync per guild at a time.
    */
-  syncGuild(guild: Snowflake, bot?: string): Promise<SyncResult> {
-    const run = (this.#locks.get(guild) ?? Promise.resolve()).catch(() => undefined).then(() => this.#sync(guild, bot));
+  async syncGuild(guild: Snowflake, bot?: string, lane: CommandWorkLane = "interactive"): Promise<SyncResult> {
+    return this.#run(guild, bot, false, lane);
+  }
+
+  /** The durable worker is the only shared-app page-command writer. */
+  syncPageCommands(guild: Snowflake): Promise<SyncResult> { return this.#run(guild, undefined, true); }
+
+  async #run(guild: Snowflake, bot: string | undefined, pages: boolean, lane: CommandWorkLane = "interactive"): Promise<SyncResult> {
+    // Take a lane before the local lock, so an interactive sync can pass queued bulk work for this same guild.
+    if (pages) return this.#directory.withCommandLock
+      ? this.#directory.withCommandLock(this.#applicationId, guild, directory => this.#locked(guild, () => this.#sync(guild, bot, directory, true)), lane)
+      : commandWork(() => this.#locked(guild, () => this.#sync(guild, bot, this.#directory, true)), lane);
+    // Bulk eligibility reads take the lane too: a public release must not fill the pool before its writes queue.
+    const store = this.#directory.serverCommands;
+    const run = async (inLane: boolean): Promise<SyncResult | null> => {
+      const revision = await store?.queueRevision(null, guild) ?? null;
+      const deferred = await store?.deferGuilds(null, [guild]);
+      if (deferred?.creates_deferred.includes(guild)) return null;
+      if (deferred?.queued.includes(guild)) return { guild, created: [], updated: [], deleted: [], unchanged: [], errors: [] };
+      const write = () => this.#locked(guild, async () => {
+        try { return await this.#sync(guild, bot, this.#directory, false); }
+        finally { await store?.requeueChanged(null, guild, revision); }
+      });
+      return inLane ? write() : commandWork(write, lane);
+    };
+    const result = await (lane === "bulk" ? commandWork(() => run(true), lane) : run(false));
+    // Release the lane before taking the cross-node page lock; it owns its own lane slot.
+    return result ?? this.#run(guild, bot, true, lane);
+  }
+
+  #locked(guild: Snowflake, work: () => Promise<SyncResult>): Promise<SyncResult> {
+    const run = (this.#locks.get(guild) ?? Promise.resolve()).catch(() => undefined).then(work);
     this.#locks.set(guild, run);
     void run.finally(() => {
       if (this.#locks.get(guild) === run) this.#locks.delete(guild);
@@ -654,50 +752,96 @@ export class CommandRegistrar {
     return run;
   }
 
-  async #sync(guild: Snowflake, bot?: string): Promise<SyncResult> {
+  async #sync(guild: Snowflake, bot: string | undefined, directory: BotDirectory, pages: boolean): Promise<SyncResult> {
     const result: SyncResult = { guild, created: [], updated: [], deleted: [], unchanged: [], errors: [] };
-    const desired = new Map<string, CommandDef>();
+    const createRetry = pages ? await directory.serverCommands?.createRetry?.(null, guild) : null;
+    const desired = new Map<string, { def: CommandDef; fallback: CommandDef | null; owner: string; revision: string; page?: { bot: string; revision: number; error: string | null }; carriesPage: boolean; createError: string | null }>();
     const keep = new Set<string>();
-    for (const { bot } of await this.#directory.guildBots(guild)) {
+    const pageResults: Array<{ bot: string; revision: number; error: string | null }> = [];
+    for (const { bot } of await directory.guildBots(guild)) {
       try {
-        const manifest = await this.#directory.manifest(bot.id);
-        const def = manifest && botCommand(bot, manifest);
-        if (def) desired.set(def.name, def);
+        const manifest = await directory.manifest(bot.id);
+        const page = pages ? await directory.serverCommands?.get(bot.id, guild) : null;
+        const merged = mergeServerCommands(manifest ?? {}, page?.commands ?? []);
+        const def = manifest && botCommand(bot, manifest, merged.commands);
+        const status = page ? { bot: bot.id, revision: page.revision, error: merged.error } : undefined;
+        if (status) pageResults.push(status);
+        if (def) desired.set(def.name, { def, owner: bot.id, fallback: botCommand(bot, manifest!),
+          revision: commandRevision(page?.revision, manifest?.commands), page: status, carriesPage: merged.commands.length > 0,
+          createError: createRetry && merged.commands.length && deferredServerCommandCreate(page?.sync_error) ? page!.sync_error : null });
       } catch (error) {
         result.errors.push({ bot: bot.id, error: error instanceof Error ? error.message : String(error) });
         keep.add(bot.name);
       }
     }
-    const base = `/applications/${this.#applicationId}/guilds/${guild}/commands`;
-    let existing: RawApplicationCommand[];
+    let retry: unknown;
     try {
-      existing = (await this.#rest.get<RawApplicationCommand[]>(base)) ?? [];
+      const base = `/applications/${this.#applicationId}/guilds/${guild}/commands`;
+      const existing = (await this.#rest.get<RawApplicationCommand[]>(base)) ?? [];
+      const byName = new Map(existing.map(c => [c.name, c]));
+      for (const command of existing) {
+        if (desired.has(command.name) || keep.has(command.name)) continue;
+        await this.#rest.delete(`${base}/${command.id}`);
+        GUILD_SETTLED.delete(JSON.stringify([this.#applicationId, guild, command.name]));
+        result.deleted.push(command.name);
+      }
+      for (const { def, fallback, owner, revision, page, carriesPage, createError } of desired.values()) {
+        const current = byName.get(def.name);
+        // A daily create refusal leaves existing commands and every bot's manifest work available now.
+        const deferCreate = !current && page && createError;
+        if (deferCreate) {
+          page.error = createError;
+          if (!fallback) continue;
+        }
+        const body = deferCreate && fallback ? fallback : def;
+        const key = JSON.stringify([this.#applicationId, guild, def.name]);
+        if (GUILD_SETTLED.get(key)?.revision !== revision) GUILD_SETTLED.delete(key);
+        const want = canonical(body), have = current && canonical(current);
+        const memo = GUILD_SETTLED.get(key);
+        if (current && (current.type ?? 1) === 1 && (have === want || (memo?.sent === want && memo.kept === have))) {
+          result.unchanged.push(def.name);
+          continue;
+        }
+        const write = async (body: CommandDef) => {
+          if (!current && !fallback && page) await directory.serverCommands?.chargeCreate(page.bot, guild);
+          return current
+            ? this.#rest.patch<RawApplicationCommand | null>(`${base}/${current.id}`, { body, retries: 0 })
+            : this.#rest.post<RawApplicationCommand | null>(base, { body, retries: 0 });
+        };
+        try {
+          const answer = await write(body);
+          if (answer && canonical(answer) !== want) GUILD_SETTLED.set(key, { revision, sent: want, kept: canonical(answer) });
+          else GUILD_SETTLED.delete(key);
+          (current ? result.updated : result.created).push(def.name);
+        } catch (error) {
+          if (!pages || missingCommandGuild(error)) throw error;
+          if (error instanceof DiscordApiError && error.code === 30034) retry = error;
+          else if (!retry || (refusedPageCommands(retry) && retry.code !== 30034)) retry = error;
+          if (!page) { result.errors.push({ bot: owner, error: (error as Error).message }); continue; }
+          page.error = (error as Error).message;
+          GUILD_SETTLED.delete(key);
+          // A bot's page set cannot hold its manifest or the server's later bots behind.
+          if (carriesPage && refusedPageCommands(error) && !missingCommandGuild(error)) {
+            try {
+              if (fallback) await write(fallback);
+              else if (current) await this.#rest.delete(`${base}/${current.id}`, { retries: 0 });
+            } catch (failure) {
+              page.error += `; without page commands: ${(failure as Error).message}`;
+              if (failure instanceof DiscordApiError && failure.code === 30034) retry = failure;
+              else if (!retry || (refusedPageCommands(retry) && retry.code !== 30034)) retry = failure;
+            }
+          }
+        }
+      }
+      for (const page of pageResults) await directory.serverCommands?.synced(page.bot, guild, page.revision, page.error);
     } catch (error) {
-      // The shared app is not in that guild (any more): Missing Access, or no such guild. There are no commands of its
-      // there to change; a bot under its own app can be bound in a guild the shared app has left, or never joined.
-      // TODO: show "camel isn't in this server" on a camel bot's such bindings: the API has it (a binding's camelInstalled).
-      if (!(error instanceof DiscordApiError) || !((error.status === 403 && error.code === 50001) || (error.status === 404 && error.code === 10004))) throw error;
+      for (const page of pageResults) await directory.serverCommands?.failed(page.bot, guild, page.revision, (error as Error).message);
+      if (!missingCommandGuild(error)) throw error;
       console.log(JSON.stringify({ type: "guild_sync_skipped", guild, bot: bot ?? null, status: error.status, code: error.code }));
       return { ...result, skipped: error.message };
     }
-    const byName = new Map(existing.map((c) => [c.name, c]));
-
-    // Deletes first, so a full guild has room for the new ones.
-    for (const command of existing) {
-      if (desired.has(command.name) || keep.has(command.name)) continue;
-      await this.#rest.delete(`${base}/${command.id}`);
-      result.deleted.push(command.name);
-    }
-    for (const def of desired.values()) {
-      const current = byName.get(def.name);
-      if (!current) {
-        await this.#rest.post(base, { body: def });
-        result.created.push(def.name);
-      } else if (canonical(current) !== canonical(def) || (current.type ?? 1) !== 1) {
-        await this.#rest.patch(`${base}/${current.id}`, { body: def });
-        result.updated.push(def.name);
-      } else result.unchanged.push(def.name);
-    }
+    // Let the worker classify the failure after every bot has been attempted and its status recorded.
+    if (retry) throw retry;
     return result;
   }
 }

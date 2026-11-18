@@ -122,8 +122,8 @@ export interface InteractionEvent extends EventBase {
    */
   permissions?: CommandPermission[];
   /**
-   * The bot's own id, without the namespace the host adds: a modal's submit has its button's, or for a command's modal
-   * the command's name.
+   * The bot's own id (can't start with /), without the namespace the host adds: a modal's submit has its button's,
+   * a manifest command's form the command's name, or a page command's form "/" + the command's name (no message).
    */
   customId: string;
   /** A grouped command's form, submitted: the command's group (`customId` is its name). */
@@ -133,7 +133,7 @@ export interface InteractionEvent extends EventBase {
    * select opened: what was chosen there (ids unnamed).
    */
   values?: string[];
-  /** A modal's submit: the manifest modal's name, when a button or select opened it. */
+  /** A form's name on submits opened by a button or select, a page command, or any command using a stored form; absent for manifest commands using manifest forms. */
   modal?: string;
   /** A modal's text inputs by field id, and its radio groups' choices (absent when none was chosen). */
   fields?: Record<string, string>;
@@ -800,6 +800,9 @@ export interface BotHost {
      * camel app never leaves). `left` false when it wasn't in it.
      */
     leaveServer(guild: Snowflake): Promise<{ left: boolean }>;
+    /** Replace the calling dashboard manager's server's commands or forms; only in ui.methods. */
+    setServerCommands(commands: ServerCommand[]): Promise<string[]>;
+    setServerForms(forms: Record<string, BotModal>): Promise<void>;
     /**
      * Move a member in voice to another voice channel of the server, or (null) disconnect them (the manifest's
      * `moveMembers`: Move Members): rate-limited and counted by the moderation breaker as moderation is.
@@ -1514,6 +1517,14 @@ export interface BotToolSpec {
   cpuMs?: number;
   /** The line a streamed answer shows while it runs, in the bot's language ("🎨 Desenhando…"); else "🛠 <name>". */
   working?: string;
+}
+
+/** A server's page command. No options or groups; its event has the name and empty options. */
+export interface ServerCommand {
+  name: string;
+  description: string;
+  form?: string;
+  ephemeral?: boolean;
 }
 
 /** A form: 1-5 fields (text included). */
