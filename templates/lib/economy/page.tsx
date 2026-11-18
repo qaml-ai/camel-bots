@@ -156,7 +156,7 @@ export default (
             <Field name="price" label="Price" type="number" min={1} max={1000000000} required />
             <Field name="kind" label="What it is" type="select" default="collectible"
               choices={[{ label: "A collectible", value: "collectible" }, { label: "A role", value: "role" }, { label: "A request to staff", value: "request" }]}
-              hint="A request asks staff for something when it's used, in the request channel." />
+              hint="A request asks staff for something when it's used, in the request or log channel." />
             <Field name="economy_role" label="Role it gives" type="role" required showIf={{ key: "kind", equals: "role" }} />
             <Field name="length" label="How long the role lasts" type="select" default="none" showIf={{ key: "kind", equals: "role" }}
               choices={[{ label: "For good", value: "none" }, { label: "1 hour", value: "3600000" }, { label: "1 day", value: "86400000" },
@@ -175,7 +175,7 @@ export default (
       <Tab title="Requests" count={bot.data("economy_overview").open_requests}>
         <List of={bot.data("economy_records", { view: "requests" }).rows} paged limit={10}
           filters={[{ name: "status", label: "Show", choices: [{ label: "Open", value: "open" }, { label: "Done", value: "done" }] }]}
-          empty="No requests here. When a member uses a request item, it shows up here and in your request channel.">
+          empty="No requests here. When a member uses a request item, it shows up here and in the request or log channel.">
           {(row) => (
             <Section>
               <Person name={row.name} avatar={row.user_id} time={row.at} />
@@ -199,7 +199,7 @@ export default (
           </Form>
         </Section>
         <Section title="Work">
-          <Text tone="muted">Members work the best-paid job whose role they have, or Odd jobs at this pay.</Text>
+          <Text tone="muted">{bot.data("economy_overview").work_line}</Text>
           <Form action={bot.method("economy_settings")} submit="Save">
             <Field name="workMin" label="Least work pay" type="number" min={0} max={1000000} required default={bot.data("economy_overview").settings.workMin} hint="Odd jobs' pay." />
             <Field name="workMax" label="Most work pay" type="number" min={0} max={1000000} required default={bot.data("economy_overview").settings.workMax} hint="Odd jobs' pay." />
@@ -233,7 +233,7 @@ export default (
             columns={[{ key: "role_id", label: "Role", format: "role" }, { key: "amount_line", label: "Pay" }]}
             empty="No role pay yet. Members with a role can get more coins with each daily.">
             {(row) => (
-              <Button action={bot.method("economy_staff")} args={{ what: "unpay", pay: row.role_id }} label="Remove role pay" confirm="Members with this role get the daily's pay alone." />
+              <Button action={bot.method("economy_staff")} args={{ what: "unpay", pay: row.role_id }} label="Remove role pay" confirm="Members with this role stop getting its extra coins with each daily." />
             )}
           </Table>
           <Form action={bot.method("economy_staff")} args={{ what: "pay" }} submit="Add role pay">
@@ -306,7 +306,7 @@ export default (
 
     <Window id="member" title="Member">
       {(row) => (
-        <Section>
+        <Section when={bot.data("economy_overview", { view: "member", member: row.user_id }).name}>
           <Person name={row.name} avatar={row.user_id} />
           <Section title="Coins" fact>
             <Text>{bot.data("economy_overview", { view: "member", member: row.user_id }).balance_line}</Text>
@@ -331,14 +331,14 @@ export default (
           <Text when={bot.data("economy_overview", { view: "member", member: row.user_id }).roles_line}>{bot.data("economy_overview", { view: "member", member: row.user_id }).roles_line}</Text>
           <Text tone="muted" when={bot.data("economy_overview", { view: "member", member: row.user_id }).cant_line}>{bot.data("economy_overview", { view: "member", member: row.user_id }).cant_line}</Text>
           <Button action={bot.method("economy_change")} args={{ member: row.user_id, what: "give" }} label="Give coins"
-            when={bot.data("economy_overview", { view: "member", member: row.user_id }).can_change} confirm="They get the coins now, and the log channel hears of it.">
+            when={bot.data("economy_overview", { view: "member", member: row.user_id }).can_change} confirm="They get the coins now.">
             <Text title>Give coins to {row.name}?</Text>
             <Text>{bot.data("economy_overview", { view: "member", member: row.user_id }).give_line}</Text>
             <Field name="amount" label="How many" type="number" min={1} max={1000000000} required />
             <Field name="reason" label="Why, for the log" type="text" max={200} />
           </Button>
           <Button action={bot.method("economy_change")} args={{ member: row.user_id, what: "take" }} label="Take coins"
-            when={bot.data("economy_overview", { view: "member", member: row.user_id }).can_change} confirm="The coins go now, and the log channel hears of it.">
+            when={bot.data("economy_overview", { view: "member", member: row.user_id }).can_change} confirm="The coins go now.">
             <Text title>Take coins from {row.name}?</Text>
             <Text>{bot.data("economy_overview", { view: "member", member: row.user_id }).take_line}</Text>
             <Field name="amount" label="How many" type="number" min={1} max={1000000000} required />
@@ -390,7 +390,7 @@ export default (
 
     <Window id="item" title="Shop item">
       {(row) => (
-        <Section>
+        <Section when={bot.data("economy_records", { view: "item", item: row.item_id }).name}>
           <Text title>{row.name}</Text>
           <Text size="sm">{row.price_line}</Text>
           <Section tone="warning" when={bot.data("economy_records", { view: "item", item: row.item_id }).role_line}>
@@ -403,7 +403,7 @@ export default (
             <Field name="price" label="Price" type="number" min={1} max={1000000000} required default={bot.data("economy_records", { view: "item", item: row.item_id }).price} />
             <Field name="kind" label="What it is" type="select" default={bot.data("economy_records", { view: "item", item: row.item_id }).kind}
               choices={[{ label: "A collectible", value: "collectible" }, { label: "A role", value: "role" }, { label: "A request to staff", value: "request" }]}
-              hint="A request asks staff for something when it's used, in the request channel." />
+              hint="A request asks staff for something when it's used, in the request or log channel." />
             <Field name="economy_role" label="Role it gives" type="role" required showIf={{ key: "kind", equals: "role" }} default={bot.data("economy_records", { view: "item", item: row.item_id }).economy_role} />
             <Field name="length" label="How long the role lasts" type="select" showIf={{ key: "kind", equals: "role" }} default={bot.data("economy_records", { view: "item", item: row.item_id }).length}
               choices={[{ label: "For good", value: "none" }, { label: "1 hour", value: "3600000" }, { label: "1 day", value: "86400000" },
@@ -426,7 +426,7 @@ export default (
 
     <Window id="job" title="Job">
       {(row) => (
-        <Section>
+        <Section when={bot.data("economy_records", { view: "job", job: row.job_id }).name}>
           <Text title>{row.name}</Text>
           <Text size="sm">{row.pay_line}</Text>
           <Form action={bot.method("economy_staff")} args={{ what: "job", job: row.job_id }} submit="Save">

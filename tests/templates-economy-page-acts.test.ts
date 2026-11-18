@@ -1,0 +1,401 @@
+// Economy's page methods against their Discord cards. The same purchases, requests, staff changes and settings
+// land on two seeded servers. Refusals leave the rows as they were and tell the presser why.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { PAGE } from "../templates/lib/economy/copy.ts";
+import { HIDDEN, SETTINGS } from "../templates/lib/economy/settings.ts";
+import { components, IDS, lastMessage, type PagePerson, type Person, type Run, type TemplateRig } from "./template-harness.ts";
+import { A, DAY, MEDAL, POWER, SHOUT, TROPHY, VIP, ada, answer, assertLedger, bo, bots, cy, economyRig, lastPress, ok, patchHost, pool,
+  roles, seed, skip, timedOut, type Args } from "./templates-economy-page-seed.ts";
+
+const options = { skip, timeout: 300_000 };
+const restore = patchHost();
+const opened: TemplateRig[] = [], refusals: string[] = [];
+test.afterEach(() => {
+  try {
+    for (const rig of opened) for (const run of rig.runs) {
+      for (const call of run.calls) {
+        assert.ok(!["dm", "kick", "ban"].includes(call.method), call.method);
+        if (call.method === "send") assert.ok([IDS.general, IDS.levels, IDS.spam].some(id => id === call.args[0]), "send goes to a guild text channel");
+      }
+      for (const action of run.actions) {
+        if (action.type === "discord") assert.doesNotMatch(action.note, /\bDM(?:ed)?\b/i);
+        if (action.type === "send") assert.ok([IDS.general, IDS.levels, IDS.spam].some(id => id === action.channel));
+      }
+    }
+  } finally { for (const rig of opened.splice(0)) rig.close(); }
+});
+test.after(() => {
+  try {
+    for (const words of refusals) {
+      assert.ok(words.length <= 200, words);
+      assert.match(words, /\.$/);
+      assert.doesNotMatch(words, /<[@#:]|<t:|\d{15,}|\*\*/);
+    }
+  } finally { restore(); pool.close(); }
+});
+async function start() {
+  const rig = await economyRig();
+  opened.push(rig);
+  return { rig, ...await seed(rig) };
+}
+async function method(rig: TemplateRig, short: string, args: Args, who: PagePerson = "owner") {
+  const run = await rig.pageAs(who, "method", `economy_${short}`, args);
+  answer(rig, "methods", short, run);
+  return run;
+}
+const done = (run: Run) => (run.outcome.result as { done: string }).done;
+const tables = ["members", "days", "log", "items", "roles", "inventory", "requests", "jobs", "pay", "pending", "counters"];
+function state(rig: TemplateRig) {
+  return Object.fromEntries([
+    ...tables.map(t => [t, rig.query(`select * from economy_${t} where guild_id=? order by rowid`, A)] as const),
+    ...["settings", "timers", "problems", "queue"].map(t => [`core_${t}`, rig.query(`select * from core_${t} where guild=? order by rowid`, A)] as const),
+  ]);
+}
+const balance = (rig: TemplateRig, user: string) => Number(rig.query("select balance from economy_members where guild_id=? and user_id=?", A, user)[0]?.balance ?? 0);
+
+/** Card confirms have ids of their own, and the two clocks run independently. Keep every amount, duration and grant. */
+function twinState(rig: TemplateRig) {
+  const rows = state(rig);
+  rows.counters = rows.counters.filter(r => r.name !== "pending");
+  const normalize = (_key: string, value: unknown): unknown => {
+    if (typeof value === "number" && value > 1e12) return "<time>";
+    if (typeof value === "string" && value.startsWith("{")) return JSON.parse(value);
+    if (typeof value === "string") return value.replace(/<t:\d+:/g, "<t:time:");
+    return value;
+  };
+  return JSON.parse(JSON.stringify({ ...rows, pending: rows.pending.map(({ id, ...rest }) => rest), rolesInDiscord: [...rig.roles].map(([id, held]) => [id, [...held].sort()]) }, normalize));
+}
+function button(run: Run, prefix: string) {
+  const id = components(lastMessage(run)).map(c => String(c.customId)).find(s => s.startsWith(prefix));
+  assert.ok(id, prefix);
+  return id;
+}
+async function cardItem(rig: TemplateRig, what: "buy" | "use", item: number, user: Person) {
+  const card = ok(await rig.command(what === "buy" ? "coins shop" : "coins items", {}, { user }));
+  const messageId = rig.lastMessageId(card);
+  const press = ok(await rig.click(`economy:${what}:${item}`, { user, messageId }));
+  return ok(await rig.click(button(press, "economy:ok:"), { user, messageId }));
+}
+function effects(run: Run) {
+  // Edits of the private shop or staff card are the card's reply. A request post is a public Discord effect on both.
+  const posts = run.calls.filter(c => ["send", "addRole", "removeRole"].includes(c.method) || c.method === "edit" && c.args[0] === IDS.spam);
+  return JSON.parse(JSON.stringify(posts).replace(/<t:\d+:/g, "<t:time:"));
+}
+const roleReads = (run: Run) => run.calls.filter(c => !["send", "addRole", "removeRole"].includes(c.method)).map(c => c.method);
+function requestPost(rig: TemplateRig, request: number) {
+  const row = rig.query<{ message_id: string }>("select message_id from economy_requests where guild_id=? and id=?", A, request)[0];
+  assert.ok(row?.message_id);
+  return row.message_id;
+}
+
+test("buy, renew, use and mark done have the same ledger, roles and public posts as the buttons", options, async () => {
+  const { rig: page, items, requests } = await start(), { rig: card } = await start();
+  async function compare(short: string, args: Args, discord: () => Promise<Run>, who: PagePerson = "owner") {
+    const p = await method(page, short, args, who), d = ok(await discord());
+    assert.deepEqual(effects(p), effects(d), String(args.what));
+    assert.deepEqual(twinState(page), twinState(card), String(args.what));
+    return p;
+  }
+  const expiry = (r: TemplateRig) => Number(r.query("select expires_at from economy_roles where user_id=? and role_id=?", cy.id, IDS.roleA)[0]?.expires_at);
+  for (const [name, price] of [[MEDAL, 5000], [VIP, 300], [VIP, 300]] as const) {
+    for (const r of [page, card]) lastPress(r, cy.id);
+    const had = balance(page, cy.id), previous = [expiry(page), expiry(card)], before = Date.now();
+    const run = await compare("item", { what: "buy", item: items[name], price }, () => cardItem(card, "buy", items[name]!, cy), "member");
+    assert.equal(balance(page, cy.id), had - price);
+    assert.ok(run.calls.some(c => c.method === "send" && c.args[0] === IDS.levels));
+    if (name === VIP) {
+      assert.deepEqual(roleReads(run), ["fetchMember", "listRoles"]);
+      assert.deepEqual(run.calls.find(c => c.method === "addRole")?.args.slice(0, 3), [A, cy.id, IDS.roleA]);
+      for (const [i, rig] of [page, card].entries()) {
+        if (previous[i]) assert.equal(expiry(rig), previous[i]! + 7 * DAY);
+        else assert.ok(expiry(rig) >= before + 7 * DAY && expiry(rig) <= Date.now() + 7 * DAY);
+      }
+    }
+  }
+  for (const rig of [page, card]) {
+    const past = Date.now() - 1000;
+    rig.exec("update economy_roles set expires_at=? where guild_id=? and user_id=? and role_id=?", past, A, cy.id, IDS.roleA);
+    rig.exec("update core_timers set due=? where guild=? and module='economy' and kind='role' and key=?", past, A, `${cy.id}:${IDS.roleA}`);
+    const expired = ok((await rig.alarm())!);
+    assert.deepEqual(expired.calls.filter(c => c.method === "removeRole").map(c => c.args.slice(0, 3)), [[A, cy.id, IDS.roleA]]);
+    assert.equal(rig.roles.get(cy.id)?.has(IDS.roleA), false);
+  }
+  assert.deepEqual(twinState(page), twinState(card));
+  const used = await compare("item", { what: "use", item: items[SHOUT] }, () => cardItem(card, "use", items[SHOUT]!, ada));
+  assert.equal(done(used), PAGE.used);
+  assert.ok(used.calls.some(c => c.method === "send" && c.args[0] === IDS.spam));
+  const request = requests.open[0]!, messageId = requestPost(card, request);
+  const marked = await compare("staff", { what: "done", request }, () => card.click(`economy:req:${request}`, { channel: IDS.spam, messageId }));
+  assert.equal(done(marked), PAGE.markedDone);
+  const edited = marked.actions.find(a => a.type === "edit");
+  assert.ok(edited?.type === "edit");
+  assert.deepEqual([edited.channel, edited.messageId, edited.message.components ?? []], [IDS.spam, messageId, []]);
+  assert.deepEqual(marked.calls.find(c => c.method === "edit")?.args, [IDS.spam, messageId,
+    { content: edited.message.content, components: [] }]);
+  assert.match(edited.message.content!, /for Cy, done by Ada\.$/);
+
+  const missing = requests.open[1]!;
+  page.refusals.set(`edit:${requestPost(page, missing)}`, "Unknown Message");
+  assert.equal(done(await method(page, "staff", { what: "done", request: missing })), PAGE.markedDone + PAGE.postNotUpdated);
+  assert.deepEqual(page.query("select status, done_by from economy_requests where id=?", missing).map(r => [r.status, r.done_by]), [["done", ada.id]]);
+  assertLedger(page);
+});
+
+test("every staff coin change and its Undo match the command, its log post and the Undo button", options, async () => {
+  const { rig: page } = await start(), { rig: card } = await start();
+  const who = cy.id, reason = "Quiz night";
+  for (const [what, amount] of [["give", 60], ["take", 15], ["set", 725], ["freeze"], ["unfreeze"], ["reset"]] as const) {
+    const values: Record<string, number> = {};
+    if (amount !== undefined) values.amount = amount;
+    const p = await method(page, "change", { what, member: who, reason, ...values });
+    const d = ok(await card.command("coins change", { action: what, member: who, reason, ...values }));
+    assert.deepEqual(effects(p), effects(d), what);
+    assert.ok(p.calls.some(c => c.method === "send" && c.args[0] === IDS.levels));
+    assert.deepEqual(twinState(page), twinState(card), what);
+    if (what === "give") {
+      const overview = answer(page, "data", "overview", await page.page("data", "economy_overview", { view: "member", member: who }));
+      const undone = await method(page, "change", { what: "undo", member: who, undo: overview.undo_id });
+      const clicked = ok(await card.click(button(d, "economy:undo:")));
+      assert.equal(done(undone), PAGE.undone("Cy", "🪙 6,250"));
+      assert.deepEqual(effects(undone), effects(clicked));
+      assert.deepEqual(twinState(page), twinState(card));
+    }
+  }
+  assertLedger(page);
+});
+
+test("the shop forms, jobs, role pay and both boost buttons store what the staff card stores", options, async () => {
+  const { rig: page } = await start(), { rig: card } = await start();
+  const messageId = card.lastMessageId(ok(await card.command("coins manage")));
+  const click = (id: string, options: Parameters<TemplateRig["click"]>[1] = {}) => card.click(`economy:${id}`, { messageId, ...options });
+  const pair = async (short: string, args: Args, cardRun: () => Promise<Run>, words: string) => {
+    const p = await method(page, short, args), d = ok(await cardRun());
+    assert.equal(done(p), words);
+    assert.deepEqual(effects(p), effects(d));
+    assert.deepEqual(twinState(page), twinState(card), JSON.stringify(args));
+  };
+  const name = "Lantern", words = { name, description: "Hand-painted.", reply: "Keep it lit." };
+  await pair("shop", { what: "save", item: 0, price: 110, limit: 2, ...words },
+    () => click("mi:new:form", { modal: "economy-item", fields: { ...words, price: "110", limit: "2" } }), PAGE.added(name));
+  const item = Number(page.query("select id from economy_items where name=?", name)[0]!.id);
+  await pair("shop", { what: "save", item, price: 150, limit: 2, ...words },
+    () => click(`mi:${item}:form`, { modal: "economy-item", fields: { price: "150" } }), PAGE.saved);
+  for (const on of [false, true]) await pair("shop", { what: "show", item, on }, () => click(`mi:${item}:${on ? "unhide" : "hide"}`), on ? PAGE.inShop(name) : PAGE.hidden(name));
+  const question = ok(await click(`mi:${item}:delete`));
+  const confirm = button(question, `economy:mi:${item}:gone`);
+  await pair("shop", { what: "delete", item }, () => card.click(confirm, { messageId }), PAGE.deleted(name));
+  const lines = "Sorted the mail for {coins}.";
+  await pair("staff", { what: "job", job: 0, name: "Postmaster", low: 20, high: 40, lines, economy_role: IDS.roleC },
+    () => click("mj:new", { modal: "economy-job", fields: { name: "Postmaster", min: "20", max: "40", lines }, selected: { role: [IDS.roleC] } }), PAGE.jobSaved("Postmaster"));
+  const job = Number(page.query("select id from economy_jobs where name='Postmaster'")[0]!.id);
+  await pair("staff", { what: "delete_job", job }, () => click("mj:pick", { values: [String(job)], modal: "economy-job", fields: { name: "none" } }), PAGE.jobDeleted("Postmaster"));
+  await pair("staff", { what: "pay", economy_role: IDS.roleC, coins: 50 }, () => click(`mp:amount:${IDS.roleC}`, { values: ["50"] }), PAGE.paySaved("@Gold", "🪙 50"));
+  await pair("staff", { what: "unpay", pay: IDS.roleC }, () => click(`mp:amount:${IDS.roleC}`, { values: ["0"] }), PAGE.payRemoved("@Gold"));
+  const before = Date.now();
+  await pair("staff", { what: "boost", times: 3, length: DAY }, () => click("m:bl:3", { values: [String(DAY)] }), PAGE.boostStarted(3, "1 day"));
+  for (const rig of [page, card]) {
+    const settings = stored(rig);
+    assert.equal(settings.boostX, 3);
+    assert.ok(settings.boostUntil >= before + DAY && settings.boostUntil <= Date.now() + DAY);
+  }
+  await pair("staff", { what: "end_boost" }, () => click("m:unboost"), PAGE.boostEnded);
+});
+
+async function refuses(rig: TemplateRig, short: string, args: Args, words: string, who: PagePerson = "owner") {
+  const before = state(rig);
+  const run = await rig.pageAs(who, "method", `economy_${short}`, args);
+  assert.deepEqual([run.outcome.ok, run.outcome.reason, run.outcome.error], [false, "refused", words], JSON.stringify(args));
+  refusals.push(run.outcome.error!);
+  assert.deepEqual(state(rig), before, words);
+  return run;
+}
+
+test("a buy rechecks the confirm, wallet and stock before it looks up any roles", options, async () => {
+  const { rig, items } = await start();
+  const buy = async (item: number, price: number, words: string, who: PagePerson = "member") => {
+    const run = await refuses(rig, "item", { item, price, what: "buy" }, words, who);
+    assert.deepEqual(run.calls.map(c => c.method), ["fetchMember"], words);
+  };
+  await method(rig, "item", { what: "buy", item: items.Postcard, price: 25 }, "member");
+  lastPress(rig, cy.id, Date.now() - 1000);
+  await buy(items.Postcard!, 25, PAGE.oneAtATime);
+  lastPress(rig, cy.id);
+  await buy(99999, 10, PAGE.itemGone);
+  await buy(items.Backstage!, 20, PAGE.itemGone);
+  const offered = answer(rig, "data", "lists", await rig.pageAs("member", "data", "economy_lists", { view: "shop", limit: 25 }));
+  const quote = offered.rows.find((r: { item_id: number }) => r.item_id === items[VIP]).price;
+  rig.exec("update economy_items set price=310 where guild_id=? and id=?", A, items[VIP]!);
+  await buy(items[VIP]!, quote, PAGE.priceChanged("🪙 310"));
+  rig.exec("update economy_items set price=300 where guild_id=? and id=?", A, items[VIP]!);
+  rig.exec("update economy_items set deleted=1 where id=?", items.Ribbon!);
+  await buy(items.Ribbon!, 25, PAGE.itemGone);
+  await method(rig, "change", { what: "freeze", member: cy.id });
+  await buy(items[VIP]!, 300, PAGE.why.frozen);
+  await method(rig, "change", { what: "unfreeze", member: cy.id });
+  rig.exec("update economy_items set stock=1 where id=?", items.Gold!);
+  await method(rig, "item", { what: "buy", item: items.Gold, price: 650 }, "manager");
+  await buy(items.Gold!, 650, PAGE.soldOut);
+  await buy(items[MEDAL]!, 5000, PAGE.why.have, "owner");
+  await buy(items[TROPHY]!, 25000, PAGE.notEnough("🪙 6,225"));
+  timedOut.add(cy.id);
+  try { await buy(items[VIP]!, 300, PAGE.timedOut); } finally { timedOut.delete(cy.id); }
+});
+
+test("a role buy reads the buyer and the roles once and never charges for a refused grant", options, async () => {
+  const { rig, items } = await start();
+  const buy = async (name: string, price: number, words: string) => {
+    const run = await refuses(rig, "item", { what: "buy", item: items[name], price }, words, "member");
+    assert.deepEqual(roleReads(run), ["fetchMember", "listRoles"]);
+    assert.equal(run.calls.filter(c => c.method === "addRole").length, words === PAGE.roleRefused("@Gold") ? 1 : 0);
+    assert.ok(!rig.roles.get(cy.id)?.has(IDS.roleC));
+  };
+  const gold = roles.find(r => r.id === IDS.roleC)!;
+  try {
+    const index = roles.indexOf(gold);
+    roles.splice(index, 1);
+    try { await buy("Gold", 650, PAGE.why.gone); }
+    finally { roles.splice(index, 0, gold); }
+    rig.roles.set(cy.id, new Set([IDS.roleA]));
+    await buy(VIP, 300, PAGE.why.timed("@VIP"));
+    rig.roles.delete(cy.id);
+    rig.exec("update economy_items set needs_role=? where id=?", IDS.roleB, items.Gold!);
+    await buy("Gold", 650, PAGE.why.onlyFor("@Crew"));
+    rig.exec("update economy_items set needs_role=null where id=?", items.Gold!);
+    gold.permissions = ["manageMessages"];
+    await buy("Gold", 650, PAGE.why.powers);
+    gold.permissions = [];
+    rig.exec("insert into core_settings(guild,module,value) values(?,'core',?) on conflict(guild,module) do update set value=excluded.value", A, JSON.stringify({ staffRoles: [IDS.roleC] }));
+    await buy("Gold", 650, PAGE.why.staffRole);
+    rig.exec("delete from core_settings where guild=? and module='core'", A);
+    rig.roles.set(cy.id, new Set([POWER]));
+    await buy("Gold", 650, PAGE.why.above);
+    rig.roles.delete(cy.id);
+    rig.refuseRoles.set(IDS.roleC, "Missing Permissions");
+    await buy("Gold", 650, PAGE.roleRefused("@Gold"));
+  } finally { gold.permissions = []; }
+});
+
+test("Use needs a held request item, a member who can act, and a way to tell staff", options, async () => {
+  const { rig, items } = await start();
+  const use = (item: number, words: string) => refuses(rig, "item", { what: "use", item }, words);
+  await use(items.Gold!, PAGE.noItem);
+  await use(items[MEDAL]!, PAGE.notRequest);
+  timedOut.add(ada.id);
+  try { await use(items[SHOUT]!, PAGE.timedOut); } finally { timedOut.delete(ada.id); }
+  await method(rig, "settings", { form: "channels" });
+  await use(items[SHOUT]!, PAGE.untold);
+});
+
+test("staff changes respect the owner, bots, role order, the self rule, amount and who owns an Undo", options, async () => {
+  const { rig } = await start();
+  const give = (member: string, amount: number, words: string, who: PagePerson = "manager") =>
+    refuses(rig, "change", { what: "give", member, amount }, words, who);
+  bots.add(cy.id);
+  try { await give(cy.id, 10, PAGE.bot); } finally { bots.delete(cy.id); }
+  rig.roles.set(bo.id, new Set([IDS.roleB]));
+  await give(ada.id, 10, "Nobody can change the server's owner.");
+  for (const role of [IDS.roleB, IDS.roleC]) {
+    rig.roles.set(cy.id, new Set([role]));
+    await give(cy.id, 10, "You can only change members whose highest role is below yours.");
+  }
+  await give(bo.id, 10, PAGE.cantSelf);
+  await give(cy.id, 1_000_000_001, PAGE.amount(1), "owner");
+  await method(rig, "change", { what: "give", amount: 9, member: cy.id });
+  const { undo_id: undo } = answer(rig, "data", "overview", await rig.page("data", "economy_overview", { view: "member", member: cy.id }));
+  const args = { what: "undo", member: cy.id, undo };
+  await refuses(rig, "change", args, PAGE.undoGone, "manager");
+  await method(rig, "change", args);
+  await refuses(rig, "change", args, PAGE.undoGone);
+  await refuses(rig, "change", { ...args, undo: 9999 }, PAGE.undoGone);
+});
+
+test("the item form refuses an invalid price, real money and each role the staff card would refuse", options, async () => {
+  const { rig } = await start();
+  const save = (extra: Args, words: string, who: PagePerson = "owner") => refuses(rig, "shop", { what: "save", item: 0, name: "Pass", price: 10, ...extra }, words, who);
+  await save({ name: " " }, PAGE.needName);
+  await save({ price: 0 }, PAGE.price);
+  await save({ kind: "role" }, PAGE.needRole);
+  const normal = rig.decide;
+  rig.decide = async () => { throw Object.assign(new Error("the day's AI budget is out"), { limit: "day" }); };
+  try {
+    await save({ name: "Gift card" }, "This shop is for things in this server, like roles and perks. Coins can't buy things that cost real money, such as Nitro, gift cards, Robux or crypto. To give those away, use a giveaway.");
+  } finally { rig.decide = normal; }
+  const pick = (id: string) => ({ kind: "role", economy_role: id });
+  rig.botRole = { id: "400000000000000088", name: "camel", position: 7 };
+  await save(pick(IDS.roleC), "I can't give @Gold. My role must be above it, and I need Manage Roles.");
+  rig.botRole = undefined;
+  await save(pick(POWER), "@Steward has staff powers (Manage Messages), so the shop can't sell it. Pick a role without staff powers.");
+  rig.roles.set(bo.id, new Set([IDS.roleB]));
+  await save(pick(IDS.roleC), "@Gold isn't below your highest role, so you can't put it in the shop. Pick a role below yours.", "manager");
+  rig.exec("insert into core_settings(guild,module,value) values(?,'core',?) on conflict(guild,module) do update set value=excluded.value", A, JSON.stringify({ staffRoles: [IDS.roleC] }));
+  await save(pick(IDS.roleC), "@Gold is one of the bot's staff roles, so the shop can't sell it. Pick another role.");
+  await method(rig, "settings", { form: "channels" });
+  await save({ kind: "request" }, "Pick a request or log channel in /settings first, so I can tell staff.");
+});
+
+test("Done, job pay, the job cap, role pay and boost choices are checked on each press", options, async () => {
+  const { rig, requests } = await start();
+  const staff = (args: Args, words: string) => refuses(rig, "staff", args, words);
+  await staff({ what: "done", request: 9999 }, PAGE.requestGone);
+  await staff({ what: "done", request: requests.done[0] }, PAGE.requestDone);
+  const job = { what: "job", job: 0, name: "Courier", low: 5, high: 10 };
+  await staff({ ...job, name: "" }, PAGE.jobName);
+  await staff({ ...job, high: 1.5 }, PAGE.jobPay);
+  rig.exec(`with recursive n(i) as (values(3) union all select i+1 from n where i<25)
+    insert into economy_jobs(guild_id,id,name,pay_min,pay_max) select ?,i,'Shift '||i,5,10 from n`, A);
+  await staff(job, PAGE.jobs(25));
+  await staff({ what: "pay", economy_role: A, coins: 10 }, PAGE.payEveryone);
+  await staff({ what: "boost", times: 2.5, length: DAY }, PAGE.boostBad);
+  await staff({ what: "boost", times: 2, length: 1234 }, PAGE.boostBad);
+});
+
+const stored = (rig: TemplateRig) => JSON.parse(String(rig.query("select value from core_settings where guild=? and module='economy'", A)[0]!.value));
+test("every shown setting stores the value its Discord control stores", options, async () => {
+  const { rig: page } = await start(), { rig: card } = await start();
+  const messageId = card.lastMessageId(ok(await card.command("settings")));
+  ok(await card.click("core:s:go", { messageId, values: ["economy"] }));
+  const samples: Record<string, string | number> = { currencyName: "tacos", currencyEmoji: "🌮", dailyAmount: 250, streakBonus: 25, streakMax: 5,
+    workMin: 40, workMax: 90, workCooldown: 5400000, chatMin: 2, chatMax: 9, chatCooldown: 45000, chatDailyCap: 150, multiplier: 1.5,
+    maxBet: 500, minAccountAge: 20*DAY, newMemberWait: 2*DAY, receiveLimit: 300 };
+  const durations: Record<string, string> = { workCooldown: "90m", chatCooldown: "45s", minAccountAge: "20d", newMemberWait: "2d" };
+  for (const [key, setting] of Object.entries(SETTINGS)) {
+    if ((HIDDEN as readonly string[]).includes(key)) continue;
+    let value: unknown, d: Run;
+    const field = ["duration", "channel", "channels"].includes(setting.kind) ? `economy_${key}` : key;
+    if (setting.kind === "toggle") {
+      value = !setting.default;
+      d = await card.click(`core:s:flip:economy:${key}`, { messageId });
+    } else if (setting.kind === "channel" || setting.kind === "channels") {
+      const channel = key === "logChannel" ? IDS.spam : IDS.levels;
+      value = setting.kind === "channel" ? channel : [channel];
+      d = await card.click(`core:s:set:economy:${key}`, { messageId, values: [channel] });
+    } else {
+      value = samples[key];
+      assert.notEqual(value, undefined, key);
+      d = await card.click(`core:s:ask:economy:${key}`, { messageId, modal: setting.kind === "text" ? "core-text" : "core-value",
+        fields: { value: durations[key] ?? String(value) } });
+    }
+    ok(d);
+    assert.equal(done(await method(page, "settings", { [field]: value })), PAGE.saved);
+    assert.deepEqual([stored(page)[key], stored(card)[key]], [value, value], key);
+  }
+});
+
+test("the settings forms check the money and ranges, save a toggle and clear an omitted channel", options, async () => {
+  const { rig } = await start();
+  const no = (args: Args, words: string) => refuses(rig, "settings", args, words);
+  await no({ dailyAmount: 1_000_001, casino: false }, "Daily coins: a whole number from 0 to 1,000,000.");
+  await no({ currencyName: " " }, PAGE.nameLength);
+  await no({ currencyName: "a".repeat(25) }, PAGE.nameLength);
+  for (const size of [1,24]) assert.equal(done(await method(rig, "settings", { currencyName: "a".repeat(size) })), PAGE.saved);
+  await no({ currencyEmoji: "taco" }, PAGE.notEmoji);
+  await method(rig, "settings", { form: "channels", economy_requestChannel: IDS.spam });
+  assert.deepEqual([stored(rig).logChannel, stored(rig).requestChannel], [null, IDS.spam]);
+  await method(rig, "settings", { casino: false });
+  const wallet = answer(rig, "data", "me", await rig.page("data", "economy_me"));
+  assert.equal(wallet.casino, undefined);
+});
+
+// A picked channel of another server, or of the wrong kind, never reaches the method: camel's page plumbing refuses
+// it first (templates-economy-page.test.ts, "the web picker …"), and core.checkSettingIn will check it again here.

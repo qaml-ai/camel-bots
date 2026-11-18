@@ -297,7 +297,7 @@ async function serverView(h: Here) {
     days, open_requests: open?.n ?? 0, boost_on: boostOn(s, h.now),
     boost_line: boostOn(s, h.now) ? PAGE.boost(s.boostX, inWords(s.boostUntil - h.now)) : PAGE.boostOff,
     casino_line: !s.casino ? PAGE.casinoOff : month.games ? PAGE.casinoOn(percent(month.won / month.wagered)) : PAGE.casinoQuiet,
-    ...(start_line ? { start_line } : {}), discord_line: PAGE.inDiscord(manage), settings,
+    ...(start_line ? { start_line } : {}), discord_line: PAGE.inDiscord(manage), work_line: PAGE.workJobs, settings,
     jobs: jobs.map(job => ({
       id: job.id, job_id: job.id, name: nameOr(job.name, "A job"), pay_line: PAGE.pay(cash(s, job.pay_min), cash(s, job.pay_max)), ...(job.role_id ? { role_id: job.role_id } : {}),
     })),
@@ -722,7 +722,7 @@ export const dashboardUi: ModuleUi<typeof SETTINGS> = {
       needs: manager, run: overview, empty: { days: [], jobs: [], pay: [], open_requests: 0, boost_on: false },
       input: object({ view: oneOf("server", "member"), member: id }, []),
       output: object({
-        ...fields(string, "held_line earned_line spent_line boost_line casino_line start_line discord_line"), members: integer,
+        ...fields(string, "held_line earned_line spent_line boost_line casino_line start_line discord_line work_line"), members: integer,
         ...fields(string, "name balance_line streak_line place_line frozen_line items_line roles_line cant_line give_line take_line set_line freeze_line reset_line undo_line"),
         ...fields(boolean, "boost_on frozen can_change can_add_job"), ...fields(integer, "open_requests undo_id"),
         days: list(object({ id: integer, day: string, ...fields(number, "earned spent lost") })),

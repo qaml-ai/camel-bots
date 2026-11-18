@@ -136,6 +136,7 @@ export const PAGE = {
   deleted: (name: string) => `Deleted ${name}. Members keep what they bought.`,
 
   // Earning.
+  workJobs: "Members work the best-paid job open to them, or Odd jobs at this pay.",
   pay: (low: string, high: string) => (low === high ? low : `${low} to ${high}`),
   payDaily: (amount: string) => `${amount} more with each daily`,
   jobs: (max: number) => `A server has ${max} jobs at most.`,

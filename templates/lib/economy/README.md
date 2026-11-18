@@ -134,11 +134,11 @@ Data (read-only, `guild_id = ?` first; a field that doesn't apply is left out, n
   Board: `id user_id place name amount_line`, frozen coins left off.
 - `economy_overview` (Manage Server): `view` (server, member), `member`. Server: `held_line members earned_line
   spent_line days (id day earned spent lost) open_requests boost_on boost_line casino_line start_line? discord_line
-  settings jobs (id job_id name pay_line role_id?) can_add_job pay (id role_id amount_line)`; `settings` holds each
-  shown setting under its Field's name (pickers and durations as `economy_<key>`). Member: the member window's `name
-  balance_line earned_line spent_line streak_line place_line frozen can_change frozen_line? items_line? roles_line?
-  cant_line? give_line take_line set_line freeze_line reset_line undo_id? undo_line?` (`cant_line`: the role order,
-  a bot, or the self rule, as `/coins change` asks them, two to four Discord reads).
+  work_line settings jobs (id job_id name pay_line role_id?) can_add_job pay (id role_id amount_line)`; `settings`
+  holds each shown setting under its Field's name (pickers and durations as `economy_<key>`). Member: the member
+  window's `name balance_line earned_line spent_line streak_line place_line frozen can_change frozen_line? items_line?
+  roles_line? cant_line? give_line take_line set_line freeze_line reset_line undo_id? undo_line?` (`cant_line`: the
+  role order, a bot, or the self rule, as `/coins change` asks them, two to four Discord reads).
 - `economy_records` (Manage Server): `view` (members, history, requests, items, item, job), `page`, `limit` (50 at
   most), `q`, `show` (all, frozen), `status` (open, done), `member`, `item`, `job`. Members: `id user_id name
   balance_line earned_line streak last_at?`. History: a member's, as the viewer's own. Requests: `id request_id
