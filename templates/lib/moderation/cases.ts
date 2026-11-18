@@ -7,7 +7,7 @@ import { offerAppeal } from "./appeal-inbox.ts";
 import type { Button, Ctx, Embed, Row } from "camel-bots";
 import { COLORS, channelMention, fitText, isBusy, joinList, plural, userMention, zonedParts } from "../core/index.ts";
 import { CARDS_PER_HOUR, MERGE_MS, PINGS_MAX, SPOILERED, UNSURE_PER_HOUR } from "./config.ts";
-import { CARD, INTRO, PINGS, REPLY, RESPONSES, quoted } from "./copy.ts";
+import { CARD, INTRO, PINGS, REPLY, RESPONSES, lengthWords, quoted } from "./copy.ts";
 import { countHour, hourCount, pingList, rowOf, saveRow, type Server } from "./server.ts";
 import { auditReason, removeMember, tell, timeoutMember, type Refusal } from "./act.ts";
 import { mayDo } from "./exempt.ts";
@@ -259,9 +259,10 @@ export const slash = (core: ModCore, name: string) => `/${core.command(name, "mo
 /** The intro card, posted first in a new Mod alerts channel: its content mentions the owner once. */
 export async function postIntro(ctx: Ctx, core: ModCore, server: Server, channel: string): Promise<void> {
   const { owner } = await serverFacts(ctx, server);
+  const { keepText } = await core.settings(server.guild);
   await core.post({ guild: server.guild, channel, purpose: "alerts" }, {
     content: INTRO.hello(owner ? userMention(owner) : "Hello"),
-    embeds: [{ title: INTRO.title, description: INTRO.text(slash(core, "setup")).join("\n\n"), color: COLORS.brand }],
+    embeds: [{ title: INTRO.title, description: INTRO.text(slash(core, "setup"), lengthWords(keepText)).join("\n\n"), color: COLORS.brand }],
     components: [pingRow()],
   });
 }

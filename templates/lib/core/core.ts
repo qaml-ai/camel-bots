@@ -20,13 +20,21 @@ export function coreFor(s: Scope, module: AnyModule): Core<any> {
   const guild = (value: string) => { requireGuild(s, value); return value; };
   // A blank timer/job guild means this database: old modules use it for sweep and queue work.
   const workGuild = (value: string) => guild(value || (s.serverStorage ? s.guild ?? "" : ""));
+  // Whose setting a key is for checkSetting and checkSettingIn: the module's own, else the server's General staff roles
+  // or time zone (core's own, which setGeneral saves) for a module with `staff: true` or `timezone: true`. A module's
+  // own key of the same name wins: tickets' staffRoles is its own (Ticket staff), not General's.
+  const settingOf = (key: string): AnyModule => {
+    if (Object.hasOwn(module.settings ?? {}, key)) return module;
+    const general = (key === "staffRoles" && module.staff) || (key === "timezone" && module.timezone);
+    return (general && s.modules.find(found => found.id === "core")) || module;
+  };
   const core: Core<any> = {
     id,
     storage: s.serverStorage ? "server" : "bot",
     settings: g => readSettings(s, module, guild(g)),
     setSetting: (g, key, value) => writeSetting(s, module, guild(g), key, value),
-    checkSetting: (key, value) => checkSetting(module, key, value) as never,
-    checkSettingIn: (g, key, value) => checkSettingIn(s, module, guild(g), key, value) as never,
+    checkSetting: (key, value) => checkSetting(settingOf(key), key, value) as never,
+    checkSettingIn: (g, key, value) => checkSettingIn(s, settingOf(key), guild(g), key, value) as never,
     timezone: g => serverZone(s, guild(g)),
     staffRoles: g => staffRoles(s, guild(g)),
     setGeneral: (g, key, value) => setGeneral(s, module, guild(g), key, value),
