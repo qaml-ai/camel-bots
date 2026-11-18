@@ -150,10 +150,14 @@ test("the intro card and every PAGE and SAY line contain no DM invite link", () 
   noInvites(SAY, "SAY");
   noInvites([CHARACTER.dmGreeting, CHARACTER.restText], "CHARACTER");
   const counts = [0, 1, 2];
+  const after: Array<Parameters<typeof PAGE.forgetPersonLine>[1]> = [
+    { next: "new", command: "memories" }, { next: "theyOff" }, { next: "serverOff" },
+  ];
   noInvites({ ...PAGE,
     memoriesLine: PAGE.memoriesLine("memories"),
-    forgetPersonLine: counts.map(PAGE.forgetPersonLine), forgotPerson: counts.map(PAGE.forgotPerson),
-    forgetServerLine: counts.map(n => PAGE.forgetServerLine(n, n)), forgotServer: counts.map(n => PAGE.forgotServer(n, n)),
+    forgetPersonLine: counts.flatMap(n => after.map(next => PAGE.forgetPersonLine(n, next))), forgotPerson: counts.map(PAGE.forgotPerson),
+    forgetServerLine: counts.flatMap(n => [false, true].map(memoryOn => PAGE.forgetServerLine(n, n, memoryOn))),
+    forgotServer: counts.map(n => PAGE.forgotServer(n, n)),
     log: { ...PAGE.log,
       turned: [PAGE.log.turned("Memory", true), PAGE.log.turned("Memory", false)],
       changed: PAGE.log.changed(Object.values(SETTINGS).map(setting => setting.label)),

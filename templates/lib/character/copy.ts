@@ -101,24 +101,30 @@ export const PAGE = {
   ready: "Ready",
   resting: "Resting",
   restingHere: "Resting here",
-  restingLine: "The bot's AI budget for today is used up, so it isn't answering anywhere. It's back at midnight UTC.",
-  restingHereLine: "It used all of today's replies in this server. It's back at midnight UTC.",
+  restingLine: "The bot's AI budget for today is used up, so it isn't answering anywhere.",
+  restingHereLine: "It used all of today's replies in this server.",
 
-  // About: DM chat is the same for every server, so it isn't changed here.
-  dmOn: "People can chat with it in DMs. This is the same in every server. The bot's owner changes it by asking camel-builder.",
-  dmOff: "It doesn't answer DMs. This is the same in every server. The bot's owner changes it by asking camel-builder.",
+  // About (the page says above them that the owner changes all of it by asking camel-builder).
+  dmOn: "People can chat with it in DMs.",
+  dmOff: "It doesn't answer DMs.",
 
   // In this server
   memoryOffLine: "Memory is off here, so it doesn't save or use notes about people. What it kept is deleted 30 days after Memory was turned off, unless you turn it on again.",
 
   // Memory
   memoriesLine: (command: string) => `You see who it remembers and how many notes it keeps, never what they say. Each member sees and clears their own with /${command}.`,
-  on: "On",
   offForThem: "Off for them",
   noNotes: "It keeps no notes about them here.",
   theyTurnedOff: "They turned memory off for themselves, so it doesn't save or use notes about them here.",
-  forgetPersonLine: (notes: number) => `The ${plural(notes, "note")} it keeps about them here ${notes === 1 ? "is" : "are"} deleted. They aren't told.`,
-  forgetServerLine: (notes: number, people: number) => `${plural(notes, "note")} about ${plural(people, "person", "people")} ${notes === 1 ? "is" : "are"} deleted. Members aren't told.`,
+  /** Forget their notes' window, then what happens next: new notes (with /memories' name), they turned it off, or the server did. */
+  forgetPersonLine: (notes: number, after: { next: "new"; command: string } | { next: "theyOff" | "serverOff" }) =>
+    `The ${plural(notes, "note")} it keeps about them here ${notes === 1 ? "is" : "are"} deleted. They aren't told. ${
+      after.next === "new" ? `It starts new notes the next time they talk to it, unless they turn memory off with /${after.command}.`
+        : after.next === "theyOff" ? "Memory stays off for them." : "Memory is off in this server, so it doesn't start new ones."}`,
+  /** Forget everything's window: `memoryOn`, whether it starts new notes as people talk to it. */
+  forgetServerLine: (notes: number, people: number, memoryOn: boolean) =>
+    `${plural(notes, "note")} about ${plural(people, "person", "people")} ${notes === 1 ? "is" : "are"} deleted. Members aren't told. ${
+      memoryOn ? "It starts new notes as people talk to it. To stop that, turn off Memory on the In this server tab." : "Memory is off here, so it doesn't start new ones."}`,
 
   // Done
   saved: "Saved.",

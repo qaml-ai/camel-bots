@@ -2,7 +2,8 @@
 // months. 39 people it remembers, made as the page tests make them (templates-character-page-seed.ts): one turned
 // memory off for themselves, one was remembered through voice only. Today's replies are 312 of 800. Then Ada (the
 // owner) sets it up from the page, so the fold has changes: a chat channel and a quiet one, Joining in, What it should
-// know, and one member's notes forgotten (38 left: a page and a half of the Memory table).
+// know, and one member's notes forgotten (38 left: a page and a half of the Memory table). The page has no search (an
+// owner has names, not IDs, and a page can't search members by name), so there are no extra fetches.
 import type { ReplaySeed } from "../page-replay.ts";
 import { IDS, type TemplateRig } from "../template-harness.ts";
 import { seedRichServer } from "../templates-character-page-seed.ts";
@@ -26,10 +27,6 @@ const seed: ReplaySeed = {
     await press(rig, "forget", { scope: "person", member: left.id, count: left.texts.length });
     const first = server.people[0]!;
     return {
-      extra: [
-        { name: "character_people", args: { show: "notes", page: 1, limit: 25, q: first.id.slice(0, 17) } },
-        { name: "character_people", args: { show: "notes", page: 1, limit: 25, q: "biscuit" } },
-      ],
       press: [
         { method: "character_forget", args: { scope: "person", member: first.id, count: first.texts.length } },
         { method: "character_set", args: { joinIn: "sometimes", content: "teen", dailyReplies: 800 } },

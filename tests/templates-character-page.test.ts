@@ -12,6 +12,7 @@ import { PAGE } from "../templates/lib/character/copy.ts";
 import { CHARACTER } from "../templates/lib/character/persona.ts";
 import { SETTINGS } from "../templates/lib/character/settings.ts";
 import { dashboardUi } from "../templates/lib/character/dashboard.ts";
+import { nextMidnight } from "../templates/lib/character/store.ts";
 import { fitText, joinList } from "../templates/lib/core/index.ts";
 
 const lit = (prop: PageProp | undefined): unknown => prop && "lit" in prop ? prop.lit : undefined;
@@ -45,7 +46,7 @@ test("the compiled parts, exactly three fetches, two methods and the page's byte
   assert.equal(page.order, 40);
   const parts: Record<string, number> = {};
   for (const node of nodes(page.root)) parts[node.t] = (parts[node.t] ?? 0) + 1;
-  assert.deepEqual(parts, { Page: 1, Section: 21, Person: 2, Tag: 1, Text: 22, Progress: 1, Stat: 3,
+  assert.deepEqual(parts, { Page: 1, Section: 23, Person: 2, Tag: 1, Text: 23, Progress: 1, Stat: 3,
     Tabs: 1, Tab: 3, Switch: 3, Form: 3, Field: 6, Table: 2, Button: 2, Window: 1 });
   const fetches = page.data.map(fetch => [fetch.name, Object.fromEntries(Object.entries(fetch.args).map(([key, value]) => [key, valueOf(value)]))]);
   const treeBytes = Buffer.byteLength(JSON.stringify(page)), sourceBytes = Buffer.byteLength(files["ui/character.tsx"]!);
@@ -58,12 +59,21 @@ test("the compiled parts, exactly three fetches, two methods and the page's byte
 test("every Switch and Field holds settings.ts's labels, hints and bounds exactly once", options, async () => {
   const { page } = await compiled();
   const controls = [...nodes(page.root)].filter(node => node.t === "Field" || node.t === "Switch");
+  const choiceHelp: Record<string, string> = {
+    joinIn: "Rarely is a few times a day, at most once an hour in a channel. Sometimes is up to 20 times a day.",
+    content: "Kid-friendly means no swearing, romance or scary stories. Teen allows mild swearing, spooky stories and romance only in stories, never anything sexual.",
+  };
   const names: string[] = [];
   for (const control of controls) {
     const name = String(lit(control.p?.name)).replace(/^character_/, ""), setting = SETTINGS[name as keyof typeof SETTINGS];
     names.push(name);
     assert.ok(setting, name);
-    assert.deepEqual([lit(control.p?.label), lit(control.p?.hint)], [setting.label, setting.help], name);
+    assert.equal(lit(control.p?.label), setting.label, name);
+    const hint = lit(control.p?.hint);
+    if (choiceHelp[name]) {
+      assert.ok(typeof hint === "string" && hint.startsWith(`${setting.help} `), name);
+      assert.equal(hint.slice(setting.help.length + 1), choiceHelp[name], name);
+    } else assert.equal(hint, setting.help, name);
     if (setting.kind === "channels") {
       assert.equal(lit(control.p?.max), setting.max, name);
       // /settings can keep threads; the page picker cannot list them, so it must not restrict channel types.
@@ -117,12 +127,14 @@ test("no tables yet: all data returns its declared empty, schema checked, with o
 const sentence = (text: string) => text[0]!.toUpperCase() + text.slice(1) + (/[.!?]$/.test(text) ? "" : ".");
 const choiceRows = (choices: Readonly<Record<string, string>>) => Object.entries(choices).map(([value, text]) => ({ label: text.split(".")[0], value }));
 const personRow = (row: SeededPerson) => ({ id: row.id, member: row.id, notes: row.texts.length,
-  ...(row.days !== undefined ? { days: row.days, last_at: row.last_at } : {}), memory: row.memory_off ? PAGE.offForThem : PAGE.on,
-  memory_tone: row.memory_off ? "warning" : "muted",
+  ...(row.days !== undefined ? { days: row.days } : {}), last_at: row.last_at ?? row.noted + row.texts.length - 1,
+  ...(row.memory_off ? { memory: PAGE.offForThem, memory_tone: "warning" } : {}),
 });
-const personDetail = (row: SeededPerson) => ({ notes: row.texts.length, memory_off: row.memory_off,
-  ...(row.days !== undefined ? { days: row.days, first_at: row.first_at, last_at: row.last_at } : {}),
-  ...(row.memory_off ? { off_line: PAGE.theyTurnedOff } : {}), forget_line: PAGE.forgetPersonLine(row.texts.length),
+const personDetail = (row: SeededPerson, memoryOn: boolean) => ({ notes: row.texts.length, memory_off: row.memory_off,
+  ...(row.days !== undefined ? { days: row.days, first_at: row.first_at } : {}), last_at: row.last_at ?? row.noted + row.texts.length - 1,
+  ...(row.memory_off ? { off_line: PAGE.theyTurnedOff } : {}),
+  forget_line: PAGE.forgetPersonLine(row.texts.length, row.memory_off ? { next: "theyOff" }
+    : memoryOn ? { next: "new", command: "memories" } : { next: "serverOff" }),
 });
 
 test("overview: the persona, all settings, counts, rest states, and Memory off", options, async () => {
@@ -142,16 +154,25 @@ test("overview: the persona, all settings, counts, rest states, and Memory off",
       join_choices: choiceRows(SETTINGS.joinIn.choices), content_choices: choiceRows(SETTINGS.content.choices),
       replies_today: 312, replies_cap: 800, people_week: seed.peopleWeek, people_kept: seed.peopleKept, notes_kept: seed.notes,
       state: PAGE.ready, state_tone: "success", memories_line: PAGE.memoriesLine("memories"),
-      forget_line: PAGE.forgetServerLine(seed.notes, seed.peopleKept), changes: [],
+      forget_line: PAGE.forgetServerLine(seed.notes, seed.peopleKept, true), changes: [],
     });
     rig.execIn(null, "create table if not exists kv (key text primary key not null, value text not null)");
-    rig.execIn(null, "insert into kv (key, value) values ('character:rest', ?)", String(Date.now() + 3_600_000));
+    rig.execIn(null, "insert into kv (key, value) values ('character:rest', ?)", String(seed.now + 3_600_000));
     let overview = await read(rig, "overview");
-    assert.deepEqual([overview.state, overview.state_tone, overview.state_line], [PAGE.resting, "warning", PAGE.restingLine]);
-    rig.execIn(null, "delete from kv where key = 'character:rest'");
-    rig.exec("update character_servers set replies = 810 where guild_id = ?", IDS.guildA);
+    assert.deepEqual([overview.state, overview.state_tone, overview.state_line, overview.back_at],
+      [PAGE.resting, "warning", PAGE.restingLine, nextMidnight(seed.now)]);
+    assert.ok(!("replies_tone" in overview));
+    rig.exec("update character_servers set replies = 800 where guild_id = ?", IDS.guildA);
     overview = await read(rig, "overview");
-    assert.deepEqual([overview.state, overview.state_tone, overview.state_line, overview.replies_today], [PAGE.restingHere, "warning", PAGE.restingHereLine, 800]);
+    assert.deepEqual([overview.state, overview.state_line, overview.back_at, overview.replies_tone],
+      [PAGE.resting, PAGE.restingLine, nextMidnight(seed.now), "warning"]);
+    rig.execIn(null, "delete from kv where key = 'character:rest'");
+    for (const replies of [800, 810]) {
+      rig.exec("update character_servers set replies = ? where guild_id = ?", replies, IDS.guildA);
+      overview = await read(rig, "overview");
+      assert.deepEqual([overview.state, overview.state_tone, overview.state_line, overview.replies_today, overview.back_at, overview.replies_tone],
+        [PAGE.restingHere, "warning", PAGE.restingHereLine, 800, nextMidnight(seed.now), "warning"]);
+    }
     setStored(rig, { memory: false, pictures: false, starter: false, chatChannels: [IDS.general], quietChannels: [IDS.spam], joinIn: "sometimes", content: "kids", dailyReplies: 900, serverNotes: "<@123>\u202eA\u0001 server\n\tline" });
     overview = await read(rig, "overview");
     assert.deepEqual([overview.memory_line, overview.memory, overview.pictures, overview.starter, overview.chat_channels, overview.quiet_channels,
@@ -159,6 +180,9 @@ test("overview: the persona, all settings, counts, rest states, and Memory off",
     [PAGE.memoryOffLine, false, false, false, [IDS.general], [IDS.spam], "sometimes", "kids", 900, 900, "<@123>\u202eA server\n\tline"]);
     assert.equal(overview.state, PAGE.ready);
     assert.equal(overview.state_line, undefined);
+    assert.ok(!("back_at" in overview));
+    assert.ok(!("replies_tone" in overview));
+    assert.equal(overview.forget_line, PAGE.forgetServerLine(seed.notes, seed.peopleKept, false));
   } finally { rig.close(); }
 });
 
@@ -176,29 +200,27 @@ test("people and person: sorted counts, paging, filters, voice-only notes, empty
     assert.deepEqual(past, { rows: [], total: 12 });
     const off = await read(rig, "people", { show: "off" }); answers.push(off);
     assert.deepEqual(off, { rows: [personRow(seed.off)], total: 1 });
-    assert.deepEqual(await read(rig, "people", { show: "off", page: 2 }), { rows: [], total: 1 });
-    const prefix = seed.ids[0]!.slice(0, -1), found = await read(rig, "people", { q: prefix }); answers.push(found);
-    const matches = ordered.filter(row => row.id.startsWith(prefix));
-    assert.deepEqual(found, { rows: matches.map(personRow), total: matches.length });
-    const mention = await read(rig, "people", { q: `<@!${seed.ids[0]}>` }); answers.push(mention);
-    assert.deepEqual(mention.rows, [personRow(seed.people[0]!)]);
-    const named = await rig.page("data", "character_people", { q: "Bo" }); ok(named);
-    assert.deepEqual(named.outcome.result, { rows: [], total: 0 });
-    assert.ok(!named.sql.some(sql => /character_(notes|people)/.test(sql)), "a name never searches the notes");
-    answers.push(named.outcome.result as Record<string, any>);
-    for (const row of seed.people) {
-      const detail = await read(rig, "person", { member: row.id }); answers.push(detail);
-      assert.deepEqual(detail, personDetail(row));
+    const offPast = await read(rig, "people", { show: "off", page: 2 }); answers.push(offPast);
+    assert.deepEqual(offPast, { rows: [], total: 1 });
+    for (const memoryOn of [true, false]) {
+      setStored(rig, { memory: memoryOn });
+      for (const row of seed.people) {
+        const detail = await read(rig, "person", { member: row.id }); answers.push(detail);
+        assert.deepEqual(detail, personDetail(row, memoryOn));
+      }
     }
     const unknown = await read(rig, "person", { member: UNKNOWN }); answers.push(unknown);
     assert.deepEqual(unknown, { notes: 0, memory_off: false, none_line: PAGE.noNotes });
     const bad = await rig.page("data", "character_person", { member: "abc" });
     assert.deepEqual([bad.outcome.ok, bad.outcome.reason, bad.outcome.error], [false, "refused", PAGE.reload]);
-    for (const answer of answers) for (const note of seed.texts) assert.ok(!JSON.stringify(answer).includes(note), note);
+    answers.push(bad.outcome);
     rig.exec("delete from character_notes where guild_id = ?", IDS.guildA);
     rig.exec("update character_people set memory_off = 0 where guild_id = ?", IDS.guildA);
-    assert.deepEqual(await read(rig, "people"), { rows: [], total: 0 });
-    assert.deepEqual(await read(rig, "people", { show: "off" }), { rows: [], total: 0 });
+    for (const show of ["notes", "off"]) {
+      const empty = await read(rig, "people", { show }); answers.push(empty);
+      assert.deepEqual(empty, { rows: [], total: 0 });
+    }
+    for (const answer of answers) for (const note of seed.texts) assert.ok(!JSON.stringify(answer).includes(note), note);
   } finally { rig.close(); }
 });
 

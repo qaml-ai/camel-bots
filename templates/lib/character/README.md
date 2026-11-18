@@ -85,18 +85,20 @@ notes about. Turning Memory off stops saving and using notes at once; the notes 
 
 `page.tsx` is a bot's `ui/character.tsx`. Server managers open it (`access="guildAdmin"`, and every handler needs
 `manageServer`, asked of Discord fresh on each press). From the top: the character (its name, its one line, and Ready,
-Resting or Resting here), four tiles (Replies today out of Replies a day, People this week, People it remembers, Notes
-kept), three tabs, and a fold, Changes made on this page.
+Resting or Resting here, with when it's back), four tiles (Replies today out of Replies a day, Talked with it this
+week, People it remembers, Notes kept), three tabs, and a fold, Changes made on this page.
 
-- **About**: who it is, read from `persona.ts` (personality, how it talks, likes, dislikes, backstory) and whether
-  people can chat with it in DMs (`DM_CHAT`, one switch for the whole bot). Nothing here is changed on the page: "To
-  change who it is, ask camel-builder."
+- **About**: who it is, read from `persona.ts` (personality, how it talks, likes, dislikes, what it's told about its
+  past) and whether people can chat with it in DMs (`DM_CHAT`, one switch for the whole bot). Nothing here is changed
+  on the page: "This is the same in every server. The bot's owner changes it by asking camel-builder."
 - **In this server**: Memory, Pictures and Starts conversations switches; chat and quiet channels; Joining in,
   Content and Replies a day; What it should know. Each saves through `character_set`, which does what /settings does.
-- **Memory**: who it keeps notes about here, 25 a page, newest talk first, with how many notes, days talked, last
-  talked, and whether they turned memory off themselves. Search by member ID (never by what notes say). A row opens the
-  member's window: their dates, how many notes, and Forget their notes. Forget everything in this server is at the
-  bottom, with the count in its window.
+- **Memory**: who it keeps notes about here, 25 a page, newest talk first, with how many notes, days talked and last
+  talked, and "Off for them" for those who turned memory off themselves. No search: an owner knows names, not IDs, and
+  a page can't search the server's members by name (no SDK call; `listMembers` needs the Server Members flag). Never
+  a search by what notes say. A row opens the member's window: their dates, how many notes, and Forget their notes.
+  Forget everything in this server is at the bottom. Both forget windows give the count and say what happens next
+  (it starts new notes when people talk to it, unless memory is off).
 
 Who sees what: managers see who it remembers and how many notes, **never what a note says** (the memories card's
 "Only you can see this list" stays true; the owner can still read the database). Nothing on the page reaches a DM
@@ -105,15 +107,15 @@ database every query has `guild_id = ?` with the page's server, which is never "
 
 Data (read-only, `guild_id = ?` first; a field that doesn't apply is left out, never null):
 
-- `character_overview`: no args. The head (`name one_line state? state_tone? state_line?`), the tiles
-  (`replies_today replies_cap people_week people_kept notes_kept`), About (`personality speech likes? dislikes?
+- `character_overview`: no args. The head (`name one_line state? state_tone? state_line? back_at?`), the tiles
+  (`replies_today replies_cap replies_tone? people_week people_kept notes_kept`), About (`personality speech likes? dislikes?
   backstory? dm_chat dm_line`), every setting's value (`memory pictures starter chat_channels quiet_channels join_in
   content daily_replies server_notes`, `pictures_shown`, `join_choices content_choices`), `memory_line?` (while Memory
   is off), `memories_line`, `forget_line?` (Forget everything's count) and `changes` (rows `id at by what member?`).
   Its `empty` is the persona and the default settings with zeros: what a server where nobody talked to it yet has.
-- `character_people`: `show` (notes, off), `q` (an ID or its start), `page`, `limit` (50 at most). `rows` (`id member
-  notes days? last_at? memory memory_tone`) and `total`. One query with a grouped note count. A search that isn't
-  digits answers no rows without a query.
+- `character_people`: `show` (notes, off), `page`, `limit` (50 at most). `rows` (`id member notes days? last_at?
+  memory? memory_tone?`, the last two only for "Off for them") and `total`. One query with a grouped note count;
+  `last_at` falls back to their newest note's time (someone remembered through voice only).
 - `character_person`: `member`. `notes memory_off first_at? last_at? days? off_line? none_line? forget_line?`. An ID
   from another server, or nobody's, answers as someone with nothing here.
 

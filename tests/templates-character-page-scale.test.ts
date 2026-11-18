@@ -62,9 +62,11 @@ test("5,000 people and 37,500 notes: every page read stays below 64,000 characte
     const off = await measure("people", { show: "off", limit: 50 });
     assert.equal(off.total, Math.ceil(PEOPLE / 17)); assert.equal(off.rows.length, 50);
     assert.ok(off.rows.every((row: { memory: string }) => row.memory === PAGE.offForThem));
-    const prefix = memberId(123).slice(0, -1), search = await measure("people", { q: prefix, limit: 50 });
-    assert.equal(search.total, 10);
-    assert.ok(search.rows.every((row: { id: string }) => row.id.startsWith(prefix)));
+    const offSecond = await measure("people", { show: "off", page: 2, limit: 50 });
+    assert.equal(offSecond.total, off.total); assert.equal(offSecond.rows.length, 50);
+    assert.ok(offSecond.rows.every((row: { memory: string }) => row.memory === PAGE.offForThem));
+    const firstIds = new Set(off.rows.map((row: { id: string }) => row.id));
+    assert.ok(offSecond.rows.every((row: { id: string }) => !firstIds.has(row.id)));
     const detail = await measure("person", { member: memberId(0) });
     assert.deepEqual([detail.notes, detail.memory_off], [25, true]);
     console.log(JSON.stringify({ characterPageScale: { people: PEOPLE, notes: remembered * NOTES, conversations: CONVOS, reads: times } }));

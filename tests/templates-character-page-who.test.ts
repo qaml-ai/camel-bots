@@ -177,11 +177,9 @@ for (const storage of ["bot", "server"] as const) describe(`character page permi
       const bounded = await read(rig, "people", { page: 0, limit: 1000 });
       assert.equal(bounded.rows.length, 50); assert.equal(bounded.total, 61);
       assert.deepEqual(bounded, await read(rig, "people", { page: 1, limit: 50 }));
-      const q = "7".repeat(100) + "' or 1=1 --".repeat(40);
-      const search = await rig.page("data", "character_people", { q: q.slice(0, 500) }); ok(search);
-      assert.deepEqual(search.outcome.result, { rows: [], total: 0 });
-      assert.ok(search.sql.some(sql => sql.includes("like ? || '%'")), "the truncated digit prefix is bound");
-      assert.ok(search.sql.every(sql => !sql.includes("7777777") && !sql.includes("or 1=1")));
+      for (const q of ["", "Bo", IDS.bo, `<@!${IDS.bo}>`, "7".repeat(100) + "' or 1=1 --".repeat(30), 0, false, null, [], {}]) {
+        schemaRefused(await rig.page("data", "character_people", { q }));
+      }
       assert.deepEqual(snapshot(rig), before);
       assert.deepEqual(storedSettings(rig), {});
     } finally { rig.close(); }
