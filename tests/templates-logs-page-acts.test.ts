@@ -95,6 +95,22 @@ test("joins choices, skipped channels and two-hour retention match the settings 
     [{ id: "ask:logs:keepText", modal: "core-value", fields: { value: "2h" } }], PAGE.saved("messages", false));
 });
 
+for (const [from, logJoins, live] of [
+  ["new", "all", true], ["off", "new", true], ["all", "off", true], ["off", "new", false],
+] as const) test(`saving joins as ${logJoins} ${live ? "with" : "without"} a server log keeps the joins channel`, options, async () => {
+  const initial = { ...(live ? { logChannel: LOG } : {}), joinsChannel: B, logJoins: from };
+  const { row } = await twins(initial, { action: "save", group: "joins", logJoins }, [{ id: "set:logs:logJoins", values: [logJoins] }],
+    logJoins === "off" ? PAGE.savedOff : PAGE.joinsSaved(logJoins, live));
+  assert.deepEqual(row, { ...initial, logJoins });
+});
+
+test("saving only the joins channel keeps the joins choice", options, async () => {
+  const initial = { logChannel: LOG, logJoins: "all" };
+  const { row } = await twins(initial, { action: "save", group: "joins", post: "own", logs_joinsChannel: B },
+    [{ id: "set:logs:joinsChannel", values: [B] }], PAGE.saved("joins", true));
+  assert.deepEqual(row, { ...initial, joinsChannel: B });
+});
+
 for (const hours of [48, 1]) test(`Keep message text for ${hours}h moves kept text's expiry from when it was sent on both surfaces`, options, async () => {
   const id = snowflake(), at = Date.now() - 20 * 60_000;
   const { kept } = await twins({ logChannel: LOG }, { action: "save", group: "messages", post: "log", logs_keepText: hours * HOUR },
@@ -379,7 +395,7 @@ test("a channel that belongs to another server is refused in the page's words an
       { action: "save", group: "messages", post: "own", logs_messagesChannel: A, logs_logSkip: [F] },
     ] as Args[]) {
       const before = stateOf(rig), settings = rig.query("select guild, module, value from core_settings order by guild, module"), run = await act(rig, "settings", args);
-      refused(run, PAGE.refusal.value(args.group === "log" ? SETTINGS.logChannel.label : args.logs_logSkip ? SETTINGS.logSkip.label : SETTINGS.messagesChannel.label));
+      refused(run, args.logs_logSkip ? PAGE.refusal.channels : PAGE.refusal.channel);
       assert.ok(!run.sql.some(sql => /^(insert|update|delete).*core_settings/i.test(sql)), "nothing is written");
       assert.deepEqual(rig.query("select guild, module, value from core_settings order by guild, module"), settings);
       assert.deepEqual(stateOf(rig), before);
@@ -393,8 +409,8 @@ test("missing picks, already off, no log and rejected setting values use the exa
     for (const [args, words] of [
       [{ action: "save", group: "messages", post: "own" }, PAGE.refusal.pickChannel],
       [{ action: "save", group: "log" }, PAGE.refusal.pickLog],
-      [{ action: "save", group: "log", logs_logChannel: "not-a-channel" }, PAGE.refusal.value(SETTINGS.logChannel.label)],
-      [{ action: "save", group: "messages", post: "own", logs_messagesChannel: A, logs_logSkip: ["bad"] }, PAGE.refusal.value(SETTINGS.logSkip.label)],
+      [{ action: "save", group: "log", logs_logChannel: "not-a-channel" }, PAGE.refusal.channel],
+      [{ action: "save", group: "messages", post: "own", logs_messagesChannel: A, logs_logSkip: ["bad"] }, PAGE.refusal.channels],
     ] as Array<[Args, string]>) {
       const before = stateOf(rig), run = await act(rig, "settings", args);
       refused(run, words);
@@ -414,17 +430,21 @@ test("missing picks, already off, no log and rejected setting values use the exa
     refused(await act(mod, "settings", { action: "save", group: "messages", post: "own", logs_messagesChannel: A, logs_keepText: 2 * HOUR }), PAGE.refusal.keepModeration);
     assert.deepEqual(stateOf(mod), before);
     assert.equal((await read(mod)).keep_line, PAGE.keepModeration);
+    const settings = settingsRow(mod);
+    done(await act(mod, "settings", { action: "save", group: "messages", post: "own", logs_messagesChannel: A, logs_keepText: SETTINGS.keepText.default }), PAGE.saved("messages", true));
+    assert.deepEqual(settingsRow(mod), { ...settings, messagesChannel: A });
   } finally { mod.close(); }
 });
 
-test("bad actions, keys, groups, destinations and nonboolean switches are rejected by the schema and defended by reload words", options, async () => {
+test("bad actions and setting values are rejected by the schema and refused by the handlers", options, async () => {
   const rig = await rigWith();
   try {
-    const tries: Array<["settings" | "post", Args]> = [
+    const tries: Array<["settings" | "post", Args, string?]> = [
       ["settings", { action: "bad" }], ["settings", { action: "switch", key: "bad", on: true }],
       ["settings", { action: "save", group: "bad" }], ["settings", { action: "save", group: "messages", post: "bad" }],
       ["settings", { action: "switch", key: "logDeletes", on: "yes" }], ["post", { action: "bad" }],
       ["settings", { action: "save", group: "joins", post: "log", logJoins: "bad" }],
+      ["settings", { action: "save", group: "messages", post: "log", logs_keepText: 1000 }, PAGE.refusal.keep("1 hour", "3 days")],
     ];
     const before = stateOf(rig);
     for (const [method, args] of tries) {
@@ -434,15 +454,18 @@ test("bad actions, keys, groups, destinations and nonboolean switches are reject
     }
     // Reach the handler's defensive checks without changing its code. Live calls keep the closed input schema.
     const version = rig.version, ui = version.manifest.ui!;
-    const defend = async (method: "settings" | "post", args: Args) => {
+    const defend = async (method: "settings" | "post", args: Args, words = PAGE.refusal.reload) => {
       const name = `logs_${method}`;
-      const properties = Object.fromEntries(Object.entries(args).map(([key, value]) => [key, { type: typeof value === "boolean" ? "boolean" as const : "string" as const }]));
+      const properties = Object.fromEntries(Object.entries(args).map(([key, value]) => {
+        const type = typeof value === "boolean" ? "boolean" : typeof value === "number" ? "integer" : "string";
+        return [key, { type }] as const;
+      }));
       rig.version = { ...version, manifest: { ...version.manifest, ui: { ...ui, methods: { ...ui.methods, [name]: { ...ui.methods[name]!, input: { type: "object", properties } } } } } };
-      refused(await act(rig, method, args), PAGE.refusal.reload);
+      refused(await act(rig, method, args), words);
     };
     try {
-      for (const [method, args] of tries) await defend(method, args);
-      for (const args of [{ action: "switch", key: "logDeletes" }, { action: "save" }, { action: "save", group: "messages" }]) await defend("settings", args);
+      for (const [method, args, words] of tries) await defend(method, args, words);
+      for (const args of [{ action: "switch", key: "logDeletes" }, { action: "save" }, { action: "save", group: "messages" }, { action: "save", group: "joins" }]) await defend("settings", args);
     } finally { rig.version = version; }
     assert.deepEqual(stateOf(rig), before);
   } finally { rig.close(); }
@@ -458,12 +481,12 @@ test("all returned refusals, done words and notice lines are short complete sent
     rig.exec("update logs_buffer set at = ?", Date.now() - 20 * 60_000);
     const overview = await read(rig);
     assert.equal(overview.waiting_line, PAGE.waiting(1, "20 minutes ago"));
-    assert.equal(overview.problem_line, PAGE.why("no_permission", "log-messages"));
+    assert.deepEqual(overview.problems, [{ text: PAGE.why("no_permission", "log-messages"), channel: A }]);
   } finally { rig.close(); }
   // Samples are exempt: Message previews deliberately carry Discord's own markup.
   for (const expected of [
     ...Object.values(PAGE.refusal).filter((value): value is string => typeof value === "string"),
-    PAGE.refusal.value(SETTINGS.logChannel.label), PAGE.refusal.value(SETTINGS.logSkip.label),
+    PAGE.refusal.keep("1 hour", "3 days"), PAGE.joinsSaved("all", true), PAGE.joinsSaved("new", true), PAGE.joinsSaved("new", false),
     PAGE.unset, PAGE.keepModeration, PAGE.waiting(1, "20 minutes ago"), PAGE.why("no_permission", "log-messages"),
     PAGE.logStarted, PAGE.logMoved, PAGE.stopped, PAGE.nothing, PAGE.savedOff, PAGE.nothingWaiting, PAGE.droppedAll,
     PAGE.posted(2), PAGE.postedMore(50), PAGE.postedSome(1, 2, PAGE.why("no_permission", "log-messages")),
@@ -475,6 +498,6 @@ test("all returned refusals, done words and notice lines are short complete sent
     assert.ok(words.length <= 200, `${words.length}: ${words}`);
     assert.match(words, /\.$/);
     assert.doesNotMatch(words, /<@|<#|<t:|<\/|\d{15,}/);
-    assert.ok(words.slice(0, -1).split(/[.!?]/).every(sentence => /[\p{L}\p{N}]/u.test(sentence)), words);
+    assert.ok(words.slice(0, -1).split(/[.!?]/).every(sentence => /\p{L}/u.test(sentence)), words);
   }
 });

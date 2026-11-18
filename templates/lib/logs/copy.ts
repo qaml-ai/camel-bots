@@ -59,7 +59,7 @@ const where = (purpose: string) => WHERE[purpose] ?? WHERE.log!;
  * never shows what a deleted message said or a staff reason: those stay in the log channel.
  */
 export const PAGE = {
-  unset: "No log channel yet, so nothing is logged. Pick one to start.",
+  unset: "There's no log channel, so nothing is logged. Pick one to start.",
   waiting: (n: number, ago: string) => `${plural(n, "entry is", "entries are")} waiting to post. The oldest is from ${ago}. Entries that can't post within an hour are dropped.`,
   keepModeration: "With moderation in the bot, its own Keep message text for is used. A message deleted or edited after that time isn't logged. Change it in /settings, under Moderation.",
   /**

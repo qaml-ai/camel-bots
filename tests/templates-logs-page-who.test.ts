@@ -119,7 +119,7 @@ for (const storage of ["bot", "server"] as const) describe(`logs page permission
       const before = stateOf(rig);
       for (const [method, args] of methods) refused(await act(rig, method, args, "manager"), "The bot can't check your permissions in this server.", ["memberPermissions"]);
       assert.deepEqual(stateOf(rig), before);
-      assert.equal((await read(rig, {}, "manager")).ready, true);
+      assert.equal((await read(rig, {}, "manager")).logDeletes, true);
     } finally { rig.close(); }
   });
 
