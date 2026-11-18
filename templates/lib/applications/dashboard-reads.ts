@@ -6,14 +6,24 @@ import { COPY, PAGE, inWords } from "./copy.ts";
 import { panelMessage } from "./panel.ts";
 import { PRESET_NAMES } from "./positions.ts";
 import { canReviewAny, isOpen, isSent, reviewState } from "./reviewers.ts";
-import { SETTINGS, type AppsCore } from "./settings.ts";
+import { SETTINGS, type AppsCore, type AppsSettings } from "./settings.ts";
 import { changedSince, defaultPositions, getApp, listAnswers, listPanels, listPositions, type App, type Facts, type Note, type Notes, type Outcome, type Position, type Vote } from "./store.ts";
 import { createdAt, safe } from "./views.ts";
 
 export type Args = Record<string, unknown>;
-/** The page's one cleaner for words people wrote: no control characters (line breaks stay) and no direction marks. */
-export const cleanText = (text: string) => text.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, "");
+/** What a manager wrote and edits again (a position's words): no control characters (line breaks stay) and no direction marks. */
+export const cleanSource = (text: string) => text.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, "");
+/**
+ * The page's one cleaner for words it shows (answers, notes, reasons, AI notes, names): hidden characters first, so a
+ * split mention can't rebuild one, then Discord's markup as words, never as markup or a bare id.
+ */
+export const cleanText = (text: string) => cleanSource(text).replace(/[\u200b-\u200d\u2060-\u2064\ufeff]/g, "")
+  .replace(/<@!?\d+>/g, PAGE.markup.user).replace(/<@&\d+>/g, PAGE.markup.role).replace(/<#\d+>/g, PAGE.markup.channel)
+  .replace(/<t:(-?\d+)(?::[a-zA-Z])?>/g, (_, s: string) => { const d = new Date(Number(s) * 1000); return Number.isNaN(d.getTime()) ? PAGE.markup.date : PAGE.date(d); })
+  .replace(/<\/([^:>]+):\d+>/g, "/$1").replace(/<a?:(\w+):\d+>/g, ":$1:").replace(/\d{15,}/g, PAGE.markup.id);
 export const clean = (name: string) => fitText(cleanText(name).trim(), 100);
+/** A position's emoji as its Field takes it: one of the server's own (<:name:id>), or a short emoji with no markup. */
+const emojiOf = (emoji: string) => /^<a?:\w{2,32}:\d{15,21}>$/.test(emoji) ? emoji : /[<>]|\d{15,}/.test(emoji) || emoji.length > 32 ? "" : cleanSource(emoji);
 export const isId = (value: unknown): value is string => typeof value === "string" && /^\d{15,21}$/.test(value);
 const like = (q: string) => "%" + q.replace(/[\\%_]/g, "\\$&") + "%";
 /** A tile's or table's time, to whole days past a day, whole hours past an hour, else whole minutes ("26d", not "26d 30m"). */
@@ -22,7 +32,7 @@ const round = (ms: number) => {
   return Math.max(1, Math.floor(ms / unit)) * unit;
 };
 const titleOf = (p: { emoji: string; name: string } | { emoji: string; position_name: string }) =>
-  clean(p.emoji.replace(/<a?:(\w+):\d+>/g, ":$1:") + " " + ("name" in p ? p.name : p.position_name));
+  clean(p.emoji + " " + ("name" in p ? p.name : p.position_name));
 const avatarOf = (id: string, stored: string) => stored.startsWith("https://cdn.discordapp.com/") ? stored
   : "https://cdn.discordapp.com/embed/avatars/" + (isId(id) ? Number((BigInt(id) >> 22n) % 6n) : 0) + ".png";
 
@@ -118,7 +128,7 @@ const positionTile = (p: Position) => ({ id: p.id, title: p.removed ? PAGE.remov
 function beforeLine(facts: Facts, now: number, row = false) {
   const status = Object.keys(PAGE.outcomes).find(key => COPY.outcomes[key] === facts.lastOutcome);
   const outcome = status ? PAGE.outcomes[status]! : "";
-  if (!facts.before) return row ? PAGE.firstTimeRow : PAGE.firstTime;
+  if (!facts.before) return row ? "" : PAGE.firstTime;
   return (row ? PAGE.beforeRow : PAGE.before)(facts.before, outcome, now - facts.lastAt);
 }
 
@@ -133,10 +143,10 @@ function aiLine(ai: Notes | null, row = false) {
 
 const decided = (status: string) => status === "accepted" || status === "denied";
 const tone = (status: string): string => status === "accepted" ? "success" : status === "denied" ? "danger" : status === "withdrawn" ? "muted" : "default";
-function decisionLine(app: Pick<App, "status" | "decided_at" | "reopened_at">, now: number) {
-  if (app.decided_at !== null && decided(app.status)) return PAGE.decided(PAGE.tag[app.status]!, now - app.decided_at);
-  if (app.status === "withdrawn" && app.decided_at !== null) return PAGE.withdrawn(now - app.decided_at);
-  return app.status === "waiting" && app.reopened_at !== null ? PAGE.reopened(now - app.reopened_at) : "";
+function decisionLine(app: Pick<App, "status" | "decided_at" | "reopened_at">, now: number, row = false) {
+  if (app.decided_at !== null && decided(app.status)) return PAGE.decided(PAGE.tag[app.status]!, now - app.decided_at, row);
+  if (app.status === "withdrawn" && app.decided_at !== null) return PAGE.withdrawn(now - app.decided_at, row);
+  return app.status === "waiting" && app.reopened_at !== null ? PAGE.reopened(now - app.reopened_at, row) : "";
 }
 
 type ListApp = Pick<App, "number" | "user_id" | "user_name" | "status" | "emoji" | "position_name" | "decided_at" | "reason" | "reopened_at" | "answers_deleted_at"> &
@@ -185,9 +195,12 @@ export async function list(args: Args, who: PageCaller, ctx: Ctx, core: AppsCore
       if (app.status === "waiting") Object.assign(row, waitingTag(app.sent_at, now, remindAfter, true));
       // One's own application shows none of what reviewers say about it, as the cards keep it from the applicant.
       const review = app.user_id === who.user.id ? {} : { votes_line: PAGE.votes(v?.up ?? 0, v?.down ?? 0, notes.find(r => r.number === app.number)?.n ?? 0), ...(line ? { ai_line: line } : {}) };
-      return { ...row, ...review, ...(facts ? { history_line: beforeLine(facts, now, true) } : {}) };
+      // Only the rows that applied before say so: the window says "First application here."
+      return { ...row, ...review, ...(facts?.before ? { history_line: beforeLine(facts, now, true) } : {}) };
     }
-    const line = decisionLine(app, now);
+    // History speaks as Waiting does: a waiting row's tag is how long, and the lines are phrases.
+    if (app.status === "waiting") Object.assign(row, waitingTag(app.sent_at, now, remindAfter, true));
+    const line = decisionLine(app, now, true) || (app.status === "waiting" ? PAGE.waitingRow : "");
     return { ...row, ...(line ? { decided_line: line } : {}), ...(decided(app.status) && app.reason ? { reason: fitText(cleanText(app.reason), 500) } : {}),
       ...(app.answers_deleted_at !== null ? { deleted_line: PAGE.answersDeleted(now - app.answers_deleted_at) } : {}) };
   });
@@ -201,9 +214,10 @@ const positionChoices = (shown: readonly Position[]) =>
 const waitingTag = (sent: number, now: number, remindAfter: number, row: boolean) =>
   ({ tag: row ? inWords(now - sent) : PAGE.waitingFor(inWords(now - sent)), ...(remindAfter > 0 && now - sent > remindAfter ? { tone: "warning" } : {}) });
 
+/** An answer's AI marks: its fit, muted, and its flags, in amber, as the AI line counts them. */
 function marks(app: App, id: string) {
   const ai = app.ai;
-  if (!ai) return "";
+  if (!ai) return {};
   const score = ai.state === "done" ? ai.fit[id] : undefined;
   const flags = (ai.flags[id] ?? []).flatMap(flag => {
     const key = Object.keys(COPY.flagNames).find(key => COPY.flagNames[key] === flag);
@@ -211,7 +225,8 @@ function marks(app: App, id: string) {
     const match = /^same as (.+)'s answer \(<t:\d+:d>\)$/s.exec(flag);
     return match ? [PAGE.sameAs(clean(match[1]!.replace(/\\([\\*_~`|>#\[\]()-])/g, "$1").replace(/@\u200b/g, "@")))] : [];
   });
-  return PAGE.marks(score === undefined ? "" : PAGE.fits[score] ?? "", flags);
+  const fit = score === undefined ? "" : PAGE.fits[score] ?? "";
+  return { ...(fit ? { fit_line: PAGE.fitLine(fit) } : {}), ...(flags.length ? { flags_line: PAGE.flagsLine(flags) } : {}) };
 }
 
 /**
@@ -229,8 +244,8 @@ async function answersPart(ctx: Ctx, guild: string, app: App, args: Args, own: b
   if (app.answers_deleted_at !== null || app.status === "withdrawn") return { rows: [], total: 0 };
   const { offset, limit } = pageOf(args, 10), answers = await listAnswers(ctx, guild, app.number);
   const rows = app.questions.slice(offset, offset + limit).map((q, i) => {
-    const a = answers.get(q.id), line = own ? "" : marks(app, q.id);
-    const row = { id: q.id, question: PAGE.question(offset + i + 1, cleanText(q.text)), ...(line ? { marks_line: line } : {}) };
+    const a = answers.get(q.id);
+    const row = { id: q.id, question: PAGE.question(offset + i + 1, cleanText(q.text)), ...(own ? {} : marks(app, q.id)) };
     if (!a) return { ...row, skipped: true };
     const words = cleanText(a.text).slice(0, 4_000);
     const answer = fitJson(["one", "many", "yesno"].includes(q.kind) ? words.split("\n").join(", ") : words.replace(/\n{3,}/g, "\n\n"), ANSWER_ROOM);
@@ -301,7 +316,7 @@ export async function application(args: Args, who: PageCaller, ctx: Ctx, core: A
   if (ai && app.ai?.state === "done" && app.ai.summary) row.ai_summary = cleanText(app.ai.summary);
   if (app.answers_deleted_at !== null) row.deleted_line = PAGE.answersDeletedKept(now - app.answers_deleted_at, inWords(settings.keepAnswers));
   else if (app.status === "withdrawn") row.deleted_line = PAGE.withdrewKept;
-  if (mine && !own) row.my_vote_line = PAGE.youVoted(mine > 0);
+  if (mine && !own) row.my_vote_line = PAGE.youVoted(mine > 0, flags.can_vote);
   const line = decisionLine(app, now);
   if (line) row.decided_line = line;
   if (decided(app.status)) {
@@ -339,13 +354,14 @@ export async function application(args: Args, who: PageCaller, ctx: Ctx, core: A
 const WINDOW_ROOM = 60_000;
 
 function positionDetail(p: Position, waiting: number) {
-  const changed = changedSince(p), own = p.origin === "own", name = clean(p.name);
+  const changed = changedSince(p), own = p.origin === "own", name = fitText(cleanSource(p.name).trim(), 100);
   const origin = own ? changed ? PAGE.botChanged : PAGE.ownCopy : p.origin === "code" ? PAGE.cameWithBot : "";
   // Each text once, the hint and what a good answer says cut to what the card takes (the page words them around).
-  const questions = p.questions.map(q => ({ id: q.id, position: p.id, text: cleanText(q.text), kind: q.kind, kind_name: PAGE.kindNames[q.kind]!, choices: [] as string[],
-    required: !q.optional, ...(q.kind === "one" || q.kind === "many" ? { choices_line: fitText(PAGE.choicesLine((q.choices ?? []).map(cleanText)), 300) } : {}),
-    ...(q.help ? { help: fitText(cleanText(q.help), 100) } : {}), ...(q.good ? { good: fitText(cleanText(q.good), 300) } : {}) }));
-  const detail = { position: { name, ...(p.emoji ? { emoji: p.emoji } : {}), description: cleanText(p.description), criteria: cleanText(p.criteria),
+  const questions = p.questions.map(q => ({ id: q.id, position: p.id, text: cleanSource(q.text), kind: q.kind, kind_line: PAGE.kindLine(q.kind, !q.optional), choices: [] as string[],
+    required: !q.optional, ...(q.kind === "one" || q.kind === "many" ? { choices_line: fitText(PAGE.choicesLine((q.choices ?? []).map(cleanSource)), 300) } : {}),
+    ...(q.help ? { help: fitText(cleanSource(q.help), 100) } : {}), ...(q.good ? { good: fitText(cleanSource(q.good), 300) } : {}) }));
+  const emoji = emojiOf(p.emoji);
+  const detail = { position: { name, ...(emoji ? { emoji } : {}), description: cleanSource(p.description), criteria: cleanSource(p.criteria),
     gives: p.giveRoles, takes: p.takeRoles, needs: p.requiredRoles, reviewers: p.reviewerRoles, ...(p.reviewChannel ? { review_in: p.reviewChannel } : {}),
     min_account: p.minAccountDays, min_member: p.minMemberDays, ...(origin ? { origin_line: origin } : {}), own,
     undo_label: changed ? PAGE.useNew : PAGE.undoMine, undo_line: PAGE.undoLine, ...(waiting ? { remove_line: PAGE.removeLine(waiting) } : {}), questions_full: questions.length >= MAX_QUESTIONS }, questions };
@@ -353,7 +369,7 @@ function positionDetail(p: Position, waiting: number) {
   // (an empty Choices field changes nothing).
   let room = WINDOW_ROOM - JSON.stringify(detail).length;
   for (const [i, q] of p.questions.entries()) {
-    const all = (q.choices ?? []).map(cleanText), size = JSON.stringify(all).length;
+    const all = (q.choices ?? []).map(cleanSource), size = JSON.stringify(all).length;
     if (!all.length || size > room) continue;
     questions[i]!.choices = all;
     room -= size;
@@ -391,7 +407,7 @@ export async function setup(args: Args, who: PageCaller, ctx: Ctx, core: AppsCor
   return { positions, presets: presets(), full, ...(full ? { full_line: PAGE.full } : {}),
     settings: Object.fromEntries(Object.entries(settings).filter(([, value]) => value !== null)),
     ...(pingOff ? { ping_line: PAGE.pingRoleOff(await roles.name(ping)) } : {}), general_line: PAGE.general([ctx.commandPrefix, "settings"].filter(Boolean).join(" ")),
-    panel_line: PAGE.panelLine(panels.length), ...(panel ? { panel_channel: panel.channel_id, panel_message: panel.message_id } : {}) };
+    ...(panels.length === 1 ? {} : { panel_line: PAGE.panelLine(panels.length) }), ...(panel ? { panel_channel: panel.channel_id, panel_message: panel.message_id } : {}) };
 }
 
 const presets = () => Object.keys(PRESET_NAMES).map(value => ({ label: PAGE.presets[value]!, value }));
@@ -417,6 +433,9 @@ export function newServer() {
       ping_hint: PAGE.pingHint(PING_MAX), no_cards: 0, help_line: PAGE.help(), no_panel_line: PAGE.noPanel, problems: [] },
     list: { rows: [], total: 0, positions: positionChoices(positions) },
     // One position's window fits any position only while the code has one: Staff, out of the box.
-    setup: { positions: positions.map(p => positionRow(p, 0, "", "")), presets: presets(), full: false, settings, general_line: PAGE.general(), panel_line: PAGE.panelLine(0), ...only },
+    // The previews draw what the bot will post with the defaults, before anyone is accepted.
+    setup: { positions: positions.map(p => positionRow(p, 0, "", "")), presets: presets(), full: false, settings, general_line: PAGE.general(), panel_line: PAGE.panelLine(0),
+      panel: panelMessage(positions, settings as unknown as AppsSettings) as unknown as Json,
+      welcome: fillTemplate(String(settings.announceText), { user: PAGE.newMember, name: PAGE.newMember, position: positions[0]?.name ?? PAGE.presets.staff! }), ...only },
   };
 }

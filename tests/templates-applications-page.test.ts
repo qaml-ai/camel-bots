@@ -11,6 +11,7 @@ import { dashboardUi } from "../templates/lib/applications/dashboard.ts";
 import { PRESET_NAMES, type Question } from "../templates/lib/applications/positions.ts";
 import { SETTINGS } from "../templates/lib/applications/settings.ts";
 import type { Note } from "../templates/lib/applications/store.ts";
+import { fillTemplate } from "../templates/lib/core/text.ts";
 
 const options = { skip, timeout: 300_000 };
 let opened: TemplateRig | undefined;
@@ -51,8 +52,8 @@ test("Compiled parts, fetches, permissions, manifest flags and window targets", 
   const parts: Record<string, number> = {};
   for (const node of nodes(page.root)) parts[node.t] = (parts[node.t] ?? 0) + 1;
   assert.deepEqual(parts, {
-    Page: 1, Section: 32, Stat: 4, Text: 80, List: 8, Button: 19, Tabs: 1, Tab: 4, Switch: 4,
-    Table: 1, Person: 3, Tag: 7, Field: 45, Form: 7, Message: 2, Window: 2, DiscordLink: 4
+    Page: 1, Section: 33, Stat: 4, Text: 82, List: 8, Button: 19, Tabs: 1, Tab: 4, Switch: 4,
+    Table: 1, Person: 3, Tag: 5, Field: 45, Form: 7, Message: 2, Window: 2, DiscordLink: 4
   });
   const count = Object.values(parts).reduce((a, b) => a + b, 0), bytes = Buffer.byteLength(JSON.stringify(page));
   console.log({ applicationsPage: { nodes: count, bytes, fetches: page.data.length, methods: page.methods.length } });
@@ -116,12 +117,16 @@ test("A new server's page shows the code's defaults, as the handlers answer once
       assert.equal(run.outcome.ok, true, run.outcome.error);
       return run.outcome.result as Row;
     };
-    // Only the words that name a command differ: the bot's command names aren't known before its tables are.
+    // The bot's command names aren't known before its tables are.
     assert.deepEqual({ ...await live("overview"), help_line: PAGE.help() }, overview);
     for (const view of ["waiting", "history"]) assert.deepEqual(await live("list", { view }), list);
-    const { position, questions, ...tabs } = setup;
+    const { position, questions, panel, welcome, ...tabs } = setup;
     assert.deepEqual({ ...await live("setup"), general_line: PAGE.general() }, tabs);
     assert.deepEqual(await live("setup", { position: "staff" }), { position, questions });
+    assert.deepEqual(await live("setup", { part: "panel" }), { panel });
+    assert.equal(welcome, fillTemplate(SETTINGS.announceText.default, { user: PAGE.newMember, name: PAGE.newMember, position: "Staff" }));
+    for (const channel of [IDS.general, IDS.levels]) ok(await rig.command("apply post-panel", {}, { channel }));
+    assert.equal((await live("setup")).panel_line, PAGE.panelLine(2));
   } finally { rig.close(); }
 });
 
@@ -217,22 +222,25 @@ test("Waiting and History show the stored rows in every filter, order and search
         id: String(r.number), number: r.number, user_id: r.user_id, name: r.user_name, avatar: facts.avatar || `https://cdn.discordapp.com/embed/avatars/${Number((BigInt(r.user_id) >> 22n) % 6n)}.png`,
         sent_at: r.sent_at, position: title(r), tag: PAGE.tag[r.status], tone
       };
+      if (r.status === "waiting") {
+        base.tag = inWords(now - r.sent_at);
+        if (now - r.sent_at > 3 * DAY) base.tone = "warning";
+      }
       if (args.view === "waiting") {
-        if (r.status === "waiting") {
-          base.tag = inWords(now - r.sent_at);
-          if (now - r.sent_at > 3 * DAY) base.tone = "warning";
-        }
         const votes = rig.query<Row>("select vote from applications_votes where guild_id=? and number=?", G, r.number);
         const notes = rig.query("select id from applications_notes where guild_id=? and number=?", G, r.number);
         base.votes_line = PAGE.votes(votes.filter(v => v.vote === 1).length, votes.filter(v => v.vote === -1).length, notes.length);
-        base.history_line = facts.before ? PAGE.beforeRow(facts.before, facts.lastOutcome, now - facts.lastAt) : PAGE.firstTimeRow;
+        if (facts.before) base.history_line = PAGE.beforeRow(facts.before, facts.lastOutcome, now - facts.lastAt);
         base.ai_line = ai.state === "reading" ? PAGE.aiReadingRow : ai.state === "failed" ? PAGE.aiMissingRow(ai.why) : PAGE.aiRow(ai.overall + 1, Object.values(ai.flags).filter(v => (v as string[]).length).length);
       } else {
         if (r.reason) base.reason = r.reason;
-        if (r.status === "withdrawn") base.decided_line = PAGE.withdrawn(now - r.decided_at);
-        else if (r.decided_at) base.decided_line = PAGE.decided(PAGE.tag[r.status]!, now - r.decided_at);
-        else if (r.reopened_at) base.decided_line = PAGE.reopened(now - r.reopened_at);
+        if (r.status === "withdrawn") base.decided_line = PAGE.withdrawn(now - r.decided_at, true);
+        else if (r.decided_at) base.decided_line = PAGE.decided(PAGE.tag[r.status]!, now - r.decided_at, true);
+        else if (r.reopened_at) base.decided_line = PAGE.reopened(now - r.reopened_at, true);
+        else if (r.status === "waiting") base.decided_line = PAGE.waitingRow;
         if (r.answers_deleted_at) base.deleted_line = PAGE.answersDeleted(now - r.answers_deleted_at);
+        assert.doesNotMatch(found[i]!.decided_line ?? "", /\.$/);
+        assert.doesNotMatch(found[i]!.deleted_line ?? "", /\.$/);
       }
       assert.deepEqual(found[i], base);
     }
@@ -337,11 +345,20 @@ test("Application windows show every action, decision, link, scored answer, vote
   assert.equal(rows[0].answer, longAnswer);
   assert.equal(rows[7].skipped, true);
   assert.equal(rows[8].files_line, PAGE.files(1));
-  assert.deepEqual([0, 1, 3, 4].map(i => rows[i].marks_line), [
-    PAGE.marks(PAGE.fits[3]!, []), PAGE.marks(PAGE.fits[2]!, [PAGE.flags.notOwnWords!, PAGE.sameAs("mika")]),
-    PAGE.marks(PAGE.fits[1]!, [PAGE.flags.lowEffort!]), PAGE.marks(PAGE.fits[0]!, [PAGE.flags.short!, PAGE.flags.concern!, PAGE.flags.steers!])]);
+  const lines = (field: "fit_line" | "flags_line") =>
+    Object.fromEntries(rows.filter((r: Row) => Object.hasOwn(r, field)).map((r: Row) => [r.id, r[field]]));
+  assert.deepEqual(lines("fit_line"), {
+    q1: PAGE.fitLine(PAGE.fits[3]!), q2: PAGE.fitLine(PAGE.fits[2]!), q4: PAGE.fitLine(PAGE.fits[1]!), q5: PAGE.fitLine(PAGE.fits[0]!)
+  });
+  assert.deepEqual(lines("flags_line"), {
+    q2: PAGE.flagsLine([PAGE.flags.notOwnWords!, PAGE.sameAs("mika")]), q4: PAGE.flagsLine([PAGE.flags.lowEffort!]),
+    q5: PAGE.flagsLine([PAGE.flags.short!, PAGE.flags.concern!, PAGE.flags.steers!])
+  });
   const mine = await read(rig, "app", { app: 12 }, "manager");
-  assert.deepEqual([mine.my_vote_line, mine.vote_for_label, mine.vote_against_label], [PAGE.youVoted(true), PAGE.forLabel(true), PAGE.againstLabel(false)]);
+  assert.deepEqual([mine.can_vote, mine.my_vote_line, mine.vote_for_label, mine.vote_against_label],
+    [true, PAGE.youVoted(true, true), PAGE.forLabel(true), PAGE.againstLabel(false)]);
+  const decided = await read(rig, "app", { app: 1 }, "manager");
+  assert.deepEqual([decided.can_vote, decided.my_vote_line], [false, PAGE.youVoted(true, false)]);
 });
 
 test("Decision details name refused takeaways, missing threads and reapplication without a wait", options, async () => {
@@ -371,30 +388,58 @@ test("Decision details name refused takeaways, missing threads and reapplication
   }
 });
 
-test("Application reads strip direction marks and controls while keeping answer line breaks", options, async () => {
+test("Application reads turn Discord markup into words, strip hidden characters and keep answer line breaks", options, async () => {
   const { rig } = await board(), app = 41;
   const marks = "\u202e\u2066\u061c\u200f\u0085";
-  const ai = { state: "done", overall: 2, fit: {}, flags: {}, summary: "Weekend" + marks + " cover." };
-  const question = { id: "shift", kind: "long", text: "Which shift?" };
+  const markup = [
+    "<@310000000000000001>", "<@!310000000000000001>", "<@&100000000000000011>", "<#200000000000000001>",
+    "<t:1763500000:R>", "</apply status:123456789012345678>", "<:camel:123456789012345678>", "123456789012345678",
+    "<@\u200b310000000000000001>", "week\u200d\u2060\ufeffend", "<t:999999999999999999>"
+  ].join(" ");
+  const plain = `@someone @someone @role #channel ${PAGE.date(new Date(1763500000 * 1000))} /apply status :camel: an ID @someone weekend a date`;
+  const ai = { state: "done", overall: 2, fit: {}, flags: {}, summary: "Summary" + marks + " " + markup };
+  const question = { id: "shift", kind: "long", text: "Which shift in <#200000000000000001>?" };
   try {
     rig.exec(`insert into applications_apps (guild_id,number,position_id,position_name,user_id,user_name,status,questions,started_at,last_at,sent_at,ai)
       values (?,?,'staff','Staff',?,?,'waiting',?,1,2,2,?)`, G, app, IDS.cy, "C" + marks + "y", JSON.stringify([question]), JSON.stringify(ai));
-    rig.exec("insert into applications_answers (guild_id,number,question_id,text,at) values (?,?,'shift',?,2)", G, app, "Friday" + marks + "\nSaturday");
-    rig.exec("insert into applications_notes values (?,?,1,?,?,3)", G, app, IDS.bo, "Call" + marks + " back.");
+    rig.exec("insert into applications_answers (guild_id,number,question_id,text,at) values (?,?,'shift',?,2)", G, app, "Friday" + marks + "\nSaturday " + markup);
+    rig.exec("insert into applications_notes values (?,?,1,?,?,3)", G, app, IDS.bo, "Note" + marks + " " + markup);
     const waiting = await read(rig, "list", { view: "waiting", q: "#" + app });
-    rig.exec("update applications_apps set status='denied', decided_at=4, reason=? where guild_id=? and number=?", "Shift" + marks + " filled.", G, app);
+    rig.exec("update applications_apps set status='denied', decided_at=4, reason=? where guild_id=? and number=?", "Reason" + marks + " " + markup, G, app);
     const history = await read(rig, "list", { view: "history", q: "#" + app });
     const head = await read(rig, "app", { app }), answers = await read(rig, "app", { app, part: "answers" }), notes = await read(rig, "app", { app, part: "notes" });
-    assert.deepEqual([waiting.rows[0].name, history.rows[0].name, history.rows[0].reason], ["Cy", "Cy", "Shift filled."]);
-    assert.deepEqual([head.records_line, head.reason, head.ai_summary], [PAGE.recordsLine("Cy", 1), "Shift filled.", "Weekend cover."]);
-    assert.equal(answers.rows[0].answer, "Friday\nSaturday");
-    assert.equal(notes.rows[0].text, "Call back.");
+    assert.deepEqual([waiting.rows[0].name, history.rows[0].name, history.rows[0].reason], ["Cy", "Cy", "Reason " + plain]);
+    assert.deepEqual([head.records_line, head.reason, head.ai_summary], [PAGE.recordsLine("Cy", 1), "Reason " + plain, "Summary " + plain]);
+    assert.equal(answers.rows[0].question, PAGE.question(1, "Which shift in #channel?"));
+    assert.equal(answers.rows[0].answer, "Friday\nSaturday " + plain);
+    assert.equal(notes.rows[0].text, "Note " + plain);
     for (const result of [waiting, history, head, answers, notes]) {
-      assert.doesNotMatch(JSON.stringify(result), /[\u202e\u2066\u061c\u200f\u0085]/u);
+      assert.doesNotMatch(JSON.stringify(result), /[\u202e\u2066\u061c\u200f\u0085\u200b\u200d\u2060\ufeff]/u);
       sweep(result);
     }
   } finally {
     for (const table of ["answers", "notes", "apps"]) rig.exec(`delete from applications_${table} where guild_id=? and number=?`, G, app);
+  }
+});
+
+test("Position forms keep source markup and accept server emoji", options, async () => {
+  const { rig } = await board(), position = "weekend", channel = "<#200000000000000001>";
+  const question = { id: "shift", kind: "one", text: `Which shift in ${channel}?`, help: channel, good: channel, choices: [channel, "Other"] };
+  const content = { name: channel, description: channel, criteria: channel, questions: [question] };
+  const withEmoji = (emoji: string) => {
+    rig.exec("insert or replace into applications_positions (guild_id,id,custom) values (?,?,?)", G, position, JSON.stringify({ ...content, emoji }));
+    return read(rig, "setup", { position });
+  };
+  try {
+    const emoji = "<:camel:123456789012345678>";
+    const { position: form, questions: [q] } = await withEmoji(emoji);
+    assert.equal(form.emoji, emoji);
+    assert.deepEqual([form.name, form.description, form.criteria], [channel, channel, channel]);
+    assert.deepEqual([q.text, q.help, q.good, q.choices], [question.text, question.help, question.good, question.choices]);
+    const mention = await withEmoji("<@123456789012345678>");
+    assert.ok(!Object.hasOwn(mention.position, "emoji"));
+  } finally {
+    rig.exec("delete from applications_positions where guild_id=? and id=?", G, position);
   }
 });
 
@@ -411,7 +456,8 @@ test("Setup shows position defaults, questions, settings and live form previews"
   assert.equal(setup.general_line, PAGE.general("settings"));
   assert.equal(setup.ping_line, undefined);
   const [posted] = rig.query<Row>("select channel_id, message_id from applications_panels where guild_id=? order by at desc limit 1", G);
-  assert.deepEqual([setup.panel_line, setup.panel_channel, setup.panel_message], [PAGE.panelLine(1), posted!.channel_id, posted!.message_id]);
+  assert.ok(!Object.hasOwn(setup, "panel_line"));
+  assert.deepEqual([setup.panel_channel, setup.panel_message], [posted!.channel_id, posted!.message_id]);
   const stored = rig.query<Row>("select * from applications_positions where guild_id=? order by sort", G);
   assert.equal(stored.length, 4);
   for (const [i, p] of stored.entries()) {
@@ -426,7 +472,7 @@ test("Setup shows position defaults, questions, settings and live form previews"
       min_account: 7, min_member: 0, own: i === 0, ...(i === 0 ? { origin_line: PAGE.ownCopy } : {}), undo_label: PAGE.undoMine, undo_line: PAGE.undoLine, ...(count ? { remove_line: PAGE.removeLine(count) } : {}), questions_full: false
     });
     assert.deepEqual(detail.questions, c.questions.map((q: Question) => ({
-      id: q.id, position: p.id, text: q.text, kind: q.kind, kind_name: PAGE.kindNames[q.kind],
+      id: q.id, position: p.id, text: q.text, kind: q.kind, kind_line: PAGE.kindLine(q.kind, !q.optional),
       choices: q.choices ?? [], required: !q.optional, ...(q.choices ? { choices_line: PAGE.choicesLine(q.choices) } : {}),
       ...(q.help ? { help: q.help } : {}), ...(q.good ? { good: q.good } : {})
     })));
@@ -489,10 +535,10 @@ test("Review buttons, deny choices and the note title use the page and card word
 
 test("Replay searches and application windows have plain display text", options, async () => {
   const { rig, seed } = await board();
-  for (const f of seed.extra) sweep(await read(rig, f.name.replace("applications_", ""), f.args));
+  for (const f of seed.extra!) sweep(await read(rig, f.name.replace("applications_", ""), f.args));
 });
 
 test("Replay presses return the vote and note confirmations", options, async () => {
   const { rig, seed } = await board();
-  for (const [i, p] of seed.press.entries()) assert.equal(doneOf(await rig.pageAs("owner", "method", p.method, p.args)), [PAGE.done.voted(true), PAGE.done.note][i]);
+  for (const [i, p] of seed.press!.entries()) assert.equal(doneOf(await rig.pageAs("owner", "method", p.method, p.args)), [PAGE.done.voted(true), PAGE.done.note][i]);
 });

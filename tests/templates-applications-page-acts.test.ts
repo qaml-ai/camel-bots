@@ -110,6 +110,57 @@ test("Card and page agree from application to deletion and obey Camel app rules"
   } finally { twins.reset(); }
 });
 
+test("Card and page enforce role order when reopening would undo a role change", options, async () => {
+  const twins = await shared(), { card: c, page: p } = twins;
+  const card = (action: string, user = ada) => onCard(c.rig, c.review, c.card, `applications:${action}:1`, user);
+  const page = (action: string, user = ada) => pageAs(p.rig, user.id === ada.id ? "owner" : "manager", "method", "decide", { app: 1, action }, { user });
+  const both = async (action: string, words: string, user = ada) => {
+    ok(await card(action, user));
+    assert.equal(doneOf(await page(action, user)), words);
+    compare(c.rig, p.rig);
+  };
+  try {
+    for (const { rig } of [c, p]) {
+      setModule(rig, "core", { staffRoles: [MODERATOR] });
+      rig.roles.set(cy.id, new Set([MODERATOR]));
+      rig.inServer.set(G + ":" + cy.id, ["manageServer"]);
+    }
+    await both("accept", PAGE.done.accepted("Bo"));
+    for (const { rig } of [c, p]) {
+      assert.deepEqual(JSON.parse(appRow(rig).given_roles), [MODERATOR]);
+      assert.deepEqual(rig.roles.get(bo.id), new Set([MODERATOR]));
+    }
+    const beforeCard = guildState(c.rig), beforePage = guildState(p.rig);
+    const reply = await card("reopen", cy);
+    ok(reply);
+    assert.equal(said(reply), "You can only change the roles of members whose highest role is below yours.");
+    assert.deepEqual(guildState(c.rig), beforeCard);
+    assert.equal(refused(await page("reopen", cy)), PAGE.refusal.rank);
+    assert.deepEqual(guildState(p.rig), beforePage);
+    for (const { rig } of [c, p]) assert.deepEqual(rig.roles.get(bo.id), new Set([MODERATOR]));
+    compare(c.rig, p.rig);
+
+    await both("reopen", PAGE.done.reopened("Bo"));
+    for (const { rig } of [c, p]) {
+      assert.equal(appRow(rig).status, "waiting");
+      assert.equal(rig.roles.get(bo.id)?.has(MODERATOR), false);
+      // Bo gets Moderator independently. Denying his application leaves him at Cy's rank.
+      rig.roles.set(bo.id, new Set([MODERATOR]));
+    }
+    await both("deny", PAGE.done.denied("Bo"));
+    for (const { rig } of [c, p]) {
+      const row = appRow(rig);
+      assert.deepEqual([row.status, JSON.parse(row.given_roles), JSON.parse(row.taken_roles)], ["denied", [], []]);
+    }
+    await both("reopen", PAGE.done.reopened("Bo"), cy);
+    for (const { rig } of [c, p]) {
+      const row = appRow(rig);
+      assert.deepEqual([row.status, row.reopened_by], ["waiting", cy.id]);
+      assert.deepEqual(rig.roles.get(bo.id), new Set([MODERATOR]));
+    }
+  } finally { twins.reset(); }
+});
+
 test("Retrying AI notes queues a timer and produces the card's scores and summary", options, async () => {
   const twins = await shared(), { card: c, page: p } = twins;
   try {

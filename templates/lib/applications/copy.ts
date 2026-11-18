@@ -292,8 +292,13 @@ const times = (n: number) => (n === 1 ? "once" : n === 2 ? "twice" : `${n} times
  * The dashboard's words (page.tsx, dashboard.ts), in the cards' voice. Plain text only: no mention, channel, timestamp
  * or slash-command markup, as the page shows words as written. Names come cleaned (dashboard.ts), times as lengths.
  */
+const KIND_NAMES: Record<string, string> = { long: "Long answer", short: "Short answer", one: "Pick one", many: "Pick several", yesno: "Yes or no", file: "Picture or file" };
+
 export const PAGE = {
   allPositions: "All positions", member: "Member", role: "a role", deletedRole: "a deleted role", someone: "someone",
+  // Discord's markup in what people wrote, as words (the page's cleaner).
+  markup: { user: "@someone", role: "@role", channel: "#channel", id: "an ID", date: "a date" },
+  date: (d: Date) => `${["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"][d.getUTCMonth()]} ${d.getUTCDate()}, ${d.getUTCFullYear()}`,
   // The tiles, the line under them, the notice and Waiting's switch.
   inInterview: (n: number) => `${n} of them in interview`,
   pastReminder: "Past the reminder",
@@ -307,7 +312,7 @@ export const PAGE = {
   noCards: (n: number, unset: boolean) => `${plural(n, "waiting application")} ${n === 1 ? "has" : "have"} no review card. ${unset
     ? `No review channel is set. Pick one on the Settings tab, and ${n === 1 ? "it's" : "they're"} posted there.`
     : `The review channel refused ${n === 1 ? "it" : "them"}. Check the bot can post there, then post ${n === 1 ? "it" : "them"} again.`}`,
-  pingHint: (most: number) => `The bot pings you by name for each new application you can review, and for its reminder. It pings ${most} people at most.`,
+  pingHint: (most: number) => `The bot pings you by name for each new application you can review, and for its reminder. Only the first ${most} people who turned it on are pinged.`,
   removed: (title: string) => `${title} (removed)`,
   // Problems in the page's words: the module's own, and core.post's by their kind.
   problem: {
@@ -337,7 +342,7 @@ export const PAGE = {
     : `AI rates it ${fit} of 5${toCheck ? `, ${toCheck} to check` : ""}`,
   aiReadingRow: "AI is reading the answers",
   aiMissingRow: (why: "budget" | "time") => (why === "budget" ? "No AI notes, today's AI budget ran out" : "No AI notes, the AI didn't answer in time"),
-  firstTimeRow: "First application here",
+  waitingRow: "Still waiting for a decision",
   beforeRow: (n: number, outcome: string, ms: number) =>
     `Applied ${times(n)} before${outcome ? `, ${n === 1 ? "" : "the last one "}${outcome}${ms > 0 ? ` ${ago(ms)}` : ""}` : ""}`,
 
@@ -351,24 +356,27 @@ export const PAGE = {
   before: (n: number, outcome: string, ms: number) =>
     `Applied ${times(n)} before.${outcome ? ` The last one was ${outcome}${ms > 0 ? ` ${ago(ms)}` : ""}.` : ""}`,
   outcomes: { accepted: "accepted", denied: "denied", withdrawn: "withdrawn", waiting: "still waiting", interview: "in interview" } as Record<string, string>,
-  decided: (status: string, ms: number) => `${upper(status)} ${ago(ms)}.`,
-  reopened: (ms: number) => `Reopened ${ago(ms)}. It waits for a decision again.`,
-  withdrawn: (ms: number) => `They withdrew it ${ago(ms)}.`,
-  answersDeleted: (ms: number) => `Answers deleted ${ago(ms)}.`,
+  /** A History row's line is the window's sentence without its period (`row`). */
+  decided: (status: string, ms: number, row = false) => `${upper(status)} ${ago(ms)}${row ? "" : "."}`,
+  reopened: (ms: number, row = false) => `Reopened ${ago(ms)}${row ? "" : ". It waits for a decision again."}`,
+  withdrawn: (ms: number, row = false) => `They withdrew it ${ago(ms)}${row ? "" : "."}`,
+  answersDeleted: (ms: number) => `Answers deleted ${ago(ms)}`,
   answersDeletedKept: (ms: number, kept: string) => `Answers deleted ${ago(ms)}, ${kept} after the decision. The outcome and its reason are kept a year.`,
 
   withdrewKept: "They withdrew it, so their answers aren't kept.",
   finished: (time: string, newHere: boolean) => `Finished in ${time}.${newHere ? " In the server for less than a day." : ""}`,
   fits: ["AI says it doesn't answer the question", "AI says weak", "AI says fair", "AI says strong"],
   flags: { short: "very short", lowEffort: "low effort", notOwnWords: "may not be their own words", concern: "worth a closer look", steers: "tries to steer the AI notes" } as Record<string, string>,
-  sameAs: (name: string) => `same as ${name}'s answer`,
-  /** An answer's fit and flags: "AI says fair. Low effort and same as Cy's answer." */
-  marks: (fit: string, flags: readonly string[]) => [fit, flags.length ? upper(joinList([...flags])) : ""].filter(Boolean).map(part => `${part}.`).join(" "),
+  sameAs: (name: string) => `copied word for word from ${name}'s answer`,
+  /** An answer's fit, muted: "AI says fair." */
+  fitLine: (fit: string) => `${fit}.`,
+  /** An answer's flags, in amber: "To check. Low effort and copied word for word from Cy's answer." */
+  flagsLine: (flags: readonly string[]) => `To check. ${upper(joinList([...flags]))}.`,
   question: (i: number, text: string) => `${i}. ${text}`,
   files: (n: number) => `${plural(n, "file")}. Open the message in Discord to see ${n === 1 ? "it" : "them"}.`,
   voteFor: "For", voteAgainst: "Against",
   voteCount: (up: number, down: number) => (up || down ? `${up} for, ${down} against.` : "No votes yet."),
-  youVoted: (up: boolean) => `You voted ${up ? "for" : "against"}. Press it again to take it back.`,
+  youVoted: (up: boolean, change = true) => `You voted ${up ? "for" : "against"}.${change ? " Press it again to take it back." : ""}`,
   forLabel: (mine: boolean) => (mine ? "👍 Take back my vote" : "👍 Vote for"),
   againstLabel: (mine: boolean) => (mine ? "👎 Take back my vote" : "👎 Vote against"),
   again: {
@@ -431,15 +439,19 @@ export const PAGE = {
   ownCopy: "This server uses its own copy of this position, so changes to the bot's version don't reach it.",
   botChanged: "The bot's version of this position has changed since it was edited here. This server still uses its own copy.",
   useNew: "Use the bot's new version",
-  undoMine: "Undo my changes",
+  undoMine: "Use the bot's version",
   undoLine: "Its name, description, what staff look for and questions go back to the bot's version.",
   removeLine: (waiting: number) => `${plural(waiting, "application")} waiting for it can still be decided.`,
-  kindNames: { long: "Long answer", short: "Short answer", one: "Pick one", many: "Pick several", yesno: "Yes or no", file: "Picture or file" } as Record<string, string>,
-  // A question's row.
-  choicesLine: (choices: readonly string[]) => `The choices are ${joinList([...choices])}`,
+  kindNames: KIND_NAMES,
+  // A question's row: its kind under its words ("Long answer, optional"), then these.
+  kindLine: (kind: string, required: boolean) => `${KIND_NAMES[kind] ?? KIND_NAMES.long}${required ? "" : ", optional"}`,
+  choicesLine: (choices: readonly string[]) => `The choices are ${joinList(choices.map(choice => `“${choice}”`))}`,
   /** `settings`: the settings command, left out where the page can't know it (a new server's first answer). */
   general: (settings?: string) => `Staff roles and the time zone are on the General page of ${settings ? `/${settings}` : "the bot's settings command"} in Discord.`,
-  panelLine: (panels: number) => (panels ? `Members apply on the panel${panels > 1 ? ` in ${panels} channels` : ""}.` : "No panel yet. Post it so members can apply."),
+  /** None with one panel: its Open the panel link says it. */
+  panelLine: (panels: number) => (panels === 1 ? "" : panels ? `The panel is up in ${panels} channels.` : "No panel yet. Post it so members can apply."),
+  /** A new server's welcome preview, before anyone is accepted. */
+  newMember: "a new member",
   pingRoleOff: (role: string) => `${role} can't be pinged, because it isn't mentionable. Turn on Allow anyone to @mention this role in its settings, or pick another role.`,
 
   // Done: what happened, shown to whoever pressed.
@@ -487,6 +499,7 @@ export const PAGE = {
     own: "You can't review your own application.",
     ownRecords: "You can't delete your own records. Ask someone else on the staff.",
     timedOut: "You're timed out in this server, so you can't review until it ends.",
+    rank: "Reopening changes their roles, and your highest role isn't above theirs. Ask someone higher up to reopen it.",
     decided: (status: string, ms: number) => `It was ${status} ${ago(ms)}. Reload to see it.`,
     notWaiting: "It isn't waiting any more. Reload to see where it stands.",
     cantReopen: "Only a decision whose answers are still kept can be reopened.",

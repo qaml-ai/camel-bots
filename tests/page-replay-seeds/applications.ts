@@ -55,28 +55,34 @@ function aiFor(n: number, p: number, priorAnswerAt: number): Notes {
   return { state: "done", overall: n % 5, summary: summaries[p], fit: { q1: n % 4 }, flags: {} };
 }
 
-export async function seedApplications(rig: TemplateRig) {
+/**
+ * The busy server (`last` 40). With a smaller `last`, only the first applications: kato accepted with their role
+ * refused (newest, so History opens it first), mika denied and, from 3, one waiting with a vote and a note.
+ */
+export async function seedApplications(rig: TemplateRig, last = 40, staffOnly = false) {
   const { panel, review } = await postServer(rig);
   rig.roles.set(bo.id, new Set([MODERATOR]));
   rig.roles.set(cy.id, new Set([MODERATOR, MEMBER]));
   setModule(rig, "applications", { reviewChannel: review, reviewerRoles: [MODERATOR], announceChannel: IDS.levels, keepAnswers: 7 * DAY });
   rig.exec("update applications_positions set give_roles = ?, take_roles = ?, custom = ?, based_on = ? where guild_id = ? and id = 'staff'",
     JSON.stringify([MODERATOR]), JSON.stringify([MEMBER]), JSON.stringify(staff), contentHash(PRESETS.staff!), G);
-  for (let i = 1; i < presets.length; i++) {
+  for (let i = 1; i < (staffOnly ? 1 : presets.length); i++) {
     const p = PRESETS[presets[i]!]!;
     rig.exec("insert into applications_positions (guild_id,id,open,sort,custom,min_account_days,reviewer_roles,review_channel) values (?,?,?,?,?,?,?,?)",
       G, ids[i]!, 1, i, JSON.stringify(contentOf(p)), p.minAccountDays, JSON.stringify(i === 2 ? [MEMBER] : []), i === 2 ? IDS.spam : null);
   }
   // Closing the last position on the builder refreshes the posted panel with all four positions.
-  const builder = await rig.command("apply positions");
-  ok(builder);
-  ok(await rig.click("applications:toggle:p-partnership", { messageId: rig.lastMessageId(builder) }));
+  if (!staffOnly) {
+    const builder = await rig.command("apply positions");
+    ok(builder);
+    ok(await rig.click("applications:toggle:p-partnership", { messageId: rig.lastMessageId(builder) }));
+  }
   ok(await rig.click("applications:pings", { user: bo }));
   const users: Record<string, string> = { [IDS.ada]: "Ada", [bo.id]: "Bo", [cy.id]: "Cy" };
   const now = Date.now(), hour = DAY / 24;
   // First a few weeks of history, then a rush of applications for the upcoming weekend.
   const sentAt = (n: number) => now - (n < 20 ? (29 - n) * DAY + hour / 2 : (41 - n) * 3 * hour + hour / 2);
-  for (let n = 1; n <= 3; n++) {
+  for (let n = 1; n <= Math.min(3, last); n++) {
     const user = person(n);
     users[user.id] = user.name;
     rig.ai = async () => ({ text: summaries[0]! });
@@ -85,6 +91,9 @@ export async function seedApplications(rig: TemplateRig) {
     await sendIt(rig, thread, user, n);
     const card = appRow(rig, n).review_message_id;
     if (n === 1) {
+      // Voted on and noted by the reviewers, then accepted by Cy, an hour ago: the bot's role was below Moderator.
+      ok(await onCard(rig, review, card, "applications:vote:1:up", bo));
+      ok(await onCard(rig, review, card, "applications:note:1", cy, { modal: "applications-note", fields: { note: "Ran the spring puzzle night with me. Calm with new players." } }));
       rig.refuseRoles.set(MODERATOR, "Missing Permissions");
       try { ok(await onCard(rig, review, card, "applications:accept:1", cy, { modal: "applications-message", fields: { message: "Thanks for helping at game night!" } })); }
       finally { rig.refuseRoles.delete(MODERATOR); }
@@ -95,19 +104,27 @@ export async function seedApplications(rig: TemplateRig) {
       ok(await onCard(rig, review, card, "applications:note:3", cy, { modal: "applications-note", fields: { note: "We met at the spring session." } }));
     }
     // Put these real events on the same timeline as the stored history, including the card's facts.
-    const sent = sentAt(n), facts: Facts = JSON.parse(appRow(rig, n).facts);
+    const sent = n === 1 ? now - 2.5 * hour : sentAt(n), facts: Facts = JSON.parse(appRow(rig, n).facts);
     facts.joinedAt = sent - 15 * DAY;
     rig.exec("update applications_apps set started_at=?,last_at=?,sent_at=?,decided_at=?,facts=? where guild_id=? and number=?",
-      sent - 17 * 60000, sent, sent, n === 3 ? null : sent + 3 * hour, JSON.stringify(facts), G, n);
+      sent - 17 * 60000, sent, sent, n === 3 ? null : n === 1 ? now - hour : sent + 3 * hour, JSON.stringify(facts), G, n);
     rig.exec("update applications_answers set at=? where guild_id=? and number=?", sent - 60000, G, n);
     rig.exec("update applications_notes set at=? where guild_id=? and number=?", sent + hour, G, n);
     rig.exec("update applications_votes set at=? where guild_id=? and number=?", sent + hour, G, n);
+  }
+  const names = {
+    users, roles: { [MODERATOR]: { name: "Moderator", color: 0x3498db }, [MEMBER]: { name: "Member", color: 0 } },
+    channels: { [review]: "staff-applications", [IDS.general]: "general", [IDS.levels]: "welcome", [IDS.spam]: "event-applications" }
+  };
+  if (last <= 3) {
+    rig.exec("update applications_state set next_number = ? where guild_id = ?", last + 1, G);
+    return { extra: [] as ReplayFetch[], press: [], names, panel, review, users };
   }
   // A module problem (the failed role above) and a core.post refusal that names a channel.
   rig.refuse.set(IDS.general, "Missing Permissions");
   try { ok(await rig.command("apply post-panel")); } finally { rig.refuse.delete(IDS.general); }
 
-  for (let n = 4; n <= 40; n++) {
+  for (let n = 4; n <= last; n++) {
     const open = n === 4 || n === 12 || (n >= 20 && n <= 31);
     const position = open && n % 4 === 3 ? 1 : n % 4;
     const content = position === 0 ? staff : PRESETS[presets[position]!]!;
@@ -156,7 +173,7 @@ export async function seedApplications(rig: TemplateRig) {
         rig.exec("insert into applications_notes values (?,?,?,?,?,?)", G, n, i + 1, i % 2 ? cy.id : bo.id, text, sent + (i + 3) * 60000);
     }
   }
-  rig.exec("update applications_state set next_number = 41 where guild_id = ?", G);
+  rig.exec("update applications_state set next_number = ? where guild_id = ?", last + 1, G);
   const extra: ReplayFetch[] = ["noor", "#12"].map(q => ({ name: "applications_list", args: { view: "history", q } }));
   for (const app of [12, 1, 2, 40]) for (const part of [undefined, "answers", "notes"])
     extra.push({ name: "applications_app", args: { app, ...(part ? { part } : {}) } });
@@ -164,14 +181,41 @@ export async function seedApplications(rig: TemplateRig) {
     extra, press: [
       { method: "applications_review", args: { action: "for", app: 3 } },
       { method: "applications_review", args: { action: "note", app: 3, note: "Available for a chat before the next game night." } },
-    ], names: {
-      users, roles: { [MODERATOR]: { name: "Moderator", color: 0x3498db }, [MEMBER]: { name: "Member", color: 0 } },
-      channels: { [review]: "staff-applications", [IDS.general]: "general", [IDS.levels]: "welcome", [IDS.spam]: "event-applications" }
-    }
+    ], names, panel, review, users,
   };
 }
 
-export default { module: "applications", seed: seedApplications } satisfies ReplaySeed;
+/** The busy server, with a name (kato, History's first row, voted on and noted) and a reopened one's number searched. */
+export default { module: "applications", seed: rig => seedApplications(rig), search: ["kato", "#26"] } satisfies ReplaySeed;
+
+/**
+ * A quiet day (`applications-quiet`) on a server with only Staff: nothing waits, so History's first row (kato,
+ * accepted, the role refused) opens the window whose confirms are pictured: Reopen. (With one position Waiting draws no
+ * By position table, which the pictures would otherwise take for the empty queue.)
+ */
+export const quiet = { module: "applications", seed: rig => seedApplications(rig, 2, true) } satisfies ReplaySeed;
+
+/**
+ * A manager who isn't a reviewer (`applications-manager`): Bo, with Manage Server and no Moderator role any more, reads
+ * the page. Waiting's first row is someone else's Staff application (they can't act on it), and History's first is
+ * Bo's own, denied by Cy (its votes, notes and AI notes hidden from him). The recording asks as Bo, not the owner.
+ */
+export const manager = {
+  module: "applications",
+  async seed(rig: TemplateRig) {
+    const made = await seedApplications(rig, 3), hour = DAY / 24, now = Date.now();
+    // Bo stepped down from Moderator (his vote on #3 stays), then applied for Staff himself.
+    rig.roles.set(bo.id, new Set());
+    const { thread } = await apply(rig, made.panel, bo);
+    await answerAll(rig, thread, bo, 4);
+    await sendIt(rig, thread, bo, 4);
+    ok(await onCard(rig, made.review, appRow(rig, 4).review_message_id, "applications:deny:4", cy, { modal: "applications-deny", fields: { reason: "Thanks, Bo. You already help as a manager, so let's keep the staff spots for new people.", again: "wait" } }));
+    rig.exec("update applications_apps set started_at=?,last_at=?,sent_at=?,decided_at=? where guild_id=? and number=4", now - hour, now - 40 * 60000, now - 40 * 60000, now - 20 * 60000, G);
+    const real = rig.pageAs.bind(rig);
+    rig.pageAs = ((who, op, name, args, as) => real(who === "owner" ? "manager" : who, op, name, args, as)) as typeof rig.pageAs;
+    return { names: made.names };
+  },
+} satisfies ReplaySeed;
 
 /** A new server: applications added, no positions changed and nobody has applied. Its channels are there to pick from. */
 export const empty = {

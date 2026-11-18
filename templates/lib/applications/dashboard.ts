@@ -25,7 +25,7 @@ const listRow = object({
   ...fields(string, "id user_id name avatar tag tone position votes_line ai_line history_line decided_line reason deleted_line"),
   number: integer, sent_at: number,
 }, ["id", "number", "user_id", "name", "avatar", "sent_at", "tag", "tone", "position"]);
-const appRow = object({ ...fields(string, "id question marks_line answer files_line thread_id message_id user_id text"), at: number, skipped: boolean }, ["id"]);
+const appRow = object({ ...fields(string, "id question fit_line flags_line answer files_line thread_id message_id user_id text"), at: number, skipped: boolean }, ["id"]);
 const appOutput = object({
   rows: array(appRow), total: integer, number: integer, ...fields(number, "sent_at account_at joined_at"),
   ...fields(string, "user_id tag tone position about_line ai_line ai_summary deleted_line votes_line my_vote_line vote_for_label vote_against_label decided_line decided_by reason again_line roles_line problem_line records_line others_line thread_id review_channel review_message_id missing_line accept_line deny_line interview_line reopen_line forget_line roles_label again_default"),
@@ -44,8 +44,8 @@ const positionDetail = object({
   ...fields(string, "name emoji description criteria review_in origin_line undo_label undo_line remove_line"), ...fields(strings, "gives takes needs reviewers"),
   ...fields(integer, "min_account min_member"), own: boolean, questions_full: boolean,
 }, ["name", "description", "criteria", "gives", "takes", "needs", "reviewers", "min_account", "min_member", "own", "undo_label", "undo_line", "questions_full"]);
-const questionRow = object({ ...fields(string, "id position text kind kind_name help good choices_line"), choices: strings, required: boolean },
-  ["id", "position", "text", "kind", "kind_name", "choices", "required"]);
+const questionRow = object({ ...fields(string, "id position text kind kind_line help good choices_line"), choices: strings, required: boolean },
+  ["id", "position", "text", "kind", "kind_line", "choices", "required"]);
 const settingsOutput = object({
   ...fields(string, "reviewChannel pingRole announceChannel atOnce panelTitle panelText announceText"), ...fields(strings, "reviewerRoles blockedRoles"),
   ...fields(integer, "remindAfter reapplyWait timeToFinish keepAnswers"), aiNotes: boolean,

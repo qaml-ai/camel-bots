@@ -9,6 +9,8 @@ export const SEEDS: Record<string, () => Promise<ReplaySeed>> = {
   "moderation-empty": async () => (await import("./moderation.ts")).empty,
   applications: async () => (await import("./applications.ts")).default,
   "applications-empty": async () => (await import("./applications.ts")).empty,
+  "applications-quiet": async () => (await import("./applications.ts")).quiet,
+  "applications-manager": async () => (await import("./applications.ts")).manager,
   helpdesk: async () => (await import("./helpdesk.ts")).default,
   "helpdesk-empty": async () => (await import("./helpdesk.ts")).empty,
   "helpdesk-down": async () => (await import("./helpdesk.ts")).down,

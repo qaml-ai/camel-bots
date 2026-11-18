@@ -1,6 +1,6 @@
 {
   "module": "applications",
-  "recordedAt": 1795039081883,
+  "recordedAt": 1795044126670,
   "tree": {
     "v": 1,
     "kit": 4,
@@ -143,7 +143,7 @@
       "applications_reorder"
     ],
     "configKeys": [],
-    "sourceHash": "3028eda13def3829",
+    "sourceHash": "397dc2a89b3a8043",
     "root": {
       "t": "Page",
       "p": {
@@ -519,7 +519,7 @@
                       ]
                     },
                     "empty": {
-                      "lit": "Nothing waits here. New applications show up here and in your review channel."
+                      "lit": "Nothing waits here. New applications show up here and in the review channel."
                     }
                   },
                   "row": {
@@ -1200,6 +1200,12 @@
                     },
                     "tone": {
                       "lit": "muted"
+                    },
+                    "when": {
+                      "data": 3,
+                      "path": [
+                        "panel_line"
+                      ]
                     }
                   },
                   "c": [
@@ -1465,7 +1471,7 @@
                               ]
                             },
                             "hint": {
-                              "lit": "They may vote, decide and see records. A position can have its own."
+                              "lit": "They may vote, decide and see records. A position can have its own. With none, the staff roles review, and with no staff roles either, the server's owner and whoever posted the panel."
                             }
                           }
                         },
@@ -1519,7 +1525,7 @@
                               ]
                             },
                             "hint": {
-                              "lit": "When an application waits this long, the bot reminds the reviewers who asked for pings, and the Ping a role, once. 0 turns it off."
+                              "lit": "When an application waits this long, the bot reminds the reviewers who asked for pings, and the role you ping, once. 0 turns it off."
                             }
                           }
                         }
@@ -1919,7 +1925,7 @@
                               ]
                             },
                             "hint": {
-                              "lit": "{user} mentions them, {name} is their name, {position} the position."
+                              "lit": "{user} mentions them, {name} is their name, {position} the position. Words between ** and ** show in bold."
                             }
                           }
                         },
@@ -2406,14 +2412,37 @@
                             },
                             "when": {
                               "row": [
-                                "marks_line"
+                                "fit_line"
                               ]
                             }
                           },
                           "c": [
                             {
                               "row": [
-                                "marks_line"
+                                "fit_line"
+                              ]
+                            }
+                          ]
+                        },
+                        {
+                          "t": "Text",
+                          "p": {
+                            "size": {
+                              "lit": "sm"
+                            },
+                            "tone": {
+                              "lit": "warning"
+                            },
+                            "when": {
+                              "row": [
+                                "flags_line"
+                              ]
+                            }
+                          },
+                          "c": [
+                            {
+                              "row": [
+                                "flags_line"
                               ]
                             }
                           ]
@@ -2650,6 +2679,89 @@
                     }
                   },
                   {
+                    "t": "List",
+                    "p": {
+                      "of": {
+                        "data": 8,
+                        "path": [
+                          "rows"
+                        ]
+                      },
+                      "paged": {
+                        "lit": true
+                      },
+                      "limit": {
+                        "lit": 5
+                      },
+                      "when": {
+                        "data": 6,
+                        "path": [
+                          "has_notes"
+                        ]
+                      }
+                    },
+                    "row": {
+                      "t": "Section",
+                      "p": {},
+                      "c": [
+                        {
+                          "t": "Text",
+                          "p": {
+                            "size": {
+                              "lit": "sm"
+                            },
+                            "format": {
+                              "lit": "user"
+                            }
+                          },
+                          "c": [
+                            {
+                              "row": [
+                                "user_id"
+                              ]
+                            }
+                          ]
+                        },
+                        {
+                          "t": "Text",
+                          "p": {
+                            "quote": {
+                              "lit": true
+                            }
+                          },
+                          "c": [
+                            {
+                              "row": [
+                                "text"
+                              ]
+                            }
+                          ]
+                        },
+                        {
+                          "t": "Text",
+                          "p": {
+                            "size": {
+                              "lit": "sm"
+                            },
+                            "tone": {
+                              "lit": "muted"
+                            },
+                            "format": {
+                              "lit": "relative"
+                            }
+                          },
+                          "c": [
+                            {
+                              "row": [
+                                "at"
+                              ]
+                            }
+                          ]
+                        }
+                      ]
+                    }
+                  },
+                  {
                     "t": "Button",
                     "p": {
                       "action": {
@@ -2741,7 +2853,7 @@
                         ]
                       },
                       "confirm": {
-                        "lit": "Only reviewers see notes."
+                        "lit": "The applicant never sees notes. Reviewers and the server's managers do."
                       },
                       "submit": {
                         "lit": "Add note"
@@ -2785,89 +2897,6 @@
                         }
                       }
                     ]
-                  },
-                  {
-                    "t": "List",
-                    "p": {
-                      "of": {
-                        "data": 8,
-                        "path": [
-                          "rows"
-                        ]
-                      },
-                      "paged": {
-                        "lit": true
-                      },
-                      "limit": {
-                        "lit": 5
-                      },
-                      "when": {
-                        "data": 6,
-                        "path": [
-                          "has_notes"
-                        ]
-                      }
-                    },
-                    "row": {
-                      "t": "Section",
-                      "p": {},
-                      "c": [
-                        {
-                          "t": "Text",
-                          "p": {
-                            "size": {
-                              "lit": "sm"
-                            },
-                            "format": {
-                              "lit": "user"
-                            }
-                          },
-                          "c": [
-                            {
-                              "row": [
-                                "user_id"
-                              ]
-                            }
-                          ]
-                        },
-                        {
-                          "t": "Text",
-                          "p": {
-                            "quote": {
-                              "lit": true
-                            }
-                          },
-                          "c": [
-                            {
-                              "row": [
-                                "text"
-                              ]
-                            }
-                          ]
-                        },
-                        {
-                          "t": "Text",
-                          "p": {
-                            "size": {
-                              "lit": "sm"
-                            },
-                            "tone": {
-                              "lit": "muted"
-                            },
-                            "format": {
-                              "lit": "relative"
-                            }
-                          },
-                          "c": [
-                            {
-                              "row": [
-                                "at"
-                              ]
-                            }
-                          ]
-                        }
-                      ]
-                    }
                   }
                 ]
               },
@@ -2875,7 +2904,7 @@
                 "t": "Section",
                 "p": {
                   "title": {
-                    "lit": "Decision"
+                    "lit": "Outcome"
                   },
                   "when": {
                     "data": 6,
@@ -3064,123 +3093,132 @@
               },
               {
                 "t": "Section",
-                "p": {
-                  "title": {
-                    "lit": "Their records"
-                  }
-                },
+                "p": {},
                 "c": [
                   {
-                    "t": "Text",
+                    "t": "Section",
                     "p": {
-                      "size": {
-                        "lit": "sm"
+                      "title": {
+                        "lit": "Their records"
                       },
-                      "tone": {
-                        "lit": "muted"
-                      }
-                    },
-                    "c": [
-                      {
-                        "data": 6,
-                        "path": [
-                          "records_line"
-                        ]
-                      }
-                    ]
-                  },
-                  {
-                    "t": "Text",
-                    "p": {
-                      "size": {
-                        "lit": "sm"
-                      },
-                      "tone": {
-                        "lit": "muted"
-                      },
-                      "when": {
-                        "data": 6,
-                        "path": [
-                          "others_line"
-                        ]
-                      }
-                    },
-                    "c": [
-                      {
-                        "data": 6,
-                        "path": [
-                          "others_line"
-                        ]
-                      }
-                    ]
-                  },
-                  {
-                    "t": "Button",
-                    "p": {
-                      "action": {
-                        "lit": "applications_review"
-                      },
-                      "args": {
-                        "args": {
-                          "app": {
-                            "row": [
-                              "number"
-                            ]
-                          },
-                          "action": {
-                            "lit": "forget"
-                          }
-                        }
-                      },
-                      "label": {
-                        "lit": "Delete their records"
-                      },
-                      "tone": {
-                        "lit": "danger"
-                      },
-                      "when": {
-                        "data": 6,
-                        "path": [
-                          "can_forget"
-                        ]
-                      },
-                      "confirm": {
-                        "lit": "This can't be undone."
-                      },
-                      "submit": {
-                        "lit": "Delete"
+                      "fold": {
+                        "lit": true
                       }
                     },
                     "c": [
                       {
                         "t": "Text",
                         "p": {
-                          "title": {
-                            "lit": true
+                          "size": {
+                            "lit": "sm"
+                          },
+                          "tone": {
+                            "lit": "muted"
                           }
                         },
                         "c": [
                           {
-                            "lit": "Delete everything about "
-                          },
-                          {
-                            "row": [
-                              "name"
+                            "data": 6,
+                            "path": [
+                              "records_line"
                             ]
-                          },
-                          {
-                            "lit": "?"
                           }
                         ]
                       },
                       {
                         "t": "Text",
-                        "p": {},
+                        "p": {
+                          "size": {
+                            "lit": "sm"
+                          },
+                          "tone": {
+                            "lit": "muted"
+                          },
+                          "when": {
+                            "data": 6,
+                            "path": [
+                              "others_line"
+                            ]
+                          }
+                        },
                         "c": [
                           {
                             "data": 6,
                             "path": [
-                              "forget_line"
+                              "others_line"
+                            ]
+                          }
+                        ]
+                      },
+                      {
+                        "t": "Button",
+                        "p": {
+                          "action": {
+                            "lit": "applications_review"
+                          },
+                          "args": {
+                            "args": {
+                              "app": {
+                                "row": [
+                                  "number"
+                                ]
+                              },
+                              "action": {
+                                "lit": "forget"
+                              }
+                            }
+                          },
+                          "label": {
+                            "lit": "Delete their records"
+                          },
+                          "tone": {
+                            "lit": "danger"
+                          },
+                          "when": {
+                            "data": 6,
+                            "path": [
+                              "can_forget"
+                            ]
+                          },
+                          "confirm": {
+                            "lit": "This can't be undone."
+                          },
+                          "submit": {
+                            "lit": "Delete"
+                          }
+                        },
+                        "c": [
+                          {
+                            "t": "Text",
+                            "p": {
+                              "title": {
+                                "lit": true
+                              }
+                            },
+                            "c": [
+                              {
+                                "lit": "Delete everything about "
+                              },
+                              {
+                                "row": [
+                                  "name"
+                                ]
+                              },
+                              {
+                                "lit": "?"
+                              }
+                            ]
+                          },
+                          {
+                            "t": "Text",
+                            "p": {},
+                            "c": [
+                              {
+                                "data": 6,
+                                "path": [
+                                  "forget_line"
+                                ]
+                              }
                             ]
                           }
                         ]
@@ -4126,7 +4164,7 @@
                     },
                     "c": [
                       {
-                        "lit": "Changes reach new applications only. Drag a question to move it."
+                        "lit": "Changes reach new applications only. To move a question, drag the dots at its left."
                       }
                     ]
                   },
@@ -4365,30 +4403,22 @@
                           ]
                         },
                         {
-                          "t": "Tag",
+                          "t": "Text",
                           "p": {
-                            "text": {
-                              "row": [
-                                "kind_name"
-                              ]
-                            }
-                          }
-                        },
-                        {
-                          "t": "Tag",
-                          "p": {
-                            "text": {
-                              "lit": "Optional"
+                            "size": {
+                              "lit": "sm"
                             },
                             "tone": {
                               "lit": "muted"
-                            },
-                            "unless": {
+                            }
+                          },
+                          "c": [
+                            {
                               "row": [
-                                "required"
+                                "kind_line"
                               ]
                             }
-                          }
+                          ]
                         },
                         {
                           "t": "Text",
@@ -4495,7 +4525,7 @@
                               }
                             },
                             "label": {
-                              "lit": "Change question"
+                              "lit": "Change"
                             },
                             "confirm": {
                               "lit": "New applications ask it this way."
@@ -4709,7 +4739,7 @@
                               }
                             },
                             "label": {
-                              "lit": "Remove question"
+                              "lit": "Remove"
                             },
                             "tone": {
                               "lit": "danger"
@@ -5054,7 +5084,7 @@
       ],
       "many_positions": false,
       "pinged": false,
-      "ping_hint": "The bot pings you by name for each new application you can review, and for its reminder. It pings 10 people at most.",
+      "ping_hint": "The bot pings you by name for each new application you can review, and for its reminder. Only the first 10 people who turned it on are pinged.",
       "no_cards": 0,
       "help_line": "Reviewers who can't open this page keep using the review cards in Discord.",
       "no_panel_line": "There's no panel yet, so nobody can apply. Post it on the Positions tab.",
@@ -5117,6 +5147,42 @@
       },
       "general_line": "Staff roles and the time zone are on the General page of the bot's settings command in Discord.",
       "panel_line": "No panel yet. Post it so members can apply.",
+      "panel": {
+        "layout": [
+          {
+            "type": "container",
+            "accentColor": 5793266,
+            "components": [
+              {
+                "type": "text",
+                "content": "## 📝 Join the team"
+              },
+              {
+                "type": "text",
+                "content": "Pick a position to apply. Only you and the staff see your answers."
+              },
+              {
+                "type": "separator"
+              },
+              {
+                "type": "section",
+                "text": "**🛡️ Staff**\nHelp run the server and keep it friendly.\n-# 8 questions",
+                "accessory": {
+                  "type": "button",
+                  "customId": "applications:apply:staff",
+                  "label": "Apply",
+                  "style": "primary"
+                }
+              },
+              {
+                "type": "text",
+                "content": "-# You can apply for one position at a time."
+              }
+            ]
+          }
+        ]
+      },
+      "welcome": "🎉 Welcome to the team, a new member! They're our new **Staff**.",
       "position": {
         "name": "Staff",
         "emoji": "🛡️",
@@ -5130,7 +5196,7 @@
         "min_member": 0,
         "origin_line": "This position came with the bot. Saving what it says gives this server its own copy.",
         "own": false,
-        "undo_label": "Undo my changes",
+        "undo_label": "Use the bot's version",
         "undo_line": "Its name, description, what staff look for and questions go back to the bot's version.",
         "questions_full": false
       },
@@ -5140,7 +5206,7 @@
           "position": "staff",
           "text": "Why do you want to join the staff team?",
           "kind": "long",
-          "kind_name": "Long answer",
+          "kind_line": "Long answer",
           "choices": [],
           "required": true,
           "help": "A few sentences in your own words."
@@ -5150,7 +5216,7 @@
           "position": "staff",
           "text": "Have you been staff anywhere before? Tell us about it.",
           "kind": "long",
-          "kind_name": "Long answer",
+          "kind_line": "Long answer",
           "choices": [],
           "required": true,
           "help": "No experience is fine. Say what you'd bring instead."
@@ -5160,7 +5226,7 @@
           "position": "staff",
           "text": "How many hours a week could you help?",
           "kind": "one",
-          "kind_name": "Pick one",
+          "kind_line": "Pick one",
           "choices": [
             "Less than 3",
             "3 to 7",
@@ -5168,14 +5234,14 @@
             "More than 15"
           ],
           "required": true,
-          "choices_line": "The choices are Less than 3, 3 to 7, 7 to 15 and More than 15"
+          "choices_line": "The choices are “Less than 3”, “3 to 7”, “7 to 15” and “More than 15”"
         },
         {
           "id": "q4",
           "position": "staff",
           "text": "What's your time zone?",
           "kind": "short",
-          "kind_name": "Short answer",
+          "kind_line": "Short answer",
           "choices": [],
           "required": true,
           "help": "For example UTC+2, or New York time."
@@ -5185,7 +5251,7 @@
           "position": "staff",
           "text": "Someone keeps posting insults after being asked to stop. What do you do?",
           "kind": "long",
-          "kind_name": "Long answer",
+          "kind_line": "Long answer",
           "choices": [],
           "required": true,
           "good": "Stays calm, warns first, uses a timeout if it goes on, tells the other staff."
@@ -5195,7 +5261,7 @@
           "position": "staff",
           "text": "Two members are arguing in chat and others are joining in. What do you do?",
           "kind": "long",
-          "kind_name": "Long answer",
+          "kind_line": "Long answer",
           "choices": [],
           "required": true,
           "good": "Moves it to DMs or a ticket, stays neutral, doesn't punish both by reflex."
@@ -5205,7 +5271,7 @@
           "position": "staff",
           "text": "Have you read the server rules?",
           "kind": "yesno",
-          "kind_name": "Yes or no",
+          "kind_line": "Yes or no",
           "choices": [],
           "required": true
         },
@@ -5214,7 +5280,7 @@
           "position": "staff",
           "text": "Anything else you'd like us to know?",
           "kind": "long",
-          "kind_name": "Long answer",
+          "kind_line": "Long answer, optional",
           "choices": [],
           "required": false
         }
@@ -5240,7 +5306,7 @@
         ],
         "many_positions": false,
         "pinged": false,
-        "ping_hint": "The bot pings you by name for each new application you can review, and for its reminder. It pings 10 people at most.",
+        "ping_hint": "The bot pings you by name for each new application you can review, and for its reminder. Only the first 10 people who turned it on are pinged.",
         "no_cards": 0,
         "help_line": "Reviewers who can't open this page keep using the review cards in Discord.",
         "no_panel_line": "There's no panel yet, so nobody can apply. Post it on the Positions tab.",
@@ -5355,6 +5421,42 @@
         },
         "general_line": "Staff roles and the time zone are on the General page of the bot's settings command in Discord.",
         "panel_line": "No panel yet. Post it so members can apply.",
+        "panel": {
+          "layout": [
+            {
+              "type": "container",
+              "accentColor": 5793266,
+              "components": [
+                {
+                  "type": "text",
+                  "content": "## 📝 Join the team"
+                },
+                {
+                  "type": "text",
+                  "content": "Pick a position to apply. Only you and the staff see your answers."
+                },
+                {
+                  "type": "separator"
+                },
+                {
+                  "type": "section",
+                  "text": "**🛡️ Staff**\nHelp run the server and keep it friendly.\n-# 8 questions",
+                  "accessory": {
+                    "type": "button",
+                    "customId": "applications:apply:staff",
+                    "label": "Apply",
+                    "style": "primary"
+                  }
+                },
+                {
+                  "type": "text",
+                  "content": "-# You can apply for one position at a time."
+                }
+              ]
+            }
+          ]
+        },
+        "welcome": "🎉 Welcome to the team, a new member! They're our new **Staff**.",
         "position": {
           "name": "Staff",
           "emoji": "🛡️",
@@ -5368,7 +5470,7 @@
           "min_member": 0,
           "origin_line": "This position came with the bot. Saving what it says gives this server its own copy.",
           "own": false,
-          "undo_label": "Undo my changes",
+          "undo_label": "Use the bot's version",
           "undo_line": "Its name, description, what staff look for and questions go back to the bot's version.",
           "questions_full": false
         },
@@ -5378,7 +5480,7 @@
             "position": "staff",
             "text": "Why do you want to join the staff team?",
             "kind": "long",
-            "kind_name": "Long answer",
+            "kind_line": "Long answer",
             "choices": [],
             "required": true,
             "help": "A few sentences in your own words."
@@ -5388,7 +5490,7 @@
             "position": "staff",
             "text": "Have you been staff anywhere before? Tell us about it.",
             "kind": "long",
-            "kind_name": "Long answer",
+            "kind_line": "Long answer",
             "choices": [],
             "required": true,
             "help": "No experience is fine. Say what you'd bring instead."
@@ -5398,7 +5500,7 @@
             "position": "staff",
             "text": "How many hours a week could you help?",
             "kind": "one",
-            "kind_name": "Pick one",
+            "kind_line": "Pick one",
             "choices": [
               "Less than 3",
               "3 to 7",
@@ -5406,14 +5508,14 @@
               "More than 15"
             ],
             "required": true,
-            "choices_line": "The choices are Less than 3, 3 to 7, 7 to 15 and More than 15"
+            "choices_line": "The choices are “Less than 3”, “3 to 7”, “7 to 15” and “More than 15”"
           },
           {
             "id": "q4",
             "position": "staff",
             "text": "What's your time zone?",
             "kind": "short",
-            "kind_name": "Short answer",
+            "kind_line": "Short answer",
             "choices": [],
             "required": true,
             "help": "For example UTC+2, or New York time."
@@ -5423,7 +5525,7 @@
             "position": "staff",
             "text": "Someone keeps posting insults after being asked to stop. What do you do?",
             "kind": "long",
-            "kind_name": "Long answer",
+            "kind_line": "Long answer",
             "choices": [],
             "required": true,
             "good": "Stays calm, warns first, uses a timeout if it goes on, tells the other staff."
@@ -5433,7 +5535,7 @@
             "position": "staff",
             "text": "Two members are arguing in chat and others are joining in. What do you do?",
             "kind": "long",
-            "kind_name": "Long answer",
+            "kind_line": "Long answer",
             "choices": [],
             "required": true,
             "good": "Moves it to DMs or a ticket, stays neutral, doesn't punish both by reflex."
@@ -5443,7 +5545,7 @@
             "position": "staff",
             "text": "Have you read the server rules?",
             "kind": "yesno",
-            "kind_name": "Yes or no",
+            "kind_line": "Yes or no",
             "choices": [],
             "required": true
           },
@@ -5452,7 +5554,7 @@
             "position": "staff",
             "text": "Anything else you'd like us to know?",
             "kind": "long",
-            "kind_name": "Long answer",
+            "kind_line": "Long answer, optional",
             "choices": [],
             "required": false
           }
@@ -5521,6 +5623,42 @@
         },
         "general_line": "Staff roles and the time zone are on the General page of the bot's settings command in Discord.",
         "panel_line": "No panel yet. Post it so members can apply.",
+        "panel": {
+          "layout": [
+            {
+              "type": "container",
+              "accentColor": 5793266,
+              "components": [
+                {
+                  "type": "text",
+                  "content": "## 📝 Join the team"
+                },
+                {
+                  "type": "text",
+                  "content": "Pick a position to apply. Only you and the staff see your answers."
+                },
+                {
+                  "type": "separator"
+                },
+                {
+                  "type": "section",
+                  "text": "**🛡️ Staff**\nHelp run the server and keep it friendly.\n-# 8 questions",
+                  "accessory": {
+                    "type": "button",
+                    "customId": "applications:apply:staff",
+                    "label": "Apply",
+                    "style": "primary"
+                  }
+                },
+                {
+                  "type": "text",
+                  "content": "-# You can apply for one position at a time."
+                }
+              ]
+            }
+          ]
+        },
+        "welcome": "🎉 Welcome to the team, a new member! They're our new **Staff**.",
         "position": {
           "name": "Staff",
           "emoji": "🛡️",
@@ -5534,7 +5672,7 @@
           "min_member": 0,
           "origin_line": "This position came with the bot. Saving what it says gives this server its own copy.",
           "own": false,
-          "undo_label": "Undo my changes",
+          "undo_label": "Use the bot's version",
           "undo_line": "Its name, description, what staff look for and questions go back to the bot's version.",
           "questions_full": false
         },
@@ -5544,7 +5682,7 @@
             "position": "staff",
             "text": "Why do you want to join the staff team?",
             "kind": "long",
-            "kind_name": "Long answer",
+            "kind_line": "Long answer",
             "choices": [],
             "required": true,
             "help": "A few sentences in your own words."
@@ -5554,7 +5692,7 @@
             "position": "staff",
             "text": "Have you been staff anywhere before? Tell us about it.",
             "kind": "long",
-            "kind_name": "Long answer",
+            "kind_line": "Long answer",
             "choices": [],
             "required": true,
             "help": "No experience is fine. Say what you'd bring instead."
@@ -5564,7 +5702,7 @@
             "position": "staff",
             "text": "How many hours a week could you help?",
             "kind": "one",
-            "kind_name": "Pick one",
+            "kind_line": "Pick one",
             "choices": [
               "Less than 3",
               "3 to 7",
@@ -5572,14 +5710,14 @@
               "More than 15"
             ],
             "required": true,
-            "choices_line": "The choices are Less than 3, 3 to 7, 7 to 15 and More than 15"
+            "choices_line": "The choices are “Less than 3”, “3 to 7”, “7 to 15” and “More than 15”"
           },
           {
             "id": "q4",
             "position": "staff",
             "text": "What's your time zone?",
             "kind": "short",
-            "kind_name": "Short answer",
+            "kind_line": "Short answer",
             "choices": [],
             "required": true,
             "help": "For example UTC+2, or New York time."
@@ -5589,7 +5727,7 @@
             "position": "staff",
             "text": "Someone keeps posting insults after being asked to stop. What do you do?",
             "kind": "long",
-            "kind_name": "Long answer",
+            "kind_line": "Long answer",
             "choices": [],
             "required": true,
             "good": "Stays calm, warns first, uses a timeout if it goes on, tells the other staff."
@@ -5599,7 +5737,7 @@
             "position": "staff",
             "text": "Two members are arguing in chat and others are joining in. What do you do?",
             "kind": "long",
-            "kind_name": "Long answer",
+            "kind_line": "Long answer",
             "choices": [],
             "required": true,
             "good": "Moves it to DMs or a ticket, stays neutral, doesn't punish both by reflex."
@@ -5609,7 +5747,7 @@
             "position": "staff",
             "text": "Have you read the server rules?",
             "kind": "yesno",
-            "kind_name": "Yes or no",
+            "kind_line": "Yes or no",
             "choices": [],
             "required": true
           },
@@ -5618,7 +5756,7 @@
             "position": "staff",
             "text": "Anything else you'd like us to know?",
             "kind": "long",
-            "kind_name": "Long answer",
+            "kind_line": "Long answer, optional",
             "choices": [],
             "required": false
           }
@@ -5687,6 +5825,42 @@
         },
         "general_line": "Staff roles and the time zone are on the General page of the bot's settings command in Discord.",
         "panel_line": "No panel yet. Post it so members can apply.",
+        "panel": {
+          "layout": [
+            {
+              "type": "container",
+              "accentColor": 5793266,
+              "components": [
+                {
+                  "type": "text",
+                  "content": "## 📝 Join the team"
+                },
+                {
+                  "type": "text",
+                  "content": "Pick a position to apply. Only you and the staff see your answers."
+                },
+                {
+                  "type": "separator"
+                },
+                {
+                  "type": "section",
+                  "text": "**🛡️ Staff**\nHelp run the server and keep it friendly.\n-# 8 questions",
+                  "accessory": {
+                    "type": "button",
+                    "customId": "applications:apply:staff",
+                    "label": "Apply",
+                    "style": "primary"
+                  }
+                },
+                {
+                  "type": "text",
+                  "content": "-# You can apply for one position at a time."
+                }
+              ]
+            }
+          ]
+        },
+        "welcome": "🎉 Welcome to the team, a new member! They're our new **Staff**.",
         "position": {
           "name": "Staff",
           "emoji": "🛡️",
@@ -5700,7 +5874,7 @@
           "min_member": 0,
           "origin_line": "This position came with the bot. Saving what it says gives this server its own copy.",
           "own": false,
-          "undo_label": "Undo my changes",
+          "undo_label": "Use the bot's version",
           "undo_line": "Its name, description, what staff look for and questions go back to the bot's version.",
           "questions_full": false
         },
@@ -5710,7 +5884,7 @@
             "position": "staff",
             "text": "Why do you want to join the staff team?",
             "kind": "long",
-            "kind_name": "Long answer",
+            "kind_line": "Long answer",
             "choices": [],
             "required": true,
             "help": "A few sentences in your own words."
@@ -5720,7 +5894,7 @@
             "position": "staff",
             "text": "Have you been staff anywhere before? Tell us about it.",
             "kind": "long",
-            "kind_name": "Long answer",
+            "kind_line": "Long answer",
             "choices": [],
             "required": true,
             "help": "No experience is fine. Say what you'd bring instead."
@@ -5730,7 +5904,7 @@
             "position": "staff",
             "text": "How many hours a week could you help?",
             "kind": "one",
-            "kind_name": "Pick one",
+            "kind_line": "Pick one",
             "choices": [
               "Less than 3",
               "3 to 7",
@@ -5738,14 +5912,14 @@
               "More than 15"
             ],
             "required": true,
-            "choices_line": "The choices are Less than 3, 3 to 7, 7 to 15 and More than 15"
+            "choices_line": "The choices are “Less than 3”, “3 to 7”, “7 to 15” and “More than 15”"
           },
           {
             "id": "q4",
             "position": "staff",
             "text": "What's your time zone?",
             "kind": "short",
-            "kind_name": "Short answer",
+            "kind_line": "Short answer",
             "choices": [],
             "required": true,
             "help": "For example UTC+2, or New York time."
@@ -5755,7 +5929,7 @@
             "position": "staff",
             "text": "Someone keeps posting insults after being asked to stop. What do you do?",
             "kind": "long",
-            "kind_name": "Long answer",
+            "kind_line": "Long answer",
             "choices": [],
             "required": true,
             "good": "Stays calm, warns first, uses a timeout if it goes on, tells the other staff."
@@ -5765,7 +5939,7 @@
             "position": "staff",
             "text": "Two members are arguing in chat and others are joining in. What do you do?",
             "kind": "long",
-            "kind_name": "Long answer",
+            "kind_line": "Long answer",
             "choices": [],
             "required": true,
             "good": "Moves it to DMs or a ticket, stays neutral, doesn't punish both by reflex."
@@ -5775,7 +5949,7 @@
             "position": "staff",
             "text": "Have you read the server rules?",
             "kind": "yesno",
-            "kind_name": "Yes or no",
+            "kind_line": "Yes or no",
             "choices": [],
             "required": true
           },
@@ -5784,7 +5958,7 @@
             "position": "staff",
             "text": "Anything else you'd like us to know?",
             "kind": "long",
-            "kind_name": "Long answer",
+            "kind_line": "Long answer, optional",
             "choices": [],
             "required": false
           }
@@ -6193,6 +6367,42 @@
         },
         "general_line": "Staff roles and the time zone are on the General page of the bot's settings command in Discord.",
         "panel_line": "No panel yet. Post it so members can apply.",
+        "panel": {
+          "layout": [
+            {
+              "type": "container",
+              "accentColor": 5793266,
+              "components": [
+                {
+                  "type": "text",
+                  "content": "## 📝 Join the team"
+                },
+                {
+                  "type": "text",
+                  "content": "Pick a position to apply. Only you and the staff see your answers."
+                },
+                {
+                  "type": "separator"
+                },
+                {
+                  "type": "section",
+                  "text": "**🛡️ Staff**\nHelp run the server and keep it friendly.\n-# 8 questions",
+                  "accessory": {
+                    "type": "button",
+                    "customId": "applications:apply:staff",
+                    "label": "Apply",
+                    "style": "primary"
+                  }
+                },
+                {
+                  "type": "text",
+                  "content": "-# You can apply for one position at a time."
+                }
+              ]
+            }
+          ]
+        },
+        "welcome": "🎉 Welcome to the team, a new member! They're our new **Staff**.",
         "position": {
           "name": "Staff",
           "emoji": "🛡️",
@@ -6206,7 +6416,7 @@
           "min_member": 0,
           "origin_line": "This position came with the bot. Saving what it says gives this server its own copy.",
           "own": false,
-          "undo_label": "Undo my changes",
+          "undo_label": "Use the bot's version",
           "undo_line": "Its name, description, what staff look for and questions go back to the bot's version.",
           "questions_full": false
         },
@@ -6216,7 +6426,7 @@
             "position": "staff",
             "text": "Why do you want to join the staff team?",
             "kind": "long",
-            "kind_name": "Long answer",
+            "kind_line": "Long answer",
             "choices": [],
             "required": true,
             "help": "A few sentences in your own words."
@@ -6226,7 +6436,7 @@
             "position": "staff",
             "text": "Have you been staff anywhere before? Tell us about it.",
             "kind": "long",
-            "kind_name": "Long answer",
+            "kind_line": "Long answer",
             "choices": [],
             "required": true,
             "help": "No experience is fine. Say what you'd bring instead."
@@ -6236,7 +6446,7 @@
             "position": "staff",
             "text": "How many hours a week could you help?",
             "kind": "one",
-            "kind_name": "Pick one",
+            "kind_line": "Pick one",
             "choices": [
               "Less than 3",
               "3 to 7",
@@ -6244,14 +6454,14 @@
               "More than 15"
             ],
             "required": true,
-            "choices_line": "The choices are Less than 3, 3 to 7, 7 to 15 and More than 15"
+            "choices_line": "The choices are “Less than 3”, “3 to 7”, “7 to 15” and “More than 15”"
           },
           {
             "id": "q4",
             "position": "staff",
             "text": "What's your time zone?",
             "kind": "short",
-            "kind_name": "Short answer",
+            "kind_line": "Short answer",
             "choices": [],
             "required": true,
             "help": "For example UTC+2, or New York time."
@@ -6261,7 +6471,7 @@
             "position": "staff",
             "text": "Someone keeps posting insults after being asked to stop. What do you do?",
             "kind": "long",
-            "kind_name": "Long answer",
+            "kind_line": "Long answer",
             "choices": [],
             "required": true,
             "good": "Stays calm, warns first, uses a timeout if it goes on, tells the other staff."
@@ -6271,7 +6481,7 @@
             "position": "staff",
             "text": "Two members are arguing in chat and others are joining in. What do you do?",
             "kind": "long",
-            "kind_name": "Long answer",
+            "kind_line": "Long answer",
             "choices": [],
             "required": true,
             "good": "Moves it to DMs or a ticket, stays neutral, doesn't punish both by reflex."
@@ -6281,7 +6491,7 @@
             "position": "staff",
             "text": "Have you read the server rules?",
             "kind": "yesno",
-            "kind_name": "Yes or no",
+            "kind_line": "Yes or no",
             "choices": [],
             "required": true
           },
@@ -6290,7 +6500,7 @@
             "position": "staff",
             "text": "Anything else you'd like us to know?",
             "kind": "long",
-            "kind_name": "Long answer",
+            "kind_line": "Long answer, optional",
             "choices": [],
             "required": false
           }

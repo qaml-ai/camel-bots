@@ -4,7 +4,7 @@ import { fitText, type PageCaller } from "../core/index.ts";
 import { queueNotes } from "./ai.ts";
 import { changePosition, newPositionFrom, type PositionChange, type PositionResult } from "./builder.ts";
 import { PAGE } from "./copy.ts";
-import { choice, clean, cleanText, isId, pageApp, roleNames, roleProblems, textArg, type Args } from "./dashboard-reads.ts";
+import { choice, clean, cleanSource, isId, pageApp, roleNames, roleProblems, textArg, type Args } from "./dashboard-reads.ts";
 import { decideApp, interviewApp, reopenApp, retryRoles } from "./decide.ts";
 import { setPings } from "./pings.ts";
 import { forgetRecords, repostCards } from "./records.ts";
@@ -31,6 +31,7 @@ async function refused(result: Refused, action: string, app: App, who: PageCalle
       return who.refuse(r.decided(PAGE.outcomes[latest.status]!, Date.now() - (latest.decided_at ?? Date.now())));
     }
     case "state": return who.refuse(action === "note" ? r.noteGone : action === "reopen" ? r.cantReopen : r.notWaiting);
+    case "rank": return who.refuse(r.rank);
     case "nothing": return who.refuse(action === "roles" ? r.noRoles : r.notesThere);
     case "staff": return who.refuse(r.notStaff);
     case "invalid": return who.refuse(action === "note" ? r.writeNote : r.reload);
@@ -158,7 +159,8 @@ export async function position(args: Args, who: PageCaller, ctx: Ctx, core: Apps
   let change: PositionChange, success = PAGE.done.saved;
   switch (action) {
     case "words":
-      if (!(Object.keys(words) as (keyof typeof words)[]).some(k => words[k] && words[k] !== (k === "name" ? clean(p.name) : cleanText(p[k]).trim()))) return done(PAGE.done.nothing);
+      // As the window's defaults have them, so an unchanged form changes nothing.
+      if (!(Object.keys(words) as (keyof typeof words)[]).some(k => words[k] && words[k] !== (k === "name" ? fitText(cleanSource(p.name).trim(), 100) : cleanSource(p[k]).trim()))) return done(PAGE.done.nothing);
       change = { kind: "words", ...words }; break;
     case "rules": {
       const ids = (key: string) => (args[key] ?? []) as string[];
