@@ -1,0 +1,878 @@
+{
+  "data": {
+    "overview": {
+      "needs": [
+        "manageServer"
+      ],
+      "input": {
+        "type": "object",
+        "properties": {
+          "part": {
+            "type": "string",
+            "enum": [
+              "panel"
+            ]
+          },
+          "panelMessage": {
+            "type": "string",
+            "maxLength": 1000
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      },
+      "output": {
+        "type": "object",
+        "properties": {
+          "waiting": {
+            "type": "integer"
+          },
+          "passed": {
+            "type": "integer"
+          },
+          "unfinished": {
+            "type": "integer"
+          },
+          "missed": {
+            "type": "integer"
+          },
+          "newest_wait_at": {
+            "type": "number"
+          },
+          "setup_line": {
+            "type": "string"
+          },
+          "oldest_line": {
+            "type": "string"
+          },
+          "help_line": {
+            "type": "string"
+          },
+          "never_line": {
+            "type": "string"
+          },
+          "deny_all_title": {
+            "type": "string"
+          },
+          "deny_all_line": {
+            "type": "string"
+          },
+          "deny_all_label": {
+            "type": "string"
+          },
+          "problems": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "text": {
+                  "type": "string"
+                },
+                "channel": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "id",
+                "text"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "set_up": {
+            "type": "boolean"
+          },
+          "welcome_on": {
+            "type": "boolean"
+          },
+          "roblox_on": {
+            "type": "boolean"
+          },
+          "minecraft_on": {
+            "type": "boolean"
+          },
+          "kicks_on": {
+            "type": "boolean"
+          },
+          "channels_on": {
+            "type": "boolean"
+          },
+          "settings": {
+            "type": "object",
+            "properties": {
+              "challenge": {
+                "type": "string"
+              },
+              "question": {
+                "type": "string"
+              },
+              "goodAnswer": {
+                "type": "string"
+              },
+              "rules": {
+                "type": "string"
+              },
+              "panelMessage": {
+                "type": "string"
+              },
+              "review": {
+                "type": "string"
+              },
+              "raidMode": {
+                "type": "string"
+              },
+              "minecraftNames": {
+                "type": "string"
+              },
+              "verification_rulesChannel": {
+                "type": "string"
+              },
+              "verification_staffChannel": {
+                "type": "string"
+              },
+              "verification_logChannel": {
+                "type": "string"
+              },
+              "verification_verifiedRole": {
+                "type": "string"
+              },
+              "verification_unverifiedRole": {
+                "type": "string"
+              },
+              "verification_sendTo": {
+                "type": "string"
+              },
+              "verification_alsoGive": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "maxLength": 21
+                }
+              },
+              "verification_staffRoles": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "maxLength": 21
+                }
+              },
+              "verification_newAccounts": {
+                "type": "integer"
+              },
+              "verification_staffYounger": {
+                "type": "integer"
+              },
+              "verification_raidLasts": {
+                "type": "integer"
+              },
+              "verification_removeAfter": {
+                "type": "integer"
+              },
+              "raidAt": {
+                "type": "integer"
+              },
+              "checkNames": {
+                "type": "boolean"
+              },
+              "agreeRules": {
+                "type": "boolean"
+              },
+              "beforeSetup": {
+                "type": "boolean"
+              },
+              "robloxRequired": {
+                "type": "boolean"
+              },
+              "minecraftRequired": {
+                "type": "boolean"
+              },
+              "minecraftOnePer": {
+                "type": "boolean"
+              },
+              "hideVerify": {
+                "type": "boolean"
+              },
+              "removeMisses": {
+                "type": "boolean"
+              }
+            },
+            "required": [],
+            "additionalProperties": false
+          },
+          "panel": {
+            "type": "object",
+            "properties": {
+              "layout": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string"
+                    },
+                    "accentColor": {
+                      "type": "integer"
+                    },
+                    "components": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "type": {
+                            "type": "string"
+                          },
+                          "text": {
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            }
+                          },
+                          "content": {
+                            "type": "string"
+                          },
+                          "divider": {
+                            "type": "boolean"
+                          },
+                          "accessory": {
+                            "type": "object",
+                            "properties": {
+                              "type": {
+                                "type": "string"
+                              },
+                              "url": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "type",
+                              "url"
+                            ],
+                            "additionalProperties": false
+                          },
+                          "components": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "properties": {
+                                "type": {
+                                  "type": "string"
+                                },
+                                "customId": {
+                                  "type": "string"
+                                },
+                                "label": {
+                                  "type": "string"
+                                },
+                                "emoji": {
+                                  "type": "string"
+                                },
+                                "style": {
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "type"
+                              ],
+                              "additionalProperties": false
+                            }
+                          }
+                        },
+                        "required": [
+                          "type"
+                        ],
+                        "additionalProperties": false
+                      }
+                    }
+                  },
+                  "required": [
+                    "type",
+                    "components"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            },
+            "required": [
+              "layout"
+            ],
+            "additionalProperties": false
+          },
+          "raid": {
+            "type": "object",
+            "properties": {
+              "started_line": {
+                "type": "string"
+              },
+              "mode_line": {
+                "type": "string"
+              },
+              "ends_line": {
+                "type": "string"
+              },
+              "can_deny_all": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "started_line",
+              "mode_line",
+              "ends_line",
+              "can_deny_all"
+            ],
+            "additionalProperties": false
+          },
+          "quiet": {
+            "type": "object",
+            "properties": {
+              "young": {
+                "type": "integer"
+              },
+              "raid_at": {
+                "type": "integer"
+              },
+              "hint_line": {
+                "type": "string"
+              },
+              "manual_line": {
+                "type": "string"
+              },
+              "start_line": {
+                "type": "string"
+              },
+              "can_start": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "young",
+              "raid_at",
+              "can_start"
+            ],
+            "additionalProperties": false
+          },
+          "days": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "day": {
+                  "type": "string"
+                },
+                "passed": {
+                  "type": "integer"
+                },
+                "waited": {
+                  "type": "integer"
+                },
+                "missed": {
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "day",
+                "passed",
+                "waited",
+                "missed"
+              ],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      }
+    },
+    "people": {
+      "needs": [
+        "manageServer"
+      ],
+      "input": {
+        "type": "object",
+        "properties": {
+          "page": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 1000
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 50
+          },
+          "q": {
+            "type": "string",
+            "maxLength": 100
+          },
+          "view": {
+            "type": "string",
+            "enum": [
+              "waiting",
+              "unfinished",
+              "turned",
+              "activity",
+              "member"
+            ]
+          },
+          "member": {
+            "type": "string",
+            "maxLength": 21
+          },
+          "age": {
+            "type": "string"
+          },
+          "since": {
+            "type": "string"
+          },
+          "step": {
+            "type": "string"
+          },
+          "show": {
+            "type": "string"
+          },
+          "what": {
+            "type": "string"
+          },
+          "when": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "view"
+        ],
+        "additionalProperties": false
+      },
+      "output": {
+        "type": "object",
+        "properties": {
+          "rows": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "user_id": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "avatar": {
+                  "type": "string"
+                },
+                "tag": {
+                  "type": "string"
+                },
+                "tone": {
+                  "type": "string"
+                },
+                "account_line": {
+                  "type": "string"
+                },
+                "why_line": {
+                  "type": "string"
+                },
+                "answer": {
+                  "type": "string"
+                },
+                "signals_line": {
+                  "type": "string"
+                },
+                "roblox_line": {
+                  "type": "string"
+                },
+                "step_name": {
+                  "type": "string"
+                },
+                "account_age": {
+                  "type": "string"
+                },
+                "by_line": {
+                  "type": "string"
+                },
+                "deny_reason": {
+                  "type": "string"
+                },
+                "denials_line": {
+                  "type": "string"
+                },
+                "what": {
+                  "type": "string"
+                },
+                "line": {
+                  "type": "string"
+                },
+                "at": {
+                  "type": "number"
+                },
+                "misses": {
+                  "type": "integer"
+                },
+                "can_approve": {
+                  "type": "boolean"
+                },
+                "can_deny": {
+                  "type": "boolean"
+                },
+                "can_kick": {
+                  "type": "boolean"
+                },
+                "can_reset": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "id",
+                "user_id",
+                "name",
+                "avatar",
+                "at"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "total": {
+            "type": "integer"
+          },
+          "steps": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "label": {
+                  "type": "string"
+                },
+                "value": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "label",
+                "value"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "whats": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "label": {
+                  "type": "string"
+                },
+                "value": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "label",
+                "value"
+              ],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": [
+          "rows",
+          "total"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "person": {
+      "needs": [
+        "manageServer"
+      ],
+      "input": {
+        "type": "object",
+        "properties": {
+          "member": {
+            "type": "string",
+            "maxLength": 21
+          }
+        },
+        "required": [
+          "member"
+        ],
+        "additionalProperties": false
+      },
+      "output": {
+        "type": "object",
+        "properties": {
+          "can_approve": {
+            "type": "boolean"
+          },
+          "can_deny": {
+            "type": "boolean"
+          },
+          "can_kick": {
+            "type": "boolean"
+          },
+          "can_verify": {
+            "type": "boolean"
+          },
+          "can_remove": {
+            "type": "boolean"
+          },
+          "can_reset": {
+            "type": "boolean"
+          },
+          "can_unlink": {
+            "type": "boolean"
+          },
+          "account_at": {
+            "type": "number"
+          },
+          "joined_at": {
+            "type": "number"
+          },
+          "rules_at": {
+            "type": "number"
+          },
+          "status_line": {
+            "type": "string"
+          },
+          "answer": {
+            "type": "string"
+          },
+          "question_line": {
+            "type": "string"
+          },
+          "why_line": {
+            "type": "string"
+          },
+          "signals_line": {
+            "type": "string"
+          },
+          "misses_line": {
+            "type": "string"
+          },
+          "break_line": {
+            "type": "string"
+          },
+          "roblox_line": {
+            "type": "string"
+          },
+          "minecraft_line": {
+            "type": "string"
+          },
+          "missing_line": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "can_approve",
+          "can_deny",
+          "can_kick",
+          "can_verify",
+          "can_remove",
+          "can_reset",
+          "can_unlink"
+        ],
+        "additionalProperties": false
+      }
+    }
+  },
+  "methods": {
+    "act": {
+      "needs": [
+        "manageServer"
+      ],
+      "input": {
+        "type": "object",
+        "properties": {
+          "action": {
+            "type": "string",
+            "enum": [
+              "approve",
+              "deny",
+              "deny_all",
+              "verify",
+              "remove",
+              "reset",
+              "unlink",
+              "raid_on",
+              "raid_end",
+              "raid_keep",
+              "post_panel"
+            ]
+          },
+          "member": {
+            "type": "string",
+            "maxLength": 21
+          },
+          "reason": {
+            "type": "string",
+            "maxLength": 200
+          },
+          "remove": {
+            "type": "boolean"
+          },
+          "before": {
+            "type": "number"
+          },
+          "verification_raidFor": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "action"
+        ],
+        "additionalProperties": false
+      },
+      "output": {
+        "type": "object",
+        "properties": {
+          "done": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "done"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "settings": {
+      "needs": [
+        "manageServer"
+      ],
+      "input": {
+        "type": "object",
+        "properties": {
+          "part": {
+            "type": "string"
+          },
+          "challenge": {
+            "type": "string"
+          },
+          "review": {
+            "type": "string"
+          },
+          "raidMode": {
+            "type": "string"
+          },
+          "minecraftNames": {
+            "type": "string"
+          },
+          "question": {
+            "type": "string",
+            "maxLength": 200
+          },
+          "goodAnswer": {
+            "type": "string",
+            "maxLength": 300
+          },
+          "rules": {
+            "type": "string",
+            "maxLength": 1000
+          },
+          "panelMessage": {
+            "type": "string",
+            "maxLength": 1000
+          },
+          "verification_rulesChannel": {
+            "type": "string",
+            "maxLength": 21
+          },
+          "verification_staffChannel": {
+            "type": "string",
+            "maxLength": 21
+          },
+          "verification_logChannel": {
+            "type": "string",
+            "maxLength": 21
+          },
+          "verification_verifiedRole": {
+            "type": "string",
+            "maxLength": 21
+          },
+          "verification_unverifiedRole": {
+            "type": "string",
+            "maxLength": 21
+          },
+          "verification_sendTo": {
+            "type": "string",
+            "maxLength": 21
+          },
+          "verification_alsoGive": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "maxLength": 21
+            },
+            "maxItems": 5
+          },
+          "verification_staffRoles": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "maxLength": 21
+            },
+            "maxItems": 25
+          },
+          "verification_newAccounts": {
+            "type": "integer"
+          },
+          "verification_staffYounger": {
+            "type": "integer"
+          },
+          "verification_raidLasts": {
+            "type": "integer"
+          },
+          "verification_removeAfter": {
+            "type": "integer"
+          },
+          "raidAt": {
+            "type": "integer"
+          },
+          "checkNames": {
+            "type": "boolean"
+          },
+          "agreeRules": {
+            "type": "boolean"
+          },
+          "beforeSetup": {
+            "type": "boolean"
+          },
+          "robloxRequired": {
+            "type": "boolean"
+          },
+          "minecraftRequired": {
+            "type": "boolean"
+          },
+          "minecraftOnePer": {
+            "type": "boolean"
+          },
+          "hideVerify": {
+            "type": "boolean"
+          },
+          "removeMisses": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "part"
+        ],
+        "additionalProperties": false
+      },
+      "output": {
+        "type": "object",
+        "properties": {
+          "done": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "done"
+        ],
+        "additionalProperties": false
+      }
+    }
+  }
+}

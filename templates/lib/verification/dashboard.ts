@@ -22,7 +22,8 @@ const raidReason = (text: string) => words(plain(text).replace(/\[([^\]]+)\]\([^
 function pageOf(args: Args) {
   const whole = (value: unknown) => typeof value === "number" && Number.isInteger(value) && value >= 1;
   const page = whole(args.page) ? args.page as number : 1;
-  const limit = Math.min(whole(args.limit) ? args.limit as number : 10, 50);
+  // 25 rows at most: a page of Waiting's answers, reasons and signals stays under the 64,000-character result.
+  const limit = Math.min(whole(args.limit) ? args.limit as number : 10, 25);
   return { limit, offset: (page - 1) * limit };
 }
 
@@ -444,7 +445,7 @@ const list = (items: JsonSchema): JsonSchema => ({ type: "array", items });
 const member: JsonSchema = { type: "string", maxLength: 21 };
 const ids: JsonSchema = list({ type: "string", maxLength: 21 });
 /** The most pages a list has: 10,000 rows at 10 a page. */
-const paging = { page: { type: "integer", minimum: 1, maximum: 1_000 } as JsonSchema, limit: { type: "integer", minimum: 1, maximum: 50 } as JsonSchema, q: { type: "string", maxLength: 100 } as JsonSchema };
+const paging = { page: { type: "integer", minimum: 1, maximum: 1_000 } as JsonSchema, limit: { type: "integer", minimum: 1, maximum: 25 } as JsonSchema, q: { type: "string", maxLength: 100 } as JsonSchema };
 const choice = object({ label: string, value: string });
 
 /** The Verify panel as panelCard draws it (one container: a section with the server's icon or texts, the button row). */
@@ -490,7 +491,7 @@ const personOutput = object({
 const actInput = object({
   action: oneOf("approve", "deny", "deny_all", "verify", "remove", "reset", "unlink", "raid_on", "raid_end", "raid_keep", "post_panel"),
   member, reason: { type: "string", maxLength: 200 }, remove: boolean, before: number,
-  verification_raidFor: { type: "integer", minimum: 300_000, maximum: 86_400_000 },
+  verification_raidFor: integer, // raidOn refuses an out-of-range value in the same words as the card.
 }, ["action"]);
 
 /** Each Settings part's fields: the method takes only these from it (a field left empty is cleared). */
@@ -508,7 +509,7 @@ export const SETTINGS_PARTS = {
   channels: ["hideVerify"],
 } as const;
 const settingsInput = object({
-  part: oneOf(...Object.keys(SETTINGS_PARTS)),
+  part: string, // An old Settings form gets the reload message from choiceArg.
   ...fields(string, "challenge review raidMode minecraftNames"),
   question: { type: "string", maxLength: 200 }, goodAnswer: { type: "string", maxLength: 300 },
   rules: { type: "string", maxLength: 1000 }, panelMessage: { type: "string", maxLength: 1000 },
@@ -531,9 +532,7 @@ export const dashboardUi: ModuleUi<typeof SETTINGS> = {
       needs, run: people, output: peopleOutput, empty: { rows: [], total: 0 },
       input: object({
         ...paging, view: oneOf("waiting", "unfinished", "turned", "activity", "member"), member,
-        age: oneOf("any", "day", "week", "month", "older"), since: oneOf("day", "week", "month", "quarter"),
-        step: oneOf("any", "emoji", "question", "agree", "roblox", "minecraft", "break", "none"),
-        show: oneOf("denied", "removed"), what: oneOf("all", "pass", "staff", "miss", "start", "join", "kick"), when: oneOf("day", "week", "month"),
+        ...fields(string, "age since step show what when"), // The view checks its filter choices with choiceArg.
       }, ["view"]),
     },
     person: {

@@ -10,7 +10,7 @@ import type { VerificationCore, VerificationSettings } from "./settings.ts";
 import { getLink, getMember, getServer, pending, saveMember, signalsOf, type Member } from "./store.ts";
 import { buttons, madeAt, privateCard, reviewCard, sentence, span } from "./views.ts";
 import { robloxLine } from "./roblox.ts";
-import { STAFF_PERMISSIONS, approve, deny, denyAll, removeVerification, resetRecord, unlinkMinecraft, verifyNow } from "./staff.ts";
+import { STAFF_PERMISSIONS, approve, deny, denyAll, notStaff, removeVerification, resetRecord, unlinkMinecraft, verifyNow } from "./staff.ts";
 
 const PAGE = 10;
 
@@ -54,8 +54,9 @@ export async function tellInVerify(ctx: Ctx, core: VerificationCore, guild: stri
  */
 export async function staffOnly(event: InteractionEvent, ctx: Ctx, core: VerificationCore): Promise<boolean> {
   if (event.permissions?.some(permission => STAFF_PERMISSIONS.includes(permission))) return true;
-  if (await core.isStaff(event.guild!, event.user.id)) return true;
-  await ctx.reply(privately(TEXT.onlyStaff));
+  const refusal = await notStaff(ctx, core, event.guild!, event.user.id);
+  if (!refusal) return true;
+  await ctx.reply(privately(refusal.text));
   return false;
 }
 

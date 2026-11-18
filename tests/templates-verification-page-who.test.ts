@@ -1,0 +1,165 @@
+import { describe, test } from "node:test";
+import assert from "node:assert/strict";
+import { IDS, PAGE_PEOPLE, type PagePerson, type Run, type TemplateRig } from "./template-harness.ts";
+import { checkRunsAndClose, A, B, DAY, STAFF, TIMED_OUT, ada, answer, configure, denyCard, general, method, ok, options, putMember, read, setUp, shown, start, type Args } from "./templates-verification-rig.ts";
+import { currentUi } from "../src/templates/released-ui.ts";
+
+checkRunsAndClose();
+
+const target = { id: "300000000000000091", name: "Mae" }, other = { id: "300000000000000092", name: "Fran" };
+const absent = "300000000000000093";
+const reads: Array<[string, Args]> = [["overview", {}], ["overview", { part: "panel" }], ...["waiting", "unfinished", "turned", "activity", "member"].map((view): [string, Args] =>
+  ["people", { view, ...(view === "member" ? { member: target.id } : {}) }]), ["person", { member: target.id }]];
+const methods: Array<[string, Args]> = [
+  ...["approve", "deny", "verify", "remove", "reset", "unlink"].map((action): [string, Args] => ["act", { action, member: target.id }]),
+  ...["raid_on", "raid_end", "raid_keep", "post_panel"].map((action): [string, Args] => ["act", { action }]),
+  ["act", { action: "deny_all", before: Date.now() }], ["settings", { part: "raid", raidAt: 8 }],
+];
+const handlers: Array<["data" | "method", string, Args]> = [
+  ...reads.map(([n, a]): ["data", string, Args] => ["data", n, a]), ...methods.map(([n, a]): ["method", string, Args] => ["method", n, a]),
+];
+function refused(run: Run, words: string, reason = "refused") {
+  assert.deepEqual([run.outcome.reason, run.outcome.error, run.actions, run.sql], [reason, words, [], []]);
+}
+function flags(row: Args) { return Object.entries(row).filter(([key]) => key.startsWith("can_")).map(([, value]) => value); }
+
+for (const storage of ["bot", "server"] as const) describe(`verification in ${storage} storage`, () => {
+  async function prepare() {
+    const rig = await start({ storage });
+    await setUp(rig);
+    configure(rig, { staffChannel: STAFF });
+    ok(await rig.command("help", {}, { guild: B }));
+    for (const [guild, person] of [[A, target], [B, other]] as const) {
+      putMember(rig, person, { status: "pending", at: Date.now(), reason: `${person.name} asked for a review` }, guild);
+      rig.execIn(guild, "insert into verification_events (guild_id,kind,at,user_id) values (?,'staff',?,?)", guild, Date.now(), person.id);
+    }
+    return rig;
+  }
+  let prepared: ReturnType<typeof prepare> | undefined;
+  const world = () => prepared ??= prepare();
+
+  test("every handler needs Manage Server alone and rejects caller and server ids in input before running", options, async () => {
+    const rig = await world(), ui = (await currentUi()).verification!;
+    for (const spec of [...Object.values(ui.data), ...Object.values(ui.methods)]) assert.deepEqual(spec.needs, ["manageServer"]);
+    for (const [op, n, args] of handlers) for (const key of ["guild", "user", "actor", "server"]) {
+      const run = await rig.pageAs("owner", op, `verification_${n}`, { ...args, [key]: other.id });
+      assert.deepEqual([run.outcome.reason, run.sql, run.calls], ["request", [], []]);
+    }
+  });
+  for (const who of ["owner", "manager"] as const) {
+    test(`the ${who} reads every view and can change settings and decide a review without a configured staff role`, options, async () => {
+      const rig = await prepare();
+      // Manage Server itself makes someone verification staff, even with no staff role.
+      for (const [name, args] of reads) ok(await rig.pageAs(who, "data", `verification_${name}`, args));
+      const changed = await method(rig, "settings", { part: "raid", raidAt: 8 }, who);
+      ok(changed); assert.deepEqual(changed.outcome.result, { done: "Saved Raid mode at." });
+      const acted = await method(rig, "act", { action: "approve", member: target.id }, who);
+      ok(acted); assert.deepEqual(acted.outcome.result, { done: "Approved. They get a ping in the verify channel." });
+      assert.equal(rig.query("select status from verification_members where guild_id = ? and user_id = ?", A, target.id)[0]?.status, "verified");
+    });
+  }
+  test("a manager's reads call no Discord method, including the panel preview, named decisions and member window", options, async () => {
+    const rig = await world();
+    putMember(rig, { id: absent, name: "Alma" }, { status: "denied", by: ada.id, at: Date.now() });
+    const calls = [];
+    for (const [name, args] of reads) {
+      const run = await rig.pageAs("manager", "data", `verification_${name}`, args);
+      ok(run);
+      if (run.calls.length) calls.push({ name, args, calls: run.calls });
+    }
+    assert.deepEqual(calls, []);
+  });
+
+  for (const who of ["member", "staff"] as const) test(`camel turns away the ${who} before any SQL or Discord call; core checks a lost Manage Server permission again`, options, async () => {
+    const rig = await world();
+    for (const [op, name, args] of handlers) {
+      const run = await rig.pageAs(who, op, `verification_${name}`, args);
+      refused(run, `This page ${op} is for server managers only`, "request");
+      assert.deepEqual(run.calls, []);
+      if (op === "method") refused(await rig.pageAs(who, op, `verification_${name}`, args, { rights: "manager" }), "You need Manage Server in this server to do that.");
+    }
+  });
+  test("an editor outside the server cannot access its data or methods", options, async () => {
+    const rig = await world();
+    const attempts = [];
+    for (const [op, name, args] of handlers) attempts.push(await rig.pageAs("editor", op, `verification_${name}`, args));
+    for (const run of attempts) refused(run, "Only people in Guild A can use this.");
+  });
+  test("an editor in the server without Manage Server can read the records and sees why every staff button is absent", options, async () => {
+    const rig = await world(), key = `${A}:${PAGE_PEOPLE.editor.user.id}`;
+    rig.inServer.set(key, []);
+    try {
+      for (const [n, args] of reads) ok(await rig.pageAs("editor", "data", `verification_${n}`, args));
+      const p = await read(rig, "person", { member: target.id }, "editor");
+      assert.equal(p.missing_line, "You can read this because you made or edit the bot. To act here, you need Manage Server in this server.");
+      assert.deepEqual(flags(p), Array(7).fill(false));
+      assert.deepEqual(flags((await read(rig, "people", { view: "waiting" }, "editor")).rows[0]), [false, false, false]);
+      for (const [n, args] of methods) refused(await method(rig, n, args, "editor"), "You need Manage Server in this server to do that.");
+    } finally { rig.inServer.delete(key); }
+  });
+  test("a manager in the other server sees its own rows; a guild A id behaves exactly like an absent id for every record action", options, async () => {
+    const rig = await world();
+    const before = rig.query("select * from verification_members where guild_id = ?", A);
+    const who: PagePerson = "otherServer";
+    for (const id of [target.id, absent]) rig.inServer.set(`${B}:${id}`, null);
+    for (const [n, args] of reads) {
+      const data = await read(rig, n, args, who);
+      if (args.view === "waiting" || args.view === "activity") assert.deepEqual(data.rows.map((r: Args) => r.user_id), [other.id]);
+      if (args.view === "member" || args.view === "turned" || args.view === "unfinished") assert.equal(data.total, 0);
+      if (n === "overview" && !args.part) assert.equal(data.waiting, 1);
+      assert.doesNotMatch(JSON.stringify(data), /Mae/);
+    }
+    for (const [action, words] of Object.entries({
+      approve: "They aren't waiting for staff any more. Reload the page to see where they are.",
+      deny: "They aren't waiting for staff any more. Reload the page to see where they are.",
+      reset: "There's nothing to reset for them. Reload the page to see where they are.", unlink: "They have no Minecraft name linked.",
+      verify: "They aren't in the server any more.", remove: "They aren't in the server any more.",
+    })) for (const id of [target.id, absent]) {
+      const run = await method(rig, "act", { action, member: id }, who);
+      assert.deepEqual([run.outcome.reason, run.outcome.error, run.actions], ["refused", words, []]);
+    }
+    for (const id of [target.id, absent]) {
+      assert.equal((await read(rig, "person", { member: id }, who)).status_line, "Hasn't pressed Verify. They aren't in the server.");
+      assert.equal((await read(rig, "people", { view: "waiting", q: id }, who)).total, 0);
+    }
+    ok(await method(rig, "settings", { part: "raid", raidAt: 5 }, who));
+    ok(await method(rig, "act", { action: "deny", member: other.id }, who));
+    assert.deepEqual(rig.query("select * from verification_members where guild_id = ?", A), before);
+    assert.deepEqual(rig.queryIn(B, "select status from verification_members where guild_id = ?", B), [{ status: "denied" }]);
+  });
+  test("a role-only staff member timed out by Discord cannot use the review, record, pending or raid cards; a timed-out manager cannot use either method", options, async () => {
+    const rig = await prepare(), staff = PAGE_PEOPLE.staff.user, manager = PAGE_PEOPLE.manager.user;
+    general(rig, { staffRoles: [IDS.roleA] });
+    rig.roles.set(staff.id, new Set([IDS.roleA]));
+    const checklist = await rig.command("verify setup", {}, { user: staff, permissions: ["manageServer"] });
+    ok(checklist);
+    const messageId = shown(rig, checklist);
+    const words = "You're timed out in this server, so you can't do that until it ends.";
+    try {
+      for (const person of [staff, manager]) {
+        TIMED_OUT.set(person.id, Date.now() + DAY); rig.inServer.set(`${A}:${person.id}`, ["view", "history"]);
+      }
+      const snapshot = () => ["verification_members", "verification_servers", "verification_events", "core_settings", "core_queue"].map(table => rig.query(`select * from ${table}`));
+      const before = snapshot();
+      const ids = [`ok:${target.id}`, `more:${target.id}`, ...["v", "r", "x", "u"].map(k => `rec:${k}:${target.id}`),
+        ...["here", "post", "staff", "role", "done", "give", "how", "heads", "back"].map(k => `setup:${k}:${staff.id}`),
+        "pend:all", "pend:pick", "pend:no", "pend:0", `pend:yes:${Date.now()}`, "raid:keep", "raid:end", "raid:deny"];
+      const cards = [await denyCard(rig, target.id, "test", false, staff)];
+      for (const id of ids) cards.push(await rig.click(`verification:${id}`, { user: staff, channel: STAFF, permissions: ["view", "history"], ...(id.startsWith("setup:") ? { messageId } : {}) }));
+      for (const run of cards) {
+        ok(run); assert.equal(answer(run), words);
+        assert.deepEqual(run.calls.filter(c => ["send", "edit", "addRole", "removeRole", "kick"].includes(c.method)), []);
+      }
+      for (const [n, args] of methods) refused(await method(rig, n, args, "manager"), words);
+      assert.deepEqual(snapshot(), before);
+      assert.deepEqual(rig.query("select * from core_queue"), []);
+    } finally { TIMED_OUT.delete(staff.id); TIMED_OUT.delete(manager.id); }
+  });
+  test("when a public-link server denies the permission read, both methods stop before any SQL", options, async () => {
+    const rig = await world();
+    rig.refusals.set("memberPermissions", "This server hasn't allowed this bot to read roles.");
+    try {
+      for (const [name, args] of methods) refused(await method(rig, name, args, "manager"), "The bot can't check your permissions in this server.");
+    } finally { rig.refusals.delete("memberPermissions"); }
+  });
+});
