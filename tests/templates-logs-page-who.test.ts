@@ -96,6 +96,8 @@ for (const storage of ["bot", "server"] as const) describe(`logs page permission
         ok(await deleted(rig, [id]));
       }
       ok(await rig.member("join", { guild: IDS.guildB, user: { id: snowflake(2 * DAY), name: "Kit" } }));
+      // Server A's test starts only A's minute: B's test below still posts.
+      ok(await act(rig, "post", { action: "test" }));
       const before = stateOf(rig);
       const other = await read(rig, {}, "otherServer");
       assert.deepEqual([other.logChannel, other.logDeletes, other.logSkip, other.waiting], [B, false, [IDS.otherGeneral], 1]);

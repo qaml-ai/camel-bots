@@ -6,7 +6,7 @@ import { PAGE, LOG as WORDS } from "../templates/lib/logs/copy.ts";
 import { GROUPS, GROUP_CHANNEL, PURPOSES } from "../templates/lib/logs/entries.ts";
 import { SETTINGS } from "../templates/lib/logs/settings.ts";
 import {
-  A, B, C, D, DAY, F, HOUR, LOG, act, armFlush, audit, bufferRows, calls, deleted, edited, embeds, flushRun, message, ok,
+  A, B, C, D, DAY, F, HOUR, LOG, act, armFlush, audit, bufferRows, calls, deleted, edited, embeds, endTestCooldown, flushRun, message, ok,
   pageWords, read, rigWith, sentTo, setModule, settingsRow, skip, snowflake, stateOf,
 } from "./templates-logs-rig.ts";
 
@@ -23,6 +23,11 @@ const refused = (run: Run, words: string) => {
   assert.deepEqual(run.actions, []);
 };
 const posts = (run: Run) => calls(run, "send").map(call => call.args);
+/** Send a test entry, its minute over first: these tests press it again and again in one server. */
+const testPress = (rig: TemplateRig) => {
+  endTestCooldown(rig);
+  return act(rig, "post", { action: "test" });
+};
 
 /** The same events after each twin's change. Times and message ids are shared, so embeds compare whole. */
 function events() {
@@ -268,7 +273,7 @@ test("test entries clear every purpose's stop and send one embed to the server l
     setModule(rig, "logs", { logChannel: LOG, messagesChannel: A, joinsChannel: B, rolesChannel: C, serverChannel: D });
     const channels = [LOG, A, B, C, D];
     PURPOSES.forEach((purpose, i) => stop(rig, purpose, channels[i]!));
-    const run = await act(rig, "post", { action: "test" });
+    const run = await testPress(rig);
     done(run, PAGE.testSent(5));
     assert.deepEqual(posts(run).map(args => args[0]), channels);
     for (const channel of channels) {
@@ -282,11 +287,11 @@ test("test entries clear every purpose's stop and send one embed to the server l
     // A refusal kept after some sends proves which purpose each target actually used.
     for (const [i, channel] of channels.entries()) {
       rig.refuse.set(channel, NO_PERMISSION);
-      const partial = await act(rig, "post", { action: "test" });
+      const partial = await testPress(rig);
       done(partial, PAGE.testSome(4, 5, PAGE.why("no_permission", PURPOSES[i]!)));
       assert.deepEqual(rig.query("select purpose, channel_id, failures from core_problems"), [{ purpose: PURPOSES[i], channel_id: channel, failures: 1 }]);
       rig.refuse.delete(channel);
-      done(await act(rig, "post", { action: "test" }), PAGE.testSent(5));
+      done(await testPress(rig), PAGE.testSent(5));
     }
   } finally { rig.close(); }
 });
@@ -295,7 +300,7 @@ test("two on groups sharing a channel get one test entry; an off group gets none
   const rig = await rigWith();
   try {
     setModule(rig, "logs", { logChannel: LOG, messagesChannel: A, rolesChannel: A, joinsChannel: B, serverChannel: C, logJoins: "off", logServer: false });
-    const run = await act(rig, "post", { action: "test" });
+    const run = await testPress(rig);
     done(run, PAGE.testSent(2));
     assert.deepEqual(posts(run).map(args => args[0]), [LOG, A]);
     const description = embeds(sentTo(run, A))[0]!.description!;
@@ -303,7 +308,7 @@ test("two on groups sharing a channel get one test entry; an off group gets none
     assert.ok(description.includes(WORDS.group.roles));
     assert.equal(embeds(sentTo(run, LOG))[0]!.description, WORDS.testLine(`<@${IDS.ada}>`, WORDS.ownChannels));
     setModule(rig, "logs", { logChannel: LOG, logDeletes: false, logEdits: false, logJoins: "off", logRoles: false, logServer: false });
-    const off = await act(rig, "post", { action: "test" });
+    const off = await testPress(rig);
     done(off, PAGE.testSent(1));
     assert.deepEqual(posts(off).map(args => args[0]), [LOG]);
     assert.equal(embeds(sentTo(off, LOG))[0]!.description, WORDS.testLine(`<@${IDS.ada}>`, WORDS.allOff));
@@ -314,7 +319,7 @@ test("a single test uses the one-channel words and a channel shared with the ser
   const rig = await rigWith();
   try {
     setModule(rig, "logs", { logChannel: LOG, messagesChannel: LOG });
-    const run = await act(rig, "post", { action: "test" });
+    const run = await testPress(rig);
     done(run, PAGE.testSent(1));
     assert.equal(embeds(sentTo(run, LOG)).length, 1);
     assert.equal(embeds(sentTo(run, LOG))[0]!.description, WORDS.testLine(`<@${IDS.ada}>`, WORDS.gets(GROUPS.map(group => WORDS.group[group]))));
@@ -330,12 +335,12 @@ test("a test refusal gives PAGE.why when none send and testSome when the other c
     ]) {
       rig.refuse.set(LOG, error!);
       const before = stateOf(rig);
-      refused(await act(rig, "post", { action: "test" }), PAGE.why(problem!, "log"));
+      refused(await testPress(rig), PAGE.why(problem!, "log"));
       assert.deepEqual(stateOf(rig), before);
       setModule(rig, "logs", { logChannel: LOG, messagesChannel: A });
-      done(await act(rig, "post", { action: "test" }), PAGE.testSome(1, 2, PAGE.why(problem!, "log")));
+      done(await testPress(rig), PAGE.testSome(1, 2, PAGE.why(problem!, "log")));
       rig.refuse.delete(LOG);
-      done(await act(rig, "post", { action: "test" }), PAGE.testSent(2));
+      done(await testPress(rig), PAGE.testSent(2));
       setModule(rig, "logs", { logChannel: LOG });
     }
   } finally { rig.close(); }
@@ -365,7 +370,7 @@ test("Post them now reports partial sends and remaining rows, and tests report p
     done(await act(rig, "post", { action: "now" }), PAGE.postedSome(1, 2, PAGE.why("no_permission", "log-messages")));
     assert.equal(bufferRows(rig), 2);
     rig.refuse.set(A, BUSY);
-    done(await act(rig, "post", { action: "test" }), PAGE.testSome(1, 2, PAGE.refusal.busy));
+    done(await testPress(rig), PAGE.testSome(1, 2, PAGE.refusal.busy));
     rig.refuse.delete(A);
     done(await act(rig, "post", { action: "now" }), PAGE.posted(2));
     done(await act(rig, "post", { action: "now" }), PAGE.nothingWaiting);
@@ -468,6 +473,34 @@ test("bad actions and setting values are rejected by the schema and refused by t
       for (const args of [{ action: "switch", key: "logDeletes" }, { action: "save" }, { action: "save", group: "messages" }, { action: "save", group: "joins" }]) await defend("settings", args);
     } finally { rig.version = version; }
     assert.deepEqual(stateOf(rig), before);
+  } finally { rig.close(); }
+});
+
+test("Send a test entry waits a minute per server: a second press, anyone's, says when and posts nothing", options, async () => {
+  const rig = await rigWith();
+  try {
+    done(await act(rig, "post", { action: "test" }), PAGE.testSent(1));
+    for (const who of ["owner", "manager"] as const) {
+      const before = stateOf(rig), run = await act(rig, "post", { action: "test" }, who);
+      ok(run);
+      const words = (run.outcome.result as { done: string }).done, seconds = Number(/in (\d+) seconds?\.$/.exec(words)?.[1]);
+      assert.ok(seconds >= 1 && seconds <= 60, words);
+      assert.deepEqual(run.outcome.result, { done: PAGE.testWait(seconds) });
+      assert.deepEqual(calls(run, "send"), [], `${who}: nothing posts`);
+      assert.deepEqual(stateOf(rig), before);
+    }
+    endTestCooldown(rig);
+    done(await act(rig, "post", { action: "test" }), PAGE.testSent(1));
+  } finally { rig.close(); }
+});
+
+test("a test that posts nothing starts no cooldown, so after a fix it can be sent at once", options, async () => {
+  const rig = await rigWith();
+  try {
+    rig.refuse.set(LOG, NO_PERMISSION);
+    refused(await act(rig, "post", { action: "test" }), PAGE.why("no_permission", "log"));
+    rig.refuse.delete(LOG);
+    done(await act(rig, "post", { action: "test" }), PAGE.testSent(1));
   } finally { rig.close(); }
 });
 

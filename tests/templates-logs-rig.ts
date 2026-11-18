@@ -112,6 +112,10 @@ export async function act(rig: TemplateRig, method: "settings" | "post", args: R
   return run;
 }
 
+/** Send a test entry's minute (one per server) over, so a test can press it again at once. */
+export const endTestCooldown = (rig: TemplateRig, guild: string = IDS.guildA) =>
+  rig.execIn(guild, "update core_cooldowns set until = 0 where guild = ? and module = 'logs' and name = 'test'", guild);
+
 /** The flush timer made due and fired once, including sends to groups' own channels. */
 export async function flushRun(rig: TemplateRig): Promise<Run> {
   rig.exec("update core_timers set due = ? where kind = 'flush'", Date.now() - 1);

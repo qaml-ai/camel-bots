@@ -12,6 +12,12 @@ const needs = ["manageServer"] as const;
 const MINUTE = 60_000, HOUR = 3_600_000, DAY = 86_400_000;
 /** An entry posts within 5 seconds, or 30 when Discord is busy: one waiting a minute is stuck. */
 const STUCK_MS = MINUTE;
+/**
+ * Send a test entry, once a minute per server: one press posts in every log channel (up to 5), so a held-down button
+ * can't fill them. The cooldown is the server's (core.cooldown's person is this fixed key), so another manager waits
+ * too. A test that posts nothing is refused, which undoes the cooldown as well: after a fix, a manager can try at once.
+ */
+const TEST_COOLDOWN = MINUTE, TEST_KEY = "server";
 const SNOWFLAKE = /^\d{15,21}$/;
 /** The switches, each one setting. */
 const TOGGLES = ["logDeletes", "logEdits", "logRoles", "logServer"] as const;
@@ -188,6 +194,9 @@ async function postMethod(args: Args, who: PageCaller, ctx: Ctx, core: LogsCore)
   const guild = who.guild.id, action = choice(args.action, ["now", "test"] as const, who);
   if (!(await core.settings(guild)).logChannel) who.refuse(PAGE.refusal.noLog);
   if (action === "test") {
+    // Before anything posts: within the minute, the done words say when, and nothing is sent.
+    const wait = await core.cooldown(guild, TEST_KEY, "test", TEST_COOLDOWN);
+    if (wait > 0) return { done: PAGE.testWait(Math.max(1, Math.ceil(wait / 1000))) };
     const result = await sendTest(core, guild, who.user.id), first = result.refused[0];
     // Nothing sent: refused, which undoes the counted refusals (a test changes nothing).
     if (!result.sent) who.refuse(first ? PAGE.why(first.problem, first.purpose) : PAGE.refusal.busy);

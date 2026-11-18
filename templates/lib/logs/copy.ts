@@ -87,6 +87,7 @@ export const PAGE = {
   droppedAll: "Nothing could post. Discord refused those entries as they were written, so they were dropped.",
   testSent: (n: number) => n === 1 ? "Sent a test entry to the server log." : `Sent a test entry to each of the ${n} log channels.`,
   testSome: (sent: number, total: number, why: string) => `Sent a test entry to ${sent} of the ${total} log channels. ${why}`,
+  testWait: (seconds: number) => `A test entry went out less than a minute ago. You can send another in ${plural(seconds, "second")}.`,
   /** Why a channel the log posts in refused, by core.post's problem: what to do next. */
   why(problem: string, purpose: string): string {
     const there = where(purpose);

@@ -97,7 +97,9 @@ every manager may change them. Done answers `{ done }`:
   pages); the method maps them back.
 - `logs_post`: `action` `now` (Post them now: each log channel's stop cleared, as /settings' Recheck clears it, then
   the flush the next entry would run: `postWaiting` in `entries.ts`, which Recheck runs too) or `test` (Send a test entry: one to the server
-  log and to each on group's own channel, each stop cleared first: `sendTest`). Both need a log channel. When nothing
+  log and to each on group's own channel, each stop cleared first: `sendTest`), once a minute per server
+  (`core.cooldown` with a fixed key, so another manager waits too: a press within the minute posts nothing and its
+  done words say when; a test that posts nothing is refused, which undoes the cooldown). Both need a log channel. When nothing
   posted, the press is refused and every write undone (the stops and their counts stay as they were); when some did,
   the done words name what still waits and why, in `PAGE.why` (never Discord's or core's own words).
 

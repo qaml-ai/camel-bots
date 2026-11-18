@@ -10,7 +10,7 @@ import { LOG as WORDS, PAGE } from "../templates/lib/logs/copy.ts";
 import { SETTINGS } from "../templates/lib/logs/settings.ts";
 import { GROUPS, GROUP_CHANNEL } from "../templates/lib/logs/entries.ts";
 import {
-  A, ADA, B, C, DAY, HOUR, LOG, audit, deleted, edited, embeds, field, flushRun, message, ok,
+  A, ADA, B, C, D, DAY, HOUR, LOG, audit, deleted, edited, embeds, field, flushRun, message, ok,
   pool, read, rigWith, seedLogsServer, sentTo, setModule, skip, snowflake, type Sent,
 } from "./templates-logs-rig.ts";
 
@@ -203,6 +203,21 @@ test("problems show whether or not entries wait, each with its channel, newest f
     rig.exec("update core_problems set at = ? where guild = ? and module = 'logs' and purpose = 'log'", Date.now() - 60_000, IDS.guildA);
     const serverLog = { text: PAGE.why("no_access", "log"), channel: LOG };
     assert.deepEqual((await read(rig)).problems, [messages, serverLog]);
+  } finally { rig.close(); }
+});
+
+test("problem lines are logs' own words by kind and place, never Discord's or the host's text", options, async () => {
+  const rig = await rigWith();
+  try {
+    setModule(rig, "logs", { logChannel: LOG, messagesChannel: A, joinsChannel: B, rolesChannel: C, serverChannel: D });
+    const rows = [["log", LOG, "no_permission"], ["log-messages", A, "no_access"], ["log-joins", B, "gone"], ["log-roles", C, "not_added"], ["log-server", D, "something_new"]] as const;
+    rows.forEach(([purpose, channel, kind], i) => rig.exec(
+      "insert into core_problems (guild, module, purpose, channel_id, failures, kind, detail, at) values (?, 'logs', ?, ?, 1, ?, ?, ?)",
+      IDS.guildA, purpose, channel, kind, `Missing Permissions (50013) in <#${channel}> for <@${IDS.ada}>`, Date.now() - i * 1000));
+    const { problems } = await read(rig);
+    assert.deepEqual(problems, rows.map(([purpose, channel, kind]) => ({ text: PAGE.why(kind, purpose), channel })));
+    const json = JSON.stringify(problems);
+    for (const host of ["Missing Permissions", "50013", "<#", "<@"]) assert.ok(!json.includes(host), host);
   } finally { rig.close(); }
 });
 
