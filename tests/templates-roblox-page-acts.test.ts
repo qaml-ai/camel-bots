@@ -9,6 +9,8 @@ import { formatDuration } from "../templates/lib/core/index.ts";
 import { GAME_CHANNEL, installPageDiscord, MODERATOR, seedRobloxServer, type RobloxSeed } from "./templates-roblox-page-seed.ts";
 
 const options = { skip, timeout: 300_000 };
+/** Ids of a channel and a role of another server: this one's lists (the rig's, and the seed's) hold neither. */
+const OTHER_CHANNEL = "200000000000000077", OTHER_ROLE = "400000000000000077";
 const restoreDiscord = installPageDiscord();
 test.after(async () => { restoreDiscord(); await pool.close(); });
 type Args = Record<string, unknown>;
@@ -233,6 +235,15 @@ const refusals: Refusal[] = [
   { name: "settings: /settings' own check on a duration", method: "settings", args: () => ({ action: "checks", roblox_checkEvery: 1 }),
     words: `Check ranks every: a time like 30s, 5m, 2h or 1d (${formatDuration(HOUR)} to ${formatDuration(7 * DAY)}).` },
   { name: "settings: an invalid value after a valid one saves neither", method: "settings", args: () => ({ action: "logs", roblox_logChannel: IDS.general, roblox_rankLog: "bad" }), words: "Rank log channel: a channel, or none." },
+  // core.checkSettingIn: a channel or role this server doesn't have (another server's) is refused in /settings' words.
+  { name: "settings: another server's channel", method: "settings", args: () => ({ action: "logs", roblox_logChannel: OTHER_CHANNEL, roblox_rankLog: RANKS }),
+    words: "Log channel: a channel of this server that the bot can see (text), or none." },
+  { name: "settings: another server's role", method: "settings", args: () => ({ action: "linked", roblox_linkedRole: OTHER_ROLE }),
+    words: "Role for linked members: a role of this server, or none." },
+  { name: "settings: another server's roles", method: "settings", args: () => ({ action: "ranking", roblox_rankRoles: [ROLE.sergeant, OTHER_ROLE], roblox_rankFromApplications: false }),
+    words: "Can change ranks: up to 25 roles of this server." },
+  { name: "settings: another server's game status channel", method: "settings", args: () => ({ action: "game", roblox_game: "1204", roblox_gameChannel: OTHER_CHANNEL }),
+    words: "Game status channel: a channel of this server that the bot can see (text or announcement), or none." },
   { name: "settings: ERLC", method: "settings", args: () => ({ action: "game", roblox_game: String(ERLC_PLACE) }), words: PAGE.gameErlc },
   { name: "settings: game missing", method: "settings", args: () => ({ action: "game", roblox_game: "9999" }), words: PAGE.gameNotFound },
   { name: "settings: game busy", method: "settings", args: () => ({ action: "game", roblox_game: "9999" }), words: PAGE.busy, prepare: w => { w.roblox.game = async () => { throw new Error("Roblox didn't answer"); }; } },
