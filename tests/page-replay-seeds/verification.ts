@@ -5,9 +5,10 @@ import { replayChannels, seedBusy } from "../templates-verification-rig.ts";
 
 export default {
   module: "verification",
+  search: ["zzzz"],
   async seed(rig) {
     const { users } = await seedBusy(rig);
-    return { names: { users, channels: replayChannels }, search: ["zzzz"] };
+    return { names: { users, channels: replayChannels } };
   },
 } satisfies ReplaySeed;
 
