@@ -5,7 +5,7 @@ import { expect, test, type Locator, type Page } from "@playwright/test";
 /**
  * Pictures of a template module's dashboard page, answered by its real handlers' recorded answers
  * (`?mockPages=replay-<module>`, src/api/mock/pages-replay.ts; templates/README.md, "Pictures of a module's page").
- * `REPLAY=<module>` picks the recording (moderation by default). For each width (1920, 1440, 1100, 390) and language
+ * `REPLAY=<module>` picks the recording (moderation by default); `REPLAY_AS=member` or `admin` pictures it as that viewer sees it. For each width (1920, 1440, 1100, 390) and language
  * (en, fr, ja), dark as the app is: every Tab, whole; the first row's Window of each list that opens one; and the
  * confirm window of each Button with one that the first rows show, and each a Window shows. Into SHOTS_DIR (default
  * web/test-results/replay/<module>/) as <module>-<tab or window>-<width>-<locale>.png, with INDEX.md there, one line
@@ -15,6 +15,8 @@ import { expect, test, type Locator, type Page } from "@playwright/test";
  */
 
 const MODULE = process.env.REPLAY ?? "moderation";
+/** `REPLAY_AS=member` (or `admin`): the page as the owner's preview shows it to that viewer, pruned for them. */
+const AS = process.env.REPLAY_AS === "member" || process.env.REPLAY_AS === "admin" ? process.env.REPLAY_AS : "";
 const DIR = process.env.SHOTS_DIR ?? fileURLToPath(new URL(`../test-results/replay/${MODULE}/`, import.meta.url));
 const WIDTHS = [1920, 1440, 1100, 390] as const;
 const LOCALES = { en: "English", fr: "French", ja: "Japanese" } as const;
@@ -53,7 +55,7 @@ const PARTS = (tabs.length ? tabs : [ROOT]).map((node, index) => ({
   lists: findAll(node, one => one.t === "List" || one.t === "Table", false).map(list => ({ confirms: list.row ? confirms(list.row) : [], opens: text(list.p?.opens) })),
 }));
 
-const dashboard = (locale: Locale) => `/bots/bot_mochi/dashboard?mock=seeded&fast&mockPages=replay-${MODULE}&page=${MODULE}&lang=${locale}`;
+const dashboard = (locale: Locale) => `/bots/bot_mochi/dashboard?mock=seeded&fast&mockPages=replay-${MODULE}&page=${MODULE}&lang=${locale}${AS ? `&preview=true&as=${AS}` : ""}`;
 /** A viewport tall enough for the whole page, which scrolls inside the dashboard's frame. */
 const tall = (width: number) => (width < 600 ? 6400 : width < 1200 ? 4200 : 3600);
 const normal = (width: number) => ({ width, height: width < 600 ? 844 : 900 });
@@ -94,13 +96,13 @@ test.describe("pictures of a recorded page", () => {
 
   for (const width of WIDTHS) {
     for (const locale of Object.keys(LOCALES) as Locale[]) {
-      test(`${MODULE} at ${width} in ${locale}`, async ({ page }) => {
+      test(`${MODULE}${AS ? ` as ${AS}` : ""} at ${width} in ${locale}`, async ({ page }) => {
         test.setTimeout(600_000);
         mkdirSync(`${DIR}/.index`, { recursive: true });
         const taken: Array<[string, string]> = [];
         const where = `${width} wide, in ${LOCALES[locale]}`;
         const shot = async (name: string, what: string, of?: Locator) => {
-          const file = `${MODULE}-${name}-${width}-${locale}.png`;
+          const file = `${MODULE}${AS ? `-as-${AS}` : ""}-${name}-${width}-${locale}.png`;
           if (of) await of.screenshot({ path: `${DIR}/${file}`, animations: "disabled" });
           else await page.screenshot({ path: `${DIR}/${file}`, fullPage: false, animations: "disabled" });
           taken.push([file, `${what}, ${where}`]);
@@ -124,7 +126,12 @@ test.describe("pictures of a recorded page", () => {
         for (const part of PARTS) {
           const panel = part.index < 0 ? page.locator("body") : page.locator('.dash-tab-panel[data-state="active"]');
           await page.setViewportSize({ width, height: tall(width) });
-          if (part.index >= 0) await page.locator(".dash-tabs-list").getByRole("tab").nth(part.index).click();
+          if (part.index >= 0) {
+            // By name: a viewer's own page (REPLAY_AS) leaves out the tabs it may not see.
+            const tab = page.locator(".dash-tabs-list").getByRole("tab", { name: new RegExp(`^${part.name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(\\s|$)`) }).first();
+            if (!(await tab.count())) continue;
+            await tab.click();
+          }
           await loaded(panel);
           await page.waitForTimeout(400);
           await shot(slug(part.name), `the ${part.name} tab, whole`);

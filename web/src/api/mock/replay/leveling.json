@@ -1,0 +1,4020 @@
+{
+  "module": "leveling",
+  "recordedAt": 1795033131211,
+  "tree": {
+    "v": 1,
+    "kit": 4,
+    "id": "leveling",
+    "title": {
+      "lit": "Leveling"
+    },
+    "order": 20,
+    "access": "member",
+    "refresh": "off",
+    "data": [
+      {
+        "name": "leveling_board",
+        "args": {
+          "view": {
+            "lit": "card"
+          }
+        }
+      },
+      {
+        "name": "leveling_board",
+        "args": {
+          "view": {
+            "lit": "top"
+          },
+          "page": {
+            "lit": 1
+          },
+          "limit": {
+            "lit": 25
+          }
+        }
+      },
+      {
+        "name": "leveling_admin",
+        "args": {
+          "view": {
+            "lit": "rewards"
+          }
+        }
+      },
+      {
+        "name": "leveling_admin",
+        "args": {
+          "view": {
+            "lit": "stats"
+          }
+        }
+      },
+      {
+        "name": "leveling_admin",
+        "args": {
+          "view": {
+            "lit": "settings"
+          }
+        }
+      },
+      {
+        "name": "leveling_admin",
+        "args": {
+          "view": {
+            "lit": "preview"
+          },
+          "what": {
+            "lit": "messages"
+          }
+        }
+      },
+      {
+        "name": "leveling_admin",
+        "args": {
+          "view": {
+            "lit": "member"
+          },
+          "member": {
+            "row": [
+              "user_id"
+            ]
+          }
+        }
+      }
+    ],
+    "methods": [
+      "leveling_reward",
+      "leveling_settings",
+      "leveling_xp"
+    ],
+    "configKeys": [],
+    "sourceHash": "9ae2a79471c13b32",
+    "root": {
+      "t": "Page",
+      "p": {
+        "title": {
+          "lit": "Leveling"
+        },
+        "access": {
+          "lit": "member"
+        },
+        "refresh": {
+          "lit": "off"
+        },
+        "order": {
+          "lit": 20
+        }
+      },
+      "c": [
+        {
+          "t": "Person",
+          "p": {
+            "name": {
+              "data": 0,
+              "path": [
+                "name"
+              ]
+            },
+            "avatar": {
+              "data": 0,
+              "path": [
+                "avatar"
+              ]
+            },
+            "when": {
+              "data": 0,
+              "path": [
+                "name"
+              ]
+            }
+          }
+        },
+        {
+          "t": "Section",
+          "p": {
+            "columns": {
+              "lit": 3
+            },
+            "when": {
+              "data": 0,
+              "path": [
+                "has_xp"
+              ]
+            }
+          },
+          "c": [
+            {
+              "t": "Stat",
+              "p": {
+                "label": {
+                  "lit": "Level"
+                },
+                "value": {
+                  "data": 0,
+                  "path": [
+                    "level"
+                  ]
+                },
+                "format": {
+                  "lit": "number"
+                },
+                "icon": {
+                  "lit": "star"
+                }
+              }
+            },
+            {
+              "t": "Stat",
+              "p": {
+                "label": {
+                  "lit": "Rank"
+                },
+                "value": {
+                  "data": 0,
+                  "path": [
+                    "rank_label"
+                  ]
+                },
+                "hint": {
+                  "data": 0,
+                  "path": [
+                    "rank_line"
+                  ]
+                },
+                "icon": {
+                  "lit": "trophy"
+                }
+              }
+            },
+            {
+              "t": "Stat",
+              "p": {
+                "label": {
+                  "lit": "Total XP"
+                },
+                "value": {
+                  "data": 0,
+                  "path": [
+                    "xp"
+                  ]
+                },
+                "format": {
+                  "lit": "number"
+                },
+                "unit": {
+                  "lit": "XP"
+                },
+                "icon": {
+                  "lit": "zap"
+                }
+              }
+            }
+          ]
+        },
+        {
+          "t": "Progress",
+          "p": {
+            "value": {
+              "data": 0,
+              "path": [
+                "into"
+              ]
+            },
+            "max": {
+              "data": 0,
+              "path": [
+                "needed"
+              ]
+            },
+            "label": {
+              "data": 0,
+              "path": [
+                "progress_label"
+              ]
+            },
+            "format": {
+              "lit": "number"
+            },
+            "unit": {
+              "lit": "XP"
+            },
+            "when": {
+              "data": 0,
+              "path": [
+                "has_xp"
+              ]
+            }
+          }
+        },
+        {
+          "t": "Text",
+          "p": {
+            "when": {
+              "data": 0,
+              "path": [
+                "next_line"
+              ]
+            }
+          },
+          "c": [
+            {
+              "data": 0,
+              "path": [
+                "next_line"
+              ]
+            }
+          ]
+        },
+        {
+          "t": "Text",
+          "p": {
+            "tone": {
+              "lit": "muted"
+            },
+            "when": {
+              "data": 0,
+              "path": [
+                "none_line"
+              ]
+            }
+          },
+          "c": [
+            {
+              "data": 0,
+              "path": [
+                "none_line"
+              ]
+            }
+          ]
+        },
+        {
+          "t": "Tabs",
+          "p": {},
+          "c": [
+            {
+              "t": "Tab",
+              "p": {
+                "title": {
+                  "lit": "Leaderboard"
+                }
+              },
+              "c": [
+                {
+                  "t": "Table",
+                  "p": {
+                    "of": {
+                      "data": 1,
+                      "path": [
+                        "rows"
+                      ]
+                    },
+                    "paged": {
+                      "lit": true
+                    },
+                    "limit": {
+                      "lit": 25
+                    },
+                    "search": {
+                      "lit": "Search by name"
+                    },
+                    "opens": {
+                      "lit": "member"
+                    },
+                    "columns": {
+                      "lit": [
+                        {
+                          "key": "place",
+                          "label": "#",
+                          "format": "number"
+                        },
+                        {
+                          "key": "name",
+                          "label": "Member",
+                          "avatar": "avatar"
+                        },
+                        {
+                          "key": "level",
+                          "label": "Level",
+                          "format": "number"
+                        },
+                        {
+                          "key": "xp",
+                          "label": "XP",
+                          "format": "number"
+                        },
+                        {
+                          "key": "into",
+                          "label": "Next level",
+                          "progress": "needed",
+                          "unit": "XP"
+                        }
+                      ]
+                    },
+                    "empty": {
+                      "lit": "Nobody has XP yet. Chatting in this server earns it."
+                    }
+                  }
+                },
+                {
+                  "t": "Text",
+                  "p": {
+                    "tone": {
+                      "lit": "muted"
+                    },
+                    "when": {
+                      "data": 0,
+                      "path": [
+                        "how_line"
+                      ]
+                    }
+                  },
+                  "c": [
+                    {
+                      "data": 0,
+                      "path": [
+                        "how_line"
+                      ]
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "t": "Tab",
+              "p": {
+                "title": {
+                  "lit": "Rewards"
+                }
+              },
+              "c": [
+                {
+                  "t": "Text",
+                  "p": {
+                    "tone": {
+                      "lit": "muted"
+                    },
+                    "when": {
+                      "data": 0,
+                      "path": [
+                        "rewards_line"
+                      ]
+                    }
+                  },
+                  "c": [
+                    {
+                      "data": 0,
+                      "path": [
+                        "rewards_line"
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "t": "Table",
+                  "p": {
+                    "of": {
+                      "data": 0,
+                      "path": [
+                        "rewards"
+                      ]
+                    },
+                    "empty": {
+                      "lit": "No role rewards yet."
+                    },
+                    "columns": {
+                      "lit": [
+                        {
+                          "key": "level",
+                          "label": "Level",
+                          "format": "number"
+                        },
+                        {
+                          "key": "role_id",
+                          "label": "Role",
+                          "format": "role"
+                        },
+                        {
+                          "key": "reached",
+                          "label": "Reached by",
+                          "format": "number"
+                        },
+                        {
+                          "key": "tag",
+                          "label": "You",
+                          "tag": "tone"
+                        }
+                      ]
+                    }
+                  },
+                  "row": {
+                    "t": "Section",
+                    "p": {},
+                    "c": [
+                      {
+                        "t": "Button",
+                        "p": {
+                          "action": {
+                            "lit": "leveling_reward"
+                          },
+                          "args": {
+                            "args": {
+                              "action": {
+                                "lit": "change"
+                              },
+                              "level": {
+                                "row": [
+                                  "level"
+                                ]
+                              }
+                            }
+                          },
+                          "label": {
+                            "lit": "Change role"
+                          },
+                          "when": {
+                            "data": 2,
+                            "path": [
+                              "can_edit"
+                            ]
+                          },
+                          "confirm": {
+                            "lit": "Members who reach this level get the new role. Members past it are updated too, about 20 role changes a minute."
+                          },
+                          "submit": {
+                            "lit": "Change role"
+                          }
+                        },
+                        "c": [
+                          {
+                            "t": "Text",
+                            "p": {
+                              "title": {
+                                "lit": true
+                              }
+                            },
+                            "c": [
+                              {
+                                "lit": "Change the role for level "
+                              },
+                              {
+                                "row": [
+                                  "level"
+                                ]
+                              },
+                              {
+                                "lit": "?"
+                              }
+                            ]
+                          },
+                          {
+                            "t": "Field",
+                            "p": {
+                              "name": {
+                                "lit": "leveling_role"
+                              },
+                              "label": {
+                                "lit": "New role"
+                              },
+                              "type": {
+                                "lit": "role"
+                              },
+                              "required": {
+                                "lit": true
+                              }
+                            }
+                          }
+                        ]
+                      },
+                      {
+                        "t": "Button",
+                        "p": {
+                          "action": {
+                            "lit": "leveling_reward"
+                          },
+                          "args": {
+                            "args": {
+                              "action": {
+                                "lit": "remove"
+                              },
+                              "level": {
+                                "row": [
+                                  "level"
+                                ]
+                              }
+                            }
+                          },
+                          "label": {
+                            "lit": "Remove reward"
+                          },
+                          "tone": {
+                            "lit": "danger"
+                          },
+                          "when": {
+                            "data": 2,
+                            "path": [
+                              "can_edit"
+                            ]
+                          },
+                          "confirm": {
+                            "lit": "Members past this level lose its role, about 20 role changes a minute."
+                          },
+                          "submit": {
+                            "lit": "Remove reward"
+                          }
+                        },
+                        "c": [
+                          {
+                            "t": "Text",
+                            "p": {
+                              "title": {
+                                "lit": true
+                              }
+                            },
+                            "c": [
+                              {
+                                "lit": "Remove the reward for level "
+                              },
+                              {
+                                "row": [
+                                  "level"
+                                ]
+                              },
+                              {
+                                "lit": "?"
+                              }
+                            ]
+                          }
+                        ]
+                      }
+                    ]
+                  }
+                },
+                {
+                  "t": "Text",
+                  "p": {
+                    "tone": {
+                      "lit": "muted"
+                    },
+                    "when": {
+                      "data": 2,
+                      "path": [
+                        "missing_line"
+                      ]
+                    }
+                  },
+                  "c": [
+                    {
+                      "data": 2,
+                      "path": [
+                        "missing_line"
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "t": "Text",
+                  "p": {
+                    "tone": {
+                      "lit": "muted"
+                    },
+                    "when": {
+                      "data": 2,
+                      "path": [
+                        "full_line"
+                      ]
+                    }
+                  },
+                  "c": [
+                    {
+                      "data": 2,
+                      "path": [
+                        "full_line"
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "t": "Button",
+                  "p": {
+                    "action": {
+                      "lit": "leveling_reward"
+                    },
+                    "args": {
+                      "args": {
+                        "action": {
+                          "lit": "add"
+                        }
+                      }
+                    },
+                    "label": {
+                      "lit": "Add a reward"
+                    },
+                    "when": {
+                      "data": 2,
+                      "path": [
+                        "can_edit"
+                      ]
+                    },
+                    "disabled": {
+                      "data": 2,
+                      "path": [
+                        "full"
+                      ]
+                    },
+                    "confirm": {
+                      "lit": "Members who reach that level get the role. Members already past it get it too, about 20 role changes a minute."
+                    },
+                    "submit": {
+                      "lit": "Add reward"
+                    }
+                  },
+                  "c": [
+                    {
+                      "t": "Text",
+                      "p": {
+                        "title": {
+                          "lit": true
+                        }
+                      },
+                      "c": [
+                        {
+                          "lit": "Add a role reward"
+                        }
+                      ]
+                    },
+                    {
+                      "t": "Text",
+                      "p": {},
+                      "c": [
+                        {
+                          "lit": "A level that already has a reward gets this role instead."
+                        }
+                      ]
+                    },
+                    {
+                      "t": "Field",
+                      "p": {
+                        "name": {
+                          "lit": "level"
+                        },
+                        "label": {
+                          "lit": "Level"
+                        },
+                        "type": {
+                          "lit": "number"
+                        },
+                        "min": {
+                          "lit": 1
+                        },
+                        "max": {
+                          "lit": 1000
+                        },
+                        "required": {
+                          "lit": true
+                        }
+                      }
+                    },
+                    {
+                      "t": "Field",
+                      "p": {
+                        "name": {
+                          "lit": "leveling_role"
+                        },
+                        "label": {
+                          "lit": "Role"
+                        },
+                        "type": {
+                          "lit": "role"
+                        },
+                        "required": {
+                          "lit": true
+                        }
+                      }
+                    }
+                  ]
+                },
+                {
+                  "t": "Form",
+                  "p": {
+                    "action": {
+                      "lit": "leveling_settings"
+                    },
+                    "args": {
+                      "args": {
+                        "what": {
+                          "lit": "rewards"
+                        }
+                      }
+                    },
+                    "submit": {
+                      "lit": "Save"
+                    }
+                  },
+                  "c": [
+                    {
+                      "t": "Field",
+                      "p": {
+                        "name": {
+                          "lit": "rewardMode"
+                        },
+                        "label": {
+                          "lit": "Reward roles kept"
+                        },
+                        "type": {
+                          "lit": "select"
+                        },
+                        "default": {
+                          "data": 2,
+                          "path": [
+                            "rewardMode"
+                          ]
+                        },
+                        "choices": {
+                          "lit": [
+                            {
+                              "label": "Every reward role earned",
+                              "value": "stack"
+                            },
+                            {
+                              "label": "Only the highest reward role",
+                              "value": "replace"
+                            }
+                          ]
+                        }
+                      }
+                    }
+                  ]
+                },
+                {
+                  "t": "Text",
+                  "p": {
+                    "tone": {
+                      "lit": "muted"
+                    },
+                    "when": {
+                      "data": 2,
+                      "path": [
+                        "walk_line"
+                      ]
+                    }
+                  },
+                  "c": [
+                    {
+                      "data": 2,
+                      "path": [
+                        "walk_line"
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "t": "Text",
+                  "p": {
+                    "tone": {
+                      "lit": "muted"
+                    },
+                    "when": {
+                      "data": 2,
+                      "path": [
+                        "recheck_line"
+                      ]
+                    }
+                  },
+                  "c": [
+                    {
+                      "data": 2,
+                      "path": [
+                        "recheck_line"
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "t": "Button",
+                  "p": {
+                    "action": {
+                      "lit": "leveling_settings"
+                    },
+                    "args": {
+                      "args": {
+                        "what": {
+                          "lit": "recheck"
+                        }
+                      }
+                    },
+                    "label": {
+                      "lit": "Check reward roles"
+                    },
+                    "when": {
+                      "data": 2,
+                      "path": [
+                        "can_recheck"
+                      ]
+                    }
+                  }
+                }
+              ]
+            },
+            {
+              "t": "Tab",
+              "p": {
+                "title": {
+                  "lit": "XP"
+                }
+              },
+              "c": [
+                {
+                  "t": "Section",
+                  "p": {
+                    "columns": {
+                      "lit": 3
+                    }
+                  },
+                  "c": [
+                    {
+                      "t": "Stat",
+                      "p": {
+                        "label": {
+                          "lit": "Members with XP"
+                        },
+                        "value": {
+                          "data": 3,
+                          "path": [
+                            "members"
+                          ]
+                        },
+                        "format": {
+                          "lit": "number"
+                        },
+                        "icon": {
+                          "lit": "users"
+                        }
+                      }
+                    },
+                    {
+                      "t": "Stat",
+                      "p": {
+                        "label": {
+                          "lit": "Earned XP this week"
+                        },
+                        "value": {
+                          "data": 3,
+                          "path": [
+                            "active_week"
+                          ]
+                        },
+                        "format": {
+                          "lit": "number"
+                        },
+                        "icon": {
+                          "lit": "activity"
+                        }
+                      }
+                    },
+                    {
+                      "t": "Stat",
+                      "p": {
+                        "label": {
+                          "lit": "Left, XP kept"
+                        },
+                        "value": {
+                          "data": 3,
+                          "path": [
+                            "left_kept"
+                          ]
+                        },
+                        "format": {
+                          "lit": "number"
+                        },
+                        "icon": {
+                          "lit": "user-minus"
+                        }
+                      }
+                    }
+                  ]
+                },
+                {
+                  "t": "Section",
+                  "p": {
+                    "title": {
+                      "lit": "Change someone's XP"
+                    }
+                  },
+                  "c": [
+                    {
+                      "t": "Form",
+                      "p": {
+                        "action": {
+                          "lit": "leveling_xp"
+                        },
+                        "submit": {
+                          "lit": "Change XP"
+                        }
+                      },
+                      "c": [
+                        {
+                          "t": "Field",
+                          "p": {
+                            "name": {
+                              "lit": "leveling_member"
+                            },
+                            "label": {
+                              "lit": "Member"
+                            },
+                            "type": {
+                              "lit": "member"
+                            },
+                            "required": {
+                              "lit": true
+                            }
+                          }
+                        },
+                        {
+                          "t": "Field",
+                          "p": {
+                            "name": {
+                              "lit": "change"
+                            },
+                            "label": {
+                              "lit": "What to do"
+                            },
+                            "type": {
+                              "lit": "select"
+                            },
+                            "default": {
+                              "lit": "give"
+                            },
+                            "choices": {
+                              "lit": [
+                                {
+                                  "label": "Give XP",
+                                  "value": "give"
+                                },
+                                {
+                                  "label": "Take XP",
+                                  "value": "take"
+                                },
+                                {
+                                  "label": "Set their XP",
+                                  "value": "set"
+                                },
+                                {
+                                  "label": "Reset to 0",
+                                  "value": "reset"
+                                }
+                              ]
+                            }
+                          }
+                        },
+                        {
+                          "t": "Field",
+                          "p": {
+                            "name": {
+                              "lit": "amount"
+                            },
+                            "label": {
+                              "lit": "How much XP"
+                            },
+                            "type": {
+                              "lit": "number"
+                            },
+                            "min": {
+                              "lit": 0
+                            },
+                            "max": {
+                              "lit": 10000000
+                            },
+                            "required": {
+                              "lit": true
+                            },
+                            "showIf": {
+                              "lit": {
+                                "key": "change",
+                                "equals": [
+                                  "give",
+                                  "take",
+                                  "set"
+                                ]
+                              }
+                            }
+                          }
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "t": "Section",
+                  "p": {
+                    "title": {
+                      "lit": "Earning XP"
+                    }
+                  },
+                  "c": [
+                    {
+                      "t": "Form",
+                      "p": {
+                        "action": {
+                          "lit": "leveling_settings"
+                        },
+                        "args": {
+                          "args": {
+                            "what": {
+                              "lit": "earning"
+                            }
+                          }
+                        },
+                        "submit": {
+                          "lit": "Save"
+                        }
+                      },
+                      "c": [
+                        {
+                          "t": "Field",
+                          "p": {
+                            "name": {
+                              "lit": "xpMin"
+                            },
+                            "label": {
+                              "lit": "Least XP a message"
+                            },
+                            "type": {
+                              "lit": "number"
+                            },
+                            "min": {
+                              "lit": 1
+                            },
+                            "max": {
+                              "lit": 1000
+                            },
+                            "required": {
+                              "lit": true
+                            },
+                            "default": {
+                              "data": 4,
+                              "path": [
+                                "xpMin"
+                              ]
+                            }
+                          }
+                        },
+                        {
+                          "t": "Field",
+                          "p": {
+                            "name": {
+                              "lit": "xpMax"
+                            },
+                            "label": {
+                              "lit": "Most XP a message"
+                            },
+                            "type": {
+                              "lit": "number"
+                            },
+                            "min": {
+                              "lit": 1
+                            },
+                            "max": {
+                              "lit": 1000
+                            },
+                            "required": {
+                              "lit": true
+                            },
+                            "default": {
+                              "data": 4,
+                              "path": [
+                                "xpMax"
+                              ]
+                            }
+                          }
+                        },
+                        {
+                          "t": "Field",
+                          "p": {
+                            "name": {
+                              "lit": "leveling_cooldown"
+                            },
+                            "label": {
+                              "lit": "XP cooldown"
+                            },
+                            "type": {
+                              "lit": "duration"
+                            },
+                            "min": {
+                              "lit": 0
+                            },
+                            "max": {
+                              "lit": 3600000
+                            },
+                            "required": {
+                              "lit": true
+                            },
+                            "hint": {
+                              "lit": "After earning XP, how long until a message earns more."
+                            },
+                            "default": {
+                              "data": 4,
+                              "path": [
+                                "cooldown"
+                              ]
+                            }
+                          }
+                        },
+                        {
+                          "t": "Field",
+                          "p": {
+                            "name": {
+                              "lit": "leveling_bonusRoles"
+                            },
+                            "label": {
+                              "lit": "Bonus XP roles"
+                            },
+                            "type": {
+                              "lit": "role"
+                            },
+                            "multiple": {
+                              "lit": true
+                            },
+                            "hint": {
+                              "lit": "Members with one of these earn more XP (server boosters, say)."
+                            },
+                            "default": {
+                              "data": 4,
+                              "path": [
+                                "bonusRoles"
+                              ]
+                            }
+                          }
+                        },
+                        {
+                          "t": "Field",
+                          "p": {
+                            "name": {
+                              "lit": "bonusMultiplier"
+                            },
+                            "label": {
+                              "lit": "Bonus XP multiplier"
+                            },
+                            "type": {
+                              "lit": "number"
+                            },
+                            "min": {
+                              "lit": 1
+                            },
+                            "max": {
+                              "lit": 10
+                            },
+                            "required": {
+                              "lit": true
+                            },
+                            "hint": {
+                              "lit": "How many times the XP bonus roles earn."
+                            },
+                            "default": {
+                              "data": 4,
+                              "path": [
+                                "bonusMultiplier"
+                              ]
+                            }
+                          }
+                        },
+                        {
+                          "t": "Field",
+                          "p": {
+                            "name": {
+                              "lit": "leveling_ignoredChannels"
+                            },
+                            "label": {
+                              "lit": "No-XP channels"
+                            },
+                            "type": {
+                              "lit": "channel"
+                            },
+                            "multiple": {
+                              "lit": true
+                            },
+                            "channelTypes": {
+                              "lit": [
+                                "text",
+                                "announcement"
+                              ]
+                            },
+                            "hint": {
+                              "lit": "Messages here earn nothing (a spam or bot channel). Threads in those channels still earn XP."
+                            },
+                            "default": {
+                              "data": 4,
+                              "path": [
+                                "ignoredChannels"
+                              ]
+                            }
+                          }
+                        },
+                        {
+                          "t": "Field",
+                          "p": {
+                            "name": {
+                              "lit": "leveling_ignoredRoles"
+                            },
+                            "label": {
+                              "lit": "No-XP roles"
+                            },
+                            "type": {
+                              "lit": "role"
+                            },
+                            "multiple": {
+                              "lit": true
+                            },
+                            "hint": {
+                              "lit": "Members with one of these earn nothing."
+                            },
+                            "default": {
+                              "data": 4,
+                              "path": [
+                                "ignoredRoles"
+                              ]
+                            }
+                          }
+                        }
+                      ]
+                    },
+                    {
+                      "t": "Text",
+                      "p": {
+                        "tone": {
+                          "lit": "muted"
+                        }
+                      },
+                      "c": [
+                        {
+                          "data": 4,
+                          "path": [
+                            "channels_line"
+                          ]
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "t": "Section",
+                  "p": {
+                    "tone": {
+                      "lit": "danger"
+                    }
+                  },
+                  "c": [
+                    {
+                      "t": "Text",
+                      "p": {},
+                      "c": [
+                        {
+                          "data": 3,
+                          "path": [
+                            "reset_line"
+                          ]
+                        }
+                      ]
+                    },
+                    {
+                      "t": "Button",
+                      "p": {
+                        "action": {
+                          "lit": "leveling_xp"
+                        },
+                        "args": {
+                          "args": {
+                            "action": {
+                              "lit": "everyone"
+                            }
+                          }
+                        },
+                        "label": {
+                          "lit": "Reset everyone's XP"
+                        },
+                        "tone": {
+                          "lit": "danger"
+                        },
+                        "when": {
+                          "data": 3,
+                          "path": [
+                            "can_reset"
+                          ]
+                        },
+                        "submit": {
+                          "lit": "Reset everyone"
+                        },
+                        "confirm": {
+                          "lit": "Every member goes back to level 0, and reward roles are taken back about 20 a minute. This can't be undone."
+                        }
+                      },
+                      "c": [
+                        {
+                          "t": "Text",
+                          "p": {
+                            "title": {
+                              "lit": true
+                            }
+                          },
+                          "c": [
+                            {
+                              "lit": "Reset everyone's XP?"
+                            }
+                          ]
+                        },
+                        {
+                          "t": "Text",
+                          "p": {},
+                          "c": [
+                            {
+                              "data": 3,
+                              "path": [
+                                "reset_line"
+                              ]
+                            }
+                          ]
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "t": "Tab",
+              "p": {
+                "title": {
+                  "lit": "Level-up messages"
+                }
+              },
+              "c": [
+                {
+                  "t": "Section",
+                  "p": {
+                    "tone": {
+                      "lit": "warning"
+                    },
+                    "when": {
+                      "data": 4,
+                      "path": [
+                        "problem_line"
+                      ]
+                    }
+                  },
+                  "c": [
+                    {
+                      "t": "Text",
+                      "p": {},
+                      "c": [
+                        {
+                          "data": 4,
+                          "path": [
+                            "problem_line"
+                          ]
+                        }
+                      ]
+                    },
+                    {
+                      "t": "Text",
+                      "p": {
+                        "format": {
+                          "lit": "channel"
+                        },
+                        "when": {
+                          "data": 4,
+                          "path": [
+                            "problem_channel"
+                          ]
+                        }
+                      },
+                      "c": [
+                        {
+                          "data": 4,
+                          "path": [
+                            "problem_channel"
+                          ]
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "t": "Switch",
+                  "p": {
+                    "label": {
+                      "lit": "Level-up messages"
+                    },
+                    "value": {
+                      "data": 4,
+                      "path": [
+                        "announce"
+                      ]
+                    },
+                    "action": {
+                      "lit": "leveling_settings"
+                    },
+                    "args": {
+                      "args": {
+                        "what": {
+                          "lit": "announce"
+                        }
+                      }
+                    },
+                    "name": {
+                      "lit": "announce"
+                    },
+                    "hint": {
+                      "lit": "Say so when someone reaches a new level."
+                    }
+                  }
+                },
+                {
+                  "t": "Text",
+                  "p": {
+                    "tone": {
+                      "lit": "muted"
+                    },
+                    "when": {
+                      "data": 4,
+                      "path": [
+                        "announce_line"
+                      ]
+                    }
+                  },
+                  "c": [
+                    {
+                      "data": 4,
+                      "path": [
+                        "announce_line"
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "t": "Form",
+                  "p": {
+                    "action": {
+                      "lit": "leveling_settings"
+                    },
+                    "args": {
+                      "args": {
+                        "what": {
+                          "lit": "messages"
+                        }
+                      }
+                    },
+                    "submit": {
+                      "lit": "Save"
+                    }
+                  },
+                  "c": [
+                    {
+                      "t": "Field",
+                      "p": {
+                        "name": {
+                          "lit": "announceLevels"
+                        },
+                        "label": {
+                          "lit": "Which levels get a message"
+                        },
+                        "type": {
+                          "lit": "select"
+                        },
+                        "default": {
+                          "data": 4,
+                          "path": [
+                            "announceLevels"
+                          ]
+                        },
+                        "choices": {
+                          "lit": [
+                            {
+                              "label": "Every level",
+                              "value": "every"
+                            },
+                            {
+                              "label": "Every 5 levels",
+                              "value": "five"
+                            },
+                            {
+                              "label": "Only levels with a reward role",
+                              "value": "rewards"
+                            }
+                          ]
+                        }
+                      }
+                    },
+                    {
+                      "t": "Field",
+                      "p": {
+                        "name": {
+                          "lit": "message"
+                        },
+                        "label": {
+                          "lit": "Level-up message"
+                        },
+                        "type": {
+                          "lit": "text"
+                        },
+                        "multiline": {
+                          "lit": true
+                        },
+                        "max": {
+                          "lit": 300
+                        },
+                        "hint": {
+                          "lit": "{user} mentions them, {name} is their name, {level} the new level."
+                        },
+                        "default": {
+                          "data": 4,
+                          "path": [
+                            "message"
+                          ]
+                        }
+                      }
+                    },
+                    {
+                      "t": "Field",
+                      "p": {
+                        "name": {
+                          "lit": "leveling_channel"
+                        },
+                        "label": {
+                          "lit": "Level-up channel"
+                        },
+                        "type": {
+                          "lit": "channel"
+                        },
+                        "channelTypes": {
+                          "lit": [
+                            "text",
+                            "announcement"
+                          ]
+                        },
+                        "hint": {
+                          "lit": "Where level-up messages go. Empty means where they leveled up. The bot must be added there."
+                        },
+                        "default": {
+                          "data": 4,
+                          "path": [
+                            "channel"
+                          ]
+                        }
+                      }
+                    },
+                    {
+                      "t": "Message",
+                      "p": {
+                        "live": {
+                          "lit": true
+                        },
+                        "of": {
+                          "data": 5,
+                          "path": [
+                            "preview"
+                          ]
+                        }
+                      }
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "t": "Window",
+          "p": {
+            "id": {
+              "lit": "member"
+            },
+            "title": {
+              "lit": "Member"
+            }
+          },
+          "row": {
+            "t": "Section",
+            "p": {},
+            "c": [
+              {
+                "t": "Person",
+                "p": {
+                  "name": {
+                    "row": [
+                      "name"
+                    ]
+                  },
+                  "avatar": {
+                    "row": [
+                      "avatar"
+                    ]
+                  }
+                }
+              },
+              {
+                "t": "Section",
+                "p": {
+                  "columns": {
+                    "lit": 3
+                  }
+                },
+                "c": [
+                  {
+                    "t": "Stat",
+                    "p": {
+                      "label": {
+                        "lit": "Level"
+                      },
+                      "value": {
+                        "row": [
+                          "level"
+                        ]
+                      },
+                      "format": {
+                        "lit": "number"
+                      }
+                    }
+                  },
+                  {
+                    "t": "Stat",
+                    "p": {
+                      "label": {
+                        "lit": "Place"
+                      },
+                      "value": {
+                        "row": [
+                          "place_label"
+                        ]
+                      }
+                    }
+                  },
+                  {
+                    "t": "Stat",
+                    "p": {
+                      "label": {
+                        "lit": "Total XP"
+                      },
+                      "value": {
+                        "row": [
+                          "xp"
+                        ]
+                      },
+                      "format": {
+                        "lit": "number"
+                      },
+                      "unit": {
+                        "lit": "XP"
+                      }
+                    }
+                  }
+                ]
+              },
+              {
+                "t": "Progress",
+                "p": {
+                  "value": {
+                    "row": [
+                      "into"
+                    ]
+                  },
+                  "max": {
+                    "row": [
+                      "needed"
+                    ]
+                  },
+                  "label": {
+                    "row": [
+                      "progress_label"
+                    ]
+                  },
+                  "format": {
+                    "lit": "number"
+                  },
+                  "unit": {
+                    "lit": "XP"
+                  }
+                }
+              },
+              {
+                "t": "Text",
+                "p": {
+                  "when": {
+                    "row": [
+                      "next_line"
+                    ]
+                  }
+                },
+                "c": [
+                  {
+                    "row": [
+                      "next_line"
+                    ]
+                  }
+                ]
+              },
+              {
+                "t": "Section",
+                "p": {
+                  "title": {
+                    "lit": "Last earned XP"
+                  },
+                  "fact": {
+                    "lit": true
+                  },
+                  "when": {
+                    "data": 6,
+                    "path": [
+                      "last_at"
+                    ]
+                  }
+                },
+                "c": [
+                  {
+                    "t": "Text",
+                    "p": {
+                      "format": {
+                        "lit": "relative"
+                      }
+                    },
+                    "c": [
+                      {
+                        "data": 6,
+                        "path": [
+                          "last_at"
+                        ]
+                      }
+                    ]
+                  }
+                ]
+              },
+              {
+                "t": "Text",
+                "p": {
+                  "tone": {
+                    "lit": "muted"
+                  },
+                  "when": {
+                    "data": 6,
+                    "path": [
+                      "flags_line"
+                    ]
+                  }
+                },
+                "c": [
+                  {
+                    "data": 6,
+                    "path": [
+                      "flags_line"
+                    ]
+                  }
+                ]
+              },
+              {
+                "t": "Button",
+                "p": {
+                  "action": {
+                    "lit": "leveling_xp"
+                  },
+                  "args": {
+                    "args": {
+                      "action": {
+                        "lit": "give"
+                      },
+                      "target": {
+                        "row": [
+                          "user_id"
+                        ]
+                      }
+                    }
+                  },
+                  "label": {
+                    "lit": "Give XP"
+                  },
+                  "confirm": {
+                    "lit": "It adds to their XP. Reward roles follow their new level."
+                  },
+                  "submit": {
+                    "lit": "Give XP"
+                  }
+                },
+                "c": [
+                  {
+                    "t": "Text",
+                    "p": {
+                      "title": {
+                        "lit": true
+                      }
+                    },
+                    "c": [
+                      {
+                        "lit": "Give "
+                      },
+                      {
+                        "row": [
+                          "name"
+                        ]
+                      },
+                      {
+                        "lit": " XP?"
+                      }
+                    ]
+                  },
+                  {
+                    "t": "Field",
+                    "p": {
+                      "name": {
+                        "lit": "amount"
+                      },
+                      "label": {
+                        "lit": "How much XP"
+                      },
+                      "type": {
+                        "lit": "number"
+                      },
+                      "min": {
+                        "lit": 0
+                      },
+                      "max": {
+                        "lit": 10000000
+                      },
+                      "required": {
+                        "lit": true
+                      }
+                    }
+                  }
+                ]
+              },
+              {
+                "t": "Button",
+                "p": {
+                  "action": {
+                    "lit": "leveling_xp"
+                  },
+                  "args": {
+                    "args": {
+                      "action": {
+                        "lit": "take"
+                      },
+                      "target": {
+                        "row": [
+                          "user_id"
+                        ]
+                      }
+                    }
+                  },
+                  "label": {
+                    "lit": "Take XP"
+                  },
+                  "confirm": {
+                    "lit": "It takes from their XP. Reward roles follow their new level."
+                  },
+                  "submit": {
+                    "lit": "Take XP"
+                  }
+                },
+                "c": [
+                  {
+                    "t": "Text",
+                    "p": {
+                      "title": {
+                        "lit": true
+                      }
+                    },
+                    "c": [
+                      {
+                        "lit": "Take XP from "
+                      },
+                      {
+                        "row": [
+                          "name"
+                        ]
+                      },
+                      {
+                        "lit": "?"
+                      }
+                    ]
+                  },
+                  {
+                    "t": "Field",
+                    "p": {
+                      "name": {
+                        "lit": "amount"
+                      },
+                      "label": {
+                        "lit": "How much XP"
+                      },
+                      "type": {
+                        "lit": "number"
+                      },
+                      "min": {
+                        "lit": 0
+                      },
+                      "max": {
+                        "lit": 10000000
+                      },
+                      "required": {
+                        "lit": true
+                      }
+                    }
+                  }
+                ]
+              },
+              {
+                "t": "Button",
+                "p": {
+                  "action": {
+                    "lit": "leveling_xp"
+                  },
+                  "args": {
+                    "args": {
+                      "action": {
+                        "lit": "set"
+                      },
+                      "target": {
+                        "row": [
+                          "user_id"
+                        ]
+                      }
+                    }
+                  },
+                  "label": {
+                    "lit": "Set XP"
+                  },
+                  "confirm": {
+                    "lit": "Their XP becomes this. Reward roles follow their new level."
+                  },
+                  "submit": {
+                    "lit": "Set XP"
+                  }
+                },
+                "c": [
+                  {
+                    "t": "Text",
+                    "p": {
+                      "title": {
+                        "lit": true
+                      }
+                    },
+                    "c": [
+                      {
+                        "lit": "Set "
+                      },
+                      {
+                        "row": [
+                          "name"
+                        ]
+                      },
+                      {
+                        "lit": "'s XP?"
+                      }
+                    ]
+                  },
+                  {
+                    "t": "Field",
+                    "p": {
+                      "name": {
+                        "lit": "amount"
+                      },
+                      "label": {
+                        "lit": "Their XP"
+                      },
+                      "type": {
+                        "lit": "number"
+                      },
+                      "min": {
+                        "lit": 0
+                      },
+                      "max": {
+                        "lit": 10000000
+                      },
+                      "required": {
+                        "lit": true
+                      }
+                    }
+                  }
+                ]
+              },
+              {
+                "t": "Button",
+                "p": {
+                  "action": {
+                    "lit": "leveling_xp"
+                  },
+                  "args": {
+                    "args": {
+                      "action": {
+                        "lit": "reset"
+                      },
+                      "target": {
+                        "row": [
+                          "user_id"
+                        ]
+                      }
+                    }
+                  },
+                  "label": {
+                    "lit": "Reset their XP"
+                  },
+                  "tone": {
+                    "lit": "danger"
+                  },
+                  "confirm": {
+                    "lit": "They go back to level 0, and their reward roles are taken back."
+                  },
+                  "submit": {
+                    "lit": "Reset XP"
+                  }
+                },
+                "c": [
+                  {
+                    "t": "Text",
+                    "p": {
+                      "title": {
+                        "lit": true
+                      }
+                    },
+                    "c": [
+                      {
+                        "lit": "Reset "
+                      },
+                      {
+                        "row": [
+                          "name"
+                        ]
+                      },
+                      {
+                        "lit": "'s XP?"
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        }
+      ]
+    }
+  },
+  "access": {
+    "data": {
+      "leveling_admin": "guildAdmin",
+      "leveling_board": "member"
+    },
+    "methods": {
+      "leveling_reward": "guildAdmin",
+      "leveling_settings": "guildAdmin",
+      "leveling_xp": "guildAdmin"
+    }
+  },
+  "empty": {
+    "leveling_admin": {
+      "announce": true,
+      "announceLevels": "every",
+      "message": "🎉 {user} reached **level {level}**!",
+      "cooldown": 60000,
+      "xpMin": 15,
+      "xpMax": 25,
+      "rewardMode": "stack",
+      "bonusRoles": [],
+      "bonusMultiplier": 2,
+      "ignoredChannels": [],
+      "ignoredRoles": [],
+      "members": 0,
+      "active_week": 0,
+      "left_kept": 0,
+      "can_reset": false,
+      "can_edit": false,
+      "full": false,
+      "can_recheck": false
+    },
+    "leveling_board": {
+      "has_xp": false,
+      "rewards": [],
+      "rows": [],
+      "total": 0
+    }
+  },
+  "answers": [
+    {
+      "name": "leveling_board",
+      "args": {
+        "view": "card"
+      },
+      "value": {
+        "user_id": "300000000000000001",
+        "name": "Ada",
+        "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
+        "has_xp": true,
+        "level": 22,
+        "xp": 32505,
+        "into": 2200,
+        "needed": 3620,
+        "progress_label": "Level 22 to 23",
+        "how_line": "Each message earns 15 to 25 XP, at most once a minute. Members with a bonus role earn 2 times as much. Messages in some channels earn none.",
+        "rank_label": "#21",
+        "rank_line": "of 340 members",
+        "next_line": "Next reward: Keeper of the Ancient Scrolls… at level 35.",
+        "rewards_line": "Members keep every reward role they reach.",
+        "rewards": [
+          {
+            "id": 1,
+            "level": 1,
+            "role_id": "400000000000000011",
+            "reached": 120,
+            "tag": "Reached",
+            "tone": "success"
+          },
+          {
+            "id": 5,
+            "level": 5,
+            "role_id": "400000000000000012",
+            "reached": 73,
+            "tag": "Reached",
+            "tone": "success"
+          },
+          {
+            "id": 10,
+            "level": 10,
+            "role_id": "400000000000000013",
+            "reached": 51,
+            "tag": "Reached",
+            "tone": "success"
+          },
+          {
+            "id": 20,
+            "level": 20,
+            "role_id": "400000000000000014",
+            "reached": 26,
+            "tag": "Reached",
+            "tone": "success"
+          },
+          {
+            "id": 35,
+            "level": 35,
+            "role_id": "400000000000000015",
+            "reached": 3,
+            "tag": "13 levels to go",
+            "tone": "muted"
+          },
+          {
+            "id": 50,
+            "level": 50,
+            "role_id": "400000000000000016",
+            "reached": 0,
+            "tag": "28 levels to go",
+            "tone": "muted"
+          }
+        ]
+      },
+      "mentions": {
+        "roles": {
+          "400000000000000011": {
+            "name": "Newcomer",
+            "color": 9807270
+          },
+          "400000000000000012": {
+            "name": "Regular",
+            "color": 3447003
+          },
+          "400000000000000013": {
+            "name": "Active",
+            "color": 3066993
+          },
+          "400000000000000014": {
+            "name": "Veteran",
+            "color": 15105570
+          },
+          "400000000000000015": {
+            "name": "Keeper of the Ancient Scrolls and Very Long Role Names",
+            "color": 10181046
+          },
+          "400000000000000016": {
+            "name": "Hall of Fame",
+            "color": 15844367
+          }
+        }
+      }
+    },
+    {
+      "name": "leveling_board",
+      "args": {
+        "limit": 25,
+        "page": 1,
+        "view": "top"
+      },
+      "value": {
+        "rows": [
+          {
+            "id": "600000000000000007",
+            "user_id": "600000000000000007",
+            "place": 1,
+            "place_label": "#1",
+            "name": "Lena Costa",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
+            "level": 37,
+            "xp": 121887,
+            "into": 3857,
+            "needed": 8795,
+            "progress_label": "Level 37 to 38",
+            "next_line": "Next reward: Hall of Fame at level 50."
+          },
+          {
+            "id": "600000000000000008",
+            "user_id": "600000000000000008",
+            "place": 2,
+            "place_label": "#2",
+            "name": "Sam Haddad",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
+            "level": 36,
+            "xp": 113429,
+            "into": 3779,
+            "needed": 8380,
+            "progress_label": "Level 36 to 37",
+            "next_line": "Next reward: Hall of Fame at level 50."
+          },
+          {
+            "id": "600000000000000009",
+            "user_id": "600000000000000009",
+            "place": 3,
+            "place_label": "#3",
+            "name": "Ines Duarte",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
+            "level": 35,
+            "xp": 105647,
+            "into": 3972,
+            "needed": 7975,
+            "progress_label": "Level 35 to 36",
+            "next_line": "Next reward: Hall of Fame at level 50."
+          },
+          {
+            "id": "600000000000000010",
+            "user_id": "600000000000000010",
+            "place": 4,
+            "place_label": "#4",
+            "name": "Omar Okafor",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
+            "level": 34,
+            "xp": 98403,
+            "into": 4308,
+            "needed": 7580,
+            "progress_label": "Level 34 to 35",
+            "next_line": "Next reward: Keeper of the Ancient Scrolls… at level 35."
+          },
+          {
+            "id": "600000000000000011",
+            "user_id": "600000000000000011",
+            "place": 5,
+            "place_label": "#5",
+            "name": "Yuki Tanaka",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
+            "level": 33,
+            "xp": 91565,
+            "into": 4665,
+            "needed": 7195,
+            "progress_label": "Level 33 to 34",
+            "next_line": "Next reward: Keeper of the Ancient Scrolls… at level 35."
+          },
+          {
+            "id": "600000000000000012",
+            "user_id": "600000000000000012",
+            "place": 6,
+            "place_label": "#6",
+            "name": "Zara Ivanova",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
+            "level": 32,
+            "xp": 85291,
+            "into": 5211,
+            "needed": 6820,
+            "progress_label": "Level 32 to 33",
+            "next_line": "Next reward: Keeper of the Ancient Scrolls… at level 35."
+          },
+          {
+            "id": "600000000000000013",
+            "user_id": "600000000000000013",
+            "place": 7,
+            "place_label": "#7",
+            "name": "Leo Berg",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
+            "level": 31,
+            "xp": 79452,
+            "into": 5827,
+            "needed": 6455,
+            "progress_label": "Level 31 to 32",
+            "next_line": "Next reward: Keeper of the Ancient Scrolls… at level 35."
+          },
+          {
+            "id": "600000000000000014",
+            "user_id": "600000000000000014",
+            "place": 8,
+            "place_label": "#8",
+            "name": "Maya Weiss",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
+            "level": 31,
+            "xp": 73922,
+            "into": 297,
+            "needed": 6455,
+            "progress_label": "Level 31 to 32",
+            "next_line": "Next reward: Keeper of the Ancient Scrolls… at level 35."
+          },
+          {
+            "id": "600000000000000015",
+            "user_id": "600000000000000015",
+            "place": 9,
+            "place_label": "#9",
+            "name": "Finn Silva",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
+            "level": 30,
+            "xp": 68865,
+            "into": 1340,
+            "needed": 6100,
+            "progress_label": "Level 30 to 31",
+            "next_line": "Next reward: Keeper of the Ancient Scrolls… at level 35."
+          },
+          {
+            "id": "600000000000000016",
+            "user_id": "600000000000000016",
+            "place": 10,
+            "place_label": "#10",
+            "name": "Aria Quinn",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
+            "level": 29,
+            "xp": 64062,
+            "into": 2292,
+            "needed": 5755,
+            "progress_label": "Level 29 to 30",
+            "next_line": "Next reward: Keeper of the Ancient Scrolls… at level 35."
+          },
+          {
+            "id": "600000000000000017",
+            "user_id": "600000000000000017",
+            "place": 11,
+            "place_label": "#11",
+            "name": "Ravi Park",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
+            "level": 28,
+            "xp": 59684,
+            "into": 3334,
+            "needed": 5420,
+            "progress_label": "Level 28 to 29",
+            "next_line": "Next reward: Keeper of the Ancient Scrolls… at level 35."
+          },
+          {
+            "id": "500000000000000001",
+            "user_id": "500000000000000001",
+            "place": 12,
+            "place_label": "#12",
+            "name": "Bartholomew the Exceedingly Long-Named Night Shift Raid Leader of the Eastern Servers and Keeper…",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
+            "level": 27,
+            "xp": 55610,
+            "into": 4355,
+            "needed": 5095,
+            "progress_label": "Level 27 to 28",
+            "next_line": "Next reward: Keeper of the Ancient Scrolls… at level 35."
+          },
+          {
+            "id": "600000000000000018",
+            "user_id": "600000000000000018",
+            "place": 13,
+            "place_label": "#13",
+            "name": "Sofia Moreau",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
+            "level": 27,
+            "xp": 55610,
+            "into": 4355,
+            "needed": 5095,
+            "progress_label": "Level 27 to 28",
+            "next_line": "Next reward: Keeper of the Ancient Scrolls… at level 35."
+          },
+          {
+            "id": "600000000000000019",
+            "user_id": "600000000000000019",
+            "place": 14,
+            "place_label": "#14",
+            "name": "Eli Abebe",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
+            "level": 27,
+            "xp": 51722,
+            "into": 467,
+            "needed": 5095,
+            "progress_label": "Level 27 to 28",
+            "next_line": "Next reward: Keeper of the Ancient Scrolls… at level 35."
+          },
+          {
+            "id": "600000000000000020",
+            "user_id": "600000000000000020",
+            "place": 15,
+            "place_label": "#15",
+            "name": "Mika Novak",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
+            "level": 26,
+            "xp": 48195,
+            "into": 1720,
+            "needed": 4780,
+            "progress_label": "Level 26 to 27",
+            "next_line": "Next reward: Keeper of the Ancient Scrolls… at level 35."
+          },
+          {
+            "id": "600000000000000021",
+            "user_id": "600000000000000021",
+            "place": 16,
+            "place_label": "#16",
+            "name": "Rowan Kaur",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
+            "level": 25,
+            "xp": 44817,
+            "into": 2817,
+            "needed": 4475,
+            "progress_label": "Level 25 to 26",
+            "next_line": "Next reward: Keeper of the Ancient Scrolls… at level 35."
+          },
+          {
+            "id": "600000000000000022",
+            "user_id": "600000000000000022",
+            "place": 17,
+            "place_label": "#17",
+            "name": "Noor Lin",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
+            "level": 24,
+            "xp": 41764,
+            "into": 3944,
+            "needed": 4180,
+            "progress_label": "Level 24 to 25",
+            "next_line": "Next reward: Keeper of the Ancient Scrolls… at level 35."
+          },
+          {
+            "id": "600000000000000023",
+            "user_id": "600000000000000023",
+            "place": 18,
+            "place_label": "#18",
+            "name": "Kai Rossi",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
+            "level": 24,
+            "xp": 38925,
+            "into": 1105,
+            "needed": 4180,
+            "progress_label": "Level 24 to 25",
+            "next_line": "Next reward: Keeper of the Ancient Scrolls… at level 35."
+          },
+          {
+            "id": "600000000000000024",
+            "user_id": "600000000000000024",
+            "place": 19,
+            "place_label": "#19",
+            "name": "Jun Costa",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
+            "level": 23,
+            "xp": 36187,
+            "into": 2262,
+            "needed": 3895,
+            "progress_label": "Level 23 to 24",
+            "next_line": "Next reward: Keeper of the Ancient Scrolls… at level 35."
+          },
+          {
+            "id": "600000000000000025",
+            "user_id": "600000000000000025",
+            "place": 20,
+            "place_label": "#20",
+            "name": "Priya Haddad",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
+            "level": 22,
+            "xp": 33730,
+            "into": 3425,
+            "needed": 3620,
+            "progress_label": "Level 22 to 23",
+            "next_line": "Next reward: Keeper of the Ancient Scrolls… at level 35."
+          },
+          {
+            "id": "300000000000000001",
+            "user_id": "300000000000000001",
+            "place": 21,
+            "place_label": "#21",
+            "name": "Ada",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
+            "level": 22,
+            "xp": 32505,
+            "into": 2200,
+            "needed": 3620,
+            "progress_label": "Level 22 to 23",
+            "next_line": "Next reward: Keeper of the Ancient Scrolls… at level 35."
+          },
+          {
+            "id": "600000000000000026",
+            "user_id": "600000000000000026",
+            "place": 22,
+            "place_label": "#22",
+            "name": "Theo Duarte",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
+            "level": 22,
+            "xp": 31445,
+            "into": 1140,
+            "needed": 3620,
+            "progress_label": "Level 22 to 23",
+            "next_line": "Next reward: Keeper of the Ancient Scrolls… at level 35."
+          },
+          {
+            "id": "500000000000000002",
+            "user_id": "500000000000000002",
+            "place": 23,
+            "place_label": "#23",
+            "name": "日本の友達",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
+            "level": 21,
+            "xp": 29224,
+            "into": 2274,
+            "needed": 3355,
+            "progress_label": "Level 21 to 22",
+            "next_line": "Next reward: Keeper of the Ancient Scrolls… at level 35."
+          },
+          {
+            "id": "600000000000000027",
+            "user_id": "600000000000000027",
+            "place": 24,
+            "place_label": "#24",
+            "name": "Lena Okafor",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
+            "level": 21,
+            "xp": 29224,
+            "into": 2274,
+            "needed": 3355,
+            "progress_label": "Level 21 to 22",
+            "next_line": "Next reward: Keeper of the Ancient Scrolls… at level 35."
+          },
+          {
+            "id": "600000000000000028",
+            "user_id": "600000000000000028",
+            "place": 25,
+            "place_label": "#25",
+            "name": "Sam Tanaka",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
+            "level": 21,
+            "xp": 27248,
+            "into": 298,
+            "needed": 3355,
+            "progress_label": "Level 21 to 22",
+            "next_line": "Next reward: Keeper of the Ancient Scrolls… at level 35."
+          }
+        ],
+        "total": 340
+      }
+    },
+    {
+      "name": "leveling_admin",
+      "args": {
+        "view": "rewards"
+      },
+      "value": {
+        "can_edit": true,
+        "full": false,
+        "rewardMode": "stack",
+        "can_recheck": true,
+        "recheck_line": "Moved the bot's role or changed a reward role? Check everyone's reward roles again."
+      }
+    },
+    {
+      "name": "leveling_admin",
+      "args": {
+        "view": "stats"
+      },
+      "value": {
+        "members": 340,
+        "active_week": 290,
+        "left_kept": 12,
+        "reset_line": "352 members have XP now. That counts 12 who left the server.",
+        "can_reset": true
+      }
+    },
+    {
+      "name": "leveling_admin",
+      "args": {
+        "view": "settings"
+      },
+      "value": {
+        "announce": true,
+        "announceLevels": "every",
+        "message": "🎉 {user} reached **level {level}**!",
+        "cooldown": 60000,
+        "xpMin": 15,
+        "xpMax": 25,
+        "channel": "200000000000000002",
+        "rewardMode": "stack",
+        "bonusRoles": [
+          "400000000000000017"
+        ],
+        "bonusMultiplier": 2,
+        "ignoredChannels": [
+          "200000000000000003"
+        ],
+        "ignoredRoles": [],
+        "channels_line": "XP counts only in channels the bot is in. To count every message, the bot's owner picks All channels on the bot's page."
+      }
+    },
+    {
+      "name": "leveling_admin",
+      "args": {
+        "view": "preview",
+        "what": "messages"
+      },
+      "value": {
+        "preview": {
+          "content": "🎉 <@300000000000000001> reached **level 23**!"
+        }
+      },
+      "mentions": {
+        "users": {
+          "300000000000000001": "Ada"
+        }
+      }
+    },
+    {
+      "name": "leveling_board",
+      "args": {
+        "limit": 25,
+        "page": 2,
+        "view": "top"
+      },
+      "value": {
+        "rows": [
+          {
+            "id": "600000000000000029",
+            "user_id": "600000000000000029",
+            "place": 26,
+            "place_label": "#26",
+            "name": "Ines Ivanova",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
+            "level": 20,
+            "xp": 25314,
+            "into": 1464,
+            "needed": 3100,
+            "progress_label": "Level 20 to 21",
+            "next_line": "Next reward: Keeper of the Ancient Scrolls… at level 35."
+          },
+          {
+            "id": "600000000000000030",
+            "user_id": "600000000000000030",
+            "place": 27,
+            "place_label": "#27",
+            "name": "Omar Berg",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
+            "level": 19,
+            "xp": 23607,
+            "into": 2612,
+            "needed": 2855,
+            "progress_label": "Level 19 to 20",
+            "next_line": "Next reward: Veteran at level 20."
+          },
+          {
+            "id": "600000000000000031",
+            "user_id": "600000000000000031",
+            "place": 28,
+            "place_label": "#28",
+            "name": "Yuki Weiss",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
+            "level": 19,
+            "xp": 22019,
+            "into": 1024,
+            "needed": 2855,
+            "progress_label": "Level 19 to 20",
+            "next_line": "Next reward: Veteran at level 20."
+          },
+          {
+            "id": "600000000000000032",
+            "user_id": "600000000000000032",
+            "place": 29,
+            "place_label": "#29",
+            "name": "Zara Silva",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
+            "level": 18,
+            "xp": 20447,
+            "into": 2072,
+            "needed": 2620,
+            "progress_label": "Level 18 to 19",
+            "next_line": "Next reward: Veteran at level 20."
+          },
+          {
+            "id": "600000000000000033",
+            "user_id": "600000000000000033",
+            "place": 30,
+            "place_label": "#30",
+            "name": "Leo Quinn",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
+            "level": 18,
+            "xp": 19076,
+            "into": 701,
+            "needed": 2620,
+            "progress_label": "Level 18 to 19",
+            "next_line": "Next reward: Veteran at level 20."
+          },
+          {
+            "id": "600000000000000034",
+            "user_id": "600000000000000034",
+            "place": 31,
+            "place_label": "#31",
+            "name": "Maya Park",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
+            "level": 17,
+            "xp": 17801,
+            "into": 1821,
+            "needed": 2395,
+            "progress_label": "Level 17 to 18",
+            "next_line": "Next reward: Veteran at level 20."
+          },
+          {
+            "id": "600000000000000035",
+            "user_id": "600000000000000035",
+            "place": 32,
+            "place_label": "#32",
+            "name": "Finn Moreau",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
+            "level": 17,
+            "xp": 16521,
+            "into": 541,
+            "needed": 2395,
+            "progress_label": "Level 17 to 18",
+            "next_line": "Next reward: Veteran at level 20."
+          },
+          {
+            "id": "500000000000000003",
+            "user_id": "500000000000000003",
+            "place": 33,
+            "place_label": "#33",
+            "name": "✨ starlight ✨",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
+            "level": 16,
+            "xp": 15421,
+            "into": 1621,
+            "needed": 2180,
+            "progress_label": "Level 16 to 17",
+            "next_line": "Next reward: Veteran at level 20."
+          },
+          {
+            "id": "600000000000000036",
+            "user_id": "600000000000000036",
+            "place": 34,
+            "place_label": "#34",
+            "name": "Aria Abebe",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
+            "level": 16,
+            "xp": 15421,
+            "into": 1621,
+            "needed": 2180,
+            "progress_label": "Level 16 to 17",
+            "next_line": "Next reward: Veteran at level 20."
+          },
+          {
+            "id": "600000000000000037",
+            "user_id": "600000000000000037",
+            "place": 35,
+            "place_label": "#35",
+            "name": "Ravi Novak",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
+            "level": 16,
+            "xp": 14303,
+            "into": 503,
+            "needed": 2180,
+            "progress_label": "Level 16 to 17",
+            "next_line": "Next reward: Veteran at level 20."
+          },
+          {
+            "id": "600000000000000038",
+            "user_id": "600000000000000038",
+            "place": 36,
+            "place_label": "#36",
+            "name": "Sofia Kaur",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
+            "level": 15,
+            "xp": 13355,
+            "into": 1530,
+            "needed": 1975,
+            "progress_label": "Level 15 to 16",
+            "next_line": "Next reward: Veteran at level 20."
+          },
+          {
+            "id": "600000000000000039",
+            "user_id": "600000000000000039",
+            "place": 37,
+            "place_label": "#37",
+            "name": "Eli Lin",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
+            "level": 15,
+            "xp": 12474,
+            "into": 649,
+            "needed": 1975,
+            "progress_label": "Level 15 to 16",
+            "next_line": "Next reward: Veteran at level 20."
+          },
+          {
+            "id": "600000000000000040",
+            "user_id": "600000000000000040",
+            "place": 38,
+            "place_label": "#38",
+            "name": "Mika Rossi",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
+            "level": 14,
+            "xp": 11560,
+            "into": 1515,
+            "needed": 1780,
+            "progress_label": "Level 14 to 15",
+            "next_line": "Next reward: Veteran at level 20."
+          },
+          {
+            "id": "600000000000000041",
+            "user_id": "600000000000000041",
+            "place": 39,
+            "place_label": "#39",
+            "name": "Rowan Costa",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
+            "level": 14,
+            "xp": 10802,
+            "into": 757,
+            "needed": 1780,
+            "progress_label": "Level 14 to 15",
+            "next_line": "Next reward: Veteran at level 20."
+          },
+          {
+            "id": "600000000000000042",
+            "user_id": "600000000000000042",
+            "place": 40,
+            "place_label": "#40",
+            "name": "Noor Haddad",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
+            "level": 13,
+            "xp": 10002,
+            "into": 1552,
+            "needed": 1595,
+            "progress_label": "Level 13 to 14",
+            "next_line": "Next reward: Veteran at level 20."
+          },
+          {
+            "id": "600000000000000043",
+            "user_id": "600000000000000043",
+            "place": 41,
+            "place_label": "#41",
+            "name": "Kai Duarte",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
+            "level": 13,
+            "xp": 9349,
+            "into": 899,
+            "needed": 1595,
+            "progress_label": "Level 13 to 14",
+            "next_line": "Next reward: Veteran at level 20."
+          },
+          {
+            "id": "600000000000000044",
+            "user_id": "600000000000000044",
+            "place": 42,
+            "place_label": "#42",
+            "name": "Jun Okafor",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
+            "level": 13,
+            "xp": 8745,
+            "into": 295,
+            "needed": 1595,
+            "progress_label": "Level 13 to 14",
+            "next_line": "Next reward: Veteran at level 20."
+          },
+          {
+            "id": "500000000000000004",
+            "user_id": "500000000000000004",
+            "place": 43,
+            "place_label": "#43",
+            "name": "evileman",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
+            "level": 12,
+            "xp": 8087,
+            "into": 1057,
+            "needed": 1420,
+            "progress_label": "Level 12 to 13",
+            "next_line": "Next reward: Veteran at level 20."
+          },
+          {
+            "id": "600000000000000045",
+            "user_id": "600000000000000045",
+            "place": 44,
+            "place_label": "#44",
+            "name": "Priya Tanaka",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
+            "level": 12,
+            "xp": 8087,
+            "into": 1057,
+            "needed": 1420,
+            "progress_label": "Level 12 to 13",
+            "next_line": "Next reward: Veteran at level 20."
+          },
+          {
+            "id": "600000000000000046",
+            "user_id": "600000000000000046",
+            "place": 45,
+            "place_label": "#45",
+            "name": "Theo Ivanova",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
+            "level": 12,
+            "xp": 7568,
+            "into": 538,
+            "needed": 1420,
+            "progress_label": "Level 12 to 13",
+            "next_line": "Next reward: Veteran at level 20."
+          },
+          {
+            "id": "600000000000000047",
+            "user_id": "600000000000000047",
+            "place": 46,
+            "place_label": "#46",
+            "name": "Lena Berg",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
+            "level": 12,
+            "xp": 7087,
+            "into": 57,
+            "needed": 1420,
+            "progress_label": "Level 12 to 13",
+            "next_line": "Next reward: Veteran at level 20."
+          },
+          {
+            "id": "600000000000000048",
+            "user_id": "600000000000000048",
+            "place": 47,
+            "place_label": "#47",
+            "name": "Sam Weiss",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
+            "level": 11,
+            "xp": 6544,
+            "into": 769,
+            "needed": 1255,
+            "progress_label": "Level 11 to 12",
+            "next_line": "Next reward: Veteran at level 20."
+          },
+          {
+            "id": "600000000000000049",
+            "user_id": "600000000000000049",
+            "place": 48,
+            "place_label": "#48",
+            "name": "Ines Silva",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
+            "level": 11,
+            "xp": 6132,
+            "into": 357,
+            "needed": 1255,
+            "progress_label": "Level 11 to 12",
+            "next_line": "Next reward: Veteran at level 20."
+          },
+          {
+            "id": "600000000000000050",
+            "user_id": "600000000000000050",
+            "place": 49,
+            "place_label": "#49",
+            "name": "Omar Quinn",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
+            "level": 10,
+            "xp": 5654,
+            "into": 979,
+            "needed": 1100,
+            "progress_label": "Level 10 to 11",
+            "next_line": "Next reward: Veteran at level 20."
+          },
+          {
+            "id": "600000000000000051",
+            "user_id": "600000000000000051",
+            "place": 50,
+            "place_label": "#50",
+            "name": "Yuki Park",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
+            "level": 10,
+            "xp": 5302,
+            "into": 627,
+            "needed": 1100,
+            "progress_label": "Level 10 to 11",
+            "next_line": "Next reward: Veteran at level 20."
+          }
+        ],
+        "total": 340
+      }
+    },
+    {
+      "name": "leveling_board",
+      "args": {
+        "limit": 25,
+        "page": 1,
+        "q": "mika",
+        "view": "top"
+      },
+      "value": {
+        "rows": [
+          {
+            "id": "600000000000000020",
+            "user_id": "600000000000000020",
+            "place": 15,
+            "place_label": "#15",
+            "name": "Mika Novak",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
+            "level": 26,
+            "xp": 48195,
+            "into": 1720,
+            "needed": 4780,
+            "progress_label": "Level 26 to 27",
+            "next_line": "Next reward: Keeper of the Ancient Scrolls… at level 35."
+          },
+          {
+            "id": "600000000000000040",
+            "user_id": "600000000000000040",
+            "place": 38,
+            "place_label": "#38",
+            "name": "Mika Rossi",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
+            "level": 14,
+            "xp": 11560,
+            "into": 1515,
+            "needed": 1780,
+            "progress_label": "Level 14 to 15",
+            "next_line": "Next reward: Veteran at level 20."
+          },
+          {
+            "id": "600000000000000060",
+            "user_id": "600000000000000060",
+            "place": 60,
+            "place_label": "#60",
+            "name": "Mika Duarte",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
+            "level": 7,
+            "xp": 2850,
+            "into": 645,
+            "needed": 695,
+            "progress_label": "Level 7 to 8",
+            "next_line": "Next reward: Active at level 10."
+          },
+          {
+            "id": "600000000000000080",
+            "user_id": "600000000000000080",
+            "place": 81,
+            "place_label": "#81",
+            "name": "Mika Ivanova",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
+            "level": 3,
+            "xp": 713,
+            "into": 238,
+            "needed": 295,
+            "progress_label": "Level 3 to 4",
+            "next_line": "Next reward: Regular at level 5."
+          },
+          {
+            "id": "600000000000000100",
+            "user_id": "600000000000000100",
+            "place": 105,
+            "place_label": "#105",
+            "name": "Mika Silva",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
+            "level": 1,
+            "xp": 173,
+            "into": 73,
+            "needed": 155,
+            "progress_label": "Level 1 to 2",
+            "next_line": "Next reward: Regular at level 5."
+          },
+          {
+            "id": "600000000000000120",
+            "user_id": "600000000000000120",
+            "place": 114,
+            "place_label": "#114",
+            "name": "Mika Moreau",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
+            "level": 1,
+            "xp": 113,
+            "into": 13,
+            "needed": 155,
+            "progress_label": "Level 1 to 2",
+            "next_line": "Next reward: Regular at level 5."
+          },
+          {
+            "id": "600000000000000220",
+            "user_id": "600000000000000220",
+            "place": 139,
+            "place_label": "#139",
+            "name": "Mika Quinn",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
+            "level": 0,
+            "xp": 89,
+            "into": 89,
+            "needed": 100,
+            "progress_label": "Level 0 to 1",
+            "next_line": "Next reward: Newcomer at level 1."
+          },
+          {
+            "id": "600000000000000280",
+            "user_id": "600000000000000280",
+            "place": 166,
+            "place_label": "#166",
+            "name": "Mika Haddad",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
+            "level": 0,
+            "xp": 78,
+            "into": 78,
+            "needed": 100,
+            "progress_label": "Level 0 to 1",
+            "next_line": "Next reward: Newcomer at level 1."
+          },
+          {
+            "id": "600000000000000180",
+            "user_id": "600000000000000180",
+            "place": 196,
+            "place_label": "#196",
+            "name": "Mika Okafor",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
+            "level": 0,
+            "xp": 65,
+            "into": 65,
+            "needed": 100,
+            "progress_label": "Level 0 to 1",
+            "next_line": "Next reward: Newcomer at level 1."
+          },
+          {
+            "id": "600000000000000240",
+            "user_id": "600000000000000240",
+            "place": 222,
+            "place_label": "#222",
+            "name": "Mika Abebe",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
+            "level": 0,
+            "xp": 53,
+            "into": 53,
+            "needed": 100,
+            "progress_label": "Level 0 to 1",
+            "next_line": "Next reward: Newcomer at level 1."
+          },
+          {
+            "id": "600000000000000140",
+            "user_id": "600000000000000140",
+            "place": 235,
+            "place_label": "#235",
+            "name": "Mika Kaur",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
+            "level": 0,
+            "xp": 48,
+            "into": 48,
+            "needed": 100,
+            "progress_label": "Level 0 to 1",
+            "next_line": "Next reward: Newcomer at level 1."
+          },
+          {
+            "id": "600000000000000300",
+            "user_id": "600000000000000300",
+            "place": 250,
+            "place_label": "#250",
+            "name": "Mika Tanaka",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
+            "level": 0,
+            "xp": 42,
+            "into": 42,
+            "needed": 100,
+            "progress_label": "Level 0 to 1",
+            "next_line": "Next reward: Newcomer at level 1."
+          },
+          {
+            "id": "600000000000000200",
+            "user_id": "600000000000000200",
+            "place": 282,
+            "place_label": "#282",
+            "name": "Mika Berg",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
+            "level": 0,
+            "xp": 28,
+            "into": 28,
+            "needed": 100,
+            "progress_label": "Level 0 to 1",
+            "next_line": "Next reward: Newcomer at level 1."
+          },
+          {
+            "id": "600000000000000260",
+            "user_id": "600000000000000260",
+            "place": 305,
+            "place_label": "#305",
+            "name": "Mika Lin",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
+            "level": 0,
+            "xp": 17,
+            "into": 17,
+            "needed": 100,
+            "progress_label": "Level 0 to 1",
+            "next_line": "Next reward: Newcomer at level 1."
+          },
+          {
+            "id": "600000000000000160",
+            "user_id": "600000000000000160",
+            "place": 311,
+            "place_label": "#311",
+            "name": "Mika Costa",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
+            "level": 0,
+            "xp": 15,
+            "into": 15,
+            "needed": 100,
+            "progress_label": "Level 0 to 1",
+            "next_line": "Next reward: Newcomer at level 1."
+          },
+          {
+            "id": "600000000000000320",
+            "user_id": "600000000000000320",
+            "place": 338,
+            "place_label": "#338",
+            "name": "Mika Weiss",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
+            "level": 0,
+            "xp": 15,
+            "into": 15,
+            "needed": 100,
+            "progress_label": "Level 0 to 1",
+            "next_line": "Next reward: Newcomer at level 1."
+          }
+        ],
+        "total": 16
+      }
+    },
+    {
+      "name": "leveling_admin",
+      "args": {
+        "member": "600000000000000007",
+        "view": "member"
+      },
+      "value": {
+        "last_at": 1795033075683
+      }
+    },
+    {
+      "name": "leveling_admin",
+      "args": {
+        "member": "600000000000000008",
+        "view": "member"
+      },
+      "value": {
+        "last_at": 1795033067764
+      }
+    },
+    {
+      "name": "leveling_admin",
+      "args": {
+        "member": "600000000000000009",
+        "view": "member"
+      },
+      "value": {}
+    },
+    {
+      "name": "leveling_admin",
+      "args": {
+        "member": "600000000000000010",
+        "view": "member"
+      },
+      "value": {
+        "last_at": 1795033051926
+      }
+    },
+    {
+      "name": "leveling_admin",
+      "args": {
+        "member": "600000000000000011",
+        "view": "member"
+      },
+      "value": {
+        "last_at": 1795033044007
+      }
+    },
+    {
+      "name": "leveling_admin",
+      "args": {
+        "member": "600000000000000012",
+        "view": "member"
+      },
+      "value": {
+        "last_at": 1795033036088
+      }
+    },
+    {
+      "name": "leveling_admin",
+      "args": {
+        "member": "600000000000000013",
+        "view": "member"
+      },
+      "value": {
+        "last_at": 1795033028169
+      }
+    },
+    {
+      "name": "leveling_admin",
+      "args": {
+        "member": "600000000000000014",
+        "view": "member"
+      },
+      "value": {
+        "last_at": 1795033020250
+      }
+    },
+    {
+      "name": "leveling_admin",
+      "args": {
+        "member": "600000000000000015",
+        "view": "member"
+      },
+      "value": {
+        "last_at": 1795033012331
+      }
+    },
+    {
+      "name": "leveling_admin",
+      "args": {
+        "member": "600000000000000016",
+        "view": "member"
+      },
+      "value": {
+        "last_at": 1795033004412
+      }
+    },
+    {
+      "name": "leveling_admin",
+      "args": {
+        "member": "600000000000000017",
+        "view": "member"
+      },
+      "value": {
+        "last_at": 1795032996493
+      }
+    },
+    {
+      "name": "leveling_admin",
+      "args": {
+        "member": "500000000000000001",
+        "view": "member"
+      },
+      "value": {
+        "last_at": 1795033115278
+      }
+    },
+    {
+      "name": "leveling_admin",
+      "args": {
+        "member": "600000000000000018",
+        "view": "member"
+      },
+      "value": {}
+    },
+    {
+      "name": "leveling_admin",
+      "args": {
+        "member": "600000000000000019",
+        "view": "member"
+      },
+      "value": {
+        "last_at": 1795032980655
+      }
+    },
+    {
+      "name": "leveling_admin",
+      "args": {
+        "member": "600000000000000020",
+        "view": "member"
+      },
+      "value": {
+        "last_at": 1795032972736
+      }
+    },
+    {
+      "name": "leveling_admin",
+      "args": {
+        "member": "600000000000000021",
+        "view": "member"
+      },
+      "value": {
+        "last_at": 1795032964817
+      }
+    },
+    {
+      "name": "leveling_admin",
+      "args": {
+        "member": "600000000000000022",
+        "view": "member"
+      },
+      "value": {
+        "last_at": 1795032956898
+      }
+    },
+    {
+      "name": "leveling_admin",
+      "args": {
+        "member": "600000000000000023",
+        "view": "member"
+      },
+      "value": {
+        "flags_line": "They had a no-XP role at their last message, so it earned nothing."
+      }
+    },
+    {
+      "name": "leveling_admin",
+      "args": {
+        "member": "600000000000000024",
+        "view": "member"
+      },
+      "value": {
+        "last_at": 1795032941060
+      }
+    },
+    {
+      "name": "leveling_admin",
+      "args": {
+        "member": "600000000000000025",
+        "view": "member"
+      },
+      "value": {
+        "last_at": 1795032933141
+      }
+    },
+    {
+      "name": "leveling_admin",
+      "args": {
+        "member": "300000000000000001",
+        "view": "member"
+      },
+      "value": {
+        "last_at": 1795032951116
+      }
+    },
+    {
+      "name": "leveling_admin",
+      "args": {
+        "member": "600000000000000026",
+        "view": "member"
+      },
+      "value": {
+        "last_at": 1795032925222
+      }
+    },
+    {
+      "name": "leveling_admin",
+      "args": {
+        "member": "500000000000000002",
+        "view": "member"
+      },
+      "value": {
+        "last_at": 1795033107359
+      }
+    },
+    {
+      "name": "leveling_admin",
+      "args": {
+        "member": "600000000000000027",
+        "view": "member"
+      },
+      "value": {}
+    },
+    {
+      "name": "leveling_admin",
+      "args": {
+        "member": "600000000000000028",
+        "view": "member"
+      },
+      "value": {
+        "last_at": 1795032909384
+      }
+    },
+    {
+      "name": "leveling_admin",
+      "args": {
+        "member": "600000000000000029",
+        "view": "member"
+      },
+      "value": {
+        "last_at": 1795032901465
+      }
+    },
+    {
+      "name": "leveling_admin",
+      "args": {
+        "member": "600000000000000030",
+        "view": "member"
+      },
+      "value": {
+        "last_at": 1795032893546
+      }
+    },
+    {
+      "name": "leveling_admin",
+      "args": {
+        "member": "600000000000000031",
+        "view": "member"
+      },
+      "value": {
+        "last_at": 1795032885627
+      }
+    },
+    {
+      "name": "leveling_admin",
+      "args": {
+        "member": "600000000000000032",
+        "view": "member"
+      },
+      "value": {
+        "last_at": 1795032877708
+      }
+    },
+    {
+      "name": "leveling_admin",
+      "args": {
+        "member": "600000000000000033",
+        "view": "member"
+      },
+      "value": {
+        "last_at": 1795032869789
+      }
+    },
+    {
+      "name": "leveling_admin",
+      "args": {
+        "member": "600000000000000034",
+        "view": "member"
+      },
+      "value": {
+        "last_at": 1795032861870
+      }
+    },
+    {
+      "name": "leveling_admin",
+      "args": {
+        "member": "600000000000000035",
+        "view": "member"
+      },
+      "value": {
+        "last_at": 1795032853951
+      }
+    },
+    {
+      "name": "leveling_admin",
+      "args": {
+        "member": "500000000000000003",
+        "view": "member"
+      },
+      "value": {
+        "last_at": 1795033099440
+      }
+    },
+    {
+      "name": "leveling_admin",
+      "args": {
+        "member": "600000000000000036",
+        "view": "member"
+      },
+      "value": {}
+    },
+    {
+      "name": "leveling_admin",
+      "args": {
+        "member": "600000000000000037",
+        "view": "member"
+      },
+      "value": {
+        "last_at": 1795032838113
+      }
+    },
+    {
+      "name": "leveling_admin",
+      "args": {
+        "member": "600000000000000038",
+        "view": "member"
+      },
+      "value": {
+        "last_at": 1795032830194
+      }
+    },
+    {
+      "name": "leveling_admin",
+      "args": {
+        "member": "600000000000000039",
+        "view": "member"
+      },
+      "value": {
+        "last_at": 1795032822275
+      }
+    },
+    {
+      "name": "leveling_admin",
+      "args": {
+        "member": "600000000000000040",
+        "view": "member"
+      },
+      "value": {
+        "last_at": 1795032814356
+      }
+    },
+    {
+      "name": "leveling_admin",
+      "args": {
+        "member": "600000000000000041",
+        "view": "member"
+      },
+      "value": {
+        "last_at": 1795032806437
+      }
+    },
+    {
+      "name": "leveling_admin",
+      "args": {
+        "member": "600000000000000042",
+        "view": "member"
+      },
+      "value": {
+        "last_at": 1795032798518
+      }
+    },
+    {
+      "name": "leveling_admin",
+      "args": {
+        "member": "600000000000000043",
+        "view": "member"
+      },
+      "value": {
+        "last_at": 1795032790599
+      }
+    },
+    {
+      "name": "leveling_admin",
+      "args": {
+        "member": "600000000000000044",
+        "view": "member"
+      },
+      "value": {
+        "last_at": 1795032782680
+      }
+    },
+    {
+      "name": "leveling_admin",
+      "args": {
+        "member": "500000000000000004",
+        "view": "member"
+      },
+      "value": {
+        "last_at": 1795033091521
+      }
+    },
+    {
+      "name": "leveling_admin",
+      "args": {
+        "member": "600000000000000045",
+        "view": "member"
+      },
+      "value": {}
+    },
+    {
+      "name": "leveling_admin",
+      "args": {
+        "member": "600000000000000046",
+        "view": "member"
+      },
+      "value": {
+        "flags_line": "They had a no-XP role at their last message, so it earned nothing."
+      }
+    },
+    {
+      "name": "leveling_admin",
+      "args": {
+        "member": "600000000000000047",
+        "view": "member"
+      },
+      "value": {
+        "last_at": 1795032758923
+      }
+    },
+    {
+      "name": "leveling_admin",
+      "args": {
+        "member": "600000000000000048",
+        "view": "member"
+      },
+      "value": {
+        "last_at": 1795032751004
+      }
+    },
+    {
+      "name": "leveling_admin",
+      "args": {
+        "member": "600000000000000049",
+        "view": "member"
+      },
+      "value": {
+        "last_at": 1795032743085
+      }
+    },
+    {
+      "name": "leveling_admin",
+      "args": {
+        "member": "600000000000000050",
+        "view": "member"
+      },
+      "value": {
+        "last_at": 1795032735166
+      }
+    },
+    {
+      "name": "leveling_admin",
+      "args": {
+        "member": "600000000000000051",
+        "view": "member"
+      },
+      "value": {
+        "last_at": 1795032727247
+      }
+    },
+    {
+      "name": "leveling_admin",
+      "args": {
+        "member": "600000000000000060",
+        "view": "member"
+      },
+      "value": {
+        "last_at": 1795032655976
+      }
+    },
+    {
+      "name": "leveling_admin",
+      "args": {
+        "member": "600000000000000080",
+        "view": "member"
+      },
+      "value": {
+        "last_at": 1795032497596
+      }
+    },
+    {
+      "name": "leveling_admin",
+      "args": {
+        "member": "600000000000000100",
+        "view": "member"
+      },
+      "value": {
+        "last_at": 1795032339216
+      }
+    },
+    {
+      "name": "leveling_admin",
+      "args": {
+        "member": "600000000000000120",
+        "view": "member"
+      },
+      "value": {
+        "last_at": 1795032180836
+      }
+    },
+    {
+      "name": "leveling_admin",
+      "args": {
+        "member": "600000000000000220",
+        "view": "member"
+      },
+      "value": {
+        "last_at": 1795031388936
+      }
+    },
+    {
+      "name": "leveling_admin",
+      "args": {
+        "member": "600000000000000280",
+        "view": "member"
+      },
+      "value": {
+        "last_at": 1795030913796
+      }
+    },
+    {
+      "name": "leveling_admin",
+      "args": {
+        "member": "600000000000000180",
+        "view": "member"
+      },
+      "value": {}
+    },
+    {
+      "name": "leveling_admin",
+      "args": {
+        "member": "600000000000000240",
+        "view": "member"
+      },
+      "value": {
+        "last_at": 1795031230556
+      }
+    },
+    {
+      "name": "leveling_admin",
+      "args": {
+        "member": "600000000000000140",
+        "view": "member"
+      },
+      "value": {
+        "last_at": 1795032022456
+      }
+    },
+    {
+      "name": "leveling_admin",
+      "args": {
+        "member": "600000000000000300",
+        "view": "member"
+      },
+      "value": {
+        "last_at": 1795030755416
+      }
+    },
+    {
+      "name": "leveling_admin",
+      "args": {
+        "member": "600000000000000200",
+        "view": "member"
+      },
+      "value": {
+        "last_at": 1795031547316
+      }
+    },
+    {
+      "name": "leveling_admin",
+      "args": {
+        "member": "600000000000000260",
+        "view": "member"
+      },
+      "value": {
+        "last_at": 1795031072176
+      }
+    },
+    {
+      "name": "leveling_admin",
+      "args": {
+        "member": "600000000000000160",
+        "view": "member"
+      },
+      "value": {
+        "last_at": 1795031864076
+      }
+    },
+    {
+      "name": "leveling_admin",
+      "args": {
+        "member": "600000000000000320",
+        "view": "member"
+      },
+      "value": {
+        "last_at": 1795030597036
+      }
+    }
+  ],
+  "done": [
+    {
+      "method": "leveling_xp",
+      "args": {
+        "action": "give",
+        "amount": 500,
+        "target": "600000000000000007"
+      },
+      "done": "Lena Costa now has 122,387 XP. That's level 37."
+    },
+    {
+      "method": "leveling_xp",
+      "args": {
+        "action": "take",
+        "amount": 250,
+        "target": "600000000000000008"
+      },
+      "done": "Sam Haddad now has 113,179 XP. That's level 36."
+    },
+    {
+      "method": "leveling_xp",
+      "args": {
+        "amount": 1300,
+        "change": "set",
+        "leveling_member": "300000000000000002"
+      },
+      "done": "Bo now has 1,300 XP. That's level 5."
+    },
+    {
+      "method": "leveling_xp",
+      "args": {
+        "action": "reset",
+        "target": "600000000000000008"
+      },
+      "done": "Sam Haddad now has 0 XP. That's level 0."
+    },
+    {
+      "method": "leveling_reward",
+      "args": {
+        "action": "add",
+        "level": 15,
+        "leveling_role": "400000000000000018"
+      },
+      "done": "Level 15 gives Night Owl now. Members past it are updated at about 20 roles a minute. The bot's role must stay above it in Server Settings > Roles."
+    },
+    {
+      "method": "leveling_reward",
+      "args": {
+        "action": "change",
+        "level": 10,
+        "leveling_role": "400000000000000019"
+      },
+      "done": "Level 10 gives Chatterbox now. Members past it are updated at about 20 roles a minute. The bot's role must stay above it in Server Settings > Roles."
+    },
+    {
+      "method": "leveling_reward",
+      "args": {
+        "action": "remove",
+        "level": 1
+      },
+      "done": "Level 1 gives no role now. Members past it are updated at about 20 roles a minute."
+    },
+    {
+      "method": "leveling_settings",
+      "args": {
+        "bonusMultiplier": 2,
+        "leveling_bonusRoles": [
+          "400000000000000017"
+        ],
+        "leveling_cooldown": 60000,
+        "leveling_ignoredChannels": [
+          "200000000000000003"
+        ],
+        "leveling_ignoredRoles": [],
+        "what": "earning",
+        "xpMax": 30,
+        "xpMin": 20
+      },
+      "done": "Saved."
+    },
+    {
+      "method": "leveling_settings",
+      "args": {
+        "announceLevels": "five",
+        "leveling_channel": "200000000000000002",
+        "message": "GG {user}, you reached level {level}!",
+        "what": "messages"
+      },
+      "done": "Saved."
+    },
+    {
+      "method": "leveling_settings",
+      "args": {
+        "announce": false,
+        "what": "announce"
+      },
+      "done": "Level-up messages are off."
+    },
+    {
+      "method": "leveling_settings",
+      "args": {
+        "rewardMode": "replace",
+        "what": "rewards"
+      },
+      "done": "Saved. Members' reward roles are updated at about 20 role changes a minute."
+    },
+    {
+      "method": "leveling_settings",
+      "args": {
+        "what": "recheck"
+      },
+      "done": "Checking members now, about 20 role changes a minute."
+    },
+    {
+      "method": "leveling_xp",
+      "args": {
+        "action": "everyone"
+      },
+      "done": "351 members back to level 0. Reward roles come off about 20 a minute."
+    }
+  ]
+}

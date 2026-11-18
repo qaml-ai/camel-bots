@@ -28,11 +28,16 @@ function serverOf() {
   if (patched) return;
   patched = true;
   const host = RecordingDiscordHost.prototype;
-  const { fetchMember, listRoles } = host;
+  const { fetchMember, listRoles, listChannels } = host;
   host.fetchMember = async function (guild, user) {
     const member = await fetchMember.call(this, guild, user);
     const name = guild === GUILD ? names.get(user) : undefined;
     return member && name ? { ...member, name } : member;
+  };
+  // Its text channels, as a real server lists them (core.checkSettingIn reads them before a settings save).
+  host.listChannels = async function (guild) {
+    if (guild !== GUILD) return listChannels.call(this, guild);
+    return Object.entries(CHANNELS).map(([id, name], position) => ({ id, guild: GUILD, name, type: "text" as const, topic: null, category: null, slowmode: 0, nsfw: false, position, overwrites: [] }));
   };
   host.listRoles = async function (guild) {
     const own = await listRoles.call(this, guild);
