@@ -208,6 +208,11 @@ test("blocked and closed servers refuse picture upload, list and delete for non-
 
 test("route gating and every processing refusal leave no object or row", async () => {
   const w = await fixture();
+  const attempt = async (options: Parameters<typeof w.request>[2] = {}) => {
+    // Each refusal needs to reach its own check, outside the preceding attempts' minute window.
+    await w.db.query("update page_picture_attempts set attempted_at = clock_timestamp() - interval '2 minutes'");
+    return w.request("POST", "", options);
+  };
   for (const method of ["POST", "GET", "DELETE"]) {
     const suffix = method === "DELETE" ? `/${newPictureId()}` : "";
     const off = await w.request(method, suffix, { off: true });
@@ -217,14 +222,14 @@ test("route gating and every processing refusal leave no object or row", async (
     w.state.user = null; assert.equal((await w.request(method, suffix)).status, 401); w.state.user = U;
   }
   for (const options of [{ type: "image/svg+xml" }, { body: Buffer.from("not a picture") }]) {
-    const result = await w.request("POST", "", options);
+    const result = await attempt(options);
     assert.deepEqual([result.status, result.body.error.message], [400, PICTURE_WORDS.type]);
   }
-  const large = await w.request("POST", "", { body: new Uint8Array(PICTURE_LIMITS.inputBytes + 1) });
+  const large = await attempt({ body: new Uint8Array(PICTURE_LIMITS.inputBytes + 1) });
   assert.deepEqual([large.status, large.body.error.message], [413, PICTURE_WORDS.input]);
   for (const error of ["pixels", "corrupt", "output", "busy", "worker"] as const) {
     w.state.redrawError = new PictureError(error);
-    const result = await w.request("POST");
+    const result = await attempt();
     assert.equal(result.body.error.message, PICTURE_WORDS[error]);
     assert.equal(result.status, ["busy", "worker"].includes(error) ? 503 : 400);
   }
@@ -236,7 +241,7 @@ test("route gating and every processing refusal leave no object or row", async (
     async () => Response.json(pictureModeration({ id: "" })),
   ]) {
     w.state.moderate = moderate;
-    const result = await w.request("POST");
+    const result = await attempt();
     assert.deepEqual([result.status, result.body.error], [503, {
       code: "picture_check_unavailable", message: "Couldn't check this picture. Try again in a few minutes.",
     }]);
@@ -244,13 +249,13 @@ test("route gating and every processing refusal leave no object or row", async (
   const keepAlive = setInterval(() => {}, 1_000);
   try {
     w.state.moderate = () => new Promise(() => {});
-    assert.deepEqual((await w.request("POST")).body.error, {
+    assert.deepEqual((await attempt()).body.error, {
       code: "picture_check_unavailable", message: "Couldn't check this picture. Try again in a few minutes.",
     });
   } finally { clearInterval(keepAlive); }
   for (const moderation of [pictureModeration({ categories: { sexual: true } }), pictureModeration({ category_scores: { sexual: 0.2 } })]) {
     w.state.moderate = async () => Response.json(moderation);
-    const result = await w.request("POST");
+    const result = await attempt();
     assert.deepEqual([result.status, result.body.error], [400, { code: "picture_refused", message: "This picture can't be used here." }]);
   }
   assert.equal(w.objects.objects.size, 0);
@@ -345,7 +350,7 @@ test("preview quota counts and lists only its own test server, including after s
 test("person's rolling hour counts attempts across bots; stored and removed rows no longer decide it", async () => {
   const w = await fixture();
   await w.seed(40, { scope: { ...scope, bot: "other" }, ago: "1 minute", removed: true });
-  await w.db.query("insert into page_picture_attempts (uploader, attempted_at) select $1, now() - interval '1 minute' from generate_series(1,29)", [U]);
+  await w.db.query("insert into page_picture_attempts (uploader, attempted_at) select $1, clock_timestamp() - interval '2 minutes' from generate_series(1,29)", [U]);
   const concurrent = await Promise.all([w.request("POST"), w.request("POST", "", { bot: "other" })]);
   assert.deepEqual(concurrent.map(r => r.status).sort(), [200, 429]);
   const hourly = concurrent.find(r => r.status === 429)!;
@@ -358,16 +363,35 @@ test("person's rolling hour counts attempts across bots; stored and removed rows
   assert.ok(hits.includes("pictures_person_hour"));
 });
 
-test("parallel refused uploads across bots and previews admit only 30 attempts before decoding", async () => {
+test("five uploads a minute pass sequentially or in parallel; the sixth waits until the minute expires", async () => {
+  for (const parallel of [false, true]) {
+    const w = await fixture(true, undefined, 1000);
+    const results: Awaited<ReturnType<typeof w.request>>[] = [];
+    if (parallel) results.push(...await Promise.all(Array.from({ length: 6 }, () => w.request("POST"))));
+    else for (let i = 0; i < 6; i++) results.push(await w.request("POST"));
+    assert.deepEqual(results.map(result => result.status).sort(), [200, 200, 200, 200, 200, 429]);
+    assert.deepEqual(results.find(result => result.status === 429)!.body.error, { code: "pictures_minute_limit",
+      message: "You've uploaded a lot of pictures. Try again in a minute.", retryAfter: 60 });
+    assert.equal((await w.db.query("select count(*)::int as n from page_picture_attempts")).rows[0].n, 5);
+    assert.equal((await w.db.query("select 1 from page_pictures")).rowCount, 5);
+    assert.ok(takeLimitHits().some(hit => hit.limit === "pictures_person_minute" && hit.owner === U && hit.value === 5));
+    await w.db.query("update page_picture_attempts set attempted_at = clock_timestamp() - interval '2 minutes'");
+    assert.equal((await w.request("POST")).status, 200);
+    assert.equal((await w.db.query("select count(*)::int as n from page_picture_attempts")).rows[0].n, 6);
+  }
+});
+
+test("parallel refused uploads across bots, servers and previews admit only five attempts before decoding", async () => {
   const w = await fixture();
-  const requests = await Promise.allSettled(Array.from({ length: 40 }, (_, i) => w.pictures.upload({
-    ...scope, bot: i % 2 ? "other" : "pictures", preview: i % 3 === 0,
+  const requests = await Promise.allSettled(Array.from({ length: 10 }, (_, i) => w.pictures.upload({
+    ...scope, bot: i % 2 ? "other" : "pictures", guild: i % 2 ? H : G, preview: i % 3 === 0,
   }, U, Buffer.from("not a picture"), async () => {})));
   const reasons = requests.map(result => { assert.equal(result.status, "rejected"); return result.reason.code; });
-  assert.equal(reasons.filter(reason => reason === "picture_type").length, 30);
-  assert.equal(reasons.filter(reason => reason === "pictures_hour_limit").length, 10);
-  assert.equal((await w.db.query("select count(*)::int as n from page_picture_attempts")).rows[0].n, 30);
+  assert.equal(reasons.filter(reason => reason === "picture_type").length, 5);
+  assert.equal(reasons.filter(reason => reason === "pictures_minute_limit").length, 5);
+  assert.equal((await w.db.query("select count(*)::int as n from page_picture_attempts")).rows[0].n, 5);
   assert.equal((await w.db.query("select 1 from page_pictures")).rowCount, 0);
+  assert.ok(takeLimitHits().some(hit => hit.limit === "pictures_person_minute" && hit.owner === U && hit.n === 5));
   // Another person has a separate allowance.
   await assert.rejects(w.pictures.upload(scope, E, Buffer.from("not a picture"), async () => {}), { code: "picture_type" });
 });
@@ -391,7 +415,7 @@ test("foreign, missing and removed ids are never valid, signed or read; removal 
   assert.equal((await w.request("POST")).status, 200);
 });
 
-test("unchanged shared and own-app presence does not rewrite picture rows", async () => {
+test("unchanged shared and own-app presence skips its function; a change calls it once per scope", async () => {
   for (const ownApp of [false, true]) {
     const w = await fixture(), app = "500000000000000001";
     await w.db.query("insert into discord_guilds (guild, name, installed) values ($1,'Server',true)", [G]);
@@ -402,6 +426,13 @@ test("unchanged shared and own-app presence does not rewrite picture rows", asyn
     }
     const [id] = await w.seed(1);
     await w.seed(1, { scope: { ...scope, preview: true } });
+    // Record calls to the real migrated function, including calls that would find nothing to update.
+    await w.db.query("create table picture_presence_calls (bot text, guild text)");
+    const { rows: [{ prosrc }] } = await w.db.query<{ prosrc: string }>(
+      "select prosrc from pg_proc where oid = 'page_pictures_presence(text,text)'::regprocedure");
+    await w.db.query(`create or replace function page_pictures_presence(wanted_bot text, wanted_guild text)
+      returns void language sql as $test$ insert into picture_presence_calls values (wanted_bot, wanted_guild); ${prosrc} $test$`);
+    const calls = async () => (await w.db.query("delete from picture_presence_calls returning bot, guild")).rows;
     const rows = async () => (await w.db.query<{ id: string; xmin: string; detached_at: Date | null }>(
       "select id, xmin::text, detached_at from page_pictures order by id")).rows;
     const installed = async (present: boolean) => ownApp
@@ -410,23 +441,39 @@ test("unchanged shared and own-app presence does not rewrite picture rows", asyn
     const unchanged = async (present: boolean) => {
       const before = await rows();
       await installed(present);
+      if (ownApp) await w.db.query(`insert into app_guilds (app, guild, name, installed) values ($1,$2,'Server',$3)
+        on conflict (app, guild) do update set installed = excluded.installed`, [app, G, present]);
+      else await w.db.query(`insert into discord_guilds (guild, name, installed) values ($1,'Server',$2)
+        on conflict (guild) do update set installed = excluded.installed`, [G, present]);
       await w.db.query("update discord_bindings set guild = guild where bot = 'pictures' and guild = $1", [G]);
+      await w.db.query("update discord_bindings set all_channels = not all_channels where bot = 'pictures' and guild = $1", [G]);
+      await w.db.query("update discord_bots set app = app where bot = 'pictures'");
+      assert.deepEqual(await calls(), [], "unchanged watched columns and unrelated updates do no presence work");
       await w.db.query("select page_pictures_presence($1,$2)", [scope.bot, G]);
+      assert.deepEqual(await calls(), [{ bot: scope.bot, guild: G }]);
       assert.deepEqual(await rows(), before, "same presence keeps xmin, including an already detached row");
     };
     const before = await rows();
     await unchanged(true);
     await installed(false);
+    assert.deepEqual(await calls(), [{ bot: null, guild: G }]);
     const departed = await rows();
     assert.ok(departed.find(row => row.id === id)!.detached_at);
     assert.notEqual(departed.find(row => row.id === id)!.xmin, before.find(row => row.id === id)!.xmin);
     assert.deepEqual(departed.filter(row => row.id !== id), before.filter(row => row.id !== id), "previews stay untouched");
     await unchanged(false);
     await installed(true);
+    assert.deepEqual(await calls(), [{ bot: null, guild: G }]);
     const rejoined = await rows();
     assert.equal(rejoined.find(row => row.id === id)!.detached_at, null);
     assert.notEqual(rejoined.find(row => row.id === id)!.xmin, departed.find(row => row.id === id)!.xmin);
     await unchanged(true);
+    if (ownApp) {
+      await w.db.query("update discord_bots set app = null where bot = 'pictures'");
+      assert.deepEqual(await calls(), [{ bot: scope.bot, guild: null }]);
+    }
+    await w.db.query("update discord_bindings set guild = 'another-server' where bot = 'pictures' and guild = $1", [G]);
+    assert.deepEqual(await calls(), [{ bot: scope.bot, guild: G }, { bot: scope.bot, guild: "another-server" }]);
   }
 });
 

@@ -1269,11 +1269,12 @@ block list, no daily cap, no node cache). The design and its reasons: the kit 5 
 - **Storage.** A private, unversioned bucket (`PAGES_PICTURE_BUCKET`, `camel-bots-pictures-<account>`, Terraform in
   `infra/terraform/s3.tf`, applied by the operator), so a removed picture is gone at once. Rows in `page_pictures`
   (bot, server, uploader, size, sha256, the moderation answer).
-- **Redrawn, always.** The browser shrinks a picture to 2,048 px first. The server takes at most 10 MB and 4096 by
-  4096 pixels, sniffs PNG, JPEG, WebP or GIF, and redraws it with sharp in the image's `parse` sandbox (its own user, no
+- **Redrawn, always.** The browser shrinks a picture to 2,048 px first. The server takes at most 10 MB and 2048 by
+  2048 pixels, sniffs PNG, JPEG, WebP or GIF, and redraws it with sharp in the image's `parse` sandbox (its own user, no
   environment, seccomp; one at a time per node, a queue of 4, 10 s, restarted on a crash), from pixels only: a GIF's
   first frame, rotated by EXIF, every bit of metadata dropped, at most 2,048 px and 2 MB, always as JPEG. See-through
   parts are flattened onto Discord's dark embed colour first, so what is checked is exactly what is stored and shown.
+  The decoder lowers its CPU priority to 19 when supported, so the node's event loop gets priority.
   An unconfirmed exit or socket error pauses new jobs for 30 seconds and logs why; a confirmed late exit can end its
   pause early, but a socket error always waits the full 30 seconds.
 - **Checked.** camelRun's image moderation (qaml-ai/run#867) with a 5-second deadline. Refused when `sexual` is flagged
@@ -1284,8 +1285,10 @@ block list, no daily cap, no node cache). The design and its reasons: the kit 5 
 - **Who.** Managers of that server (including servers that added a public bot by link), the owner and editors who are
   in it, by the page rights (`pageRights`), so a server under the team's link block or a closed one can't; in a
   preview, the owner and editors into the test server. Never members.
-- **Limits.** 50 pictures and 100 MB per bot per server (a list to reuse or remove them, "12 of 50"); 30 upload
-  attempts an hour per person, refused ones included, counted before the redraw; at most 60 admitted redraws per
+- **Limits.** 50 pictures and 100 MB per bot per server (a list to reuse or remove them, "12 of 50"); 5 upload attempts
+  a rolling minute and 30 a rolling hour per person, refused ones included, counted before the redraw. Refusals say
+  "You've uploaded a lot of pictures. Try again in a minute." or "You've uploaded a lot of pictures. Try again in an hour."
+  and log `pictures_person_minute` or `pictures_person_hour` through `limitHit`. At most 60 admitted redraws per
   minute per node (including failed decodes). Past that, 503: "Lots of uploads right now. Try again in a moment."
   (`pictures_node_rate` in `limitHit`). A bot's pictures in a server go 30 days after it leaves (a removed picture's
   row stays 90 days). Each limit logs `limitHit`; each signed-in caller's refusal is a log line with its reason and,

@@ -1,5 +1,5 @@
--- No foreign keys: a deleted bot's picture objects and rows must survive for 30 days, then be collected together.
 set local lock_timeout = '5s';
+-- No foreign keys: a deleted bot's picture objects and rows must survive for 30 days, then be collected together.
 create table page_pictures (
   id text primary key check (id ~ '^pic_[a-z2-7]{26}$'),
   bot_id text not null,
@@ -53,25 +53,40 @@ create function page_pictures_presence_changed() returns trigger language plpgsq
 begin
   if tg_table_name = 'discord_bindings' then
     if tg_op <> 'INSERT' then perform page_pictures_presence(old.bot, old.guild); end if;
-    if tg_op <> 'DELETE' then perform page_pictures_presence(new.bot, new.guild); end if;
+    if tg_op = 'INSERT' or (tg_op = 'UPDATE' and (old.bot, old.guild) is distinct from (new.bot, new.guild)) then
+      perform page_pictures_presence(new.bot, new.guild);
+    end if;
   elsif tg_table_name in ('app_bots', 'discord_bots') then
     if tg_op <> 'INSERT' then perform page_pictures_presence(old.bot, null); end if;
-    if tg_op <> 'DELETE' then perform page_pictures_presence(new.bot, null); end if;
+    if tg_op = 'INSERT' or (tg_op = 'UPDATE' and old.bot is distinct from new.bot) then
+      perform page_pictures_presence(new.bot, null);
+    end if;
   else
     if tg_op <> 'INSERT' then perform page_pictures_presence(null, old.guild); end if;
-    if tg_op <> 'DELETE' then perform page_pictures_presence(null, new.guild); end if;
+    if tg_op = 'INSERT' or (tg_op = 'UPDATE' and old.guild is distinct from new.guild) then
+      perform page_pictures_presence(null, new.guild);
+    end if;
   end if;
   return null;
 end;
 $$;
 
-create trigger page_pictures_bindings after insert or delete or update on discord_bindings
+create trigger page_pictures_bindings after insert or delete on discord_bindings
   for each row execute function page_pictures_presence_changed();
+create trigger page_pictures_bindings_update after update of bot, guild on discord_bindings
+  for each row when ((old.bot, old.guild) is distinct from (new.bot, new.guild))
+  execute function page_pictures_presence_changed();
 create trigger page_pictures_bots after insert or delete on app_bots
   for each row execute function page_pictures_presence_changed();
-create trigger page_pictures_apps after delete or update of app on discord_bots
+create trigger page_pictures_apps after delete on discord_bots
   for each row execute function page_pictures_presence_changed();
-create trigger page_pictures_shared_guilds after insert or delete or update of installed on discord_guilds
+create trigger page_pictures_apps_update after update of app on discord_bots
+  for each row when (old.app is distinct from new.app) execute function page_pictures_presence_changed();
+create trigger page_pictures_shared_guilds after insert or delete on discord_guilds
   for each row execute function page_pictures_presence_changed();
-create trigger page_pictures_own_guilds after insert or delete or update of installed on app_guilds
+create trigger page_pictures_shared_guilds_update after update of installed on discord_guilds
+  for each row when (old.installed is distinct from new.installed) execute function page_pictures_presence_changed();
+create trigger page_pictures_own_guilds after insert or delete on app_guilds
   for each row execute function page_pictures_presence_changed();
+create trigger page_pictures_own_guilds_update after update of installed on app_guilds
+  for each row when (old.installed is distinct from new.installed) execute function page_pictures_presence_changed();

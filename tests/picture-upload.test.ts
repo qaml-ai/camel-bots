@@ -15,14 +15,15 @@ import { pictureModeration } from "./fixtures/picture-moderation.ts";
 const scope = { bot: "pictures", guild: "100000000000000001", preview: false }, user = "uploader";
 const bytes = new Uint8Array([255, 216, 255, 217]);
 
-function fixture(options: { attempts?: number; count?: number; bytes?: number; redrawError?: PictureError;
+function fixture(options: { attempts?: number; minuteAttempts?: number; count?: number; bytes?: number; redrawError?: PictureError;
   moderate?: () => Promise<unknown> } = {}) {
   const calls: string[] = [], objects = new MemoryObjectStore();
   let attempts = options.attempts ?? 0;
+  let minuteAttempts = options.minuteAttempts ?? attempts;
   const query = async (sql: string) => {
     calls.push(sql);
-    if (sql.includes("insert into page_picture_attempts")) attempts++;
-    if (sql.includes("from page_picture_attempts")) return { rows: [{ count: attempts }] };
+    if (sql.includes("insert into page_picture_attempts")) { attempts++; minuteAttempts++; }
+    if (sql.includes("from page_picture_attempts")) return { rows: [{ hour: attempts, minute: minuteAttempts }] };
     if (sql.includes("as bytes")) return { rows: [{ count: options.count ?? 0, bytes: options.bytes ?? 0, name: "Welcome Bot" }] };
     return { rows: [] };
   };
@@ -52,6 +53,23 @@ test("attempt commits before the body/type check or redraw, including refused up
     { code: "pictures_hour_limit", message: "You've uploaded a lot of pictures. Try again in an hour.", retryAfter: 3600 });
   assert.equal(full.attempts(), 30);
   assert.ok(takeLimitHits().some(hit => hit.limit === "pictures_person_hour" && hit.value === 30));
+});
+
+test("five attempts pass the minute check; the sixth is refused before reading the body", async t => {
+  t.mock.method(console, "log", () => {});
+  takeLimitHits();
+  const w = fixture();
+  for (let i = 0; i < 5; i++) {
+    await assert.rejects(w.pictures.upload(scope, user, Buffer.from("not a picture"), async () => {}), { code: "picture_type" });
+  }
+  await assert.rejects(w.pictures.upload(scope, user, async () => assert.fail("must not read the sixth body"), async () => {}),
+    { status: 429, code: "pictures_minute_limit", message: "You've uploaded a lot of pictures. Try again in a minute.", retryAfter: 60 });
+  assert.equal(w.attempts(), 5);
+  assert.ok(takeLimitHits().some(hit => hit.limit === "pictures_person_minute" && hit.owner === user && hit.value === 5));
+  const older = fixture({ attempts: 29, minuteAttempts: 0 });
+  await assert.rejects(older.pictures.upload(scope, user, Buffer.from("not a picture"), async () => {}), { code: "picture_type" });
+  await assert.rejects(older.pictures.upload(scope, user, bytes, async () => {}), { code: "pictures_hour_limit" });
+  assert.equal(older.attempts(), 30, "older attempts still use the hourly allowance");
 });
 
 test("the upload route logs refusals only after sign-in, including signed-in callers without rights", async t => {

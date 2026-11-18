@@ -1,7 +1,7 @@
 import { imageInfo } from "./image-info.ts";
 
 /** The upload wire and decoder bounds, shared with the worker without loading sharp in the HTTP process. */
-export const PICTURE_LIMITS = Object.freeze({ inputBytes: 10 * 1024 * 1024, pixels: 16_777_216,
+export const PICTURE_LIMITS = Object.freeze({ inputBytes: 10 * 1024 * 1024, pixels: 4_194_304,
   outputBytes: 2 * 1024 * 1024, queue: 4, wallMs: 10_000, memoryMb: 128 });
 // One JSON frame holds the largest input in base64, plus its object wrapper.
 export const PICTURE_FRAME_BYTES = 4 * Math.ceil(PICTURE_LIMITS.inputBytes / 3) + 64;
@@ -9,7 +9,7 @@ export const PICTURE_FRAME_BYTES = 4 * Math.ceil(PICTURE_LIMITS.inputBytes / 3) 
 export const PICTURE_WORDS = Object.freeze({
   type: "Use a PNG, JPG, WebP or GIF picture.",
   input: "Use a picture smaller than 10 MB.",
-  pixels: "Use a picture of at most 4096 by 4096 pixels.",
+  pixels: "Use a picture of at most 2048 by 2048 pixels.",
   corrupt: "This picture couldn't be read. Try another picture.",
   output: "This picture is still too big. Try a smaller picture.",
   busy: "Lots of uploads right now. Try again in a moment.",

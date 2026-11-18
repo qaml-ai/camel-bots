@@ -12,7 +12,7 @@ import { nodeListener } from "../src/discord/http.ts";
 
 test("refusals keep the spec's words", () => {
   assert.equal(PICTURE_WORDS.type, "Use a PNG, JPG, WebP or GIF picture.");
-  assert.equal(PICTURE_WORDS.pixels, "Use a picture of at most 4096 by 4096 pixels.");
+  assert.equal(PICTURE_WORDS.pixels, "Use a picture of at most 2048 by 2048 pixels.");
   assert.equal(PICTURE_WORDS.busy, "Lots of uploads right now. Try again in a moment.");
   assert.equal(PICTURE_WORDS.scan, "Couldn't check this picture. Try again in a few minutes.");
   assert.equal(PICTURE_WORDS.refused, "This picture can't be used here.");

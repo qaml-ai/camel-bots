@@ -72,7 +72,7 @@ test("corrupt file and decompression bomb fail without preventing a later job", 
   const valid = await png();
   await assert.rejects(worker.redraw(valid.subarray(0, 36)), { message: PICTURE_WORDS.corrupt });
   const huge = Buffer.from(valid);
-  huge.writeUInt32BE(4097, 16); huge.writeUInt32BE(4096, 20);
+  huge.writeUInt32BE(2049, 16); huge.writeUInt32BE(2048, 20);
   huge.writeUInt32BE(crc32(huge.subarray(12, 29)), 29);
   await assert.rejects(worker.redraw(huge), { message: PICTURE_WORDS.pixels });
   assert.equal((await worker.redraw(valid)).width, 8);

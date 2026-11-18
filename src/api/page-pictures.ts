@@ -11,7 +11,7 @@ import { recordChange } from "./bot-changes.ts";
 import { ApiError, notFound } from "./http.ts";
 
 export const PICTURE_ID = /^pic_[a-z2-7]{26}$/;
-export const PICTURE_QUOTAS = Object.freeze({ count: 50, bytes: 100 * 1024 * 1024, hour: 30 });
+export const PICTURE_QUOTAS = Object.freeze({ count: 50, bytes: 100 * 1024 * 1024, hour: 30, minute: 5 });
 export const PICTURE_RETENTION_MS = 30 * 24 * 3600_000;
 export const PICTURE_REMOVAL_RETENTION_MS = 90 * 24 * 3600_000;
 export const PICTURE_URL_SECONDS = 600;
@@ -122,17 +122,22 @@ export class PagePictures {
   }
 
   private async takeAttempt(user: string): Promise<void> {
-    const taken = await transaction(this.db, async sql => {
+    const limit = await transaction<"hour" | "minute" | null>(this.db, async sql => {
       await sql.query("select pg_advisory_xact_lock(hashtext($1))", [`pictures:user:${user}`]);
-      const { rows: [counts] } = await sql.query<{ count: number }>(`select count(*)::int as count from page_picture_attempts
-        where uploader = $1 and attempted_at > clock_timestamp() - interval '1 hour'`, [user]);
-      if (counts.count >= PICTURE_QUOTAS.hour) return false;
+      // One cutoff for both windows, taken after any wait for the previous attempt to commit.
+      const { rows: [counts] } = await sql.query<{ hour: number; minute: number }>(`select count(*)::int as hour,
+        count(*) filter (where attempted_at > statement_timestamp() - interval '1 minute')::int as minute
+        from page_picture_attempts where uploader = $1 and attempted_at > statement_timestamp() - interval '1 hour'`, [user]);
+      if (counts.hour >= PICTURE_QUOTAS.hour) return "hour";
+      if (counts.minute >= PICTURE_QUOTAS.minute) return "minute";
       await sql.query("insert into page_picture_attempts (uploader) values ($1)", [user]);
-      return true;
+      return null;
     });
-    if (!taken) {
-      limitHit("pictures_person_hour", null, user, PICTURE_QUOTAS.hour);
-      throw new ApiError(429, "pictures_hour_limit", "You've uploaded a lot of pictures. Try again in an hour.", undefined, 3600);
+    if (limit) {
+      limitHit(`pictures_person_${limit}`, null, user, PICTURE_QUOTAS[limit]);
+      throw new ApiError(429, `pictures_${limit}_limit`, limit === "hour"
+        ? "You've uploaded a lot of pictures. Try again in an hour."
+        : "You've uploaded a lot of pictures. Try again in a minute.", undefined, limit === "hour" ? 3600 : 60);
     }
   }
 

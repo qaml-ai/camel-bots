@@ -1,9 +1,12 @@
 import type { Socket } from "node:net";
+import os from "node:os";
 import { frames } from "./runtime/sandbox-wire.ts";
 import { PICTURE_FRAME_BYTES, PICTURE_LIMITS, PictureError, type PictureResponse } from "./runtime/picture.ts";
 import { redrawPicture } from "./runtime/picture-redraw.ts";
 
 // One file per process, under the image launcher's parse sandbox (or Confined's local test fallback).
+// Let the node's event loop run first when decoding competes for CPU.
+try { os.setPriority(19); } catch { /* A platform without priority control can still decode. */ }
 let started = false;
 process.stdin.on("error", () => process.exit(1));
 process.stdout.on("error", () => process.exit(1));

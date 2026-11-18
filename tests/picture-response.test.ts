@@ -3,9 +3,9 @@ import { test } from "node:test";
 import { PICTURE_LIMITS, PICTURE_WORDS, readPictureResponse } from "../src/runtime/picture.ts";
 import { pictureResponse } from "./fixtures/picture-response.ts";
 
-test("the input pixel limit and refusal match 4096 by 4096", () => {
-  assert.equal(PICTURE_LIMITS.pixels, 16_777_216);
-  assert.equal(PICTURE_WORDS.pixels, "Use a picture of at most 4096 by 4096 pixels.");
+test("the input pixel limit and refusal match 2048 by 2048", () => {
+  assert.equal(PICTURE_LIMITS.pixels, 4_194_304);
+  assert.equal(PICTURE_WORDS.pixels, "Use a picture of at most 2048 by 2048 pixels.");
 });
 
 test("a bounded JPEG reply is converted from base64 only after its shape is checked", () => {
