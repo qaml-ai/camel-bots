@@ -147,6 +147,23 @@ test.describe("pictures of a recorded page", () => {
           await page.keyboard.press("Escape");
           await expect(asks).toHaveCount(0);
         };
+        /** Every closed fold in `scope` opened (and any it shows), pictured once, then closed again; nothing without folds. */
+        const folds = async (scope: Locator, name: string, what: string) => {
+          const closed = scope.locator('.dash-fold-head[aria-expanded="false"]');
+          let opened = 0;
+          while (opened < 60 && (await closed.count())) {
+            await closed.first().scrollIntoViewIfNeeded();
+            await closed.first().click();
+            opened++;
+            await loaded(scope);
+          }
+          if (!opened) return;
+          await still(scope);
+          await page.waitForTimeout(400);
+          await shot(name, `${what}, every fold open`);
+          const open = scope.locator('.dash-fold-head[aria-expanded="true"]');
+          for (let n = 0; n < 60 && (await open.count()); n++) await open.last().click();
+        };
         await avatars(page);
         await page.setViewportSize(normal(width));
         await page.goto(dashboard(NAME, MODULE, locale));
@@ -171,6 +188,7 @@ test.describe("pictures of a recorded page", () => {
           await loaded(panel);
           await page.waitForTimeout(400);
           await shot(slug(part.name), `the ${part.name} tab, whole`);
+          await folds(panel, `${slug(part.name)}-folds-open`, `the ${part.name} tab, whole`);
           await page.setViewportSize(normal(width));
           // The Tab's own Buttons that ask first (outside the lists' rows), in the page and not in a row.
           for (const label of part.loose) {
@@ -211,6 +229,7 @@ test.describe("pictures of a recorded page", () => {
             await still(dialog);
             await page.waitForTimeout(300);
             await shot(`${slug(part.name)}-window-${slug(title)}`, `the ${title} window, opened from the first row of ${part.name}`);
+            await folds(dialog, `${slug(part.name)}-window-${slug(title)}-folds-open`, `the ${title} window, opened from the first row of ${part.name}`);
             // Each Window's confirm windows once, from the first row that opens it.
             if (!pictured.has(list.opens)) {
               pictured.add(list.opens);
