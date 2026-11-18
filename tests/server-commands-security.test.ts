@@ -28,7 +28,7 @@ test("own-app lifecycle operations never call guild Discord endpoints, including
   } as unknown as DiscordRest;
   const apps = { client: async () => { if (unavailable) throw new AppUnavailable(app, "needs_token"); return { rest, generation: 1 }; },
     syncInstallLink: async () => {}, setEntryPoint: async () => {}, setRegistrationProblem: async () => {} } as unknown as DiscordApps;
-  directory.serverCommands = { defer: async () => true, deferGuilds: async (_app: string, guilds: string[]) => guilds, get: async () => assert.fail("lifecycle must not read page sets") } as unknown as ServerCommands;
+  directory.serverCommands = { deferGuilds: async (_app: string, guilds: string[]) => ({ queued: guilds, creates_deferred: [] }), get: async () => assert.fail("lifecycle must not read page sets") } as unknown as ServerCommands;
   const admin = { directory, apps, registrar: new CommandRegistrar({ directory, rest, applicationId: "shared" }) };
   await releaseBot(admin, bot.id, manifest);
   await releaseBot(admin, bot.id, {}); // rollback and token resync use the same release path
@@ -120,7 +120,7 @@ test("a parked page create still syncs another bot's pages, releases, installs a
     }
     const statuses = new Map<string, string | null>(), writes: string[] = [];
     directory.serverCommands = {
-      queueRevision: async () => 1, defer: async () => true, createRetry: async () => error,
+      queueRevision: async () => 1, deferGuilds: async () => ({ queued: [], creates_deferred: [guild] }), createRetry: async () => error,
       get: async (id: string) => id === bot.id || id === pageOnly.id ? { commands: page, revision: 1, sync_error: id === bot.id ? error : null } : null,
       chargeCreate: async (id: string) => { assert.equal(id, pageOnly.id, "only the refused bot waits"); },
       synced: async (id: string, _guild: string, _revision: number, error: string | null) => { statuses.set(id, error); },
@@ -136,6 +136,28 @@ test("a parked page create still syncs another bot's pages, releases, installs a
     assert.equal(statuses.get(bot.id), error);
     assert.equal(statuses.get(pageOnly.id), null);
   }
+});
+
+test("a daily deferral expiring after enqueue still syncs the page set", async () => {
+  const directory: BotDirectory = new MemoryBotDirectory();
+  await directory.createBot(bot); await directory.bind(bot.id, guild, []); await directory.setManifest(bot.id, {});
+  let pageReads = 0, retryReads = 0;
+  directory.serverCommands = {
+    queueRevision: async () => 1,
+    deferGuilds: async () => ({ queued: [], creates_deferred: [guild] }),
+    createRetry: async () => { retryReads++; return null; }, // Midnight passed after the enqueue statement.
+    get: async () => { pageReads++; return { commands: page, revision: 1 }; },
+    synced: async () => {},
+    requeueChanged: async () => assert.fail("a deferred scope must never use the manifest-only path"),
+  } as unknown as ServerCommands;
+  const rest = {
+    get: async () => [{ ...botCommand(bot, {}, page), id: "existing" }],
+    delete: async () => assert.fail("the page-only command must survive midnight"),
+  } as unknown as DiscordRest;
+  const result = await new CommandRegistrar({ directory, rest, applicationId: app }).syncGuild(guild);
+  assert.deepEqual(result.unchanged, [bot.name]);
+  assert.equal(pageReads, 1);
+  assert.equal(retryReads, 1, "only the page sync rereads the create delay");
 });
 
 test("own-app daily refusals defer only new names while applying edits and removals", async () => {
@@ -208,8 +230,7 @@ test("a 300-server release and queued writes never occupy more than three pooled
   directory.guildBots = async () => [{ bot, channels: [], manifest }];
   directory.withCommandLock = (app, guild, work) => withServerCommandLock(db, app, guild, () => work(directory));
   directory.serverCommands = {
-    deferGuilds: async (_app: string, bound: string[]) => { const client = await db.connect(); await tick(); client.release(); return bound; },
-    defer: async () => assert.fail("already covered by the bulk enqueue"),
+    deferGuilds: async (_app: string, bound: string[]) => { const client = await db.connect(); await tick(); client.release(); return { queued: bound, creates_deferred: [] }; },
     get: async () => ({ commands: page, revision: 1 }), synced: async () => {},
   } as unknown as ServerCommands;
   let reads = 0;
@@ -229,7 +250,8 @@ test("interactive release and page syncs pass a 300-server bulk fan-out with at 
   directory.publicGuilds = async id => id === bot.id ? guilds : [];
   directory.botGuilds = async id => id === bot.id ? guilds : ["interactive-release"];
   directory.guildBots = async () => [];
-  let enqueues = 0, active = 0, peak = 0;
+  const enqueues: string[][] = [];
+  let active = 0, peak = 0;
   let bulkReads = 0;
   const query = async (guild: string) => {
     if (!guild.startsWith("bulk-")) return;
@@ -237,9 +259,13 @@ test("interactive release and page syncs pass a 300-server bulk fan-out with at 
     peak = Math.max(peak, ++active);
     try { await tick(); } finally { active--; }
   };
-  directory.serverCommands = { deferGuilds: async () => { enqueues++; return []; },
+  directory.serverCommands = { deferGuilds: async (_app: string, guilds: string[]) => {
+    enqueues.push(guilds);
+    for (const guild of guilds.length === 1 ? guilds : []) await query(guild);
+    return { queued: [], creates_deferred: [] };
+  },
     queueRevision: async (_app: string, guild: string) => { await query(guild); return null; },
-    defer: async (_app: string, guild: string) => { await query(guild); return false; }, requeueChanged: async () => {},
+    requeueChanged: async () => {},
   } as unknown as ServerCommands;
   let release!: () => void, started!: () => void;
   const gate = new Promise<void>(resolve => { release = resolve; });
@@ -260,7 +286,7 @@ test("interactive release and page syncs pass a 300-server bulk fan-out with at 
   const pageSave = registrar.syncPageCommands("bulk-299"); // Even when a release already queued this same server.
   try {
     await tick(); // Flush eligibility reads while every bulk slot is gated; no clock waits.
-    assert.equal(enqueues, 2, "a second release can enqueue while bulk Discord writes are blocked");
+    assert.ok(enqueues.some(guilds => guilds.includes("interactive-release")), "a second release can enqueue while bulk Discord writes are blocked");
     assert.equal(reads.length, 3);
     assert.equal(bulkReads, 6, "queued public servers have not acquired a connection for either eligibility read");
   } finally { release(); }

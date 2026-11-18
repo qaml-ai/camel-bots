@@ -1,5 +1,5 @@
 /** Commands and ready-made forms a manager sets from a page, scoped to that call's server. */
-import { commandWork, INVISIBLE } from "./command-work.ts";
+import { commandWork, INVISIBLE, type CommandWorkLane } from "./command-work.ts";
 import { isDeepStrictEqual } from "node:util";
 import { transaction, type Db, type Sql } from "../db.ts";
 import type { BotEvent, BotManifest, BotModal, ServerCommand } from "../types.ts";
@@ -177,7 +177,7 @@ export async function forgetServerCommands(sql: Sql, app: string | null, guild: 
  * The worker holds this across guild-command Discord writes. Lifecycle calls only enqueue. The app and server, not the bot, are the
  * key on the shared app too. Read desired state inside work. This pins a session, never a transaction across retries.
  */
-export async function withServerCommandLock<T>(db: Db, app: string, guild: string, work: (sql: Sql) => Promise<T>): Promise<T> {
+export async function withServerCommandLock<T>(db: Db, app: string, guild: string, work: (sql: Sql) => Promise<T>, lane: CommandWorkLane = "interactive"): Promise<T> {
   return commandWork(async () => {
     const sql = await db.connect();
     const key = JSON.stringify(["server_commands", app, guild]);
@@ -195,7 +195,7 @@ export async function withServerCommandLock<T>(db: Db, app: string, guild: strin
       }
       sql.release(discard || !locked);
     }
-  });
+  }, lane);
 }
 
 export const SERVER_COMMAND_DAY_REFUSAL = "This app can try at most 50 new command names in this server per day. Keep the current names or try again tomorrow (UTC).";
@@ -237,7 +237,13 @@ export async function queueServerCommandSync(sql: Sql | Db, app: string | null, 
 
 /** Enqueue only scopes with page state or unfinished cleanup; never expand a lifecycle event to all bindings. */
 export async function queueExistingServerCommands(sql: Sql | Db, app: string | null, guilds: readonly string[]): Promise<string[]> {
-  if (!guilds.length) return [];
+  return (await deferServerCommandGuilds(sql, app, guilds)).queued;
+}
+
+interface DeferredServerCommandGuilds { queued: string[]; creates_deferred: string[] }
+
+async function deferServerCommandGuilds(sql: Sql | Db, app: string | null, guilds: readonly string[]): Promise<DeferredServerCommandGuilds> {
+  if (!guilds.length) return { queued: [], creates_deferred: [] };
   const { rows } = await sql.query<{ guild_id: string; creates_deferred: boolean }>(`insert into server_command_syncs (app_id, guild_id, revision, due_at)
     select coalesce($1, ''), guild_id, nextval('bot_server_commands_revision'), now() + interval '2 seconds' from (
       select c.guild_id from bot_server_commands c join discord_bots d on d.bot = c.bot_id
@@ -247,20 +253,18 @@ export async function queueExistingServerCommands(sql: Sql | Db, app: string | n
     on conflict (app_id, guild_id) do update set revision = excluded.revision,
       due_at = excluded.due_at, attempts = 0,
       error = case when server_command_syncs.retry_after > now() then server_command_syncs.error else null end
-    returning guild_id, retry_after > now() as creates_deferred`, [app, guilds]);
+    returning guild_id, coalesce(retry_after > now(), false) as creates_deferred`, [app, guilds]);
   // A lifecycle caller can sync these scopes now, leaving just their creates to the worker tomorrow.
-  return rows.filter(row => !row.creates_deferred).map(row => row.guild_id);
+  return { queued: rows.filter(row => !row.creates_deferred).map(row => row.guild_id),
+    creates_deferred: rows.filter(row => row.creates_deferred).map(row => row.guild_id) };
 }
 
 /** Removed or moved scopes are queued before their rows disappear. */
-export async function queueBotServerCommands(sql: Sql | Db, bot: string, guild?: string, skipFailed = false): Promise<void> {
+export async function queueBotServerCommands(sql: Sql | Db, bot: string, guild?: string): Promise<void> {
   const { rows } = await sql.query<{ app: string | null; guild: string }>(
     `select d.app, c.guild_id as guild from discord_bots d join bot_server_commands c on c.bot_id = d.bot
       where d.bot = $1 and ($2::text is null or c.guild_id = $2)
-        and (not $3::boolean or c.sync_error is null or not exists (
-          select 1 from server_command_syncs q where q.app_id = coalesce(d.app, '') and q.guild_id = c.guild_id
-            and q.due_at is null and q.error is not null))
-      order by c.guild_id`, [bot, guild ?? null, skipFailed]);
+      order by c.guild_id`, [bot, guild ?? null]);
   for (const row of rows) await queueServerCommandSync(sql, row.app, row.guild);
 }
 
@@ -274,16 +278,19 @@ export class ServerCommands {
   private readonly queue: typeof enqueueServerCommands;
   constructor(db: Db, enqueue = enqueueServerCommands, sql: Sql | Db = db) { this.db = db; this.queue = enqueue; this.sql = sql; }
 
-  /** Audits leave completed failures alone. sync_error belongs to the current row revision; saves clear it. */
-  enqueue(bot: string, guild?: string): Promise<void> { return queueBotServerCommands(this.sql, bot, guild, true); }
-  /** A refused revision stays done. Missing Access has no job, but retains its page error. */
-  async audit(bot: string): Promise<void> {
+  enqueue(bot: string, guild?: string): Promise<void> { return this.audit(bot, guild); }
+  /** Leave pending jobs and failed current revisions alone. Missing Access has no job, but retains its page error. */
+  async audit(bot: string, guild?: string): Promise<void> {
     await this.sql.query(`insert into server_command_syncs (app_id, guild_id, revision, due_at)
-      select coalesce(d.app, ''), c.guild_id, nextval('bot_server_commands_revision'), now() + interval '2 seconds'
+      select coalesce(d.app, ''), c.guild_id, c.revision, now() + interval '2 seconds'
       from bot_server_commands c join discord_bots d on d.bot = c.bot_id
-      where c.bot_id = $1 and c.sync_error is null
-      on conflict (app_id, guild_id) do update set due_at = excluded.due_at
-        where server_command_syncs.due_at is null and server_command_syncs.error is null`, [bot]);
+      where c.bot_id = $1 and ($2::text is null or c.guild_id = $2)
+        and (c.sync_error is null or exists (select 1 from server_command_syncs q
+          where q.app_id = coalesce(d.app, '') and q.guild_id = c.guild_id))
+      on conflict (app_id, guild_id) do update set due_at = excluded.due_at,
+        revision = greatest(server_command_syncs.revision, excluded.revision), attempts = 0, error = null
+        where server_command_syncs.due_at is null
+          and (server_command_syncs.error is null or server_command_syncs.revision < excluded.revision)`, [bot, guild ?? null]);
   }
 
   async missing(app: string, guild: string): Promise<void> {
@@ -294,8 +301,8 @@ export class ServerCommands {
   async createRetry(app: string | null, guild: string): Promise<string | null> {
     return (await this.sql.query<{ error: string }>("select error from server_command_syncs where app_id = $1 and guild_id = $2 and retry_after > now()", [app ?? "", guild])).rows[0]?.error ?? null;
   }
-  async defer(app: string | null, guild: string): Promise<boolean> { return (await this.deferGuilds(app, [guild])).length > 0; }
-  deferGuilds(app: string | null, guilds: readonly string[]): Promise<string[]> { return queueExistingServerCommands(this.sql, app, guilds); }
+  async defer(app: string | null, guild: string): Promise<boolean> { return (await this.deferGuilds(app, [guild])).queued.length > 0; }
+  deferGuilds(app: string | null, guilds: readonly string[]): Promise<DeferredServerCommandGuilds> { return deferServerCommandGuilds(this.sql, app, guilds); }
 
   async queueRevision(app: string | null, guild: string): Promise<number | null> {
     return (await this.sql.query<{ revision: number }>("select revision from server_command_syncs where app_id = $1 and guild_id = $2", [app ?? "", guild])).rows[0]?.revision ?? null;

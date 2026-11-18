@@ -10,6 +10,7 @@ import type { DiscordRest } from "../src/discord/rest.ts";
 import { RecordingDiscordHost } from "../src/app/preview.ts";
 import { takeLimitHits } from "../src/ops/limit-hits.ts";
 import { PreviewCommandLimiter } from "../src/app/preview-server-commands.ts";
+import { commandWork } from "../src/discord/command-work.ts";
 
 const BOT = "b0000000000000001", GUILD = "100000000000000001", USER = "200000000000000001";
 const form: BotModal = { title: "Ticket", fields: [{ id: "question", label: "What happened?" }] };
@@ -17,6 +18,42 @@ const command = { name: "rules", description: "Read the rules" };
 const page = (): PageEvent => ({ kind: "page", bot: BOT, guild: GUILD, channel: null, at: Date.now(), user: { id: USER, name: "Ana" }, op: "method", name: "save", args: {},
   call: { id: "call-0001", user: { id: USER, name: "Ana" }, rights: "owner", guild: { id: GUILD, name: "Cafe" }, channel: null, surface: "web", instance: null, preview: false } });
 const refuses = (fn: () => unknown, message: string) => assert.throws(fn, { name: "HostError", message });
+
+test("enqueue delegates bot and optional server scope to the audit", async t => {
+  const store = new ServerCommands({} as Db);
+  const calls: unknown[][] = [];
+  t.mock.method(store, "audit", async (...args: unknown[]) => { calls.push(args); });
+  await store.enqueue(BOT);
+  await store.enqueue(BOT, GUILD);
+  assert.deepEqual(calls, [[BOT, undefined], [BOT, GUILD]]);
+});
+
+test("guild deferral returns queued and parked scopes from one database statement", async () => {
+  let queries = 0;
+  const db = { query: async (_sql: string, args: unknown[]) => {
+    queries++;
+    assert.deepEqual(args, [null, ["queued", "parked", "legacy"]]);
+    return { rows: [{ guild_id: "queued", creates_deferred: false }, { guild_id: "parked", creates_deferred: true }] };
+  } } as unknown as Db;
+  const store = new ServerCommands(db);
+  assert.deepEqual(await store.deferGuilds(null, ["queued", "parked", "legacy"]), { queued: ["queued"], creates_deferred: ["parked"] });
+  assert.equal(queries, 1);
+  assert.deepEqual(await store.deferGuilds(null, []), { queued: [], creates_deferred: [] });
+  assert.equal(queries, 1, "an empty scope needs no query");
+});
+
+test("a bulk server lock waits behind interactive command work", async () => {
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  const occupied = Array.from({ length: 3 }, () => commandWork(() => gate));
+  const order: string[] = [];
+  const db = { connect: async () => ({ query: async () => ({ rows: [] }), release: () => {} }) } as unknown as Db;
+  const bulk = withServerCommandLock(db, "app", GUILD, async () => { order.push("bulk"); }, "bulk");
+  const interactive = commandWork(async () => { order.push("interactive"); });
+  release();
+  await Promise.all([...occupied, bulk, interactive]);
+  assert.deepEqual(order, ["interactive", "bulk"]);
+});
 
 test("both host setters share the event action cap, including unchanged sets and refused writes", async () => {
   const directory = new MemoryBotDirectory();

@@ -54,7 +54,7 @@ test("a 300-server public-link change bounds queue reads as well as Discord writ
   };
   directory.serverCommands = {
     queueRevision: async () => { await query(); return null; },
-    defer: async () => { await query(); return false; },
+    deferGuilds: async () => { await query(); return { queued: [], creates_deferred: [] }; },
     requeueChanged: async () => {},
   } as unknown as ServerCommands;
   let release!: () => void, started!: () => void;

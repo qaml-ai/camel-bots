@@ -655,6 +655,17 @@ test("the daily name refusal keeps the unchanged desired set queued for the next
   assert.ok(job.due_at >= tomorrow && job.due_at.getTime() < tomorrow.getTime() + 5000);
 });
 
+test("guild deferral separates parked creates from queued scopes in the enqueue statement", async () => {
+  const { db, directory } = await fixture();
+  const store = directory.serverCommands;
+  await store.replace(BOT, GUILD, USER, "commands", [command]);
+  await store.replace(BOT, G2, USER, "commands", [command]);
+  await db.query("update server_command_syncs set retry_after = now() + interval '1 day', error = 'Daily create limit' where guild_id = $1", [GUILD]);
+  assert.deepEqual(await store.deferGuilds(null, [GUILD, G2, "100000000000000099"]), { queued: [G2], creates_deferred: [GUILD] });
+  await db.query("update server_command_syncs set retry_after = now() - interval '1 second' where guild_id = $1", [GUILD]);
+  assert.deepEqual(await store.deferGuilds(null, [GUILD]), { queued: [GUILD], creates_deferred: [] });
+});
+
 test("permanent Discord refusals survive audits and queue again on a save or release", async () => {
   const { ServerCommandWorker } = await import("../src/discord/server-command-sync.ts");
   const { DiscordApiError } = await import("../src/discord/rest.ts");
@@ -676,6 +687,7 @@ test("permanent Discord refusals survive audits and queue again on a save or rel
       assert.match((await store.get(BOT, GUILD))!.sync_error!, /Invalid command/);
       assert.equal(await worker.runDue(), 0, "there is no timer retry");
       for (let i = 0; i < 2; i++) {
+        await directory.serverCommands.audit(BOT);
         await directory.serverCommands.enqueue(BOT);
         assert.deepEqual((await db.query("select * from server_command_syncs")).rows, [job], "audits leave the finished failure untouched");
         assert.equal(await worker.runDue(), 0, "the audit does not restart the failed job");
@@ -709,7 +721,7 @@ test("an audit skips only the failed current row, and a newer page revision can 
   const finished = await job(GUILD);
   // This fixture's store records saves without queueing, leaving audit discovery to the real directory store.
   await store.replace(BOT, G2, USER, "commands", [command]);
-  await directory.serverCommands.enqueue(BOT);
+  await directory.serverCommands.audit(BOT);
   assert.deepEqual(await job(GUILD), finished);
   assert.ok((await job(G2)).due_at);
   const changed = await store.replace(BOT, GUILD, USER, "commands", [{ ...command, description: "Corrected" }]);
@@ -717,7 +729,7 @@ test("an audit skips only the failed current row, and a newer page revision can 
   assert.equal(changed.sync_error, null);
   await directory.serverCommands.failed(BOT, GUILD, failed.revision, "Late old failure");
   assert.equal((await directory.serverCommands.get(BOT, GUILD))!.sync_error, null);
-  await directory.serverCommands.enqueue(BOT);
+  await directory.serverCommands.audit(BOT);
   assert.ok((await job(GUILD)).due_at, "a finished job from an older row must not suppress the new revision");
   assert.equal((await job(GUILD)).error, null);
 });
@@ -742,6 +754,35 @@ test("failed own-app syncs charge the same desired revision only once, including
   assert.equal((await db.query("select names from server_command_name_attempts where app_id = $1 and guild_id = $2", [APP, GUILD])).rows[0].names, 19);
 });
 
+test("audits repair successful syncs with warnings and leave pending jobs unchanged", async () => {
+  const { ServerCommandWorker } = await import("../src/discord/server-command-sync.ts");
+  for (const ownApp of [false, true]) {
+    const { db, directory, own } = await fixture();
+    if (ownApp) await own();
+    const store = directory.serverCommands;
+    const row = await store.replace(BOT, GUILD, USER, "commands", [command]);
+    const job = async () => (await db.query("select * from server_command_syncs")).rows[0];
+    const pending = await job();
+    await store.audit(BOT); await store.enqueue(BOT);
+    assert.deepEqual(await job(), pending, "neither entry point resets or postpones a pending job");
+    const warning = "Some page commands no longer fit.";
+    const worker = new ServerCommandWorker(db, async () => { await store.synced(BOT, GUILD, row.revision, warning); });
+    await db.query("update server_command_syncs set due_at = now()");
+    assert.equal(await worker.runDue(), 1);
+    const completed = await job();
+    assert.equal(completed.due_at, null); assert.equal(completed.error, null);
+    assert.equal((await store.get(BOT, GUILD))!.sync_error, warning);
+    await store.audit(BOT);
+    const repair = await job();
+    assert.ok(repair.due_at, "a successful warning does not suppress drift repair");
+    assert.equal(repair.revision, completed.revision);
+    await store.audit(BOT); await store.enqueue(BOT);
+    assert.deepEqual(await job(), repair);
+    await db.query("update server_command_syncs set due_at = now()");
+    assert.equal(await worker.runDue(), 1);
+  }
+});
+
 test("lifecycle queueing visits only page rows; joins are scoped and cleanup survives deletion", async () => {
   const { db, directory, store, own } = await fixture();
   const { saveBotProfile, moveBot, unbindBot, bindBot, removeBot } = await import("../src/discord/admin.ts");
@@ -760,7 +801,7 @@ test("lifecycle queueing visits only page rows; joins are scoped and cleanup sur
   } });
   await releaseBot(admin, BOT, {});
   await saveBotProfile(admin, { id: BOT, name: "mochi" });
-  await directory.serverCommands.enqueue(BOT); // the audit's queue operation
+  await directory.serverCommands.audit(BOT);
   await bindBot(admin, BOT, G2, []);
   assert.deepEqual(await jobs(), [], "ordinary own-app bindings never get guild-command jobs");
   await store.replace(BOT, GUILD, USER, "commands", [command]);
@@ -769,7 +810,7 @@ test("lifecycle queueing visits only page rows; joins are scoped and cleanup sur
     () => releaseBot(admin, BOT, {}),
     () => saveBotProfile(admin, { id: BOT, name: "mochi" }),
     () => new Bots({ db, admin, rest } as BotsDeps).replaceAppToken(USER, APP, "fake-test-token"),
-    () => directory.serverCommands.enqueue(BOT),
+    () => directory.serverCommands.audit(BOT),
     () => bindBot(admin, BOT, GUILD, []),
   ]) {
     await clear(); await action();
@@ -833,7 +874,7 @@ test("Discord 30034 keeps its create retry while lifecycle work and page edits r
   const first = (await db.query("select * from server_command_syncs")).rows[0];
   const tomorrow = new Date(); tomorrow.setUTCHours(24, 0, 0, 0);
   assert.ok(first.due_at >= tomorrow);
-  await directory.setManifest(BOT, {}); await directory.serverCommands.enqueue(BOT);
+  await directory.setManifest(BOT, {}); await directory.serverCommands.audit(BOT);
   const again = (await db.query("select * from server_command_syncs")).rows[0];
   assert.equal(again.retry_after.getTime(), first.retry_after.getTime());
   assert.ok(again.due_at.getTime() < Date.now() + 3000);
@@ -898,7 +939,11 @@ test("Missing Access deletes own-app jobs, retains page errors, logs once and st
     assert.equal(await worker.runDue(), 1);
     assert.equal((await db.query("select 1 from server_command_syncs where app_id = $1 and guild_id = $2", [APP, GUILD])).rowCount, 0);
     assert.match((await store.get(BOT, GUILD))!.sync_error!, /Missing Access/);
-    for (let i = 0; i < 3; i++) { await store.audit(BOT); assert.equal(await worker.runDue(), 0); }
+    for (let i = 0; i < 3; i++) {
+      await store.audit(BOT); await store.enqueue(BOT); await store.enqueue(BOT, GUILD);
+      assert.equal((await db.query("select 1 from server_command_syncs")).rowCount, 0);
+      assert.equal(await worker.runDue(), 0);
+    }
     assert.equal(reads, 1);
     assert.equal(logs.filter(line => line.includes('"type":"guild_sync_skipped"')).length, 1);
     mocked.mock.restore();

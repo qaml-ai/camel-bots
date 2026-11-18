@@ -116,8 +116,8 @@ export class PgBotDirectory implements BotDirectory {
     this.#leaveVoice = leaveVoice;
   }
 
-  withCommandLock<T>(app: string, guild: string, work: (directory: BotDirectory) => Promise<T>): Promise<T> {
-    return withServerCommandLock(this.#db, app, guild, sql => work(new PgBotDirectory(this.#db, this.#leaveVoice, sql)));
+  withCommandLock<T>(app: string, guild: string, work: (directory: BotDirectory) => Promise<T>, lane: "interactive" | "bulk" = "interactive"): Promise<T> {
+    return withServerCommandLock(this.#db, app, guild, sql => work(new PgBotDirectory(this.#db, this.#leaveVoice, sql)), lane);
   }
 
   async upsertBot(p: BotProfile): Promise<void> {

@@ -2351,7 +2351,7 @@ export class Bots {
           const given = previewForm(form, { fields, selected, checked }, uploads, base.user, made);
           return {
             // A select's form carries what was chosen, as live; a command's, the command's name and group.
-            ...base, kind: "interaction", customId: spec?.name ?? customId, permissions, ...(spec?.group ? { group: spec.group } : {}), ...(modal ? { modal } : typeof spec?.modal === "string" ? { modal: spec.modal } : {}), ...(modal && values?.length ? { values } : {}), ...given, ...(modal ? { message: { id: messageId } } : {}),
+            ...base, kind: "interaction", customId: spec && !spec.group && pageCommandNames.has(spec.name) ? `/${spec.name}` : spec?.name ?? customId, permissions, ...(spec?.group ? { group: spec.group } : {}), ...(modal ? { modal } : typeof spec?.modal === "string" ? { modal: spec.modal } : {}), ...(modal && values?.length ? { values } : {}), ...given, ...(modal ? { message: { id: messageId } } : {}),
             interaction: { id: id(), token: "preview", ...(spec?.ephemeral ? { ephemeral: true } : {}) },
           };
         };
@@ -2374,7 +2374,7 @@ export class Bots {
           if (form) {
             refuse(spec!, customId);
             const given = previewForm(form, {}, [], base.user, made);
-            return { ...base, kind: "interaction", customId: spec!.name, permissions, ...(spec!.group ? { group: spec!.group } : {}), ...(typeof spec!.modal === "string" ? { modal: spec!.modal } : {}), ...given, interaction: { id: id(), token: "preview", ...(spec!.ephemeral ? { ephemeral: true } : {}) } };
+            return { ...base, kind: "interaction", customId: !spec!.group && pageCommandNames.has(spec!.name) ? `/${spec!.name}` : spec!.name, permissions, ...(spec!.group ? { group: spec!.group } : {}), ...(typeof spec!.modal === "string" ? { modal: spec!.modal } : {}), ...given, interaction: { id: id(), token: "preview", ...(spec!.ephemeral ? { ephemeral: true } : {}) } };
           }
           return {
             ...base, kind: "interaction", customId, permissions, ...(values ? { values: picks?.values ?? values } : {}), ...(picks?.resolved ? { resolved: picks.resolved } : {}),

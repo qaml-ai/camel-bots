@@ -690,7 +690,7 @@ export class CommandRegistrar {
     const publicGuilds = await this.#directory.publicGuilds(bot);
     const bound = await this.#directory.botGuilds(bot);
     // One short statement removes all scopes the page worker covers, without waiting for Discord work.
-    const queued = new Set(await this.#directory.serverCommands?.deferGuilds(null, [...new Set([...bound, ...publicGuilds])]) ?? []);
+    const queued = new Set((await this.#directory.serverCommands?.deferGuilds(null, [...new Set([...bound, ...publicGuilds])]))?.queued ?? []);
     const others = new Set(publicGuilds.filter(guild => !queued.has(guild)));
     const guilds = bound.filter(guild => !queued.has(guild) && !others.has(guild));
     for (const guild of others) void this.syncGuild(guild, bot, "bulk").catch(error => console.error(JSON.stringify({ type: "public_command_sync_failed", bot, guild, error: (error as Error).message })));
@@ -723,15 +723,15 @@ export class CommandRegistrar {
   async #run(guild: Snowflake, bot: string | undefined, pages: boolean, lane: CommandWorkLane = "interactive"): Promise<SyncResult> {
     // Take a lane before the local lock, so an interactive sync can pass queued bulk work for this same guild.
     if (pages) return this.#directory.withCommandLock
-      ? this.#directory.withCommandLock(this.#applicationId, guild, directory => this.#locked(guild, () => this.#sync(guild, bot, directory, true)))
-      : commandWork(() => this.#locked(guild, () => this.#sync(guild, bot, this.#directory, true)));
+      ? this.#directory.withCommandLock(this.#applicationId, guild, directory => this.#locked(guild, () => this.#sync(guild, bot, directory, true)), lane)
+      : commandWork(() => this.#locked(guild, () => this.#sync(guild, bot, this.#directory, true)), lane);
     // Bulk eligibility reads take the lane too: a public release must not fill the pool before its writes queue.
     const store = this.#directory.serverCommands;
     const run = async (inLane: boolean): Promise<SyncResult | null> => {
       const revision = await store?.queueRevision(null, guild) ?? null;
-      const deferred = await store?.defer(null, guild);
-      if (await store?.createRetry?.(null, guild)) return null;
-      if (deferred) return { guild, created: [], updated: [], deleted: [], unchanged: [], errors: [] };
+      const deferred = await store?.deferGuilds(null, [guild]);
+      if (deferred?.creates_deferred.includes(guild)) return null;
+      if (deferred?.queued.includes(guild)) return { guild, created: [], updated: [], deleted: [], unchanged: [], errors: [] };
       const write = () => this.#locked(guild, async () => {
         try { return await this.#sync(guild, bot, this.#directory, false); }
         finally { await store?.requeueChanged(null, guild, revision); }

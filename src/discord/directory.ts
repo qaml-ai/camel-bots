@@ -126,7 +126,7 @@ export interface AppBot extends BotProfile {
 
 export interface BotDirectory extends CreatedChannels, ModerationActions {
   /** Production guild writers pin one connection and read the desired state inside this lock. */
-  withCommandLock?<T>(app: string, guild: string, work: (directory: BotDirectory) => Promise<T>): Promise<T>;
+  withCommandLock?<T>(app: string, guild: string, work: (directory: BotDirectory) => Promise<T>, lane?: "interactive" | "bulk"): Promise<T>;
   serverCommands?: ServerCommands;
   /**
    * Add or change a bot's profile (not its app: a new one starts on the shared app); a shared bot's new name or prefix

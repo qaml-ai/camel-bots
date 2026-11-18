@@ -65,7 +65,23 @@ test("page preview writes feed command events, form submits, buttons and default
   const submitted = requests.at(-1)!.event;
   assert.ok(submitted.kind === "interaction");
   assert.deepEqual([submitted.customId, submitted.modal, submitted.fields, submitted.message, submitted.interaction.ephemeral],
-    ["apply", "ticket", { question: "Command answer" }, undefined, true]);
+    ["/apply", "ticket", { question: "Command answer" }, undefined, true]);
+  await host.setServerForms({ ticket: { ...form, fields: [{ id: "question", label: "Question", required: false }] }, custom: form });
+  await bots.preview(USER, BOT, { kind: "interaction", customId: "apply" });
+  const empty = requests.at(-1)!.event;
+  assert.ok(empty.kind === "interaction");
+  assert.deepEqual([empty.customId, empty.modal, empty.fields, empty.message, empty.interaction.ephemeral],
+    ["/apply", "ticket", {}, undefined, true]);
+  // Manifest forms, including groups, still carry their plain command names in both submit paths.
+  manifest.commands = [{ name: "fixed", description: "Manifest form", modal: { ...form, fields: [{ id: "question", label: "Question", required: false }] } },
+    { name: "grouped", group: "tools", description: "Grouped form", modal: { ...form, fields: [{ id: "question", label: "Question", required: false }] } }];
+  for (const fields of [undefined, {}]) for (const customId of ["fixed", "tools grouped"]) {
+    await bots.preview(USER, BOT, { kind: "interaction", customId, ...(fields ? { fields } : {}) });
+    const event = requests.at(-1)!.event;
+    assert.ok(event.kind === "interaction");
+    assert.deepEqual([event.customId, event.group], customId === "fixed" ? ["fixed", undefined] : ["grouped", "tools"]);
+  }
+  manifest.commands = [];
   await assert.rejects(bots.preview(USER, BOT, { kind: "command", command: "apply" }), /\/apply opens a form: submit it/);
   await assert.rejects(bots.preview(USER, BOT, { kind: "interaction", customId: "missing", fields: {} }), /Commands with a form.*apply.*custom/);
   // Another server's set never enters this server's suggestions or form lookup.
