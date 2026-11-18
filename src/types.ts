@@ -133,7 +133,7 @@ export interface InteractionEvent extends EventBase {
    * select opened: what was chosen there (ids unnamed).
    */
   values?: string[];
-  /** A modal's submit: the manifest modal's name, when a button or select opened it. */
+  /** A form's name on submits opened by a button or select, a page command, or any command using a stored form; absent for manifest commands using manifest forms. */
   modal?: string;
   /** A modal's text inputs by field id, and its radio groups' choices (absent when none was chosen). */
   fields?: Record<string, string>;

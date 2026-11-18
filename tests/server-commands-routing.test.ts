@@ -6,7 +6,8 @@ import type { RawInteraction } from "../src/discord/api.ts";
 import { MemoryBotDirectory, type BotDirectory } from "../src/discord/directory.ts";
 import { FORM_CHANGED, FORM_GONE, NOT_AVAILABLE, route, routeApp } from "../src/discord/interactions.ts";
 import { formCustomId, parseFormCustomId, revisionFormCustomId, toDiscordMessage } from "../src/discord/validate.ts";
-import type { ServerCommandRow, ServerCommands } from "../src/discord/server-commands.ts";
+import { ServerCommands, invalidateServerCommands, type ServerCommandRow } from "../src/discord/server-commands.ts";
+import type { Db } from "../src/db.ts";
 import { previewServerManifest } from "../src/app/preview-server-commands.ts";
 import { commandModal } from "../src/discord/modals.ts";
 
@@ -132,10 +133,71 @@ test("page commands using a manifest form still carry their row revision, includ
   assert.equal(opened.modal.data.title, manifestForm.title);
   assert.equal(parseFormCustomId(opened.modal.data.custom_id, true)?.revision, 42);
   const posted = submit(opened);
+  const result = await route(directory, posted);
+  assert.ok(result.ok && "event" in result && result.event.kind === "interaction");
+  if (result.ok && "event" in result && result.event.kind === "interaction") assert.equal(result.event.modal, "ticket");
   set({ ...get(), revision: 44 }); // Same names after leaving and joining: still a different revision.
   assert.deepEqual(await route(directory, posted), { ok: false, message: FORM_CHANGED });
   set({ ...get(), revision: 42 });
   assert.deepEqual(await route(directory, { ...posted, guild_id: other }), { ok: false, message: FORM_CHANGED });
+});
+
+test("manifest command submits omit modal; manifest buttons and selects still name their form", async () => {
+  for (const ownApp of [false, true]) {
+    const { directory, set } = await fixture();
+    set(null);
+    const routeInput = (input: RawInteraction) => ownApp ? routeApp(directory, bot, input) : route(directory, input);
+    for (const kind of ["command", "button", "select"]) {
+      const input = kind === "command" ? ownApp ? { ...base, data: { name: "fixed" } } : shared("fixed") : click();
+      if (kind === "select") input.data!.values = ["one"];
+      const opened = await routeInput(input);
+      assert.ok(opened.ok && "modal" in opened);
+      const result = await routeInput(submit(opened, input));
+      assert.ok(result.ok && "event" in result && result.event.kind === "interaction");
+      if (!result.ok || !("event" in result) || result.event.kind !== "interaction") assert.fail();
+      if (kind === "command") assert.ok(!Object.hasOwn(result.event, "modal"));
+      else assert.equal(result.event.modal, "ticket");
+    }
+  }
+});
+
+test("form opens reuse cached absent rows; stored names and page commands read fresh revisions", async t => {
+  t.mock.timers.enable({ apis: ["Date"], now: 1000 });
+  const { directory, get } = await fixture();
+  let reads = 0, row: ServerCommandRow | null = null;
+  const db = { query: async () => { reads++; return { rows: row ? [structuredClone(row)] : [] }; } } as unknown as Db;
+  directory.serverCommands = new ServerCommands(db);
+  const openAll = async () => {
+    for (const input of [shared("fixed"), click(), { ...click(), data: { ...click().data, values: ["one"] } }]) {
+      const opened = await route(directory, input);
+      assert.ok(opened.ok && "modal" in opened);
+    }
+    const own = await routeApp(directory, bot, { ...base, data: { name: "fixed" } });
+    assert.ok(own.ok && "modal" in own);
+  };
+  await directory.serverCommands.read(bot.id, guild); // The first cache miss discovers that no row exists.
+  assert.equal(reads, 1);
+  await openAll(); await openAll();
+  assert.equal(reads, 1, "opens do not read rows for a bot whose empty set is cached");
+  t.mock.timers.tick(10_000);
+  await openAll(); assert.equal(reads, 2, "absence expires after the same ten seconds");
+  row = get();
+  invalidateServerCommands(db, bot.id, guild); // The same invalidation used by replace/delete/leave.
+  await directory.serverCommands.read(bot.id, guild);
+  const cachedReads = reads;
+  row = { ...row, revision: 43, forms: { ticket: { ...form, title: "Fresh revision" } } };
+  for (const input of [click(), shared("fixed"), shared("apply")]) {
+    const before = reads;
+    const opened = await route(directory, input);
+    assert.ok(opened.ok && "modal" in opened);
+    if (!opened.ok || !("modal" in opened)) assert.fail();
+    assert.equal(reads, before + 1); assert.equal(opened.modal.data.title, "Fresh revision");
+    assert.equal(parseFormCustomId(opened.modal.data.custom_id, true)?.revision, 43);
+  }
+  assert.equal(reads, cachedReads + 3);
+  row = null; invalidateServerCommands(db, bot.id, guild);
+  await openAll(); const afterDelete = reads;
+  await openAll(); assert.equal(reads, afterDelete);
 });
 
 test("buttons accept the current server's stored names; previews merge the same commands and forms", async () => {

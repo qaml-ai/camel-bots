@@ -199,8 +199,31 @@ test("page text strips Discord's invisible characters before checks and refuses 
     for (const value of [
       { [`bad${control}`]: form }, { ticket: { ...form, title: `Title${control}` } },
       { ticket: { ...form, fields: [{ id: "q", label: `Label${control}` }] } },
-      { ticket: { ...form, fields: [{ type: "text", content: `Text${control}` }, ...form.fields] } },
+      { ticket: { ...form, fields: [{ id: "q", label: "Question", description: `Description${control}` }] } },
+      { ticket: { ...form, fields: [{ id: "q", label: "Question", value: `Short${control}` }] } },
     ]) assert.throws(() => checkServerForms(value), /control characters/);
+    if (control !== "\n") for (const field of [
+      { type: "text", content: `Text${control}` },
+      { id: "paragraph", label: "Question", style: "paragraph", value: `Text${control}` },
+    ]) assert.throws(() => checkServerForms({ ticket: { ...form, fields: [field, ...form.fields] } }), /control characters/);
+  }
+});
+
+test("stored text and paragraph values allow newlines and normalize CRLF in live and preview validation", async () => {
+  const { previewCommandChange } = await import("../src/app/preview-server-commands.ts");
+  for (const newline of ["\n", "\r\n"]) {
+    const forms = { ticket: { title: "Ticket", fields: [
+      { type: "text", content: `First${newline}Second` },
+      { id: "question", label: "Question", style: "paragraph", value: `One${newline}Two` },
+    ] } };
+    const expected = { ticket: { title: "Ticket", fields: [
+      { type: "text", content: "First\nSecond" },
+      { id: "question", label: "Question", style: "paragraph", value: "One\nTwo" },
+    ] } };
+    assert.deepEqual(checkServerForms(forms), expected);
+    const saved = previewCommandChange({ commands: [], forms: {} }, "forms", forms, {}, BOT);
+    assert.deepEqual(saved.forms, expected);
+    assert.equal(previewCommandChange(saved, "forms", forms, {}, BOT).changed, false);
   }
 });
 

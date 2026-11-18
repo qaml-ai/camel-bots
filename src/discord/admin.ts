@@ -156,13 +156,13 @@ export async function leaveGuild(admin: DiscordAdmin, bot: string, guild: Snowfl
   if (app) {
     if (!admin.apps) throw new Error("bring-your-own Discord apps are not configured on this server");
     const { rest } = await admin.apps.client(app);
-    await admin.directory.unbind(bot, guild);
     try {
       await rest.delete(`/users/@me/guilds/${guild}`);
     } catch (error) {
       // Gone already (Unknown Guild): as good.
       if (!(error instanceof DiscordApiError && error.status === 404)) throw error;
     }
+    await admin.directory.unbind(bot, guild);
   } else await unbindBot(admin, bot, guild);
 }
 

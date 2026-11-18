@@ -503,7 +503,7 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
   const serverCommandWorker = directory instanceof PgBotDirectory ? new ServerCommandWorker(db, async (app, guild) => {
     if (!app) {
       const result = await registrar.syncPageCommands(guild);
-      if (result.errors.length) throw new Error(result.errors.map(error => error.error).join("; "));
+      if (result.errors.length) console.error(JSON.stringify({ type: "server_commands_sync_errors", guild, errors: result.errors }));
       return;
     }
     if (!apps) throw new Error("This app isn't available. Try again after connecting it.");

@@ -1,4 +1,3 @@
-import { commandWork } from "../discord/command-work.ts";
 import { invalidateServerCommands, queueBotServerCommands, queueExistingServerCommands } from "../discord/server-commands.ts";
 import { createHmac, randomInt } from "node:crypto";
 import { transaction, type Db, type Sql } from "../db.ts";
@@ -278,10 +277,15 @@ export class PublicLinks {
     });
   }
   private async syncLater(bot: string, guilds: string[]) {
-    const queued = new Set(await commandWork(() => queueExistingServerCommands(this.db, null, guilds)));
+    let queued: Set<string>;
+    try { queued = new Set(await queueExistingServerCommands(this.db, null, guilds)); }
+    catch (error) {
+      console.error(JSON.stringify({ type: "public_command_sync_failed", bot, error: (error as Error).message }));
+      return;
+    }
     for (const guild of guilds) {
       if (queued.has(guild)) continue;
-      void this.options.bots.syncServer(bot, guild).catch(error => console.error(JSON.stringify({ type: "public_command_sync_failed", bot, guild, error: (error as Error).message })));
+      void this.options.bots.syncServer(bot, guild, "bulk").catch(error => console.error(JSON.stringify({ type: "public_command_sync_failed", bot, guild, error: (error as Error).message })));
     }
   }
   async unblock(bot: string, user = "team") {
@@ -292,6 +296,7 @@ export class PublicLinks {
       return (await sql.query("select guild from bot_public_servers where bot = $1", [bot])).rows.map(r => r.guild as string);
     });
     await this.syncLater(bot, guilds);
+    invalidatePublicServers(this.db, bot);
     await recordChange(this.db, bot, user, "public_link_off", { unblocked: true });
     return this.view(bot);
   }

@@ -32,6 +32,7 @@ AI errors' `error.limit === "day"`: today's budget is used up (`read_guide` ai).
 
 In a `ui.methods` handler, with `call.rights` `owner` or `manager`, `ctx.discord.setServerCommands(commands)` replaces
 the commands in `call.guild.id` and returns their spelling: `/mochi rules` on Camel's app, `/rules` on its own app.
+An own app's page commands replace guild commands registered in that server outside camelBots.
 Each has `name`, `description`, optional `ephemeral`, and optional `form` naming a form. Save forms first with
 `ctx.discord.setServerForms({ name: { title, fields } })`; a stored form overrides the manifest's of that name in this
 server. Before removing a form, change any stored command that names it; otherwise the save is refused with the
@@ -39,8 +40,9 @@ command's name. Other events, data handlers and member calls are refused with wo
 
 At most 10 commands and 10 forms per server; forms together fit in 16 KB of JSON. Commands and forms share 20 changes
 an hour; saving an unchanged set costs nothing. Own apps may try 50 new command names per server per UTC day,
-including retries. Keep existing names or wait when that limit is reached. The manifest wins on release: clashing
-page commands and last ones that don't fit Discord's limits are left out. Other nodes see a change within 10 seconds.
+with retries of the same desired revision charged only once. Keep existing names or wait when that limit is reached.
+The manifest wins on release: clashing page commands and last ones that don't fit Discord's limits are left out.
+Other nodes see a change within 10 seconds.
 A form changed while open must be opened again. Leaving the server removes its sets. Previews keep their own sets
 until the test data is reset and send nothing to Discord.
 

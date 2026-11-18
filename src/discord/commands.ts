@@ -11,7 +11,7 @@
  */
 
 import { createHash } from "node:crypto";
-import { commandWork, INVISIBLE } from "./command-work.ts";
+import { commandWork, INVISIBLE, type CommandWorkLane } from "./command-work.ts";
 import type { BotManifest, CommandEvent, CommandPermission, Resolved, ServerCommand, Snowflake } from "../types.ts";
 import {
   CHANNEL_KINDS, CommandType, Limits, OptionType, Permissions, avatarUrl, displayName,
@@ -527,11 +527,11 @@ const GUILD_SETTLED = new GuildSettlements();
 export const commandRevision = (...parts: unknown[]): string => createHash("sha256").update(JSON.stringify(parts)).digest("hex");
 export const missingCommandGuild = (error: unknown): error is DiscordApiError => error instanceof DiscordApiError
   && ((error.status === 403 && error.code === 50001) || (error.status === 404 && error.code === 10004));
-export const refusedPageCommands = (error: unknown): error is DiscordApiError => error instanceof DiscordApiError && error.status >= 400 && error.status < 500;
+export const refusedPageCommands = (error: unknown): error is DiscordApiError => error instanceof DiscordApiError && error.status >= 400 && error.status < 500 && error.status !== 429;
 
 /** Caller holds the app/server lock and has just read the desired state. Activity entry points stay out of this scope. */
 export async function syncAppGuildCommands(rest: DiscordRest, app: string, guild: string, commands: readonly ServerCommand[], revision: string,
-  charge: (names: string[]) => Promise<void> = async () => {}, settled = GUILD_SETTLED): Promise<{ changed: boolean }> {
+  charge: (names: string[], desired: string) => Promise<void> = async () => {}, settled = GUILD_SETTLED): Promise<{ changed: boolean }> {
   const desired: CommandDef[] = commands.map(command => ({ type: 1, name: command.name, description: command.description, options: [], default_member_permissions: null }));
   const path = `/applications/${app}/guilds/${guild}/commands`;
   const key = JSON.stringify([app, guild]);
@@ -542,8 +542,8 @@ export async function syncAppGuildCommands(rest: DiscordRest, app: string, guild
   if (want === have) { settled.delete(key); return { changed: false }; }
   const memo = settled.get(key);
   if (memo?.sent === want && memo.kept === have) return { changed: false };
-  await charge(desired.filter(command => !existing.some(current => current.name === command.name && (current.type ?? 1) === 1)).map(command => command.name));
-  // No hidden HTTP retry: each attempted create must be charged, including the worker's next attempt.
+  await charge(desired.filter(command => !existing.some(current => current.name === command.name && (current.type ?? 1) === 1)).map(command => command.name), commandRevision(revision, want));
+  // Charge once per desired revision and UTC day, before its first attempted write.
   const answer = await rest.put<RawApplicationCommand[] | null>(path, { body: desired, retries: 0 });
   const kept = Array.isArray(answer) ? commandsKey(answer.filter(command => command.type !== CommandType.PRIMARY_ENTRY_POINT)) : null;
   if (kept !== null && kept !== want) settled.set(key, { revision, sent: want, kept });
@@ -685,11 +685,11 @@ export class CommandRegistrar {
     const failures: unknown[] = [];
     const publicGuilds = await this.#directory.publicGuilds(bot);
     const bound = await this.#directory.botGuilds(bot);
-    // One bounded database call removes all scopes the page worker covers from the inline fan-out.
-    const queued = new Set(await commandWork(() => this.#directory.serverCommands?.deferGuilds(null, [...new Set([...bound, ...publicGuilds])]) ?? Promise.resolve([])));
+    // One short statement removes all scopes the page worker covers, without waiting for Discord work.
+    const queued = new Set(await this.#directory.serverCommands?.deferGuilds(null, [...new Set([...bound, ...publicGuilds])]) ?? []);
     const others = new Set(publicGuilds.filter(guild => !queued.has(guild)));
     const guilds = bound.filter(guild => !queued.has(guild) && !others.has(guild));
-    for (const guild of others) void this.syncGuild(guild, bot).catch(error => console.error(JSON.stringify({ type: "public_command_sync_failed", bot, guild, error: (error as Error).message })));
+    for (const guild of others) void this.syncGuild(guild, bot, "bulk").catch(error => console.error(JSON.stringify({ type: "public_command_sync_failed", bot, guild, error: (error as Error).message })));
     for (const [index, guild] of guilds.entries()) {
       try { results.push(await this.syncGuild(guild, bot)); }
       catch (error) {
@@ -709,25 +709,30 @@ export class CommandRegistrar {
    * Make a guild's registered commands match its bound bots' released manifests (`bot`: the one that asked, for the
    * log). One sync per guild at a time.
    */
-  async syncGuild(guild: Snowflake, bot?: string): Promise<SyncResult> {
-    return this.#run(guild, bot, false);
+  async syncGuild(guild: Snowflake, bot?: string, lane: CommandWorkLane = "interactive"): Promise<SyncResult> {
+    return this.#run(guild, bot, false, lane);
   }
 
   /** The durable worker is the only shared-app page-command writer. */
   syncPageCommands(guild: Snowflake): Promise<SyncResult> { return this.#run(guild, undefined, true); }
 
-  #run(guild: Snowflake, bot: string | undefined, pages: boolean): Promise<SyncResult> {
-    const run = (this.#locks.get(guild) ?? Promise.resolve()).catch(() => undefined).then(() => pages && this.#directory.withCommandLock
-      ? this.#directory.withCommandLock(this.#applicationId, guild, directory => this.#sync(guild, bot, directory, true))
-      : commandWork(async () => {
-        if (pages) return this.#sync(guild, bot, this.#directory, true);
-        // Include eligibility reads in the bound. A first page save on another node can race this legacy write.
-        const store = this.#directory.serverCommands;
-        const revision = await store?.queueRevision(null, guild) ?? null;
-        if (await store?.defer(null, guild)) return { guild, created: [], updated: [], deleted: [], unchanged: [], errors: [] };
-        try { return await this.#sync(guild, bot, this.#directory, false); }
-        finally { await store?.requeueChanged(null, guild, revision); }
-      }));
+  async #run(guild: Snowflake, bot: string | undefined, pages: boolean, lane: CommandWorkLane = "interactive"): Promise<SyncResult> {
+    // Take a lane before the local lock, so an interactive sync can pass queued bulk work for this same guild.
+    if (pages) return this.#directory.withCommandLock
+      ? this.#directory.withCommandLock(this.#applicationId, guild, directory => this.#locked(guild, () => this.#sync(guild, bot, directory, true)))
+      : commandWork(() => this.#locked(guild, () => this.#sync(guild, bot, this.#directory, true)));
+    // Short queries do not queue behind Discord writes. Requeue a save racing the later legacy write.
+    const store = this.#directory.serverCommands;
+    const revision = await store?.queueRevision(null, guild) ?? null;
+    if (await store?.defer(null, guild)) return { guild, created: [], updated: [], deleted: [], unchanged: [], errors: [] };
+    return commandWork(() => this.#locked(guild, async () => {
+      try { return await this.#sync(guild, bot, this.#directory, false); }
+      finally { await store?.requeueChanged(null, guild, revision); }
+    }), lane);
+  }
+
+  #locked(guild: Snowflake, work: () => Promise<SyncResult>): Promise<SyncResult> {
+    const run = (this.#locks.get(guild) ?? Promise.resolve()).catch(() => undefined).then(work);
     this.#locks.set(guild, run);
     void run.finally(() => {
       if (this.#locks.get(guild) === run) this.#locks.delete(guild);
@@ -790,7 +795,7 @@ export class CommandRegistrar {
         } catch (error) {
           if (!pages || missingCommandGuild(error)) throw error;
           if (error instanceof DiscordApiError && error.code === 30034) retry = error;
-          else retry ??= error;
+          else if (!retry || (refusedPageCommands(retry) && retry.code !== 30034)) retry = error;
           if (!page) { result.errors.push({ bot: owner, error: (error as Error).message }); continue; }
           page.error = (error as Error).message;
           GUILD_SETTLED.delete(key);
@@ -799,7 +804,11 @@ export class CommandRegistrar {
             try {
               if (fallback) await write(fallback);
               else if (current) await this.#rest.delete(`${base}/${current.id}`, { retries: 0 });
-            } catch (failure) { page.error += `; without page commands: ${(failure as Error).message}`; }
+            } catch (failure) {
+              page.error += `; without page commands: ${(failure as Error).message}`;
+              if (failure instanceof DiscordApiError && failure.code === 30034) retry = failure;
+              else if (!retry || (refusedPageCommands(retry) && retry.code !== 30034)) retry = failure;
+            }
           }
         }
       }
@@ -810,7 +819,7 @@ export class CommandRegistrar {
       console.log(JSON.stringify({ type: "guild_sync_skipped", guild, bot: bot ?? null, status: error.status, code: error.code }));
       return { ...result, skipped: error.message };
     }
-    // Retry later, after all bots have had their manifest attempted and their own status recorded.
+    // Let the worker classify the failure after every bot has been attempted and its status recorded.
     if (retry) throw retry;
     return result;
   }

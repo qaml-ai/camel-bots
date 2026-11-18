@@ -38,15 +38,20 @@ function object(value: unknown, words: string): Record<string, unknown> {
   return value as Record<string, unknown>;
 }
 
-export function cleanServerCommandText(value: unknown, at: string): unknown {
+export function cleanServerCommandText(value: unknown, at: string, multiline = false): unknown {
   if (typeof value === "string") {
-    if (/[\u0000-\u001f\u007f-\u009f]/u.test(value)) throw new HostError(`${at} must not contain control characters. Remove them and try again.`);
-    return value.replace(INVISIBLE, "");
+    const text = multiline ? value.replace(/\r\n/g, "\n") : value;
+    const controls = multiline ? /[\u0000-\u0009\u000b-\u001f\u007f-\u009f]/u : /[\u0000-\u001f\u007f-\u009f]/u;
+    if (controls.test(text)) throw new HostError(`${at} must not contain control characters. Remove them and try again.`);
+    return text.replace(INVISIBLE, "");
   }
   if (Array.isArray(value)) return value.map((entry, index) => cleanServerCommandText(entry, `${at}[${index}]`));
   if (value && typeof value === "object") return Object.fromEntries(Object.entries(value).map(([key, entry]) => {
     if (/[\u0000-\u001f\u007f-\u009f]/u.test(key)) throw new HostError(`${at} names must not contain control characters. Choose another name.`);
-    return [key, cleanServerCommandText(entry, `${at}.${key}`)];
+    const field = value as Record<string, unknown>;
+    const text = /^Forms\.[^.]+\.fields\[\d+\]$/.test(at) &&
+      (key === "content" && field.type === "text" || key === "value" && (field.type ?? "input") === "input" && field.style === "paragraph");
+    return [key, cleanServerCommandText(entry, `${at}.${key}`, text)];
   }));
   return value;
 }
@@ -182,17 +187,22 @@ export async function withServerCommandLock<T>(db: Db, app: string, guild: strin
 
 export const SERVER_COMMAND_DAY_REFUSAL = "This app can try at most 50 new command names in this server per day. Keep the current names or try again tomorrow (UTC).";
 /**
- * Call immediately before each own-app guild write, including retries, with names absent from Discord's last GET.
- * The counter commits before the HTTP attempt, including failed attempts. The caller holds withServerCommandLock.
+ * Call before each own-app guild write with names absent from Discord's last GET. Each desired revision/hash is
+ * charged once per UTC day, including failed attempts. The caller holds withServerCommandLock.
  */
-export async function chargeServerCommandNames(sql: Sql | Db, bot: string, app: string, guild: string, names: readonly string[]): Promise<void> {
+export async function chargeServerCommandNames(sql: Sql | Db, bot: string, app: string, guild: string, names: readonly string[], desired: string): Promise<void> {
   const count = new Set(names).size;
   if (!count) return;
   if (count > SERVER_COMMAND_LIMITS.newNames) refusedLimit(bot, 50, SERVER_COMMAND_DAY_REFUSAL);
   const { rowCount } = await sql.query(`
-    insert into server_command_name_attempts (app_id, guild_id, names) values ($1, $2, $3)
-    on conflict (app_id, guild_id, day) do update set names = server_command_name_attempts.names + excluded.names
-    where server_command_name_attempts.names + excluded.names <= $4 returning names`, [app, guild, count, SERVER_COMMAND_LIMITS.newNames]);
+    insert into server_command_name_attempts (app_id, guild_id, names, charged_sets) values ($1, $2, $3, array[$5]::text[])
+    on conflict (app_id, guild_id, day) do update set
+      names = case when $5 = any(server_command_name_attempts.charged_sets) then server_command_name_attempts.names
+        else server_command_name_attempts.names + excluded.names end,
+      charged_sets = case when $5 = any(server_command_name_attempts.charged_sets) then server_command_name_attempts.charged_sets
+        else array_append(server_command_name_attempts.charged_sets, $5) end
+    where $5 = any(server_command_name_attempts.charged_sets) or server_command_name_attempts.names + excluded.names <= $4
+    returning names`, [app, guild, count, SERVER_COMMAND_LIMITS.newNames, desired]);
   if (!rowCount) refusedLimit(bot, 50, SERVER_COMMAND_DAY_REFUSAL);
   await sql.query("delete from server_command_name_attempts where app_id = $1 and guild_id = $2 and day < (now() at time zone 'UTC')::date", [app, guild]);
 }
@@ -289,8 +299,8 @@ export class ServerCommands {
     await this.sql.query("update bot_server_commands set sync_error = $4 where bot_id = $1 and guild_id = $2 and revision = $3", [bot, guild, revision, error]);
   }
 
-  async charge(bot: string, app: string, guild: string, names: readonly string[]): Promise<void> {
-    await chargeServerCommandNames(this.sql, bot, app, guild, names);
+  async charge(bot: string, app: string, guild: string, names: readonly string[], desired: string): Promise<void> {
+    await chargeServerCommandNames(this.sql, bot, app, guild, names, desired);
   }
 
   async replace(bot: string, guild: string, user: string, kind: "commands" | "forms", value: unknown): Promise<ServerCommandRow> {
@@ -319,7 +329,7 @@ export class ServerCommands {
       if (profile?.app && kind === "commands") {
         const newNames = commands.filter(command => !before?.commands.some(old => old.name === command.name)).length;
         const { rows: [attempts] } = await sql.query<{ names: number }>("select names from server_command_name_attempts where app_id = $1 and guild_id = $2 and day = (now() at time zone 'UTC')::date", [profile.app, guild]);
-        // Preflight only: the worker charges actual HTTP attempts, with the names Discord has, retries included.
+        // Preflight only: the worker charges the desired revision once, using the names Discord has.
         if (newNames + (attempts?.names ?? 0) > SERVER_COMMAND_LIMITS.newNames) refusedLimit(bot, 50, SERVER_COMMAND_DAY_REFUSAL);
       }
       if (!profile?.app && !profile?.manifest?.commands?.length && kind === "commands" && commands.length && !before?.commands.length) {

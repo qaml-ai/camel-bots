@@ -412,7 +412,8 @@ async function pageCommands(directory: BotDirectory, bot: string, guild: string,
 
 async function openCommand(directory: BotDirectory, bot: string, guild: string | null, manifest: BotManifest,
   command: NonNullable<BotManifest["commands"]>[number], page: boolean): Promise<Routed> {
-  const row = guild ? await directory.serverCommands?.get(bot, guild) : null;
+  const row = page && guild ? await directory.serverCommands?.get(bot, guild)
+    : await storedFormRow(directory, bot, guild, command.modal);
   if (page) {
     // The routing cache can predate this row. Bind the command, form and revision to the same fresh read.
     const fresh = mergeServerCommands(manifest, row?.commands ?? []).commands.find(entry => entry.name === command.name);
@@ -424,6 +425,13 @@ async function openCommand(directory: BotDirectory, bot: string, guild: string |
     return openStored(bot, command.modal, row.revision, id, commandModal(manifest, command.modal, row.forms));
   }
   return opened(modalCustomId(bot, command.name, command.group), commandModal(manifest, command.modal));
+}
+
+/** Cache absent forms too; only a stored name needs a fresh revision when opening. */
+async function storedFormRow(directory: BotDirectory, bot: string, guild: string | null, name: unknown) {
+  if (!guild || typeof name !== "string") return null;
+  const cached = await directory.serverCommands?.read(bot, guild);
+  return cached && Object.hasOwn(cached.forms, name) ? directory.serverCommands?.get(bot, guild) : null;
 }
 
 function openStored(bot: string, name: string, revision: number, id: string, modal: BotModal | undefined, choices: string[] = []): Routed {
@@ -465,7 +473,7 @@ async function commandSubmit(directory: BotDirectory, bot: string, base: Base, i
   if (denied) return { ok: false, message: denied };
   const values = readModalSubmit(bot, interaction.data?.components ?? [], interaction.data?.resolved, interaction.guild_id);
   const permissions = base.guild ? interactionPermissions(interaction.member?.permissions) : undefined;
-  return { ok: true, event: { kind: "interaction", bot, ...base, ...(permissions !== undefined ? { permissions } : {}), interaction: { ...base.interaction, ephemeral: command?.ephemeral === true }, customId: name, ...(command?.group ? { group: command.group } : {}), ...(typeof command?.modal === "string" ? { modal: command.modal } : {}), ...values } };
+  return { ok: true, event: { kind: "interaction", bot, ...base, ...(permissions !== undefined ? { permissions } : {}), interaction: { ...base.interaction, ephemeral: command?.ephemeral === true }, customId: name, ...(command?.group ? { group: command.group } : {}), ...values } };
 }
 
 /**
@@ -480,7 +488,7 @@ async function component(directory: BotDirectory, bot: string, base: Base, inter
   const form = parseFormCustomId(customId, submit);
   if (form && !submit) {
     const chosen = interaction.data?.values?.map(String) ?? [];
-    const row = base.guild ? await directory.serverCommands?.get(bot, base.guild) : null;
+    const row = await storedFormRow(directory, bot, base.guild, form.modal);
     if (row && Object.hasOwn(row.forms, form.modal)) return openStored(bot, form.modal, row.revision, form.id, row.forms[form.modal], chosen);
     // Existing customIds may start with digits and a colon. Escape those on manifest forms so they stay plain ids.
     if (/^(0|[1-9][0-9]*):/s.test(form.id)) return openStored(bot, form.modal, 0, form.id, (await directory.manifest(bot))?.modals?.[form.modal], chosen);
