@@ -11,7 +11,7 @@ import { BUTTONS } from "../templates/lib/giveaways/config.ts";
 import { SETTINGS } from "../templates/lib/giveaways/settings.ts";
 import type { Giveaway } from "../templates/lib/giveaways/store.ts";
 import { runningPost } from "../templates/lib/giveaways/views.ts";
-import { checkBotClean, components, pageBudgetProblems, TemplateRig, textOf } from "./template-harness.ts";
+import { checkBotClean, components, pageBudgetProblems, TemplateRig, textOf, type Run } from "./template-harness.ts";
 import { CHANNELS, CY, DAY, GUILD, P, ROLES, seed } from "./templates-giveaways-page-seed.ts";
 
 const skip = !existsSync(v8ExecBinary()) && !process.env.CI && "v8-exec is not built (npm run build:v8-exec)";
@@ -236,24 +236,52 @@ function findRow(list: Answer[], number: number) {
   return row;
 }
 
-test("Running orders giveaways by end time and shows Cy's entries, chances and prize to claim", options, async () => {
+/** The channels a board read asked Discord about, in order. */
+const asked = (run: Run) => run.calls.map(call => [call.method, call.args[2]]);
+
+test("Running shows the giveaways in the two channels with the newest ones, by end time, with Cy's entries, chances and prize to claim", options, async () => {
   const rig = await board();
+  // #17 (#events) and #16 (#staff-room) are the newest, so #13 and #15 in #giveaways are left out of members' lists.
+  const run = await rig.pageAs("owner", "data", "giveaways_board", {});
+  assert.deepEqual(asked(run), [["memberPermissions", CHANNELS.events], ["memberPermissions", CHANNELS.staff]]);
   const home = await read(rig, "board", {}, "owner");
-  assert.equal(home.running_count, 5);
-  assert.deepEqual(numbers(home, "running"), [15, 14, 16, 13, 17]);
-  assert.equal(findRow(home.running, 13).entered_line, "12 people, with 14 entries");
-  assert.equal(findRow(home.running, 15).role_id, ROLES.level);
+  assert.equal(home.running_count, 3);
+  assert.deepEqual(numbers(home, "running"), [14, 16, 17]);
+  assert.equal(findRow(home.running, 14).entered_line, "4 people");
   assert.equal(home.account_line, "Discord accounts must be at least 7 days old to enter.");
   assert.deepEqual([home.blocked_line, home.blocked_roles], ["Members with these roles can't enter:", [{ id: ROLES.muted }]]);
   assert.deepEqual([home.bonus_line, home.bonus_roles], ["These roles get 2 extra entries:", [{ id: ROLES.booster }]]);
   assert.equal(home.claim_rule_line, "Winners have 2 days to claim their prize, or someone else is drawn.");
+  // A giveaway for one role says which.
+  rig.exec("update giveaways_giveaways set role_id = ? where guild_id = ? and number = 17", ROLES.level, GUILD);
+  try {
+    assert.equal(findRow((await read(rig, "board", {}, "owner")).running, 17).role_id, ROLES.level);
+  } finally { rig.exec("update giveaways_giveaways set role_id = null where guild_id = ? and number = 17", GUILD); }
 
   const cy = await read(rig, "board", {}, "member");
   assert.deepEqual([cy.to_claim, cy.claim_giveaway, cy.claim_label, cy.wins, cy.mine], [1, 18, "Claim prize", 3, 2]);
   assert.equal(cy.claim_line, "You won Mystery game key! Claim it before the time runs out.");
-  const nitro = findRow(cy.running, 13);
-  assert.deepEqual([nitro.in, nitro.can_join, nitro.can_leave, nitro.chance_line], [true, false, true, "Your chance so far is about 1 in 7."]);
-  assert.equal(findRow(cy.running, 14).chance_line, "Your chance so far is about 1 in 4.");
+  const steam = findRow(cy.running, 14);
+  assert.deepEqual([steam.in, steam.can_join, steam.can_leave, steam.chance_line], [true, false, true, "Your chance so far is about 1 in 4."]);
+  const print = findRow(cy.running, 17);
+  assert.deepEqual([print.in, print.can_join, print.can_leave], [false, true, false]);
+});
+
+test("a giveaway staff start in a third channel shows at once, and the channel of the oldest ones drops out", options, async t => {
+  const rig = await seeded();
+  t.after(() => rig.close());
+  const started = await rig.command("giveaway start", { prize: "Server t-shirt", duration: "2d", channel: CHANNELS.giveaways });
+  assert.ok(started.outcome.ok, started.outcome.error);
+  for (const viewer of ["owner", "member"] as const) {
+    const run = await rig.pageAs(viewer, "data", "giveaways_board", {});
+    assert.deepEqual(asked(run), [["memberPermissions", CHANNELS.giveaways], ["memberPermissions", CHANNELS.events]], viewer);
+    const home = await read(rig, "board", {}, viewer);
+    assert.deepEqual([numbers(home, "running"), home.running_count], [[15, 14, 21, 13, 17], 5], viewer);
+  }
+  // Results and Yours ask the same way, or not at all.
+  const ended = await rig.pageAs("member", "data", "giveaways_board", { view: "ended", ...firstPage });
+  assert.deepEqual(asked(ended).map(([, channel]) => channel).sort(), [CHANNELS.giveaways, CHANNELS.events].sort());
+  assert.deepEqual((await rig.pageAs("member", "data", "giveaways_board", { view: "mine", ...firstPage })).calls, []);
 });
 
 test("Yours puts the unclaimed prize first, then running entries and past prizes", options, async () => {

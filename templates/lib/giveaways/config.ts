@@ -440,6 +440,8 @@ export const PAGE = {
   nobodyElseStopped: "The draw stopped early and found no one. To draw more, press Draw for the empty places.",
   nobodyNew: TEXT.nobodyNew,
   noWinnerToReplace: TEXT.noWinnerToReplace,
+  noEmpty: "There are no empty places left. Someone already drew for them.",
+  postDeleted: "Its post was deleted, so the giveaway was cancelled.",
   notAWinner: "They aren't one of its winners any more. Reload the page and pick again.",
   pickWinner: "Pick which winner to replace.",
   isCancelled: TEXT.isCancelled,

@@ -3,11 +3,11 @@
 // startGiveaway, endGiveaway, rerollGiveaway, cancelNow), which check the state again at the press.
 //
 // Anyone in the server reads `board` and presses `entry`, for themselves alone. A member sees a giveaway only in a
-// channel Discord says they can view: the distinct channels a list would show (at most VIEW_CHANNELS), one
-// memberPermissions each per call, and the SQL kept to those channels, so paging and totals stay right. A Join makes
-// its free SQL checks first and at most one Discord read of its own (that channel's view); the member facts its rules
-// need come from core's member read at the page's door, which core shares. Manage Server reads `admin` and `preview`
-// and runs `run` and `settings`.
+// channel Discord says they can view: the distinct channels a list would show (at most VIEW_CHANNELS, the newest
+// giveaways' first), one memberPermissions each per call, and the SQL kept to those channels, so paging and totals
+// stay right. A Join makes its free SQL checks first and at most one Discord read of its own (that channel's view); the
+// member facts its rules need come from core's member read at the page's door, which core shares. Manage Server reads
+// `admin` and `preview` and runs `run` and `settings`.
 import type { Ctx, JsonSchema } from "camel-bots";
 import { errorText, fitText, isBusy, plural, type ModuleUi, type PageCaller } from "../core/index.ts";
 import {
@@ -20,12 +20,17 @@ import { accountMadeAt, accountRefusal } from "./rules.ts";
 import { joinGiveaway, leaveGiveaway, showCount, type Joined } from "./enter.ts";
 import { claimPrize } from "./claim.ts";
 import { startGiveaway, startProblem, type StartOptions } from "./start.ts";
-import { cancelNow, endGiveaway, rerollGiveaway, stoppedAtCap } from "./finish.ts";
+import { cancelNow, drawEmptyPlaces, endGiveaway, rerollGiveaway, stoppedAtCap } from "./finish.ts";
 import { current, lengthWords, runningPost } from "./views.ts";
 
 const MINUTE = 60_000, HOUR = 3_600_000, DAY = 86_400_000;
-/** The most channels a member's list asks Discord about, per call: rows in further channels are left out. */
-const VIEW_CHANNELS = 10;
+/**
+ * The most channels a member's list asks Discord about, per call, the newest giveaways' channels first: rows in further
+ * channels are left out. Each ask takes one of the bot's Discord actions, which all its servers share, so a member
+ * reloading the page can't use them up. Newest first: a giveaway staff just started, or just drew, always shows to
+ * whoever can see its channel.
+ */
+const VIEW_CHANNELS = 2;
 /** Running cards: every running giveaway (MAX_RUNNING at most, unless the bot's owner raised it). */
 const RUNNING_ROWS = 25;
 const needs = ["manageServer"] as const;
@@ -88,26 +93,38 @@ function waitWords(ms: number): string {
  * read roles: not shown. The builder's preview has no Discord, and its test server's channels are everyone's.
  */
 function channelViews(ctx: Ctx, who: PageCaller) {
-  const seen = new Map<string, Promise<boolean>>();
-  return (channel: string): Promise<boolean> => {
-    if (who.preview) return Promise.resolve(true);
+  const seen = new Map<string, Promise<string[]>>();
+  const held = (channel: string): Promise<string[]> => {
     let found = seen.get(channel);
     if (!found) {
-      found = ctx.discord.memberPermissions(who.guild.id, who.user.id, channel).then(held => held?.includes("view") === true, () => false);
+      found = ctx.discord.memberPermissions(who.guild.id, who.user.id, channel).then(got => got ?? [], () => []);
       seen.set(channel, found);
     }
     return found;
   };
+  const can = (channel: string): Promise<boolean> => (who.preview ? Promise.resolve(true) : held(channel).then(got => got.includes("view")));
+  /** Whether that answer shows a manager (Manage Server, or Administrator): they see every channel's giveaways, as Manage does. */
+  can.manages = (channel: string): Promise<boolean> =>
+    (who.preview ? Promise.resolve(false) : held(channel).then(got => got.includes("manageServer") || got.includes("administrator")));
+  return can;
 }
 
 /**
  * The channels a member's list may show: those of the giveaways it would list (`which`: running, or settled ended
- * ones), the first VIEW_CHANNELS of them in the list's own order, that the person can view.
+ * ones), the first VIEW_CHANNELS of them by their newest giveaway (the latest started, or the latest ended), that the
+ * person can view.
  */
 async function shownChannels(ctx: Ctx, who: PageCaller, which: "running" | "ended", can: ReturnType<typeof channelViews>): Promise<string[]> {
   const rows = which === "running"
-    ? await ctx.sql.query<{ channel_id: string }>("select channel_id, min(ends_at) as soonest from giveaways_giveaways where guild_id = ? and status = 'running' group by channel_id order by soonest limit ?", who.guild.id, VIEW_CHANNELS)
-    : await ctx.sql.query<{ channel_id: string }>("select channel_id, max(ended_at) as latest from giveaways_giveaways where guild_id = ? and status = 'ended' and step = '' group by channel_id order by latest desc limit ?", who.guild.id, VIEW_CHANNELS);
+    ? await ctx.sql.query<{ channel_id: string }>("select channel_id, max(number) as newest from giveaways_giveaways where guild_id = ? and status = 'running' group by channel_id order by newest desc limit ?", who.guild.id, VIEW_CHANNELS)
+    : await ctx.sql.query<{ channel_id: string }>("select channel_id, max(ended_at) as latest, max(number) as newest from giveaways_giveaways where guild_id = ? and status = 'ended' and step = '' group by channel_id order by latest desc, newest desc limit ?", who.guild.id, VIEW_CHANNELS);
+  // The first check's answer also says whether they manage the server: a manager sees every channel's giveaways, with
+  // no more Discord reads (one more query for the channels).
+  if (rows[0] && await can.manages(rows[0].channel_id)) {
+    return (which === "running"
+      ? await ctx.sql.query<{ channel_id: string }>("select distinct channel_id from giveaways_giveaways where guild_id = ? and status = 'running'", who.guild.id)
+      : await ctx.sql.query<{ channel_id: string }>("select distinct channel_id from giveaways_giveaways where guild_id = ? and status = 'ended' and step = ''", who.guild.id)).map(row => row.channel_id);
+  }
   const viewable = await Promise.all(rows.map(row => can(row.channel_id)));
   return rows.filter((_, at) => viewable[at]).map(row => row.channel_id);
 }
@@ -531,16 +548,21 @@ async function run(args: Args, who: PageCaller, ctx: Ctx, core: GiveawaysCore) {
   if (g.status === "cancelled") who.refuse(PAGE.wasCancelled(number));
   if (action === "end") {
     const ending = await endGiveaway(ctx, core, g, by);
+    // Only "endedAlready" comes before the round runs. After it, a refusal would undo what the round saved (a cancel
+    // for a deleted post, whose staff log line is already sent), so every other outcome is done words.
     if (ending.kind === "endedAlready") who.refuse(PAGE.endedAlready(number));
-    if (ending.kind === "cancelled") who.refuse(PAGE.wasCancelled(number));
+    if (ending.kind === "cancelled") return { done: PAGE.postDeleted };
     if (ending.kind === "ending") return { done: PAGE.ending(number) };
-    if (ending.kind !== "ended") return who.refuse(PAGE.reload);
     const names = ending.won.map(w => nameOf(w.name));
     if (ending.stopped) return { done: PAGE.endedStopped(number, names) };
     return { done: names.length ? PAGE.endedWon(number, names) : ending.after.entries ? PAGE.endedNobodyCould(number) : PAGE.endedNobody(number) };
   }
   const member = args.member === undefined ? null : idArg(args.member, who);
-  const done = await rerollGiveaway(ctx, core, g, by, member);
+  // Draw for the empty places says so (`empty`), and never replaces a winner: from a window that wasn't read again,
+  // after someone already drew for them, it is refused. Reroll a winner always names the winner it replaces.
+  if (args.empty === true && member) who.refuse(PAGE.reload);
+  if (args.empty !== true && !member) who.refuse(PAGE.pickWinner);
+  const done = args.empty === true ? await drawEmptyPlaces(ctx, core, g, by) : await rerollGiveaway(ctx, core, g, by, member);
   switch (done.kind) {
     case "drawing": return who.refuse(PAGE.stillBeing(number));
     case "notEnded": return who.refuse(PAGE.notEnded(number));
@@ -549,6 +571,7 @@ async function run(args: Args, who: PageCaller, ctx: Ctx, core: GiveawaysCore) {
     case "pickOne": return who.refuse(PAGE.pickWinner);
     case "nobodyNew": return who.refuse(PAGE.nobodyNew);
     case "noWinnerToReplace": return who.refuse(PAGE.noWinnerToReplace(number));
+    case "noEmpty": return who.refuse(PAGE.noEmpty);
     case "drawingNew": return { done: PAGE.drawingNew(number) };
     case "drew": return { done: PAGE.drew(nameOf(done.fresh.name), nameOf(done.old.name)) };
     case "noNewWinner": return { done: done.stopped ? PAGE.noNewWinnerStopped(nameOf(done.old.name)) : PAGE.noNewWinner(nameOf(done.old.name)) };
@@ -560,37 +583,52 @@ async function run(args: Args, who: PageCaller, ctx: Ctx, core: GiveawaysCore) {
 // ── Settings: what /settings does, for the module's own keys ──
 
 /**
- * The Settings form's fields and the settings they change. A picker, duration or multiple field carries the module's
- * id, as two modules' fields in one bot can't share a name with different types. A channel picker left empty sends
- * nothing, which clears it (the form always holds both); an empty Winner message is the default, as in /settings.
+ * The Settings form's fields, the settings they change, and each one's name in `was` (summary's `settings`, which the
+ * form starts on). A picker, duration or multiple field carries the module's id, as two modules' fields in one bot
+ * can't share a name with different types. A channel picker left empty sends nothing, which clears it (the form always
+ * holds both); an empty Winner message is the default, as in /settings.
  */
-const SETTING_FIELDS: ReadonlyArray<readonly [string, Key]> = [
-  ["giveaways_channel", "channel"], ["giveaways_log_channel", "logChannel"], ["giveaways_ping_role", "pingRole"],
-  ["giveaways_account_age", "accountAge"], ["giveaways_member_age", "memberAge"], ["giveaways_blocked_roles", "blockedRoles"],
-  ["giveaways_bonus_roles", "bonusRoles"], ["bonus_entries", "bonusEntries"], ["giveaways_claim_time", "claimTime"], ["message", "message"],
+const SETTING_FIELDS: ReadonlyArray<readonly [field: string, key: Key, was: string]> = [
+  ["giveaways_channel", "channel", "channel"], ["giveaways_log_channel", "logChannel", "log_channel"], ["giveaways_ping_role", "pingRole", "ping_role"],
+  ["giveaways_account_age", "accountAge", "account_age"], ["giveaways_member_age", "memberAge", "member_age"],
+  ["giveaways_blocked_roles", "blockedRoles", "blocked_roles"], ["giveaways_bonus_roles", "bonusRoles", "bonus_roles"],
+  ["bonus_entries", "bonusEntries", "bonus_entries"], ["giveaways_claim_time", "claimTime", "claim_time"], ["message", "message", "message"],
 ];
 
+/** A field's value as the form means it: an empty picker is none, an empty Winner message the default. Undefined: a field it doesn't send. */
+function meant(key: Key, value: unknown): unknown {
+  const kind = SETTINGS[key].kind;
+  if (value === undefined || value === null) return kind === "channel" || kind === "role" ? null : key === "message" ? SETTINGS.message.default : undefined;
+  return key === "message" && typeof value === "string" && !value.trim() ? SETTINGS.message.default : value;
+}
+
+/**
+ * Save what the person changed in the form: a field that differs from what the form loaded (`was`). A field left as it
+ * loaded is never saved, even when /settings or another tab changed that setting since the page opened (the page
+ * doesn't refresh). Only the changed fields are checked, as /settings checks the one it changes.
+ */
 async function saveSettings(args: Args, who: PageCaller, ctx: Ctx, core: GiveawaysCore) {
-  const guild = who.guild.id, now = await core.settings(guild) as Record<Key, unknown>;
-  const hidden = ROLE_PINGS ? [] : ["pingRole"];
+  const guild = who.guild.id, hidden: readonly Key[] = ROLE_PINGS ? [] : ["pingRole"];
+  const was = args.was as Args | undefined;
+  if (!was || typeof was !== "object" || Array.isArray(was)) return who.refuse(PAGE.reload);
+  const loads = SETTING_FIELDS.filter(([, key]) => !hidden.includes(key)).map(([, , name]) => name);
+  if (Object.keys(was).some(name => !loads.includes(name))) return who.refuse(PAGE.reload);
+  const now = await core.settings(guild) as Record<Key, unknown>;
   const changes: Array<[Key, unknown]> = [];
-  for (const [field, key] of SETTING_FIELDS) {
+  for (const [field, key, name] of SETTING_FIELDS) {
     if (hidden.includes(key)) {
       if (args[field] !== undefined) who.refuse(PAGE.reload);
       continue;
     }
-    const kind = SETTINGS[key].kind;
-    let value = args[field];
-    if (value === undefined) {
-      if (kind === "channel" || kind === "role") value = null;
-      else if (key === "message") value = SETTINGS.message.default;
-      else continue;
-    } else if (key === "message" && typeof value === "string" && !value.trim()) value = SETTINGS.message.default;
+    const value = meant(key, args[field]);
+    if (value === undefined || JSON.stringify(value) === JSON.stringify(meant(key, was[name]))) continue;
     let checked = core.checkSetting(key, value);
     if (!checked.ok) return who.refuse(checked.words);
+    // Already so (another tab or /settings made the same change): nothing to save.
     if (JSON.stringify(checked.value) === JSON.stringify(now[key])) continue;
     // A channel or role that changes must be this server's, of the setting's kinds, as /settings' pickers offer (one
     // read of its channels or roles each; a setting left as it is costs none).
+    const kind = SETTINGS[key].kind;
     if (kind === "channel" || kind === "role" || kind === "roles") {
       try {
         checked = await core.checkSettingIn(guild, key, value);
@@ -629,10 +667,12 @@ const boardOutput = object({
 }, []);
 const boardEmpty = { running_count: 0, mine: 0, to_claim: 0, wins: 0, running: [], rows: [], total: 0, blocked_roles: [], bonus_roles: [] };
 
-const settingsShape = object({
+/** The settings as `summary` gives them, which the Settings form starts on and sends back as `was`. */
+const settingsFields: Record<string, JsonSchema> = {
   ...fields(string, "channel log_channel ping_role message"), ...fields(integer, "account_age member_age bonus_entries claim_time"),
   blocked_roles: array(string), bonus_roles: array(string),
-}, ["account_age", "member_age", "bonus_entries", "claim_time", "message", "blocked_roles", "bonus_roles"]);
+};
+const settingsShape = object(settingsFields, ["account_age", "member_age", "bonus_entries", "claim_time", "message", "blocked_roles", "bonus_roles"]);
 const adminRow = object({
   ...fields(string, "id user_id title prize channel_id message_id tag tone name reason_line warn_line"), ...fields(integer, "number entries tickets"),
   ...fields(number, "at drawn_at entered_at"),
@@ -671,11 +711,12 @@ export const dashboardUi: ModuleUi<typeof SETTINGS> = {
   },
   methods: {
     entry: { needs: [], output: done, run: entry, input: object({ action: oneOf("join", "leave", "claim"), giveaway }) },
-    run: { needs, output: done, run, input: object({ action: oneOf("start", "end", "reroll", "cancel"), giveaway, member: id, ...startFields }, ["action"]) },
+    run: { needs, output: done, run, input: object({ action: oneOf("start", "end", "reroll", "cancel"), giveaway, member: id, empty: boolean, ...startFields }, ["action"]) },
     settings: { needs, output: done, run: saveSettings,
       input: object({
         ...fields(id, "giveaways_channel giveaways_log_channel giveaways_ping_role"), ...fields(integer, "giveaways_account_age giveaways_member_age giveaways_claim_time bonus_entries"),
         giveaways_blocked_roles: { type: "array", items: id, maxItems: 10 }, giveaways_bonus_roles: { type: "array", items: id, maxItems: 10 }, message: { type: "string", maxLength: 1_000 },
+        was: object(settingsFields, []),
       }, []) },
   },
 };

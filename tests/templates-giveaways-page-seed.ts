@@ -12,9 +12,10 @@
 //   #20: started with a typo and cancelled from the page.
 // Cy (the rig's member) has entries, a win to claim, claims, a win that ran out; newbie has nothing yet.
 //
-// The test server names no channels, so a channel's view is answered here: memberPermissions(guild, user, channel)
-// is the server's answer, without View Channel for whom HIDDEN names. The harness's `inServer` overrides it (a
-// PAGE_PEOPLE person): give that person "view" to see the lists. listChannels lists the seed's channels too.
+// The test server names no channels, so a channel's view is answered here (seedServer, which seed() calls):
+// memberPermissions(guild, user, channel) is the server's answer, without View Channel for whom HIDDEN names. The
+// harness's `inServer` overrides it (a PAGE_PEOPLE person): give that person "view" to see the lists. listChannels
+// lists the seed's channels too. Both go back to the test server's own when the rig closes.
 import { RecordingDiscordHost } from "../src/app/preview.ts";
 import { IDS, type Run, type TemplateRig } from "./template-harness.ts";
 
@@ -47,25 +48,51 @@ export const KAI: Person = { id: "300000000000000009", name: "kai" };
 
 /** Who can't view each channel (memberPermissions answers without "view" for them there). */
 export const HIDDEN = new Map<string, Set<string>>();
-const host = RecordingDiscordHost.prototype as unknown as Record<string, (...args: unknown[]) => Promise<unknown>>;
-const serverPermissions = host.memberPermissions!;
-host.memberPermissions = async function (this: unknown, ...args: unknown[]) {
-  const [guild, user, channel] = args as [string, string, string | null | undefined];
-  // The host's own checks (the page caller, the manifest), and its answer for the server.
-  const held = (await serverPermissions.call(this, guild, user, null)) as string[];
-  return channel && HIDDEN.get(channel)?.has(user) ? held.filter(permission => permission !== "view") : held;
-};
 
-// The seed's channels are the server's text channels too (as listChannels lists them), so a page's settings save can
-// check a channel is this server's (core.checkSettingIn).
-const serverChannels = host.listChannels!;
-host.listChannels = async function (this: unknown, ...args: unknown[]) {
-  const listed = (await serverChannels.apply(this, args)) as Array<{ id: string }>;
-  const ours = Object.entries(CHANNEL_NAMES).filter(([id]) => !listed.some(channel => channel.id === id)).map(([id, name], at) => ({
-    id, guild: String(args[0]), name, type: "text", topic: null, category: null, slowmode: 0, nsfw: false, position: 100 + at, overwrites: [],
-  }));
-  return [...listed, ...ours];
-};
+type Host = Record<"memberPermissions" | "listChannels", (...args: unknown[]) => Promise<unknown>>;
+const host = RecordingDiscordHost.prototype as unknown as Host;
+let open = 0;
+let plain: Pick<Host, "memberPermissions" | "listChannels"> | undefined;
+const using = new WeakSet<TemplateRig>();
+
+/**
+ * The seed's server, on every test host while `rig` is open: each channel's view (HIDDEN), and the seed's channels
+ * listed. The test host's own answers come back when the last rig that asked for it closes, so a later rig in the same
+ * process (replay:record records every seed in one) gets the plain test server.
+ */
+export function seedServer(rig: TemplateRig): void {
+  if (using.has(rig)) return;
+  using.add(rig);
+  if (open++ === 0) {
+    const { memberPermissions, listChannels } = host;
+    plain = { memberPermissions, listChannels };
+    host.memberPermissions = async function (this: unknown, ...args: unknown[]) {
+      const [guild, user, channel] = args as [string, string, string | null | undefined];
+      // The host's own checks (the page caller, the manifest), and its answer for the server.
+      const held = (await memberPermissions.call(this, guild, user, null)) as string[];
+      return channel && HIDDEN.get(channel)?.has(user) ? held.filter(permission => permission !== "view") : held;
+    };
+    // The seed's channels are the server's text channels too (as listChannels lists them), so a page's settings save
+    // can check a channel is this server's (core.checkSettingIn).
+    host.listChannels = async function (this: unknown, ...args: unknown[]) {
+      const listed = (await listChannels.apply(this, args)) as Array<{ id: string }>;
+      const ours = Object.entries(CHANNEL_NAMES).filter(([id]) => !listed.some(channel => channel.id === id)).map(([id, name], at) => ({
+        id, guild: String(args[0]), name, type: "text", topic: null, category: null, slowmode: 0, nsfw: false, position: 100 + at, overwrites: [],
+      }));
+      return [...listed, ...ours];
+    };
+  }
+  const close = rig.close.bind(rig);
+  rig.close = () => {
+    rig.close = close;
+    if (--open === 0 && plain) {
+      Object.assign(host, plain);
+      plain = undefined;
+      HIDDEN.clear();
+    }
+    return close();
+  };
+}
 
 /** The staff room, hidden from everyone but Ada (the owner) and Dee (PAGE_PEOPLE's staff). */
 export function hideStaffRoom(): void {
@@ -123,9 +150,10 @@ function writeEnded(rig: TemplateRig, guild: string, number: number, o: Old, now
 
 /**
  * The seeded server in `guild` (guild A unless said), with the module's tables made by a first command. Returns each
- * giveaway's post. Hides the staff room from members (hideStaffRoom).
+ * giveaway's post. Hides the staff room from members (hideStaffRoom), on the seed's server (seedServer) while the rig is open.
  */
 export async function seed(rig: TemplateRig, guild: string = GUILD): Promise<Seeded> {
+  seedServer(rig);
   hideStaffRoom();
   const now = Date.now();
   await ok(rig.command("giveaway list", {}, { guild }), "/list");

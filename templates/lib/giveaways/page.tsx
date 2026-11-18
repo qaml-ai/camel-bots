@@ -18,7 +18,7 @@ export default (
     <Tabs>
       <Tab title="Running">
         <List of={bot.data("giveaways_board").running} columns={2}
-          empty="No giveaways you can see are running. When staff start one, it shows up here.">
+          empty="No giveaways to show. When staff start one in a channel you can see, it shows up here.">
           {(row) => (
             <Section title={row.prize}>
               <Tag text="You're in" tone="success" when={row.in} />
@@ -154,7 +154,7 @@ export default (
 
       <Tab title="Settings">
         <Text tone="muted" when={bot.data("giveaways_admin").owner_line}>{bot.data("giveaways_admin").owner_line}</Text>
-        <Form action={bot.method("giveaways_settings")} submit="Save settings">
+        <Form action={bot.method("giveaways_settings")} args={{ was: bot.data("giveaways_admin").settings }} submit="Save settings">
           <Field name="giveaways_channel" label="Giveaway channel" type="channel" channelTypes={["text", "announcement"]}
             default={bot.data("giveaways_admin").settings.channel} hint="Where giveaways go unless one picks its own channel. The bot must be added there." />
           <Field name="giveaways_log_channel" label="Staff log" type="channel" channelTypes={["text"]}
@@ -252,7 +252,7 @@ export default (
               choices={bot.data("giveaways_admin", { view: "one", giveaway: row.number }).reroll_choices}
               default={bot.data("giveaways_admin", { view: "one", giveaway: row.number }).reroll_default} />
           </Button>
-          <Button action={bot.method("giveaways_run")} args={{ action: "reroll", giveaway: row.number }} label="Draw for the empty places"
+          <Button action={bot.method("giveaways_run")} args={{ action: "reroll", giveaway: row.number, empty: true }} label="Draw for the empty places"
             when={bot.data("giveaways_admin", { view: "one", giveaway: row.number }).can_draw_empty}
             confirm="The new winners are announced in the giveaway's channel." submit="Draw winners">
             <Text title>{bot.data("giveaways_admin", { view: "one", giveaway: row.number }).empty_title}</Text>

@@ -6,7 +6,7 @@ import { test } from "node:test";
 import { V8Exec, v8ExecBinary } from "../src/runtime/index.ts";
 import { jsonValueProblem } from "../src/shared/bot-ui.ts";
 import { IDS, TemplateRig, type Run } from "./template-harness.ts";
-import { CY, DAY, HOUR } from "./templates-giveaways-page-seed.ts";
+import { CY, DAY, HOUR, seedServer } from "./templates-giveaways-page-seed.ts";
 
 const skip = !existsSync(v8ExecBinary()) && !process.env.CI && "v8-exec is not built (npm run build:v8-exec)";
 const pool = new V8Exec({ prespawn: skip ? 0 : 1 });
@@ -23,9 +23,15 @@ const sequence = (count: number, first = 1) => Array.from({ length: count }, (_,
 const memberId = (seat: number) => `5${String(seat).padStart(17, "0")}`;
 const channelId = (i: number) => `2${String(i + 100).padStart(17, "0")}`;
 const runningChannel = (rank: number) => channelId((rank * 5 + 3) % 12);
-const running = sequence(RUNNING, LARGE).reverse(); // soonest end first
-const visible = running.filter((_, rank) => rank % 12 < 10);
-const ended = sequence(ENDED).reverse(); // newest first
+const running = sequence(RUNNING, LARGE).reverse(); // soonest end first, and the newest first
+/** A member's lists ask Discord about 2 channels a call, those of the newest giveaways first. Rows elsewhere are left out. */
+const VIEW_CHANNELS = 2;
+const newestChannels = (channels: readonly string[]) => [...new Set(channels)].slice(0, VIEW_CHANNELS);
+const runningChannels = newestChannels(running.map((_, rank) => runningChannel(rank)));
+const visible = running.filter((_, rank) => runningChannels.includes(runningChannel(rank)));
+const ended = sequence(ENDED).reverse(); // newest first, the latest ended first
+const endedChannels = newestChannels(ended.map(number => channelId(number % 6)));
+const shownEnded = ended.filter(number => endedChannels.includes(channelId(number % 6)));
 const key = `${IDS.guildA}:${CY.id}`;
 
 /** The quiet Join should edit a post the bot owns. Keep two actual posts for the bulk fixture. */
@@ -130,11 +136,13 @@ function reader(rig: TemplateRig, caller: Caller, timings: Timing[]) {
     const schema = rig.version.manifest.ui!.data[handler]!.output;
     assert.ok(schema, handler);
     assert.equal(jsonValueProblem(schema, value, Infinity), null, handler);
-    if (handler === "giveaways_board" && (args.view === "home" || !args.view)) {
-      const calls = run.calls.filter(call => call.method === "memberPermissions");
-      assert.ok(calls.length <= 10, `${caller} read ${calls.length} channels`);
-      assert.equal(new Set(calls.map(call => call.args[2])).size, calls.length);
+    if (handler === "giveaways_board" && args.view !== "mine") {
+      // Running and Results: one read for each of the 2 channels they show, and none of anything else.
+      const asked = run.calls.map(call => [call.method, call.args[2]]);
+      const shown = args.view === "ended" ? endedChannels : runningChannels;
+      assert.deepEqual(asked, shown.map(channel => ["memberPermissions", channel]), `${caller} ${JSON.stringify(args)}`);
     }
+    if (handler === "giveaways_board" && args.view === "mine") assert.deepEqual(run.calls, []);
     return value as T;
   };
 }
@@ -159,7 +167,7 @@ async function boardReads(read: Read, cy: boolean) {
   const mine = cy ? [...running.slice(0, 10), ...ended.slice(0, 100)] : sequence(15, firstAdaWin).reverse();
   for (const n of [1, Math.ceil(mine.length / 10)]) await page(read, board, { view: "mine" }, n, 10, mine);
   for (const limit of [10, 25]) {
-    for (const n of [1, 2]) await page(read, board, { view: "ended" }, n, limit, ended);
+    for (const n of [1, 2]) await page(read, board, { view: "ended" }, n, limit, shownEnded);
   }
   const [found] = await page(read, board, { view: "ended", q: "anniversary" }, 1, 25, [DRAW]);
   assert.equal(found!.won_line, "Won by Cy.");
@@ -210,6 +218,8 @@ function joinStatements(run: Run) {
 test("a full server's page reads fit their schemas and take under two seconds, and Join costs four giveaway statements at either size", options, async t => {
   const rig = await TemplateRig.start(["giveaways"], pool);
   t.after(() => rig.close());
+  // The fixture's channels aren't the test server's: everyone may view them (the seed's server).
+  seedServer(rig);
   await seedScale(rig);
   const timings: Timing[] = [];
   rig.inServer.set(key, ["view", "send"]);

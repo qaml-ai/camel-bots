@@ -86,16 +86,19 @@ fixed word in them is bound to Manage Server's data, so a member's page has no t
   on it: `owner_line` says the bot's owner asks camel-builder.
 
 Who sees what. A member sees a giveaway in Running and Results only in a channel Discord says they can view: the list
-takes the distinct channels of the giveaways it would show (10 at most, the soonest to end or the latest ended first;
-giveaways in further channels are left out), asks Discord once per channel per call (`memberPermissions(guild, them,
-channel)`, which a page call may read for its own caller with no `roles` flag), and keeps its SQL to those channels,
-so paging and totals stay right. A read that fails, a server that hasn't allowed the bot to read roles, or someone
-not in the server: not shown. Managers and the bot's owner are checked the same way there (Manage lists everything).
+takes the distinct channels of the giveaways it would show (2 at most, `VIEW_CHANNELS`, by their newest giveaway: the
+latest started, or the latest ended; giveaways in further channels are left out, and one staff just started or drew
+always shows), asks Discord once per channel per call (`memberPermissions(guild, them, channel)`, which a page call
+may read for its own caller with no `roles` flag), and keeps its SQL to those channels, so paging and totals stay
+right. Each ask takes one of the bot's Discord actions, which all its servers share, so it stays this small. A read
+that fails, a server that hasn't allowed the bot to read roles, or someone not in the server: not shown. The first
+ask's answer also says whether they manage the server (Manage Server or Administrator): a manager then sees every
+channel's giveaways, as Manage does, with no more asks.
 Yours needs no Discord read: they pressed Join, so they saw it. Members never see other entrants' names, who was
 skipped, the draw key or cancelled giveaways; Results shows winners, claims, redraws and a skipped count, as the
 Discord Results card does. Names are the stored ones, cleaned, never `format="user"`.
 
-Discord reads, per call: Running and Results up to 10 each (one per channel), Yours none, the admin reads none. A
+Discord reads, per call: Running and Results up to 2 each (one per channel), Yours none, the admin reads none. A
 member's Join costs one read in all when it is refused on a free check (gone, cancelled, ended, being drawn, already
 in, account too new: the gate's own member read, which core shares), and two when it gets further (that read, then
 their view of the giveaway's channel; the rules use the member core already read). Leave and Claim make only the
@@ -146,16 +149,21 @@ refusal is `who.refuse` with `PAGE` words; done answers `{ done }`):
 - `giveaways_run` (`needs: ["manageServer"]`, asked of Discord on every press, the owner too): `action` (start, end,
   reroll, cancel), `giveaway`, `member` (reroll), and Start's fields. `start` is `/start` (`startProblem`,
   `startGiveaway`; Runs for from 1 minute to 60 days; Post in, else the Giveaway channel, where the presser must view
-  and send); `end` is `/end` (`endGiveaway`, which also finishes a stuck draw); `reroll` is `/reroll` (`rerollGiveaway`:
-  `member` must be a current winner; with none and places empty it draws for them); `cancel` is the confirm card's
-  Cancel giveaway (`cancelNow`, which keeps who cancelled in `ended_by`).
+  and send); `end` is `/end` (`endGiveaway`, which also finishes a stuck draw; when the draw finds the post deleted it
+  cancels the giveaway, and End answers that in done words, so the cancel stays); `reroll` is `/reroll`
+  (`rerollGiveaway`: Reroll a winner sends `member`, a current winner; Draw for the empty places sends `empty: true`
+  instead, `drawEmptyPlaces`, which is refused when no place is empty any more and never replaces a winner);
+  `cancel` is the confirm card's Cancel giveaway (`cancelNow`, which keeps who cancelled in `ended_by`).
 - `giveaways_settings` (`needs: ["manageServer"]`): the fields `giveaways_channel giveaways_log_channel
   giveaways_ping_role giveaways_account_age giveaways_member_age giveaways_blocked_roles giveaways_bonus_roles
-  bonus_entries giveaways_claim_time message`, all optional. What /settings does: `core.checkSetting` for each, and
-  for a channel or role that changes `core.checkSettingIn` (it must be this server's, of the setting's kinds: one read
-  of the server's channels or roles each), then `core.setSetting` for each that changed. A channel picker left empty clears it (the form always holds both); an
-  empty Winner message is the default. Giveaways has no `settingsChanged`. Ping a role is refused while `ROLE_PINGS`
-  is off.
+  bonus_entries giveaways_claim_time message`, all optional, and `was`: the settings the form loaded (summary's
+  `settings`), which it must send. Only a field that differs from `was` is saved, so a tab opened before a change in
+  /settings or another tab never puts the old value back. A `was` that isn't an object, or names a setting the form
+  hasn't, is refused. What /settings does, for those fields: `core.checkSetting` for each, and for a channel or role
+  `core.checkSettingIn` (it must be this server's, of the setting's kinds: one read of the server's channels or roles
+  each), then `core.setSetting` for each that differs from what is saved now. A channel picker left empty clears it
+  (the form always holds both); an empty Winner message is the default. Giveaways has no `settingsChanged`. Ping a
+  role is refused while `ROLE_PINGS` is off.
 
 Picker, duration and multiple Fields carry the module's id (`giveaways_post_channel`), as one bot's pages hold one type
 per Field name. To turn on a switch, change the page with it:
@@ -164,7 +172,8 @@ per Field name. To turn on a switch, change the page with it:
 - `LEVEL_RULE`: add `<Field name="level" label="Level to enter" type="number" min={1} max={1000} />` to the Start form.
 
 Safe to change: the page's layout and fixed words (keep each true for every case it shows on), the tabs' order,
-page sizes (`pageOf`'s `most`), `VIEW_CHANNELS` and `RUNNING_ROWS` in `dashboard.ts`, and the words in `PAGE`.
+page sizes (`pageOf`'s `most`), `RUNNING_ROWS` in `dashboard.ts`, and the words in `PAGE`. `VIEW_CHANNELS` only
+lower: each channel is a Discord action every member's reload costs the bot.
 
 Not safe to change, as bots keep old copies of the page: a released handler's name, args and fields (add-only;
 `released-ui.json` and `tests/templates-pages-copy.test.ts` guard it); `needs`; the per-viewer channel check on every

@@ -87,6 +87,12 @@ type Home = { running_count: number; running: Card[] };
 type List = { total: number; rows: Card[] };
 const numbers = (rows: Card[]) => rows.map(row => row.number).sort((a, b) => a - b);
 const allRunning = [13, 14, 15, 16, 17];
+/**
+ * A member's lists ask Discord about 2 channels a call, those of the newest giveaways first: Running checks #events
+ * (#17) and #staff-room (#16), so #13 and #15 in #giveaways are left out; Results checks #events and #giveaways, the
+ * only channels with ended giveaways.
+ */
+const shownRunning = [14, 16, 17];
 const allEnded = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 18, 19];
 const cyMine = [4, 10, 13, 14, 18, 19];
 
@@ -100,7 +106,7 @@ async function board(read: (args: Args) => Promise<Run>, who: PagePerson, runnin
   assert.deepEqual([results.total, numbers(results.rows)], [ended.length, ended], who);
   assert.deepEqual(mineRun.calls, []);
   for (const run of [homeRun, endedRun]) {
-    assert.ok(run.calls.length <= 10);
+    assert.ok(run.calls.length <= 2, `${who} made ${run.calls.length} Discord reads`);
     const channels = run.calls.map(call => {
       assert.equal(call.method, "memberPermissions");
       assert.deepEqual(call.args.slice(0, 2), [guild, user.id]);
@@ -108,7 +114,7 @@ async function board(read: (args: Args) => Promise<Run>, who: PagePerson, runnin
     });
     assert.equal(channels.length, new Set(channels).size);
     const expected = guild === B ? (run === homeRun ? [IDS.otherGeneral] : [])
-      : run === homeRun ? [CHANNELS.giveaways, CHANNELS.events, CHANNELS.staff] : [CHANNELS.giveaways, CHANNELS.events];
+      : run === homeRun ? [CHANNELS.events, CHANNELS.staff] : [CHANNELS.giveaways, CHANNELS.events];
     assert.deepEqual(channels.sort(), expected.sort());
   }
   return home;
@@ -126,7 +132,7 @@ for (const storage of ["bot", "server"] as const) describe(`giveaway page permis
   test("Running and Results follow channel visibility, Yours follows the person, and Flo sees only Guild B", options, async () => {
     const rig = await world();
     const readAs = (who: PagePerson) => (args: Args) => rig.pageAs(who, "data", "giveaways_board", args);
-    await board(readAs("owner"), "owner", allRunning, [], allEnded);
+    await board(readAs("owner"), "owner", shownRunning, [], allEnded);
     await board(readAs("editor"), "editor", [], [], []);
     for (const [who, yours] of [["manager", [2, 12, 13, 18]], ["staff", [16]], ["member", cyMine]] as const) {
       const { user, holds } = PAGE_PEOPLE[who], key = `${A}:${user.id}`;
@@ -134,7 +140,7 @@ for (const storage of ["bot", "server"] as const) describe(`giveaway page permis
         rig.inServer.set(key, holds);
         await board(readAs(who), who, [], [...yours], []);
         rig.inServer.set(key, [...holds, "view", "send"]);
-        await board(readAs(who), who, allRunning, [...yours], allEnded);
+        await board(readAs(who), who, shownRunning, [...yours], allEnded);
       } finally { rig.inServer.delete(key); }
     }
     const flo = PAGE_PEOPLE.otherServer, key = `${B}:${flo.user.id}`;
@@ -149,7 +155,8 @@ for (const storage of ["bot", "server"] as const) describe(`giveaway page permis
     const rig = await world();
     for (const who of ["owner", "manager", "editor"] as const) {
       const admin = await rig.pageAs(who, "data", "giveaways_admin");
-      assert.equal(answered<{ running: number }>(admin).running, 5);
+      // Manage counts every running giveaway, whatever channel it is in.
+      assert.equal(answered<{ running: number }>(admin).running, allRunning.length);
       const preview = await rig.pageAs(who, "data", "giveaways_preview", { prize: "Test prize" });
       assert.ok(answered<{ layout: unknown[] }>(preview).layout.length > 0);
       assert.deepEqual([admin.calls, preview.calls], [[], []]);
@@ -195,7 +202,8 @@ for (const storage of ["bot", "server"] as const) describe(`giveaway page permis
       assert.deepEqual(rig.query("select status, ended_by from giveaways_giveaways where guild_id = ? and number = 15", A),
         [{ status: "ended", ended_by: PAGE_PEOPLE[who].user.name }]);
       const before = settingsInA(rig);
-      const sameChannels = { giveaways_channel: CHANNELS.giveaways, giveaways_log_channel: CHANNELS.log };
+      const { settings: was } = answered<{ settings: Args }>(await rig.pageAs(who, "data", "giveaways_admin"));
+      const sameChannels = { giveaways_channel: CHANNELS.giveaways, giveaways_log_channel: CHANNELS.log, was };
       assert.deepEqual(answered(await rig.pageAs(who, "method", "giveaways_settings", sameChannels)), { done: "Nothing changed." });
       assert.deepEqual(settingsInA(rig), before);
     });
@@ -233,7 +241,7 @@ for (const storage of ["bot", "server"] as const) describe(`giveaway page permis
 
   test("Cy cannot see or join the staff-room giveaway, Dee sees it, and entry rules reuse the gate's member read", options, async () => {
     const rig = await world(), before = giveawaysInA(rig);
-    for (const [user, visible] of [[CY, [13, 14, 15, 17]], [PAGE_PEOPLE.staff.user, allRunning]] as const) {
+    for (const [user, visible] of [[CY, [14, 17]], [PAGE_PEOPLE.staff.user, shownRunning]] as const) {
       rig.inServer.delete(`${A}:${user.id}`); // Use the seed's per-channel permissions.
       const home = answered<Home>(await rig.page("data", "giveaways_board", {}, { user, rights: "member" }));
       assert.deepEqual([numbers(home.running), home.running_count], [visible, visible.length]);
@@ -291,7 +299,7 @@ for (const storage of ["bot", "server"] as const) describe(`giveaway page permis
     rig.exec("update giveaways_giveaways set ends_at = ? where guild_id = ? and number = 17", now + 6 * DAY, A);
     const before = giveawaysInA(rig);
     const home = answered<Home>(await rig.page("data", "giveaways_board", {}, { user, rights: "member" }));
-    assert.deepEqual(numbers(home.running), allRunning);
+    assert.deepEqual(numbers(home.running), shownRunning);
     const wait = "Your Discord account is too new to enter yet. You can enter in 5 days.";
     const tooSoon = "Your Discord account is too new to enter this one. Accounts must be at least 7 days old.";
     for (const card of home.running) assert.deepEqual([card.cant_line, card.can_join], [card.number === 17 ? wait : tooSoon, false]);

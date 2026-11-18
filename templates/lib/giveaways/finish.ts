@@ -405,6 +405,18 @@ async function redrawStopped(ctx: Ctx, g: Giveaway): Promise<boolean> {
   return stoppedAtCap(ctx, after, await winnersOf(ctx, after));
 }
 
+/**
+ * The dashboard's Draw for the empty places: `reroll` with no member, for empty places only. Places that were filled
+ * since the window was read (someone drew for them, here or with the command) are "noEmpty": it never replaces a winner.
+ */
+export async function drawEmptyPlaces(ctx: Ctx, core: GiveawaysCore, g: Giveaway, by: string): Promise<Reroll | { kind: "noEmpty" }> {
+  if (g.step !== "") return { kind: "drawing" };
+  if (g.status === "running") return { kind: "notEnded" };
+  if (Date.now() > g.ends_at + ENTRIES_KEPT_MS) return { kind: "cleared" };
+  if (current(await winnersOf(ctx, g)).length >= g.winners) return { kind: "noEmpty" };
+  return rerollEmptyPlaces(ctx, core, g, by);
+}
+
 /** A reroll with no member where places are empty: draw for them from the people never drawn. */
 async function rerollEmptyPlaces(ctx: Ctx, core: GiveawaysCore, g: Giveaway, by: string): Promise<Reroll> {
   if (!g.entries) return { kind: "noWinnerToReplace" };

@@ -252,7 +252,8 @@ test("Reroll and /giveaway reroll replace tov and can draw for an empty place wi
     }
     const args: Record<string, string | number> = { giveaway: n };
     if (n === 4) args.member = P.tov.id;
-    const web = await manage(page, { action: "reroll", ...args });
+    // Draw for the empty places says so; the command draws for them when no member is named.
+    const web = await manage(page, { action: "reroll", ...args, ...(n === 3 ? { empty: true } : {}) });
     const discord = await card.command("giveaway reroll", args);
     samePress(page, card, n, web, discord);
     const g = giveaway(page, n), drawn = winners(page, n);
@@ -296,22 +297,33 @@ test("Cancel and the confirmation card drop the entries, edit the post and tell 
 
 const settings = (rig: TemplateRig) => JSON.parse(rig.query<{ value: string }>(
   "select value from core_settings where guild = ? and module = 'giveaways'", GUILD)[0]!.value) as Record<string, unknown>;
-const save = (rig: TemplateRig, fields: Record<string, unknown>) => rig.pageAs("owner", "method", "giveaways_settings", fields);
+const save = (rig: TemplateRig, fields: Record<string, unknown>, was: Record<string, unknown>) =>
+  rig.pageAs("owner", "method", "giveaways_settings", { ...fields, was });
+/** What the Settings form loads (`was`, summary's settings), and the fields it sends when nothing is changed. */
+async function loadedForm(rig: TemplateRig) {
+  const was = (ok(await rig.pageAs("owner", "data", "giveaways_admin", {})).outcome.result as { settings: Record<string, unknown> }).settings;
+  const fields: Record<string, unknown> = {
+    ...(was.channel ? { giveaways_channel: was.channel } : {}), ...(was.log_channel ? { giveaways_log_channel: was.log_channel } : {}),
+    giveaways_account_age: was.account_age, giveaways_member_age: was.member_age, giveaways_blocked_roles: was.blocked_roles,
+    giveaways_bonus_roles: was.bonus_roles, bonus_entries: was.bonus_entries, giveaways_claim_time: was.claim_time, message: was.message,
+  };
+  return { was, fields };
+}
 
 test("Settings changes only Account age and Staff log, just as their two /settings controls do", options, async t => {
   const { page, card } = await twins(t);
-  const before = settings(page);
+  const before = settings(page), { was } = await loadedForm(page);
   const fields = { giveaways_channel: CHANNELS.giveaways, giveaways_account_age: 3 * DAY, giveaways_member_age: 0,
     giveaways_blocked_roles: [ROLES.muted], giveaways_bonus_roles: [ROLES.booster], bonus_entries: 2,
     giveaways_claim_time: 2 * DAY, message: SETTINGS.message.default };
-  const web = ok(await save(page, fields));
+  const web = ok(await save(page, fields, was));
   const panel = card.lastMessageId(ok(await card.command("settings")));
   ok(await card.click("core:s:ask:giveaways:accountAge", { messageId: panel, modal: "core-value", fields: { value: "3d" } }));
   ok(await card.click("core:s:set:giveaways:logChannel", { messageId: panel, values: [] }));
   const expected = { ...before, accountAge: 3 * DAY, logChannel: null };
   assert.deepEqual(settings(page), expected);
   assert.deepEqual(settings(card), expected);
-  const again = await save(page, fields);
+  const again = await save(page, fields, was);
   done(again, "Nothing changed.");
   assert.ok(!again.sql.some(sql => /^insert into core_settings/i.test(sql)));
   done(web, "Saved: Staff log and Account age to enter.");
@@ -319,19 +331,20 @@ test("Settings changes only Account age and Staff log, just as their two /settin
 
 test("Settings refuses an invalid bonus or a hidden role without writing and restores the default Winner message", options, async t => {
   const { page, card } = await twins(t);
-  const before = settings(page);
+  const before = settings(page), { was } = await loadedForm(page);
   for (const [change, words] of [
     [{ bonus_entries: 11 }, /Extra entries for those roles|1 to 10/],
     [{ giveaways_ping_role: ROLES.booster }, "That didn't work. Reload the page and try again."],
   ] as const) {
-    const run = await save(page, { giveaways_account_age: 3 * DAY, ...change });
+    const run = await save(page, { giveaways_account_age: 3 * DAY, ...change }, was);
     refused(run, words);
     assert.ok(!run.sql.some(sql => /^\s*(?:insert|update|delete|replace)\b/i.test(sql) && /core_settings/i.test(sql)));
     assert.deepEqual(settings(page), before);
   }
   const panel = card.lastMessageId(ok(await card.command("settings")));
   for (const message of ["Well done, {winners}!", ""]) {
-    const web = await save(page, { giveaways_channel: CHANNELS.giveaways, giveaways_log_channel: CHANNELS.log, message });
+    // A page opened after the last save: its form starts on the message saved then.
+    const web = await save(page, { giveaways_channel: CHANNELS.giveaways, giveaways_log_channel: CHANNELS.log, message }, (await loadedForm(page)).was);
     done(web, "Saved: Winner message.");
     ok(await card.click("core:s:ask:giveaways:message", { messageId: panel, modal: "core-text", fields: { value: message } }));
     const expected = { ...before, message: message || SETTINGS.message.default };
@@ -342,10 +355,10 @@ test("Settings refuses an invalid bonus or a hidden role without writing and res
 
 test("Settings saves a channel or role only when it is this server's, of the setting's kinds, and reads the server only for one that changes", options, async t => {
   const page = (await busyServer(t)).rig;
-  const before = settings(page);
+  const before = settings(page), { was } = await loadedForm(page);
   const kept = { giveaways_channel: CHANNELS.giveaways, giveaways_log_channel: CHANNELS.log, giveaways_blocked_roles: [ROLES.muted], giveaways_bonus_roles: [ROLES.booster] };
   // The same channels and roles as saved: nothing to check, so no read of the server.
-  const same = await save(page, kept);
+  const same = await save(page, kept, was);
   done(same, "Nothing changed.");
   assert.deepEqual(same.calls.filter(call => call.method === "listChannels" || call.method === "listRoles"), []);
   // Another server's channel, a voice channel, and a role that isn't the server's: each refused with /settings' words.
@@ -354,14 +367,104 @@ test("Settings saves a channel or role only when it is this server's, of the set
     [{ giveaways_log_channel: IDS.lounge }, "Staff log takes a channel of this server that the bot can see (text), or none."],
     [{ giveaways_bonus_roles: ["400000000000000099"] }, "Roles with extra entries takes up to 10 roles of this server."],
   ] as const) {
-    refused(await save(page, { ...kept, ...change }), words);
+    refused(await save(page, { ...kept, ...change }, was), words);
     assert.deepEqual(settings(page), before);
   }
   // A channel of this server that changes: one read of its channels, then saved.
-  const moved = await save(page, { ...kept, giveaways_channel: CHANNELS.events });
+  const moved = await save(page, { ...kept, giveaways_channel: CHANNELS.events }, was);
   done(moved, "Saved: Giveaway channel.");
   assert.equal(moved.calls.filter(call => call.method === "listChannels").length, 1);
   assert.deepEqual(settings(page), { ...before, channel: CHANNELS.events });
+});
+
+test("Settings from a tab opened before a /settings change saves only what that tab changed, and keeps the newer setting", options, async t => {
+  const { rig } = await busyServer(t);
+  // Bo's tab opens Settings, with Account age at its 7 days.
+  const { was, fields } = await loadedForm(rig);
+  assert.equal(fields.giveaways_account_age, 7 * DAY);
+  // Then Ada sets Account age to 3 days in /settings.
+  const panel = rig.lastMessageId(ok(await rig.command("settings")));
+  ok(await rig.click("core:s:ask:giveaways:accountAge", { messageId: panel, modal: "core-value", fields: { value: "3d" } }));
+  const newer = settings(rig);
+  assert.equal(newer.accountAge, 3 * DAY);
+  const writes = (run: Run) => run.sql.filter(sql => /^\s*(?:insert|update|delete|replace)\b/i.test(sql) && /core_settings/i.test(sql));
+  // Bo saves without changing anything: the 7 days his form still holds are not put back.
+  const untouched = await save(rig, fields, was);
+  done(untouched, "Nothing changed.");
+  assert.deepEqual(writes(untouched), []);
+  assert.deepEqual(settings(rig), newer);
+  // Bo changes only Time to claim a prize: that is saved, and Account age keeps Ada's 3 days.
+  done(await save(rig, { ...fields, giveaways_claim_time: DAY }, was), "Saved: Time to claim a prize.");
+  assert.deepEqual(settings(rig), { ...newer, claimTime: DAY });
+  // A save without what its form loaded, or whose `was` names a setting the form hasn't (Ping a role is off here),
+  // is refused before anything is checked or saved.
+  for (const stale of [undefined, { ...was, ping_role: ROLES.booster }]) {
+    const run = await rig.pageAs("owner", "method", "giveaways_settings", { ...fields, giveaways_claim_time: 3 * DAY, ...(stale ? { was: stale } : {}) });
+    refused(run, "That didn't work. Reload the page and try again.");
+    assert.deepEqual(writes(run), []);
+  }
+  assert.deepEqual(settings(rig), { ...newer, claimTime: DAY });
+});
+
+/** A one-place giveaway in #events that Bo, Cy and juno entered, with a staff log. */
+async function smallGiveaway(t: TestContext) {
+  const rig = await open(t);
+  setSettings(rig, { channel: CHANNELS.events, logChannel: CHANNELS.log });
+  const started = ok(await rig.command("giveaway start", { prize: "Game key", duration: "1d" }));
+  const [post] = sends(started, CHANNELS.events);
+  assert.ok(post);
+  for (const user of [BO, CY, P.juno]) {
+    rig.exec("update giveaways_giveaways set shown_at = 0 where guild_id = ? and number = 1", GUILD);
+    ok(await rig.click("giveaways:join:1", { channel: CHANNELS.events, user, messageId: post.id }));
+  }
+  rig.exec("update giveaways_giveaways set seed = ? where guild_id = ? and number = 1", drawSeed, GUILD);
+  return { rig, post };
+}
+const settledRound = (rig: TemplateRig) => () => giveaway(rig, 1).step === "";
+
+test("Draw for the empty places from a window that wasn't read again is refused once the place is filled, and never replaces the winner", options, async t => {
+  const { rig } = await smallGiveaway(t);
+  ok(await manage(rig, { action: "end", giveaway: 1 }));
+  await fireUntil(rig, settledRound(rig));
+  // The one winner drawn had left the server: the place is empty, and two people were never drawn.
+  rig.exec("update giveaways_winners set status = 'skipped', reason = 'left' where guild_id = ? and number = 1", GUILD);
+  const window = ok(await rig.pageAs("owner", "data", "giveaways_admin", { view: "one", giveaway: 1 })).outcome.result as Record<string, unknown>;
+  assert.deepEqual([window.can_draw_empty, window.can_reroll, window.empty_line], [true, false, "1 place is empty. The bot draws a winner for each from the people never drawn."]);
+  // Two staff have this window open. Ada presses Draw winners: someone new is drawn for the place.
+  const press = { action: "reroll", giveaway: 1, empty: true };
+  const first = await manage(rig, press);
+  await fireUntil(rig, settledRound(rig));
+  const won = winners(rig, 1).filter(w => w.status === "won");
+  assert.equal(won.length, 1);
+  done(first, `Drew ${won[0]!.name} for the empty place.`);
+  // Bo, a manager with the same window open, presses it next: refused, and the winner keeps the prize.
+  rig.inServer.set(`${GUILD}:${BO.id}`, ["manageServer", "view", "send"]);
+  const before = rowsAfter(rig, 1);
+  const stale = await manage(rig, press, { user: BO, rights: "manager" });
+  refused(stale, "There are no empty places left. Someone already drew for them.");
+  assert.deepEqual(stale.actions, []);
+  assert.deepEqual(rowsAfter(rig, 1), before);
+  // Reroll a winner always names the winner it replaces.
+  refused(await manage(rig, { action: "reroll", giveaway: 1 }), "Pick which winner to replace.");
+  assert.deepEqual(rowsAfter(rig, 1), before);
+});
+
+test("End on a giveaway whose post was deleted cancels it for good, says so, and the draw never runs again", options, async t => {
+  const { rig, post } = await smallGiveaway(t);
+  // Staff deleted the post: Discord answers every edit of it with Unknown Message.
+  rig.refusals.set(`edit:${post.id}`, "Unknown Message");
+  const at = rig.runs.length;
+  done(await manage(rig, { action: "end", giveaway: 1 }), "Its post was deleted, so the giveaway was cancelled.");
+  assert.deepEqual([giveaway(rig, 1).status, giveaway(rig, 1).step], ["cancelled", ""]);
+  assert.deepEqual(rig.query("select user_id from giveaways_entries where guild_id = ? and number = 1", GUILD), []);
+  assert.deepEqual(rig.query("select kind from core_timers where module = 'giveaways' and guild = ? and key = '1'", GUILD), []);
+  // Every alarm left fires: nothing draws it again, and the staff log has its one line.
+  for (let i = 0; i < 10; i++) if (!(await rig.alarm())) break;
+  assert.equal(giveaway(rig, 1).status, "cancelled");
+  assert.deepEqual(rig.runs.slice(at).flatMap(run => sends(run, CHANNELS.log)).map(a => textOf(a.message)), ["🗑️ Giveaway #1's post was deleted, so it was cancelled."]);
+  assert.deepEqual(rig.runs.slice(at).flatMap(run => sends(run, CHANNELS.events)), []);
+  refused(await manage(rig, { action: "end", giveaway: 1 }), "Giveaway #1 was cancelled.");
+  refused(await entry(rig, CY, "join", 1), "That giveaway isn't open to join.");
 });
 
 /** A fresh two-person draw makes every DM, announcement, log and claim in this rig belong to this giveaway. */
