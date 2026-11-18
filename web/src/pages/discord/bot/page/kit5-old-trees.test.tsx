@@ -40,8 +40,12 @@ function dataOf(tree: PageTree): Record<number, DataState> {
   return out;
 }
 
-/** The markup with what changes from run to run taken out: React's ids, and times of day. */
+/**
+ * The markup with what changes from run to run taken out: React's ids, and times of day. And one deliberate change of
+ * kit 5's §5 (the lead's, round 2): a FieldList whose words have a `max` is marked `is-sized`, its cells sized by it.
+ */
 const steady = (markup: string) => markup
+  .replace(/ is-sized"/g, '"')
   .replace(/_r_[0-9a-z]+_|«r[0-9a-z]+»|:r[0-9a-z]+:/gi, "ID")
   .replace(/\d{4}-\d{2}-\d{2}T[^"<Z]*Z/g, "MOMENT")
   .replace(/\b\d{1,2}:\d{2}(\s?[AP]M)?\b/g, "TIME");

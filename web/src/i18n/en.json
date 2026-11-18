@@ -3670,5 +3670,22 @@
   "Kicks and bans": "Kicks and bans",
   "Up to {perHour} an hour and {perDay} a day": "Up to {perHour} an hour and {perDay} a day",
   "No extra limit": "No extra limit",
-  "Back to {title}": "Back to {title}"
+  "Back to {title}": "Back to {title}",
+  "Wait for the picture to upload.": "Wait for the picture to upload.",
+  "The picture didn't upload. Try again.": "The picture didn't upload. Try again.",
+  "Picture upload isn't on yet.": "Picture upload isn't on yet.",
+  "Checking the picture…": "Checking the picture…",
+  "Uploading…": "Uploading…",
+  "PNG, JPG, WebP or GIF": "PNG, JPG, WebP or GIF",
+  "or pick one this server has": "or pick one this server has",
+  "{used} of {max}": "{used} of {max}",
+  "Pick a picture": "Pick a picture",
+  "Remove this picture? Messages already posted keep it.": "Remove this picture? Messages already posted keep it.",
+  "Couldn't remove it. Try again.": "Couldn't remove it. Try again.",
+  "Picture {number}": "Picture {number}",
+  "Remove picture {number}": "Remove picture {number}",
+  "Couldn't load the pictures.": "Couldn't load the pictures.",
+  "member": "member",
+  "role": "role",
+  "Upload a file": "Upload a file"
 }

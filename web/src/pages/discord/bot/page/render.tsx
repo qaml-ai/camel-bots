@@ -1,7 +1,7 @@
 import { Component, createContext, Fragment, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent, type PointerEvent, type ReactNode, type RefObject } from "react";
 import { ChevronRight, CircleAlert, Inbox, RefreshCw, Search, Siren, TriangleAlert } from "lucide-react";
 import { Tabs as TabsPrimitive } from "radix-ui";
-import { isPageNode, PAGE_KIT, PAGE_LIMITS, PAGE_MISSING_TEXT, resolvePath, resolveProps, resolveValue, type PageFormat, type PageNode, type PageProp, type PageResolver, type PageValue } from "@shared/pages";
+import { isPageNode, PAGE_KIT, PAGE_LIMITS, PAGE_MISSING_TEXT, resolvePath, resolveProp, resolveProps, resolveValue, type PageFormat, type PageNode, type PageProp, type PageResolver, type PageValue } from "@shared/pages";
 import { Button } from "@/components/ui/button";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
@@ -9,7 +9,7 @@ import { ActionButton, BTN, ErrorDetails, FormBlock, formButtons, GREY } from ".
 import { DiscordLinkView, PersonView, TagView } from "./cells";
 import { ChartView } from "./chart";
 import { ControlsBar, controlsOf, firstState, listArgs, narrowed, Pager, SearchTimer, settle, useListState, withChoices, type Answer, type ListControls } from "./controls";
-import { formatPageValue, imageUrl, isSomething, keyPath, numberFormat, pageDate, plain } from "./format";
+import { formatPageValue, imageUrl, isSomething, keyPath, knownZone, numberFormat, pageDate, plain } from "./format";
 import { dataIndexes, dataIndexOf, describeValue, errorHeadline, fetchArgs, isVersionChanged, PageHostProvider, refusalOf, useFetchRow, usePageHost, WindowRowContext, type DataState, type ListState, type PageHost } from "./host";
 import { Chevron, endButtons, FactsContext, Flow, isFact, isQuote, isSpoiler, MessageBlock, messageLength, MessageRow, MetaLine, OpenHidden, PlainRow, rowLines, rowParts, rowShape, shapeClasses, textParts, type RowShape } from "./message";
 import { ProgressCell, ProgressLoading, ProgressView, textOf, unitOf, withUnit } from "./progress";
@@ -17,6 +17,10 @@ import { useRoom } from "./room";
 import { isCondition, useShown } from "./shown";
 /* ---- Kit 3: charts, fold, icons, message */
 import { DiscordMessage, messageShape } from "./discord-message";
+import { zoneWords } from "./field-date";
+import { DiscordModal, ModalLoading, modalShape } from "./modal";
+import { isLiveLine, LiveArgsContext } from "./form-preview";
+import { PicturesScope, usePictureSrc } from "./pictures";
 import { Spoiler } from "./markdown-view";
 import { DonutView } from "./donut";
 import { Fold } from "./fold";
@@ -168,14 +172,19 @@ function NodeView({ node, scope }: { node: PageNode; scope: Scope }) {
 /** A node that reads data: our skeleton until it is in, an inline error if a fetch failed, else the node. */
 function Bound({ node, scope, indexes }: { node: PageNode; scope: Scope; indexes: number[] }) {
   const host = usePageHost();
-  const { states, retry } = host.useData(indexes, useFetchRow());
+  // Kit 5: a live Text or Tag in a Form asks with what the form would send (form-preview.tsx), keeping its last
+  // answer on screen while the next one comes.
+  const live = useContext(LiveArgsContext);
+  const row = useFetchRow();
+  const { states, retry } = host.useData(indexes, live && isLiveLine(node) ? { ...row, args: new Map(indexes.map(index => [index, live])), keep: true } : row);
   const failed = indexes.map(index => states.get(index)).find((state): state is Extract<DataState, { status: "error" }> => state?.status === "error");
   if (failed) return <DataError node={node} error={failed.error} retry={retry} />;
   if (indexes.some(index => states.get(index)?.status !== "ready")) return <Loading node={node} />;
   const data: unknown[] = [];
   for (const index of indexes) data[index] = (states.get(index) as Extract<DataState, { status: "ready" }>).value;
   // Kit 3: the names the server sent with these answers, for a Message's mentions here or in its rows.
-  return <MentionsScope states={states} indexes={indexes}><Ready node={node} scope={scope} data={data} /></MentionsScope>;
+  // Kit 5: and the signed links for the server's pictures in them (pictures.tsx).
+  return <MentionsScope states={states} indexes={indexes}><PicturesScope states={states} indexes={indexes}><Ready node={node} scope={scope} data={data} /></PicturesScope></MentionsScope>;
 }
 
 /** A card around a block that stands by itself on the page; nothing around it anywhere else. */
@@ -286,6 +295,7 @@ function Loading({ node }: { node: PageNode }) {
   if (isMessageNode(node)) return messageCard(place, <div className="dash-dcm is-loading" aria-busy="true">
     {words}<span className="dash-skel dash-dcm-pic" /><span className="dash-skel-lines"><Skel width={120} height={14} className="my-[4px]" /><Skel width={280} height={14} className="my-[4px]" /><Skel width={200} height={14} className="my-[4px]" /></span>
   </div>);
+  if ((node.t as string) === "Modal") return <div aria-busy="true">{words}<ModalLoading /></div>;
   if (isFold(node)) return <div className={cn("dash-fold is-loading", place === "row" ? "is-bare" : "is-boxed")} aria-busy="true">{words}<div className="dash-fold-head"><span className="dash-fold-words"><Skel width={160} height={14} className="my-[3px]" /></span></div></div>;
   if (node.t === "Chart" && props.kind === "donut") return <ChartCard label={asText(props.label)}><div className="dash-donut is-loading" aria-busy="true">
     {words}<div className="dash-donut-ring"><span className="dash-skel dash-skel-ring" /></div>
@@ -385,6 +395,14 @@ const limitOf = (value: unknown) => Math.min(PAGE_LIMITS.rows, Math.max(1, typeo
  */
 const rowsShown = (node: PageNode, props: Record<string, unknown>) => (node.p?.reorder !== undefined && node.p?.limit === undefined && typeof props.reorder === "string" ? PAGE_LIMITS.rows : limitOf(props.limit));
 const kidsOf = (node: PageNode): PageNode[] => (node.c ?? []).filter(isPageNode);
+/** Kit 5: `disabled={!row.x}` (`disabledUnless`): faded while the value is nothing. The method still checks. */
+const offUnless = (node: PageNode, props: Record<string, unknown>) => node.p?.disabledUnless !== undefined && !isSomething(props.disabledUnless);
+/**
+ * Kit 5: `highlight="isMe"` on a List or Table names a field of the row: a row where it is true is drawn highlighted
+ * (the viewer's own on a leaderboard). null when the page names none.
+ */
+const highlightOf = (props: Record<string, unknown>) => (typeof props.highlight === "string" && props.highlight ? keyPath(props.highlight) : null);
+const isLit = (path: ReturnType<typeof highlightOf>, row: unknown) => path !== null && resolvePath(row, path) === true;
 const toneOfSection = (node: PageNode, props: Record<string, unknown>) => (node.p?.tone !== undefined ? pick(props.tone, ["danger", "warning"]) : undefined);
 
 /* ---- Kit 3: charts, fold, icons, message. Read as plain values, so this builds before and after the tree's types. */
@@ -834,6 +852,11 @@ function Ready({ node, scope, data }: { node: PageNode; scope: Scope; data: read
     const folded = rank !== undefined && rank.at + rowIndex * rank.perRow >= MESSAGE_BUDGET;
     return shape ? messageCard(place, <DiscordMessage shape={shape} at={sent} folded={folded} />) : <Empty />;
   }
+  // Kit 5: a Discord form, drawn as Discord draws one (modal.tsx). Inside a Form, a live one is its preview's.
+  if ((node.t as string) === "Modal") {
+    const shape = modalShape(props.of);
+    return shape ? <DiscordModal shape={shape} /> : <Empty />;
+  }
   switch (node.t) {
     case "Page": {
       const title = asText(props.title);
@@ -846,7 +869,9 @@ function Ready({ node, scope, data }: { node: PageNode; scope: Scope; data: read
     case "Section": return <SectionBlock node={node} props={props} scope={scope} />;
     case "Text": {
       const tone = TONE[pick(props.tone, ["default", "muted", "success", "warning", "danger"]) ?? "default"];
-      const text = (node.c ?? []).map(child => (isPageNode(child) ? "" : formatPageValue(resolveValue(child, at), format, locale))).join("");
+      // Kit 5: its times on the clock it names (`zone`), else the viewer's.
+      const zone = knownZone(props.zone);
+      const text = (node.c ?? []).map(child => (isPageNode(child) ? "" : formatPageValue(resolveValue(child, at), format, locale, undefined, zone))).join("");
       // Kit 3: words hidden until pressed (`<Text spoiler>`), as Discord's ||spoiler||, with or without `quote`.
       const veil = (words: ReactNode) => (isSpoiler(node) ? <Spoiler>{words}</Spoiler> : words);
       // Someone's words: the quote's bar, the words whole outside a row, in their own direction (spec 9.2).
@@ -864,10 +889,10 @@ function Ready({ node, scope, data }: { node: PageNode; scope: Scope; data: read
       const hang = hangOf(text);
       // A fact's value keeps its tone and its format; its size is the fact's. Each value in a box of its own direction.
       return <p className={cn("whitespace-pre-wrap break-words", SIZE[place === "fact" ? "md" : pick(props.size, ["sm", "md", "lg"]) ?? "md"], tone, hang && "dash-hang")}
-        style={hang ? { "--hang": hang } as CSSProperties : undefined}>{veil(textParts(node.c, at, format, locale))}</p>;
+        style={hang ? { "--hang": hang } as CSSProperties : undefined}>{veil(textParts(node.c, at, format, locale, zone))}</p>;
     }
     case "Stat": {
-      const label = asText(props.label) ?? "", value = formatPageValue(props.value, format, locale), hint = asText(props.hint);
+      const label = asText(props.label) ?? "", value = formatPageValue(props.value, format, locale, undefined, knownZone(props.zone)), hint = asText(props.hint);
       // Kit 3: the words after the number ("2,500 coins"), when there is a number.
       const unit = asText(props.unit)?.trim() && value && value !== "—" ? asText(props.unit)!.trim() : undefined;
       // Its shorter form ("2.5M"), for a tile too narrow for the whole number even at its smallest (`fitTiles`).
@@ -916,12 +941,12 @@ function Ready({ node, scope, data }: { node: PageNode; scope: Scope; data: read
               stacked={props.stacked === true} totalLabel={t("Total")} nameOf={nameOf} />}
       </ChartCard>;
     }
-    case "Form": return <FormBlock node={node} at={at} props={props} place={place === "page" || place === "row" ? place : "card"} />;
+    case "Form": return <FormBlock node={node} at={at} props={props} place={place === "page" || place === "row" ? place : "card"} draw={part => <NodeView node={part} scope={scope} />} />;
     case "Field": return null; // Only inside a Form or a Button (actions.tsx draws it).
     case "Button": {
       if (typeof props.action !== "string") return null;
       return <ActionButton node={node} at={at} method={props.action} label={asText(props.label) ?? props.action} args={props.args && typeof props.args === "object" ? props.args as Record<string, unknown> : {}}
-        confirm={asText(props.confirm) || undefined} tone={props.tone === "danger" ? "danger" : "default"} place={place} disabled={isSomething(props.disabled)} />;
+        confirm={asText(props.confirm) || undefined} tone={props.tone === "danger" ? "danger" : "default"} place={place} disabled={isSomething(props.disabled) || offUnless(node, props)} />;
     }
     // Kit 4: an on/off that saves when pressed (switch.tsx).
     case "Switch": return <SwitchView props={props} place={switchPlace(place)} />;
@@ -987,11 +1012,20 @@ interface Column {
   key: string; label: string; format?: PageFormat; align: "start" | "end"; avatar?: string; tag?: string; channel?: string; message?: string;
   /** Kit 3: a bar of `key` over this field (the most), and words after a value ("2,500 coins"). */
   progress?: string; unit?: string;
+  /** Kit 5: the clock a date or time column is shown on, named after its label ("Last post · New York time"). */
+  zone?: string;
 }
 const fieldName = (value: unknown) => (typeof value === "string" && value ? value : undefined);
-function columnsOf(value: unknown): Column[] {
+/** The formats a column's `zone` is for: a time, shown on that zone's clock. */
+const ZONED: ReadonlySet<string> = new Set(["date", "datetime", "relative"]);
+/**
+ * A Table's columns. Kit 5: `zones`, the Table's `columnZones` resolved (`{ "<column's place as written>": zone }`):
+ * a time column's clock, when it is one the browser knows; else the viewer's own, as an older tab shows it.
+ */
+function columnsOf(value: unknown, zones?: unknown): Column[] {
   if (!Array.isArray(value)) return [];
-  return value.flatMap((column: unknown) => {
+  const zoneAt = (index: number) => (zones && typeof zones === "object" && !Array.isArray(zones) && Object.hasOwn(zones, String(index)) ? knownZone((zones as Record<string, unknown>)[String(index)]) : undefined);
+  return value.flatMap((column: unknown, index: number) => {
     if (!column || typeof column !== "object") return [];
     const c = column as Record<string, unknown>;
     if (typeof c.key !== "string") return [];
@@ -1000,9 +1034,10 @@ function columnsOf(value: unknown): Column[] {
     const format = avatar || tag || channel || progress ? undefined : pick<PageFormat>(c.format, FORMATS);
     // A unit follows a number or a bar, never a time, a person or a label.
     const unit = avatar || tag || channel || (format && format !== "number" && format !== "percent") ? undefined : unitOf(c.unit);
+    const zone = format && ZONED.has(format) ? zoneAt(index) : undefined;
     return [{ key: c.key, label: typeof c.label === "string" ? c.label : c.key, format,
       align: c.align === "end" ? "end" as const : "start" as const, avatar, tag, channel, message: channel ? fieldName(c.message) : undefined,
-      ...(progress ? { progress } : {}), ...(unit ? { unit } : {}) }];
+      ...(progress ? { progress } : {}), ...(unit ? { unit } : {}), ...(zone ? { zone } : {}) }];
   });
 }
 
@@ -1037,7 +1072,7 @@ function Cell({ column, row, locale, first = false }: { column: Column; row: unk
   if (column.format === "role") return <span className="dash-cell-text"><RoleMentions value={field(column.key)} fallback={formatPageValue(field(column.key), column.format, locale)} /></span>;
   // Kit 4: a channel id as Discord's #channel mention, named by the server ("No Access" where this viewer can't see it).
   if (column.format === "channel") return <span className="dash-cell-text"><ChannelMentions value={field(column.key)} fallback={formatPageValue(field(column.key), column.format, locale)} /></span>;
-  const words = formatPageValue(field(column.key), column.format, locale);
+  const words = formatPageValue(field(column.key), column.format, locale, undefined, column.zone);
   const shown = <span className="dash-cell-text">{withUnit(words, column.unit)}</span>;
   return first ? <Tip text={wholeTall(column.unit && words !== PAGE_MISSING_TEXT ? `${words} ${column.unit}` : words)}>{shown}</Tip> : shown;
 }
@@ -1046,7 +1081,7 @@ function Cell({ column, row, locale, first = false }: { column: Column; row: unk
 function cellWords(column: Column | undefined, row: unknown, locale: string, mentions: PageMentions, deleted: string, locked: string): string {
   if (!column) return "";
   const value = resolvePath(row, keyPath(column.key));
-  const words = formatPageValue(value, column.format, locale);
+  const words = formatPageValue(value, column.format, locale, undefined, column.zone);
   if (column.format === "role") return roleWords(value, mentions.roles, deleted) ?? words;
   if (column.format === "channel") return channelWords(value, mentions.channels, locked) ?? words;
   if (column.format === "markdown") return wordsOfMarkdown(words);
@@ -1121,7 +1156,7 @@ export function rowKeys(rows: readonly unknown[]): string[] {
 function TableRows({ node, props, rows, total = rows.length, dim, controlled = false }: { node: PageNode; props: Record<string, unknown>; rows: unknown[]; total?: number; dim?: boolean; controlled?: boolean }) {
   const { t, locale } = usePageHost();
   const mentions = useMentions();
-  const columns = columnsOf(props.columns);
+  const columns = columnsOf(props.columns, props.columnZones);
   const numbered = props.numbered === true;
   const opener = useOpener(props), opens = opener?.id ?? null;
   // Kit 4: put in order by hand (reorder.tsx), each row named for its handle by its first column.
@@ -1132,6 +1167,7 @@ function TableRows({ node, props, rows, total = rows.length, dim, controlled = f
   useRoom(room);
   useScrollMarks(room);
   const pin = (at: number) => (at === 0 ? "dash-pin dash-pin-end" : undefined);
+  const lit = highlightOf(props);
   // Kit 4: an actions column of Switches or Buttons only is pinned to the right edge with room (index.css).
   const pinRight = Boolean(node.row) && rowParts(node.row).length > 0 && rowParts(node.row).every(isControl);
   return <div ref={element => { room.current = element; reorder.setFrame(element); }} className={cn("dash-table-wrap", dim && "is-stale", reorder.on && "has-grip", pinRight && "has-pin-right")} aria-busy={dim || undefined} onScroll={event => markScrolled(event.currentTarget, true)}>
@@ -1140,13 +1176,13 @@ function TableRows({ node, props, rows, total = rows.length, dim, controlled = f
         <tr role="row">
           {reorder.on ? <th role="columnheader" scope="col" className="dash-grip-cell dash-pin"><span className="sr-only">{t("Move")}</span></th> : null}
           {numbered ? <th role="columnheader" scope="col" className="dash-rank dash-pin">#</th> : null}
-          {columns.map((column, at) => <th key={column.key} role="columnheader" scope="col" className={cn(pin(at), column.align === "end" && "dash-num", column.tag && "dash-tag-col", column.progress && "dash-progress-col", column.format === "markdown" && at > 0 && "dash-md-col", isTextColumn(column) && "dash-text-col") || undefined}>{column.label}</th>)}
+          {columns.map((column, at) => <th key={column.key} role="columnheader" scope="col" className={cn(pin(at), column.align === "end" && "dash-num", column.tag && "dash-tag-col", column.progress && "dash-progress-col", column.format === "markdown" && at > 0 && "dash-md-col", isTextColumn(column) && "dash-text-col") || undefined}>{column.label}{column.zone && column.format !== "relative" ? <span className="dash-th-zone"> · {zoneWords(column.zone, locale, t)}</span> : null}</th>)}
           {node.row ? <th role="columnheader" scope="col" className={cn("dash-table-act", pinRight && "dash-pin-right")}><span className="sr-only">{t("Actions")}</span></th>
             : opens ? <th role="columnheader" scope="col" className="dash-table-go"><span className="sr-only">{t("Open")}</span></th> : null}
         </tr>
       </thead>
       <tbody role="rowgroup" ref={reorder.setBody}>
-        {reorder.rows.map((row, index) => <RowIndexContext.Provider key={keys[index]} value={index}><TableRow node={node} row={row} index={index} columns={columns} numbered={numbered} opens={opens} over={opener?.over} locale={locale} reorder={reorder} pinRight={pinRight} /></RowIndexContext.Provider>)}
+        {reorder.rows.map((row, index) => <RowIndexContext.Provider key={keys[index]} value={index}><TableRow node={node} row={row} index={index} columns={columns} numbered={numbered} opens={opens} over={opener?.over} locale={locale} reorder={reorder} pinRight={pinRight} lit={isLit(lit, row)} /></RowIndexContext.Provider>)}
       </tbody>
     </table>
     {/* A thin bar over the table's foot that shows how far along it is, while it is pointed at or scrolled (index.css). */}
@@ -1165,13 +1201,18 @@ export function markScrolled(wrap: HTMLElement, scrolled = false) {
   // Kit 4: as it is drawn or changes size (not as it scrolls), markdown columns give up width before the table scrolls.
   if (!scrolled) fitMarkdownColumns(wrap);
   const at = Math.abs(wrap.scrollLeft);
-  const mark = (name: "scrolled" | "more" | "scrolling", on: boolean) => {
+  const mark = (name: "scrolled" | "more" | "scrolling" | "pinRight", on: boolean) => {
     if (on === (name in wrap.dataset)) return;
     if (on) wrap.dataset[name] = "";
     else delete wrap.dataset[name];
   };
   mark("scrolled", at > 1);
   mark("more", at + wrap.clientWidth < wrap.scrollWidth - 1);
+  // Kit 4: an actions column of Switches or Buttons only is pinned at the right with 480px of room. Kit 5 (§5): on a
+  // phone too, while it takes a third of the table's width at most (a row's switch; not two wide buttons), so a row's
+  // control never scrolls away (`data-pin-right`, index.css).
+  const act = wrap.querySelector<HTMLElement>(":scope > table > tbody > tr > td.dash-pin-right");
+  mark("pinRight", act !== null && (wrap.clientWidth >= 480 || act.offsetWidth <= wrap.clientWidth / 3));
   const rank = wrap.querySelector<HTMLElement>(":scope > table > thead th.dash-rank");
   const left = rank ? `${rank.offsetWidth}px` : "";
   if (wrap.style.getPropertyValue("--dash-pin-left") !== left) wrap.style.setProperty("--dash-pin-left", left);
@@ -1241,6 +1282,13 @@ export function fitMarkdownColumns(wrap: HTMLElement) {
     if (over() > 0 && most > 160) set(160);
   }
   if (texts && over() > 0) delete wrap.dataset.tight;
+  // Kit 5 (§5): a short table (three columns at most, a ticket's questions and answers) with a phone's room wraps its
+  // words to fit before it scrolls (`data-tight="narrow"`, index.css), when that is enough. A wider one scrolls.
+  const columns = wrap.querySelectorAll(":scope > table > thead th:not(.dash-rank, .dash-table-act, .dash-table-go, .dash-grip-cell)").length;
+  if (texts && over() > 0 && wrap.clientWidth < 480 && columns <= 3) {
+    wrap.dataset.tight = "narrow";
+    if (over() > 0) delete wrap.dataset.tight;
+  }
 }
 
 /** The thumb dragged with a pointer scrolls the table, as a scrollbar's does. */
@@ -1272,7 +1320,7 @@ function useScrollMarks(at: RefObject<HTMLElement | null>) {
     return () => { cancelAnimationFrame(frame); observer.disconnect(); };
   }, [at]);
 }
-function TableRow({ node, row, index, columns, numbered, opens, over, locale, reorder, pinRight }: { node: PageNode; row: unknown; index: number; columns: Column[]; numbered: boolean; opens: string | null; over?: boolean; locale: string; reorder: Reorder; pinRight: boolean }) {
+function TableRow({ node, row, index, columns, numbered, opens, over, locale, reorder, pinRight, lit = false }: { node: PageNode; row: unknown; index: number; columns: Column[]; numbered: boolean; opens: string | null; over?: boolean; locale: string; reorder: Reorder; pinRight: boolean; lit?: boolean }) {
   const host = usePageHost();
   const { t } = host;
   const press = useRowPress(opens, row, over);
@@ -1281,7 +1329,8 @@ function TableRow({ node, row, index, columns, numbered, opens, over, locale, re
   const acts = useShown(node.row ? [node.row] : [], row).length > 0;
   const go = opens !== null && !acts;
   const own = reorder.rowProps(index);
-  return <tr role="row" {...own} className={cn(opens && "is-opens", own.className)} onClick={press}>
+  // Kit 5: the viewer's own row (`highlight`) is lit, and is the list's current one for a screen reader.
+  return <tr role="row" {...own} className={cn(opens && "is-opens", lit && "is-lit", own.className)} aria-current={lit || undefined} onClick={press}>
     {reorder.on ? <td role="cell" className="dash-grip-cell dash-pin">{reorder.grip(index)}</td> : null}
     {numbered ? <td role="cell" data-label="#" className="dash-rank dash-pin">{index + 1}</td> : null}
     {columns.map((column, at) => {
@@ -1318,10 +1367,11 @@ function ListRows({ node, props, rows, total = rows.length, dim, controlled = fa
   const reorder = useReorder({ rows, keys: rowKeys(rows), spec: cards ? null : reorderSpec(props, rows, controlled, total),
     nameOf: (row, at) => rowWords(node.row, row, { config, locale, mentions, deleted: t("deleted-role"), locked: t("No Access") }) || t("Row {at}", { at: at + 1 }) });
   const keys = reorder.keys;
+  const lit = highlightOf(props);
   return <ul ref={element => { room.current = element; reorder.setBody(element); reorder.setFrame(element); }}
     className={cn("dash-list", cards && `dash-cards dash-cards-${cards}`, shapeClasses(shape), dim && "is-stale", reorder.on && "has-grip")} aria-busy={dim || undefined}>
     <ListColumnsContext.Provider value={undefined}>
-      <PlaceContext.Provider value="row">{reorder.rows.map((row, index) => <RowIndexContext.Provider key={keys[index]} value={index}><RowItem template={node.row} row={row} shape={shape} opens={opens} over={opener?.over} reorder={reorder} at={index} /></RowIndexContext.Provider>)}</PlaceContext.Provider>
+      <PlaceContext.Provider value="row">{reorder.rows.map((row, index) => <RowIndexContext.Provider key={keys[index]} value={index}><RowItem template={node.row} row={row} shape={shape} opens={opens} over={opener?.over} reorder={reorder} at={index} lit={isLit(lit, row)} /></RowIndexContext.Provider>)}</PlaceContext.Provider>
     </ListColumnsContext.Provider>
   </ul>;
 }
@@ -1340,7 +1390,7 @@ function rowWords(template: PageNode | undefined, row: unknown, { config, locale
   return format === "markdown" ? wordsOfMarkdown(words) : words === PAGE_MISSING_TEXT ? "" : words;
 }
 
-function RowItem({ template, row, shape, opens, over, reorder, at: index }: { template?: PageNode; row: unknown; shape: RowShape; opens: string | null; over?: boolean; reorder: Reorder; at: number }) {
+function RowItem({ template, row, shape, opens, over, reorder, at: index, lit = false }: { template?: PageNode; row: unknown; shape: RowShape; opens: string | null; over?: boolean; reorder: Reorder; at: number; lit?: boolean }) {
   const scope = { row };
   const parts = rowParts(template);
   const shown = useShown(parts, row);
@@ -1356,7 +1406,8 @@ function RowItem({ template, row, shape, opens, over, reorder, at: index }: { te
   const go = opens !== null && !(titled ? titledShown : shown).some(isControl);
   const end = !titled && !message && endButtons(parts).some(part => shown.includes(part));
   const own = reorder.rowProps(index);
-  return <li {...own} className={cn("dash-item", message && "dash-msg", opens && "is-opens", message && go && "is-go", end && "has-end", !shown.some(isQuote) && "is-short", titled && template && isFold(template) && "has-fold", own.className)} onClick={press}>
+  return <li {...own} className={cn("dash-item", message && "dash-msg", opens && "is-opens", message && go && "is-go", end && "has-end", !shown.some(isQuote) && "is-short", titled && template && isFold(template) && "has-fold", lit && "is-lit", own.className)}
+    aria-current={lit || undefined} onClick={press}>
     {reorder.grip(index)}
     {!template ? null
       : titled ? (shown.length ? <>{<NodeView node={template} scope={scope} />}{opens ? <OpenHidden /> : null}{go ? <Chevron /> : null}</> : null)
@@ -1452,11 +1503,13 @@ function ControlledList({ node, scope }: { node: PageNode; scope: Scope }) {
   const body = failed ? <PlaceContext.Provider value="card"><DataError node={node} error={failed.error} retry={retry} /></PlaceContext.Provider>
     : first ? (node.t === "List" ? <ListLoading node={node} words={words} /> : <PlaceContext.Provider value="card"><TableLoading node={node} words={words} /></PlaceContext.Provider>)
       : !rows.length ? (narrowed(shown, state) ? <NoMatches onClear={clear} /> : <PlaceContext.Provider value="card"><Empty text={asText(props.empty)} /></PlaceContext.Provider>)
-        : node.t === "List" ? <ListRows node={node} props={props} rows={rows} dim={stale} controlled /> : <TableRows node={node} props={props} rows={rows} dim={stale} controlled />;
+        : node.t === "List" ? <ListRows node={node} props={props} rows={rows} dim={stale} controlled />
+          // Kit 5: a column's zone may read the table's own answer, which the props here were resolved without.
+          : <TableRows node={node} props={node.p?.columnZones ? { ...props, columnZones: resolveProp(node.p.columnZones, { data, config: host.config, row: scope?.row }) } : props} rows={rows} dim={stale} controlled />;
   return carded(place, <div ref={box} className="dash-listbox">
     {controls.search !== undefined || controls.filters.length ? <ControlsBar controls={shown} state={state} timer={timer} off={first}
       set={next => { steps.current = 0; set(next); }} /> : null}
-    <MentionsScope states={states} indexes={indexes}>{body}</MentionsScope>
+    <MentionsScope states={states} indexes={indexes}><PicturesScope states={states} indexes={indexes}>{body}</PicturesScope></MentionsScope>
     {controls.paged && answer && rows.length ? <Pager controls={controls} state={state} answer={answer} onPage={onPage} /> : null}
   </div>);
 }
@@ -1596,7 +1649,9 @@ export function countWords(value: unknown): string | null {
 
 function ImageBlock({ src, alt, width, height }: { src: unknown; alt: string; width: unknown; height: unknown }): ReactNode {
   const { t } = usePageHost();
-  const url = imageUrl(src, usePageHost().imageHost);
+  // Kit 5: one of the server's pictures loads from its signed link; anything else through the image proxy.
+  const picture = usePictureSrc();
+  const url = picture(src) ?? imageUrl(src, usePageHost().imageHost);
   const w = typeof width === "number" && width > 0 ? Math.min(width, 2000) : undefined;
   const h = typeof height === "number" && height > 0 ? Math.min(height, 2000) : undefined;
   if (!url) return <div role="img" aria-label={alt || t("Image unavailable")} className="grid min-h-16 place-items-center rounded-lg border border-dashed p-3 text-center text-xs text-muted-foreground">{alt || t("Image unavailable")}</div>;

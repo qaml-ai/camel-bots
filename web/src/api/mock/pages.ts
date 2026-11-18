@@ -10,7 +10,7 @@ import { isKit3Data as isKit3PartsData, isKit3Method as isKit3PartsMethod, KIT3_
 import { LEADERBOARD_TREE, TICKETS_TREE } from "./pages-trees";
 import { isKit4PartsData, isKit4PartsMethod, KIT4_PARTS_ACCESS, kit4PartsBook, kit4PartsCall, kit4PartsData, KIT4_PARTS_TREES, type Kit4PartsBook } from "./pages-kit4-parts";
 import { isKit4FormsData, isKit4FormsMethod, KIT4_FORMS_ACCESS, KIT4_FORMS_TREES, kit4FormsCall, kit4FormsData, resetKit4Forms } from "./pages-kit4-forms";
-import { isKit5Data, isKit5Method, KIT5_ACCESS, KIT5_TREES, kit5Call, kit5Data, resetKit5 } from "./pages-kit5";
+import { isKit5Data, isKit5Method, KIT5_ACCESS, KIT5_PICTURE_HOST, KIT5_TREES, kit5Call, kit5Data, kit5PictureLinks, kit5PicturesOff, resetKit5 } from "./pages-kit5";
 
 /**
  * The pages routes, imitated (docs/design/pages.md §3–§4): bot_mochi has the doc's two example pages (the leaderboard
@@ -286,6 +286,8 @@ export const mockPages = {
     const tree = !knowsKits && (pruned.kit ?? 1) > 1 ? { ...pruned, root: { ...pruned.root, c: [RELOAD_LINE, ...(pruned.root.c ?? [])] } } : pruned;
     return {
       tree: structuredClone(tree), version: versionOf(scope.preview), config: { weekStart: "mon" },
+      // Kit 5: where the server's pictures' signed links are; `?mockPictures=off`, uploads off (no bucket yet).
+      pictureHost: KIT5_PICTURE_HOST, ...(kit5PicturesOff() ? { pictures: false } : {}),
       // The checker's warning is about a page somebody wrote: the generated Settings page has none.
       ...(scope.preview && found.tree !== SETTINGS_ONLY ? { warnings: ['ui/index.tsx: "rank" isn\'t a field of bot.data("top") (fields: user_id, points)'] } : {}),
     };
@@ -317,7 +319,9 @@ export const mockPages = {
         if (isKit5Data(fetch.name) && !failing(fetch.name)) {
           if (viewer === "member") throw new ApiError(403, "forbidden", "You no longer have access");
           const { value, mentions } = kit5Data(fetch.name, fetch.args);
-          return { ok: true, value: structuredClone(value), ...(mentions ? { mentions } : {}) };
+          // Kit 5: and the signed links for the server's pictures in it, as the server adds them.
+          const pictures = kit5PictureLinks(value);
+          return { ok: true, value: structuredClone(value), ...(mentions ? { mentions } : {}), ...(pictures ? { pictures } : {}) };
         }
         return { ok: true, value: structuredClone(dataOf(book, fetch.name, fetch.args, viewer)) };
       } catch (error) {

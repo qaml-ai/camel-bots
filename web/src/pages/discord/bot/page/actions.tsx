@@ -17,10 +17,12 @@ import { DateField, DateTimeField, DurationField, TimeField } from "./field-date
 import { ChipsField } from "./field-chips";
 import { ColorField, colourText } from "./field-color";
 import { EmojiField } from "./field-emoji";
+import { PICTURE_PENDING, PictureField } from "./field-picture";
+import { isPictureId } from "./pictures";
 import { cellFlex, cellSpan, FieldListBlock, fullLine } from "./field-list";
 import { ChoicesField, PickerField, type PickSpec } from "./field-pick";
-import { LivePreview, liveMessageOf } from "./form-preview";
-import { isSomething, plain } from "./format";
+import { isLiveLine, LiveArgsContext, LivePreview, livePreviewsOf, PREVIEW_WAIT_MS, useSettled } from "./form-preview";
+import { isSomething, knownZone, plain } from "./format";
 import { dataIndexes, errorHeadline, useFetchRow, usePageHost, type CallResult, type DataState, type PageHost } from "./host";
 import { Spoiler } from "./markdown-view";
 import { isSpoiler, textParts } from "./message";
@@ -454,8 +456,9 @@ function PressNote({ note, onClose, children }: { note: string | null; onClose: 
  * A Field's kind. Kit 3 adds the pickers (`channel`, `role`, `member`), `date`, `datetime` and `duration`; kit 4
  * `color`, `emoji` and `time`. A kind this tab doesn't know is a text box, and the server still checks what is sent.
  */
-export type FieldType = "text" | "number" | "boolean" | "select" | "channel" | "role" | "member" | "date" | "datetime" | "duration" | "color" | "emoji" | "time";
-const FIELD_TYPES: readonly FieldType[] = ["text", "number", "boolean", "select", "channel", "role", "member", "date", "datetime", "duration", "color", "emoji", "time"];
+export type FieldType = "text" | "number" | "boolean" | "select" | "channel" | "role" | "member" | "date" | "datetime" | "duration" | "color" | "emoji" | "time" | "picture";
+/** Kit 5 adds `picture` (field-picture.tsx): a picture's id, uploaded or picked from the server's. */
+const FIELD_TYPES: readonly FieldType[] = ["text", "number", "boolean", "select", "channel", "role", "member", "date", "datetime", "duration", "color", "emoji", "time", "picture"];
 /**
  * What a field holds while it is filled in: text as typed, a switch, or (`multiple`) a list of ids, choices or words.
  * Kit 4: a colour is "#rrggbb" ("" for none), an emoji its text, a time "HH:MM" ("?" when what was typed isn't one).
@@ -495,13 +498,10 @@ export const pickLimit = (field: FieldSpec) => (field.multiple ? field.max ?? MO
  * A field with a control of its own (field-pick.tsx, field-date.tsx, kit 4's field-chips.tsx, field-color.tsx and
  * field-emoji.tsx), the same in a page's Form, a FieldList's row and a Button's window.
  */
-export const hasOwnControl = (field: FieldSpec) => field.multiple || PICKS.has(field.type) || ["date", "datetime", "duration", "color", "emoji", "time"].includes(field.type);
+export const hasOwnControl = (field: FieldSpec) => field.multiple || PICKS.has(field.type) || ["date", "datetime", "duration", "color", "emoji", "time", "picture"].includes(field.type);
 
-/** A zone the browser can show a clock in, or nothing. */
-export function knownZone(zone: unknown): string | undefined {
-  if (typeof zone !== "string" || !zone.trim() || zone.length > 64) return undefined;
-  try { return new Intl.DateTimeFormat("en-US", { timeZone: zone.trim() }).resolvedOptions().timeZone; } catch { return undefined; }
-}
+/** A zone the browser can show a clock in, or nothing (format.ts; kit 5's shown times read it too). */
+export { knownZone };
 
 /** A field's first value, from its `default` (kit 3: ids, lists, ISO times or epoch ms, ms for a duration). */
 export function initialOf(type: FieldType, multiple: boolean, given: unknown, choices: FieldSpec["choices"], max: number | undefined, zone: string): FieldValue {
@@ -524,6 +524,8 @@ export function initialOf(type: FieldType, multiple: boolean, given: unknown, ch
   if (type === "color") return colourText(given);
   if (type === "time") return typeof given === "string" && parseClock(given.trim()) ? given.trim() : "";
   if (type === "emoji") return typeof given === "string" ? given.trim() : "";
+  // Kit 5: a picture's id; anything else (an old link to a picture) is an empty field.
+  if (type === "picture") return isPictureId(given) ? given : "";
   return given === undefined || given === null ? (type === "select" && choices[0] ? String(choices[0].value) : "") : String(given);
 }
 
@@ -542,12 +544,23 @@ function showIfOf(raw: unknown): ShowIf | undefined {
  * refuses them), so the named field's own `showIf` is not followed. Compared as text, so a choice `1` matches 1.
  */
 export function fieldShows(field: FieldSpec, fields: readonly FieldSpec[], values: Readonly<Record<string, FieldValue>>, zone = localZone()): boolean {
-  if (!field.showIf) return true;
-  const key = field.showIf.key;
-  const controller = fields.find(one => one.name === key && one !== field);
+  return conditionShows(field.showIf, fields.filter(one => one !== field), values, zone);
+}
+/** Whether a `showIf` holds for what `fields` hold now: none always does; one naming no field of them never. */
+function conditionShows(showIf: ShowIf | undefined, fields: readonly FieldSpec[], values: Readonly<Record<string, FieldValue>>, zone = localZone()): boolean {
+  if (!showIf) return true;
+  const controller = fields.find(one => one.name === showIf.key);
   // What the named field would send (a choice's own value, untrimmed words, nothing for an empty one), read by the
   // matcher the server reads it with (`pageVisibleArgs`), so the two never disagree on what shows.
-  return controller ? showIfMatches(sentValue(controller, values[key] ?? controller.initial, zone).value, field.showIf.equals) : false;
+  return controller ? showIfMatches(sentValue(controller, values[showIf.key] ?? controller.initial, zone).value, showIf.equals) : false;
+}
+/**
+ * Kit 5: whether a Form's part that isn't a field (a Text, a live Tag, a live Message or Modal) shows for what the
+ * form's fields hold now: its `showIf` names one of them, as a Field's does. Display only: the server drops nothing.
+ */
+export function partShows(node: PageNode, fields: readonly FieldSpec[], values: Readonly<Record<string, FieldValue>>, zone = localZone()): boolean {
+  const showIf = node.p?.showIf;
+  return showIf === undefined || ("lit" in showIf && conditionShows(showIfOf(showIf.lit), fields, values, zone));
 }
 /** The fields that show now, in their order. */
 export const shownFields = (fields: readonly FieldSpec[], values: Readonly<Record<string, FieldValue>>, zone = localZone()) => fields.filter(field => fieldShows(field, fields, values, zone));
@@ -631,6 +644,8 @@ export function sentValue(field: FieldSpec, raw: FieldValue | undefined, zone = 
     return hex ? some(Number.parseInt(hex.slice(1), 16)) : none;
   }
   if (field.type === "time") return parseClock(raw) ? some(raw) : none;
+  // Kit 5: a picture's id, once it is one (not while it uploads).
+  if (field.type === "picture") return isPictureId(raw) ? some(raw) : none;
   return some(field.type === "emoji" ? raw.trim() : raw);
 }
 
@@ -703,6 +718,8 @@ export function fieldProblem(field: FieldSpec, raw: FieldValue | undefined, t: (
     return picked.length > pickLimit(field) ? field.type === "text" ? t("Up to {count}.", { count: pickLimit(field) }) : t("Pick {count} or fewer.", { count: pickLimit(field) }) : undefined;
   }
   const text = typeof raw === "string" ? raw.trim() : "";
+  // Kit 5: a picture still on its way can't be sent yet.
+  if (field.type === "picture") return raw === PICTURE_PENDING ? t("Wait for the picture to upload.") : !isPictureId(raw) && field.required ? t("This field is required.") : undefined;
   // Kit 4: a time that was typed but can't be read, as a datetime's.
   if (field.type === "time") {
     if (text === "?") return t("Enter a time like {time}.", { time: clockLabel({ h: 15, min: 0 }, locale) });
@@ -766,6 +783,7 @@ function FieldControl({ field, id, labelId, value, busy, problem, problemId, des
   if (field.type === "time") return <TimeField id={id} label={field.label} value={text} busy={busy} invalid={invalid} describedBy={describedBy} zone={field.zone} onChange={set} />;
   if (field.type === "color") return <ColorField id={id} labelId={labelId} value={text} initial={typeof field.initial === "string" ? field.initial : ""} busy={busy} invalid={invalid} describedBy={describedBy} onChange={set} />;
   if (field.type === "emoji") return <EmojiField id={id} labelId={labelId} value={text} busy={busy} invalid={invalid} describedBy={describedBy} required={field.required} onChange={set} />;
+  if (field.type === "picture") return <PictureField id={id} labelId={labelId} value={text} busy={busy} invalid={invalid} describedBy={describedBy} onChange={set} />;
   return <DurationField id={id} label={field.label} value={text} busy={busy} invalid={invalid} describedBy={describedBy} onChange={set} onEnter={onEnter} inWindow={inWindow} />;
 }
 /** A field whose control says its own problem under it (kit 4's chips, with their count). */
@@ -983,7 +1001,7 @@ export function useButtonWindow({ node, at, args, label, busy, run, onDone }: {
       const format = typeof p.format === "string" ? p.format as PageFormat : undefined;
       const tone = p.tone === "success" || p.tone === "warning" || p.tone === "danger" ? p.tone : undefined;
       // Each value in a box of its own direction, so it cannot reorder the page's words around it.
-      const words = textParts(kid.c, here, format, locale);
+      const words = textParts(kid.c, here, format, locale, knownZone(p.zone));
       // Kit 3: `<Text spoiler>` keeps its words hidden until pressed here too.
       return <p key={index} className={cn("dash-modal-text", tone && `is-${tone}`)}>{isSpoiler(kid) ? <Spoiler>{words}</Spoiler> : words}</p>;
     })}
@@ -1186,13 +1204,16 @@ export const WindowFootContext = createContext<{ form?: PageNode; slot: HTMLElem
  * action only. Spec 3: in a row's window whose content ends in this Form, its buttons are the window's footer's (on
  * the right), and the bar there says the words and keeps Reset, without a second "Save changes".
  */
-export function FormBlock({ node, at, props, place = "page" }: { node: PageNode; at: PageResolver; props: Record<string, unknown>; place?: Place }) {
+export function FormBlock({ node, at, props, place = "page", draw }: {
+  node: PageNode; at: PageResolver; props: Record<string, unknown>; place?: Place;
+  /** Kit 5: a part of the Form that isn't a field (a Text, a live Text or Tag), drawn as the page draws it (render.tsx). */
+  draw?: (part: PageNode) => ReactNode;
+}) {
   const host = usePageHost();
   const { t } = host;
   const fields = fieldsOf(node, at);
   const flat = place === "row";
   const lists = flat ? [] : listsOf(node, at);
-  const live = flat ? undefined : liveMessageOf(node);
   // Only what was changed here: a field nobody touched shows its default as it is now, so a default read from the
   // page's data follows the data (kit 3: "who hosts" shows who was saved). A list nobody touched, the same.
   const [values, setValues] = useState<Record<string, FieldValue>>({});
@@ -1230,6 +1251,10 @@ export function FormBlock({ node, at, props, place = "page" }: { node: PageNode;
    * hides), so the compiled copy of its default never stands in for it (`fetchArgs` drops an undefined).
    */
   const previewArgs = () => ({ ...Object.fromEntries([...formPreviewArgs(node).names].map(name => [name, undefined])), ...argsNow() });
+  // Kit 5: what its live Message and live Modal show, those whose `showIf` holds; and what its live Texts and Tags ask
+  // with, once the changes have stopped for half a second.
+  const previews = flat ? [] : livePreviewsOf(node).filter(part => partShows(part, fields, values));
+  const liveArgs = useSettled(previewArgs(), PREVIEW_WAIT_MS, saves);
   // Unsaved changes (see above): told to the guard around it, and taken back as the form goes.
   const dirty = editsSaved(node) && formChanged(fields, values, lists, rows);
   const report = useUnsavedReport();
@@ -1272,7 +1297,7 @@ export function FormBlock({ node, at, props, place = "page" }: { node: PageNode;
   // for screen readers. Several fields in a row get small labels over them, and the button drops to their line.
   const lone = flat && fields.length === 1 ? fields[0] : undefined;
   // Kit 3: a picker or a date alone says what it is inside itself too ("Pick a role").
-  const alone = lone !== undefined && !lone.hint && (lone.type === "number" || (lone.type === "text" && !lone.multiline && !lone.multiple) || (hasOwnControl(lone) && !["datetime", "duration", "color", "time"].includes(lone.type) && !(lone.type === "text" && lone.multiple)));
+  const alone = lone !== undefined && !lone.hint && (lone.type === "number" || (lone.type === "text" && !lone.multiline && !lone.multiple) || (hasOwnControl(lone) && !["datetime", "duration", "color", "time", "picture"].includes(lone.type) && !(lone.type === "text" && lone.multiple)));
   const labelled = flat && !alone && fields.some(field => field.type !== "boolean");
   // We check the fields ourselves, before the confirm window, and say what is wrong under each one, in the order they
   // are drawn; the first with a problem takes the focus. Enter and the bar's "Save changes" send with its own button.
@@ -1288,6 +1313,7 @@ export function FormBlock({ node, at, props, place = "page" }: { node: PageNode;
     const shown = shownFields(fields, values);
     for (const item of itemsOf(node, fields, lists)) {
       if (item.kind === "field") { if (shown.includes(item.field)) check(item.field, values[item.field.name] ?? item.field.initial, item.field.name, `${base}-${item.field.name}`); continue; }
+      if (item.kind === "part") continue;
       const list = item.list, listed = rowsOf(list);
       for (const row of listed) for (const field of shownFields(list.fields, row.values)) check(field, row.values[field.name], problemKey(list.name, row.key, field.name), cellId(list, row, field));
       if (listed.length < list.min) { found[list.name] = t("Add at least {count}.", { count: list.min }); order.push(list.name); }
@@ -1321,7 +1347,7 @@ export function FormBlock({ node, at, props, place = "page" }: { node: PageNode;
         cells={(row, _index, layout) => list.fields.map(field => {
           const shows = fieldShows(field, list.fields, row.values);
           // Stacked: long words, chips, a colour and a date with its time take a line, words two columns of three or more.
-          const place = layout.across ? cellFlex(field) : layout.columns > 1 ? { gridColumn: cellSpan(field, layout.columns) } : undefined;
+          const place = layout.across ? cellFlex(field) : layout.columns > 1 ? { gridColumn: cellSpan(field, layout.columns, layout.sized) } : undefined;
           // A hidden field keeps its place as an empty cell, so the rows' fields line up: its column side by side, its
           // columns in a stacked grid (not a whole line of its own, which moves nothing sideways). In one column it
           // takes no room.
@@ -1335,7 +1361,17 @@ export function FormBlock({ node, at, props, place = "page" }: { node: PageNode;
         })} />
     </div>;
   };
-  const items = itemsOf(node, fields, lists).map(item => (item.kind === "field" ? drawField(item.field, fields.indexOf(item.field)) : drawList(item.list)));
+  /**
+   * Kit 5: a Text (fixed words or a setting) or a live Text or Tag among the fields, where it is written, while its
+   * `showIf` holds. A live one re-reads its answer with what the form would send, and a screen reader hears the new one.
+   */
+  const drawPart = (part: PageNode, at: number) => {
+    if (!draw || !partShows(part, fields, values)) return null;
+    return isLiveLine(part)
+      ? <div key={`part-${at}`} className="dash-form-live" role="status"><LiveArgsContext.Provider value={liveArgs}>{draw(part)}</LiveArgsContext.Provider></div>
+      : <div key={`part-${at}`} className="dash-form-text">{draw(part)}</div>;
+  };
+  const items = itemsOf(node, fields, lists, flat).map(item => (item.kind === "field" ? drawField(item.field, fields.indexOf(item.field)) : item.kind === "list" ? drawList(item.list) : drawPart(item.part, item.at)));
   /**
    * Blurple is for the one main thing on a view. A form repeated down a list has the grey button, as a row's plain
    * button has. Kit 5: a Submit is grey too, before it. While any of the form's calls runs, all its buttons wait (no
@@ -1355,10 +1391,11 @@ export function FormBlock({ node, at, props, place = "page" }: { node: PageNode;
   // While the bar shows, the bot's no is said in it, where Save changes was pressed (the form's own button may be out of sight).
   const problemLine = refused !== null && !dirty ? <ProblemLine problem={{ words: refused }} className="dash-form-problem" /> : null;
   const asked = asking === null ? undefined : buttons.find(button => button.key === asking);
+  const live = previews.length > 0;
   return <form ref={form} id={formId} noValidate aria-busy={busy || undefined} className={cn("dash-form", place === "page" && "dash-card", flat && "dash-form-flat", labelled && "has-labels", live && "has-preview", footed && "is-footed")} onSubmit={event => { event.preventDefault(); send(); }}>
     {live ? <>
       <div className="dash-form-fields">{items}</div>
-      <LivePreview node={live} args={previewArgs()} changed={dirty} flush={saves} />
+      <LivePreview nodes={previews} args={previewArgs()} changed={dirty} flush={saves} />
       {footed ? null : <div className="dash-form-foot">{acts}{problemLine}</div>}
     </> : <>{items}{footed ? null : <>{acts}{problemLine}</>}</>}
     {/* Spec 3: in the window's footer, the bot's no over the buttons, then the buttons, the form's own last. */}
@@ -1369,11 +1406,14 @@ export function FormBlock({ node, at, props, place = "page" }: { node: PageNode;
   </form>;
 }
 
-/** A Form's fields and FieldLists in the order written (kit 4), each once. */
-function itemsOf(node: PageNode, fields: readonly FieldSpec[], lists: readonly ListSpec[]): Array<{ kind: "field"; field: FieldSpec } | { kind: "list"; list: ListSpec }> {
-  const out: Array<{ kind: "field"; field: FieldSpec } | { kind: "list"; list: ListSpec }> = [];
+/** A Form's fields and FieldLists in the order written (kit 4), each once; kit 5, its Texts and live Tags between them. */
+type FormItem = { kind: "field"; field: FieldSpec } | { kind: "list"; list: ListSpec } | { kind: "part"; part: PageNode; at: number };
+function itemsOf(node: PageNode, fields: readonly FieldSpec[], lists: readonly ListSpec[], flat = false): FormItem[] {
+  const out: FormItem[] = [];
   const seen = new Set<string>();
-  for (const child of kidsOf(node)) {
+  for (const [at, child] of kidsOf(node).entries()) {
+    // A row's one-line form holds fields only (the compiler refuses anything else there).
+    if (!flat && (child.t === "Text" || (child.t === "Tag" && isLiveLine(child)))) { out.push({ kind: "part", part: child, at }); continue; }
     const name = child.p?.name && "lit" in child.p.name && typeof child.p.name.lit === "string" ? child.p.name.lit : undefined;
     if (name === undefined || seen.has(`${child.t}:${name}`)) continue;
     seen.add(`${child.t}:${name}`);

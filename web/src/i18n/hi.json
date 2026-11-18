@@ -3670,5 +3670,22 @@
   "Kicks and bans": "Kick और ban",
   "Up to {perHour} an hour and {perDay} a day": "एक घंटे में {perHour} तक और एक दिन में {perDay} तक",
   "No extra limit": "कोई अतिरिक्त सीमा नहीं",
-  "Back to {title}": "{title} पर वापस जाएँ"
+  "Back to {title}": "{title} पर वापस जाएँ",
+  "Wait for the picture to upload.": "तस्वीर के अपलोड होने तक रुकें।",
+  "The picture didn't upload. Try again.": "तस्वीर अपलोड नहीं हुई। फिर से कोशिश करें।",
+  "Picture upload isn't on yet.": "तस्वीर अपलोड अभी चालू नहीं है।",
+  "Checking the picture…": "तस्वीर जाँची जा रही है…",
+  "Uploading…": "अपलोड हो रहा है…",
+  "PNG, JPG, WebP or GIF": "PNG, JPG, WebP या GIF",
+  "or pick one this server has": "या इस सर्वर की कोई तस्वीर चुनें",
+  "{used} of {max}": "{max} में से {used}",
+  "Pick a picture": "एक तस्वीर चुनें",
+  "Remove this picture? Messages already posted keep it.": "यह तस्वीर हटाएँ? पहले भेजे गए संदेशों में यह बनी रहेगी।",
+  "Couldn't remove it. Try again.": "हटाया नहीं जा सका। फिर से कोशिश करें।",
+  "Picture {number}": "तस्वीर {number}",
+  "Remove picture {number}": "तस्वीर {number} हटाएँ",
+  "Couldn't load the pictures.": "तस्वीरें लोड नहीं हो सकीं।",
+  "member": "सदस्य",
+  "role": "भूमिका",
+  "Upload a file": "फ़ाइल अपलोड करें"
 }
