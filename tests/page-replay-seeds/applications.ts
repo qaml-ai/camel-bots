@@ -1,18 +1,10 @@
-// tests/page-replay.ts's ReplaySeed. The batch lead swaps these declarations for the import after the rebase.
+// A role-application server: four positions, forty applications in every state, votes, notes and AI notes.
+import type { ReplayFetch, ReplaySeed } from "../page-replay.ts";
 import { IDS, type TemplateRig } from "../template-harness.ts";
 import { DAY, G, MEMBER, MODERATOR, STAFF_ANSWERS, answerAll, appRow, apply, bo, cy, ok, onCard, postServer, sendIt, setModule } from "../templates-applications-rig.ts";
 import { COPY } from "../../templates/lib/applications/copy.ts";
 import { PRESETS, contentHash, contentOf, hash64, type Question } from "../../templates/lib/applications/positions.ts";
 import type { Facts, Notes, Status } from "../../templates/lib/applications/store.ts";
-
-interface ReplayFetch { name: string; args: Record<string, unknown> }
-interface ReplayPress { method: string; args: Record<string, unknown> }
-interface ReplayNames { users?: Record<string, string>; roles?: Record<string, { name: string; color: number }>; channels?: Record<string, string> }
-interface SeedResult { extra?: ReplayFetch[]; press?: ReplayPress[]; names?: ReplayNames }
-interface ReplaySeed {
-  module: string; modules?: string[]; seed(rig: TemplateRig): Promise<SeedResult | void>;
-  extra?: ReplayFetch[]; press?: ReplayPress[]; names?: ReplayNames;
-}
 
 const names = ["kato", "mika", "juno", "wren", "pixel", "sable", "ember", "sol", "lark", "raine", "bee", "noor",
   "orio", "luna", "ren", "tess", "puck", "rue", "nyx", "kit", "sage", "mina", "arlo", "ash", "nova",
@@ -180,3 +172,11 @@ export async function seedApplications(rig: TemplateRig) {
 }
 
 export default { module: "applications", seed: seedApplications } satisfies ReplaySeed;
+
+/** A new server: applications added, no positions changed and nobody has applied. Its channels are there to pick from. */
+export const empty = {
+  module: "applications",
+  async seed() {
+    return { names: { channels: { [IDS.general]: "general", [IDS.levels]: "welcome", [IDS.spam]: "apply-here" } } };
+  },
+} satisfies ReplaySeed;
