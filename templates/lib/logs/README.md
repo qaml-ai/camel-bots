@@ -45,16 +45,20 @@ permissions, and the page never shows what a message said or a staff reason. Vol
 keep reading the channel.
 
 One column, from the top: a line saying so, and Open the server log (a link into Discord, once there is one); a
-notice while there's no log channel, with Pick a log channel; Needs fixing, whenever a channel the log posts in now
-refused (each why in `PAGE.why` words, with the channel by its id); a notice while entries are stuck waiting to post
-(the oldest over a minute old), with Post them now; then the sections.
+notice while there's no log channel, with Pick a log channel (the one way in then: the Server log card shows once
+there is one); Needs fixing, whenever a channel the log posts in now refused (each in `PAGE.problem` words, with the
+channel by its id and the steps to fix it in Discord, `PAGE.steps`, by the problem's kind; its description says what
+to press after the fix: Post them now while entries wait, else Send a test entry); a notice while entries are stuck
+waiting to post (the oldest over a minute old), with Post them now; then the sections.
 
-- **Server log**: its channel, and Send a test entry.
+- **Server log** (once there's a log channel): its channel, and Send a test entry.
 - **Messages**: the deleted and edited switches, then (while either is on) Post in (The server log, or Its own channel
   and its picker), Channels the log skips, and Keep message text for (alone only: with moderation, a line says
   moderation's is used).
-- **Joins and leaves**: the choice (Only new accounts, Everyone, Off), and Post in while it isn't Off.
-- **Roles and staff actions**, **Server changes**: a switch, and Post in while it's on.
+- **Joins and leaves**: a switch (off is Off; on keeps the choice it had, or Joins of new accounts), then, while it's
+  on, one form: What to log (Joins of new accounts, Every join and leave) and Post in.
+- **Roles and staff actions** (one switch for both: its hint says off also stops bans, unbans, kicks and timeouts),
+  **Server changes**: a switch, and Post in while it's on.
 - Each group folds out a sample of what it posts ("What it looks like"), built by the log's own entry code (`ENTRY`)
   with the viewer as the one who acts, a plain name (`PAGE.sample.member`) as the one acted on, and sample words
   (`PAGE.sample`): what lands in the channel, as Discord draws it.
@@ -71,9 +75,10 @@ Data (read-only, SQL only, no Discord call; a field that doesn't apply is left o
   joinsChannel? rolesChannel? serverChannel?`), where each group posts (`messages_to joins_to roles_to server_to`:
   `log` or `own`), `keep_shown` (the Messages form with Keep message text for: messages on, logs alone) or
   `keep_line` (messages on, with moderation: the form without it, and the line), `joins_on`, `unset_line?` (no log
-  channel), `problems?` (each channel the log posts in now that refused, from `core.problems`, newest first:
-  `{ text, channel? }`, `text` in `PAGE.why` words, `channel` the id core recorded), `waiting_line?` (the oldest entry
-  waited over a minute), and `samples` (`messages joins roles server`: each a message as `core.post` sends it, for
+  channel; it says the channels picked below get nothing either when a group that's on has one), `problems?` (each
+  channel the log posts in now that refused, from `core.problems`, newest first: `{ text, steps, channel? }`, `text`
+  in `PAGE.problem` words, `steps` in `PAGE.steps` words by kind, `channel` the id core recorded), `problems_hint?`
+  (with `problems`: what to press after the fix), `waiting_line?` (the oldest entry waited over a minute), and `samples` (`messages joins roles server`: each a message as `core.post` sends it, for
   `<Message>`). `empty`: `EMPTY` in `dashboard.ts`, from the settings' defaults.
 
 Methods (both `needs` Manage Server, asked of Discord on every press; a timed-out manager is told so by camel, as
@@ -81,11 +86,12 @@ Discord leaves them no Manage Server). Logs' settings are Manage Server's, as /s
 every manager may change them. Done answers `{ done }`:
 
 - `logs_settings`: `action`:
-  - `switch`: `key` (`logDeletes logEdits logRoles logServer`) and `on`. The cards' switches.
+  - `switch`: `key` (`logDeletes logEdits logRoles logServer`, or `logJoins`: off sets Off, on keeps the choice or
+    sets Joins of new accounts) and `on`. The cards' switches.
   - `save`: `group` `log` (`logs_logChannel`), or a group (`messages joins roles server`) with `post` (`log` or
     `own`) and its channel `logs_messagesChannel logs_joinsChannel logs_rolesChannel logs_serverChannel` (needed with
-    `own`; a picker `post` hides isn't sent, so `log` clears the group's own channel), `logJoins` (joins: its own form
-    sends it without `post`, which leaves the channel as it is; an older tab sends both), and `logs_logSkip` and
+    `own`; a picker `post` hides isn't sent, so `log` clears the group's own channel), `logJoins` (joins: the form sends
+    it with `post`; an older tab sends it alone, which leaves the channel as it is, or sends Off), and `logs_logSkip` and
     `logs_keepText` (messages; with moderation in the bot a change to Keep message text for is refused, the same value
     is let through). Only changed keys are written. The forms.
   - `off`: the server log set to none. Stop logging.
@@ -101,7 +107,8 @@ every manager may change them. Done answers `{ done }`:
   (`core.cooldown` with a fixed key, so another manager waits too: a press within the minute posts nothing and its
   done words say when; a test that posts nothing is refused, which undoes the cooldown). Both need a log channel. When nothing
   posted, the press is refused and every write undone (the stops and their counts stay as they were); when some did,
-  the done words name what still waits and why, in `PAGE.why` (never Discord's or core's own words).
+  the done words name what still waits and why, in `PAGE.why` (`PAGE.problem` and a short fix; never Discord's or
+  core's own words).
 
 Safe to change: the page's layout and fixed words (each true for every case it shows on), the order of the sections, the sample words (`PAGE.sample`), and the words in `PAGE`.
 

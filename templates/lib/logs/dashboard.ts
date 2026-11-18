@@ -21,11 +21,13 @@ const TEST_COOLDOWN = MINUTE, TEST_KEY = "server";
 const SNOWFLAKE = /^\d{15,21}$/;
 /** The switches, each one setting. */
 const TOGGLES = ["logDeletes", "logEdits", "logRoles", "logServer"] as const;
+/** What the page's switches send: the toggles, and joins (on keeps its choice, or new accounts' when it was off). */
+const SWITCHES = [...TOGGLES, "logJoins"] as const;
 type Args = Record<string, unknown>;
 type Key = keyof LogsSettings;
 
-/** A name without control or bidi characters (a sample shows the viewer's). */
-const bare = (name: string) => name.replace(/[\u0000-\u001f\u007f‎‏‪-‮⁦-⁩]/g, "").trim();
+/** A name without control, bidi or zero-width characters (C0, C1, U+061C, U+200B to U+200F, U+2060 to U+2069, U+FEFF): a sample shows the viewer's. */
+const bare = (name: string) => name.replace(/[\u0000-\u001f\u007f-\u009f\u061c\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]/g, "").trim();
 /** A Discord id made at `at` (a sample message's). */
 const idAt = (at: number) => ((BigInt(Math.floor(at)) - 1_420_070_400_000n) << 22n).toString();
 
@@ -67,8 +69,10 @@ function settingsPart(settings: LogsSettings, alone: boolean) {
     return channel ? [[GROUP_CHANNEL[group], channel]] : [];
   }));
   const messages = groupOn(settings, "messages");
+  // Without a log, a kind's own channel gets nothing either: the notice says so when one shows below.
+  const ownShown = GROUPS.some(group => groupOn(settings, group) && settings[GROUP_CHANNEL[group]]);
   return {
-    ...(settings.logChannel ? { logChannel: settings.logChannel } : { unset_line: PAGE.unset }),
+    ...(settings.logChannel ? { logChannel: settings.logChannel } : { unset_line: ownShown ? PAGE.unsetOwn : PAGE.unset }),
     logDeletes: settings.logDeletes, logEdits: settings.logEdits, logRoles: settings.logRoles, logServer: settings.logServer,
     logJoins: settings.logJoins, logSkip: settings.logSkip, keepText: settings.keepText,
     keep_shown: messages && alone, ...(messages && !alone ? { keep_line: PAGE.keepModeration } : {}),
@@ -98,19 +102,22 @@ async function overview(_args: Args, who: PageCaller, ctx: Ctx, core: LogsCore) 
   const lines: { waiting_line?: string } = {};
   if (settings.logChannel && buffer.count && now - buffer.oldest > STUCK_MS) lines.waiting_line = PAGE.waiting(buffer.count, agoWords(now - buffer.oldest));
   // What to fix, while entries wait or not: the channels the log posts in now (the server log, each group's that is on),
-  // in PAGE.why words by their place on this page, never core's text. An invalid message isn't the channel's fault
-  // (flush clears those). The channel shows by its id (format="channel": its name only to a viewer who may see it).
-  const problems: Array<{ text: string; channel?: string }> = [];
+  // in PAGE.problem words by their place on this page and PAGE.steps by kind, never core's text. An invalid message
+  // isn't the channel's fault (flush clears those). The channel shows by its id (format="channel": its name only to a
+  // viewer who may see it).
+  const problems: Array<{ text: string; steps: string; channel?: string }> = [];
   if (settings.logChannel) {
     const purposes = new Set(["log", ...GROUPS.filter(group => groupOn(settings, group)).map(group => targetOf(settings, group)!.purpose)]);
     for (const problem of await core.problems(guild)) {
       if (!purposes.has(problem.purpose) || problem.kind === "invalid") continue;
-      problems.push({ text: PAGE.why(problem.kind, problem.purpose), ...(problem.channel ? { channel: problem.channel } : {}) });
+      problems.push({ text: PAGE.problem(problem.kind, problem.purpose), steps: PAGE.steps(problem.kind), ...(problem.channel ? { channel: problem.channel } : {}) });
     }
   }
+  // What to press after the fix: Post them now, right under it, while entries wait; else Send a test entry.
+  const fixing = problems.length ? { problems, problems_hint: lines.waiting_line ? PAGE.problemsHint.waiting : PAGE.problemsHint.test } : {};
   return {
     ...settingsPart(settings, !core.module("moderation")),
-    waiting: buffer.count, ...lines, ...(problems.length ? { problems } : {}),
+    waiting: buffer.count, ...lines, ...fixing,
     samples: samples(who, settings, now),
   };
 }
@@ -131,10 +138,17 @@ async function settingsMethod(args: Args, who: PageCaller, ctx: Ctx, core: LogsC
   const values: Partial<Record<Key, unknown>> = {};
   let done: string;
   if (action === "switch") {
-    const key = choice(args.key, TOGGLES, who);
+    const key = choice(args.key, SWITCHES, who);
     if (typeof args.on !== "boolean") who.refuse(PAGE.refusal.reload);
-    values[key] = args.on;
-    done = args.on ? PAGE.on(PAGE.switched[key]!, settings.logChannel !== null) : PAGE.off(PAGE.switched[key]!);
+    if (key === "logJoins") {
+      // On keeps the choice it had (Every join and leave stays), or takes new accounts' when it was off.
+      const joins = !args.on ? "off" : settings.logJoins === "off" ? "new" : settings.logJoins;
+      values.logJoins = joins;
+      done = joins === "off" ? PAGE.off(PAGE.switched.logJoins!) : PAGE.joinsOn(joins, settings.logChannel !== null);
+    } else {
+      values[key] = args.on;
+      done = args.on ? PAGE.on(PAGE.switched[key]!, settings.logChannel !== null) : PAGE.off(PAGE.switched[key]!);
+    }
   } else if (action === "off") {
     if (!settings.logChannel) who.refuse(PAGE.refusal.alreadyOff);
     values.logChannel = null;
@@ -147,7 +161,8 @@ async function settingsMethod(args: Args, who: PageCaller, ctx: Ctx, core: LogsC
       done = settings.logChannel ? PAGE.logMoved : PAGE.logStarted;
     } else {
       // A group's Post in (`post`, and its channel unless "The server log": a channel hidden by showIf isn't sent).
-      // The joins choice is a form of its own, which sends no `post`; an older tab sent both together.
+      // The joins form sends its choice (Joins of new accounts, Every join and leave) with its Post in; Off is the
+      // switch's. An older tab sent the choice alone, or Off in the form.
       const joins = group === "joins" && args.logJoins !== undefined ? choice(args.logJoins, ["new", "all", "off"] as const, who) : undefined;
       const post = args.post === undefined && joins ? undefined : choice(args.post, ["log", "own"] as const, who);
       if (post) {
@@ -163,7 +178,9 @@ async function settingsMethod(args: Args, who: PageCaller, ctx: Ctx, core: LogsC
         if (core.module("moderation") && args.logs_keepText !== settings.keepText) who.refuse(PAGE.refusal.keepModeration);
         if (!core.module("moderation")) values.keepText = args.logs_keepText;
       }
-      done = joins === "off" ? PAGE.savedOff : post ? PAGE.saved(group, post === "own") : PAGE.joinsSaved(joins!, settings.logChannel !== null);
+      done = joins === "off" ? PAGE.savedOff
+        : joins ? PAGE.joinsSaved(joins, post ? post === "own" : null, settings.logChannel !== null)
+        : PAGE.saved(group, post === "own");
     }
   }
   const changed = new Map<Key, LogsSettings[Key]>();
@@ -235,7 +252,7 @@ export const dashboardUi: ModuleUi<typeof SETTINGS> = {
       needs, run: overview, empty: EMPTY,
       output: object({
         waiting: integer, logChannel: channel, unset_line: string, waiting_line: string,
-        problems: { type: "array", maxItems: GROUPS.length + 1, items: object({ text: string, channel }, ["text"]) },
+        problems: { type: "array", maxItems: GROUPS.length + 1, items: object({ text: string, steps: string, channel }, ["text", "steps"]) }, problems_hint: string,
         ...Object.fromEntries(TOGGLES.map(key => [key, boolean])), logJoins: oneOf("new", "all", "off"),
         logSkip: { type: "array", items: channel }, keepText: integer, keep_shown: boolean, keep_line: string, joins_on: boolean,
         ...toEach, ...ownEach, samples: object(Object.fromEntries(GROUPS.map(group => [group, message]))),
@@ -246,7 +263,7 @@ export const dashboardUi: ModuleUi<typeof SETTINGS> = {
     settings: {
       needs, run: settingsMethod, output: done,
       input: object({
-        action: oneOf("switch", "save", "off"), key: oneOf(...TOGGLES), on: boolean,
+        action: oneOf("switch", "save", "off"), key: oneOf(...SWITCHES), on: boolean,
         group: oneOf("log", ...GROUPS), post: oneOf("log", "own"), logJoins: oneOf("new", "all", "off"),
         logs_logChannel: channel, ...Object.fromEntries(GROUPS.map(group => [`logs_${GROUP_CHANNEL[group]}`, channel])),
         logs_logSkip: { type: "array", items: channel, maxItems: 25 },

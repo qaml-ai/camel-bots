@@ -11,7 +11,7 @@ import type { LogsCore, LogsSettings } from "./settings.ts";
 const FLUSH_ROWS = 50;
 const EMBED_ROOM = LIMITS.embedTotal - 200;
 
-/** Accounts younger than this are "new" for "Only new accounts". */
+/** Accounts younger than this are "new" for "Joins of new accounts". */
 const NEW_ACCOUNT_MS = 7 * 86_400_000;
 
 /** What's logged, in four groups. Each posts in its own channel when one is set, else in the server log. */
@@ -73,7 +73,7 @@ export const ENTRY = {
   deleted: (row: Logged, where: string): Embed => ({
     title: LOG.deleted, color: COLORS.bad, description: quoted(fitText(row.text, 1000)),
     fields: [{ name: "By", value: `${userMention(row.user)} ${row.name}`, inline: true }, { name: "In", value: where, inline: true }, { name: "Sent", value: timestamp(row.at), inline: true }],
-    footer: { text: row.id },
+    footer: { text: LOG.messageId(row.id) },
   }),
   bulk: (count: number, where: string): Embed => ({ title: LOG.bulk(count, where), color: COLORS.bad }),
   edited: (link: string, who: { user: string; name: string }, before: string, after: string, where: string): Embed => ({
@@ -87,9 +87,9 @@ export const ENTRY = {
     title: action === "join" ? LOG.joined : LOG.left, color: Date.now() - made < NEW_ACCOUNT_MS ? COLORS.warn : COLORS.muted,
     description: LOG.joinLine(`${userMention(user.id)} ${user.name}`, made),
   }),
-  staff: (what: string, target: string, by: string, reason: string | null): Embed => ({ title: LOG.staffTitle(what), color: COLORS.muted, description: LOG.staffAction(what, target, by, reason) }),
+  staff: (what: string, target: string, by: string, reason: string | null): Embed => ({ title: LOG.staffTitle(what), color: COLORS.muted, description: LOG.staffAction(target, by, reason) }),
   roles: (lines: readonly string[]): Embed => ({ title: LOG.roles, color: COLORS.brand, description: lines.join("\n") }),
-  server: (what: string, name: string, by: string): Embed => ({ title: what, color: COLORS.muted, description: LOG.server(what, name, by) }),
+  server: (what: string, name: string, by: string): Embed => ({ title: what, color: COLORS.muted, description: LOG.server(name, by) }),
 };
 
 /** A message's link in Discord. */
@@ -111,7 +111,7 @@ export async function logEdited(ctx: Ctx, core: LogsCore, guild: string, channel
   await entry(ctx, core, guild, "messages", ENTRY.edited(messageLink(guild, channel, message), who, before, after, channelMention(channel)));
 }
 
-/** Joins and leaves ("Only new accounts" by default; leaves only with "Everyone"). */
+/** Joins and leaves ("Joins of new accounts" by default; leaves only with "Every join and leave"). */
 export async function logMember(event: MemberEvent, ctx: Ctx, core: LogsCore): Promise<void> {
   const settings = await core.settings(event.guild);
   if (!settings.logChannel || settings.logJoins === "off" || event.member.bot) return;

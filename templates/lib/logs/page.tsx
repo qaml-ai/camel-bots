@@ -8,19 +8,20 @@ export default (
     <Section tone="warning" when={bot.data("logs_overview").unset_line}>
       <Text>{bot.data("logs_overview").unset_line}</Text>
       <Button action={bot.method("logs_settings")} args={{ action: "save", group: "log" }} label="Pick a log channel"
-        confirm="Pick a channel only staff can see." submit="Start logging">
+        confirm="Choose one only staff can see." submit="Start logging">
         <Text title>Pick a log channel</Text>
         <Text>Every kind of entry posts there unless you give it its own channel.</Text>
         <Field name="logs_logChannel" label="Server log" type="channel" channelTypes={["text"]} required />
       </Button>
     </Section>
 
-    <Section title="Needs fixing" description="After a fix in Discord, press Send a test entry to check it." when={bot.data("logs_overview").problems}>
+    <Section title="Needs fixing" description={bot.data("logs_overview").problems_hint} when={bot.data("logs_overview").problems}>
       <List of={bot.data("logs_overview").problems}>
         {(problem) => (
           <Section>
             <Text tone="warning">{problem.text}</Text>
             <Text size="sm" format="channel" when={problem.channel}>{problem.channel}</Text>
+            <Text tone="muted">{problem.steps}</Text>
           </Section>
         )}
       </List>
@@ -31,13 +32,14 @@ export default (
       <Button action={bot.method("logs_post")} args={{ action: "now" }} label="Post them now" />
     </Section>
 
-    <Section title="Server log" description="Every kind of entry posts here unless you give it its own channel. Only staff should see it.">
+    <Section title="Server log" description="Every kind of entry posts here unless you give it its own channel. Only staff should see it."
+      when={bot.data("logs_overview").logChannel}>
       <Form action={bot.method("logs_settings")} args={{ action: "save", group: "log" }} submit="Save">
         <Field name="logs_logChannel" label="Channel" type="channel" channelTypes={["text"]}
           default={bot.data("logs_overview").logChannel} required />
       </Form>
-      <Text size="sm" tone="muted" when={bot.data("logs_overview").logChannel}>A test entry goes to each channel the log posts in, to check the bot can post there.</Text>
-      <Button action={bot.method("logs_post")} args={{ action: "test" }} label="Send a test entry" when={bot.data("logs_overview").logChannel} />
+      <Text tone="muted">A test entry goes to each channel the log posts in, to check the bot can post there.</Text>
+      <Button action={bot.method("logs_post")} args={{ action: "test" }} label="Send a test entry" />
     </Section>
 
     <Section title="Messages" description="Deleted messages with what they said, and edits with the words before and after.">
@@ -65,31 +67,31 @@ export default (
       </Form>
       <Text size="sm" tone="muted" when={bot.data("logs_overview").keep_line}>{bot.data("logs_overview").keep_line}</Text>
       <Section title="What it looks like" fold when={bot.data("logs_overview").samples}>
-        <Text size="sm" tone="muted">An example entry, with you in it.</Text>
+        <Text size="sm" tone="muted">Examples, with you in them.</Text>
         <Message of={bot.data("logs_overview").samples.messages} />
       </Section>
     </Section>
 
     <Section title="Joins and leaves" description="Who joins and leaves, and how old their accounts are.">
-      <Form action={bot.method("logs_settings")} args={{ action: "save", group: "joins" }} submit="Save">
-        <Field name="logJoins" label="Log joins and leaves" type="select" default={bot.data("logs_overview").logJoins}
-          choices={[{ label: "Only new accounts", value: "new" }, { label: "Everyone", value: "all" }, { label: "Off", value: "off" }]}
-          hint="New accounts are less than a week old. Leaves are logged only with Everyone." />
-      </Form>
+      <Switch label="Log joins and leaves"
+        value={bot.data("logs_overview").joins_on} action={bot.method("logs_settings")} args={{ action: "switch", key: "logJoins" }} />
       <Form action={bot.method("logs_settings")} args={{ action: "save", group: "joins" }} submit="Save" when={bot.data("logs_overview").joins_on}>
+        <Field name="logJoins" label="What to log" type="select" default={bot.data("logs_overview").logJoins}
+          choices={[{ label: "Joins of new accounts", value: "new" }, { label: "Every join and leave", value: "all" }]}
+          hint="New accounts are less than a week old." />
         <Field name="post" label="Post in" type="select" default={bot.data("logs_overview").joins_to}
           choices={[{ label: "The server log", value: "log" }, { label: "Its own channel", value: "own" }]} />
         <Field name="logs_joinsChannel" label="Channel" type="channel" channelTypes={["text"]}
           default={bot.data("logs_overview").joinsChannel} showIf={{ key: "post", equals: "own" }} required />
       </Form>
       <Section title="What it looks like" fold when={bot.data("logs_overview").samples}>
-        <Text size="sm" tone="muted">An example entry, with you in it.</Text>
+        <Text size="sm" tone="muted">An example, with you in it.</Text>
         <Message of={bot.data("logs_overview").samples.joins} />
       </Section>
     </Section>
 
     <Section title="Roles and staff actions" description="Roles given or taken, and bans, unbans, kicks and timeouts staff make in Discord.">
-      <Switch label="Log role changes" hint="One switch for both."
+      <Switch label="Log roles and staff actions" hint="Turning it off also stops bans, unbans, kicks and timeouts."
         value={bot.data("logs_overview").logRoles} action={bot.method("logs_settings")} args={{ action: "switch", key: "logRoles" }} />
       <Form action={bot.method("logs_settings")} args={{ action: "save", group: "roles" }} submit="Save" when={bot.data("logs_overview").logRoles}>
         <Field name="post" label="Post in" type="select" default={bot.data("logs_overview").roles_to}
@@ -98,7 +100,7 @@ export default (
           default={bot.data("logs_overview").rolesChannel} showIf={{ key: "post", equals: "own" }} required />
       </Form>
       <Section title="What it looks like" fold when={bot.data("logs_overview").samples}>
-        <Text size="sm" tone="muted">An example entry, with you in it.</Text>
+        <Text size="sm" tone="muted">Examples, with you in them.</Text>
         <Message of={bot.data("logs_overview").samples.roles} />
       </Section>
     </Section>
@@ -113,7 +115,7 @@ export default (
           default={bot.data("logs_overview").serverChannel} showIf={{ key: "post", equals: "own" }} required />
       </Form>
       <Section title="What it looks like" fold when={bot.data("logs_overview").samples}>
-        <Text size="sm" tone="muted">An example entry, with you in it.</Text>
+        <Text size="sm" tone="muted">An example, with you in it.</Text>
         <Message of={bot.data("logs_overview").samples.server} />
       </Section>
     </Section>

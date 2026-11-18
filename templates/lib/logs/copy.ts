@@ -12,12 +12,13 @@ export function agoWords(ms: number): string {
 export const quoted = (text: string) => `\`\`\`\n${(text || " ").replace(/```/g, "ˋˋˋ")}\n\`\`\``;
 
 export const LOG = {
-  deleted: "Message deleted", edited: "Message edited", bulk: (n: number, channel: string) => `${n} messages deleted in ${channel}`,
+  deleted: "Message deleted", messageId: (id: string) => `Message ID ${id}`, edited: "Message edited", bulk: (n: number, channel: string) => `${n} messages deleted in ${channel}`,
   goTo: (link: string) => `[Go to it](${link})`,
   joined: "Joined", left: "Left", joinLine: (who: string, made: number) => `${who} · account made ${agoWords(Date.now() - made)}`,
   roles: "Roles changed", staffTitle: (what: string) => `Member ${what.toLowerCase()}`, gave: (by: string, to: string, role: string) => `${by} gave ${to} **${role}**.`, took: (by: string, from: string, role: string) => `${by} took **${role}** from ${from}.`,
-  staffAction: (what: string, who: string, by: string, reason: string | null) => `${what} in Discord. ${who}, by ${by}${reason ? `, who said '${reason}'` : ""}.`,
-  server: (what: string, name: string, by: string) => `${what}. ${name}, by ${by}.`,
+  // Under the title ("Member timed out", "Channel created"): who or what, and by whom, as one sentence.
+  staffAction: (who: string, by: string, reason: string | null) => `${who}, by ${by} in Discord${reason ? `, for '${reason}'` : ""}.`,
+  server: (name: string, by: string) => `**${name}**, by ${by}.`,
   someone: "someone",
   // A test entry from the dashboard: who sent it, and what posts in that channel.
   test: "Test entry",
@@ -48,7 +49,7 @@ export const SERVER_CHANGES: Readonly<Record<string, string>> = {
 /** Each group as the dashboard's sentences name it, and each channel the log posts in (by core.post's purpose). */
 const GROUP_NAMES = { messages: "Deleted and edited messages", joins: "Joins and leaves", roles: "Role changes and staff actions", server: "Server changes" } as const;
 const WHERE: Readonly<Record<string, string>> = {
-  log: "the server log", "log-messages": "the channel for messages", "log-joins": "the channel for joins and leaves",
+  log: "the server log", "log-messages": "the channel for deleted and edited messages", "log-joins": "the channel for joins and leaves",
   "log-roles": "the channel for roles and staff actions", "log-server": "the channel for server changes",
 };
 const upper = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
@@ -60,24 +61,31 @@ const where = (purpose: string) => WHERE[purpose] ?? WHERE.log!;
  */
 export const PAGE = {
   unset: "There's no log channel, so nothing is logged. Pick one to start.",
+  /** The same, when a kind has its own channel: those channels below get nothing either. */
+  unsetOwn: "There's no log channel, so nothing is logged, not even in the channels picked below. Pick one to start.",
   waiting: (n: number, ago: string) => `${plural(n, "entry is", "entries are")} waiting to post. The oldest is from ${ago}. Entries that can't post within an hour are dropped.`,
-  keepModeration: "With moderation in the bot, its own Keep message text for is used. A message deleted or edited after that time isn't logged. Change it in /settings, under Moderation.",
+  keepModeration: "Moderation's Keep message text for is used here. A message deleted or edited after that isn't logged. Change it in /settings, under Moderation.",
+  /** Under Needs fixing: what to press once it's fixed (Post them now sits right under it while entries wait). */
+  problemsHint: { waiting: "After the fix, press Post them now.", test: "After the fix, press Send a test entry below to check it." },
   /**
    * Sample data for the previews. The viewer is the one who acts (they wrote, joined, gave the role, made the channel);
    * `member` is the other person, a plain name, so no sample has the viewer acting on themselves.
    */
   sample: { deleted: "See you all at game night on Friday!", before: "Game night starts at 8", after: "Game night starts at 9", channel: "#general", role: "Event host", reason: "Spamming invites", timedOut: "Timed out", channelName: "announcements", member: "Sam" },
 
-  switched: { logDeletes: "Deleted messages", logEdits: "Edited messages", logRoles: "Role changes and staff actions", logServer: "Server changes" } as Readonly<Record<string, string>>,
+  switched: { logDeletes: "Deleted messages", logEdits: "Edited messages", logJoins: "Joins and leaves", logRoles: "Role changes and staff actions", logServer: "Server changes" } as Readonly<Record<string, string>>,
   on: (what: string, live: boolean) => live ? `${what} are logged now.` : `${what} are on. Nothing is logged until you pick a log channel.`,
   off: (what: string) => `${what} aren't logged now.`,
   logStarted: "The log is on. Entries post in the channel you picked.",
   logMoved: "Saved. Entries post in the new channel from now on.",
   saved: (group: keyof typeof GROUP_NAMES, own: boolean) => `Saved. ${GROUP_NAMES[group]} post in ${own ? "their own channel" : "the server log"}.`,
   savedOff: "Saved. Joins and leaves aren't logged now.",
-  /** The joins choice saved on its own (its Post in is a form of its own, shown while joins are on). */
-  joinsSaved: (choice: "new" | "all", live: boolean) => !live ? "Saved. Nothing is logged until you pick a log channel."
-    : choice === "all" ? "Saved. Every join and leave is logged now." : "Saved. Joins of new accounts are logged now.",
+  /** Joins switched on: the choice it had, or new accounts' when it was off. */
+  joinsOn: (choice: "new" | "all", live: boolean) => !live ? "Joins and leaves are on. Nothing is logged until you pick a log channel."
+    : choice === "all" ? "Every join and leave is logged now." : "Joins of new accounts are logged now.",
+  /** The joins form saved: what's logged, and where (`own` null: an older tab sent the choice alone). */
+  joinsSaved: (choice: "new" | "all", own: boolean | null, live: boolean) => !live ? "Saved. Nothing is logged until you pick a log channel."
+    : `Saved. ${choice === "all" ? "Every join and leave is" : "Joins of new accounts are"} logged${own === null ? " now" : own ? ", in the channel you picked" : ", in the server log"}.`,
   nothing: "Nothing changed.",
   stopped: "The log is off. Nothing is logged until you pick a log channel again.",
   posted: (n: number) => `Posted ${plural(n, "entry", "entries")}.`,
@@ -88,15 +96,33 @@ export const PAGE = {
   testSent: (n: number) => n === 1 ? "Sent a test entry to the server log." : `Sent a test entry to each of the ${n} log channels.`,
   testSome: (sent: number, total: number, why: string) => `Sent a test entry to ${sent} of the ${total} log channels. ${why}`,
   testWait: (seconds: number) => `A test entry went out less than a minute ago. You can send another in ${plural(seconds, "second")}.`,
-  /** Why a channel the log posts in refused, by core.post's problem: what to do next. */
-  why(problem: string, purpose: string): string {
+  /** What's wrong with a channel the log posts in, by core.post's problem: a Needs fixing row, with its channel under it. */
+  problem(problem: string, purpose: string): string {
     const there = where(purpose);
     switch (problem) {
-      case "not_added": return `The bot isn't added to ${there}. Add it there, or pick another channel.`;
-      case "no_permission": return `The bot can't post in ${there}. Give its role Send Messages and Embed Links there.`;
-      case "no_access": return `The bot can't see ${there}. Give its role View Channel there.`;
-      case "gone": return `${upper(there)} was deleted. Pick another channel.`;
-      default: return `Discord refused the entries in ${there}. Check the bot's permissions there, then try again.`;
+      case "not_added": return `The bot isn't added to ${there}.`;
+      case "no_permission": return `The bot can't post in ${there}.`;
+      case "no_access": return `The bot can't see ${there}.`;
+      case "gone": return `${upper(there)} was deleted.`;
+      default: return `Discord refused the entries in ${there}.`;
+    }
+  },
+  /** How to fix it, under the row's channel: Discord's own names for each step and permission. */
+  steps(problem: string): string {
+    switch (problem) {
+      case "not_added": return "Run /camel add in that channel in Discord, or pick another channel below.";
+      case "gone": return "Pick another channel below.";
+      default: return "In Discord, open Edit Channel on that channel, then Permissions. Add the bot's role (named after the bot, or camelBot) and turn on View Channel, Send Messages and Embed Links.";
+    }
+  },
+  /** The same in one line, for a press's words: what's wrong and the short fix. */
+  why(problem: string, purpose: string): string {
+    const wrong = PAGE.problem(problem, purpose);
+    switch (problem) {
+      case "not_added": return `${wrong} Run /camel add there, or pick another channel.`;
+      case "no_permission": case "no_access": return `${wrong} Give its role View Channel, Send Messages and Embed Links there.`;
+      case "gone": return `${wrong} Pick another channel.`;
+      default: return `${wrong} Check the bot's permissions there, then try again.`;
     }
   },
 
