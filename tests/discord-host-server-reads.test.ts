@@ -255,7 +255,8 @@ test("memberPermissions, the caller's own read in a page call with a channel: th
   const asAna = ["view", "send", "history", "kick", "ban", "timeout"];
   // A server reached by a public link that allowed neither: none, or the Activity's own channel, as an interaction gives.
   assert.deepEqual(await host({}, page(), { publicConsent: allowedNone }).memberPermissions(GUILD, ANA, null), asAna);
-  assert.deepEqual(await host({}, page(BOUND), { publicConsent: allowedNone }).memberPermissions(GUILD, ANA, BOUND), asAna, "the call's own channel");
+  // (#general denies @everyone Send Messages.)
+  assert.deepEqual(await host({}, page(BOUND), { publicConsent: allowedNone }).memberPermissions(GUILD, ANA, BOUND), asAna.filter(name => name !== "send"), "the call's own channel");
   // Another channel: refused there, before Discord is asked, with or without a flag.
   fake.requests.length = 0;
   await assert.rejects(host({}, page(), { publicConsent: allowedNone }).memberPermissions(GUILD, ANA, SECRET), refused(/This server hasn't allowed guard/));
