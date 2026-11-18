@@ -20,16 +20,16 @@ import { DiscordMessage, messageShape } from "./discord-message";
 import { zoneWords } from "./field-date";
 import { DiscordModal, ModalLoading, modalShape } from "./modal";
 import { isLiveLine, LiveArgsContext } from "./form-preview";
-import { PicturesScope, usePictureSrc } from "./pictures";
+import { PictureLinksScope, PicturesScope, usePictureLinks, usePictureSrc } from "./pictures";
 import { Spoiler } from "./markdown-view";
 import { DonutView } from "./donut";
 import { Fold } from "./fold";
 import { PageIcon, pageIconOf } from "./icons";
 import { MentionsContext, MentionsScope, useMentions } from "./mentions";
-import type { PageMentions } from "@/api/pages";
+import type { PageMentions, PagePictureLinks } from "@/api/pages";
 import { isCut, Tip } from "./tip";
 import { UnsavedGuarded, useUnsavedGuard } from "./unsaved-guard";
-import { openerOf, RowWindow, useWindows, WindowLevelContext, windowLayout, windowsAfterClose, windowsAfterOpen, windowsOf, WindowsContext, type Windows } from "./window";
+import { openerOf, RowWindow, useWindows, WindowLevelContext, windowLayout, windowsAfterClose, windowsAfterOpen, windowsAfterRows, windowsOf, WindowsContext, type Windows } from "./window";
 /* ---- Kit 4: switch, reorder, role pills, markdown, tab counts */
 import { ChannelMentions, channelWords, Markdown, MarkdownLine, RoleMentions, roleWords, wordsOfMarkdown } from "./markdown-view";
 import { isControl } from "./message";
@@ -85,8 +85,8 @@ export function PageView({ host }: { host: PageHost }) {
   return <TooltipProvider delayDuration={300}><PageHostProvider value={host}><PageBoundary><PageRoot /></PageBoundary></PageHostProvider></TooltipProvider>;
 }
 
-/** A window as it was opened: its id, a copy of its row, the row's button, and its key (`at`). */
-interface Opened { id: string; row: unknown; from: HTMLElement | null; at: number; mentions?: PageMentions }
+/** A window as it was opened: its id, a copy of its row, the row's button, its key (`at`), and the list it came from. */
+interface Opened { id: string; row: unknown; from: HTMLElement | null; at: number; mentions?: PageMentions; source?: unknown; pictures?: PagePictureLinks }
 
 /**
  * The page and its Windows, for a copy of the row each was opened from. `at`, a count of openings, is the window's
@@ -101,7 +101,9 @@ function PageRoot() {
   const made = useRef(0);
   const api = useMemo<Windows>(() => ({
     has: id => windows.has(id),
-    open: (id, row, from, mentions, over = false) => setOpen(old => windowsAfterOpen(old, { id, row, from, at: ++made.current, mentions }, over)),
+    open: (id, row, from, mentions, over = false, more = {}) => setOpen(old => windowsAfterOpen(old, { id, row, from, at: ++made.current, mentions, ...more }, over)),
+    // Kit 5, round 3: a window's row follows its list (by its `id`), so its head says what its own save changed.
+    follow: (source, rows, pictures) => setOpen(old => { const next = windowsAfterRows(old, source, rows, pictures); return next === old ? old : [...next]; }),
   }), [windows]);
   const shown = open.flatMap(opened => { const node = windows.get(opened.id); return node ? [{ opened, node }] : []; });
   // Kit 3: a page's Messages beyond its budget draw folded (MESSAGE_BUDGET), ranked once from the tree.
@@ -114,10 +116,10 @@ function PageRoot() {
     {/* The window's Messages that read its row get the names its list was answered with. Kit 5: one over another
         has an arrow back to it, and the one under it is not seen on a computer meanwhile. */}
     {shown.map(({ opened, node }, index) => <WindowLevelContext.Provider key={opened.at} value={index + 1}>
-      <MentionsContext.Provider value={opened.mentions ?? {}}>
+      <MentionsContext.Provider value={opened.mentions ?? {}}><PictureLinksScope links={opened.pictures}>
         <WindowView node={node} row={opened.row} from={opened.from} back={index ? windowTitle(shown[index - 1]!.node, host.config) : undefined} under={index < shown.length - 1}
           onClose={() => setOpen(old => windowsAfterClose(old, old.findIndex(one => one.at === opened.at)))} />
-      </MentionsContext.Provider>
+      </PictureLinksScope></MentionsContext.Provider>
     </WindowLevelContext.Provider>)}
   </MarkdownRanksContext.Provider></MessageRanksContext.Provider></WindowsContext.Provider>;
 }
@@ -1101,9 +1103,20 @@ const useOpens = (props: Record<string, unknown>): string | null => useOpener(pr
  * A row's press opens its window, unless it was on something of its own in the row (a button, a link, a field). The
  * row's own button (its name, or its first part) is the one the keyboard reaches; it gets the focus back.
  */
+/** Kit 5, round 3: the List or Table whose rows are drawn here, so a window opened from one follows it. */
+const RowSourceContext = createContext<unknown>(undefined);
+/** A list's rows as they are now, for the windows opened from them (window.tsx, `follow`). */
+function useFollowRows(source: PageNode, rows: readonly unknown[]) {
+  const windows = useWindows();
+  const pictures = usePictureLinks();
+  useEffect(() => { windows.follow?.(source, rows, pictures); }, [windows, source, rows, pictures]);
+}
+
 function useRowPress(opens: string | null, row: unknown, over = false) {
   const windows = useWindows();
   const mentions = useMentions();
+  const source = useContext(RowSourceContext);
+  const pictures = usePictureLinks();
   if (!opens) return undefined;
   return (event: MouseEvent<HTMLElement>) => {
     // A press inside a window opened from the row (a confirm, a note) reaches the row through React's portal: not ours.
@@ -1111,7 +1124,7 @@ function useRowPress(opens: string | null, row: unknown, over = false) {
     const target = event.target as Element;
     const own = target.closest("a, button, input, select, textarea, label, [role=switch], [role=combobox], [role=radio]");
     if (own && !own.classList.contains("dash-open")) return;
-    windows.open(opens, row, event.currentTarget.querySelector<HTMLElement>(".dash-open"), mentions, over);
+    windows.open(opens, row, event.currentTarget.querySelector<HTMLElement>(".dash-open"), mentions, over, { source, pictures });
   };
 }
 
@@ -1170,7 +1183,8 @@ function TableRows({ node, props, rows, total = rows.length, dim, controlled = f
   const lit = highlightOf(props);
   // Kit 4: an actions column of Switches or Buttons only is pinned to the right edge with room (index.css).
   const pinRight = Boolean(node.row) && rowParts(node.row).length > 0 && rowParts(node.row).every(isControl);
-  return <div ref={element => { room.current = element; reorder.setFrame(element); }} className={cn("dash-table-wrap", dim && "is-stale", reorder.on && "has-grip", pinRight && "has-pin-right")} aria-busy={dim || undefined} onScroll={event => markScrolled(event.currentTarget, true)}>
+  useFollowRows(node, rows);
+  return <RowSourceContext.Provider value={node}><div ref={element => { room.current = element; reorder.setFrame(element); }} className={cn("dash-table-wrap", dim && "is-stale", reorder.on && "has-grip", pinRight && "has-pin-right")} aria-busy={dim || undefined} onScroll={event => markScrolled(event.currentTarget, true)}>
     <table role="table" className={cn("dash-table", isPeople(columns, opens) && "is-people", opens && "is-opens")}>
       <thead role="rowgroup">
         <tr role="row">
@@ -1187,7 +1201,7 @@ function TableRows({ node, props, rows, total = rows.length, dim, controlled = f
     </table>
     {/* A thin bar over the table's foot that shows how far along it is, while it is pointed at or scrolled (index.css). */}
     <div className="dash-table-bar" aria-hidden="true"><span className="dash-table-thumb" onPointerDown={dragThumb} /></div>
-  </div>;
+  </div></RowSourceContext.Provider>;
 }
 /** Each table's "stop showing the bar" timer, after its last scroll. */
 const scrollTimers = new WeakMap<HTMLElement, ReturnType<typeof setTimeout>>();
@@ -1208,11 +1222,12 @@ export function markScrolled(wrap: HTMLElement, scrolled = false) {
   };
   mark("scrolled", at > 1);
   mark("more", at + wrap.clientWidth < wrap.scrollWidth - 1);
-  // Kit 4: an actions column of Switches or Buttons only is pinned at the right with 480px of room. Kit 5 (§5): on a
-  // phone too, while it takes a third of the table's width at most (a row's switch; not two wide buttons), so a row's
-  // control never scrolls away (`data-pin-right`, index.css).
+  // Kit 4: an actions column of Switches or Buttons only is pinned at the right with 480px of room. Kit 5, round 3
+  // (critic 1, item 3): on a phone too, but only while the columns between it and the pinned first column keep half
+  // the table's width at least, so a date or a zone in them is never cut under it; else it scrolls with the rest
+  // (`data-pin-right`, index.css).
   const act = wrap.querySelector<HTMLElement>(":scope > table > tbody > tr > td.dash-pin-right");
-  mark("pinRight", act !== null && (wrap.clientWidth >= 480 || act.offsetWidth <= wrap.clientWidth / 3));
+  mark("pinRight", act !== null && (wrap.clientWidth >= 480 || wrap.clientWidth - act.offsetWidth - pinnedWidth(wrap) >= wrap.clientWidth / 2));
   const rank = wrap.querySelector<HTMLElement>(":scope > table > thead th.dash-rank");
   const left = rank ? `${rank.offsetWidth}px` : "";
   if (wrap.style.getPropertyValue("--dash-pin-left") !== left) wrap.style.setProperty("--dash-pin-left", left);
@@ -1226,6 +1241,37 @@ export function markScrolled(wrap: HTMLElement, scrolled = false) {
   clearTimeout(scrollTimers.get(wrap));
   scrollTimers.set(wrap, setTimeout(() => mark("scrolling", false), 900));
 }
+/** How much of a table's left is pinned: its grip, its rank and its first column, as wide as they are drawn. */
+function pinnedWidth(wrap: HTMLElement): number {
+  const first = wrap.querySelector<HTMLElement>(":scope > table > tbody > tr > td.dash-pin-end");
+  return first ? first.offsetLeft + first.offsetWidth : 0;
+}
+
+/**
+ * Kit 5, round 3 (critic 1, item 7): a column of words that are all short (each one line of 160px at most, "Invite
+ * links", "#general") keeps them on one line when the table is tight, so the columns of long words ("Message") get
+ * the width and short ones stay narrow. Measured at rest (each cell at its own width up to 240px), and marked on its
+ * cells (`data-short`, index.css). The first column has its own rule (two lines at most).
+ */
+const SHORT_WORDS = 160;
+export function markShortColumns(wrap: HTMLElement) {
+  // Elements only (a test's stand-in table has none to mark).
+  const element = (at: unknown): at is HTMLElement => typeof at === "object" && at !== null && "classList" in at && "children" in at;
+  const heads = [...wrap.querySelectorAll<HTMLElement>(":scope > table > thead > tr > th")].filter(element);
+  const rows = [...wrap.querySelectorAll<HTMLElement>(":scope > table > tbody > tr")].filter(element);
+  heads.forEach((head, at) => {
+    const cells = rows.map(row => row.children[at]).filter(element);
+    const words = cells.map(cell => cell.querySelector<HTMLElement>(".dash-cell-text"));
+    const short = head.classList.contains("dash-text-col") && !head.classList.contains("dash-pin-end") && cells.length > 0
+      && words.every(one => !one || one.getBoundingClientRect().width <= SHORT_WORDS);
+    for (const cell of [head, ...cells]) {
+      if (short === ("short" in cell.dataset)) continue;
+      if (short) cell.dataset.short = "";
+      else delete cell.dataset.short;
+    }
+  });
+}
+
 /**
  * The least width of a tight table's pinned first column, in px of words (probe re-run R3), measured on first-cell
  * names in English, French and Japanese at 14px: at 128 a three-word name is one line ("Weekly game night" 126px,
@@ -1260,6 +1306,7 @@ export function fitMarkdownColumns(wrap: HTMLElement) {
   };
   delete wrap.dataset.tight;
   set(null);
+  if (texts) markShortColumns(wrap);
   // Probe re-run R3: tight, the pinned first column keeps its words' one-line width, up to PIN_LEAST, so the middle
   // columns scroll before it is squeezed to a word a line. Measured here, at rest, where its words are one line.
   if (texts) {
@@ -1368,12 +1415,13 @@ function ListRows({ node, props, rows, total = rows.length, dim, controlled = fa
     nameOf: (row, at) => rowWords(node.row, row, { config, locale, mentions, deleted: t("deleted-role"), locked: t("No Access") }) || t("Row {at}", { at: at + 1 }) });
   const keys = reorder.keys;
   const lit = highlightOf(props);
-  return <ul ref={element => { room.current = element; reorder.setBody(element); reorder.setFrame(element); }}
+  useFollowRows(node, rows);
+  return <RowSourceContext.Provider value={node}><ul ref={element => { room.current = element; reorder.setBody(element); reorder.setFrame(element); }}
     className={cn("dash-list", cards && `dash-cards dash-cards-${cards}`, shapeClasses(shape), dim && "is-stale", reorder.on && "has-grip")} aria-busy={dim || undefined}>
     <ListColumnsContext.Provider value={undefined}>
       <PlaceContext.Provider value="row">{reorder.rows.map((row, index) => <RowIndexContext.Provider key={keys[index]} value={index}><RowItem template={node.row} row={row} shape={shape} opens={opens} over={opener?.over} reorder={reorder} at={index} lit={isLit(lit, row)} /></RowIndexContext.Provider>)}</PlaceContext.Provider>
     </ListColumnsContext.Provider>
-  </ul>;
+  </ul></RowSourceContext.Provider>;
 }
 
 /** Kit 4: a List row's first words (its first Text or Person), for the name of its handle ("Move Moderators"). */

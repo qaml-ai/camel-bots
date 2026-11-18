@@ -41,11 +41,14 @@ function dataOf(tree: PageTree): Record<number, DataState> {
 }
 
 /**
- * The markup with what changes from run to run taken out: React's ids, and times of day. And one deliberate change of
- * kit 5's §5 (the lead's, round 2): a FieldList whose words have a `max` is marked `is-sized`, its cells sized by it.
+ * The markup with what changes from run to run taken out: React's ids, and times of day. And the deliberate changes of
+ * kit 5's §5 (the lead's, round 2): a FieldList whose words have a `max` is marked `is-sized`, its cells sized by it;
+ * and of round 3 (critic 1, items 2 and 6): its stacked cells wrap, each sized by what it holds once the list is
+ * measured, in place of a grid of columns (none is measured here).
  */
 const steady = (markup: string) => markup
   .replace(/ is-sized"/g, '"')
+  .replace(/ style="grid-template-columns:repeat\(1, minmax\(0, 1fr\)\)"/g, "")
   .replace(/_r_[0-9a-z]+_|«r[0-9a-z]+»|:r[0-9a-z]+:/gi, "ID")
   .replace(/\d{4}-\d{2}-\d{2}T[^"<Z]*Z/g, "MOMENT")
   .replace(/\b\d{1,2}:\d{2}(\s?[AP]M)?\b/g, "TIME");

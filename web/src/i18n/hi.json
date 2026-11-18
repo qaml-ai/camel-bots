@@ -2228,6 +2228,7 @@
   "Enter a number": "कोई संख्या दर्ज करें",
   "Pick a PNG, JPEG, GIF or WebP image.": "PNG, JPEG, GIF या WebP तस्वीर चुनें।",
   "That picture is too big. Pick one under 10 MB.": "तस्वीर बहुत बड़ी है। 10 MB से छोटी चुनें।",
+  "That picture is too big. Pick one under 40 MB.": "तस्वीर बहुत बड़ी है। 40 MB से छोटी चुनें।",
   "That image is too large even after shrinking it. Try a smaller one.": "छोटी करने के बाद भी तस्वीर बहुत बड़ी है। और छोटी चुनें।",
   "works in your DMs with camelBot, but nobody in a server can use it yet.": "camelBot के साथ आपके DM में काम करता है, लेकिन अभी server में कोई इसे इस्तेमाल नहीं कर सकता।",
   "is live, but in no channel, so it answers nobody yet.": "live है, लेकिन किसी channel में नहीं, इसलिए अभी किसी को जवाब नहीं देता।",
@@ -3685,7 +3686,5 @@
   "Picture {number}": "तस्वीर {number}",
   "Remove picture {number}": "तस्वीर {number} हटाएँ",
   "Couldn't load the pictures.": "तस्वीरें लोड नहीं हो सकीं।",
-  "member": "सदस्य",
-  "role": "भूमिका",
   "Upload a file": "फ़ाइल अपलोड करें"
 }

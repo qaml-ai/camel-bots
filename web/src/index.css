@@ -302,6 +302,17 @@
     @apply bg-background text-foreground antialiased;
     font-feature-settings: "cv11", "ss01";
   }
+  /* Japanese (the app sets <html lang> to the language it shows, i18n/index.tsx). Inter has no Japanese letters, so
+     the next fonts in the list draw them: Japanese system fonts with real bold weights (macOS's, Linux's Noto,
+     Windows'), so a label or a button keeps its weight. Lines break between phrases, never inside a word
+     ("画像をアップロード" stays whole), with Japanese's strict rules for small kana and marks. */
+  html:lang(ja) {
+    font-family: "Inter Variable", "Hiragino Sans", "Hiragino Kaku Gothic ProN", "Noto Sans JP", "Noto Sans CJK JP", "Yu Gothic UI", "Meiryo", ui-sans-serif, system-ui, sans-serif;
+    line-break: strict;
+  }
+  @supports (word-break: auto-phrase) {
+    html:lang(ja) { word-break: auto-phrase; }
+  }
 }
 
 /* Discord's loading dots (the private token field, while Discord checks a token). */
@@ -369,8 +380,13 @@
     height: 100%;
     min-height: 0;
   }
-  .dash-focus:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
-  .dash-focus-in:focus-visible { outline: 2px solid var(--brand); outline-offset: -2px; }
+  /* The keyboard's ring (kit 5, round 3: critic 1, item 10): one colour for every ring, Discord's own light blue,
+     apart from the brand so it shows on a blurple button too, 2px clear of what it rings. The app's own controls in a
+     dashboard (its buttons, selects) take it as their `--ring`. Shown for the keyboard only (`:focus-visible`). */
+  :root { --dash-ring: #00a8fc; }
+  :is(.dash-frame, .dash-page, .dash-window, .dash-modal, .dash-menu, .dash-sheet, .dash-pick-menu, .dash-cal) { --ring: var(--dash-ring); }
+  .dash-focus:focus-visible { outline: 2px solid var(--dash-ring); outline-offset: 2px; }
+  .dash-focus-in:focus-visible { outline: 2px solid var(--dash-ring); outline-offset: -2px; }
 
   /* Pictures: a person or the bot (round), a server (square). The initial shows when there is no picture. */
   .dash-pic {
@@ -886,7 +902,8 @@
   .dash-cell-text { display: inline-block; width: max-content; max-width: 240px; white-space: normal; overflow-wrap: break-word; vertical-align: middle; }
   /* A label or a link with nothing in it: the quiet dash an empty value has anywhere. */
   .dash-cell-none { color: var(--muted-foreground); }
-  .dash-table tbody tr:hover td { background: rgb(255 255 255 / 3%); }
+  /* Pointed-at looks only where there is a pointer to point: a finger's tap leaves no hover behind (kit 5, round 3). */
+  @media (hover: hover) { .dash-table tbody tr:hover td { background: rgb(255 255 255 / 3%); } }
   .dash-table .dash-rank { width: var(--dash-rank); min-width: var(--dash-rank); padding-right: 0; color: var(--muted-foreground); font-weight: 500; }
   .dash-table .dash-rank + :is(td, th) { padding-left: 8px; }
   .dash-table .dash-num { text-align: right; }
@@ -922,7 +939,7 @@
      the card's 16px. Hovered, its fill is the row's, made opaque. */
   .dash-table .dash-pin { position: sticky; left: 0; z-index: 1; background: var(--dash-pin-bg); }
   .dash-table .dash-rank.dash-pin + .dash-pin { left: var(--dash-pin-left, var(--dash-rank)); }
-  .dash-table tbody tr:hover td.dash-pin { background: color-mix(in srgb, var(--dash-pin-bg) 97%, white); }
+  @media (hover: hover) { .dash-table tbody tr:hover td.dash-pin { background: color-mix(in srgb, var(--dash-pin-bg) 97%, white); } }
   /* Scrolled, more is off to the left, under the pinned column: a hairline and a soft shadow mark its edge. */
   .dash-table-wrap[data-scrolled] .dash-pin-end { box-shadow: inset -1px 0 0 var(--border); }
   .dash-table-wrap[data-scrolled] .dash-pin-end::before { content: ""; position: absolute; top: 0; bottom: 0; left: 100%; width: 16px; background: linear-gradient(to right, rgb(0 0 0 / 36%), transparent); pointer-events: none; }
@@ -965,7 +982,7 @@
   .dash-card > .dash-list:first-child { border-top: 0; }
   .dash-item { display: flex; flex-direction: column; justify-content: center; gap: 8px; min-width: 0; min-height: 56px; padding: 10px 16px; }
   .dash-item + .dash-item { border-top: 1px solid var(--border); }
-  .dash-item:hover { background: rgb(255 255 255 / 3%); }
+  @media (hover: hover) { .dash-item:hover { background: rgb(255 255 255 / 3%); } }
   .dash-item.is-loading:hover { background: none; }
   .dash-row { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
   /* Lines of words that follow each other in a row sit close, like a line and its small print. */
@@ -1131,7 +1148,7 @@
   }
   /* On is the app's own switch colour, so the dashboard agrees with the rest of the app. */
   .dash-switch:checked { background-color: var(--brand); background-position: 28px 4px; }
-  .dash-switch:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
+  .dash-switch:focus-visible { outline: 2px solid var(--dash-ring); outline-offset: 2px; }
   .dash-switch:disabled { opacity: 0.5; cursor: default; }
 
   /* Settings: cards of rows with hairlines between. A row's words on the left, its one control on the right; under
@@ -1366,7 +1383,7 @@
   }
   .dash-tab:hover { background: rgb(255 255 255 / 5%); color: var(--foreground); }
   .dash-tab[data-state="active"] { background: var(--accent); color: var(--dc-strong); }
-  .dash-tab:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
+  .dash-tab:focus-visible { outline: 2px solid var(--dash-ring); outline-offset: 2px; }
   /* Pressed with a mouse or a finger, a tab shows no ring (render.tsx says why it would). */
   .dash-tab[data-pointer] { outline: none; }
   @container dash (max-width: 559.98px) {
@@ -1379,7 +1396,7 @@
   }
   .dash-tab-panel { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
   .dash-tab-panel[hidden] { display: none; }
-  .dash-tab-panel:focus-visible { border-radius: 4px; outline: 2px solid var(--brand); outline-offset: 4px; }
+  .dash-tab-panel:focus-visible { border-radius: 4px; outline: 2px solid var(--dash-ring); outline-offset: 4px; }
 
   /* Chart: a number gutter at the left, hairlines across, bars or lines, the names under them. */
   .dash-chart { min-width: 0; padding: 12px 16px 16px; }
@@ -1604,7 +1621,7 @@
   .dash-cell:hover { background: var(--secondary); }
   .dash-cell.is-on { border-color: rgb(255 255 255 / 8%); background: var(--brand); color: var(--brand-foreground); }
   .dash-cell > input { position: absolute; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
-  .dash-cell:has(> input:focus-visible) { z-index: 1; outline: 2px solid var(--brand); outline-offset: 2px; }
+  .dash-cell:has(> input:focus-visible) { z-index: 1; outline: 2px solid var(--dash-ring); outline-offset: 2px; }
   /* A problem in place: the bot's own no, or ours, in red with its sign. */
   .dash-refuse { display: flex; align-items: flex-start; gap: 8px; min-width: 0; color: var(--dc-red-soft); font-size: 14px; line-height: 20px; overflow-wrap: anywhere; text-wrap: pretty; }
   .dash-refuse > svg { flex: none; width: 16px; height: 16px; margin-top: 2px; }
@@ -1713,7 +1730,7 @@
   .dash-two-part:hover { color: var(--dc-strong); }
   .dash-two-part.is-on { background: var(--dc-tile); color: var(--dc-strong); }
   .dash-two-part > input { position: absolute; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
-  .dash-two-part:has(> input:focus-visible) { z-index: 1; outline: 2px solid var(--brand); outline-offset: 2px; }
+  .dash-two-part:has(> input:focus-visible) { z-index: 1; outline: 2px solid var(--dash-ring); outline-offset: 2px; }
   /* The pager (controls.tsx): the count at the left; Back, the round page numbers and Next at the right. */
   .dash-pager-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; padding: 10px 12px 10px 16px; border-top: 1px solid var(--border); }
   .dash-count { color: var(--muted-foreground); font-size: 12px; line-height: 16px; font-variant-numeric: tabular-nums; }
@@ -1775,8 +1792,14 @@
   .dash-open::after { content: ""; position: absolute; inset: 0; z-index: 0; }
   .dash-open:focus-visible { outline: 0; }
   /* The keyboard's ring has room: 4px inside the row, so 2px clear of the card's edge and the lines between rows. */
-  .dash-open:focus-visible::after, .dash-table tr.is-opens .dash-open:focus-visible::after { border-radius: 6px; outline: 2px solid var(--brand); outline-offset: -4px; }
-  :is(.dash-item, tr).is-opens:hover .dash-open, .dash-open:focus-visible { text-decoration: underline; text-underline-offset: 2px; }
+  .dash-open:focus-visible::after, .dash-table tr.is-opens .dash-open:focus-visible::after { border-radius: 6px; outline: 2px solid var(--dash-ring); outline-offset: -4px; }
+  /* In a row's window a list's rows run to the body's edges (its 24px, 16px on a phone, are their room): the ring goes
+     2px outside the row, clear of its chevron at the end (kit 5, round 3: critic 1, item 10). */
+  .dash-window-body .dash-list > .dash-item > .dash-open:focus-visible::after, .dash-window-body .dash-list > .dash-item .dash-open:focus-visible::after { border-radius: 8px; outline-offset: 2px; }
+  /* A window's list has no card's corners to keep, so it doesn't clip that ring. */
+  .dash-window-body .dash-list:not(.dash-cards) { overflow: visible; }
+  /* Kit 5, round 3 (critic 1): underlined when pointed at, not when the keyboard is on it (its ring says so). */
+  @media (hover: hover) { :is(.dash-item, tr).is-opens:hover .dash-open { text-decoration: underline; text-underline-offset: 2px; } }
   :is(.dash-item, tr).is-opens :is(a, button:not(.dash-open), input, select, textarea, label, [role="combobox"]) { position: relative; z-index: 1; }
   .dash-open-lead.is-sm { font-size: 12px; line-height: 16px; }
   .dash-open-lead.is-muted { color: var(--muted-foreground); }
@@ -2172,7 +2195,7 @@
   .dash-chips-open { position: absolute; inset: -1px; display: flex; align-items: center; justify-content: flex-end; padding-right: 12px; border-radius: 8px; outline: none; cursor: pointer; }
   .dash-chips-open[aria-disabled="true"], .dash-chips.is-busy { cursor: default; }
   /* The keyboard's ring goes round the box, 2px out, as on every field. Pressed with a mouse, none. */
-  .dash-chips:has(> .dash-chips-open:focus-visible:not([data-pointer])) { outline: 2px solid var(--brand); outline-offset: 2px; }
+  .dash-chips:has(> .dash-chips-open:focus-visible:not([data-pointer])) { outline: 2px solid var(--dash-ring); outline-offset: 2px; }
   .dash-chips-hint { padding: 4px 7px; font-size: 16px; line-height: 20px; pointer-events: none; }
   .dash-chips-list { position: relative; z-index: 1; display: flex; flex: 1 1 auto; flex-wrap: wrap; gap: 4px; min-width: 0; pointer-events: none; }
   .dash-chip {
@@ -2287,8 +2310,7 @@
   .dash-cal-day.is-today::after { content: ""; position: absolute; bottom: 3px; left: calc(50% - 2px); width: 4px; height: 4px; border-radius: 50%; background: var(--brand); }
   .dash-cal-day.is-today.is-on::after { background: var(--brand-foreground); }
   .dash-cal-day.is-on, .dash-cal-day.is-on:hover { background: var(--brand); color: var(--brand-foreground); }
-  .dash-cal-day:focus-visible { outline: 2px solid var(--brand); outline-offset: 1px; }
-  .dash-cal-day.is-on:focus-visible { outline-color: var(--dc-strong); }
+  .dash-cal-day:focus-visible { outline: 2px solid var(--dash-ring); outline-offset: 1px; }
   .dash-cal-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 6px; padding: 8px 2px 0; border-top: 1px solid var(--dc-window-border); }
   .dash-cal-link { position: relative; min-height: 28px; padding: 0 6px; border-radius: 4px; color: var(--dc-link); font-size: 14px; line-height: 20px; font-weight: 500; cursor: pointer; }
   .dash-cal-link:hover { text-decoration: underline; text-underline-offset: 4px; }
@@ -2371,12 +2393,18 @@
   .dash-list.dash-cards > .dash-item + .dash-item { border-top: 1px solid var(--border); }
   .dash-list.dash-cards > .dash-item:hover { background: var(--card); }
   .dash-list.dash-cards > .dash-item.is-opens { align-items: stretch; }
-  .dash-list.dash-cards > .dash-item.is-opens:hover { background: color-mix(in srgb, var(--dc-text) 3%, var(--card)); }
+  @media (hover: hover) { .dash-list.dash-cards > .dash-item.is-opens:hover { background: color-mix(in srgb, var(--dc-text) 3%, var(--card)); } }
   .dash-list.dash-cards > .dash-item.has-end { display: flex; flex-direction: column; align-items: stretch; }
   .dash-list.dash-cards > .dash-item > :is(.dash-row, .dash-row-body) { flex: 1 1 auto; }
   .dash-list.dash-cards :is(.dash-row-end, .dash-row > .dash-btns:last-child) { flex-wrap: wrap; justify-content: flex-start; margin-top: auto; padding-top: 4px; }
   .dash-list.dash-cards .dash-row-title { font-size: 16px; line-height: 20px; }
   .dash-list.dash-cards > .dash-item > .dash-msg-go { align-self: center; }
+  /* Kit 5, round 3 (the lead): a card's parts run its whole width from the left, at every width. A row's rule from
+     560px of room centres its parts beside its Buttons' column (`has-end`), which in a card's one column centred them
+     and shrank a short name's head, cutting its Tag to "…". The Tag keeps its whole width; a long name gives way. */
+  .dash-list.dash-cards > .dash-item > :not(.dash-msg-go) { align-self: stretch; }
+  .dash-list.dash-cards .dash-row-first > .dash-row-tags { max-width: 100%; }
+  .dash-list.dash-cards .dash-row-first > .dash-row-lead { min-width: 0; }
 
   /* Charts: about 240px tall at full size (chart.tsx, `chartHeight`), so the loading shape and the empty state are too.
      One line gets a soft fill; a line of many points shows a point's dot only where it is pointed at. */
@@ -2474,7 +2502,7 @@
   .dash-dcm.is-loading > .dash-skel-lines { display: flex; flex-direction: column; }
   .dash-dcm-main { container: dcm / inline-size; display: flex; flex-direction: column; min-width: 0; }
   .dash-dcm-head { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: 4px; min-width: 0; }
-  .dash-dcm-name { min-width: 0; color: var(--dc-strong); font-size: 16px; line-height: 22px; font-weight: 500; overflow-wrap: anywhere; }
+  .dash-dcm-name { min-width: 0; color: var(--dc-strong); font-size: 16px; line-height: 22px; font-weight: 500; overflow-wrap: break-word; }
   .dash-dcm-app { align-self: center; display: inline-flex; flex: none; align-items: center; height: 15px; margin-top: 1px; padding: 0 4px; border-radius: 4px; background: var(--brand); color: #fff; font-size: 10px; line-height: 15px; font-weight: 600; letter-spacing: 0.02em; text-transform: uppercase; }
   .dash-dcm-time { margin-left: 2px; color: var(--dc-muted); font-size: 12px; line-height: 22px; font-weight: 500; white-space: nowrap; }
 
@@ -2483,7 +2511,7 @@
   .dash-dcm-md.is-small { font-size: 14px; line-height: 18px; }
   .dash-dcm-b { font-weight: 700; }
   .dash-dcm-md :is(strong, em, u, s) { color: inherit; }
-  .dash-dcm-h { margin: 16px 0 8px; color: var(--dc-strong); font-weight: 700; overflow-wrap: anywhere; }
+  .dash-dcm-h { margin: 16px 0 8px; color: var(--dc-strong); font-weight: 700; overflow-wrap: break-word; }
   .dash-dcm-h:first-child { margin-top: 4px; }
   .dash-dcm-h:last-child { margin-bottom: 0; }
   .dash-dcm-h1 { font-size: 24px; line-height: 33px; }
@@ -2526,16 +2554,16 @@
   .dash-dcm-embed.has-thumb .dash-dcm-embed-grid { grid-template-columns: minmax(0, auto) auto; }
   .dash-dcm-embed-grid > * { grid-column: 1; min-width: 0; margin-top: 8px; }
   .dash-dcm-embed-grid > :first-child { margin-top: 12px; }
-  .dash-dcm-embed-author { display: flex; align-items: center; color: var(--dc-strong); font-size: 14px; line-height: 18px; font-weight: 600; overflow-wrap: anywhere; }
+  .dash-dcm-embed-author { display: flex; align-items: center; color: var(--dc-strong); font-size: 14px; line-height: 18px; font-weight: 600; overflow-wrap: break-word; }
   .dash-dcm-embed-author-icon { flex: none; width: 24px; height: 24px; margin-right: 8px; border-radius: 50%; object-fit: cover; }
-  .dash-dcm-embed-title { color: var(--dc-strong); font-size: 16px; line-height: 22px; font-weight: 600; overflow-wrap: anywhere; }
+  .dash-dcm-embed-title { color: var(--dc-strong); font-size: 16px; line-height: 22px; font-weight: 600; overflow-wrap: break-word; }
   .dash-dcm-embed-title.is-link { color: var(--dc-link); }
   .dash-dcm-embed-fields { display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); gap: 8px; }
   .dash-dcm-field { min-width: 0; font-size: 14px; line-height: 18px; }
   .dash-dcm-field.is-12 { grid-column: span 12; }
   .dash-dcm-field.is-6 { grid-column: span 6; }
   .dash-dcm-field.is-4 { grid-column: span 4; }
-  .dash-dcm-field-name { margin-bottom: 2px; color: var(--dc-strong); font-weight: 600; overflow-wrap: anywhere; }
+  .dash-dcm-field-name { margin-bottom: 2px; color: var(--dc-strong); font-weight: 600; overflow-wrap: break-word; }
   .dash-dcm-embed-grid > .dash-dcm-embed-thumb { grid-column: 2; grid-row: 1 / 8; justify-self: end; width: 80px; height: 80px; margin: 12px 0 0 16px; border-radius: 4px; }
   .dash-dcm-embed-grid > .dash-dcm-embed-image { grid-column: 1 / -1; width: 400px; max-width: 100%; margin-top: 16px; border-radius: 4px; }
   .dash-dcm-embed-image.is-ph { aspect-ratio: 16 / 9; }
@@ -2596,9 +2624,15 @@
   .dash-dcm-sep.is-space.is-large { height: 16px; margin: 0; }
   .dash-dcm-section { display: flex; align-items: flex-start; gap: 16px; min-width: 0; }
   .dash-dcm-section.has-button { align-items: center; }
-  .dash-dcm-section-text { display: flex; flex: 1 1 auto; flex-direction: column; gap: 8px; min-width: 0; }
+  /* Words break between words only, as Discord's do (kit 5, round 3: the streams critic's "strea / m / title"): a
+     section's words keep at least their longest word's width (a link alone may break anywhere, so a long one never
+     holds the line open). Beside a button, the button has its whole width first and the words the rest; only when
+     the words are down to their longest word does the button give way, its words ending in "…". */
+  .dash-dcm-section-text { display: flex; flex: 1 1 auto; flex-direction: column; gap: 8px; }
+  .dash-dcm-section-text .dash-dcm-link { overflow-wrap: anywhere; }
+  .dash-dcm-section.has-button { display: grid; grid-template-columns: minmax(min-content, 1fr) minmax(60px, max-content); }
   .dash-dcm-section-thumb { flex: none; width: 84px; height: 84px; border-radius: 8px; }
-  .dash-dcm-section-act { flex: none; }
+  .dash-dcm-section-act { flex: none; min-width: 0; }
   .dash-dcm-gallery { display: flex; flex-direction: column; gap: 4px; width: 100%; max-width: 520px; overflow: hidden; border-radius: 8px; }
   .dash-dcm-gallery-row { display: grid; gap: 4px; }
   .dash-dcm-gallery-row.is-1 { grid-template-columns: minmax(0, 1fr); }
@@ -2789,7 +2823,8 @@
   }
   .dash-grip:hover { color: var(--dc-strong); }
   .dash-grip-dots { width: 16px; height: 16px; }
-  :is(tr, .dash-item):hover .dash-grip, .dash-grip:focus-visible, .dash-grip[aria-pressed="true"], :is(.dash-drag-copy, .is-held) .dash-grip { opacity: 1; }
+  .dash-grip:focus-visible, .dash-grip[aria-pressed="true"], :is(.dash-drag-copy, .is-held) .dash-grip { opacity: 1; }
+  @media (hover: hover) { :is(tr, .dash-item):hover .dash-grip { opacity: 1; } }
   .dash-grip[aria-pressed="true"] { color: var(--dc-strong); cursor: grabbing; }
   @media (hover: none) {
     .dash-grip { opacity: 1; }
@@ -2922,7 +2957,7 @@
   /* Kit 5 (§5): on a phone too, while the column takes a third of the table at most (render.tsx `markScrolled` marks
      the table `data-pin-right` then, and always with 480px of room). */
   .dash-table :is(td, th).dash-pin-right:where(.dash-table-wrap[data-pin-right] *) { position: sticky; right: 0; z-index: 1; background: var(--dash-pin-bg); }
-  .dash-table tbody tr:hover td.dash-pin-right:where(.dash-table-wrap[data-pin-right] *) { background: color-mix(in srgb, var(--dash-pin-bg) 97%, white); }
+  @media (hover: hover) { .dash-table tbody tr:hover td.dash-pin-right:where(.dash-table-wrap[data-pin-right] *) { background: color-mix(in srgb, var(--dash-pin-bg) 97%, white); } }
   .dash-table-wrap[data-more][data-pin-right] .dash-pin-right { box-shadow: inset 1px 0 0 var(--border); }
   .dash-table-wrap[data-more][data-pin-right] .dash-pin-right::before { content: ""; position: absolute; top: 0; right: 100%; bottom: 0; width: 16px; background: linear-gradient(to left, rgb(0 0 0 / 36%), transparent); pointer-events: none; }
   .dash-table-wrap.has-pin-right[data-more][data-pin-right] { -webkit-mask-image: none; mask-image: none; }
@@ -2935,6 +2970,9 @@
      none narrower than its longest word (a link breaks only where words do, as after a hyphen). Cells sit 20px apart,
      not 24. Only past that does it scroll. A phone keeps every column whole and scrolls. */
   .dash-table-wrap[data-tight] td.dash-text-col .dash-cell-text:where([data-room~="480"] *) { width: auto; max-width: none; }
+  /* Kit 5, round 3 (critic 1, item 7): a column whose words are all short ("Invite links", render.tsx
+     `markShortColumns`) keeps each on one line, so the long words' columns take the width. A phone keeps its rules. */
+  .dash-table-wrap[data-tight] td.dash-text-col[data-short] .dash-cell-text:where([data-room~="480"] *) { width: max-content; white-space: nowrap; }
   .dash-table-wrap[data-tight] :is(td, th).dash-tag-col:where([data-room~="480"] *) { min-width: 0; }
   .dash-table-wrap[data-tight] > .dash-table :is(td, th):not(:last-child):where([data-room~="480"] *):where(:not(.dash-window-body *)) { padding-right: 8px; }
   .dash-table-wrap[data-tight] > .dash-table :is(td, th):not(:first-child):where([data-room~="480"] *):where(:not(.dash-window-body *)) { padding-left: 12px; }
@@ -2949,6 +2987,9 @@
      column's share of the width, so a ticket's answer reads whole rather than running off the window's edge. */
   .dash-table-wrap[data-tight="narrow"] td.dash-text-col:not(.dash-pin-end) .dash-cell-text { width: auto; max-width: none; }
   .dash-table-wrap[data-tight="narrow"] td.dash-text-col { white-space: normal; }
+  /* A role or a channel in a cell (render.tsx, Discord's mention pill): one line cut with "…" at the cell's width, as
+     other cell words end, never running over the next column (kit 5, round 3, the lead). */
+  .dash-table td .dash-cell-text:has(> .dash-dcm-mention) { display: inline-block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: middle; }
 
   /* Kit 4, probe re-run (welcome): an embed with a thumbnail and a big picture, as Discord lays it out. Its words on
      the left, the thumbnail at the top right in a column of its own fixed width, and the picture under both, at most
@@ -3026,7 +3067,7 @@
     text-overflow: ellipsis;
   }
   .dash-chips-input::placeholder { color: var(--muted-foreground); opacity: 1; }
-  .dash-chip-x:focus-visible { outline: 2px solid var(--brand); outline-offset: 0; }
+  .dash-chip-x:focus-visible { outline: 2px solid var(--dash-ring); outline-offset: 0; }
   .dash-field-count.is-full { color: var(--dc-subtle); }
 
   /* A colour: Discord's role colour picker. Default and Custom as large swatches, then the twenty presets in two rows
@@ -3157,8 +3198,10 @@
   .dash-emoji-clear { flex: none; margin-left: auto; }
 
   /* A FieldList: rows in boxes one step lighter than the card, 8px apart, a grip at the start and a bin at the end of
-     each. Side by side (`is-across`) the cells share the row in columns under a line of their labels; stacked they lie
-     in a grid of 176px columns; in a narrow list (`is-compact`) the grip and the bin go on a line at the row's top. */
+     each. Side by side (`is-across`) the cells share the row in columns under a line of their labels; stacked they
+     wrap, each cell as wide as its words need (field-list.tsx `cellSize`, set on it), the grip and the bin at the ends
+     of the first line; in a row whose cell can't have its width beside them (`is-compact`) they go on a line at the
+     row's top. */
   .dash-form:not(.dash-form-flat) > .dash-field-list { max-width: none; }
   .dash-flist { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
   .dash-flist-rows { position: relative; display: flex; flex-direction: column; gap: 8px; min-width: 0; margin: 0; padding: 0; list-style: none; }
@@ -3169,16 +3212,21 @@
   .dash-flist-rows > .dash-drop-line { list-style: none; }
   .dash-flist-grip, .dash-flist-bin { display: grid; flex: none; place-items: center; width: 32px; height: 40px; border-radius: 6px; color: var(--muted-foreground); cursor: pointer; }
   .dash-flist-grip { cursor: grab; touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
-  .dash-flist-grip:hover, .dash-flist-bin:hover { background: var(--accent); color: var(--dc-strong); }
-  .dash-flist-bin:hover { color: var(--dc-red-soft); }
+  @media (hover: hover) {
+    .dash-flist-grip:hover, .dash-flist-bin:hover { background: var(--accent); color: var(--dc-strong); }
+    .dash-flist-bin:hover { color: var(--dc-red-soft); }
+    .dash-flist-grip[aria-disabled="true"]:hover { background: none; color: var(--muted-foreground); }
+  }
   :is(.dash-flist-grip, .dash-flist-bin)[aria-disabled="true"] { cursor: default; }
   .dash-flist-grip[aria-disabled="true"] { opacity: 0.4; }
-  .dash-flist-grip[aria-disabled="true"]:hover { background: none; color: var(--muted-foreground); }
   .dash-flist-bin[aria-disabled="true"] { pointer-events: none; }
   .dash-flist-bin > svg { width: 18px; height: 18px; }
   .dash-flist-grip > .dash-grip-dots { width: 16px; height: 16px; }
-  .dash-flist-cells { display: flex; flex: 1 1 auto; flex-direction: column; gap: 12px; min-width: 0; }
-  .dash-flist-cell { min-width: 0; }
+  /* The cells wrap: one with no room left on a line goes to the next, whole. Before the list is measured, each takes
+     a line. A box whose words are cut all the same (a list narrower than one field) ends them in "…" until typed in. */
+  .dash-flist-cells { display: flex; flex: 1 1 auto; flex-wrap: wrap; align-items: flex-start; gap: 12px; min-width: 0; }
+  .dash-flist-cell { flex: 1 1 100%; min-width: 0; }
+  .dash-flist-cell input.dash-input { text-overflow: ellipsis; }
   /* Side by side: the labels' line over the rows, in the rows' columns (the row's 1px edge and 12px, the grip's 32px
      and 12px before the first). */
   .dash-flist-head { display: flex; gap: 12px; min-width: 0; padding: 0 13px; color: var(--muted-foreground); font-size: 12px; line-height: 16px; font-weight: 500; }
@@ -3188,27 +3236,19 @@
   .dash-flist-head-cell.is-required::after { content: " *"; color: var(--dc-red-text); }
   /* A switch's column is as narrow as the switch: its label may run on into the room over the bin. */
   .dash-flist-head-cell.is-switch { overflow: visible; text-overflow: clip; }
-  .dash-flist-rows.is-across .dash-flist-cells { flex-direction: row; align-items: flex-start; }
-  /* Stacked: a grid of columns at least 176px wide; long words, chips, a colour, a date with its time on a line each.
-     A switch sits on its label's line, level with the fields beside it. The grip and the bin face the first field. */
-  .dash-flist-rows.is-stacked .dash-flist-cells { display: grid; grid-template-columns: repeat(auto-fill, minmax(176px, 1fr)); gap: 12px; }
-  .dash-flist-rows.is-stacked .dash-flist-cell.is-boolean { display: flex; align-self: end; }
-  .dash-flist-rows.is-stacked .dash-flist-cell.is-boolean > .dash-field-switch { flex: 1 1 auto; }
+  .dash-flist-rows.is-across .dash-flist-cells { flex-wrap: nowrap; }
+  /* Stacked: a switch sits on its label's line, as wide as the two, level with the fields beside it. The grip and the
+     bin face the first line's fields. */
+  .dash-flist-rows.is-stacked .dash-flist-cell.is-boolean { flex: 0 1 auto; align-self: flex-end; }
+  .dash-flist-rows.is-stacked .dash-flist-cell.is-boolean > .dash-field-switch { gap: 12px; }
   .dash-flist-rows.is-stacked:not(.is-compact) .dash-flist-row > :is(.dash-flist-grip, .dash-flist-bin) { margin-top: 20px; }
-  /* A narrow list: the grip at the left and the bin at the right of a line at the row's top, the fields under them at
-     the row's whole width. */
+  /* Compact (a field with no room beside the grip and the bin): the grip at the left and the bin at the right of a
+     line at the row's top, the fields under them at the row's whole width. */
   .dash-flist-rows.is-compact .dash-flist-row { display: grid; grid-template-areas: "grip . bin" "cells cells cells"; grid-template-columns: auto minmax(0, 1fr) auto; gap: 4px 0; padding-top: 4px; }
   .dash-flist-rows.is-compact .dash-flist-grip { grid-area: grip; margin-left: -6px; }
   .dash-flist-rows.is-compact .dash-flist-bin { grid-area: bin; margin-right: -6px; }
-  .dash-flist-rows.is-compact .dash-flist-cells { grid-area: cells; grid-template-columns: minmax(0, 1fr); }
-  /* Kit 5 (§5): a list sized by its fields' `max` on a phone: the grip and the bin in a column at the row's end, the
-     grip facing the first field and the bin the last, so the short fields share the row's width. A long text in any
-     sized list starts one line tall and grows with its words. */
-  .dash-flist-rows.is-side .dash-flist-row { display: grid; grid-template-areas: "cells grip" "cells bin"; grid-template-columns: minmax(0, 1fr) auto; grid-template-rows: auto 1fr; gap: 0 8px; padding-right: 10px; }
-  .dash-flist-rows.is-side .dash-flist-cells { grid-area: cells; column-gap: 8px; }
-  .dash-flist-rows.is-side .dash-flist-grip { grid-area: grip; margin-top: 20px; }
-  .dash-flist-rows.is-side .dash-flist-bin { grid-area: bin; align-self: end; }
-  .dash-flist-rows.is-side .dash-flist-row > :is(.dash-flist-grip, .dash-flist-bin) { margin-right: -6px; }
+  .dash-flist-rows.is-compact .dash-flist-cells { grid-area: cells; }
+  /* Kit 5 (§5): a long text in a list sized by its fields' `max` starts one line tall and grows with its words. */
   .dash-flist-rows.is-sized .dash-flist-cell textarea.dash-input { min-height: 40px; }
   .dash-field.is-cell > .dash-label { margin-bottom: 4px; color: var(--muted-foreground); font-size: 12px; line-height: 16px; font-weight: 500; }
   .dash-field.is-cell > .dash-label.has-help { margin-bottom: 0; }
@@ -3332,12 +3372,16 @@
   .dash-window-back:hover { color: var(--dc-strong); }
   .dash-window-back > svg { width: 20px; height: 20px; }
   .dash-window-head.has-back:has(> .dash-window-who > .dash-person) > .dash-window-back { align-self: center; margin-block: 0; }
-  /* A test's done words while the page's unsaved changes bar stays (a Submit that `keep`s): the toast goes over the
-     bar, not on it. The toaster is the app's own (sonner): its place is set here only while such a bar shows. */
-  body:has(.dash-save:not(.dash-window-body .dash-save)) [data-sonner-toaster][data-y-position="bottom"] { bottom: calc(var(--offset-bottom) + 80px) !important; }
+  /* A page's toast never covers what was just pressed, nor a window's footer (kit 5, round 3): while one shows, the
+     toaster is lifted by `--dash-toast-clear` (toast-room.ts) over what lies where it would be. A test's done words
+     while the page's unsaved changes bar stays (a Submit that `keep`s) go over the bar, not on it. The toaster is the
+     app's own (sonner): its place is only set here while a page's toast or such a bar asks for it. */
+  [data-sonner-toaster][data-y-position="bottom"] { bottom: max(var(--offset-bottom), var(--dash-toast-clear, 0px)) !important; }
+  body:has(.dash-save:not(.dash-window-body .dash-save)) [data-sonner-toaster][data-y-position="bottom"] { bottom: max(calc(var(--offset-bottom) + 80px), var(--dash-toast-clear, 0px)) !important; }
   @media (max-width: 600px) {
+    [data-sonner-toaster][data-y-position="bottom"] { bottom: max(var(--mobile-offset-bottom), var(--dash-toast-clear, 0px)) !important; }
     /* A phone's bar takes two lines in longer languages. */
-    body:has(.dash-save:not(.dash-window-body .dash-save)) [data-sonner-toaster][data-y-position="bottom"] { bottom: calc(var(--mobile-offset-bottom) + 112px) !important; }
+    body:has(.dash-save:not(.dash-window-body .dash-save)) [data-sonner-toaster][data-y-position="bottom"] { bottom: max(calc(var(--mobile-offset-bottom) + 112px), var(--dash-toast-clear, 0px)) !important; }
   }
   @media (min-width: 560px) {
     /* The window under it is not seen meanwhile, as under a confirm, and its dim is the only one. */
@@ -3347,6 +3391,11 @@
     .dash-window-back { display: none; }
     .dash-window-form-acts > .dash-btn { flex: 1 1 0; min-width: max-content; min-height: 44px; padding-inline: 4px; }
     .dash-window-foot.is-many > .dash-window-form-acts > .dash-btn { flex: 1 1 30%; padding-inline: 2px; }
+    /* Kit 5, round 3 (critic 1, item 4): buttons that don't fit one line with Discord's 16px at their sides
+       (window.tsx, `data-stack`) stack, each the footer's width, the main one on top, the bot's no over them all. */
+    .dash-window-foot[data-stack] { flex-direction: column-reverse; flex-wrap: nowrap; align-items: stretch; }
+    .dash-window-foot[data-stack] > .dash-btn, .dash-window-foot[data-stack] > .dash-window-form-acts > .dash-btn { flex: none; width: 100%; min-width: 0; margin-inline-start: 0; padding-inline: 16px; }
+    .dash-window-foot[data-stack] > .dash-window-form-acts > .dash-form-problem { order: 99; }
   }
 
   /* ---- Kit 5, round 2 (spec §4 and §5, spec-commands.md's Modal, spec-pictures.md's field). */
@@ -3366,6 +3415,10 @@
   .dash-form:not(.dash-form-flat) > :is(.dash-form-text, .dash-form-live),
   .dash-form-fields > :is(.dash-form-text, .dash-form-live) { max-width: 660px; min-width: 0; }
   .dash-form-text > p, .dash-form-live > p { color: var(--dc-subtle); }
+  /* Small words in a Form are a field's words, 14px as every field's hint is (kit 5, round 3); after a switch they
+     follow it 8px under it, as its own words would. */
+  .dash-form-text > p.text-xs { font-size: 14px; line-height: 20px; }
+  .dash-field-switch + .dash-form-text { margin-top: -12px; }
   .dash-form-live { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; }
   .dash-form-live + .dash-form-live { margin-top: -12px; }
 
@@ -3442,7 +3495,7 @@
   .dash-picture-drop:hover { border-color: color-mix(in srgb, var(--dc-subtle) 70%, transparent); }
   .dash-picture-drop.is-over { border-color: var(--brand); background: color-mix(in srgb, var(--brand) 10%, var(--dc-field)); }
   .dash-picture-drop.is-invalid { border-color: var(--dc-red-soft); }
-  .dash-picture-drop:has(.dash-picture-upload:focus-visible) { outline: 2px solid var(--brand); outline-offset: 2px; }
+  .dash-picture-drop:has(.dash-picture-upload:focus-visible) { outline: 2px solid var(--dash-ring); outline-offset: 2px; }
   .dash-picture-drop-icon { width: 24px; height: 24px; margin-bottom: 6px; color: var(--dc-subtle); }
   .dash-picture-upload { color: var(--dc-strong); font-size: 16px; line-height: 20px; font-weight: 500; outline: none; cursor: pointer; }
   /* The whole area is the upload button's to press; the link to the server's pictures sits over it. */

@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import type { PageNode } from "@shared/pages";
 import { fieldProblem, fieldsOf, initialOf, sentValue, type FieldSpec } from "./actions";
-import { cellFlex, fieldRoom, fitsAcross } from "./field-list";
+import { cellFlex, cellSize, contentWidth, fieldRoom, fitsAcross, rowLayout } from "./field-list";
 import { PICTURE_PENDING } from "./field-picture";
 import { formatPageValue } from "./format";
 import type { PictureSource } from "./host";
@@ -220,10 +220,39 @@ describe("FieldList cells sized by their fields' `max` (§5)", () => {
     expect(fieldRoom(text(40))).toBeLessThan(fieldRoom(text()));
     expect(fieldRoom(text(300))).toBe(Infinity);
     expect(fieldRoom(text(40, true))).toBe(Infinity);
-    expect(cellFlex(text(24)).maxWidth).toBeDefined();
+    expect(cellSize(text(24))).toEqual({ basis: 120, grows: true, line: false });
   });
   it("puts a name and a roll side by side where kit 4 stacked them", () => {
-    expect(fitsAcross([text(24), text(40)], 420)).toBe(true);
-    expect(fitsAcross([text(), text()], 420)).toBe(false);
+    expect(fitsAcross([text(24), text(40)].map(field => cellSize(field)), 420)).toBe(true);
+    expect(fitsAcross([text(), text()].map(field => cellSize(field)), 420)).toBe(false);
+  });
+});
+
+describe("FieldList cells never cut their own words (kit 5, round 3: critic 1, items 2 and 6)", () => {
+  const text = (max?: number): FieldSpec => ({ name: "x", label: "X", type: "text", initial: "", choices: [], multiline: false, required: false, multiple: false, ...(max ? { max } : {}) });
+  const select = (...labels: string[]): FieldSpec => ({ ...text(), type: "select", choices: labels.map(label => ({ label, value: label })) });
+  it("sizes words by the longest a row holds, never under their room", () => {
+    // 8.6px a letter where there is no canvas, and the box's 28px.
+    expect(contentWidth(text(40), ["1d20+5 then 3d6", "8d6", ""])).toBeCloseTo(15 * 8.6 + 28);
+    expect(cellSize(text(40), contentWidth(text(40), ["1d20+5 then 3d6"])).basis).toBe(Math.ceil(15 * 8.6 + 28));
+    expect(cellSize(text(40), contentWidth(text(40), ["8d6"])).basis).toBe(144);
+    expect(contentWidth(text(), ["画像"])).toBe(2 * 16 + 28);
+  });
+  it("holds a select at its longest choice's width, 120 to 240px", () => {
+    expect(cellSize(select("Short", "Long"), contentWidth(select("Short", "Long"), [])).basis).toBe(120);
+    expect(cellSize(select("Pick one of three"), contentWidth(select("Pick one of three"), [])).basis).toBe(Math.ceil(17 * 8.6 + 56));
+    expect(cellSize(select("Pick one of the three long ones"), contentWidth(select("Pick one of the three long ones"), [])).basis).toBe(240);
+    expect(cellFlex(cellSize(select("Short", "Long")))).toEqual({ flex: "0 1 120px" });
+  });
+  it("keeps a question and its answer on one line with room, and wraps the answer, never the grip and bin, without", () => {
+    const question = cellSize(text(45), 226), answer = cellSize(select("Short", "Long"));
+    // A row's window at 1440 (550px of list): side by side, the question growing.
+    expect(rowLayout([question, answer], 550)).toEqual({ across: true, compact: false });
+    // A form's column at 1100 (388px): the grip and the bin stay beside the question; the answer goes under it.
+    expect(rowLayout([question, answer], 388)).toEqual({ across: false, compact: false });
+    // A roll of 15 characters on a phone (324px): beside the grip and the bin, on a line of its own.
+    expect(rowLayout([cellSize(text(24), 132), cellSize(text(40), 158)], 324)).toEqual({ across: false, compact: false });
+    // Words wider than the room beside them: the grip and the bin go on a line at the row's top.
+    expect(rowLayout([cellSize(text(45), 250), answer], 324)).toEqual({ across: false, compact: true });
   });
 });

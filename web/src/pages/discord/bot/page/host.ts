@@ -213,6 +213,11 @@ export interface PickList {
  * own template another row. null outside a Window.
  */
 export const WindowRowContext = createContext<{ row: unknown } | null>(null);
+/**
+ * Whether what is drawn sits in a row's window (window.tsx): a confirm opened from there is stacked over it, a button
+ * there is sized for a window, and a Discord form shown there has no cross of its own (modal.tsx).
+ */
+export const InWindowContext = createContext(false);
 /** The fetch options of a part: in a Window, its row. */
 export function useFetchRow(): FetchOptions {
   const at = useContext(WindowRowContext);

@@ -49,6 +49,28 @@ function Picture({ shown, faded = false }: { shown: Shown | null; faded?: boolea
   </div>;
 }
 
+/** About as tall as the server's pictures open under their button: the popover's 440px, its 6px off it and 8px of edge. */
+const MENU_ROOM = 440 + 6 + 8;
+/**
+ * Kit 5, round 3 (critic 1): the server's pictures open under the button that opens them, so the field they fill
+ * stays in view. With too little room under it, what holds the field scrolls first, as far as it can without taking
+ * the field's own top out of view; only with no room after that does the list open over it.
+ */
+export function makeRoomBelow(at: HTMLElement, height = MENU_ROOM, view: Pick<Window, "innerHeight"> = window) {
+  const box = at.getBoundingClientRect();
+  const lacks = box.bottom + height - view.innerHeight;
+  if (lacks <= 0) return 0;
+  for (let scroller = at.parentElement; scroller; scroller = scroller.parentElement) {
+    const style = getComputedStyle(scroller);
+    if (!/(auto|scroll)/.test(style.overflowY) || scroller.scrollHeight <= scroller.clientHeight) continue;
+    const top = Math.max(0, scroller.getBoundingClientRect().top);
+    const by = Math.floor(Math.min(lacks, box.top - top - 16, scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop));
+    if (by > 0) scroller.scrollTop += by;
+    return Math.max(0, by);
+  }
+  return 0;
+}
+
 export function PictureField({ id, labelId, value, busy, invalid, describedBy, onChange }: {
   id: string; labelId: string; value: string; busy: boolean; invalid?: boolean; describedBy?: string; onChange: (next: string) => void;
 }) {
@@ -64,8 +86,15 @@ export function PictureField({ id, labelId, value, busy, invalid, describedBy, o
   // Pictures this field uploaded or was given from the list: shown at once, before any answer signs them.
   const [known, setKnown] = useState<Record<string, Shown>>({});
   const picker = useRef<HTMLInputElement>(null);
+  // The button that opens the server's pictures (Change, or "or pick one this server has"): room is made under it.
+  const opener = useRef<HTMLButtonElement>(null);
+  const openList = (next: boolean) => {
+    if (next && busy) return;
+    if (next && opener.current) makeRoomBelow(opener.current);
+    setOpen(next);
+  };
   const live = useRef(true);
-  useEffect(() => () => { live.current = false; }, []);
+  useEffect(() => { live.current = true; return () => { live.current = false; }; }, []);
   const filled = isPictureId(value);
   const signed = filled ? pictureSrc(links[value], pictureHost) : null;
   // The list is asked for when it opens, or when the field holds a picture no answer has signed a link for.
@@ -92,14 +121,15 @@ export function PictureField({ id, labelId, value, busy, invalid, describedBy, o
     try {
       done = await source.upload(blob, fraction => { if (live.current) setUpload(old => (old ? { ...old, phase: fraction >= 1 ? "checking" : "sending", fraction } : old)); });
     } catch (error) {
-      if (!live.current) return;
-      if (error instanceof ApiError && error.code === "pictures_off") setOff(true);
+      if (live.current && error instanceof ApiError && error.code === "pictures_off") setOff(true);
       // The server's own words for a picture it won't take (a 4xx, "lots of uploads"); ours for anything else.
-      else setProblem(error instanceof ApiError && error.status >= 400 && error.status !== 500 && error.code !== "bad_answer" && error.message ? error.message : t("The picture didn't upload. Try again."));
+      else if (live.current) setProblem(error instanceof ApiError && error.status >= 400 && error.status !== 500 && error.code !== "bad_answer" && error.message ? error.message : t("The picture didn't upload. Try again."));
     } finally {
       if (local) URL.revokeObjectURL(local);
     }
-    if (!live.current) return;
+    // Round 3 (code review): the form's value is settled even when the field went meanwhile (a `showIf` hid it), so it
+    // never stays "uploading" with no upload left to end it: the new picture, or what it held before.
+    if (!live.current) { onChange(done?.id ?? before); return; }
     setUpload(null);
     if (done && pictureSrc(done.url, pictureHost)) {
       setKnown(old => ({ ...old, [done.id]: { url: done.url, width: done.width, height: done.height } }));
@@ -121,7 +151,12 @@ export function PictureField({ id, labelId, value, busy, invalid, describedBy, o
   const said = problem ? <p id={errorId} role="alert" className="dash-error">{problem}</p> : null;
   const described = [describedBy, problem ? errorId : ""].filter(Boolean).join(" ") || undefined;
 
-  if (switchedOff) return <p id={id} className="dash-picture-off">{t("Picture upload isn't on yet.")}</p>;
+  // Off, a picture already set still shows (when it has a link), as a setting that can't be changed shows its value:
+  // without Change or Remove, the words under it. The form doesn't ask for one meanwhile (actions.tsx, `loose`).
+  if (switchedOff) return shown ? <div className="dash-picture">
+    <Picture shown={shown} />
+    <p id={id} className="dash-picture-off">{t("Picture upload isn't on yet.")}</p>
+  </div> : <p id={id} className="dash-picture-off">{t("Picture upload isn't on yet.")}</p>;
 
   const pickerList = <ServerPictures open={open} onOpenChange={setOpen} value={value} list={list} busy={busy}
     onPick={picture => { setKnown(old => ({ ...old, [picture.id]: { url: picture.url, width: picture.width, height: picture.height } })); onChange(picture.id); setProblem(null); setOpen(false); }}
@@ -143,9 +178,9 @@ export function PictureField({ id, labelId, value, busy, invalid, describedBy, o
     {fileInput}
     <Picture shown={shown} />
     <div className="dash-picture-acts">
-      <Popover.Root open={open} onOpenChange={next => { if (!next || !busy) setOpen(next); }}>
+      <Popover.Root open={open} onOpenChange={openList}>
         <Popover.Trigger asChild>
-          <button id={id} type="button" className="dash-picture-btn dash-focus" aria-labelledby={`${labelId} ${id}`} aria-haspopup="dialog" aria-expanded={open} aria-describedby={described} aria-invalid={invalid || undefined} aria-disabled={busy || undefined}>{t("Change")}</button>
+          <button ref={opener} id={id} type="button" className="dash-picture-btn dash-focus" aria-labelledby={`${labelId} ${id}`} aria-haspopup="dialog" aria-expanded={open} aria-describedby={described} aria-invalid={invalid || undefined} aria-disabled={busy || undefined}>{t("Change")}</button>
         </Popover.Trigger>
         {pickerList}
       </Popover.Root>
@@ -163,9 +198,9 @@ export function PictureField({ id, labelId, value, busy, invalid, describedBy, o
       {/* Named by the field's label and its own words ("Banner Upload a picture"): the label's `for` alone would name it "Banner". */}
       <button id={id} type="button" className="dash-picture-upload" aria-labelledby={`${labelId} ${id}`} aria-describedby={described} aria-invalid={invalid || undefined} aria-disabled={busy || undefined} onClick={pick}>{t("Upload a picture")}</button>
       <span className="dash-picture-kinds">{t("PNG, JPG, WebP or GIF")}</span>
-      <Popover.Root open={open} onOpenChange={next => { if (!next || !busy) setOpen(next); }}>
+      <Popover.Root open={open} onOpenChange={openList}>
         <Popover.Trigger asChild>
-          <button type="button" className="dash-picture-link dash-focus" aria-haspopup="dialog" aria-expanded={open} aria-disabled={busy || undefined}>{t("or pick one this server has")}</button>
+          <button ref={opener} type="button" className="dash-picture-link dash-focus" aria-haspopup="dialog" aria-expanded={open} aria-disabled={busy || undefined}>{t("or pick one this server has")}</button>
         </Popover.Trigger>
         {pickerList}
       </Popover.Root>

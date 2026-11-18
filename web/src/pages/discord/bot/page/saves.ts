@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { doneToast, newCallId, problemOf } from "./actions";
+import { toastPlace } from "./toast-room";
 import { usePageHost, type CallResult, type PageHost } from "./host";
 
 /**
@@ -83,10 +84,11 @@ export function useSaves(method: string | null, ended: (result: CallResult, more
 export function toastEnded(result: CallResult, more: boolean, host: Pick<PageHost, "t" | "isOwner" | "botName">) {
   if (more) return;
   if (result.outcome === "ok") { if (result.done) doneToast(result.done, host); return; }
-  const place = { position: "bottom-center" as const };
-  if (result.outcome === "refused") { toast.error(host.t("{bot} says", { bot: host.botName }), { description: result.words, ...place }); return; }
+  // Kit 5, round 3: above the control pressed, never over it (toast-room.ts).
+  const place = () => ({ position: "bottom-center" as const, ...toastPlace() });
+  if (result.outcome === "refused") { toast.error(host.t("{bot} says", { bot: host.botName }), { description: result.words, ...place() }); return; }
   const problem = problemOf(result, host);
-  if (problem) toast.error(problem.words, { description: problem.details, ...place });
+  if (problem) toast.error(problem.words, { description: problem.details, ...place() });
 }
 
 /**

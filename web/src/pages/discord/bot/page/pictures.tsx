@@ -31,6 +31,14 @@ const LinksContext = createContext<PagePictureLinks>(NONE);
 /** The signed links of the answers a part is drawn in: its own fetches' and those of every block around it. */
 export const usePictureLinks = () => useContext(LinksContext);
 
+/**
+ * Kit 5, round 3 (code review): a row's window is drawn outside its list, so it gets the links its list was answered
+ * with here, as it gets the list's names (render.tsx).
+ */
+export function PictureLinksScope({ links, children }: { links?: PagePictureLinks; children: ReactNode }) {
+  return <LinksContext.Provider value={links ?? NONE}>{children}</LinksContext.Provider>;
+}
+
 /** The links of these fetches' answers, for what is drawn inside (merged as MentionsScope merges names). */
 export function PicturesScope({ states, indexes, children }: { states: ReadonlyMap<number, DataState>; indexes: readonly number[]; children: ReactNode }) {
   const outer = useContext(LinksContext);

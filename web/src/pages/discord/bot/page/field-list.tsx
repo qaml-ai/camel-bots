@@ -1,9 +1,10 @@
-import { useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from "react";
 import { flushSync } from "react-dom";
 import { Plus, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import type { FieldSpec, ListRow, ListSpec } from "./actions";
+import { emojiWords, loadUnicode } from "./field-emoji";
 import { usePageHost } from "./host";
 import { useOwnWidth } from "./own-width";
 import { GripDots } from "./reorder";
@@ -14,11 +15,12 @@ import { landing as dragLanding, moved, useRowDrag } from "./row-drag";
  * at its end, "Add …" under them. After Discord's Onboarding questions and AutoMod lists.
  *
  * - The fields sit side by side when they fit the list's own width (measured, never the screen's): each its own
- *   column, their labels on a line of their own over the rows, a hidden field keeping its column empty. Words grow
- *   twice as fast as the rest; a choice, a number, a time or an emoji stops at its room and 60px more.
- * - Else they stack in a grid of columns at least 176px wide (long words, chips and a colour take a line of their own),
- *   each with its label, a switch on its label's line, and a hidden field takes no room. Under 480px of list the grip
- *   and the bin go on a line of their own at the row's top, so the fields get the row's width.
+ *   column, their labels on a line of their own over the rows, a hidden field keeping its column empty. Words grow;
+ *   a choice, a number, a time or an emoji keeps its width (kit 5, round 3: `cellSize`, by what the rows hold).
+ * - Else they stack: each with its label, wrapping to the next line when one has no room left for it, so none cuts
+ *   its own words (long words, chips, a colour take a line of their own), a switch on its label's line, and a hidden
+ *   field takes no room. The grip and the bin stay at the ends of the first line, beside the fields; only when a
+ *   field can't have its width beside them do they go on a line of their own at the row's top (`compact`).
  * - Add puts a row at the end and the focus in its first field. At `max` it stays, faded, with "Up to 10." beside it.
  * - The bin takes a row out at once (Undo is the Form's own reset): the focus goes to the next row's bin, else the
  *   one before, else Add.
@@ -38,91 +40,111 @@ export function moveRow<T>(rows: readonly T[], from: number, to: number): T[] {
 export const landing = dragLanding;
 
 /**
- * How much room a field needs beside the others, in px; Infinity for one that never sits in a line (it needs a row of
- * its own). Kit 5 (§5): words by their most characters (`max`): a 24-character name 120px, a 40-character roll 144px,
- * up to 100 characters 200px, more (a note) a line of its own; words with no `max` 176px, as before.
+ * How much room a field needs beside the others, in px, from what it is (its words' `max`, its kind), before what it
+ * holds is measured (`cellSize`); Infinity for one that never sits in a line (it needs a row of its own). Kit 5 (§5):
+ * words by their most characters: a 24-character name 120px, a 40-character roll 144px, up to 100 characters 160px,
+ * more (a note) a line of its own; words with no `max` 176px.
  */
 export function fieldRoom(field: FieldSpec): number {
   if (field.type === "boolean") return 72;
   if (field.type === "color" || field.type === "picture" || (field.type === "text" && (field.multiline || field.multiple))) return Infinity;
-  if (field.type === "text" && field.max !== undefined) return field.max <= 24 ? 120 : field.max <= 40 ? 144 : field.max <= 100 ? 200 : Infinity;
+  if (field.type === "text" && field.max !== undefined) return field.max <= 24 ? 120 : field.max <= 40 ? 144 : field.max <= 100 ? 160 : Infinity;
   if (field.type === "datetime") return 320;
   if (field.type === "duration") return 220;
   if (field.type === "number" || field.type === "time" || field.type === "emoji") return 136;
+  if (field.type === "select" && !field.multiple) return SELECT_LEAST;
   if (field.multiple) return 240;
   return 176;
 }
-/** The kinds that hold a short choice or value: they stop growing at their room and 60px more. */
-const SHORT: ReadonlySet<string> = new Set(["select", "number", "time", "emoji", "channel", "role", "member", "date", "duration"]);
-/**
- * A field's share of a row, side by side (and its label's on the line over the rows, so the two line up): words grow
- * twice as fast as the rest, a short value stops at its room and 60px more, a switch is as wide as it is.
- */
-export function cellFlex(field: FieldSpec): CSSProperties {
-  if (field.type === "boolean") return { flex: "0 0 72px" };
-  const room = fieldRoom(field);
-  // Kit 5: words with a `max` grow as the rest do, to twice their room at most: a name never takes the whole line.
-  if (field.type === "text" && !field.multiple && field.max !== undefined && room !== Infinity) return { flex: `1 1 ${room}px`, maxWidth: room * 2 };
-  if (field.type === "text" && !field.multiple) return { flex: `2 1 ${room}px` };
-  if (SHORT.has(field.type) && !field.multiple) return { flex: `1 1 ${room}px`, maxWidth: room + 60 };
-  return { flex: `1 1 ${room}px` };
-}
-/** A field that takes a line of its own in a stacked row's grid: long words, chips, a colour, a date and a time. */
+/** A field that takes a line of its own in a stacked row: long words, chips, a colour, a picture, a date with its time. */
 export const fullLine = (field: FieldSpec) => fieldRoom(field) === Infinity || field.type === "datetime";
+/** The least a line-of-its-own field needs before it is squeezed (a colour's two swatches and presets, a picture's drop area). */
+function lineLeast(field: FieldSpec): number {
+  if (field.type === "color") return 312;
+  if (field.type === "datetime") return 320;
+  if (field.type === "picture") return 240;
+  return 160;
+}
+
 /**
- * Kit 5 (§5): a list sized by its fields' `max`: one with words whose `max` gives them a room of their own. Its
- * stacked rows put as many of its short fields side by side as fit, each one column (`sizedColumns`), and a long
- * field a line of its own; a multi-line one starts one line tall and grows with its words. Any other list is laid out
- * as before.
+ * Kit 5, round 3 (critic 1, item 2): a cell's place in a row of fields. `basis`: the width it needs, its words whole
+ * (what it holds measured, `contentWidth`, or its room by its kind, whichever is more). Words grow past it (`grows`);
+ * a choice, a number, a time, an emoji keep it (a select as wide as its longest choice); `line`, it takes a line of
+ * its own. A cell with no room for its basis on a line goes to the next one, so no cell cuts its own words.
+ */
+export interface CellSize { basis: number; grows: boolean; line: boolean }
+const SELECT_LEAST = 120, SELECT_MOST = 240;
+export function cellSize(field: FieldSpec, content = 0): CellSize {
+  if (field.type === "boolean") return { basis: 72, grows: false, line: false };
+  if (fullLine(field)) return { basis: lineLeast(field), grows: true, line: true };
+  const room = fieldRoom(field);
+  if (field.type === "text") return { basis: Math.max(room, Math.ceil(content)), grows: true, line: false };
+  if (field.type === "emoji") return { basis: Math.max(room, Math.ceil(content)), grows: false, line: false };
+  if (field.type === "select" && !field.multiple) return { basis: Math.min(SELECT_MOST, Math.max(SELECT_LEAST, Math.ceil(content))), grows: false, line: false };
+  return { basis: room, grows: field.multiple, line: false };
+}
+/** A cell's flex: a line of its own, words growing from their basis, anything else held at it (it shrinks only with no room at all). */
+export function cellFlex(size: CellSize): CSSProperties {
+  if (size.line) return { flex: "1 1 100%" };
+  return { flex: `${size.grows ? 1 : 0} 1 ${size.basis}px` };
+}
+
+/** What a cell's box adds to its words: a text box's sides and edge, a select's and its chevron, an emoji's picture and chevron. */
+const TEXT_FRAME = 28, SELECT_FRAME = 56, EMOJI_FRAME = 84;
+let canvas: CanvasRenderingContext2D | null | undefined;
+/**
+ * How wide words are at 16px in the page's own font (a field's typed words, a choice, an emoji's `:name:`): measured on
+ * a canvas in a browser, estimated where there is none (8.6px a letter, 16px a CJK one).
+ */
+export function textWidth(words: string, family?: string): number {
+  if (!words) return 0;
+  if (canvas === undefined) canvas = typeof document === "undefined" || typeof navigator === "undefined" || /jsdom/i.test(navigator.userAgent) ? null : document.createElement("canvas").getContext("2d");
+  if (canvas) {
+    canvas.font = `16px ${family ?? (getComputedStyle(document.documentElement).fontFamily || "sans-serif")}`;
+    return canvas.measureText(words).width;
+  }
+  return [...words].reduce((sum, char) => sum + (/[\u1100-\u11ff\u2e80-\ua4cf\uac00-\ud7af\uf900-\ufaff\ufe30-\ufe4f\uff00-\uffef]/.test(char) ? 16 : 8.6), 0);
+}
+/**
+ * How wide a field's cell needs to be for what its rows hold to show whole (0 when that says nothing more than its
+ * kind): the longest typed words, the longest choice of a select, the longest emoji `:name:`.
+ */
+export function contentWidth(field: FieldSpec, values: readonly unknown[], words: (value: unknown) => string = value => (typeof value === "string" ? value : ""), family?: string): number {
+  if (field.type === "text" && !field.multiple && !field.multiline) return Math.max(0, ...values.map(value => { const text = words(value); return text ? textWidth(text, family) + TEXT_FRAME : 0; }));
+  if (field.type === "select" && !field.multiple) return Math.max(0, ...field.choices.map(choice => textWidth(choice.label, family) + SELECT_FRAME));
+  if (field.type === "emoji") return Math.max(0, ...values.map(value => { const text = words(value); return text ? textWidth(text, family) + EMOJI_FRAME : 0; }));
+  return 0;
+}
+
+/**
+ * Kit 5: a list sized by its fields' `max`: one with words whose `max` gives them a room of their own. A multi-line
+ * field in it starts one line tall and grows with its words.
  */
 export const isSized = (fields: readonly FieldSpec[]) => fields.some(field => field.type === "text" && !field.multiple && !field.multiline && field.max !== undefined);
-/**
- * A sized list's columns: how many of its fields that share a line fit side by side, in order, in `room` px; 1 at
- * least. On a phone (`snug`) each may give up a sixth of its room: a box narrower than its longest words still shows
- * them as they are typed, and the row is half as tall.
- */
-export function sizedColumns(fields: readonly FieldSpec[], room: number, snug = false): number {
-  const rooms = fields.filter(field => !fullLine(field)).map(field => fieldRoom(field) * (snug ? 5 / 6 : 1));
-  // A phone's cells sit 8px apart, others 12px (index.css).
-  const gap = snug ? 8 : 12;
-  let count = 0, used = -gap;
-  for (const one of rooms) {
-    if (used + gap + one > room) break;
-    used += gap + one;
-    count++;
-  }
-  return Math.max(1, count);
-}
-/**
- * Kit 5 (§5): a phone's sized row keeps its grip and its bin in a column at its end, one over the other, so its short
- * fields share the row's width: only when every field that takes a line of its own is words, which fit any width.
- */
-export const SIDE_FRAME = 32 + 8 + 12 + 10 + 2;
-export const sideControls = (fields: readonly FieldSpec[]) => isSized(fields) && fields.every(field => !fullLine(field) || field.type === "text");
 
 /** The grip, the bin, the gaps between them and the fields, and the row's padding. */
-const ROW_FRAME = 32 + 32 + 12 + 12 + 2 * 12 + 2;
-/** Whether a list's fields fit side by side in a list `width` wide. */
-export const fitsAcross = (fields: readonly FieldSpec[], width: number) => fields.length > 0 && width > 0 && fields.reduce((sum, field) => sum + fieldRoom(field), 0) + (fields.length - 1) * 12 + ROW_FRAME <= width;
+export const ROW_FRAME = 32 + 32 + 12 + 12 + 2 * 12 + 2;
+/** The fields' gap in a row. */
+const CELL_GAP = 12;
+/** Whether cells of these sizes fit side by side in a list `width` wide, the grip and the bin beside them. */
+export const fitsAcross = (sizes: readonly CellSize[], width: number) => sizes.length > 0 && width > 0 && !sizes.some(size => size.line)
+  && sizes.reduce((sum, size) => sum + size.basis, 0) + (sizes.length - 1) * CELL_GAP + ROW_FRAME <= width;
 /**
- * How a row's cells are laid out: side by side (`across`), or stacked in a grid of `columns` (1 in a narrow list,
- * `compact`, where the grip and the bin have a line of their own).
+ * How a row's cells are laid out (kit 5, round 3: critic 1, items 2 and 6):
+ * - `across`: side by side, each in its own column under the labels' line over the rows;
+ * - else stacked: the cells wrap, each with its label, the grip and the bin on the first line's ends, beside its fields
+ *   (no line of their own, so no row has a dead band);
+ * - `compact`: only when a cell can't have its width beside the grip and the bin (a long question on a phone): they go
+ *   on a line of their own at the row's top, and the fields get the row's width.
+ * `sizes`, each field's (`cellSize`), once the list is measured.
  */
-export interface RowLayout { across: boolean; compact: boolean; columns: number; sized?: boolean }
-/** A stacked row's grid columns in a list `width` wide: as many as fit at 176px with 12px between, 1 at least. */
-export const stackedColumns = (width: number) => Math.max(1, Math.floor((width - ROW_FRAME + 12) / (176 + 12)));
-/**
- * A field's place in a stacked row's grid: long words, chips, a colour and a date with its time take the whole line;
- * words take two columns when there are three or more; the rest one.
- */
-export function cellSpan(field: FieldSpec, columns: number, sized = false): string | undefined {
-  if (fullLine(field)) return "1 / -1";
-  // Kit 5: a sized list's columns are its short fields', one each.
-  if (sized) return undefined;
-  if (field.type === "text" && columns >= 3) return "span 2";
-  return undefined;
+export interface RowLayout { across: boolean; compact: boolean; sizes?: Readonly<Record<string, CellSize>> }
+export function rowLayout(sizes: readonly CellSize[], width: number): Pick<RowLayout, "across" | "compact"> {
+  if (width <= 0) return { across: false, compact: false };
+  if (fitsAcross(sizes, width)) return { across: true, compact: false };
+  return { across: false, compact: sizes.some(size => size.basis > width - ROW_FRAME) };
 }
-/** Under this much list, a row's grip and bin go on a line of their own at its top. */
+/** Under this much list, a row's grip and bin are drawn for a finger's room in a compact row (kept for the CSS's step). */
 export const COMPACT_UNDER = 480;
 
 export function FieldListBlock({ list, rows, base, busy, problem, problemId, labelId, describedBy, onRows, newRow, cells }: {
@@ -161,16 +183,26 @@ export function FieldListBlock({ list, rows, base, busy, problem, problemId, lab
     field.focus();
   };
   useLayoutEffect(focusWanted);
-  const across = fitsAcross(list.fields, width);
-  const compact = !across && width > 0 && width < COMPACT_UNDER;
-  // Kit 5 (§5): a list sized by its fields' `max` shares its lines among its short fields; on a phone its grip and bin
-  // go in a column at the row's end (`side`), not on a line of their own.
+  // Kit 5, round 3: each field's cell, by what the rows hold (`cellSize`). Measured as the list is drawn, as rows come
+  // and go, and as the focus leaves the list; never while the focus is in it, so a cell that grows under the typing
+  // never moves the field being typed in to another line. An emoji's `:name:` is known once the emoji list is in.
+  const typing = useRef(false);
+  const [settled, setSettled] = useState(0);
+  const hasEmoji = list.fields.some(field => field.type === "emoji");
+  useEffect(() => { if (hasEmoji) void loadUnicode().then(() => setSettled(old => old + 1), () => {}); }, [hasEmoji]);
+  const valuesKey = JSON.stringify(rows.map(row => list.fields.map(field => row.values[field.name] ?? null)));
+  const measuredKey = useRef(valuesKey);
+  if (!typing.current) measuredKey.current = valuesKey;
+  const measured = width > 0;
+  // The fields are read again on every draw (new objects each time): what sizes them is what is kept.
+  const fieldsKey = JSON.stringify(list.fields.map(field => [field.name, field.type, field.max, field.multiline, field.multiple, field.choices.map(choice => choice.label)]));
+  const sizes = useMemo(() => Object.fromEntries(list.fields.map(field => [field.name,
+    cellSize(field, measured ? contentWidth(field, rows.map(row => row.values[field.name]), field.type === "emoji" ? emojiWords : undefined) : 0)])),
+  // The rows are read as they are when the key says to measure again, not on every keystroke.
+  [fieldsKey, measuredKey.current, rows.length, measured, settled]); // eslint-disable-line react-hooks/exhaustive-deps
+  const { across, compact } = rowLayout(list.fields.map(field => sizes[field.name]!), width);
   const sized = isSized(list.fields);
-  const side = compact && sideControls(list.fields);
-  // Stacked, the grid's columns: as many 176px ones as the row's room holds, one in a narrow list. Set on every row
-  // (not left to the grid's own fit), so a row's empty cells line up with the next row's fields.
-  const columns = across || width <= 0 ? (across ? 0 : 1) : sized && (!compact || side) ? sizedColumns(list.fields, width - (side ? SIDE_FRAME : ROW_FRAME), side) : compact ? 1 : stackedColumns(width);
-  const layout: RowLayout = { across, compact: compact && !side, columns, sized };
+  const layout: RowLayout = { across, compact, ...(measured ? { sizes } : {}) };
   const gripId = (row: ListRow) => `${base}-${list.name}-${row.key}-grip`;
   const binId = (row: ListRow) => `${base}-${list.name}-${row.key}-bin`;
   const addId = `${base}-${list.name}`;
@@ -209,22 +241,23 @@ export function FieldListBlock({ list, rows, base, busy, problem, problemId, lab
   // A drag by the grip: row-drag.ts's, a drop moving the row as Alt and an arrow do.
   const drag = useRowDrag({ body: box, frame: box, enabled: !busy && rows.length >= 2, onDrop: (_key, from, to) => move(from, to) });
 
-  return <div ref={root} className="dash-flist">
+  return <div ref={root} className="dash-flist" onFocus={() => { typing.current = true; }}
+    onBlur={event => { if (root.current?.contains(event.relatedTarget as Node | null)) return; typing.current = false; setSettled(old => old + 1); }}>
     {/* Side by side, the fields' labels on a line of their own, over the rows' columns (a screen reader hears each
         field's own label). */}
     {across && rows.length ? <div className="dash-flist-head" aria-hidden="true">
       <span className="dash-flist-head-end" />
-      <span className="dash-flist-head-cells">{list.fields.map(field => <span key={field.name} className={cn("dash-flist-head-cell", field.required && "is-required", field.type === "boolean" && "is-switch")} style={cellFlex(field)}>{field.label}</span>)}</span>
+      <span className="dash-flist-head-cells">{list.fields.map(field => <span key={field.name} className={cn("dash-flist-head-cell", field.required && "is-required", field.type === "boolean" && "is-switch")} style={cellFlex(sizes[field.name]!)}>{field.label}</span>)}</span>
       <span className="dash-flist-head-end" />
     </div> : null}
-    {rows.length ? <ol ref={box} className={cn("dash-flist-rows", across ? "is-across" : "is-stacked", compact && !side && "is-compact", side && "is-side", sized && "is-sized")} aria-labelledby={labelId}>
+    {rows.length ? <ol ref={box} className={cn("dash-flist-rows", across ? "is-across" : "is-stacked", compact && "is-compact", sized && "is-sized")} aria-labelledby={labelId}>
       {rows.map((row, index) => <li key={row.key} data-drag-key={row.key} className="dash-flist-row">
         <button id={gripId(row)} type="button" className="dash-flist-grip dash-focus" aria-label={t("Move row {number}", { number: index + 1 })}
           aria-describedby={`${addId}-grip-help`} aria-disabled={busy || rows.length < 2 || undefined}
           onPointerDown={event => drag.onPointerDown(event, row.key)} onKeyDown={event => gripKeys(event, index)} onClick={event => event.preventDefault()} onContextMenu={event => event.preventDefault()}>
           <GripDots />
         </button>
-        <div className="dash-flist-cells" style={across ? undefined : { gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))` }}>{cells(row, index, layout)}</div>
+        <div className="dash-flist-cells">{cells(row, index, layout)}</div>
         <button id={binId(row)} type="button" className="dash-flist-bin dash-focus" aria-label={t("Remove row {number}", { number: index + 1 })} aria-disabled={busy || undefined} onClick={() => remove(index)}>
           <Trash2 aria-hidden="true" />
         </button>

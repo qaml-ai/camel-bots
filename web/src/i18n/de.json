@@ -2228,6 +2228,7 @@
   "Enter a number": "Gib eine Zahl ein",
   "Pick a PNG, JPEG, GIF or WebP image.": "Wähle ein PNG-, JPEG-, GIF- oder WebP-Bild aus.",
   "That picture is too big. Pick one under 10 MB.": "Das Bild ist zu groß. Wähle eines unter 10 MB aus.",
+  "That picture is too big. Pick one under 40 MB.": "Das Bild ist zu groß. Wähle eines unter 40 MB aus.",
   "That image is too large even after shrinking it. Try a smaller one.": "Das Bild ist auch nach dem Verkleinern zu groß. Versuche ein kleineres.",
   "works in your DMs with camelBot, but nobody in a server can use it yet.": "funktioniert in deinen DMs mit camelBot, aber noch niemand kann es auf einem Server verwenden.",
   "is live, but in no channel, so it answers nobody yet.": "ist live, aber in keinem Kanal aktiv und antwortet daher noch niemandem.",
@@ -3685,7 +3686,5 @@
   "Picture {number}": "Bild {number}",
   "Remove picture {number}": "Bild {number} entfernen",
   "Couldn't load the pictures.": "Die Bilder konnten nicht geladen werden.",
-  "member": "Mitglied",
-  "role": "Rolle",
   "Upload a file": "Datei hochladen"
 }

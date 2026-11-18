@@ -17,12 +17,12 @@ export const KIT5_ACCESS: { data: Record<string, PageAccess>; methods: Record<st
   data: { k5_welcome: "guildAdmin", k5_welcome_preview: "guildAdmin", k5_rr_panels: "guildAdmin", k5_rr_panel: "guildAdmin", k5_ticket_panels: "guildAdmin", k5_ticket_panel: "guildAdmin",
     k5_categories: "guildAdmin", k5_category: "guildAdmin", k5_staff: "guildAdmin",
     k5_card: "guildAdmin", k5_card_preview: "guildAdmin", k5_board_stats: "guildAdmin", k5_board_top: "guildAdmin", k5_board_posts: "guildAdmin", k5_board_log: "guildAdmin", k5_board_xp: "guildAdmin",
-    k5_board_tickets: "guildAdmin", k5_test: "guildAdmin", k5_rolls: "guildAdmin", k5_form: "guildAdmin", k5_form_edit: "guildAdmin", k5_form_preview: "guildAdmin", k5_forms: "guildAdmin" },
+    k5_board_tickets: "guildAdmin", k5_board_roles: "guildAdmin", k5_board_shop: "guildAdmin", k5_test: "guildAdmin", k5_rolls: "guildAdmin", k5_alert_preview: "guildAdmin", k5_form: "guildAdmin", k5_form_edit: "guildAdmin", k5_form_preview: "guildAdmin", k5_forms: "guildAdmin" },
   methods: { k5_welcome_save: "guildAdmin", k5_welcome_test: "guildAdmin", k5_announce_schedule: "guildAdmin", k5_announce_test: "guildAdmin", k5_announce_now: "guildAdmin",
     k5_rr_save: "guildAdmin", k5_rr_save_post: "guildAdmin", k5_rr_delete: "guildAdmin",
     k5_ticket_save: "guildAdmin", k5_ticket_test: "guildAdmin", k5_ticket_post: "guildAdmin", k5_category_move: "guildAdmin", k5_category_save: "guildAdmin", k5_staff_move: "guildAdmin",
-    k5_card_save: "guildAdmin", k5_card_test: "guildAdmin", k5_bye_save: "guildAdmin", k5_board_toggle: "guildAdmin", k5_board_keep: "guildAdmin", k5_board_xp: "guildAdmin", k5_board_reopen: "guildAdmin",
-    k5_test_add: "guildAdmin", k5_rolls_save: "guildAdmin", k5_form_save: "guildAdmin" },
+    k5_card_save: "guildAdmin", k5_card_test: "guildAdmin", k5_bye_save: "guildAdmin", k5_board_toggle: "guildAdmin", k5_board_keep: "guildAdmin", k5_board_xp: "guildAdmin", k5_board_reopen: "guildAdmin", k5_board_buy: "guildAdmin",
+    k5_test_add: "guildAdmin", k5_rolls_save: "guildAdmin", k5_alert_save: "guildAdmin", k5_form_save: "guildAdmin" },
 };
 export const isKit5Data = (name: string): boolean => Object.hasOwn(KIT5_ACCESS.data, name);
 export const isKit5Method = (name: string): boolean => Object.hasOwn(KIT5_ACCESS.methods, name);
@@ -195,6 +195,19 @@ const BOARD_TREE = tree("k5-board", "Server board", [
   n("Section", { title: lit("Closed tickets"), icon: lit("ticket") }, [
     n("List", { of: data(5, "rows"), opens: lit("ticket"), highlight: lit("mine") }, undefined, { row: n("Section", {}, [text([row("name")]), text([row("line")], { size: lit("sm"), tone: lit("muted") })]) }),
   ]),
+  // Round 3 (the lead): a role whose name is longer than its cell, cut with "…"; a shop of cards three across whose
+  // short names keep their price tags whole, the cards' parts at the left.
+  n("Section", { title: lit("Level roles"), icon: lit("medal") }, [
+    n("Table", { of: data(6, "rows"), columns: lit([{ key: "level", label: "Level", align: "end", format: "number" }, { key: "role", label: "Role", format: "role" }, { key: "members", label: "Members", align: "end", format: "number" }, { key: "note", label: "Note" }]) }),
+  ]),
+  n("Section", { title: lit("Shop"), icon: lit("coins"), description: lit("Spend the coins you earn by chatting.") }, [
+    n("List", { of: data(7, "items"), columns: lit(3) }, undefined, { row: n("Section", {}, [
+      text([row("name")]),
+      n("Tag", { text: row("price") }),
+      text([row("line")], { size: lit("sm"), tone: lit("muted") }),
+      n("Button", { action: lit("k5_board_buy"), label: lit("Buy"), args: { args: { id: row("id") } } }),
+    ]) }),
+  ]),
   n("Window", { id: lit("ticket"), title: lit("Ticket") }, undefined, { row: n("Section", {}, [
     text([row("name")], { title: lit(true) }),
     text([row("line")], { size: lit("sm") }),
@@ -208,8 +221,9 @@ const BOARD_TREE = tree("k5-board", "Server board", [
     n("Button", { action: lit("k5_board_reopen"), label: lit("Open it again"), args: { args: { id: row("id") } }, disabledUnless: row("canReopen") }),
   ]) }),
 ], {
-  data: [{ name: "k5_board_stats", args: {} }, { name: "k5_board_top", args: {} }, { name: "k5_board_posts", args: {} }, { name: "k5_board_log", args: { rule: lit("all") } }, { name: "k5_board_xp", args: {} }, { name: "k5_board_tickets", args: {} }],
-  methods: ["k5_board_toggle", "k5_board_keep", "k5_board_xp", "k5_board_reopen"],
+  data: [{ name: "k5_board_stats", args: {} }, { name: "k5_board_top", args: {} }, { name: "k5_board_posts", args: {} }, { name: "k5_board_log", args: { rule: lit("all") } }, { name: "k5_board_xp", args: {} }, { name: "k5_board_tickets", args: {} },
+    { name: "k5_board_roles", args: {} }, { name: "k5_board_shop", args: {} }],
+  methods: ["k5_board_toggle", "k5_board_keep", "k5_board_xp", "k5_board_reopen", "k5_board_buy"],
 });
 
 /**
@@ -230,6 +244,14 @@ const TEST_TREE = tree("k5-test", "Auto-replies", [
       n("Message", { of: data(0, "reply"), live: lit(true) }),
     ]),
   ]),
+  // Round 3: a stream alert's live preview beside its form, a Discord layout whose section has a button at its side
+  // (the streams critic's "strea / m / title": words never split inside a word, however narrow the preview).
+  n("Section", { title: lit("Live alert"), icon: lit("bell"), description: lit("What each live alert looks like.") }, [
+    n("Form", { action: lit("k5_alert_save"), submit: lit("Save") }, [
+      field({ name: "line", label: "Live message", type: "text", max: 200, default: "{ping} **{name}** is live on {platform}!", hint: "{ping} is the ping role, {name} the channel." }),
+      n("Message", { of: data(2), live: lit(true) }),
+    ]),
+  ]),
   n("Section", { title: lit("Saved rolls"), icon: lit("dice-5"), description: lit("Rolls people can use by name: /roll fireball.") }, [
     n("Form", { action: lit("k5_rolls_save"), submit: lit("Save") }, [
       n("FieldList", { name: lit("rolls"), label: lit("Rolls"), add: lit("Add a roll"), max: lit(25), default: data(1, "rolls") }, [
@@ -240,8 +262,8 @@ const TEST_TREE = tree("k5-test", "Auto-replies", [
     ]),
   ]),
 ], {
-  data: [{ name: "k5_test", args: {} }, { name: "k5_rolls", args: {} }],
-  methods: ["k5_test_add", "k5_rolls_save"],
+  data: [{ name: "k5_test", args: {} }, { name: "k5_rolls", args: {} }, { name: "k5_alert_preview", args: { line: lit("{ping} **{name}** is live on {platform}!") } }],
+  methods: ["k5_test_add", "k5_rolls_save", "k5_alert_save"],
 });
 
 /**
@@ -407,6 +429,20 @@ export function kit5Data(name: string, args: Record<string, unknown>): { value: 
       return { value: { rows: only ? all.filter(one => one.rule === only) : all } };
     }
     case "k5_board_xp": return { value: { ...book.xp } };
+    case "k5_board_roles": return { value: { rows: [
+      { level: 5, role: "1181000000000000021", members: 214, note: "Can post pictures" },
+      { level: 20, role: "1181000000000000022", members: 37, note: "Joins game nights early" },
+      { level: 50, role: "1181000000000000023", members: 4, note: "Picks the next game" },
+    ] }, mentions: { roles: { "1181000000000000021": { name: "Regular", color: 0x3498db }, "1181000000000000022": { name: "Veteran", color: 0x2ecc71 },
+      "1181000000000000023": { name: "Legendary Dungeon Master of the Northern Reach", color: 0xe67e22 } } } };
+    case "k5_board_shop": return { value: { items: [
+      { id: "s1", name: "Ribbon", price: "🪙 25", line: "A ribbon for your profile card." },
+      { id: "s2", name: "Keyring", price: "🪙 25", line: "Shows on your balance." },
+      { id: "s3", name: "Patch", price: "🪙 1,250", line: "Rare. Five a month." },
+      { id: "s4", name: "VIP for a week", price: "🪙 300", line: "Gives @VIP for 7 days." },
+      { id: "s5", name: "Name colour for a whole month", price: "🪙 2,000", line: "Pick any colour." },
+      { id: "s6", name: "Print", price: "🪙 40", line: "Sold out." },
+    ] } };
     case "k5_board_tickets": return { value: { rows: [
       { id: "t1", name: "#ticket-0412 · Mika", line: "Closed by Rin, yesterday", mine: true, canReopen: true, by: "Mika", avatar: "https://cdn.discordapp.com/embed/avatars/2.png", category: "Report a member",
         opened: "2026-11-16T22:05:00.000Z", first: 1_260_000, closer: "Rin", answers: [
@@ -416,6 +452,19 @@ export function kit5Data(name: string, args: Record<string, unknown>): { value: 
         opened: "2026-11-14T09:40:00.000Z", first: 5_400_000, closer: "Sol", answers: [
         { question: "What's your in-game name?", answer: "Daxter" }, { question: "What happened?", answer: "Lost my role after the update." }] },
     ] } };
+    case "k5_alert_preview": {
+      const line = typeof args.line === "string" ? args.line : "";
+      const PINGS = "1181000000000000009";
+      const words = line.replace(/\{ping\}/g, `<@&${PINGS}>`).replace(/\{name\}/g, "Ari After Hours").replace(/\{platform\}/g, "Twitch");
+      return { value: { layout: [
+        ...(words.trim() ? [{ type: "text", content: words }] : []),
+        { type: "container", accentColor: 0x9146ff, components: [
+          { type: "section", text: ["### 🔴 Ari After Hours is live", "**Your stream title**\n🎮 Just Chatting"], accessory: { type: "button", style: "link", label: "Watch on Twitch", url: "https://twitch.tv/ariafterhours" } },
+          { type: "text", content: `-# Started <t:${Math.floor(Date.now() / 1000) - 7 * 60}:R>` },
+          { type: "row", components: [{ type: "button", style: "secondary", label: "Notify me", emoji: "🔔", customId: "notify" }] },
+        ] },
+      ] }, mentions: { roles: { [PINGS]: { name: "Stream pings", color: 0x9b59b6 } } } };
+    }
     case "k5_test": {
       const words = typeof args.message === "string" ? args.message.trim().toLowerCase() : "";
       const where = typeof args.channel === "string" ? args.channel : "general";
@@ -546,7 +595,9 @@ export function kit5Call(method: string, args: Record<string, unknown>, viewer: 
       return { ok: true, done: "Saved." };
     }
     case "k5_board_reopen": return { ok: true, done: "Opened again." };
+    case "k5_board_buy": return { ok: true, done: "Bought. It's in your wallet." };
     case "k5_test_add": return { ok: true, done: "Added as a trigger." };
+    case "k5_alert_save": return { ok: true, done: "Saved. Alerts post this way now." };
     case "k5_rolls_save": {
       book.rolls = rowsOf(args.rolls, "rolls").map(one => ({ name: String(one.name ?? ""), roll: String(one.roll ?? ""), ...(typeof one.note === "string" && one.note ? { note: one.note } : {}) }));
       return { ok: true, done: `Saved. ${book.rolls.length} rolls.` };
@@ -613,14 +664,65 @@ export const kit5Pictures = {
   },
 };
 
-/** The signed links for the server's picture ids in an answer, as the server adds them (`pictures`). */
-export function kit5PictureLinks(value: unknown): Record<string, string> | undefined {
+/** Every item of a list, in a picture's path (the server's PAGE_EACH). */
+const EACH = Symbol("each");
+type PicturePath = { fetch: string; path: Array<string | number | typeof EACH>; message: boolean };
+const isNode = (value: unknown): value is PageNode => typeof value === "object" && value !== null && "t" in value;
+/**
+ * Where the kit 5 pages draw a picture from a fetch's answer, as the server finds them (src/api/page-picture-paths.ts):
+ * an Image's `src` and a Message's `of`, through lists' rows and the Window a list's rows open. A Field's default is no
+ * such place: the server signs nothing there, and nor does this mock (round 3: signing every id hid a live preview
+ * and a row's window that never got their links).
+ */
+const PICTURE_PATHS: readonly PicturePath[] = (() => {
+  const out: PicturePath[] = [];
+  for (const tree of [WELCOME_TREE, ROLES_TREE, TICKETS_TREE, CARD_TREE, BOARD_TREE, TEST_TREE, FORM_TREE]) {
+    const windows = new Map<string, PageNode>();
+    const find = (node: PageNode) => {
+      if (node.t === "Window") { windows.set(String((node.p?.id as { lit?: unknown } | undefined)?.lit), node); return; }
+      for (const child of node.c ?? []) if (isNode(child)) find(child);
+      if (node.row) find(node.row);
+    };
+    find(tree.root);
+    type Bound = { fetch: string; path: PicturePath["path"] };
+    const bind = (prop: unknown, row?: Bound): Bound | undefined => {
+      if (prop && typeof prop === "object" && "data" in prop) {
+        const fetch = tree.data[(prop as { data: number }).data]?.name;
+        return fetch ? { fetch, path: [...((prop as { path?: Array<string | number> }).path ?? [])] } : undefined;
+      }
+      if (prop && typeof prop === "object" && "row" in prop && row) return { fetch: row.fetch, path: [...row.path, ...(prop as { row: string[] }).row] };
+      return undefined;
+    };
+    const visit = (node: PageNode, row?: Bound, inWindow = false) => {
+      if (node.t === "Window") return;
+      const of = bind(node.p?.of, row);
+      const shown = node.t === "Image" ? bind(node.p?.src, row) : node.t === "Message" ? of : undefined;
+      if (shown) out.push({ ...shown, message: node.t === "Message" });
+      for (const child of node.c ?? []) if (isNode(child)) visit(child, row, inWindow);
+      const item: Bound | undefined = of && { fetch: of.fetch, path: [...of.path, EACH] as PicturePath["path"] };
+      if (node.row) visit(node.row, item, inWindow);
+      const opens = (node.p?.opens as { lit?: unknown } | undefined)?.lit;
+      if (!inWindow && item && typeof opens === "string") { const window = windows.get(opens); if (window?.row) visit(window.row, item, true); }
+    };
+    visit(tree.root);
+  }
+  return out;
+})();
+
+/** The signed links for the server's picture ids where the fetch's answer is drawn as a picture, as the server adds them. */
+export function kit5PictureLinks(value: unknown, fetch: string): Record<string, string> | undefined {
   const found: Record<string, string> = {};
-  const walk = (at: unknown): void => {
+  const sign = (at: unknown): void => {
     if (typeof at === "string") { if (pictures.some(one => one.id === at)) found[at] = pictureLink(at); return; }
-    if (Array.isArray(at)) { at.forEach(walk); return; }
-    if (at && typeof at === "object") Object.values(at).forEach(walk);
+    if (Array.isArray(at)) { at.forEach(sign); return; }
+    if (at && typeof at === "object") Object.values(at).forEach(sign);
   };
-  walk(value);
+  const follow = (at: unknown, path: PicturePath["path"], message: boolean): void => {
+    if (!path.length) { if (message) sign(at); else if (typeof at === "string") sign(at); return; }
+    const [step, ...rest] = path;
+    if (step === EACH) { if (Array.isArray(at)) for (const item of at) follow(item, rest, message); return; }
+    if (at && typeof at === "object") follow((at as Record<string | number, unknown>)[step as string | number], rest, message);
+  };
+  for (const one of PICTURE_PATHS) if (one.fetch === fetch) follow(value, one.path, one.message);
   return Object.keys(found).length ? found : undefined;
 }

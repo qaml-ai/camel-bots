@@ -186,7 +186,7 @@ describe("how a press of a button with no window ends (spec 9.2)", () => {
     pressEnded({ outcome: "refused", words }, false, host, note => notes.push(note));
     expect(notes).toEqual([]);
     expect(toastError).toHaveBeenCalledTimes(1);
-    expect(toastError).toHaveBeenCalledWith("mochi says", { description: words });
+    expect(toastError).toHaveBeenCalledWith("mochi says", expect.objectContaining({ description: words }));
   });
   it("says whose words they are in all seven languages, so a bot named like us never titles a toast alone (security round two, item 3)", () => {
     const catalogs: Record<(typeof locales)[number], Record<string, string>> = { en, es, "pt-BR": ptBR, fr, de, ja, hi };
@@ -196,12 +196,12 @@ describe("how a press of a button with no window ends (spec 9.2)", () => {
       toastError.mockClear();
       const said = { t: (source: string, values?: Record<string, string | number>) => formatMessage(source, values, catalogs[locale]), isOwner: false, botName: "camelbots-help" };
       pressEnded({ outcome: "refused", words }, false, said, () => {});
-      expect(toastError, locale).toHaveBeenCalledWith(titles[locale], { description: words });
+      expect(toastError, locale).toHaveBeenCalledWith(titles[locale], expect.objectContaining({ description: words }));
     }
   });
   it("leaves a failure, ours, as it was: our words as the toast's title", () => {
     pressEnded({ outcome: "failed", error: { status: 500, code: "handler_error", message: "boom" } }, true, host, () => {});
-    expect(toastError).toHaveBeenCalledWith("Couldn't do that. Try again.", { description: undefined });
+    expect(toastError).toHaveBeenCalledWith("Couldn't do that. Try again.", expect.objectContaining({ description: undefined }));
     toastError.mockClear();
     pressEnded({ outcome: "ok" }, false, host, () => {});
     expect(toastError).not.toHaveBeenCalled();

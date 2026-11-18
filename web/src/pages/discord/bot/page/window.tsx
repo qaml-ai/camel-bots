@@ -2,7 +2,7 @@ import { createContext, useCallback, useContext, useEffect, useLayoutEffect, use
 import { ArrowLeft } from "lucide-react";
 import { Dialog as DialogPrimitive } from "radix-ui";
 import { isPageNode, type PageNode } from "@shared/pages";
-import type { PageMentions } from "@/api/pages";
+import type { PageMentions, PagePictureLinks } from "@/api/pages";
 import { Dialog, DialogOverlay, DialogPortal } from "@/components/ui/dialog";
 import { cn } from "@/lib/utils";
 import { PhoneHeader } from "@/pages/settings/phone-header";
@@ -26,9 +26,45 @@ export interface Windows {
    * `mentions` (kit 3): the names the row's list was answered with, for a Message in the window that reads the row.
    * Kit 5: `over`, it opens over the window the row is in, which stays as it is under it; else it is the only one.
    */
-  open(id: string, row: unknown, from: HTMLElement | null, mentions?: PageMentions, over?: boolean): void;
+  open(id: string, row: unknown, from: HTMLElement | null, mentions?: PageMentions, over?: boolean, more?: OpenedFrom): void;
+  /**
+   * Kit 5, round 3 (critic 1): a list's rows as they are now (`source`, the list that opened the window). A window
+   * opened from one of them takes the row again when its list has it anew (`windowsAfterRows`), so its head says what
+   * its own save just changed ("3 questions").
+   */
+  follow?(source: unknown, rows: readonly unknown[], pictures?: PagePictureLinks): void;
 }
 export const WindowsContext = createContext<Windows>({ has: () => false, open: () => {} });
+/**
+ * Kit 5, round 3: where a window was opened from. `source`: the list (its rows follow it, `follow`). `pictures`: the
+ * signed picture links that list was answered with, so an Image or a Message in the window that reads its row shows
+ * the server's pictures (code review, round 3), as `mentions` gives it the names.
+ */
+export interface OpenedFrom { source?: unknown; pictures?: PagePictureLinks }
+
+/** A row's `id`, when it has one that says who it is (a string or a finite number), as its list's keys read it. */
+const rowId = (row: unknown): string | number | undefined => {
+  const id = row !== null && typeof row === "object" && !Array.isArray(row) ? (row as { id?: unknown }).id : undefined;
+  return typeof id === "string" || (typeof id === "number" && Number.isFinite(id)) ? id : undefined;
+};
+/**
+ * Kit 5, round 3: the open windows after their list answered again. A window opened from `source` whose row has an
+ * `id` takes the row of that `id` from `rows` when it differs; the rest stay as they were (the same array when nothing
+ * changed), with the links the list's answer signed (`pictures`). A row that left the list leaves its window's copy as it was.
+ */
+export function windowsAfterRows<T extends { row: unknown; source?: unknown; pictures?: PagePictureLinks }>(open: readonly T[], source: unknown, rows: readonly unknown[], pictures?: PagePictureLinks): readonly T[] {
+  let changed = false;
+  const next = open.map(window => {
+    const id = window.source === source && source !== undefined ? rowId(window.row) : undefined;
+    if (id === undefined) return window;
+    const fresh = rows.find(row => rowId(row) === id);
+    if (fresh === undefined || JSON.stringify(fresh) === JSON.stringify(window.row)) return window;
+    changed = true;
+    // The list's answer signs its pictures anew: the window takes those links with the row.
+    return { ...window, row: fresh, ...(pictures ? { pictures } : {}) };
+  });
+  return changed ? next : open;
+}
 export const useWindows = () => useContext(WindowsContext);
 
 /**
@@ -233,6 +269,50 @@ export function liftToFit(box: Pick<HTMLElement, "dataset" | "style" | "offsetHe
   return lacks;
 }
 
+/** A phone's width: a window is the whole screen, its footer at the bottom (index.css). */
+const PHONE = "(max-width: 559.98px)";
+/**
+ * A button's words (and mark) as wide as they are, whatever the button's own width: not its dots or check, which
+ * lie over the whole button while it waits or is done (actions.tsx, `Words`).
+ */
+function wordsWidth(button: HTMLElement): number {
+  const parts = [...button.childNodes].filter(node => !(node instanceof HTMLElement && getComputedStyle(node).position === "absolute"));
+  if (!parts.length) return 0;
+  const range = document.createRange();
+  range.setStartBefore(parts[0]!);
+  range.setEndAfter(parts.at(-1)!);
+  return range.getBoundingClientRect().width;
+}
+/**
+ * Kit 5, round 3 (critic 1, item 4): whether a phone's footer stacks its buttons, full width, the main one on top, as
+ * Discord's phone windows do. A phone's footer shares a line in equal parts (three to a line from five buttons): they
+ * stack when a part can't hold the longest words with Discord's 16px at their sides (8px between the parts).
+ * Measured as it is drawn, as its buttons come (a Form's are drawn into it a moment later) and as it changes size.
+ */
+export function stacks(words: readonly number[], room: number): boolean {
+  if (words.length < 2) return false;
+  const perLine = words.length >= 5 ? 3 : words.length;
+  return Math.max(...words) + 2 * 16 + 2 > (room - (perLine - 1) * 8) / perLine;
+}
+function useFootStack(foot: HTMLElement | null, count: number) {
+  useLayoutEffect(() => {
+    if (!foot || typeof window.matchMedia !== "function") return;
+    const check = () => {
+      const buttons = [...foot.querySelectorAll<HTMLElement>("button")].filter(button => button.getClientRects().length > 0);
+      const style = getComputedStyle(foot);
+      const room = foot.clientWidth - parseFloat(style.paddingLeft || "0") - parseFloat(style.paddingRight || "0");
+      const stack = window.matchMedia(PHONE).matches && stacks(buttons.map(wordsWidth), room);
+      if (stack !== ("stack" in foot.dataset)) { if (stack) foot.dataset.stack = ""; else delete foot.dataset.stack; }
+    };
+    check();
+    const changes = typeof MutationObserver === "undefined" ? null : new MutationObserver(check);
+    changes?.observe(foot, { childList: true, subtree: true, characterData: true });
+    const sizes = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(check);
+    sizes?.observe(foot);
+    return () => { changes?.disconnect(); sizes?.disconnect(); };
+  }, [foot, count]);
+}
+
 /**
  * The window itself (spec 6.4, 14.3): the same overlay as the confirm window, 600px wide and at most 85% of the
  * screen's height, its head staying put while the body scrolls (a line shows under the head once the body has
@@ -299,6 +379,10 @@ export function RowWindow({ title, row, from, head, body, foot, buttons, form, f
   // Kit 5 (spec 3): the footer's place for its Form's buttons, on the right.
   const [slot, setSlot] = useState<HTMLElement | null>(null);
   const shown = buttons + (form ? formButtons : 0);
+  // Kit 5, round 3 (critic 1, item 4): on a phone, buttons that don't fit one line with their 16px sides stack.
+  // The dialog draws its content a moment after this component, so the footer is followed from its own ref.
+  const [footer, setFooter] = useState<HTMLElement | null>(null);
+  useFootStack(footer, shown);
   const backWords = back !== undefined ? t("Back to {title}", { title: back }) : undefined;
   return <Dialog open onOpenChange={open => { if (!open) close(); }}>
     <DialogPortal>
@@ -341,7 +425,7 @@ export function RowWindow({ title, row, from, head, body, foot, buttons, form, f
               </WindowRowContext.Provider>
             </UnsavedBarRoom>
           </div>
-          {shown ? <footer className={cn("dash-window-foot", shown >= 5 && "is-many", form && "has-form", form && !buttons && "is-form-only")}>
+          {shown ? <footer ref={setFooter} className={cn("dash-window-foot", shown >= 5 && "is-many", form && "has-form", form && !buttons && "is-form-only")}>
             <WindowRowContext.Provider value={{ row }}>
               <InWindowContext.Provider value={true}>{foot}</InWindowContext.Provider>
             </WindowRowContext.Provider>

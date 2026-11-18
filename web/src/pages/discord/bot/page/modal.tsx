@@ -1,7 +1,7 @@
-import type { ReactNode } from "react";
+import { useContext, type ReactNode } from "react";
 import { Check, ChevronDown, Upload } from "lucide-react";
 import { cn } from "@/lib/utils";
-import { usePageHost } from "./host";
+import { InWindowContext, usePageHost } from "./host";
 import { Markdown } from "./markdown-view";
 import { NamelessContext } from "./mentions";
 
@@ -132,11 +132,14 @@ function Part({ part }: { part: ModalPart }) {
  */
 export function DiscordModal({ shape }: { shape: ModalShape }) {
   const { t } = usePageHost();
+  // Round 3 (critic 1): in a row's window, whose own cross is just above it, the form's cross would be a second one
+  // that does nothing: it is left out there.
+  const inWindow = useContext(InWindowContext);
   return <div role="group" aria-label={shape.title} className="dash-dmo">
     <div className="dash-dmo-head">
       <bdi className="dash-dmo-title">{shape.title}</bdi>
       {/* Discord's cross, as drawn in its forms: thin, 15px across. */}
-      <svg viewBox="0 0 16 16" aria-hidden="true" className="dash-dmo-close"><path d="M1.25 1.25l13.5 13.5m0-13.5l-13.5 13.5" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" /></svg>
+      {inWindow ? null : <svg viewBox="0 0 16 16" aria-hidden="true" className="dash-dmo-close"><path d="M1.25 1.25l13.5 13.5m0-13.5l-13.5 13.5" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" /></svg>}
     </div>
     <NamelessContext.Provider value={true}>
       <div className="dash-dmo-body">{shape.parts.map((part, index) => <Part key={index} part={part} />)}</div>
