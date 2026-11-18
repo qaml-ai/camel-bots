@@ -54,9 +54,10 @@ describe("a phone window's footer stacks buttons that don't fit with Discord's 1
     expect(stacks([96, 108, 36], 358)).toBe(true);
     // "Cancel" and "Save": half each holds them.
     expect(stacks([50, 36], 358)).toBe(false);
-    // Five buttons go three to a line while a third holds the longest.
-    expect(stacks([40, 40, 40, 40, 40], 358)).toBe(false);
-    expect(stacks([40, 40, 90, 40, 40], 358)).toBe(true);
+    // Round 5: five buttons share the line only while a fifth holds the longest (never three to a line: off the
+    // line the footer is the main button over one line of the others).
+    expect(stacks([30, 30, 30, 30, 30], 358)).toBe(false);
+    expect(stacks([40, 40, 40, 40, 40], 358)).toBe(true);
     // One button never stacks.
     expect(stacks([400], 358)).toBe(false);
   });

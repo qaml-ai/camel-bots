@@ -11,7 +11,7 @@ import { ChartView } from "./chart";
 import { ControlsBar, controlsOf, firstState, listArgs, narrowed, Pager, SearchTimer, settle, useListState, withChoices, type Answer, type ListControls } from "./controls";
 import { formatPageValue, imageUrl, isSomething, keyPath, knownZone, numberFormat, pageDate, plain } from "./format";
 import { dataIndexes, dataIndexOf, describeValue, errorHeadline, fetchArgs, isVersionChanged, PageHostProvider, refusalOf, useFetchRow, usePageHost, WindowRowContext, type DataState, type ListState, type PageHost } from "./host";
-import { Chevron, endButtons, FactsContext, Flow, isFact, isQuote, isSpoiler, MessageBlock, messageLength, MessageRow, MetaLine, OpenHidden, PlainRow, rowLines, rowParts, rowShape, shapeClasses, textParts, type RowShape } from "./message";
+import { Chevron, endButtons, FactsContext, Flow, isFact, isQuote, isSpoiler, LitRowContext, MessageBlock, messageLength, MessageRow, MetaLine, OpenHidden, PlainRow, rowLines, rowParts, rowShape, shapeClasses, textParts, YouTag, type RowShape } from "./message";
 import { ProgressCell, ProgressLoading, ProgressView, textOf, unitOf, withUnit } from "./progress";
 import { useRoom } from "./room";
 import { isCondition, useShown } from "./shown";
@@ -1213,7 +1213,7 @@ const scrollTimers = new WeakMap<HTMLElement, ReturnType<typeof setTimeout>>();
  */
 export function markScrolled(wrap: HTMLElement, scrolled = false) {
   // Kit 4: as it is drawn or changes size (not as it scrolls), markdown columns give up width before the table scrolls.
-  if (!scrolled) fitMarkdownColumns(wrap);
+  if (!scrolled) { fitMarkdownColumns(wrap); fitMentionCells(wrap); }
   const at = Math.abs(wrap.scrollLeft);
   const mark = (name: "scrolled" | "more" | "scrolling" | "pinRight", on: boolean) => {
     if (on === (name in wrap.dataset)) return;
@@ -1221,7 +1221,11 @@ export function markScrolled(wrap: HTMLElement, scrolled = false) {
     else delete wrap.dataset[name];
   };
   mark("scrolled", at > 1);
-  mark("more", at + wrap.clientWidth < wrap.scrollWidth - 1);
+  // Round 5 (the probe): what is off to the right only the last column's own room after its words (a row's switch
+  // 16px from the edge on a phone) cuts nothing: no fade over it.
+  const last = wrap.querySelector<HTMLElement>(":scope > table > tbody > tr > td:last-child");
+  const slack = last && typeof getComputedStyle === "function" ? parseFloat(getComputedStyle(last).paddingRight) || 0 : 0;
+  mark("more", at + wrap.clientWidth < wrap.scrollWidth - 1 - slack);
   // Kit 4: an actions column of Switches or Buttons only is pinned at the right with 480px of room. Kit 5, round 3
   // (critic 1, item 3): on a phone too, but only while the columns between it and the pinned first column keep half
   // the table's width at least, so a date or a zone in them is never cut under it; else it scrolls with the rest
@@ -1270,6 +1274,36 @@ export function markShortColumns(wrap: HTMLElement) {
       else delete cell.dataset.short;
     }
   });
+}
+
+/**
+ * Round 5 (critic 2, item 7): a mention in a cell (a role with a long name) takes its cell's free width before it is
+ * cut with "…": the table is laid out with it at 240px at most, then it may have the whole cell it got
+ * (`--dash-cell-room`, index.css). Never more, so it never pushes the table past its width.
+ */
+export function fitMentionCells(wrap: HTMLElement) {
+  const texts = [...wrap.querySelectorAll<HTMLElement>(":scope > table > tbody > tr > td .dash-cell-text")].filter(text => text.querySelector(":scope > .dash-dcm-mention"));
+  if (!texts.length) return;
+  for (const text of texts) { text.style.removeProperty("--dash-cell-room"); delete text.dataset.wide; }
+  const rooms = texts.map(text => {
+    const cell = text.closest("td");
+    if (!cell) return 0;
+    const style = getComputedStyle(cell);
+    return cell.clientWidth - parseFloat(style.paddingLeft || "0") - parseFloat(style.paddingRight || "0");
+  });
+  texts.forEach((text, at) => {
+    if (!(rooms[at]! > 240)) return;
+    text.style.setProperty("--dash-cell-room", `${Math.floor(rooms[at]!)}px`);
+    text.dataset.wide = "";
+  });
+}
+
+/** Round 5: the short columns' one line taken back (`markShortColumns`); whether any had it. */
+export function clearShort(wrap: HTMLElement): boolean {
+  // Elements only (a test's stand-in table has none to clear).
+  const marked = [...wrap.querySelectorAll<HTMLElement>(":scope > table [data-short]")].filter(cell => typeof cell.dataset === "object" && "short" in cell.dataset);
+  for (const cell of marked) delete cell.dataset.short;
+  return marked.length > 0;
 }
 
 /**
@@ -1322,6 +1356,9 @@ export function fitMarkdownColumns(wrap: HTMLElement) {
   if (texts) {
     wrap.dataset.tight = "";
     if (over() <= 0) { if (heads.length) raise(); return; }
+    // Round 5 (critic 2, the kit 4 regressions): short words keep one line only while the table still fits its width.
+    // When it doesn't, they wrap as before kit 5 ("Self-promotion"), before the table scrolls sideways.
+    if (clearShort(wrap) && over() <= 0) { if (heads.length) raise(); return; }
   }
   if (heads.length) {
     const most = Math.max(160, 240 - Math.ceil(over() / heads.length));
@@ -1376,6 +1413,8 @@ function TableRow({ node, row, index, columns, numbered, opens, over, locale, re
   const acts = useShown(node.row ? [node.row] : [], row).length > 0;
   const go = opens !== null && !acts;
   const own = reorder.rowProps(index);
+  // Round 5 (critic 2, item 10): its "You" tag after its name: the first column of people, else of words, else the first.
+  const youAt = !lit ? -1 : [columns.findIndex(column => column.avatar), columns.findIndex(isTextColumn), 0].find(at => at >= 0)!;
   // Kit 5: the viewer's own row (`highlight`) is lit, and is the list's current one for a screen reader.
   return <tr role="row" {...own} className={cn(opens && "is-opens", lit && "is-lit", own.className)} aria-current={lit || undefined} onClick={press}>
     {reorder.on ? <td role="cell" className="dash-grip-cell dash-pin">{reorder.grip(index)}</td> : null}
@@ -1386,6 +1425,7 @@ function TableRow({ node, row, index, columns, numbered, opens, over, locale, re
         {/* The first cell's words are the row's button for the keyboard; a link there gets a hidden one beside it. */}
         {opens && at === 0 && !column.channel ? <button type="button" className="dash-open"><Cell column={column} row={row} locale={locale} first /></button>
           : <>{<Cell column={column} row={row} locale={locale} first={at === 0} />}{opens && at === 0 ? <button type="button" className="dash-open sr-only">{t("Open")}</button> : null}</>}
+        {at === youAt ? <YouTag /> : null}
       </td>;
     })}
     {node.row && acts ? <td role="cell" className={cn("dash-table-act", pinRight && "dash-pin-right")}><PlaceContext.Provider value="row"><NodeView node={node.row} scope={{ row }} /></PlaceContext.Provider></td>
@@ -1457,10 +1497,12 @@ function RowItem({ template, row, shape, opens, over, reorder, at: index, lit = 
   return <li {...own} className={cn("dash-item", message && "dash-msg", opens && "is-opens", message && go && "is-go", end && "has-end", !shown.some(isQuote) && "is-short", titled && template && isFold(template) && "has-fold", lit && "is-lit", own.className)}
     aria-current={lit || undefined} onClick={press}>
     {reorder.grip(index)}
-    {!template ? null
-      : titled ? (shown.length ? <>{<NodeView node={template} scope={scope} />}{opens ? <OpenHidden /> : null}{go ? <Chevron /> : null}</> : null)
-        : message ? <MessageRow parts={shown} written={parts} row={row} shape={shape} draw={draw} opener={opener} go={go} />
-          : <PlainRow parts={shown} written={parts} row={row} draw={draw} opener={opener} go={go} />}
+    <LitRowContext.Provider value={lit}>
+      {!template ? null
+        : titled ? (shown.length ? <>{<NodeView node={template} scope={scope} />}{lit ? <YouTag /> : null}{opens ? <OpenHidden /> : null}{go ? <Chevron /> : null}</> : null)
+          : message ? <MessageRow parts={shown} written={parts} row={row} shape={shape} draw={draw} opener={opener} go={go} />
+            : <PlainRow parts={shown} written={parts} row={row} draw={draw} opener={opener} go={go} />}
+    </LitRowContext.Provider>
   </li>;
 }
 

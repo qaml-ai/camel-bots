@@ -1,4 +1,4 @@
-import { createContext, Fragment, type ReactNode } from "react";
+import { createContext, Fragment, useContext, type ReactNode } from "react";
 import { ChevronRight } from "lucide-react";
 import { isPageNode, resolveProps, resolveValue, type PageFormat, type PageNode, type PageResolver } from "@shared/pages";
 import { cn } from "@/lib/utils";
@@ -269,10 +269,22 @@ function Head({ person, row, opener }: { person: PageNode; row?: unknown; opener
   const { ready, at } = useWords(person, { row });
   const p = ready ? resolveProps(person, at) : {};
   const name = plain(p.name ?? "") || "—";
+  const you = useContext(LitRowContext);
   return <div className="dash-msg-head">
     <MessageName name={ready ? name : "…"} opener={opener} />
+    {you ? <YouTag /> : null}
     {person.p?.time !== undefined && ready ? <PersonTime value={p.time} /> : null}
   </div>;
+}
+
+/**
+ * Round 5 (critic 2, item 10): the viewer's own row (`highlight`) says so in words, not by its colour alone: a small
+ * "You" tag after its name. A row's parts read whether they are in it.
+ */
+export const LitRowContext = createContext(false);
+export function YouTag() {
+  const { t } = usePageHost();
+  return <span className="dash-you">{t("You")}</span>;
 }
 
 /** The picture of a message, in its column. */
@@ -320,8 +332,9 @@ export function PlainRow({ parts, written = parts, row, draw, opener, go }: { pa
   const words = parts.filter(part => !last.includes(part));
   const end = ends.length ? <div className="dash-btns dash-row-end">{ends.map(button => <Fragment key={key(button)}>{draw(button, key(button))}</Fragment>)}</div> : null;
   const tags = words.filter(part => part.t === "Tag");
+  const you = useContext(LitRowContext);
   // A row with neither: its parts as they always stood, with the two "follow each other" rules.
-  if (!tags.length && !opener) return <><div className="dash-row"><Flow parts={words} written={written} row={row} draw={draw} /></div>{end}</>;
+  if (!tags.length && !opener && !you) return <><div className="dash-row"><Flow parts={words} written={written} row={row} draw={draw} /></div>{end}</>;
   const rest = words.filter(part => part.t !== "Tag");
   const [first, ...after] = rest;
   // A spoiler's words are a button of their own, so a row that opens a window gets a hidden button for the keyboard.
@@ -332,7 +345,7 @@ export function PlainRow({ parts, written = parts, row, draw, opener, go }: { pa
   return <>
     <div className="dash-row-body">
       {first || tags.length ? <div className="dash-row-first">
-        <div className="dash-row-lead">{lead}</div>
+        <div className="dash-row-lead">{lead}{you ? <YouTag /> : null}</div>
         {tags.length ? <div className="dash-row-tags">{tags.map(tag => <Fragment key={key(tag)}>{draw(tag, key(tag))}</Fragment>)}</div> : null}
       </div> : null}
       <Flow parts={after} written={written} row={row} draw={draw} />

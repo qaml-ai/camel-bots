@@ -24,6 +24,11 @@ import { expect, type Locator, type Page, test } from "@playwright/test";
  * cell, a shop's cards with whole tags. A phone's pictures are a touch screen's (`hasTouch`): no hover.
  * Round 4 (the lead's): a Discord section's button goes under its words, the section's width, when the words would
  * have under 200px beside it.
+ * Round 5 (critic 2, the kit 4 regressions, the probe): a phone footer's main button on its own line and the others
+ * on one line under it, Delete last; toasts centred on the content column and clear of controls where they can be;
+ * done buttons keep their words; the unsaved bar docked; a window's two-column table under its facts; the lit row's
+ * "You"; each shot scrolled to its own subject (31, 32, 41, 42, 71 and 82 were the same pictures as 30, 40, 43 and
+ * 81 at desktop widths).
  * Run with `SHOTS=1 npx playwright test --project=screenshots e2e/dashboard-kit5-screenshots.spec.ts`.
  */
 
@@ -143,6 +148,17 @@ async function toastClear(page: Page, words: string, what: Locator) {
   }, { timeout: 5000 }).toBe(true);
 }
 
+/** Round 5: `at` brought to the top (or middle) of what scrolls, so a shot shows its own subject even when it was in view. */
+const scrollTo = (at: Locator, block: "start" | "center" = "start") => at.evaluate((el, where) => {
+  (el as HTMLElement).style.scrollMarginTop = "16px";
+  el.scrollIntoView({ block: where as ScrollLogicalPosition });
+}, block);
+/** Round 5 (critic 2, item 2): a button that shows its check keeps its words, seen. */
+const doneWithWords = (button: Locator) => button.evaluate(at => {
+  const words = [...at.querySelectorAll(":scope > span")].find(one => (one.textContent ?? "").trim());
+  return at.querySelector(".dash-btn-done") !== null && words !== undefined && getComputedStyle(words).opacity === "1";
+});
+
 /** A list row's own button (its words), not its handle ("Move …"). */
 const rowButton = (at: Locator, words: string) => at.locator(".dash-open", { hasText: words });
 
@@ -181,13 +197,21 @@ for (const lang of ["en", "fr", "ja"] as const) {
         await expect(ask).toContainText("It goes to everyone in #announcements.");
         await expect(ask.getByRole("button", { name: "Post it now" })).toBeVisible();
         await still(ask);
+        // Round 5 (critic 2, item 9): on a computer its buttons keep their own widths, packed right.
+        if (!phone) {
+          const [cancel, act, foot] = await Promise.all([ask.getByRole("button", { name: say(lang, "Cancel") }).boundingBox(), ask.getByRole("button", { name: "Post it now" }).boundingBox(), ask.locator(".dash-modal-foot").boundingBox()]);
+          expect(Math.abs(act!.x + act!.width - (foot!.x + foot!.width))).toBeLessThan(1);
+          expect(cancel!.x).toBeGreaterThan(foot!.x + 40);
+        }
         await shot("03-submit-confirm");
         await ask.getByRole("button", { name: "Post it now" }).click();
         await done(page, "Posted in #announcements.");
-        await expect(ask).toHaveCount(0);
-        // It worked: the form starts again (it doesn't keep), the check on the button pressed.
-        await expect(announce.getByLabel("Title", { exact: true })).toHaveValue("");
+        // It worked: the check on the button pressed (read first: it shows for 2 seconds), its words beside it; the
+        // form starts again (it doesn't keep).
         await expect(announce.getByRole("button", { name: "Post it now" }).locator(".dash-btn-done")).toBeVisible();
+        expect(await doneWithWords(announce.getByRole("button", { name: "Post it now" }))).toBe(true);
+        await expect(ask).toHaveCount(0);
+        await expect(announce.getByLabel("Title", { exact: true })).toHaveValue("");
         // Round 3: the toast is clear of the buttons pressed.
         await toastClear(page, "Posted in #announcements.", announce.locator(".dash-form-acts"));
         await shot("04-submit-done");
@@ -231,11 +255,18 @@ for (const lang of ["en", "fr", "ja"] as const) {
         await expect(foot.getByRole("button")).toHaveText(["Delete panel", "Save and post", "Save"]);
         await expect(dialog.locator(".dash-window-body").getByRole("button", { name: "Save", exact: true })).toHaveCount(0);
         expect(await wholeButtons(foot)).toEqual([]);
-        // Round 3: on a phone, three buttons that can't share the line with 16px at their sides stack, Save on top.
+        // Round 5 (critic 2, item 3): on a phone, three buttons that can't share the line with 16px at their sides
+        // leave it compactly: Save alone on top, the footer's width; the others on one line under it, Delete last.
         if (phone) {
           await expect(foot).toHaveAttribute("data-stack", "");
-          const [save, del] = await Promise.all([foot.getByRole("button", { name: "Save", exact: true }).boundingBox(), foot.getByRole("button", { name: "Delete panel" }).boundingBox()]);
-          expect(save!.y).toBeLessThan(del!.y);
+          const [save, post, del, all] = await Promise.all([foot.getByRole("button", { name: "Save", exact: true }).boundingBox(), foot.getByRole("button", { name: "Save and post" }).boundingBox(),
+            foot.getByRole("button", { name: "Delete panel" }).boundingBox(), foot.boundingBox()]);
+          expect(save!.y).toBeLessThan(post!.y);
+          expect(Math.abs(post!.y - del!.y)).toBeLessThan(1);
+          expect(del!.x).toBeGreaterThan(post!.x);
+          expect(save!.width).toBeGreaterThan(all!.width - 40);
+          expect(save!.height).toBeLessThan(41);
+          expect(all!.height).toBeLessThan(130);
         }
         if (!phone) {
           const [del, post] = await Promise.all([foot.getByRole("button", { name: "Delete panel" }).boundingBox(), foot.getByRole("button", { name: "Save and post" }).boundingBox()]);
@@ -261,6 +292,7 @@ for (const lang of ["en", "fr", "ja"] as const) {
         await foot.getByRole("button", { name: "Save and post" }).click();
         await done(page, "Saved and posted in #roles.");
         await expect(foot.getByRole("button", { name: "Save and post" }).locator(".dash-btn-done")).toBeVisible();
+        expect(await doneWithWords(foot.getByRole("button", { name: "Save and post" }))).toBe(true);
         await expect(bar).toHaveCount(0);
         await expect(dialog.getByLabel("Title", { exact: true })).toHaveValue("Pick a colour role");
         await toastClear(page, "Saved and posted in #roles.", foot);
@@ -358,20 +390,28 @@ for (const lang of ["en", "fr", "ja"] as const) {
         await expect(card.locator(".dash-form-preview-note")).toHaveCount(0);
         await card.locator(".dash-dcm-embed").scrollIntoViewIfNeeded();
         await shot("30-card");
-        await card.locator(".dash-picture").scrollIntoViewIfNeeded();
+        await scrollTo(card.locator(".dash-picture"));
         await shot("31-card-picture");
 
         // The goodbye card's banner is empty: the drop area, and the link to the server's pictures.
         const bye = page.locator(".dash-form").nth(1);
         const drop = bye.locator(".dash-picture-drop");
         await expect(drop).toBeVisible();
-        await drop.scrollIntoViewIfNeeded();
+        await scrollTo(drop, "center");
+        // On a computer the page may not scroll between 31 and 32: the pointer over the drop area lights it.
+        if (!phone) await drop.hover();
         await shot("32-picture-empty");
         await bye.getByRole("button", { name: say(lang, "or pick one this server has") }).click();
         const menu = page.locator(".dash-picture-menu");
         await expect(menu.locator(".dash-picture-count")).toHaveText(say(lang, "{used} of {max}", { used: "11", max: "50" }));
         await expect(menu.locator(".dash-picture-tile img").first()).toBeVisible();
         await still(menu);
+        // Round 5 (critic 2, item 5): 16px from a phone's edges.
+        if (phone) {
+          const box = await menu.boundingBox();
+          expect(box!.x).toBeGreaterThanOrEqual(15.5);
+          expect(box!.x + box!.width).toBeLessThanOrEqual(width - 15.5);
+        }
         await shot("33-picture-list");
         // A picture's bin asks first, in the list itself.
         await menu.locator(".dash-picture-tile").nth(2).hover();
@@ -429,20 +469,22 @@ for (const lang of ["en", "fr", "ja"] as const) {
         const lit = page.locator("tr.is-lit");
         await expect(lit).toHaveCount(1);
         await expect(lit).toHaveAttribute("aria-current", "true");
-        await lit.scrollIntoViewIfNeeded();
+        // Round 5 (critic 2, item 10): it says "You" in words too.
+        await expect(lit.locator(".dash-you")).toHaveText(say(lang, "You"));
+        await scrollTo(page.getByRole("region", { name: "Leaderboard" }));
         await shot("41-leaderboard");
         // Times on the server's clock, named after the column's label.
         const posts = page.locator(".dash-table").nth(1);
         await expect(posts.locator("th").nth(1)).toContainText("·");
-        await posts.scrollIntoViewIfNeeded();
+        await scrollTo(posts);
         await shot("42-zones");
         // A row whose channel is gone: its switch faded, and pressing it does nothing.
         await expect(posts.locator('tbody tr').nth(2).getByRole("switch")).toBeDisabled();
         const log = page.locator(".dash-listbox").first();
-        await log.scrollIntoViewIfNeeded();
+        await scrollTo(log);
         await shot("43-log");
         const xp = page.locator(".dash-form").filter({ has: page.locator('input[type="number"]') });
-        await xp.scrollIntoViewIfNeeded();
+        await scrollTo(xp);
         const box = await xp.locator('input[type="number"]').first().boundingBox();
         expect(box!.width).toBeLessThanOrEqual(121);
         await shot("44-xp");
@@ -451,6 +493,9 @@ for (const lang of ["en", "fr", "ja"] as const) {
         await expect(dialog.locator(".dash-table")).toBeVisible();
         await still(dialog);
         await shot("45-ticket-window");
+        // Round 5 (critic 2, item 6): the answers start where the facts' values do.
+        const [fact, answer] = await Promise.all([dialog.locator(".dash-fact-value").first().boundingBox(), dialog.locator(".dash-table tbody td").nth(1).locator(".dash-cell-text").boundingBox()]);
+        expect.soft(Math.abs(fact!.x - answer!.x), `facts at ${fact!.x}, answers at ${answer!.x}`).toBeLessThan(1.5);
       });
 
       test(`kit 5 r2 test form: a live Tag and Text after typing, ${lang} ${width}`, async ({ page }) => {
@@ -513,12 +558,19 @@ for (const lang of ["en", "fr", "ja"] as const) {
         await shot("70-rolls");
         await open(page, "k5-board", lang, width, ".dash-table");
         const log = page.locator(".dash-listbox").first();
-        await log.scrollIntoViewIfNeeded();
+        // Round 5: a choice picked in the filter, so the shot isn't 43's: the closed filter shows it, the log follows.
+        await log.locator(".dash-filter").click();
+        await page.getByRole("option", { name: "Bad words" }).click();
+        await expect(log.locator(".dash-filter")).toContainText("Bad words");
+        await expect(log.locator(".dash-table tbody tr")).toHaveCount(1);
+        await scrollTo(log);
         await shot("71-filter");
         await page.getByRole("button", { name: /ticket-0412/ }).click();
         const dialog = page.getByRole("dialog");
         await expect(dialog.locator(".dash-table")).toBeVisible();
         await still(dialog);
+        // Round 5: scrolled to its end, its questions and answers, so the shot isn't 45's.
+        await dialog.locator(".dash-window-body").evaluate(el => { el.scrollTop = el.scrollHeight; });
         await shot("72-facts");
       });
 
@@ -530,7 +582,7 @@ for (const lang of ["en", "fr", "ja"] as const) {
         await open(page, "k5-test", lang, width, ".dash-form-preview .dash-dcm-section");
         const alert = page.locator(".dash-form").filter({ has: page.locator(".dash-dcm-section") });
         // A section's words keep at least their longest word's width: none is split inside.
-        const words = alert.locator(".dash-dcm-section-text");
+        const words = alert.locator(".dash-dcm-section-text").first();
         const [text, longest] = await words.evaluate(at => {
           const range = document.createRange();
           let most = 0;
@@ -558,12 +610,21 @@ for (const lang of ["en", "fr", "ja"] as const) {
         });
         expect(placed.beside ? placed.text >= 199.5 : placed.under && placed.full).toBe(true);
         if (phone) expect(placed.beside).toBe(false);
+        // Round 5: where a button fits beside 200px of words (the watch party's "Join" at 1440 and 1920), it stays
+        // there at its own width.
+        if (width >= 1440) {
+          const join = await alert.locator(".dash-form-preview .dash-dcm-section.has-button").nth(1).evaluate(at => {
+            const button = at.querySelector(".dash-dcm-btn")!.getBoundingClientRect(), text = at.querySelector(".dash-dcm-section-text")!.getBoundingClientRect();
+            return { beside: button.top < text.bottom - 0.5, narrow: button.width < 120 };
+          });
+          expect(join).toEqual({ beside: true, narrow: true });
+        }
         await alert.locator(".dash-form-preview").scrollIntoViewIfNeeded();
         await shot("80-alert-preview");
 
         await open(page, "k5-board", lang, width, ".dash-table");
         const roles = page.locator(".dash-table-wrap").filter({ hasText: "Members" }).last();
-        await roles.scrollIntoViewIfNeeded();
+        await scrollTo(roles, "center");
         // The long role is cut with "…" inside its cell, never over the next column.
         const cut = await roles.locator("td .dash-cell-text").evaluateAll(all => all.filter(one => one.querySelector(".dash-dcm-mention")).map(one => {
           const cell = one.closest("td")!.getBoundingClientRect(), box = one.getBoundingClientRect();
@@ -573,7 +634,7 @@ for (const lang of ["en", "fr", "ja"] as const) {
         expect(cut.every(Boolean)).toBe(true);
         await shot("81-role-cell");
         const shop = page.locator(".dash-list.dash-cards").last();
-        await shop.scrollIntoViewIfNeeded();
+        await scrollTo(shop);
         // Every price tag whole, and each card's name at its left edge.
         expect(await shop.locator(".dash-tag").evaluateAll(all => all.filter(one => one.scrollWidth > one.clientWidth + 1).map(one => one.textContent))).toEqual([]);
         const lefts = await shop.locator(":scope > .dash-item").evaluateAll(all => all.map(card => {

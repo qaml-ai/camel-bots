@@ -8,12 +8,18 @@ import type { ExternalToast } from "sonner";
  * - the row of buttons the press came from: a Form's buttons, a window's footer, a row's buttons, or the button
  *   itself. The one a call names (`near`), else the last one pressed with a pointer or a key, else the focused one;
  *   never one in a confirm, which closes as its call ends.
+ * Round 5 (critic 2, item 1): it is centred on the content column (the page's, or the top window's), not the screen
+ * (`--dash-toast-x`), and kept clear of the controls near where it lands where it can be: in the column's middle, else
+ * at its right or left end, at the bottom, else just over the controls in its way, never higher than the screen's lower
+ * half. With no clear place there it stays where the rules above put it.
  * Measured as the toast shows, and again two frames later, once a window or confirm the call closed has gone. The
  * lift goes when the last lifted toast has.
  */
 
 /** About as tall as a toast with a title and a line under it, and the room left between it and what it clears. */
 const TOAST_HEIGHT = 76, GAP = 8;
+/** The toast's width (sonner's 356px), and the most of the screen's height it may climb to keep clear of controls. */
+const TOAST_WIDTH = 356, REACH = 0.55;
 /** The toaster's own margin at the bottom of the screen: sonner's 24px, 16px on a phone (up to 600px wide). */
 const offsetOf = (width: number) => (width <= 600 ? 16 : 24);
 
@@ -37,7 +43,7 @@ const usable = (at: Element | null | undefined): at is Element =>
 export function toastObstacles(near?: Element | null): Element[] {
   const out: Element[] = [];
   const top = [...document.querySelectorAll<HTMLElement>(".dash-window:not(.is-under)")].at(-1);
-  if (top) out.push(...top.querySelectorAll(".dash-window-foot, .dash-window-body .dash-save-box"));
+  if (top) out.push(...top.querySelectorAll(".dash-window-foot, .dash-window-dock .dash-save-box"));
   const at = [near, pressed, document.activeElement].find(usable);
   if (at) out.push(rowOf(at));
   return out;
@@ -64,12 +70,56 @@ export function toastClearance(obstacles: readonly Element[], view: Pick<Window,
   return moved ? Math.max(0, Math.min(bottom, height - TOAST_HEIGHT - 16)) : 0;
 }
 
+/** Where a toast lands: its bottom's lift from the screen's bottom (0: sonner's own place) and its middle, across. */
+export interface ToastSpot { lift: number; x: number | null }
+type Box = Pick<DOMRect, "top" | "bottom" | "left" | "right" | "width" | "height">;
+/**
+ * Round 5 (critic 2, item 1): where a toast lands. `obstacles` must stay clear (`toastClearance`); `controls` are kept
+ * clear where they can be; `column` is what it is centred on (the page's content column or the top window), none on a
+ * phone, where the toaster is the screen's width. Each height from the lowest the obstacles allow, then just over the
+ * controls in the way, up to the screen's lower half; at each, the column's middle, then its right and its left end.
+ */
+export function toastSpot(obstacles: readonly Element[], controls: readonly Element[], column: Pick<Box, "left" | "right"> | null, view: Pick<Window, "innerHeight" | "innerWidth"> = window): ToastSpot {
+  const height = view.innerHeight, width = view.innerWidth, offset = offsetOf(width);
+  const phone = width <= 600;
+  const base = toastClearance(obstacles, view);
+  const middle = column && !phone ? Math.min(Math.max((column.left + column.right) / 2, TOAST_WIDTH / 2 + 8), width - TOAST_WIDTH / 2 - 8) : null;
+  const xs: Array<number | null> = middle === null ? [null] : [middle];
+  if (middle !== null && column && column.right - column.left > TOAST_WIDTH + 32) xs.push(column.right - 16 - TOAST_WIDTH / 2, column.left + 16 + TOAST_WIDTH / 2);
+  const span = (x: number | null): [number, number] => (x === null ? (phone ? [16, width - 16] : [width / 2 - TOAST_WIDTH / 2, width / 2 + TOAST_WIDTH / 2]) : [x - TOAST_WIDTH / 2, x + TOAST_WIDTH / 2]);
+  const boxes: Box[] = controls.map(one => one.getBoundingClientRect()).filter(box => box.width > 1 && box.height > 1 && box.bottom > 0 && box.top < height);
+  const inWay = (bottom: number, x: number | null) => {
+    const [left, right] = span(x), top = height - bottom - TOAST_HEIGHT;
+    return boxes.filter(box => box.right > left - GAP && box.left < right + GAP && box.bottom > top - GAP && box.top < height - bottom + GAP);
+  };
+  for (let bottom = base || offset; height - bottom - TOAST_HEIGHT >= height * (1 - REACH);) {
+    for (const x of xs) if (!inWay(bottom, x).length) return { lift: bottom === offset && !base ? 0 : bottom, x };
+    const next = Math.max(...inWay(bottom, xs[0]!).map(box => height - box.top + GAP));
+    if (!(next > bottom)) break;
+    bottom = next;
+  }
+  return { lift: base, x: middle };
+}
+
+/** The controls a toast keeps clear of where it can: those in the top window, else those on the page. */
+const CONTROLS = "input, textarea, select, button, a[href], [role='switch'], [role='combobox'], [role='slider']";
+export function toastControls(near?: Element | null): { controls: Element[]; column: Box | null } {
+  const top = [...document.querySelectorAll<HTMLElement>(".dash-window:not(.is-under)")].at(-1);
+  if (top) return { controls: [...top.querySelectorAll(CONTROLS)], column: top.getBoundingClientRect() };
+  const from = [near, pressed, document.activeElement].find(usable);
+  const frame = from?.closest(".dash-frame") ?? document.querySelector(".dash-frame");
+  const page = frame?.querySelector<HTMLElement>(".dash-main .dash-page") ?? frame?.querySelector<HTMLElement>(".dash-main");
+  return { controls: page ? [...page.querySelectorAll(CONTROLS)] : [], column: page?.getBoundingClientRect() ?? null };
+}
+
 const live = new Set<string>();
-let lifted = 0, made = 0;
+let lifted = 0, made = 0, across: number | null = null;
 function apply() {
   const root = document.documentElement.style;
   if (lifted > 0) root.setProperty("--dash-toast-clear", `${Math.round(lifted)}px`);
   else root.removeProperty("--dash-toast-clear");
+  if (across !== null && live.size) root.setProperty("--dash-toast-x", `${Math.round(across)}px`);
+  else root.removeProperty("--dash-toast-x");
 }
 
 /**
@@ -81,9 +131,11 @@ export function toastPlace(near?: Element | null): Pick<ExternalToast, "id" | "o
   if (typeof document === "undefined" || typeof window === "undefined") return { id };
   const measure = () => {
     if (!live.has(id)) return;
-    const clear = toastClearance(toastObstacles(near));
+    const { controls, column } = toastControls(near);
+    const spot = toastSpot(toastObstacles(near), controls, column);
     // With another lifted toast still up, the higher of the two lifts.
-    lifted = live.size > 1 ? Math.max(lifted, clear) : clear;
+    lifted = live.size > 1 ? Math.max(lifted, spot.lift) : spot.lift;
+    across = spot.x;
     apply();
   };
   live.add(id);
@@ -93,6 +145,7 @@ export function toastPlace(near?: Element | null): Pick<ExternalToast, "id" | "o
     live.delete(id);
     if (live.size) return;
     lifted = 0;
+    across = null;
     apply();
   };
   return { id, onDismiss: gone, onAutoClose: gone };

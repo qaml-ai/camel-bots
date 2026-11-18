@@ -437,8 +437,10 @@ describe("kit 4 forms, critic round 2", () => {
     const sizes = [spec({ type: "text", max: 45 }), spec({ type: "select", choices: [{ label: "Short", value: "s" }, { label: "Long", value: "l" }] }), spec({ type: "text" }), spec({ type: "boolean" })].map(field => cellSize(field));
     expect(rowLayout(sizes, 900)).toEqual({ across: true, compact: false });
     expect(rowLayout(sizes, 500)).toEqual({ across: false, compact: false });
-    // 176px of words (no `max`) don't fit beside the grip and the bin in 280px: they take the row's width.
+    // 176px of words (no `max`) don't fit beside the grip and the bin in 280px: they take the row's width. Round 5:
+    // nor does a box of words that would have under 270px there (a phone's list, 324px).
     expect(rowLayout(sizes, 280)).toEqual({ across: false, compact: true });
+    expect(rowLayout(sizes, 324)).toEqual({ across: false, compact: true });
     // Measured before it is drawn: stacked, nothing decided.
     expect(rowLayout(sizes, 0)).toEqual({ across: false, compact: false });
   });

@@ -461,6 +461,8 @@ export function kit5Data(name: string, args: Record<string, unknown>): { value: 
         { type: "container", accentColor: 0x9146ff, components: [
           { type: "section", text: ["### 🔴 Ari After Hours is live", "**Your stream title**\n🎮 Just Chatting"], accessory: { type: "button", style: "link", label: "Watch on Twitch", url: "https://twitch.tv/ariafterhours" } },
           { type: "text", content: `-# Started <t:${Math.floor(Date.now() / 1000) - 7 * 60}:R>` },
+          // Round 5: a short button that fits beside 200px of words stays there, at its own width.
+          { type: "section", text: ["**Watch party**\nIn the stage channel"], accessory: { type: "button", style: "secondary", label: "Join", customId: "join" } },
           { type: "row", components: [{ type: "button", style: "secondary", label: "Notify me", emoji: "🔔", customId: "notify" }] },
         ] },
       ] }, mentions: { roles: { [PINGS]: { name: "Stream pings", color: 0x9b59b6 } } } };

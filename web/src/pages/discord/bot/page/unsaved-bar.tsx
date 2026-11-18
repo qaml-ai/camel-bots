@@ -30,13 +30,35 @@ const SHAKE: Keyframe[] = [0, -6, 6, -6, 6, -6, 6, 0].map(x => ({ transform: `tr
 const SHAKE_MS = 400;
 const HOLD_MS = 1000;
 
-/** The frame's place for the bar: the last thing in the page area, under everything given here. */
-export function UnsavedBarRoom({ children }: { children: ReactNode }) {
+/**
+ * The frame's place for the bar: the last thing in the page area, under everything given here. Round 5 (critic 2, the
+ * probe): `room`, a place drawn elsewhere, outside what scrolls (a window's, between its body and its footer; the
+ * page's, under the page area), so the bar is docked there and never lies over a field or a Form's own Save.
+ */
+export function UnsavedBarRoom({ children, room: given }: { children: ReactNode; room?: HTMLElement | null }) {
   const [room, setRoom] = useState<HTMLElement | null>(null);
+  if (given !== undefined) return <Room.Provider value={given}>{children}</Room.Provider>;
   return <Room.Provider value={room}>
     {children}
     <div ref={setRoom} className="dash-save-slot" />
   </Room.Provider>;
+}
+
+/**
+ * Round 5: a docked bar takes its height from what scrolls above it. What has the focus there (the field being typed
+ * in, near the bottom) is brought back into view above the bar, as the keyboard would bring it.
+ */
+function useKeepFocusInView(room: HTMLElement | null) {
+  useEffect(() => {
+    if (!room || typeof requestAnimationFrame === "undefined") return;
+    const frame = requestAnimationFrame(() => {
+      const focused = document.activeElement;
+      if (!(focused instanceof HTMLElement) || focused === document.body || room.contains(focused)) return;
+      const bar = room.getBoundingClientRect();
+      if (bar.height > 0 && focused.getBoundingClientRect().bottom > bar.top) focused.scrollIntoView({ block: "nearest" });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [room]);
 }
 
 export function UnsavedBar({ form, saving = false, waiting = false, save = true, alert, again, onReset }: {
@@ -58,6 +80,7 @@ export function UnsavedBar({ form, saving = false, waiting = false, save = true,
 }) {
   const { t } = useI18n();
   const room = useContext(Room);
+  useKeepFocusInView(room);
   // Presses held back before this bar was there are not its to show.
   const asked = useUnsavedAsked();
   const [first] = useState(asked);

@@ -215,10 +215,19 @@ describe("a window's footer holds its Form's buttons (spec 3)", () => {
     expect(inner.foot).toHaveLength(1);
     expect(windowLayout(one).form).toBe(one);
   });
-  it("not when another part comes after it, when there are two, or when it is in a titled Section", () => {
-    expect(windowLayout(content(form(), text("after"))).form).toBeUndefined();
+  it("wherever it is: with parts after it, in a titled Section (round 5, the probe); not when there are two", () => {
+    const after = form();
+    expect(windowLayout(content(after, text("after"))).form).toBe(after);
+    // The announcement's edit window: the Form, its last posts, then Delete: Save goes to the footer with Delete.
+    const edit = form();
+    const posts = node("Section", { title: lit("Last posts") }, [node("List", { of: data(0) }, undefined, { row: text("post") })]);
+    const layout = windowLayout(content(edit, posts, button("Delete announcement")));
+    expect(layout.form).toBe(edit);
+    expect(layout.foot).toHaveLength(1);
+    expect(layout.body).toEqual([edit, posts]);
+    const titled = form();
+    expect(windowLayout(content(text("a"), node("Section", { title: lit("Edit") }, [titled]))).form).toBe(titled);
     expect(windowLayout(content(form(), form())).form).toBeUndefined();
-    expect(windowLayout(content(text("a"), node("Section", { title: lit("Edit") }, [form()]))).form).toBeUndefined();
     // A form in a list's rows is the row's own: it doesn't count.
     const list = node("List", { of: data(0) }, undefined, { row: node("Form", { action: lit("note") }, [field({ name: "n", label: "N" })]) });
     const one = form();

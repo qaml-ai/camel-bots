@@ -18,7 +18,8 @@ import { landing as dragLanding, moved, useRowDrag } from "./row-drag";
  *   column, their labels on a line of their own over the rows, a hidden field keeping its column empty. Words grow;
  *   a choice, a number, a time or an emoji keeps its width (kit 5, round 3: `cellSize`, by what the rows hold).
  * - Else they stack: each with its label, wrapping to the next line when one has no room left for it, so none cuts
- *   its own words (long words, chips, a colour take a line of their own), a switch on its label's line, and a hidden
+ *   its own words (long words, chips, a colour take a line of their own), a switch on a line of its own with its
+ *   label, the switch at the row's end (round 5: as kit 4 drew it, so one list keeps one row layout), and a hidden
  *   field takes no room. The grip and the bin stay at the ends of the first line, beside the fields; only when a
  *   field can't have its width beside them do they go on a line of their own at the row's top (`compact`).
  * - Add puts a row at the end and the focus in its first field. At `max` it stays, faded, with "Up to 10." beside it.
@@ -122,8 +123,13 @@ export function contentWidth(field: FieldSpec, values: readonly unknown[], words
  */
 export const isSized = (fields: readonly FieldSpec[]) => fields.some(field => field.type === "text" && !field.multiple && !field.multiline && field.max !== undefined);
 
-/** The grip, the bin, the gaps between them and the fields, and the row's padding. */
-export const ROW_FRAME = 32 + 32 + 12 + 12 + 2 * 12 + 2;
+/**
+ * The grip, the bin, the gaps between them and the fields, and the row's padding. Round 5 (critic 2, the kit 4
+ * regressions): compact icon buttons, 24px wide as Discord's own, 8px from the fields, so the fields get back the
+ * width the two took.
+ */
+export const ROW_FRAME = 24 + 24 + 8 + 8 + 2 * 12 + 2;
+
 /** The fields' gap in a row. */
 const CELL_GAP = 12;
 /** Whether cells of these sizes fit side by side in a list `width` wide, the grip and the bin beside them. */
@@ -134,17 +140,39 @@ export const fitsAcross = (sizes: readonly CellSize[], width: number) => sizes.l
  * - `across`: side by side, each in its own column under the labels' line over the rows;
  * - else stacked: the cells wrap, each with its label, the grip and the bin on the first line's ends, beside its fields
  *   (no line of their own, so no row has a dead band);
- * - `compact`: only when a cell can't have its width beside the grip and the bin (a long question on a phone): they go
- *   on a line of their own at the row's top, and the fields get the row's width.
+ * - `compact`: when a cell can't have its width beside the grip and the bin (a long question on a phone), or the list
+ *   is narrower than 480px and holds a box of words (a reply or a question on a phone or in a half-width card, round
+ *   5): they go on a line of their own at the row's top, and the fields get the row's width, as kit 4 drew them.
  * `sizes`, each field's (`cellSize`), once the list is measured.
  */
 export interface RowLayout { across: boolean; compact: boolean; sizes?: Readonly<Record<string, CellSize>> }
 export function rowLayout(sizes: readonly CellSize[], width: number): Pick<RowLayout, "across" | "compact"> {
   if (width <= 0) return { across: false, compact: false };
   if (fitsAcross(sizes, width)) return { across: true, compact: false };
-  return { across: false, compact: sizes.some(size => size.basis > width - ROW_FRAME) };
+  const room = width - ROW_FRAME;
+  // Round 5 (critic 2, the kit 4 regressions): in a narrow list (a phone's, a half-width card's) a box of words takes
+  // the row's width, the grip and the bin on a line over it, as kit 4 drew it; choices and switches stay beside them.
+  return { across: false, compact: sizes.some(size => size.basis > room || ((size.line || size.grows) && width < COMPACT_UNDER)) };
 }
-/** Under this much list, a row's grip and bin are drawn for a finger's room in a compact row (kept for the CSS's step). */
+/**
+ * Round 5: whether a press (a pointer down) is going on. A press on a button outside the list takes the focus from it
+ * at once; measured then, the rows could be drawn anew between the press and its release and move the button from
+ * under it, so its click would be lost (Save pressed right after typing). The measure waits for the release.
+ */
+let pressing = false;
+if (typeof document !== "undefined") {
+  document.addEventListener("pointerdown", () => { pressing = true; }, true);
+  for (const end of ["pointerup", "pointercancel"]) document.addEventListener(end, () => { pressing = false; }, true);
+}
+/** Runs `then` now, or, during a press, once it has ended and its click has landed. */
+export function afterPress(then: () => void) {
+  if (!pressing || typeof document === "undefined") { then(); return; }
+  const ended = () => { document.removeEventListener("pointerup", ended, true); document.removeEventListener("pointercancel", ended, true); setTimeout(then, 0); };
+  document.addEventListener("pointerup", ended, true);
+  document.addEventListener("pointercancel", ended, true);
+}
+
+/** Under this much list, a row's boxes of words take its whole width, the grip and the bin on a line over them (kit 4's). */
 export const COMPACT_UNDER = 480;
 
 export function FieldListBlock({ list, rows, base, busy, problem, problemId, labelId, describedBy, onRows, newRow, cells }: {
@@ -242,7 +270,7 @@ export function FieldListBlock({ list, rows, base, busy, problem, problemId, lab
   const drag = useRowDrag({ body: box, frame: box, enabled: !busy && rows.length >= 2, onDrop: (_key, from, to) => move(from, to) });
 
   return <div ref={root} className="dash-flist" onFocus={() => { typing.current = true; }}
-    onBlur={event => { if (root.current?.contains(event.relatedTarget as Node | null)) return; typing.current = false; setSettled(old => old + 1); }}>
+    onBlur={event => { if (root.current?.contains(event.relatedTarget as Node | null)) return; afterPress(() => { typing.current = false; setSettled(old => old + 1); }); }}>
     {/* Side by side, the fields' labels on a line of their own, over the rows' columns (a screen reader hears each
         field's own label). */}
     {across && rows.length ? <div className="dash-flist-head" aria-hidden="true">

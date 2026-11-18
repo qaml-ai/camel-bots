@@ -376,10 +376,10 @@ describe("done words (docs/design/pages.md, Done words)", () => {
     expect(said).toEqual(["You need Ban Members."]);
     expect(toastError).not.toHaveBeenCalled();
   });
-  it("leave the button its size: its check takes the words' place, and the words stay its name", () => {
+  it("show a check before the words, which stay (round 5, critic 2: never a bare green box)", () => {
     const shown = renderToStaticMarkup(<Words busy={false} done>Save</Words>);
-    expect(shown).toContain('<span class="opacity-0">Save</span>');
-    expect(shown).toContain("dash-btn-done");
+    expect(shown).toMatch(/^<svg[^>]*dash-btn-done[^>]*>.*<\/svg><span>Save<\/span>$/);
+    expect(shown).not.toContain("opacity-0");
     expect(renderToStaticMarkup(<Words busy={false}>Save</Words>)).toBe("<span>Save</span>");
     // While a call runs, the dots, not the check.
     expect(renderToStaticMarkup(<Words busy done>Save</Words>)).not.toContain("dash-btn-done");

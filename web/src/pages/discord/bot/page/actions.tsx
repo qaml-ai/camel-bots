@@ -223,7 +223,7 @@ export function ConfirmWindow({ title, text, hidden, body, problem, action, canc
   const setBox = useCallback((element: HTMLDivElement | null) => { box.current = element; hold(element); }, [hold]);
   return <AlertDialog open onOpenChange={open => { if (!open) leave(); }}>
     <AlertDialogPortal>
-      <AlertDialogOverlay className={cn("dash-dim bg-black/70", stacked && "is-stacked")} />
+      <AlertDialogOverlay className={cn("dash-dim bg-black/85", stacked && "is-stacked")} />
       <AlertDialogPrimitive.Content ref={setBox} className="dash-modal duration-200 data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:zoom-in-95"
         // Read before the dialog moves focus to Cancel (ours runs first). With fields and a mouse, the first one has it.
         onOpenAutoFocus={event => {
@@ -362,14 +362,15 @@ const RED_WORDS = `${GREY} text-dc-red-soft`;
 /**
  * A button's words. While its call runs they give way to Discord's three dots: the button keeps its fill, its width
  * and its name, so nothing beside it moves. The button is marked busy, not disabled, so it does not turn grey. The
- * button itself has to be `relative`. Kit 3: `done`, a check takes their place for a moment the same way (the
- * button turns green with DONE_FILL), and the words stay its name for a screen reader.
+ * button itself has to be `relative`. Kit 3: `done`, for a moment the button turns green with DONE_FILL and a check
+ * comes before its words. Round 5 (critic 2, item 2): the words stay, as Discord's "Copied!" keeps its word, so which
+ * button finished never depends on remembering where the press was; the check is drawn, the name is the same.
  */
 export function Words({ busy, done = false, children }: { busy: boolean; done?: boolean; children: string }) {
   return <>
-    <span className={busy || done ? "opacity-0" : undefined}>{children}</span>
-    {busy ? <span className="absolute inset-0 grid place-items-center"><Dots /></span>
-      : done ? <span className="dash-btn-done absolute inset-0 grid place-items-center"><Check aria-hidden="true" /></span> : null}
+    {done && !busy ? <Check aria-hidden="true" className="dash-btn-done" /> : null}
+    <span className={busy ? "opacity-0" : undefined}>{children}</span>
+    {busy ? <span className="absolute inset-0 grid place-items-center"><Dots /></span> : null}
   </>;
 }
 /** A button's fill while it shows its check (kit 3): Discord's green, white words, a filled button's edge, at any tone. */
@@ -421,7 +422,7 @@ export function ActionButton({ node, at, method, label, args, confirm, tone, pla
   };
   const red = tone === "danger", calm = place === "row" || place === "foot";
   const button = <Button type="button" size={place === "page" || place === "card" ? "default" : "sm"} variant={red && !calm ? "danger" : "grey"}
-    className={cn(BTN, red ? (calm ? RED_WORDS : FILLED) : GREY, place === "foot" && "dash-foot-btn", place === "window" && "dash-window-btn", "self-start justify-self-start", action.busy && "pointer-events-none", mark.on && !action.busy && DONE_FILL)}
+    className={cn(BTN, red ? (calm ? RED_WORDS : FILLED) : GREY, place === "foot" && "dash-foot-btn", place === "foot" && red && "is-danger", place === "window" && "dash-window-btn", "self-start justify-self-start", action.busy && "pointer-events-none", mark.on && !action.busy && DONE_FILL)}
     disabled={disabled} aria-disabled={action.busy || undefined} aria-busy={action.busy || undefined} onClick={disabled ? undefined : click}>
     <Words busy={action.busy} done={mark.on}>{label}</Words>
   </Button>;
@@ -1178,10 +1179,12 @@ export function formButtons(node: PageNode, props: Record<string, unknown>, labe
 export const resetsAfter = (button: Pick<FormButton, "keep">, result: CallResult | null) => result?.outcome === "ok" && !button.keep;
 
 /**
- * Kit 5 (spec 3): a row's window whose content ends in its one Form (window.tsx, `windowLayout`) draws that Form's
- * buttons in its footer, on the right. `form` is that Form; `slot` is the footer's place for them.
+ * Kit 5 (spec 3): a row's window that holds one Form (window.tsx, `windowLayout`) draws that Form's buttons in its
+ * footer, on the right. `form` is that Form; `slot` is the footer's place for its Submits (on the line of the window's
+ * other buttons), `main` for its own button and the bot's no (round 5: on a phone with no room for one line, the main
+ * button has a line of its own over the others).
  */
-export const WindowFootContext = createContext<{ form?: PageNode; slot: HTMLElement | null }>({ slot: null });
+export const WindowFootContext = createContext<{ form?: PageNode; slot: HTMLElement | null; main?: HTMLElement | null }>({ slot: null });
 
 /**
  * `place` is where the form sits: by itself on the page it is its own card, in a section's card it lies flush, and
@@ -1385,7 +1388,7 @@ export function FormBlock({ node, at, props, place = "page", draw }: {
    */
   const drawButton = (button: FormButton) => {
     const calling = running === button.key, done = mark.on && marked === button.key && !busy;
-    const look = cn(BTN, button.primary && !flat ? FILLED : GREY, footed ? "dash-foot-btn" : button.primary && !flat && "dash-form-send", busy && "pointer-events-none", done && DONE_FILL);
+    const look = cn(BTN, button.primary && !flat ? FILLED : GREY, footed ? "dash-foot-btn" : button.primary && !flat && "dash-form-send", footed && button.primary && "is-primary", busy && "pointer-events-none", done && DONE_FILL);
     const words = <Words busy={calling} done={done}>{button.label}</Words>;
     // The form's own button sends the form, from the window's footer too (`form`); a Submit is a button of its own.
     return button.primary
@@ -1405,7 +1408,8 @@ export function FormBlock({ node, at, props, place = "page", draw }: {
       {footed ? null : <div className="dash-form-foot">{acts}{problemLine}</div>}
     </> : <>{items}{footed ? null : <>{acts}{problemLine}</>}</>}
     {/* Spec 3: in the window's footer, the bot's no over the buttons, then the buttons, the form's own last. */}
-    {footed && foot.slot ? createPortal(<>{problemLine}{buttons.map(drawButton)}</>, foot.slot) : null}
+    {footed && foot.slot ? createPortal(<>{buttons.filter(button => !button.primary).map(drawButton)}</>, foot.slot) : null}
+    {footed && (foot.main ?? foot.slot) ? createPortal(<>{problemLine}{drawButton(own)}</>, (foot.main ?? foot.slot)!) : null}
     {asked?.confirm ? <Confirm question={asked.confirm} action={asked.label} tone="default" busy={running === asked.key} onCancel={() => setAsking(null)}
       onConfirm={() => void run(asked).then(ran => { if (ran) setAsking(null); }, () => setAsking(null))} /> : null}
     {dirty ? <UnsavedBar form={formId} saving={running === own.key} waiting={busy && running !== own.key} save={!footed} alert={refused ?? undefined} onReset={reset} /> : null}
