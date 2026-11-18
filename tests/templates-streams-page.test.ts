@@ -260,7 +260,7 @@ test("previews draw saved Twitch and YouTube messages, refuse member and foreign
   assert.match(firstText((await read(rig, "preview")).preview), new RegExp(`<@&${PING}>`));
 });
 
-test("real core problems append plain notice lines, suppress a live problem already explained by a row, and cost at most one channel read", options, async () => {
+test("real core problems come first in Needs a look, each with its channel, a live problem a row already explains is left out, and none asks Discord", options, async () => {
   const { rig, twitch } = await start();
   await seedServer(rig);
   await read(rig, "overview"); assert.deepEqual(rig.runs.at(-1)!.calls, []);
@@ -269,8 +269,8 @@ test("real core problems append plain notice lines, suppress a live problem alre
   ok(await rig.click("streams:test"));
   const withTest = await read(rig, "overview");
   // The server's own problems come first, each with the channel it is about.
-  assert.deepEqual(withTest.notices[0], { id: "problem:test", line: PAGE.postProblem("test", "no_permission"), ...(withTest.notices[0].channel_id ? { channel_id: ALERTS } : {}) });
-  assert.deepEqual(rig.runs.at(-1)!.calls.map(call => call.method), ["listChannels"]);
+  assert.deepEqual(withTest.notices[0], { id: "problem:test", line: PAGE.postProblem("test", "no_permission"), channel_id: ALERTS });
+  assert.deepEqual(rig.runs.at(-1)!.calls, []);
   assert.equal(withTest.trouble, 5); assert.equal(withTest.own_trouble, 4);
   rig.execIn(IDS.guildA, "delete from core_problems where purpose = 'test'");
   ok(await rig.click("streams:who", { values: [QUIET] }));
@@ -287,7 +287,7 @@ test("real core problems append plain notice lines, suppress a live problem alre
   rig.execIn(null, "delete from kv where key like ? and json_extract(value, '$.kind') = 'failed'", `${logPrefix(IDS.guildA)}%`);
   const withoutRow = await read(rig, "overview");
   assert.ok(withoutRow.notices.some((notice: Answer) => notice.line === PAGE.postProblem("live", "no_permission")));
-  assert.deepEqual(rig.runs.at(-1)!.calls.map(call => call.method), ["listChannels"]);
+  assert.deepEqual(rig.runs.at(-1)!.calls, []);
 });
 
 test("every handler keeps Discord markup and bare ids out of its plain text fields", options, async () => {

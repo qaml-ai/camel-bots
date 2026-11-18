@@ -177,8 +177,8 @@ four tabs.
 Everything is read from the shared store (`ctx.shared`), filtered by the page's server: `streams_channels` holds every
 server's rows, so a handler never uses `rowsFor`, `anyFollow`, `followedKeys`, `staleLive` or `knownName`. A row id is
 `platform:key` (`twitch:sam_plays`, `youtube:UC…`); one that isn't this server's reads "That channel isn't on the list
-any more.", as one that never existed. Data handlers make no Discord call of their own (`core.problems` reads the
-channel list once, only while a problem names a channel). Names, titles and games are Twitch's and YouTube's words:
+any more.", as one that never existed. Data handlers make no Discord call (`core.problems` gives each problem's channel
+as an id, which the page names). Names, titles and games are Twitch's and YouTube's words:
 cleaned of control and bidi characters, Discord markup and long ids, and cut. Avatars aren't sent (a page shows only
 Discord's pictures).
 

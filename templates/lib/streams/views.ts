@@ -259,7 +259,7 @@ export const PAGE = {
   /** One line per thing that needs a look: the notice box and the channel's window. */
   gone: (name: string) => `Twitch can't find ${name} any more. They may have changed their name. Add the new name, then remove this one.`,
   feedQuiet: (name: string, days: number) => `YouTube hasn't answered about ${name} for ${days <= 1 ? "a day" : `${days} days`}. The bot keeps trying.`,
-  failed: (name: string, why: string) => `${name}'s last alert didn't post. ${whyNot(why, "it")}`,
+  failed: (name: string, why: string) => `The last alert for ${name} didn't post. ${whyNot(why, "it")}`,
   /** A kind of post that isn't going out, as core keeps it (no one channel to name). */
   postProblem: (purpose: string, kind: string) => `${({
     live: "Live alerts aren't posting.", "member-live": "Members' live alerts aren't posting.", video: "New videos aren't posting.",
@@ -282,7 +282,7 @@ export const PAGE = {
   blockedLine: "Staff removed it. They can't link it again unless you add it back with Add channels.",
 
   /** Remove's window. */
-  removeLine: "Its alerts stop here. Alerts already posted stay up.",
+  removeLine: "Its alerts stop in this server. Other servers that follow it keep theirs.",
   removeMemberLine: "Their alerts stop, and they can't link it again here unless you add it back.",
 
   /** The channel window's Own message hint, by platform. */

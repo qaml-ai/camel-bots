@@ -23,15 +23,15 @@ export const DATA: Array<[string, Args]> = [["overview", {}], ["channels", { sco
 /**
  * The text channels these tests post in. The harness's test server lists none of its own (its `server.state` has no
  * channels), and the page's methods check a picked channel against the server's list, as the live server's would
- * hold it: so listChannels names these too, once, for every rig made after this file loads.
+ * hold it: so listChannels names these too, each in its own server, once, for every rig made after this file loads.
  */
-export const TEXT_CHANNELS: Readonly<Record<string, string>> = {
-  [IDS.general]: "general", [ALERTS]: "stream-alerts", [MEMBERS]: "member-streams", [OTHER_ALERTS]: "b-alerts", [OTHER_MEMBERS]: "b-members",
-};
+export const TEXT_CHANNELS: Readonly<Record<string, string>> = { [IDS.general]: "general", [ALERTS]: "stream-alerts", [MEMBERS]: "member-streams" };
+export const OTHER_TEXT_CHANNELS: Readonly<Record<string, string>> = { [OTHER_ALERTS]: "b-alerts", [OTHER_MEMBERS]: "b-members" };
 const listed = RecordingDiscordHost.prototype.listChannels;
 RecordingDiscordHost.prototype.listChannels = async function (this: RecordingDiscordHost, guild: string | null) {
   const found = await listed.call(this, guild);
-  const more = Object.entries(TEXT_CHANNELS).filter(([id]) => !found.some(channel => channel.id === id)).map(([id, name], i): ChannelInfo => ({
+  const own = guild === IDS.guildB ? OTHER_TEXT_CHANNELS : TEXT_CHANNELS;
+  const more = Object.entries(own).filter(([id]) => !found.some(channel => channel.id === id)).map(([id, name], i): ChannelInfo => ({
     id, guild: guild ?? IDS.guildA, name, type: "text", topic: null, category: null, slowmode: 0, nsfw: false, position: found.length + i, overwrites: [],
   }));
   return [...found, ...more];
@@ -94,14 +94,15 @@ export const logs = (rig: TemplateRig, guild: string = IDS.guildA): Array<LogEnt
   rig.queryIn<{ key: string; value: string }>(null, "select key, value from kv where key like ? order by key", `${logPrefix(guild)}%`)
     .map(row => ({ ...JSON.parse(row.value) as LogEntry, id: row.key.slice(logPrefix(guild).length) }));
 
-interface SeedOptions { now?: number; guild?: string; channel?: string; memberChannel?: string; pingRole?: string; namePrefix?: string }
+/** Kim's own ping role is `ownRole` (QUIET by default). */
+interface SeedOptions { now?: number; guild?: string; channel?: string; memberChannel?: string; pingRole?: string; ownRole?: string; namePrefix?: string }
 
 /** Twenty-five own channels, twelve members' channels (one blocked), and forty events across ten days. */
 export async function seedServer(rig: TemplateRig, guild: string = IDS.guildA, options: SeedOptions = {}) {
   guild = options.guild ?? guild;
   ok(await rig.command("help", {}, { guild }));
   const now = options.now ?? Date.now(), channel = options.channel ?? ALERTS, memberChannel = options.memberChannel ?? MEMBERS;
-  const pingRole = options.pingRole ?? PING, prefix = options.namePrefix ?? "";
+  const pingRole = options.pingRole ?? PING, ownRole = options.ownRole ?? QUIET, prefix = options.namePrefix ?? "";
   const name = (text: string) => prefix + text;
   const alert = (n: number) => String(800000000000000000n + BigInt(guild.slice(-3)) * 1000n + BigInt(n));
   const settings = { channel, pingRole, memberAdds: true, memberChannel, memberTopic: "Minecraft on our server" };
@@ -119,9 +120,9 @@ export async function seedServer(rig: TemplateRig, guild: string = IDS.guildA, o
     started_at: now - 2 * HOUR, title: "Ranked grind with viewers | !discord", game: "VALORANT", alert_id: alert(1), alert_channel: channel,
     alert_line: `<@&${pingRole}> **${name("Sam Plays")}** is live on Twitch!`, last_ping_at: now - 2 * HOUR });
   const kim = add({ platform: "twitch", key: "kimcooks", name: "Kim Cooks", started_at: now - DAY - 192 * 60_000, ended_at: now - DAY,
-    title: "Sunday pasta from scratch", game: "Food & Drink", post_channel: memberChannel, ping_role: QUIET,
+    title: "Sunday pasta from scratch", game: "Food & Drink", post_channel: memberChannel, ping_role: ownRole,
     message: "{ping} {name} is cooking! {title}", alert_id: alert(2), alert_channel: memberChannel,
-    alert_line: `<@&${QUIET}> ${name("Kim Cooks")} is cooking! Sunday pasta from scratch` });
+    alert_line: `<@&${ownRole}> ${name("Kim Cooks")} is cooking! Sunday pasta from scratch` });
   const lee = add({ platform: "twitch", key: "lee_builds", name: "Lee Builds", state: "gone" });
   const nova = add({ platform: "twitch", key: "nova_speedruns", name: "Nova Speedruns", started_at: now - 3 * DAY - 2 * HOUR,
     ended_at: now - 3 * DAY, title: "A new route through the mountain", game: "Celeste" });

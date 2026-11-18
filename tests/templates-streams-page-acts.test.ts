@@ -6,7 +6,7 @@ import { RecordingDiscordHost } from "../src/app/preview.ts";
 import { SETTINGS } from "../templates/lib/streams/settings.ts";
 import { logPrefix, LOG_KEEP, type LogEntry } from "../templates/lib/streams/history.ts";
 import {
-  addChannels, addRow, ALERTS, call, DAY, HOUR, IDS, kv, logEntry, logRows, logs, MEMBERS, ok, PAGE,
+  addChannels, addRow, ALERTS, call, DAY, HOUR, IDS, kv, logEntry, logRows, logs, MEMBERS, ok, OTHER_ALERTS, OTHER_MEMBERS, OTHER_PING, PAGE,
   pageBot, PING, pool, problems, putKv, QUIET, read, refused, rowFor, rows, seedServer, sent, sends, setStreams,
   setup, skip, streamsSettings, sweep, TemplateRig, UC, YT, YT_SHORTS, type Args, type Run,
 } from "./templates-streams-page-rig.ts";
@@ -227,13 +227,34 @@ test("Settings validates a channel's value and kind and rejects everyone and man
     return (await channels.call(this, guild)).map(channel => channel.id === IDS.general ? { ...channel, type: "voice" as const } : channel);
   });
   setStreams(bot.rig, { channel: ALERTS });
-  await no(bot.rig, "settings", { part: "alerts", streams_channel: IDS.general }, PAGE.pickChannel);
+  // core.checkSettingIn's words: the server's own channels the bot can see, of the setting's kinds, and its roles.
+  const inServer = (label: string, what: string) => `${label}: ${what}, or none.`;
+  const textChannel = "a channel of this server that the bot can see (text or announcement)";
+  await no(bot.rig, "settings", { part: "alerts", streams_channel: IDS.general }, inServer("Alerts channel", textChannel));
   await no(bot.rig, "settings", { part: "alerts", streams_ping_role: IDS.guildA }, PAGE.pickRole);
   const roles = RecordingDiscordHost.prototype.listRoles;
   t.mock.method(RecordingDiscordHost.prototype, "listRoles", async function(this: RecordingDiscordHost, guild: string) {
     return (await roles.call(this, guild)).map(role => role.id === QUIET ? { ...role, managed: true } : role);
   });
   await no(bot.rig, "settings", { part: "alerts", streams_ping_role: QUIET }, PAGE.pickRole);
+});
+
+test("another server's channel or role is refused by every method that takes one, and nothing is saved", options, async () => {
+  const bot = await start(); await base(bot); const { rig } = bot;
+  setStreams(rig, { channel: ALERTS, memberAdds: true, memberChannel: MEMBERS });
+  const inServer = (label: string, what: string) => `${label}: ${what}, or none.`;
+  const textChannel = "a channel of this server that the bot can see (text or announcement)";
+  // OTHER_ALERTS and OTHER_MEMBERS are guild B's text channels; OTHER_PING is no role of guild A's.
+  await no(rig, "settings", { part: "alerts", streams_channel: OTHER_ALERTS }, inServer("Alerts channel", textChannel));
+  await no(rig, "settings", { part: "alerts", streams_channel: ALERTS, streams_ping_role: OTHER_PING }, inServer("Ping role", "a role of this server"));
+  await no(rig, "settings", { part: "members", memberAdds: true, streams_member_channel: OTHER_MEMBERS }, inServer("Members' alerts channel", textChannel));
+  await no(rig, "settings", { part: "members", memberAdds: true, streams_member_channel: MEMBERS, streams_member_role: OTHER_PING }, inServer("Who may link their own", "a role of this server"));
+  bot.twitch.know("tess_tinkers", { name: "Tess Tinkers" });
+  await no(rig, "add", { links: "tess_tinkers", streams_where: OTHER_ALERTS }, PAGE.pickChannel);
+  await no(rig, "add", { links: "tess_tinkers", streams_ping: OTHER_PING }, PAGE.pickRole);
+  addRow(rig, { platform: "twitch", key: "sam_plays", name: "Sam Plays" });
+  await no(rig, "edit", { id: "twitch:sam_plays", streams_where: OTHER_ALERTS }, PAGE.pickChannel);
+  await no(rig, "edit", { id: "twitch:sam_plays", streams_ping: OTHER_PING }, PAGE.pickRole);
 });
 
 test("Edit previews Kim's next real alert and saves its destination, role and line, with clear refusals for rows it cannot edit", options, async () => {

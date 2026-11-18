@@ -16,9 +16,6 @@ const needs = ["manageServer"] as const;
 const DAY = 86_400_000;
 /** Lines the notice box shows; the rest of the channels' are "And n more in Channels." */
 const NOTICES = 6;
-/** One of core.problems' rows; `channel` is the id of the channel it is about, once core's next version gives it. */
-type CoreProblem = Awaited<ReturnType<StreamsCore["problems"]>>[number] & { channel?: string };
-type InServer = (guild: string, key: string, value: unknown) => Promise<{ ok: true; value: unknown } | { ok: false; words: string }>;
 type Args = Record<string, unknown>;
 type Entry = LogEntry & { id: string };
 type SettingKey = keyof typeof SETTINGS;
@@ -108,7 +105,6 @@ async function stateOf(ctx: Ctx, core: StreamsCore, guild: string) {
 
 async function overview(_args: Args, who: PageCaller, ctx: Ctx, core: StreamsCore) {
   const guild = who.guild.id, state = await stateOf(ctx, core, guild), { settings, rows, log } = state;
-  // core.problems reads Discord once, for channel names, only while a problem names a channel.
   const made = await joinRole(ctx, guild), problems = await core.problems(guild), now = Date.now();
   const own = rows.filter(row => row.source !== "member" && row.state !== "blocked"), members = rows.filter(row => row.source === "member");
   // What needs a look, one row each with the channel it is about when there is one: the server's own problems (core
@@ -119,7 +115,7 @@ async function overview(_args: Args, who: PageCaller, ctx: Ctx, core: StreamsCor
     const line = state.trouble(row), attempt = last(log, row);
     if (line) channels.push({ id: `row:${rowId(row)}`, line, ...(attempt?.kind === "failed" && attempt.channel ? { channel_id: attempt.channel } : {}) });
   }
-  for (const { purpose, kind, text, channel } of problems as CoreProblem[]) {
+  for (const { purpose, kind, text, channel } of problems) {
     if (purpose.startsWith("youtube ")) continue;
     // A kind of alert that failed is said by the channel whose last alert did, when one does.
     if (["live", "member-live", "video"].includes(purpose) && rows.some(row => row.state !== "blocked" && last(log, row)?.kind === "failed"
@@ -338,17 +334,16 @@ async function settings(args: Args, who: PageCaller, ctx: Ctx, core: StreamsCore
     if (!checked.ok) who.refuse(plain(checked.words) || PAGE.settingBad(setting.label));
     if (JSON.stringify(checked.value) !== JSON.stringify(current[key])) { values[key] = checked.value; changed.push(key); }
   }
-  // A channel or role is this server's: core's check (checkSettingIn, until the core in this tree has it), then ours for
-  // the kind of channel and a bot's role.
-  const inServer = (core as StreamsCore & { checkSettingIn?: InServer }).checkSettingIn;
+  // A changed channel or role is this server's (core.checkSettingIn: a channel the bot can see, of the setting's kinds),
+  // and a role isn't @everyone or a bot's (ours, as Add channels checks a ping role).
   for (const key of changed) {
-    if ((SETTINGS[key].kind !== "channel" && SETTINGS[key].kind !== "role") || values[key] === null || typeof inServer !== "function") continue;
-    const found = await inServer.call(core, guild, key, values[key]);
+    if ((SETTINGS[key].kind !== "channel" && SETTINGS[key].kind !== "role") || values[key] === null) continue;
+    if (values[key] === guild) who.refuse(PAGE.pickRole);
+    const found = await core.checkSettingIn(guild, key, values[key]);
     if (!found.ok) who.refuse(plain(found.words) || PAGE.settingBad(SETTINGS[key].label));
   }
-  const ids = (kind: "channel" | "role") => changed.filter(key => SETTINGS[key].kind === kind && values[key] !== null)
-    .map(key => snowflake(values[key], who) ?? who.refuse(PAGE.reload));
-  await checkPicks(ctx, who, ids("channel"), ids("role"));
+  await checkPicks(ctx, who, [], changed.filter(key => SETTINGS[key].kind === "role" && values[key] !== null)
+    .map(key => snowflake(values[key], who) ?? who.refuse(PAGE.reload)));
   for (const key of changed) {
     try { await core.setSetting(guild, key, values[key] as StreamsSettings[SettingKey]); }
     catch { who.refuse(PAGE.settingBad(SETTINGS[key].label)); }

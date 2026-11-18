@@ -185,7 +185,7 @@ export default (
             </Form>
           </Section>
           <Button action={bot.method("streams_remove")} args={{ id: row.id }} label="Remove channel" tone="danger"
-            confirm="Its alerts stop here.">
+            confirm="Alerts already posted stay up.">
             <Text title>Stop following {row.name}?</Text>
             <Text>{row.remove_line}</Text>
           </Button>
@@ -213,7 +213,7 @@ export default (
             <Text format="relative">{row.last_at}</Text>
           </Section>
           <Button action={bot.method("streams_remove")} args={{ id: row.id }} label="Remove and block" tone="danger"
-            when={!row.blocked} confirm="They can't link it again here.">
+            when={!row.blocked} confirm="Alerts already posted stay up.">
             <Text title>Remove {row.name}?</Text>
             <Text>{row.remove_line}</Text>
           </Button>
