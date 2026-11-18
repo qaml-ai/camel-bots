@@ -407,6 +407,42 @@ test("page calls waiting don't make the bot backlogged: its background event's D
   await Promise.all(waiting);
 });
 
+test("a bot whose turns go through StorageTurns (one with migrations): page reads waiting there are counted apart too, so its own addressed message isn't shed", { skip, timeout: 60_000 }, async () => {
+  const { node, v8, message, runs } = await setup();
+  // Migrations (none yet) put the bot's events through the dispatcher's StorageTurns, not its database's own queue.
+  const { script, manifest } = await bundleBot({ "bot.ts": `export const manifest = { migrations: [] };\n${BOT}` }, "bot.ts", { pool: v8 });
+  await node.release(BOT_ID, (await node.versions.create(BOT_ID, script, manifest)).version);
+  await node.dispatcher.dispatch(message("first"));
+  /** The dispatcher's StorageTurns for the bot (made when none is open: it goes once nothing uses it). */
+  const storageQueue = () => (node.dispatcher as unknown as { storageQueue(key: string): StorageTurns }).storageQueue(BOT_ID);
+  const turns = storageQueue();
+  const held = await turns.enter("barrier");
+  // Real page reads, each waiting in StorageTurns as a page call (the dispatcher's `page` flag).
+  const pages = [1, 2, 3].map(i => node.dispatcher.dispatch(pageEvent({ bot: BOT_ID, op: "data", name: "look", args: {}, callId: `turns-read-${i}` }, viewer)));
+  await waitFor(() => turns.pages === 3);
+  // As many more as pass ADDRESSED_CAP, standing in for page reads.
+  const more = Array.from({ length: ADDRESSED_CAP + 1 }, () => turns.enter("interactive", undefined, true).then(release => release()));
+  assert.ok(turns.waitingIn("interactive") > ADDRESSED_CAP, "past the cap, counted together");
+  assert.deepEqual([ownBacklog(turns), turns.waitingIn("interactive", { pages: false })], [0, 0]);
+  // The bot's own addressed message joins the line instead of being shed.
+  const mention = node.dispatcher.dispatch(message("mention"));
+  await waitFor(() => ownBacklog(turns) === 1);
+  held();
+  assert.equal((await mention).ran, true);
+  for (const page of await Promise.all(pages)) assert.ok(page.ran && page.outcome.ok, JSON.stringify(page));
+  await Promise.all(more);
+  assert.deepEqual(await runs(), ["first", "mention"]);
+  const overloads = async () => (await node.db.query("select 1 from bot_overloads where bot = $1", [BOT_ID])).rowCount;
+  assert.equal(await overloads(), 0, "nothing dropped, so no overload notice for its owner");
+  // And it is this queue the shedding reads: as many of the bot's own addressed messages waiting there do shed the next.
+  const later = storageQueue(), again = await later.enter("barrier");
+  const own = Array.from({ length: ADDRESSED_CAP + 1 }, () => later.enter("interactive").then(release => release()));
+  assert.deepEqual(await node.dispatcher.dispatch(message("one too many")), { ran: false, reason: "bot_overloaded", recorded: true });
+  again();
+  await Promise.all(own);
+  assert.equal(await overloads(), 1);
+});
+
 test("StorageTurns counts page calls apart, as BotDatabase does", async () => {
   const turns = new StorageTurns();
   const held = await turns.enter("barrier");
