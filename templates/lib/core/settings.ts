@@ -1,9 +1,10 @@
 // Per-server settings: what modules declare (types.ts, Setting), stored as one JSON row per server and module with only
 // what staff changed, read once per event for every module (one query), checked against the declarations on the way
 // out so a value that no longer fits (a setting's kind changed) falls back to its default.
-import type { Json } from "camel-bots";
+import type { ChannelKind, Json } from "camel-bots";
 import type { Scope } from "./scope.ts";
 import type { AnyModule, Setting, SettingCheck, SettingValues, Settings } from "./module.ts";
+import { isBusy } from "./guard.ts";
 import { channelMention, fitText, formatDuration, formatNumber, parseDuration, roleMention } from "./text.ts";
 import { canonicalZone } from "./time.ts";
 
@@ -78,7 +79,8 @@ const TYPED: ReadonlyArray<Setting["kind"]> = ["number", "duration", "text", "ti
  * One of a module's own settings checked as /settings checks it (core.checkSetting, for a page's settings method):
  * the clean value, ready for setSetting, or one sentence for the person saying what it takes. A string for a number,
  * a time, a text or a time zone is read as the form reads what people type (empty is the default, "10m" is ten
- * minutes); a list is up to the picker's most. An unknown key is a no, as /settings says it.
+ * minutes); a list is up to the picker's most. An unknown key is a no, as /settings says it. Its shape only: a channel
+ * or a role is any id (checkSettingIn checks it is the server's, as Discord's pickers only offer the server's).
  */
 export function checkSetting(module: AnyModule, key: string, value: unknown): SettingCheck {
   const settings = (module.settings ?? {}) as Settings;
@@ -91,6 +93,51 @@ export function checkSetting(module: AnyModule, key: string, value: unknown): Se
   const many = setting.kind === "channels" || setting.kind === "roles";
   const clean = many && Array.isArray(value) && new Set(value).size > Math.min(setting.max ?? 25, 25) ? undefined : cleanValue(setting, value);
   return clean === undefined ? { ok: false, words: `${setting.label}: ${allowed(setting)}.` } : { ok: true, value: clean };
+}
+
+/**
+ * checkSetting, then for a channel or role setting one read of the server (core.checkSettingIn, once per save in a
+ * page's settings method): every id is the server's, a channel one the bot can see and of the setting's channelTypes.
+ * The roles are listRoles'; where that is refused (a module with neither roles nor moderation, a public link's server
+ * that didn't allow them), each id is read on its own (getRole, which needs neither). A wait is thrown, as any.
+ */
+export async function checkSettingIn(scope: Scope, module: AnyModule, guild: string, key: string, value: unknown): Promise<SettingCheck> {
+  const checked = checkSetting(module, key, value);
+  if (!checked.ok) return checked;
+  const setting = (module.settings as Settings)[key]!;
+  const picked = checked.value;
+  const ids = Array.isArray(picked) ? picked as string[] : typeof picked === "string" ? [picked] : [];
+  if (!ids.length) return checked;
+  const discord = scope.ctx.discord;
+  const no: SettingCheck = { ok: false, words: `${setting.label}: ${allowedIn(setting)}.` };
+  if (setting.kind === "channel" || setting.kind === "channels") {
+    const types = setting.channelTypes?.length ? setting.channelTypes : null;
+    const there = new Map((await discord.listChannels(guild)).map(channel => [channel.id, channel.type]));
+    return ids.every(id => there.has(id) && (!types || types.includes(there.get(id) as ChannelKind))) ? checked : no;
+  }
+  if (setting.kind !== "role" && setting.kind !== "roles") return checked;
+  let roles: ReadonlySet<string>;
+  try {
+    roles = new Set((await discord.listRoles(guild)).map(role => role.id));
+  } catch (error) {
+    if (isBusy(error)) throw error;
+    roles = new Set((await Promise.all(ids.map(id => discord.getRole(guild, id)))).flatMap(role => (role ? [role.id] : [])));
+  }
+  return ids.every(id => roles.has(id)) ? checked : no;
+}
+
+/** What a channel or role setting takes in the server, as the end of a sentence: "a role of this server, or none". */
+function allowedIn(setting: Setting): string {
+  const types = (setting.kind === "channel" || setting.kind === "channels") && setting.channelTypes?.length ? setting.channelTypes : null;
+  const kinds = types ? ` (${types.length > 1 ? `${types.slice(0, -1).join(", ")} or ${types.at(-1)}` : types[0]})` : "";
+  const most = Math.min((setting.kind === "channels" || setting.kind === "roles" ? setting.max : undefined) ?? 25, 25);
+  switch (setting.kind) {
+    case "channel": return `a channel of this server that the bot can see${kinds}, or none`;
+    case "channels": return `up to ${most} channels of this server that the bot can see${kinds}`;
+    case "role": return "a role of this server, or none";
+    case "roles": return `up to ${most} roles of this server`;
+    default: return allowed(setting);
+  }
 }
 
 /** What a setting takes, as the end of a sentence for the person: "a channel, or none". */

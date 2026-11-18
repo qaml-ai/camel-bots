@@ -10,6 +10,7 @@ import { assembleTemplate, botTs } from "../src/templates/assemble.ts";
 import { checkSetting } from "../templates/lib/core/settings.ts";
 import { plainText } from "../templates/lib/core/post.ts";
 import type { AnyModule } from "../templates/lib/core/module.ts";
+import { PREVIEW_ROLES, RecordingDiscordHost } from "../src/app/preview.ts";
 import { checkBotClean, IDS, TemplateRig, type Run } from "./template-harness.ts";
 
 const skip = !existsSync(v8ExecBinary()) && !process.env.CI && "v8-exec is not built (npm run build:v8-exec)";
@@ -118,7 +119,13 @@ const PROBS = `import { defineModule } from "../core/index.ts";
 export default defineModule({
   id: "probs", title: "Probs",
   manifest: { twitch: { channels: ["somechan"] } },
-  settings: { limit: { kind: "number", label: "Daily limit", default: 5, min: 1, max: 10, integer: true } },
+  settings: {
+    limit: { kind: "number", label: "Daily limit", default: 5, min: 1, max: 10, integer: true },
+    alerts: { kind: "channel", label: "Alerts channel", channelTypes: ["text", "announcement"] },
+    rooms: { kind: "channels", label: "Rooms", max: 3 },
+    helper: { kind: "role", label: "Helper role" },
+    helpers: { kind: "roles", label: "Helper roles", max: 2 },
+  },
   async twitch(event, ctx, core) {
     await core.post({ guild: "${IDS.guildA}", channel: "${IDS.general}", purpose: "live" }, "Live now: " + event.streamer.login);
   },
@@ -160,22 +167,41 @@ export default defineModule({
           return { limit: (await core.settings(who.guild.id)).limit };
         },
       },
+      save: {
+        needs: ["manageServer"],
+        input: { type: "object", properties: { key: { type: "string" }, id: { type: "string" }, ids: { type: "array", items: { type: "string" } } }, required: ["key"], additionalProperties: false },
+        async run(args, who, _ctx, core) {
+          if (args.key === "alerts") {
+            const checked = await core.checkSettingIn(who.guild.id, "alerts", args.id ?? null);
+            if (!checked.ok) return who.refuse(checked.words);
+            const alerts: string | null = checked.value;
+            await core.setSetting(who.guild.id, "alerts", alerts);
+            return { value: (await core.settings(who.guild.id)).alerts };
+          }
+          const key = args.key === "rooms" ? "rooms" : args.key === "helper" ? "helper" : args.key === "helpers" ? "helpers" : null;
+          if (!key) return who.refuse("No such setting.");
+          const checked = await core.checkSettingIn(who.guild.id, key, key === "helper" ? args.id ?? null : args.ids ?? []);
+          if (!checked.ok) return who.refuse(checked.words);
+          await core.setSetting(who.guild.id, key, checked.value as never);
+          return { value: (await core.settings(who.guild.id))[key] };
+        },
+      },
     },
   },
 });
 `;
-/** Another module that notes a problem of its own: never among probs'. */
-const OTHER = `import { defineModule } from "../core/index.ts";
+/** Another module that notes a problem of its own: never among probs'. `roles`: it takes roles: true, so the bot may list roles. */
+const other = (roles = false) => `import { defineModule } from "../core/index.ts";
 
 export default defineModule({
-  id: "other", title: "Other",
+  id: "other", title: "Other",${roles ? "\n  manifest: { roles: true }," : ""}
   ui: { methods: { note: { needs: ["manageServer"], async run(_args, who, _ctx, core) { await core.problem(who.guild.id, "role", "Other's own."); return {}; } } } },
 });
 `;
 
-async function probsBot(storage: "server" | "bot"): Promise<Record<string, string>> {
+async function probsBot(storage: "server" | "bot", roles = false): Promise<Record<string, string>> {
   const { files, modules } = await assembleTemplate([]);
-  return { ...files, "bot.ts": botTs([...modules, "probs", "other"], true, storage), "lib/probs/index.ts": PROBS, "lib/other/index.ts": OTHER };
+  return { ...files, "bot.ts": botTs([...modules, "probs", "other"], true, storage), "lib/probs/index.ts": PROBS, "lib/other/index.ts": other(roles) };
 }
 
 function ok<T = any>(run: Run): T {
@@ -290,4 +316,60 @@ test("core.checkSetting on a page: the module's method takes a typed value as /s
     }
     assert.deepEqual(ok(await rig.pageAs("manager", "method", "probs_limit", { value: "" })), { limit: 5 }, "empty is the default");
   } finally { rig.close(); }
+});
+
+// The server's channels, as listChannels gives them (the rig's test server lists none of its own): two text channels
+// and a voice one. Roles are the preview's (PREVIEW_ROLES).
+const VOICE = "200000000000000005", FOREIGN = "200000000000000099";
+const LISTED = [[IDS.general, "text"], [IDS.levels, "announcement"], [VOICE, "voice"]] as const;
+const MODERATOR = PREVIEW_ROLES[0]!.id, MEMBER = PREVIEW_ROLES[1]!.id;
+
+test("core.checkSettingIn on a page: a channel or role is saved only when it is the server's (a channel the bot can see, of the setting's types), from one read; shape refusals ask nothing", options, async () => {
+  const listChannels = RecordingDiscordHost.prototype.listChannels;
+  RecordingDiscordHost.prototype.listChannels = async function (guild) {
+    return LISTED.map(([id, type], position) => ({ id, guild: String(guild ?? IDS.guildA), name: `c${position}`, type, topic: null, category: null, slowmode: 0, nsfw: false, position, overwrites: [] }));
+  };
+  try {
+    for (const roles of [false, true]) {
+      const files = await probsBot("server", roles);
+      if (!roles) assert.deepEqual((await checkBotClean(files, { pool })).problems, [], "checkSettingIn's value is the setting's own type");
+      const rig = await TemplateRig.start(files, pool);
+      try {
+        const save = (key: string, value: { id?: string; ids?: string[] } = {}) => rig.pageAs("manager", "method", "probs_save", { key, ...value });
+        // The server's channels and roles it read (the gate's own read of the manager's permissions left out; without
+        // the flag, the listRoles that is refused too).
+        const reads = (run: Run) => discord(run).filter(method => ["listChannels", "getRole", ...(roles ? ["listRoles"] : [])].includes(method));
+        const yes = async (key: string, value: { id?: string; ids?: string[] }, saved: unknown, calls: string[]) => {
+          const run = await save(key, value);
+          assert.deepEqual(ok(run), { value: saved }, `${key} ${JSON.stringify(value)}`);
+          assert.deepEqual(reads(run), calls, `${key}: its reads`);
+        };
+        const no = async (key: string, value: { id?: string; ids?: string[] }, words: string, calls?: string[]) => {
+          const run = await save(key, value);
+          assert.equal(run.outcome.reason, "refused", run.outcome.error);
+          assert.equal(run.outcome.error, words);
+          if (calls) assert.deepEqual(reads(run), calls, `${key}: its reads`);
+        };
+        const channel = "Alerts channel: a channel of this server that the bot can see (text or announcement), or none.";
+        await yes("alerts", { id: IDS.general }, IDS.general, ["listChannels"]);
+        await yes("alerts", { id: IDS.levels }, IDS.levels, ["listChannels"]);
+        await no("alerts", { id: VOICE }, channel, ["listChannels"]);
+        await no("alerts", { id: FOREIGN }, channel, ["listChannels"]);
+        await no("alerts", { id: "general" }, "Alerts channel: a channel, or none.", []);
+        await yes("alerts", {}, null, []);
+        await yes("rooms", { ids: [IDS.general, VOICE] }, [IDS.general, VOICE], ["listChannels"]);
+        await no("rooms", { ids: [IDS.general, FOREIGN] }, "Rooms: up to 3 channels of this server that the bot can see.");
+        await yes("rooms", { ids: [] }, [], []);
+        // Roles: one listRoles read; without roles or moderation in the bot, one getRole each.
+        const roleReads = (n: number) => roles ? ["listRoles"] : Array.from({ length: n }, () => "getRole");
+        await yes("helper", { id: MODERATOR }, MODERATOR, roleReads(1));
+        await no("helper", { id: "400000000000000099" }, "Helper role: a role of this server, or none.", roleReads(1));
+        await yes("helpers", { ids: [MODERATOR, MEMBER] }, [MODERATOR, MEMBER], roleReads(2));
+        await no("helpers", { ids: [MEMBER, "400000000000000099"] }, "Helper roles: up to 2 roles of this server.", roleReads(2));
+        await no("helpers", { ids: [MODERATOR, MEMBER, IDS.guildA] }, "Helper roles: up to 2 roles.", []);
+        assert.deepEqual(rig.queryIn<{ value: string }>(IDS.guildA, "select value from core_settings where guild = ? and module = 'probs'", IDS.guildA).map(row => JSON.parse(row.value)),
+          [{ alerts: null, rooms: [], helper: MODERATOR, helpers: [MODERATOR, MEMBER] }], "only what passed was saved");
+      } finally { rig.close(); }
+    }
+  } finally { RecordingDiscordHost.prototype.listChannels = listChannels; }
 });

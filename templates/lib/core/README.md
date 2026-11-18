@@ -151,8 +151,13 @@ channel and role ones may say what `empty` means.
 - `core.checkSetting(key, value)` checks one of the module's own as /settings does, for a page's settings method:
   `{ ok: true, value }` (clean, ready for `setSetting`) or `{ ok: false, words }` (one sentence for the person, saying
   what it takes). An unknown key is a no, never a throw. A string for a number, a time, a text or a time zone is read
-  as the form reads what people type (empty is the default, "10m" is ten minutes). Then call `setSetting` for each
-  key and the module's own `settingsChanged(guild, keys, ctx, core)`, as /settings does.
+  as the form reads what people type (empty is the default, "10m" is ten minutes). It checks the shape only (a
+  channel or a role is any id) and asks Discord nothing.
+- `await core.checkSettingIn(guild, key, value)` is `checkSetting`, and for a channel or role setting one
+  `listChannels` or `listRoles` read: each id is that server's, a channel the bot can see and of the setting's
+  `channelTypes` (Discord's pickers in /settings only offer those). A page's settings method (with
+  `needs: ["manageServer"]`) saves with it, once per save, never in a data read. Then call `setSetting` for each key
+  and the module's own `settingsChanged(guild, keys, ctx, core)`, as /settings does.
 - `/settings` (Manage Server, private) shows a page per module: pickers start on the current values, toggles flip,
   numbers, times and text open a form. Problems (below) show at the top of their module's page with a Recheck button.
   Every click, select and form submit checks `event.permissions` for Manage Server or Administrator; missing
