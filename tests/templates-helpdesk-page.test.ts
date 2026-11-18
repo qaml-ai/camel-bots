@@ -1,0 +1,337 @@
+// The help desk's compiled page and every answer its readers see, including empty and preview servers,
+// private questions, plain text, and the only read that asks Discord for channel names.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { assembleTemplate } from "../src/templates/assemble.ts";
+import { jsonValueProblem } from "../src/shared/bot-ui.ts";
+import { isPageNode, prunePage, type PageNode, type PageProp } from "../src/shared/pages/tree.ts";
+import { COPY, PAGE } from "../templates/lib/helpdesk/config.ts";
+import { dashboardUi } from "../templates/lib/helpdesk/dashboard.ts";
+import type { Note, Question } from "../templates/lib/helpdesk/store.ts";
+import { checkBotClean, IDS, pageBudgetProblems, type TemplateRig } from "./template-harness.ts";
+import {
+  ASKER, DAY, FAQ, HELP, KAI, RULES, STAFF, alsoVerify, distressWords, freshWords, isoDay, oldWords, pool, privateWords,
+  read, requestProblem, seedBusy, skip, start, writeRows, type Answer, type Args,
+} from "./templates-helpdesk-page-rig.ts";
+
+const options = { skip, timeout: 300_000 };
+const guild = IDS.guildA;
+async function compile() {
+  const { files } = await assembleTemplate(["helpdesk"]);
+  return checkBotClean(files, { pool });
+}
+let checked: ReturnType<typeof compile> | undefined;
+const compiled = () => checked ??= compile();
+let sharedRig: TemplateRig | undefined;
+test.after(() => sharedRig?.close());
+async function makeBoard() {
+  const rig = sharedRig = await start();
+  return { rig, seed: await seedBusy(rig) };
+}
+let seeded: ReturnType<typeof makeBoard> | undefined;
+const board = () => seeded ??= makeBoard();
+
+function* nodes(node: PageNode): Generator<PageNode> {
+  yield node;
+  for (const child of node.c ?? []) if (isPageNode(child)) yield* nodes(child);
+  if (node.row) yield* nodes(node.row);
+}
+const literal = (p: PageProp | undefined) => p && "lit" in p ? p.lit : undefined;
+const firstPage = { page: 1, limit: 10 };
+const fetches: Array<[string, Args]> = [
+  ["helpdesk_overview", {}], ["helpdesk_questions", { view: "waiting", ...firstPage }],
+  ["helpdesk_questions", { view: "unanswered", ...firstPage }],
+  ["helpdesk_notes", { source: "all", show: "all", order: "used", ...firstPage }],
+  ["helpdesk_questions", { view: "all", what: "all", rating: "all", ...firstPage }],
+];
+
+test("the help desk bot, page and all, checks with no problems and no warnings", options, async () => {
+  const { problems, warnings, pages } = await compiled();
+  console.log(JSON.stringify({ problems, warnings, pages: pages?.map(p => p.id) }, null, 2));
+  assert.deepEqual([problems, warnings], [[], []]);
+});
+
+test("the compiled page has its five fetches in tab order, four methods and the cards' button labels", options, async () => {
+  const bot = await compiled(), page = bot.pages!.find(p => p.id === "helpdesk")!;
+  assert.deepEqual([page.access, literal(page.title)], ["guildAdmin", "Help desk"]);
+  const tree = [...nodes(page.root)];
+  const counts: Record<string, number> = {};
+  for (const node of tree) counts[node.t] = (counts[node.t] ?? 0) + 1;
+  assert.deepEqual(counts, { Page: 1, Section: 33, Text: 62, Button: 16, Chart: 1, DiscordLink: 3, Field: 34, FieldList: 1, Form: 7,
+    List: 4, Person: 4, Progress: 1, Stat: 7, Switch: 1, Tab: 5, Table: 1, Tabs: 1, Tag: 4, Window: 2 });
+  assert.deepEqual(page.data.map(f => [f.name, Object.fromEntries(Object.entries(f.args).map(([k, v]) => [k, literal(v)]))]), fetches);
+  const methods = ["helpdesk_add", "helpdesk_note", "helpdesk_question", "helpdesk_settings"];
+  assert.deepEqual([...page.methods].sort(), methods);
+  const ui = bot.manifest!.ui!;
+  assert.deepEqual(Object.keys(ui.data).sort(), ["helpdesk_notes", "helpdesk_overview", "helpdesk_questions"]);
+  assert.deepEqual(Object.keys(ui.methods).sort(), methods);
+  assert.deepEqual(pageBudgetProblems({ helpdesk: ui }), []);
+  for (const entry of [...Object.values(dashboardUi.data!), ...Object.values(dashboardUi.methods!)]) assert.deepEqual(entry.needs, ["manageServer"]);
+  for (const capability of ["roles", "moderation", "messages", "channels", "manageChannels"]) assert.ok(!Object.hasOwn(bot.manifest!, capability), capability);
+  const labels = { take: COPY.take, done: COPY.done, dismiss: COPY.dismiss, answer: COPY.answer };
+  assert.deepEqual(labels, { take: "I'll take it", done: "Done", dismiss: "Dismiss", answer: "Answer" });
+  for (const [action, words] of Object.entries(labels)) {
+    const buttons = tree.filter(n => {
+      const args = n.p?.args;
+      return n.t === "Button" && literal(n.p?.action) === "helpdesk_question" && args && "args" in args && literal(args.args.action) === action;
+    });
+    assert.ok(buttons.length > 0, action);
+    for (const b of buttons) assert.equal(literal(b.p?.label), words);
+  }
+});
+
+test("the whole page survives pruning for managers and owners, and every preview fetch respects the viewer", options, async () => {
+  const bot = await compiled(), page = bot.pages!.find(p => p.id === "helpdesk")!, ui = bot.manifest!.ui!;
+  const access = {
+    data: Object.fromEntries(Object.entries(ui.data).map(([k, v]) => [k, v.access])),
+    methods: Object.fromEntries(Object.entries(ui.methods).map(([k, v]) => [k, v.access])),
+  };
+  for (const a of [...Object.values(access.data), ...Object.values(access.methods)]) assert.equal(a, "guildAdmin");
+  assert.equal(prunePage(page, "member", access), null);
+  for (const as of ["owner", "guildAdmin"] as const) assert.deepEqual(prunePage(page, as, access), page);
+  const { rig } = await board();
+  for (const fetch of page.data) {
+    const args = Object.fromEntries(Object.entries(fetch.args).map(([k, v]) => [k, literal(v)]));
+    for (const who of ["owner", "manager", "member"] as const) {
+      const run = await rig.pageAs(who, "data", fetch.name, args, { preview: true });
+      if (who === "member") assert.deepEqual([run.outcome.ok, run.outcome.reason, run.calls, run.sql], [false, "request", [], []]);
+      else {
+        assert.equal(run.outcome.ok, true, run.outcome.error);
+        assert.deepEqual(run.outcome.result, await read(rig, fetch.name.slice(9), args, who));
+      }
+    }
+  }
+});
+
+test("the overview counts the month's questions, ratings, notes and synced messages", options, async () => {
+  const { rig, seed } = await board();
+  const week = seed.days.filter(d => d.day >= isoDay(seed.now - 7 * DAY));
+  const total = (field: "asked" | "written" | "quoted" | "helpful" | "unhelpful") => week.reduce((n, d) => n + d[field], 0);
+  const used = new Set(rig.query<Question>("select * from helpdesk_questions where guild_id = ? and asked_at >= ?", guild, seed.now - 7 * DAY)
+    .flatMap(q => JSON.parse(q.notes) as number[]));
+  const answer = await read(rig, "overview");
+  assert.deepEqual(answer, {
+    waiting: seed.waiting.length, unanswered: 3, asked: total("asked"), answered: total("written") + total("quoted"), helped: total("helpful"), unhelped: total("unhelpful"),
+    asked_hint: PAGE.askedOf(total("asked")), ...(total("unhelpful") ? { unhelped_hint: PAGE.saidNot(total("unhelpful")) } : {}),
+    written: seed.days.at(-1)!.written, daily_answers: 300, ping_on: false, notes: 40, notes_unit: PAGE.notesUnit(250), flagged: 2,
+    used_week: used.size, synced: [{ id: RULES, channel_id: RULES, notes_line: PAGE.syncedNotes(12) }], sync_line: PAGE.synced,
+    files_line: PAGE.files("import-notes", "export-notes"), show_help_channels: true, show_ping_role: false,
+    settings: { helpChannels: [HELP, FAQ], staffChannel: STAFF, answerAddressed: true, topic: "Lantern Club walks and open studios", confidence: "balanced",
+      whenUnknown: "say", unknownToStaff: "each", dailyAnswers: 300, perPerson: 15, staffRoles: [IDS.roleA], timezone: "Europe/London" },
+    days: seed.days.map(d => ({ id: d.day, label: new Date(d.day).toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" }),
+      written: d.written, quoted: d.quoted, unknown: d.unknown + d.unsure, handed: d.handed })),
+  });
+  assert.equal(answer.days.length, 30);
+  assert.equal(answer.days.at(-1)!.id, isoDay(Date.now()));
+  assert.equal(seed.days.reduce((sum, d) => sum + d.asked, 0), seed.total);
+});
+
+const question = (rig: TemplateRig, id: number) => rig.query<Question>("select * from helpdesk_questions where guild_id = ? and id = ?", guild, id)[0]!;
+const idsOf = (rows: Answer[]) => rows.map(r => r.id);
+async function rowsOf(rig: TemplateRig, name: string, args: Args): Promise<Answer[]> {
+  const first = await read(rig, name, { ...args, ...firstPage });
+  const rows: Answer[] = [...first.rows];
+  for (let page = 2; page <= Math.ceil(first.total / 10); page++) {
+    const next = await read(rig, name, { ...args, page, limit: 10 });
+    assert.equal(next.total, first.total);
+    rows.push(...next.rows);
+  }
+  assert.equal(rows.length, first.total);
+  assert.equal(new Set(idsOf(rows)).size, first.total);
+  return rows;
+}
+
+test("waiting requests start with the oldest hand-off, and private and voice requests can only be taken or finished", options, async () => {
+  const { rig, seed } = await board();
+  const waiting = await rowsOf(rig, "questions", { view: "waiting" });
+  assert.deepEqual(idsOf(waiting), seed.waiting);
+  const [claimed, publicRow, voice, privateRow, live] = waiting;
+  assert.deepEqual([publicRow!.can_take, publicRow!.can_answer, publicRow!.stands_line], [true, true, PAGE.nobody]);
+  const raw = question(rig, seed.claimed);
+  assert.deepEqual(claimed, { id: raw.id, at: raw.asked_at, name: raw.user_name, text: raw.text, said: COPY.iDidntKnow, tag: PAGE.tag.handed,
+    tone: "default", tell_ok: true, can_take: false, can_answer: true, can_done: true, can_teach: false, can_dismiss: false,
+    title_default: raw.text, channel_id: HELP, message_id: raw.message_id, stands_line: "kai is on it." });
+  assert.deepEqual([privateRow!.can_take, privateRow!.can_answer, privateRow!.can_done, privateRow!.missing_line, privateRow!.where_line, privateRow!.channel_id, privateRow!.message_id],
+    [true, false, true, PAGE.answerPrivate("/ask"), PAGE.privately("/ask"), undefined, undefined]);
+  assert.deepEqual([voice!.name, voice!.can_answer, voice!.where_line, voice!.missing_line], [PAGE.someoneInVoice, false, PAGE.inVoice, PAGE.answerVoice]);
+  assert.deepEqual([live!.can_take, live!.can_answer, live!.stands_line], [true, true, PAGE.nobody]);
+});
+
+test("unanswered groups show their newest question, the number Teach and Dismiss affect, and whether staff can tell the asker", options, async () => {
+  const { rig, seed } = await board();
+  const rows = await rowsOf(rig, "questions", { view: "unanswered" });
+  const groups = [seed.unanswered.fresh, seed.unanswered.mid, seed.unanswered.old];
+  assert.deepEqual(idsOf(rows), groups.map(ids => ids.at(-1)));
+  for (const [i, group] of groups.entries()) {
+    const q = question(rig, group.at(-1)!), n = group.length;
+    assert.deepEqual(rows[i], { id: q.id, at: q.asked_at, name: q.user_name, text: q.text, title_default: q.text, tag: PAGE.tag[q.status], tone: "warning",
+      said: PAGE.quiet, times: n, times_tag: PAGE.askedTimes(n), times_line: PAGE.timesLine(n), channel_id: HELP, message_id: q.message_id,
+      can_take: false, can_done: false, can_answer: false, can_teach: true, can_dismiss: true, tell_ok: i !== 2,
+      teach_line: PAGE.teachLine(n), dismiss_line: PAGE.dismissLine(n), ...(i === 2 ? { tell_line: PAGE.tellOld } : {}) });
+  }
+  assert.deepEqual(idsOf(await rowsOf(rig, "questions", { view: "unanswered", q: "folding easel" })), [groups[2]!.at(-1)]);
+});
+
+test("question filters, words, names and exact user IDs find only matching visible questions", options, async () => {
+  const { rig, seed } = await board();
+  const visible = rig.query<Question>("select * from helpdesk_questions where guild_id = ? order by asked_at desc, id desc", guild).filter(q => q.id !== seed.hidden);
+  const search = async (args: Args, keep: (q: Question) => boolean) => {
+    assert.deepEqual(idsOf(await rowsOf(rig, "questions", { view: "all", ...args })), visible.filter(keep).map(q => q.id));
+  };
+  await search({}, () => true);
+  await search({ q: privateWords }, () => false);
+  await search({ q: "late ferry" }, q => q.text === freshWords);
+  await search({ q: ASKER.name }, q => q.user_name === ASKER.name);
+  await search({ q: ASKER.id }, q => q.user_id === ASKER.id);
+  await search({ q: ASKER.id.slice(1, -1) }, () => false);
+  await search({ what: "handed" }, q => q.handed_at > 0);
+  await search({ what: "answered", rating: "helped" }, q => q.status === "answered" && ["notes", "general"].includes(q.mode) && q.rating === 1);
+  await search({ what: "quoted", rating: "unhelped" }, q => q.status === "quoted" && q.rating === -1);
+  await search({ what: "removed", rating: "none" }, q => q.status === "removed" && q.rating === 0);
+  const quoted = visible.find(q => q.status === "quoted" && q.rating === -1)!;
+  const [row] = (await read(rig, "questions", { view: "all", what: "quoted", rating: "unhelped" })).rows;
+  const source = rig.query("select title from helpdesk_notes where guild_id = ? and id = ?", guild, JSON.parse(quoted.notes)[0])[0]!;
+  assert.deepEqual(row, { id: quoted.id, at: quoted.asked_at, text: quoted.text, title_default: quoted.text, name: quoted.user_name,
+    channel_id: quoted.channel_id, message_id: quoted.message_id, sources_line: source.title, said: quoted.answer, tag: PAGE.tag.quoted, tone: "default",
+    rating_tag: PAGE.rating.unhelped, rating_tone: "danger", tell_ok: Date.now() - quoted.asked_at < 7 * DAY,
+    can_take: false, can_done: false, can_answer: false, can_teach: false, can_dismiss: false });
+  const staff = visible.find(q => q.staff_answer)!;
+  const staffPage = await read(rig, "questions", { view: "all", q: staff.text });
+  assert.equal(staffPage.total, 1);
+  assert.deepEqual([staffPage.rows[0].tag, staffPage.rows[0].staff_answer], [PAGE.tag.staffAnswered, staff.staff_answer]);
+  assert.ok(visible.some(q => q.text === oldWords));
+});
+
+test("a private question answered by the bot is never listed; one passed to the staff stays listed, as its card showed it to them", options, async t => {
+  const rig = await start(); t.after(() => rig.close());
+  const [answered, handed] = writeRows(rig, guild, { questions: [
+    { text: privateWords, message_id: "", mode: "private", status: "answered" },
+    { text: "Could a host move my booking?", message_id: "", mode: "private", status: "handed", handed_at: Date.now() - DAY, card_done: 1 },
+  ] }).questions;
+  for (const args of [{}, { q: privateWords }, { what: "answered" }]) assert.ok(!(await read(rig, "questions", { view: "all", ...args })).rows.some((r: Answer) => r.id === answered), JSON.stringify(args));
+  const listed = await read(rig, "questions", { view: "all", what: "handed" });
+  assert.deepEqual([listed.total, listed.rows.map((r: Answer) => r.id)], [1, [handed]]);
+  assert.ok(!("channel_id" in listed.rows[0]) && !("message_id" in listed.rows[0]));
+});
+
+test("note filters, sort orders and searches keep the source, detachment warning, ratings and recent use count", options, async () => {
+  const { rig, seed } = await board();
+  const notes = rig.query<Note & { created_at: number }>("select * from helpdesk_notes where guild_id = ? order by uses desc, id", guild);
+  const cases: Array<[Args, typeof notes]> = [
+    [{}, notes], [{ order: "newest" }, [...notes].sort((a, b) => b.created_at - a.created_at || b.id - a.id)],
+    [{ order: "title" }, [...notes].sort((a, b) => a.title.toLowerCase() < b.title.toLowerCase() ? -1 : 1)],
+    [{ show: "unused" }, notes.filter(n => n.uses === 0)], [{ show: "flagged" }, notes.filter(n => n.unhelpful >= n.helpful + 3)],
+    ...["staff", "import", "file", "setup", "tickets"].map((source): [Args, typeof notes] => [{ source }, notes.filter(n => n.source === source)]),
+    [{ q: "refunds" }, notes.filter(n => n.title === "Refunds")], [{ q: "account email out of the screenshot" }, [notes[0]!]], [{ q: "green badge" }, [notes[0]!]],
+  ];
+  for (const [args, expected] of cases) {
+    const rows = await rowsOf(rig, "notes", args);
+    assert.deepEqual(idsOf(rows), expected.map(n => n.id), JSON.stringify(args));
+    if (args.show === "flagged") assert.deepEqual(rows.map(r => [r.flag, r.flag_tone]), Array(2).fill([PAGE.flagged, "danger"]));
+    if (args.show === "unused") assert.equal(rows.length, 5);
+  }
+  const first = (await read(rig, "notes", { q: "green badge" })).rows[0];
+  const verify = notes[0]!;
+  assert.equal(first.body, verify.body);
+  assert.ok(first.body.length >= 1300 && first.body.length <= 1500);
+  assert.deepEqual(first.also_list, alsoVerify);
+  const stored = notes.find(n => n.source === "import")!;
+  const recent = rig.query<Question>("select notes from helpdesk_questions where guild_id = ? and asked_at >= ?", guild, seed.now - 30 * DAY)
+    .filter(q => JSON.parse(q.notes).includes(stored.id)).length;
+  const imported = (await read(rig, "notes", { source: "import" })).rows[0];
+  assert.deepEqual(imported, { id: stored.id, title: stored.title, body: stored.body, also_list: [], uses: stored.uses, helpful: stored.helpful, unhelpful: stored.unhelpful,
+    source_channel: RULES, source_message: stored.source_message, tag: PAGE.source.import, source_line: PAGE.sourceLine.import,
+    remove_line: PAGE.comesBack, detach_line: PAGE.detach, uses_line: PAGE.uses(stored.uses, recent, stored.helpful, stored.unhelpful) });
+});
+
+const markup = /<[@#]|<t:|<\/[^>]+:\d+>|\d{15,}/;
+function inspect(value: unknown, path: string, problems: string[]) {
+  if (Array.isArray(value)) { value.forEach(v => inspect(v, path + "[]", problems)); return; }
+  if (value && typeof value === "object") {
+    for (const [k, v] of Object.entries(value)) {
+      if (/crisis|self.?harm|distress|suicid|urgent|check_on/i.test(k)) problems.push(path + "." + k);
+      inspect(v, path + "." + k, problems);
+    }
+  } else if (typeof value === "string") {
+    // Tabs and line breaks are the person's own; any other control or direction character isn't kept.
+    if (/[^\P{Cc}\t\n]|\p{Bidi_Control}/u.test(value)) problems.push(path + " contains control or direction characters");
+    const exempt = /\.(channel_id|message_id|source_channel|source_message|said|staff_answer|body|files_line)$|\.synced\[\]\.id$|\.settings\.(staffChannel|pingRole|staffRoles\[\]|helpChannels\[\])$/;
+    if (!exempt.test(path) && markup.test(value)) problems.push(path + " contains Discord markup or a bare ID");
+  }
+}
+
+test("every page of all three handlers keeps control characters, direction characters and raw IDs out of display text", options, async () => {
+  const { rig } = await board(), problems: string[] = [];
+  inspect(await read(rig, "overview"), "overview", problems);
+  for (const [name, args] of [["questions", { view: "all" }], ["questions", { view: "unanswered" }], ["questions", { view: "waiting" }], ["notes", {}]] as const) {
+    inspect(await rowsOf(rig, name, args), name, problems);
+  }
+  assert.deepEqual([...new Set(problems)], []);
+});
+
+test("spoilers are concealed, long questions are cut, and a question about self-harm is an ordinary answered row", options, async () => {
+  const { rig, seed } = await board();
+  const bot = await compiled();
+  const page = bot.pages!.find(p => p.id === "helpdesk");
+  assert.doesNotMatch(JSON.stringify([page, bot.manifest!.ui!.data]), /crisis|self.?harm|distress|suicid|check_on/i);
+  const rows = await rowsOf(rig, "questions", { view: "all" });
+  const row = (id: number) => rows.find(r => r.id === id)!;
+  assert.equal(row(seed.spoiler).spoiler_text, question(rig, seed.spoiler).text);
+  assert.ok(!("text" in row(seed.spoiler)));
+  const full = question(rig, seed.long).text, cut = row(seed.long).text;
+  assert.ok(full.length > 1000 && cut.length <= 1000 && cut.endsWith("…") && full.startsWith(cut.slice(0, -1)));
+  assert.equal(row(seed.markup).text, "Did @member mean #channel at a time?");
+  assert.match(row(seed.markup).said, new RegExp(KAI.id));
+  const q = question(rig, seed.distress);
+  assert.deepEqual(row(q.id), { id: q.id, at: q.asked_at, name: q.user_name, text: distressWords, title_default: distressWords, said: q.answer,
+    tag: PAGE.tag.answered, tone: "success", channel_id: HELP, message_id: q.message_id, tell_ok: true,
+    can_take: false, can_answer: false, can_done: false, can_teach: false, can_dismiss: false });
+});
+
+test("reads ask Discord nothing, a problem on the help requests channel included", options, async t => {
+  const rig = await start(); t.after(() => rig.close());
+  await seedBusy(rig);
+  for (const who of ["owner", "manager"] as const) {
+    for (const [name, args] of fetches) {
+      await read(rig, name.slice(9), args, who);
+      assert.deepEqual(rig.runs.at(-1)!.calls, [], name);
+    }
+  }
+  requestProblem(rig);
+  for (const who of ["owner", "manager"] as const) {
+    const overview = await read(rig, "overview", {}, who);
+    assert.deepEqual(rig.runs.at(-1)!.calls, []);
+    assert.equal(overview.down_line, PAGE.down);
+    assert.equal(overview.problems_line, "I can't send messages in the channel.");
+    assert.equal(overview.problem_channel, STAFF);
+    for (const [name, args] of fetches.slice(1)) {
+      await read(rig, name.slice(9), args, who);
+      assert.deepEqual(rig.runs.at(-1)!.calls, [], name);
+    }
+  }
+});
+
+// With one database per server, a server the bot was never used in has no tables: each data gives its `empty`. With
+// the bot's one database the tables are there (guild A made them), so each data runs and finds nothing of guild B's.
+for (const storage of ["server", "bot"] as const) test(`a new guild gets nothing in ${storage} storage: each data's empty, or an answer with nothing in it`, options, async t => {
+  const rig = await start({ storage }); t.after(() => rig.close());
+  const results = [], expected = [];
+  for (const [name, args] of fetches) {
+    const run = await rig.pageAs("otherServer", "data", name, args);
+    assert.equal(run.outcome.ok, true, run.outcome.error);
+    assert.equal(jsonValueProblem(rig.version.manifest.ui!.data[name]!.output!, run.outcome.result), null);
+    results.push([name, run.outcome.result]);
+    expected.push([name, dashboardUi.data![name.slice(9)]!.empty]);
+  }
+  if (storage === "server") assert.deepEqual(results, expected);
+  else {
+    const [overview, ...lists] = results.map(([, result]) => result as Answer);
+    for (const list of lists) assert.deepEqual(list, { rows: [], total: 0 });
+    const empty = expected[0]![1] as Answer;
+    for (const key of ["waiting", "unanswered", "asked", "answered", "helped", "unhelped", "written", "notes", "used_week", "flagged", "ping_on", "synced", "settings"]) {
+      assert.deepEqual(overview[key], empty[key], key);
+    }
+    assert.equal(overview.setup_line, PAGE.setupNotes);
+    assert.ok(overview.days.length === 30 && overview.days.every((d: Answer) => d.written + d.quoted + d.unknown + d.handed === 0));
+  }
+});

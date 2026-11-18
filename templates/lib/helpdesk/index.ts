@@ -8,12 +8,13 @@ import { MIGRATIONS, closeSameWording, getQuestion, readState, setStaffDown, utc
 import { askCommand, onMessage } from "./ask.ts";
 import { AGENT, AGENT_NAME, agentTimer, aiPaused, onAgentEnd } from "./agent.ts";
 import { answerClick, questionsDeleted, ticketOpened } from "./answers.ts";
-import { armWeekly, cardClick, cardTimer, weeklySummary } from "./staff.ts";
+import { cardClick, cardTimer, settingsChanged, weeklySummary } from "./staff.ts";
 import { noteFormSent, notesClick, notesCommand, teach, tipFor } from "./notes.ts";
-import { exportCommand, forgetUnsynced, importCommand, importTimer, syncDeleted, syncEdited } from "./importer.ts";
+import { exportCommand, importCommand, importTimer, syncDeleted, syncEdited } from "./importer.ts";
 import { panelLines, unansweredCard } from "./views.ts";
 import { helpdeskApi } from "./api.ts";
 import { TOOLS } from "./tools.ts";
+import { dashboardUi } from "./dashboard.ts";
 
 const STAFF = { requires: ["manageMessages" as const], ephemeral: true };
 const COMMANDS: Command[] = [
@@ -54,6 +55,7 @@ export default defineModule({
   description: "Answers members' questions from the staff's notes.",
   migrations: MIGRATIONS,
   settings: SETTINGS,
+  ui: dashboardUi,
   // Its staff buttons check core.isStaff (no flag needed); its weekly summary follows the server's time zone.
   staff: true,
   timezone: true,
@@ -117,11 +119,7 @@ export default defineModule({
     await questionsDeleted(event, ctx);
   },
 
-  async settingsChanged(guild, changed, ctx, core) {
-    if (changed.includes("syncChannels")) await forgetUnsynced(ctx, guild, (await core.settings(guild)).syncChannels);
-    if (changed.includes("staffChannel")) await setStaffDown(ctx, guild, "");
-    if (changed.includes("core.timezone")) await armWeekly(core, guild);
-  },
+  settingsChanged,
 
   // /settings' Recheck on the help requests channel: offer it on answers again.
   recheck: async (guild, _purpose, ctx) => setStaffDown(ctx, guild, ""),
