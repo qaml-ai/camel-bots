@@ -272,7 +272,21 @@ export function unacknowledged(warnings: readonly string[], acknowledged: Readon
  * to this list (pickerFieldProblems).
  */
 // Each batch adds its module's entries. Moderation's page has no channel or role Field.
-export const PICKER_FIELDS: Readonly<Record<string, Readonly<Record<string, string | null>>>> = {};
+export const PICKER_FIELDS: Readonly<Record<string, Readonly<Record<string, string | null>>>> = {
+  economy: {
+    economy_logChannel: "logChannel", economy_requestChannel: "requestChannel", economy_noCoinChannels: "noCoinChannels",
+    economy_casinoChannels: "casinoChannels", economy_role: null, economy_only_for: null,
+  },
+  giveaways: {
+    giveaways_channel: "channel", giveaways_log_channel: "logChannel", giveaways_blocked_roles: "blockedRoles",
+    giveaways_bonus_roles: "bonusRoles", giveaways_post_channel: null, giveaways_only_role: null,
+  },
+  leveling: {
+    leveling_channel: "channel", leveling_ignoredChannels: "ignoredChannels", leveling_bonusRoles: "bonusRoles",
+    leveling_ignoredRoles: "ignoredRoles", leveling_role: null,
+  },
+  trivia: { trivia_channels: "channels", trivia_dailyChannel: "dailyChannel" },
+};
 
 /** A setting as pickerFieldProblems compares it: templates/lib/core/module.ts's Setting, its kinds as plain strings. */
 export type PickerSetting = { kind: string; channelTypes?: readonly string[]; max?: number };
