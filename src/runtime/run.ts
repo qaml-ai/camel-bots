@@ -101,8 +101,8 @@ export async function execute(options: {
   /** ctx.secrets: each name's stand-in (src/runtime/secrets.ts), never its value. */
   secrets?: Record<string, string>;
   commandPrefix?: string;
-  /** ctx.addedByPublicLink (BotHost.addedByPublicLink). */
-  addedByPublicLink?: boolean;
+  /** ctx.othersServer (BotHost.othersServer). */
+  othersServer?: boolean;
   config?: import("../shared/bot-config.ts").ConfigValues;
   /** A page's data handler: ctx.kv reads without creating its table (the host refuses everything but reads). */
   readOnly?: boolean;
@@ -112,7 +112,7 @@ export async function execute(options: {
   clock?: EventClock;
 }): Promise<{ result: Prelude; cpuMs?: number }> {
   const { limits } = options;
-  const code = `return (\n${PRELUDE}\n)(${[options.event ?? null, options.script, options.handler, { ...limits, logLength: EVENT_LIMITS.logLength, readOnly: options.readOnly === true, separateSharedStorage: options.separateSharedStorage === true }, HANDLERS, options.secrets ?? {}, options.commandPrefix ?? "", options.config ?? {}, options.addedByPublicLink === true].map(literal).join(", ")});`;
+  const code = `return (\n${PRELUDE}\n)(${[options.event ?? null, options.script, options.handler, { ...limits, logLength: EVENT_LIMITS.logLength, readOnly: options.readOnly === true, separateSharedStorage: options.separateSharedStorage === true }, HANDLERS, options.secrets ?? {}, options.commandPrefix ?? "", options.config ?? {}, options.othersServer === true].map(literal).join(", ")});`;
   // A tool's result rides in the prelude's, so its event has room for one (and a description, its tools').
   const room = RESULT_CHARACTERS + (options.handler === "tool" || options.handler === "page" || options.handler === null ? TOOL_RESULT_CHARACTERS : 0);
   let logs = 0;
@@ -190,10 +190,10 @@ export async function runEvent(options: { version: BotVersion; event: BotEvent; 
     try { commandPrefix = await host.commandPrefix?.() ?? ""; }
     catch { log({ level: "warn", message: "Couldn't read the bot's command prefix; using an empty prefix", at: Date.now() }); }
     // Not guessed when it can't be read: the event fails (reason "host") rather than run told it is the owner's server.
-    const addedByPublicLink = await host.addedByPublicLink?.() === true;
+    const othersServer = await host.othersServer?.() === true;
     const { result, cpuMs } = await execute({
       script: options.version.script, event: shown, handler: HANDLER_OF[event.kind], limits, clock, bridge: tools,
-      commandPrefix, addedByPublicLink, readOnly, separateSharedStorage: !!host.shared && host.shared.sql !== host.sql,
+      commandPrefix, othersServer, readOnly, separateSharedStorage: !!host.shared && host.shared.sql !== host.sql,
       config: event.kind === "configChanged" ? event.newValues : host.config ? await host.config() : resolveConfig(options.version.manifest.config).values,
       ...(options.pool ? { pool: options.pool } : {}), ...(standIns ? { secrets: standIns } : {}),
       onLog: log,
