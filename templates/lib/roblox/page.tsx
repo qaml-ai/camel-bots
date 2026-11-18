@@ -120,7 +120,7 @@ export default (
 
       <Tab title="Settings">
         <Text tone="muted">{bot.data("roblox_overview").group_line}</Text>
-        <Section title="Role for linked members" when={bot.data("roblox_overview").settings.linked_role_used}>
+        <Section when={bot.data("roblox_overview").settings.linked_role_used}>
           <Form action={bot.method("roblox_settings")} args={{ action: "linked" }} submit="Save">
             <Field name="roblox_linkedRole" label="Role for linked members" type="role" default={bot.data("roblox_overview").settings.linked_role}
               hint="Everyone with a linked Roblox account gets it. Leave it empty for none." />

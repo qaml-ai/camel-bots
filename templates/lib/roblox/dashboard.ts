@@ -150,8 +150,11 @@ function rankOf(person: Person, settings: Values, group: string): string | undef
   return person.main_rank === 0 ? PAGE.notIn(group) : PAGE.notRead;
 }
 
+/** The list's Rank cell: short, as a long group name would wrap every row; the window says which group. */
+const rankCell = (person: Person, settings: Values, group: string) => person.main_rank === 0 && settings.group > 0 ? PAGE.status.notIn : rankOf(person, settings, group);
+
 function memberRow(person: Person, settings: Values, group: string): Row {
-  const rank = rankOf(person, settings, group);
+  const rank = rankCell(person, settings, group);
   const status = person.flag === "unlinked" ? "kept" : held(person) ? "held" : person.flag && person.allowed_by ? "allowed"
     : person.main_rank === 0 && settings.group > 0 ? "notIn" : "linked";
   const tone = status === "kept" || status === "notIn" ? "muted" : status === "held" ? "warning" : status === "linked" ? "success" : "default";
@@ -174,7 +177,8 @@ async function knownRanks(ctx: Ctx, guild: string, group: number, current: numbe
        union all select from_rank as rank, from_name as name from roblox_ranks where guild_id = ? and group_id = ?
      ) where rank between 1 and 254 and rank <> ? and rank < ? group by rank order by abs(rank - ?), rank desc limit 25`,
     `$."${group}"[1]`, guild, guild, group, guild, group, current, ceiling, current);
-  return rows.sort((a, b) => b.rank - a.rank).map(row => ({ label: PAGE.rank(clean(row.name ?? ""), row.rank), value: row.rank }));
+  // Nearest their rank first, as the rank card's pick lists them: a pick left as it opens is one step, never the top.
+  return rows.map(row => ({ label: PAGE.rank(clean(row.name ?? ""), row.rank), value: row.rank }));
 }
 
 async function personDetail(person: Person, who: PageCaller, ctx: Ctx, core: RobloxCore, settings: Values, group: string): Promise<PersonView> {

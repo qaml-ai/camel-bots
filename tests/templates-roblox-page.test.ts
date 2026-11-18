@@ -27,7 +27,7 @@ const rankName = (rank: number) => RANKS_IN_GROUP.find(([n]) => n === rank)![1];
 const isHeld = (p: SeedPerson) => p.flag !== null && p.flag !== "unlinked" && !p.allowedBy;
 const memberRow = (p: SeedPerson) => {
   const status = p.flag === "unlinked" ? "kept" : isHeld(p) ? "held" : p.flag && p.allowedBy ? "allowed" : p.rank === 0 ? "notIn" : "linked";
-  return { id: p.id, user_id: p.id, name: p.name, roblox_name: `@${p.username}`, rank: p.rank ? PAGE.rank(rankName(p.rank), p.rank) : PAGE.notIn("Ace Military"),
+  return { id: p.id, user_id: p.id, name: p.name, roblox_name: `@${p.username}`, rank: p.rank ? PAGE.rank(rankName(p.rank), p.rank) : PAGE.status.notIn,
     status: PAGE.status[status], tone: status === "kept" || status === "notIn" ? "muted" : status === "held" ? "warning" : status === "linked" ? "success" : "default", checked_at: p.checkedAt };
 };
 const sortedMembers = (people: SeedPerson[]) => [...people].sort((a, b) => Number(isHeld(b)) - Number(isHeld(a)) || b.linkedAt - a.linkedAt || a.id.localeCompare(b.id));
@@ -89,7 +89,9 @@ test("the member window: each hold, staff exception, kept unlink and ordinary me
   const { rig, seed } = await board();
   for (const p of [seed.young, seed.group, seed.banned, seed.shared, seed.allowed, seed.unlinked, seed.plain]) {
     const rank = p.rank ? PAGE.rank(rankName(p.rank), p.rank) : PAGE.notIn("Ace Military");
-    const choices = [200, 60, 50, 40, 10, 1].filter(n => n !== p.rank).map(value => ({ label: PAGE.rank(rankName(value), value), value }));
+    // Nearest their rank first, ties higher first (the rank card's order).
+    const choices = [200, 60, 50, 40, 10, 1].filter(n => n !== p.rank).sort((a, b) => Math.abs(a - p.rank) - Math.abs(b - p.rank) || b - a)
+      .map(value => ({ label: PAGE.rank(rankName(value), value), value }));
     const detail: Answer = { account: PAGE.account(p.display, p.username), rank_line: rank,
       can_update: true, can_let_in: Boolean(isHeld(p)), can_rank: p.rank > 0 && p.flag !== "unlinked",
       linked_at: p.linkedAt, checked_at: p.checkedAt, made_at: p.madeAt };
