@@ -852,3 +852,35 @@ test("the picker's active threads: under a channel the list offers, none archive
   fake.handler = () => ({ status: 403, body: { code: 50001, message: "Missing Access" } });
   await assert.rejects(bots.configThreads(G, "bot"), (error: any) => error.status === 409 && error.code === "app_not_installed");
 });
+
+test("the threads route keeps a refusal for a few seconds: a server that refuses the bot's own app isn't asked on each request (security review L1)", async t => {
+  const fake = await new FakeRest().start();
+  t.after(() => fake.stop());
+  // The bot's own app is gone from a server camel still lists: Discord refuses its active threads.
+  fake.handler = req => {
+    if (req.path === `/guilds/${G}/channels`) return { body: [{ id: C, name: "general", type: 0, permission_overwrites: [] }] };
+    if (req.path === `/guilds/${G}/roles`) return { body: [{ id: G, name: "@everyone", permissions: String(Permissions.VIEW_CHANNEL) }] };
+    return { status: 403, body: { code: 50001, message: "Missing Access" } };
+  };
+  const realNow = Date.now;
+  let offset = 0;
+  t.mock.method(Date, "now", () => realNow() + offset);
+  const own = new DiscordRest({ token: "own-token", baseUrl: fake.url, maxRetries: 0 });
+  const bots = new Bots({ db: {}, rest: new DiscordRest({ token: "t", baseUrl: fake.url, maxRetries: 0 }),
+    admin: { directory: { bot: async () => ({ app: "own-app" }) }, apps: { client: async () => ({ rest: own, botUserId: "700000000000000002" }) } } } as any);
+  const active = () => fake.find("GET", `/guilds/${G}/threads/active`).length;
+  const refused = (error: any) => error.status === 409 && error.code === "app_not_installed";
+  await bots.configChannels(G, "bot");
+  await assert.rejects(bots.configThreads(G, "bot"), refused);
+  assert.equal(active(), 1);
+  // Requests one after another and at once, for a few seconds: the refusal answers them.
+  for (let i = 0; i < 10; i++) await assert.rejects(bots.configThreads(G, "bot"), refused);
+  await Promise.all(Array.from({ length: 5 }, () => assert.rejects(bots.configThreads(G, "bot"), refused)));
+  offset += PICKER_REREAD_MS / 2;
+  await assert.rejects(bots.configThreads(G, "bot"), refused);
+  assert.equal(active(), 1, "not asked again");
+  offset += PICKER_REREAD_MS;
+  await assert.rejects(bots.configThreads(G, "bot"), refused);
+  assert.equal(active(), 2, "asked again after the few seconds");
+  assert.ok(fake.requests.every(request => request.headers.authorization === "Bot own-token"), "through the bot's own app");
+});

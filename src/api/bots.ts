@@ -772,11 +772,10 @@ export class Bots {
   private readonly configLabels = new Map<string, { at: number; value: unknown[] }>();
   /**
    * A page call's picker check's last read of a server's channels or roles, by kind, app and server, or of one thread,
-   * by id, app and server, for PICKER_REREAD_MS (`reread`), failed ones too.
+   * by id, app and server, and the threads route's last read of a server's active threads (`configThreads`), for
+   * PICKER_REREAD_MS (`reread`), failed ones too.
    */
   private readonly pickerReads = new Map<string, { at: number; value: Promise<unknown>; pending: boolean }>();
-  /** Each server's active-threads read under way, by app (`configThreads`): calls at the same time share it. */
-  private readonly threadListings = new Map<string, Promise<ConfigThread[]>>();
   /** Member search answers by app, server and words, for MEMBER_SEARCH_MS (`configMembers`). */
   private readonly memberSearches = new Map<string, { at: number; value: Promise<ConfigMember[]> }>();
   /** Each bot's channel change under way (`bind`): the next waits for it, so none undoes another's. */
@@ -3326,14 +3325,15 @@ export class Bots {
    * through the bot's app, as `configChannels` reads, and only those whose parent `configChannels` offers. A private
    * thread only when Discord says the app is in it: else whether the app can see it isn't known, and it is left out, as a
    * channel whose view check couldn't be made is. Archived threads aren't offered. One read of Discord's active threads
-   * per app and server: kept CONFIG_LABELS_MS (`labels`), and a read under way answers the others.
+   * per app and server: kept CONFIG_LABELS_MS (`labels`); and, as the picker check's lists, at most once per app and
+   * server in PICKER_REREAD_MS whoever asks (`reread`), a read under way or one that ended in that time answering the
+   * others, its failure too: a server that refuses isn't asked again on each request (security review of threads, L1).
    */
   async configThreads(guild: string, bot: string): Promise<ConfigThread[]> {
     const app = (await this.deps.admin.directory.bot(bot))?.app ?? null;
-    const key = `${app ?? ""}:${guild}`;
-    const pending = this.threadListings.get(key);
-    if (pending) return pending;
-    const listing = this.labels("threads", guild, bot, false, async () => {
+    const key = `threads:${app ?? ""}:${guild}`, kept = this.configLabels.get(key);
+    if (kept && kept.at > Date.now() - CONFIG_LABELS_MS) return kept.value as ConfigThread[];
+    return this.reread(key, () => this.labels("threads", guild, bot, true, async () => {
       const [channels, active] = await Promise.all([this.configChannels(guild, bot), this.restOf(app).then(async rest => {
         try { return await rest.get<{ threads?: RawThread[]; members?: Array<{ id?: string }> }>(`/guilds/${guild}/threads/active`); }
         catch (error) { throw channelsError(error, !!app); }
@@ -3344,10 +3344,7 @@ export class Bots {
         && !!thread.parent_id && offered.has(thread.parent_id) && (thread.type !== PRIVATE_THREAD || joined.has(thread.id)))
         .map(thread => ({ id: thread.id, name: thread.name, parent: thread.parent_id! }));
       return { value, keep: true };
-    });
-    this.threadListings.set(key, listing);
-    try { return await listing; }
-    finally { if (this.threadListings.get(key) === listing) this.threadListings.delete(key); }
+    }));
   }
 
   /**

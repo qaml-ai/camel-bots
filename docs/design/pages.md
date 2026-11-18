@@ -968,8 +968,9 @@ every kind but threads, as before, and a bot config setting's kinds never includ
   thread only when Discord says the bot's app is in it, else whether it can see it isn't known and it is left out, as a
   channel whose view check couldn't be made is. As with private channels, whoever may open the list (the server's
   managers, the owner while in it) sees those names, names only. One read of Discord's active threads per bot app and
-  server, kept 30 seconds and shared while under way, as the channel list is; the page asks for it only for a Field
-  that takes threads.
+  server, kept 30 seconds and shared while under way, as the channel list is, and at most once every 5 seconds however
+  many ask, a refusal too (security review of threads, L1), as the picker check's lists are; the page asks for it only
+  for a Field that takes threads.
 
 People cost a Discord lookup each, so a call names at most 25 people across all its member fields (more is
 `field_invalid` on the field that passed 25, "Pick at most 25 people.", and `limit_hit` `page_picked_people`), and
