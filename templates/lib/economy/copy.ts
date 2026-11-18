@@ -65,7 +65,7 @@ export const PAGE = {
   notEnough: (balance: string) => `You have ${balance} now, which isn't enough.`,
   oneAtATime: "One at a time. Try again in a few seconds.",
   timedOut: "You're timed out in this server, so you can't do that until it ends.",
-  roleRefused: (role: string) => `I couldn't give you ${role}, so you weren't charged. Staff have been told.`,
+  roleRefused: (role: string) => `I couldn't give you ${role}, so you weren't charged. Staff have been told. Try again in a few minutes.`,
   bought: (name: string, left: string) => `You bought ${name}. You have ${left} left.`,
   boughtRole: (role: string, length: Words | null) => ` You have ${role}${length ? ` for ${length}` : ""}.`,
   onItsWay: " Your role is on its way. It can take a minute.",

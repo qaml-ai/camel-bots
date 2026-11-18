@@ -317,7 +317,7 @@ test("a role Discord won't give is answered: Cy isn't charged, staff's notice st
   assertLedger(rig);
 });
 
-test("a role Discord refused is asked of Discord once however many members press Buy: for 10 minutes the mark answers the page and the card's confirm alike, before any read or charge, and staff setting the item's role again clears it", options, async () => {
+test("a role Discord refused is asked of Discord once however many members press Buy: for 10 minutes the mark answers the page and the card's confirm alike, before any read or charge, and no staff save clears it early", options, async () => {
   const { rig, items } = await start();
   rig.refuseRoles.set(IDS.roleC, "Missing Permissions");
   const args = { what: "buy", item: items.Gold, price: 650 }, key = `economy:refused:${A}:${IDS.roleC}`;
@@ -341,7 +341,7 @@ test("a role Discord refused is asked of Discord once however many members press
   assert.match(JSON.stringify(lastMessage(confirmed)), /couldn't give you/);
   assert.deepEqual(asked(confirmed).filter(m => ["listRoles", "addRole"].includes(m)), []);
   assert.deepEqual(balances(), had, "nobody charged");
-  // Staff fix the role order. The mark still holds until they set the item's role again.
+  // Staff fix the role order. The mark still holds, whatever staff save, until its 10 minutes run out.
   rig.refuseRoles.delete(IDS.roleC);
   lastPress(rig, cy.id);
   assert.deepEqual(asked(await method(rig, "item", args, "member")), []);
@@ -350,7 +350,10 @@ test("a role Discord refused is asked of Discord once however many members press
   const form = { item: items.Gold, what: "save", name: window.name, price: window.price, kind: window.kind, description: window.description, reply: window.reply,
     limit: window.limit, length: window.length, economy_role: window.economy_role, ...(window.stock === undefined ? {} : { stock: window.stock, stock_was: window.stock }) };
   assert.equal(done(await method(rig, "shop", form)), PAGE.saved);
-  assert.equal(rig.query("select value from kv where key=?", key).length, 0, "the mark is gone");
+  assert.equal(rig.query("select value from kv where key=?", key).length, 1, "a save keeps the mark");
+  lastPress(rig, cy.id);
+  assert.deepEqual(asked(await method(rig, "item", args, "member")), [], "saving again and again doesn't let buys ask Discord");
+  rig.exec("update kv set value=? where key=?", String(Date.now() - 10 * 60_000 - 1000), key);
   lastPress(rig, cy.id);
   const bought = await method(rig, "item", args, "member");
   // Bought: the role given, and the purchase's line in the log channel.
@@ -683,4 +686,18 @@ test("staff saves get 30 AI uses a server a day, card and page together; past th
   rig.exec("delete from kv where key=?", key);
   assert.equal(await save("Torch"), PAGE.added("Torch"));
   assert.ok(counts().some(([k, n]) => k === later && n === 30), "a later day's count stays");
+});
+
+test("a buyer who left mid-press takes nothing off sale: no refused mark and no staff problem, and the next buyer is asked of Discord", options, async () => {
+  const { rig, items } = await start();
+  rig.refuseRoles.set(IDS.roleC, "Unknown Member");
+  const args = { what: "buy", item: items.Gold, price: 650 }, key = `economy:refused:${A}:${IDS.roleC}`;
+  const first = await method(rig, "item", args, "member");
+  assert.equal(typeof done(first), "string");
+  assert.equal(rig.query("select value from kv where key=?", key).length, 0, "no mark");
+  rig.refuseRoles.delete(IDS.roleC);
+  lastPress(rig, cy.id);
+  const next = await method(rig, "item", args, "member");
+  assert.ok(next.calls.some(c => c.method === "addRole"), "Discord is asked again");
+  assertLedger(rig);
 });
