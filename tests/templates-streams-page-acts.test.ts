@@ -76,8 +76,8 @@ test("Add channels accepts names, links and YouTube ids exactly as the card does
     { links: ["sam_plays"], done: "Following Sam Plays on Twitch. I'll post in the alerts channel when they go live." },
     { links: ["https://www.twitch.tv/kimcooks"], done: "Following Kim Cooks on Twitch. I'll post in the alerts channel when they go live." },
     { links: [UC], done: "Following Pixel Workshop on YouTube. New videos go to the alerts channel, usually within 15 minutes." },
-    // The page names no picked channel or role in its words: it reads neither from Discord (ruling A).
-    { links: ["sam_plays"], where: IDS.general, ping: PING, done: "Following Sam Plays on Twitch. I'll post in the channel you picked when they go live. Their alerts ping the role you picked." },
+    // The page reads no picked channel or role from Discord (ruling A): #general here is the alerts channel, and the role is unnamed.
+    { links: ["sam_plays"], where: IDS.general, ping: PING, done: "Following Sam Plays on Twitch. I'll post in the alerts channel when they go live. Their alerts ping the role you picked." },
   ]) {
     const result = await twins(() => {}, async ({ rig }) => { const { id } = await setup(rig); return addChannels(rig, example.links, { ...example, messageId: id }); },
       ({ rig }) => method(rig, "add", { links: example.links.join("\n"), ...(example.where ? { streams_where: example.where, streams_ping: example.ping } : {}) }));
