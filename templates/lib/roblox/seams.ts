@@ -14,7 +14,7 @@ import { blankPerson, deletePending, firstTime, getPerson, linkedTo, listBinds, 
 import { singleRank } from "./binds.ts";
 import { busRankRule } from "./authority.ts";
 import { applicationRank, changeRank } from "./ranks.ts";
-import { groupName, isRobloxBusy, liveLinkOf, logLine, rankingKey, readGroup } from "./reads.ts";
+import { groupName, isRobloxBusy, liveLinkOf, logLine, rankingKey, readGroup, viaPublicLink } from "./reads.ts";
 import { heldText, holdFor, staffReason } from "./requirements.ts";
 import { checkMember, queueCheck, ranksIn, readAccount } from "./sync.ts";
 import { staffAnswer } from "./everyone.ts";
@@ -32,6 +32,12 @@ export const LISTENERS: On & RobloxOn = {
     const binds = await listBinds(ctx, data.guild);
     const bound = data.gaveRoles.map(role => singleRank(binds, role)).filter(bind => bind !== null).sort((a, b) => b.min_rank - a.min_rank);
     if (!bound.length) return;
+    if (settings.rankFromApplications && viaPublicLink(ctx)) {
+      if (await firstTime(ctx, data.guild, "app-public-link")) {
+        await logLine(core, data.guild, settings.rankLog, TEXT.logAppPublicLink(data.number, roleMention(bound[0]!.role_id), escapeMarkdown(bound[0]!.group_name)), "ranks");
+      }
+      return;
+    }
     if (!settings.rankFromApplications || !rankingKey(ctx, settings)) {
       if (await firstTime(ctx, data.guild, `app-warned:${data.number}`)) {
         await logLine(core, data.guild, settings.rankLog, TEXT.logAppOff(data.number, roleMention(bound[0]!.role_id), escapeMarkdown(bound[0]!.group_name)), "ranks");

@@ -97,8 +97,12 @@ export async function listProblems(scope: Scope, guild: string, module?: string)
   return [...rows, ...shared].sort((a, b) => b.at - a.at).slice(0, module === undefined ? 50 : 10);
 }
 
-/** A channel a problem's text names: `<#id>`, or the host's "channel <id>" (with its name, when it gave one). */
-const CHANNEL = /<#(\d{15,21})>|\bchannel (\d{15,21})(?: \(#([^)]{1,100})\))?/gi;
+/**
+ * A channel a problem's text names: `<#id>`, or the host's "channel <id>" (with its name, when it gave one). The name is
+ * read up to the host's own words after it (src/discord/manage.ts, notAddedMessage), as far as they allow, so a name
+ * that holds ")" (a thread's "ops (staff) log") leaves none of itself behind; without those words, up to the first ")".
+ */
+const CHANNEL = /<#(\d{15,21})>|\bchannel (\d{15,21})(?: \(#(?:.{1,100}\)(?=: it can only use)|[^)]{1,100}\)))?/gi;
 
 /**
  * A module's problems in a server for a web page (core.problems): listProblems' rows, newest first, one per purpose,

@@ -1524,11 +1524,11 @@ test("a bad value in /settings is refused with a sentence and changes nothing", 
     const msg = rig.lastMessageId(panel);
     const wrong = await rig.click("core:s:ask:economy:dailyAmount", { messageId: msg, modal: "core-value", fields: { value: "a lot" } });
     ok(wrong);
-    assert.match(reply(wrong), /Daily coins: type a whole number from 0 to 1,000,000\./);
+    assert.match(reply(wrong), /Daily coins takes a whole number from 0 to 1,000,000\./);
     assert.equal(storedSettings(rig).dailyAmount, undefined);
     const over = await rig.click("core:s:ask:economy:dailyAmount", { messageId: msg, modal: "core-value", fields: { value: "1000001" } });
     ok(over);
-    assert.match(reply(over), /Daily coins: type a whole number from 0 to 1,000,000\./);
+    assert.match(reply(over), /Daily coins takes a whole number from 0 to 1,000,000\./);
     const badChannel = await rig.click("core:s:set:economy:logChannel", { messageId: msg, values: ["not-a-channel"] });
     ok(badChannel);
     assert.match(reply(badChannel), /Log channel: that value doesn't fit/);

@@ -233,10 +233,12 @@ export default defineModule({
 /**
  * A bot of the roblox module, its probe, and (with `verification`) verification's double in front of it. `verifiedRole`:
  * the role its double says opens the server (VERIFIED, unless a test needs a role the test server has).
+ * Storage stays per-server unless requested; a shipped page also gets the bot's ui export.
  */
-export async function robloxBot(options: { verification?: boolean; verifiedRole?: string } = {}): Promise<{ rig: TemplateRig; roblox: FakeRoblox }> {
+export async function robloxBot(options: { verification?: boolean; verifiedRole?: string; storage?: "server" | "bot" } = {}): Promise<{ rig: TemplateRig; roblox: FakeRoblox }> {
   const { files, modules } = await assembleTemplate(["roblox"]);
-  const all: Record<string, string> = { ...files, "lib/probe/index.ts": PROBE, "bot.ts": botTs([...modules, "probe", ...(options.verification ? ["verification"] : [])]) };
+  const all: Record<string, string> = { ...files, "lib/probe/index.ts": PROBE,
+    "bot.ts": botTs([...modules, "probe", ...(options.verification ? ["verification"] : [])], Boolean(files["ui/roblox.tsx"]), options.storage ?? "server") };
   if (options.verification) all["lib/verification/index.ts"] = verification(options.verifiedRole ?? VERIFIED);
   const rig = await TemplateRig.start(all, pool);
   const roblox = specRoblox();

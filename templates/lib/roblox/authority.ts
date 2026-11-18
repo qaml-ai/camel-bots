@@ -5,43 +5,46 @@ import type { Ctx, RobloxGroup, RobloxRole } from "camel-bots";
 import { escapeMarkdown, hasAnyRole } from "../core/index.ts";
 import { MODULE_RANK_CAP, RANKING, TEXT } from "./config.ts";
 import type { RobloxCore, Values } from "./settings.ts";
-import { isRobloxBusy, rankingKey, readGroup } from "./reads.ts";
+import { isRobloxBusy, rankingKey, readGroup, viaPublicLink } from "./reads.ts";
 
 /** Whose rank: their Roblox id and name, their Discord id when they're a member here, and their rank now (0: not in the group). */
 export interface RankTarget { roblox: number; name: string; user: string | null; rank: number }
-export type RankCheck = { ok: true; group: RobloxGroup; actorRank: RobloxRole } | { ok: false; text: string };
+export type RankCode = "publicLink" | "staff" | "off" | "noKey" | "noGroup" | "groupGone" | "own" | "linkFirst" | "youNotIn" | "below" | "owner" | "remove" | "theyNotIn" | "busy";
+export type RankCheck = { ok: true; group: RobloxGroup; actorRank: RobloxRole } | { ok: false; text: string; code: RankCode; rank?: { name: string; rank: number } };
 
 /** Whether `actor` may change `target`'s rank (to `to`, when known), by the rules in roblox.md 5.6. */
 export async function canRank(ctx: Ctx, core: RobloxCore, guild: string, settings: Values, actor: string, target: RankTarget, to?: number): Promise<RankCheck> {
-  const no = (text: string): RankCheck => ({ ok: false, text });
+  const no = (code: RankCode, text: string, rank?: { name: string; rank: number }): RankCheck => ({ ok: false, code, text, ...(rank ? { rank } : {}) });
+  // 0. Only in a server the bot's owner added it to: never one reached through the bot's public link.
+  if (viaPublicLink(ctx)) return no("publicLink", TEXT.publicLinkRank);
   // 1. Staff, or a Can change ranks role.
   const roles = (await core.member(guild, actor))?.roles ?? [];
-  if (!(hasAnyRole(roles, settings.rankRoles) || (await core.isStaff(guild, actor, roles)))) return no(TEXT.onlyStaffRank);
+  if (!(hasAnyRole(roles, settings.rankRoles) || (await core.isStaff(guild, actor, roles)))) return no("staff", TEXT.onlyStaffRank);
   // 2. The key, and a group.
-  if (!RANKING) return no(TEXT.rankingOff);
-  if (!rankingKey(ctx, settings)) return no(TEXT.noKey);
-  if (settings.group <= 0) return no(TEXT.noGroupSet(core.command("setup")));
+  if (!RANKING) return no("off", TEXT.rankingOff);
+  if (!rankingKey(ctx, settings)) return no("noKey", TEXT.noKey);
+  if (settings.group <= 0) return no("noGroup", TEXT.noGroupSet(core.command("setup")));
   try {
     const group = await readGroup(ctx, core, guild, settings.group);
-    if (!group) return no(TEXT.problemGroup(settings.group, core.command("setup")));
+    if (!group) return no("groupGone", TEXT.problemGroup(settings.group, core.command("setup")));
     const name = escapeMarkdown(group.name);
     // 3. Not yourself, as the same member or the same Roblox account.
-    if (target.user === actor) return no(TEXT.ownRank);
+    if (target.user === actor) return no("own", TEXT.ownRank);
     const link = await ctx.roblox.linked(actor);
-    if (link?.id === target.roblox) return no(TEXT.ownRank);
+    if (link?.id === target.roblox) return no("own", TEXT.ownRank);
     // 4. Only below their own rank, read now (camel keeps a user's groups a minute at most).
-    if (!link) return no(TEXT.linkFirst(core.command("verify")));
+    if (!link) return no("linkFirst", TEXT.linkFirst(core.command("verify")));
     const mine = (await ctx.roblox.groups(link.id)).find(entry => entry.group.id === group.id)?.role;
-    if (!mine) return no(TEXT.notInGroupRanker(name));
-    if (mine.rank <= target.rank || (to !== undefined && mine.rank <= to)) return no(TEXT.belowYours(escapeMarkdown(mine.name), mine.rank));
+    if (!mine) return no("youNotIn", TEXT.notInGroupRanker(name));
+    if (mine.rank <= target.rank || (to !== undefined && mine.rank <= to)) return no("below", TEXT.belowYours(escapeMarkdown(mine.name), mine.rank), { name: mine.name, rank: mine.rank });
     // 5. Never to or from the owner's rank, never to the guest's.
-    if (target.rank >= 255 || (to !== undefined && to >= 255)) return no(TEXT.ownerRank);
-    if (to === 0) return no(TEXT.removeOnRoblox);
+    if (target.rank >= 255 || (to !== undefined && to >= 255)) return no("owner", TEXT.ownerRank);
+    if (to === 0) return no("remove", TEXT.removeOnRoblox);
     // 6. They're in the group.
-    if (target.rank <= 0) return no(TEXT.targetNotInGroup(escapeMarkdown(target.name), name));
+    if (target.rank <= 0) return no("theyNotIn", TEXT.targetNotInGroup(escapeMarkdown(target.name), name));
     return { ok: true, group, actorRank: mine };
   } catch (error) {
-    if (isRobloxBusy(error)) return no(TEXT.busy);
+    if (isRobloxBusy(error)) return no("busy", TEXT.busy);
     throw error;
   }
 }

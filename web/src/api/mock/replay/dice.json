@@ -1,0 +1,2740 @@
+{
+  "module": "dice",
+  "recordedAt": 1795035081303,
+  "tree": {
+    "v": 1,
+    "kit": 4,
+    "id": "dice",
+    "title": {
+      "lit": "Dice"
+    },
+    "order": 32,
+    "access": "guildAdmin",
+    "refresh": "live",
+    "data": [
+      {
+        "name": "dice_overview",
+        "args": {}
+      },
+      {
+        "name": "dice_rolls",
+        "args": {
+          "show": {
+            "lit": "all"
+          },
+          "page": {
+            "lit": 1
+          },
+          "limit": {
+            "lit": 25
+          }
+        }
+      },
+      {
+        "name": "dice_people",
+        "args": {
+          "page": {
+            "lit": 1
+          },
+          "limit": {
+            "lit": 25
+          }
+        }
+      }
+    ],
+    "methods": [
+      "dice_save",
+      "dice_try",
+      "dice_clear"
+    ],
+    "configKeys": [],
+    "sourceHash": "40ce26dcdfa7b264",
+    "root": {
+      "t": "Page",
+      "p": {
+        "title": {
+          "lit": "Dice"
+        },
+        "access": {
+          "lit": "guildAdmin"
+        },
+        "refresh": {
+          "lit": "live"
+        },
+        "order": {
+          "lit": 32
+        }
+      },
+      "c": [
+        {
+          "t": "Section",
+          "p": {
+            "columns": {
+              "lit": 4
+            }
+          },
+          "c": [
+            {
+              "t": "Stat",
+              "p": {
+                "label": {
+                  "lit": "Rolls in the last 7 days"
+                },
+                "value": {
+                  "data": 0,
+                  "path": [
+                    "week"
+                  ]
+                },
+                "format": {
+                  "lit": "number"
+                }
+              }
+            },
+            {
+              "t": "Stat",
+              "p": {
+                "label": {
+                  "lit": "Natural 20s in the last 7 days"
+                },
+                "value": {
+                  "data": 0,
+                  "path": [
+                    "n20"
+                  ]
+                },
+                "format": {
+                  "lit": "number"
+                }
+              }
+            },
+            {
+              "t": "Stat",
+              "p": {
+                "label": {
+                  "lit": "Natural 1s in the last 7 days"
+                },
+                "value": {
+                  "data": 0,
+                  "path": [
+                    "n1"
+                  ]
+                },
+                "format": {
+                  "lit": "number"
+                }
+              }
+            },
+            {
+              "t": "Stat",
+              "p": {
+                "label": {
+                  "lit": "Saved rolls"
+                },
+                "value": {
+                  "data": 0,
+                  "path": [
+                    "saved_count"
+                  ]
+                },
+                "format": {
+                  "lit": "number"
+                },
+                "unit": {
+                  "lit": "of 25"
+                }
+              }
+            }
+          ]
+        },
+        {
+          "t": "Text",
+          "p": {
+            "tone": {
+              "lit": "muted"
+            },
+            "when": {
+              "data": 0,
+              "path": [
+                "n20_line"
+              ]
+            }
+          },
+          "c": [
+            {
+              "data": 0,
+              "path": [
+                "n20_line"
+              ]
+            }
+          ]
+        },
+        {
+          "t": "Tabs",
+          "p": {},
+          "c": [
+            {
+              "t": "Tab",
+              "p": {
+                "title": {
+                  "lit": "Saved rolls"
+                }
+              },
+              "c": [
+                {
+                  "t": "Text",
+                  "p": {
+                    "tone": {
+                      "lit": "muted"
+                    },
+                    "when": {
+                      "data": 0,
+                      "path": [
+                        "help_line"
+                      ]
+                    }
+                  },
+                  "c": [
+                    {
+                      "data": 0,
+                      "path": [
+                        "help_line"
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "t": "Table",
+                  "p": {
+                    "of": {
+                      "data": 0,
+                      "path": [
+                        "saved_rows"
+                      ]
+                    },
+                    "columns": {
+                      "lit": [
+                        {
+                          "key": "name",
+                          "label": "Name"
+                        },
+                        {
+                          "key": "dice",
+                          "label": "Roll"
+                        },
+                        {
+                          "key": "note",
+                          "label": "Note"
+                        }
+                      ]
+                    },
+                    "empty": {
+                      "lit": "No saved rolls yet. Add the server's usual rolls just below, like fireball for 8d6."
+                    }
+                  }
+                },
+                {
+                  "t": "Section",
+                  "p": {
+                    "title": {
+                      "lit": "Add or change saved rolls"
+                    },
+                    "fold": {
+                      "lit": true
+                    }
+                  },
+                  "c": [
+                    {
+                      "t": "Form",
+                      "p": {
+                        "action": {
+                          "lit": "dice_save"
+                        },
+                        "submit": {
+                          "lit": "Save rolls"
+                        }
+                      },
+                      "c": [
+                        {
+                          "t": "FieldList",
+                          "p": {
+                            "name": {
+                              "lit": "dice_rolls"
+                            },
+                            "label": {
+                              "lit": "Rolls"
+                            },
+                            "add": {
+                              "lit": "Add a roll"
+                            },
+                            "max": {
+                              "lit": 25
+                            },
+                            "default": {
+                              "data": 0,
+                              "path": [
+                                "saved"
+                              ]
+                            },
+                            "hint": {
+                              "lit": "A name is one word, like fireball or sneak-attack. A roll is like 8d6, 2d6+3, 4d6kh3 (keep the best 3) or adv (the better of two d20s)."
+                            }
+                          },
+                          "c": [
+                            {
+                              "t": "Field",
+                              "p": {
+                                "name": {
+                                  "lit": "name"
+                                },
+                                "label": {
+                                  "lit": "Name"
+                                },
+                                "type": {
+                                  "lit": "text"
+                                },
+                                "required": {
+                                  "lit": true
+                                },
+                                "max": {
+                                  "lit": 24
+                                }
+                              }
+                            },
+                            {
+                              "t": "Field",
+                              "p": {
+                                "name": {
+                                  "lit": "dice"
+                                },
+                                "label": {
+                                  "lit": "Roll"
+                                },
+                                "type": {
+                                  "lit": "text"
+                                },
+                                "required": {
+                                  "lit": true
+                                },
+                                "max": {
+                                  "lit": 40
+                                }
+                              }
+                            },
+                            {
+                              "t": "Field",
+                              "p": {
+                                "name": {
+                                  "lit": "note"
+                                },
+                                "label": {
+                                  "lit": "Note"
+                                },
+                                "type": {
+                                  "lit": "text"
+                                },
+                                "max": {
+                                  "lit": 100
+                                },
+                                "hint": {
+                                  "lit": "Players see it beside the roll when they list saved rolls in Discord."
+                                }
+                              }
+                            }
+                          ]
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "t": "Section",
+                  "p": {
+                    "title": {
+                      "lit": "Try a roll"
+                    }
+                  },
+                  "c": [
+                    {
+                      "t": "Text",
+                      "p": {
+                        "tone": {
+                          "lit": "muted"
+                        }
+                      },
+                      "c": [
+                        {
+                          "lit": "Only you see what comes up. Nothing is posted or kept."
+                        }
+                      ]
+                    },
+                    {
+                      "t": "Form",
+                      "p": {
+                        "action": {
+                          "lit": "dice_try"
+                        },
+                        "submit": {
+                          "lit": "Try the roll"
+                        }
+                      },
+                      "c": [
+                        {
+                          "t": "Field",
+                          "p": {
+                            "name": {
+                              "lit": "dice_roll"
+                            },
+                            "label": {
+                              "lit": "Roll"
+                            },
+                            "type": {
+                              "lit": "text"
+                            },
+                            "required": {
+                              "lit": true
+                            },
+                            "max": {
+                              "lit": 200
+                            },
+                            "hint": {
+                              "lit": "Like 8d6, 2d6+3, or a saved roll like fireball"
+                            }
+                          }
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "t": "Tab",
+              "p": {
+                "title": {
+                  "lit": "Recent rolls"
+                }
+              },
+              "c": [
+                {
+                  "t": "List",
+                  "p": {
+                    "of": {
+                      "data": 1,
+                      "path": [
+                        "rows"
+                      ]
+                    },
+                    "paged": {
+                      "lit": true
+                    },
+                    "limit": {
+                      "lit": 25
+                    },
+                    "search": {
+                      "lit": "Search by name or roll"
+                    },
+                    "filters": {
+                      "lit": [
+                        {
+                          "name": "show",
+                          "label": "Show",
+                          "choices": [
+                            {
+                              "label": "Everything",
+                              "value": "all"
+                            },
+                            {
+                              "label": "Natural 20s",
+                              "value": "n20"
+                            },
+                            {
+                              "label": "Natural 1s",
+                              "value": "n1"
+                            },
+                            {
+                              "label": "Coin flips",
+                              "value": "coin"
+                            }
+                          ]
+                        }
+                      ]
+                    },
+                    "empty": {
+                      "lit": "No rolls yet. Rolls and coin flips from Discord show up here."
+                    }
+                  },
+                  "row": {
+                    "t": "Section",
+                    "p": {},
+                    "c": [
+                      {
+                        "t": "Person",
+                        "p": {
+                          "name": {
+                            "row": [
+                              "name"
+                            ]
+                          },
+                          "avatar": {
+                            "row": [
+                              "avatar"
+                            ]
+                          },
+                          "time": {
+                            "row": [
+                              "at"
+                            ]
+                          }
+                        }
+                      },
+                      {
+                        "t": "Text",
+                        "p": {
+                          "format": {
+                            "lit": "markdown"
+                          }
+                        },
+                        "c": [
+                          {
+                            "row": [
+                              "what"
+                            ]
+                          }
+                        ]
+                      },
+                      {
+                        "t": "Tag",
+                        "p": {
+                          "text": {
+                            "row": [
+                              "tag"
+                            ]
+                          },
+                          "tone": {
+                            "row": [
+                              "tone"
+                            ]
+                          },
+                          "when": {
+                            "row": [
+                              "tag"
+                            ]
+                          }
+                        }
+                      }
+                    ]
+                  }
+                },
+                {
+                  "t": "Text",
+                  "p": {
+                    "tone": {
+                      "lit": "muted"
+                    }
+                  },
+                  "c": [
+                    {
+                      "lit": "The bot keeps the last 200 rolls and coin flips, from every channel."
+                    }
+                  ]
+                },
+                {
+                  "t": "Button",
+                  "p": {
+                    "action": {
+                      "lit": "dice_clear"
+                    },
+                    "label": {
+                      "lit": "Clear roll history"
+                    },
+                    "tone": {
+                      "lit": "danger"
+                    },
+                    "when": {
+                      "data": 0,
+                      "path": [
+                        "history"
+                      ]
+                    },
+                    "confirm": {
+                      "lit": "This deletes the rolls listed here, the counts for the last 7 days, and this month's chart and players, for good."
+                    },
+                    "submit": {
+                      "lit": "Clear roll history"
+                    }
+                  },
+                  "c": [
+                    {
+                      "t": "Text",
+                      "p": {
+                        "title": {
+                          "lit": true
+                        }
+                      },
+                      "c": [
+                        {
+                          "lit": "Clear roll history?"
+                        }
+                      ]
+                    },
+                    {
+                      "t": "Text",
+                      "p": {},
+                      "c": [
+                        {
+                          "lit": "Saved rolls stay."
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "t": "Tab",
+              "p": {
+                "title": {
+                  "lit": "This month"
+                }
+              },
+              "c": [
+                {
+                  "t": "Chart",
+                  "p": {
+                    "of": {
+                      "data": 0,
+                      "path": [
+                        "days"
+                      ]
+                    },
+                    "kind": {
+                      "lit": "bar"
+                    },
+                    "stacked": {
+                      "lit": true
+                    },
+                    "x": {
+                      "lit": "day"
+                    },
+                    "y": {
+                      "lit": [
+                        "other",
+                        "n1",
+                        "n20"
+                      ]
+                    },
+                    "names": {
+                      "lit": {
+                        "other": "Other rolls",
+                        "n1": "Natural 1s",
+                        "n20": "Natural 20s"
+                      }
+                    },
+                    "label": {
+                      "lit": "Rolls a day this month"
+                    }
+                  }
+                },
+                {
+                  "t": "Section",
+                  "p": {
+                    "title": {
+                      "lit": "Players this month"
+                    },
+                    "description": {
+                      "lit": "Most natural 20s first. Counts start again on the 1st."
+                    }
+                  },
+                  "c": [
+                    {
+                      "t": "Table",
+                      "p": {
+                        "of": {
+                          "data": 2,
+                          "path": [
+                            "rows"
+                          ]
+                        },
+                        "paged": {
+                          "lit": true
+                        },
+                        "limit": {
+                          "lit": 25
+                        },
+                        "search": {
+                          "lit": "Search by name"
+                        },
+                        "columns": {
+                          "lit": [
+                            {
+                              "key": "name",
+                              "label": "Player",
+                              "avatar": "avatar"
+                            },
+                            {
+                              "key": "rolls",
+                              "label": "Rolls",
+                              "format": "number"
+                            },
+                            {
+                              "key": "n20",
+                              "label": "Natural 20s",
+                              "format": "number"
+                            },
+                            {
+                              "key": "n1",
+                              "label": "Natural 1s",
+                              "format": "number"
+                            },
+                            {
+                              "key": "last",
+                              "label": "Last roll",
+                              "format": "relative"
+                            }
+                          ]
+                        },
+                        "empty": {
+                          "lit": "No one has rolled dice this month. Anyone who rolls shows up here."
+                        }
+                      }
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  },
+  "search": [
+    "ro",
+    "zzzz"
+  ],
+  "server": {
+    "channels": [
+      {
+        "id": "200000000000000001",
+        "name": "general",
+        "kind": "text",
+        "category": null
+      },
+      {
+        "id": "200000000000000101",
+        "name": "dice-rolls",
+        "kind": "text",
+        "category": null
+      },
+      {
+        "id": "200000000000000102",
+        "name": "tavern",
+        "kind": "text",
+        "category": null
+      },
+      {
+        "id": "200000000000000103",
+        "name": "session-notes",
+        "kind": "text",
+        "category": null
+      }
+    ],
+    "roles": [
+      {
+        "id": "100000000000000011",
+        "name": "Moderator",
+        "color": 3447003
+      },
+      {
+        "id": "100000000000000012",
+        "name": "Member",
+        "color": 0
+      }
+    ],
+    "members": [
+      {
+        "id": "300000000000000120",
+        "name": "Quill",
+        "username": "quill",
+        "avatar": null
+      },
+      {
+        "id": "300000000000000106",
+        "name": "Sable",
+        "username": "sable",
+        "avatar": null
+      },
+      {
+        "id": "300000000000000122",
+        "name": "Marigold",
+        "username": "marigold",
+        "avatar": null
+      },
+      {
+        "id": "300000000000000137",
+        "name": "Jasper",
+        "username": "jasper",
+        "avatar": null
+      },
+      {
+        "id": "300000000000000116",
+        "name": "mossy",
+        "username": "mossy",
+        "avatar": null
+      },
+      {
+        "id": "300000000000000126",
+        "name": "Saoirse",
+        "username": "saoirse",
+        "avatar": null
+      },
+      {
+        "id": "300000000000000114",
+        "name": "Corvin",
+        "username": "corvin",
+        "avatar": null
+      },
+      {
+        "id": "300000000000000129",
+        "name": "Arlo",
+        "username": "arlo",
+        "avatar": null
+      },
+      {
+        "id": "300000000000000118",
+        "name": "Isolde",
+        "username": "isolde",
+        "avatar": null
+      },
+      {
+        "id": "300000000000000131",
+        "name": "Calla",
+        "username": "calla",
+        "avatar": null
+      },
+      {
+        "id": "300000000000000117",
+        "name": "Fenwick",
+        "username": "fenwick",
+        "avatar": null
+      },
+      {
+        "id": "300000000000000135",
+        "name": "Hazel",
+        "username": "hazel",
+        "avatar": null
+      },
+      {
+        "id": "300000000000000127",
+        "name": "Kip",
+        "username": "kip",
+        "avatar": null
+      },
+      {
+        "id": "300000000000000134",
+        "name": "Gideon",
+        "username": "gideon",
+        "avatar": null
+      },
+      {
+        "id": "300000000000000108",
+        "name": "Pip",
+        "username": "pip",
+        "avatar": null
+      },
+      {
+        "id": "300000000000000128",
+        "name": "Vesper",
+        "username": "vesper",
+        "avatar": null
+      },
+      {
+        "id": "300000000000000113",
+        "name": "Ash",
+        "username": "ash",
+        "avatar": null
+      },
+      {
+        "id": "300000000000000132",
+        "name": "Dorian",
+        "username": "dorian",
+        "avatar": null
+      },
+      {
+        "id": "300000000000000125",
+        "name": "Hollis",
+        "username": "hollis",
+        "avatar": null
+      },
+      {
+        "id": "300000000000000123",
+        "name": "Rook",
+        "username": "rook",
+        "avatar": null
+      },
+      {
+        "id": "300000000000000109",
+        "name": "Wren",
+        "username": "wren",
+        "avatar": null
+      },
+      {
+        "id": "300000000000000139",
+        "name": "Lark",
+        "username": "lark",
+        "avatar": null
+      },
+      {
+        "id": "300000000000000112",
+        "name": "Captain Elowen Thistlewood of the Western Reach",
+        "username": "captain_elowen_thistlewood_of_the_western_reach",
+        "avatar": null
+      },
+      {
+        "id": "300000000000000121",
+        "name": "Basil",
+        "username": "basil",
+        "avatar": null
+      },
+      {
+        "id": "300000000000000133",
+        "name": "Esme",
+        "username": "esme",
+        "avatar": null
+      },
+      {
+        "id": "300000000000000105",
+        "name": "Dax",
+        "username": "dax",
+        "avatar": null
+      },
+      {
+        "id": "300000000000000104",
+        "name": "Juniper",
+        "username": "juniper",
+        "avatar": null
+      },
+      {
+        "id": "300000000000000101",
+        "name": "Mira",
+        "username": "mira",
+        "avatar": null
+      },
+      {
+        "id": "300000000000000110",
+        "name": "Bramble",
+        "username": "bramble",
+        "avatar": null
+      },
+      {
+        "id": "300000000000000107",
+        "name": "Orin",
+        "username": "orin",
+        "avatar": null
+      },
+      {
+        "id": "300000000000000136",
+        "name": "Indigo",
+        "username": "indigo",
+        "avatar": null
+      },
+      {
+        "id": "300000000000000124",
+        "name": "Ember",
+        "username": "ember",
+        "avatar": null
+      },
+      {
+        "id": "300000000000000119",
+        "name": "Tamsin",
+        "username": "tamsin",
+        "avatar": null
+      },
+      {
+        "id": "300000000000000111",
+        "name": "Nyx",
+        "username": "nyx",
+        "avatar": null
+      },
+      {
+        "id": "300000000000000102",
+        "name": "Theo the Bard",
+        "username": "theo_the_bard",
+        "avatar": null
+      },
+      {
+        "id": "300000000000000115",
+        "name": "Lyra",
+        "username": "lyra",
+        "avatar": null
+      },
+      {
+        "id": "300000000000000100",
+        "name": "Rowan",
+        "username": "rowan",
+        "avatar": null
+      },
+      {
+        "id": "300000000000000138",
+        "name": "Kaia",
+        "username": "kaia",
+        "avatar": null
+      },
+      {
+        "id": "300000000000000130",
+        "name": "Briar",
+        "username": "briar",
+        "avatar": null
+      },
+      {
+        "id": "300000000000000103",
+        "name": "kestrel",
+        "username": "kestrel",
+        "avatar": null
+      }
+    ],
+    "emojis": []
+  },
+  "access": {
+    "data": {
+      "dice_overview": "guildAdmin",
+      "dice_people": "guildAdmin",
+      "dice_rolls": "guildAdmin"
+    },
+    "methods": {
+      "dice_clear": "guildAdmin",
+      "dice_save": "guildAdmin",
+      "dice_try": "guildAdmin"
+    }
+  },
+  "empty": {
+    "dice_overview": {
+      "week": 0,
+      "n20": 0,
+      "n1": 0,
+      "saved_count": 0,
+      "saved": [],
+      "saved_rows": [],
+      "days": []
+    },
+    "dice_people": {
+      "rows": [],
+      "total": 0
+    },
+    "dice_rolls": {
+      "rows": [],
+      "total": 0
+    }
+  },
+  "answers": [
+    {
+      "name": "dice_overview",
+      "args": {},
+      "value": {
+        "week": 69,
+        "n20": 2,
+        "n1": 1,
+        "saved_count": 25,
+        "saved": [
+          {
+            "name": "fireball",
+            "dice": "8d6",
+            "note": "Fire damage. Dex save for half."
+          },
+          {
+            "name": "sneak-attack",
+            "dice": "3d6",
+            "note": "Extra damage once a turn."
+          },
+          {
+            "name": "longsword",
+            "dice": "d8+3"
+          },
+          {
+            "name": "greatsword",
+            "dice": "2d6+4"
+          },
+          {
+            "name": "healing-word",
+            "dice": "d4+3",
+            "note": "A little help from across the room."
+          },
+          {
+            "name": "cure-wounds",
+            "dice": "d8+3"
+          },
+          {
+            "name": "eldritch-blast",
+            "dice": "d10"
+          },
+          {
+            "name": "magic-missile",
+            "dice": "3d4+3",
+            "note": "Three darts."
+          },
+          {
+            "name": "initiative",
+            "dice": "d20+2"
+          },
+          {
+            "name": "stealth",
+            "dice": "d20+5",
+            "note": "Keep it quiet."
+          },
+          {
+            "name": "perception",
+            "dice": "d20+3"
+          },
+          {
+            "name": "death-save",
+            "dice": "d20"
+          },
+          {
+            "name": "stats",
+            "dice": "4d6kh3",
+            "note": "Drop the lowest."
+          },
+          {
+            "name": "hit-die",
+            "dice": "d10+2"
+          },
+          {
+            "name": "smite",
+            "dice": "2d8",
+            "note": "Radiant damage."
+          },
+          {
+            "name": "crossbow",
+            "dice": "d8+2"
+          },
+          {
+            "name": "dagger",
+            "dice": "d4+3"
+          },
+          {
+            "name": "shortbow",
+            "dice": "d6+3"
+          },
+          {
+            "name": "bless",
+            "dice": "d4"
+          },
+          {
+            "name": "guidance",
+            "dice": "d4"
+          },
+          {
+            "name": "inspiration",
+            "dice": "d6"
+          },
+          {
+            "name": "wild-magic",
+            "dice": "d100",
+            "note": "Roll on the Wild Magic Surge table first, then tell the table what happens before anything else."
+          },
+          {
+            "name": "chaos-bolt",
+            "dice": "2d8+d6"
+          },
+          {
+            "name": "thunderwave",
+            "dice": "2d8"
+          },
+          {
+            "name": "lucky",
+            "dice": "adv",
+            "note": "Take the better d20."
+          }
+        ],
+        "saved_rows": [
+          {
+            "id": "fireball",
+            "name": "fireball",
+            "dice": "8d6",
+            "note": "Fire damage. Dex save for half."
+          },
+          {
+            "id": "sneak-attack",
+            "name": "sneak-attack",
+            "dice": "3d6",
+            "note": "Extra damage once a turn."
+          },
+          {
+            "id": "longsword",
+            "name": "longsword",
+            "dice": "d8+3"
+          },
+          {
+            "id": "greatsword",
+            "name": "greatsword",
+            "dice": "2d6+4"
+          },
+          {
+            "id": "healing-word",
+            "name": "healing-word",
+            "dice": "d4+3",
+            "note": "A little help from across the room."
+          },
+          {
+            "id": "cure-wounds",
+            "name": "cure-wounds",
+            "dice": "d8+3"
+          },
+          {
+            "id": "eldritch-blast",
+            "name": "eldritch-blast",
+            "dice": "d10"
+          },
+          {
+            "id": "magic-missile",
+            "name": "magic-missile",
+            "dice": "3d4+3",
+            "note": "Three darts."
+          },
+          {
+            "id": "initiative",
+            "name": "initiative",
+            "dice": "d20+2"
+          },
+          {
+            "id": "stealth",
+            "name": "stealth",
+            "dice": "d20+5",
+            "note": "Keep it quiet."
+          },
+          {
+            "id": "perception",
+            "name": "perception",
+            "dice": "d20+3"
+          },
+          {
+            "id": "death-save",
+            "name": "death-save",
+            "dice": "d20"
+          },
+          {
+            "id": "stats",
+            "name": "stats",
+            "dice": "4d6kh3",
+            "note": "Drop the lowest."
+          },
+          {
+            "id": "hit-die",
+            "name": "hit-die",
+            "dice": "d10+2"
+          },
+          {
+            "id": "smite",
+            "name": "smite",
+            "dice": "2d8",
+            "note": "Radiant damage."
+          },
+          {
+            "id": "crossbow",
+            "name": "crossbow",
+            "dice": "d8+2"
+          },
+          {
+            "id": "dagger",
+            "name": "dagger",
+            "dice": "d4+3"
+          },
+          {
+            "id": "shortbow",
+            "name": "shortbow",
+            "dice": "d6+3"
+          },
+          {
+            "id": "bless",
+            "name": "bless",
+            "dice": "d4"
+          },
+          {
+            "id": "guidance",
+            "name": "guidance",
+            "dice": "d4"
+          },
+          {
+            "id": "inspiration",
+            "name": "inspiration",
+            "dice": "d6"
+          },
+          {
+            "id": "wild-magic",
+            "name": "wild-magic",
+            "dice": "d100",
+            "note": "Roll on the Wild Magic Surge table first, then tell the table what happens before anything else."
+          },
+          {
+            "id": "chaos-bolt",
+            "name": "chaos-bolt",
+            "dice": "2d8+d6"
+          },
+          {
+            "id": "thunderwave",
+            "name": "thunderwave",
+            "dice": "2d8"
+          },
+          {
+            "id": "lucky",
+            "name": "lucky",
+            "dice": "adv",
+            "note": "Take the better d20."
+          }
+        ],
+        "days": [
+          {
+            "id": "2026-11-01",
+            "day": "1",
+            "other": 10,
+            "n20": 0,
+            "n1": 0
+          },
+          {
+            "id": "2026-11-02",
+            "day": "2",
+            "other": 9,
+            "n20": 1,
+            "n1": 0
+          },
+          {
+            "id": "2026-11-03",
+            "day": "3",
+            "other": 10,
+            "n20": 0,
+            "n1": 0
+          },
+          {
+            "id": "2026-11-04",
+            "day": "4",
+            "other": 9,
+            "n20": 0,
+            "n1": 1
+          },
+          {
+            "id": "2026-11-05",
+            "day": "5",
+            "other": 9,
+            "n20": 0,
+            "n1": 1
+          },
+          {
+            "id": "2026-11-06",
+            "day": "6",
+            "other": 10,
+            "n20": 0,
+            "n1": 0
+          },
+          {
+            "id": "2026-11-07",
+            "day": "7",
+            "other": 10,
+            "n20": 0,
+            "n1": 0
+          },
+          {
+            "id": "2026-11-08",
+            "day": "8",
+            "other": 9,
+            "n20": 0,
+            "n1": 0
+          },
+          {
+            "id": "2026-11-09",
+            "day": "9",
+            "other": 10,
+            "n20": 0,
+            "n1": 0
+          },
+          {
+            "id": "2026-11-10",
+            "day": "10",
+            "other": 10,
+            "n20": 0,
+            "n1": 0
+          },
+          {
+            "id": "2026-11-11",
+            "day": "11",
+            "other": 8,
+            "n20": 1,
+            "n1": 1
+          },
+          {
+            "id": "2026-11-12",
+            "day": "12",
+            "other": 10,
+            "n20": 0,
+            "n1": 0
+          },
+          {
+            "id": "2026-11-13",
+            "day": "13",
+            "other": 9,
+            "n20": 1,
+            "n1": 0
+          },
+          {
+            "id": "2026-11-14",
+            "day": "14",
+            "other": 10,
+            "n20": 0,
+            "n1": 0
+          },
+          {
+            "id": "2026-11-15",
+            "day": "15",
+            "other": 9,
+            "n20": 1,
+            "n1": 0
+          },
+          {
+            "id": "2026-11-16",
+            "day": "16",
+            "other": 10,
+            "n20": 0,
+            "n1": 0
+          },
+          {
+            "id": "2026-11-17",
+            "day": "17",
+            "other": 10,
+            "n20": 0,
+            "n1": 0
+          },
+          {
+            "id": "2026-11-18",
+            "day": "18",
+            "other": 8,
+            "n20": 0,
+            "n1": 1
+          }
+        ],
+        "history": 320,
+        "n20_line": "Dorian rolled the last natural 20, 3 days ago.",
+        "help_line": "Players roll a saved roll by typing its name, like /roll fireball, or by picking it from /rolls."
+      }
+    },
+    {
+      "name": "dice_rolls",
+      "args": {
+        "limit": 25,
+        "page": 1,
+        "show": "all"
+      },
+      "value": {
+        "rows": [
+          {
+            "id": "319",
+            "name": "Lyra",
+            "avatar": "https://cdn.discordapp.com/avatars/300000000000000115/tabletop.png",
+            "at": 1795035081061,
+            "what": "Rolled a d20 and got **8**."
+          },
+          {
+            "id": "318",
+            "name": "Kaia",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
+            "at": 1795027226516,
+            "what": "Rolled **shortbow** (d6+3) and got **4**."
+          },
+          {
+            "id": "317",
+            "name": "Indigo",
+            "avatar": "https://cdn.discordapp.com/avatars/300000000000000136/tabletop.png",
+            "at": 1795019371970,
+            "what": "Rolled a d20 and got **2**."
+          },
+          {
+            "id": "316",
+            "name": "Hazel",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
+            "at": 1795011517425,
+            "what": "Rolled a d20 and got **1**.",
+            "tag": "Natural 1",
+            "tone": "warning"
+          },
+          {
+            "id": "315",
+            "name": "Rook",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
+            "at": 1795003662879,
+            "what": "Rolled **guidance** (d4) and got **4**."
+          },
+          {
+            "id": "314",
+            "name": "Rowan",
+            "avatar": "https://cdn.discordapp.com/avatars/300000000000000100/tabletop.png",
+            "at": 1794995808334,
+            "what": "Rolled a d20 and got **6**."
+          },
+          {
+            "id": "313",
+            "name": "Quill",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
+            "at": 1794987953788,
+            "what": "Rolled a d20 and got **2**."
+          },
+          {
+            "id": "312",
+            "name": "Rowan",
+            "avatar": "https://cdn.discordapp.com/avatars/300000000000000100/tabletop.png",
+            "at": 1794980099243,
+            "what": "Rolled **wild\\-magic** (d100) and got **2**."
+          },
+          {
+            "id": "311",
+            "name": "Marigold",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
+            "at": 1794972244697,
+            "what": "Rolled a d20 and got **3**."
+          },
+          {
+            "id": "310",
+            "name": "Kip",
+            "avatar": "https://cdn.discordapp.com/avatars/300000000000000127/tabletop.png",
+            "at": 1794964390152,
+            "what": "Flipped a coin. **Tails**."
+          },
+          {
+            "id": "309",
+            "name": "Saoirse",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
+            "at": 1794956535606,
+            "what": "Rolled **magic\\-missile** (3d4+3) and got **11**."
+          },
+          {
+            "id": "308",
+            "name": "Bramble",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
+            "at": 1794948681061,
+            "what": "Rolled 2d6+3 and got **12**."
+          },
+          {
+            "id": "307",
+            "name": "Rook",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
+            "at": 1794940826516,
+            "what": "Rolled a d20 and got **11**."
+          },
+          {
+            "id": "306",
+            "name": "Tamsin",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
+            "at": 1794932971970,
+            "what": "Rolled **wild\\-magic** (d100) and got **73**."
+          },
+          {
+            "id": "305",
+            "name": "Ash",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
+            "at": 1794925117425,
+            "what": "Rolled a d20 and got **2**."
+          },
+          {
+            "id": "304",
+            "name": "Wren",
+            "avatar": "https://cdn.discordapp.com/avatars/300000000000000109/tabletop.png",
+            "at": 1794917262879,
+            "what": "Rolled a d20 and got **16**."
+          },
+          {
+            "id": "303",
+            "name": "Wren",
+            "avatar": "https://cdn.discordapp.com/avatars/300000000000000109/tabletop.png",
+            "at": 1794909408334,
+            "what": "Rolled **smite** (2d8) and got **9**."
+          },
+          {
+            "id": "302",
+            "name": "Rook",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
+            "at": 1794901553788,
+            "what": "Rolled a d20 and got **12**."
+          },
+          {
+            "id": "301",
+            "name": "Rook",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
+            "at": 1794893699243,
+            "what": "Rolled 2d6+3 and got **12**."
+          },
+          {
+            "id": "300",
+            "name": "Kip",
+            "avatar": "https://cdn.discordapp.com/avatars/300000000000000127/tabletop.png",
+            "at": 1794885844697,
+            "what": "Flipped a coin. **Tails**."
+          },
+          {
+            "id": "299",
+            "name": "kestrel",
+            "avatar": "https://cdn.discordapp.com/avatars/300000000000000103/tabletop.png",
+            "at": 1794877990152,
+            "what": "Rolled a d20 and got **3**."
+          },
+          {
+            "id": "298",
+            "name": "Quill",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
+            "at": 1794870135606,
+            "what": "Rolled a d20 and got **3**."
+          },
+          {
+            "id": "297",
+            "name": "Vesper",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
+            "at": 1794862281061,
+            "what": "Rolled **longsword** (d8+3) and got **7**."
+          },
+          {
+            "id": "296",
+            "name": "Bramble",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
+            "at": 1794854426516,
+            "what": "Rolled a d20 and got **15**."
+          },
+          {
+            "id": "295",
+            "name": "Tamsin",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
+            "at": 1794846571970,
+            "what": "Rolled a d20 and got **18**."
+          }
+        ],
+        "total": 200
+      }
+    },
+    {
+      "name": "dice_people",
+      "args": {
+        "limit": 25,
+        "page": 1
+      },
+      "value": {
+        "rows": [
+          {
+            "id": "300000000000000121",
+            "name": "Basil",
+            "avatar": "https://cdn.discordapp.com/avatars/300000000000000121/tabletop.png",
+            "rolls": 7,
+            "n20": 1,
+            "n1": 0,
+            "last": 1794634499243
+          },
+          {
+            "id": "300000000000000109",
+            "name": "Wren",
+            "avatar": "https://cdn.discordapp.com/avatars/300000000000000109/tabletop.png",
+            "rolls": 6,
+            "n20": 1,
+            "n1": 0,
+            "last": 1794917262879
+          },
+          {
+            "id": "300000000000000126",
+            "name": "Saoirse",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
+            "rolls": 4,
+            "n20": 1,
+            "n1": 0,
+            "last": 1794956535606
+          },
+          {
+            "id": "300000000000000132",
+            "name": "Dorian",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
+            "rolls": 3,
+            "n20": 1,
+            "n1": 0,
+            "last": 1794838717425
+          },
+          {
+            "id": "300000000000000110",
+            "name": "Bramble",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
+            "rolls": 9,
+            "n20": 0,
+            "n1": 0,
+            "last": 1794948681061
+          },
+          {
+            "id": "300000000000000138",
+            "name": "Kaia",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
+            "rolls": 8,
+            "n20": 0,
+            "n1": 0,
+            "last": 1795027226516
+          },
+          {
+            "id": "300000000000000102",
+            "name": "Theo the Bard",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
+            "rolls": 8,
+            "n20": 0,
+            "n1": 0,
+            "last": 1794830862879
+          },
+          {
+            "id": "300000000000000119",
+            "name": "Tamsin",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
+            "rolls": 7,
+            "n20": 0,
+            "n1": 0,
+            "last": 1794932971970
+          },
+          {
+            "id": "300000000000000103",
+            "name": "kestrel",
+            "avatar": "https://cdn.discordapp.com/avatars/300000000000000103/tabletop.png",
+            "rolls": 7,
+            "n20": 0,
+            "n1": 0,
+            "last": 1794877990152
+          },
+          {
+            "id": "300000000000000106",
+            "name": "Sable",
+            "avatar": "https://cdn.discordapp.com/avatars/300000000000000106/tabletop.png",
+            "rolls": 7,
+            "n20": 0,
+            "n1": 0,
+            "last": 1794665917425
+          },
+          {
+            "id": "300000000000000123",
+            "name": "Rook",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
+            "rolls": 6,
+            "n20": 0,
+            "n1": 0,
+            "last": 1795003662879
+          },
+          {
+            "id": "300000000000000100",
+            "name": "Rowan",
+            "avatar": "https://cdn.discordapp.com/avatars/300000000000000100/tabletop.png",
+            "rolls": 6,
+            "n20": 0,
+            "n1": 0,
+            "last": 1794995808334
+          },
+          {
+            "id": "300000000000000128",
+            "name": "Vesper",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
+            "rolls": 6,
+            "n20": 0,
+            "n1": 0,
+            "last": 1794862281061
+          },
+          {
+            "id": "300000000000000134",
+            "name": "Gideon",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
+            "rolls": 6,
+            "n20": 0,
+            "n1": 0,
+            "last": 1794823008334
+          },
+          {
+            "id": "300000000000000136",
+            "name": "Indigo",
+            "avatar": "https://cdn.discordapp.com/avatars/300000000000000136/tabletop.png",
+            "rolls": 5,
+            "n20": 0,
+            "n1": 0,
+            "last": 1795019371970
+          },
+          {
+            "id": "300000000000000122",
+            "name": "Marigold",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
+            "rolls": 5,
+            "n20": 0,
+            "n1": 0,
+            "last": 1794972244697
+          },
+          {
+            "id": "300000000000000131",
+            "name": "Calla",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
+            "rolls": 5,
+            "n20": 0,
+            "n1": 0,
+            "last": 1794642353788
+          },
+          {
+            "id": "300000000000000108",
+            "name": "Pip",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
+            "rolls": 5,
+            "n20": 0,
+            "n1": 0,
+            "last": 1794603081061
+          },
+          {
+            "id": "300000000000000133",
+            "name": "Esme",
+            "avatar": "https://cdn.discordapp.com/avatars/300000000000000133/tabletop.png",
+            "rolls": 5,
+            "n20": 0,
+            "n1": 0,
+            "last": 1794555953788
+          },
+          {
+            "id": "300000000000000115",
+            "name": "Lyra",
+            "avatar": "https://cdn.discordapp.com/avatars/300000000000000115/tabletop.png",
+            "rolls": 4,
+            "n20": 0,
+            "n1": 0,
+            "last": 1795035081061
+          },
+          {
+            "id": "300000000000000120",
+            "name": "Quill",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
+            "rolls": 4,
+            "n20": 0,
+            "n1": 0,
+            "last": 1794987953788
+          },
+          {
+            "id": "300000000000000113",
+            "name": "Ash",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
+            "rolls": 4,
+            "n20": 0,
+            "n1": 0,
+            "last": 1794925117425
+          },
+          {
+            "id": "300000000000000130",
+            "name": "Briar",
+            "avatar": "https://cdn.discordapp.com/avatars/300000000000000130/tabletop.png",
+            "rolls": 4,
+            "n20": 0,
+            "n1": 0,
+            "last": 1794579517425
+          },
+          {
+            "id": "300000000000000101",
+            "name": "Mira",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
+            "rolls": 4,
+            "n20": 0,
+            "n1": 0,
+            "last": 1794155371970
+          },
+          {
+            "id": "300000000000000137",
+            "name": "Jasper",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
+            "rolls": 3,
+            "n20": 0,
+            "n1": 0,
+            "last": 1794799444697
+          }
+        ],
+        "total": 40
+      }
+    },
+    {
+      "name": "dice_rolls",
+      "args": {
+        "limit": 25,
+        "page": 2,
+        "show": "all"
+      },
+      "value": {
+        "rows": [
+          {
+            "id": "294",
+            "name": "Dorian",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
+            "at": 1794838717425,
+            "what": "Rolled **inspiration** (d6) and got **1**."
+          },
+          {
+            "id": "293",
+            "name": "Theo the Bard",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
+            "at": 1794830862879,
+            "what": "Rolled a d20 and got **5**."
+          },
+          {
+            "id": "292",
+            "name": "Gideon",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
+            "at": 1794823008334,
+            "what": "Rolled a d20 and got **2**."
+          },
+          {
+            "id": "291",
+            "name": "Rowan",
+            "avatar": "https://cdn.discordapp.com/avatars/300000000000000100/tabletop.png",
+            "at": 1794815153788,
+            "what": "Rolled **dagger** (d4+3) and got **7**."
+          },
+          {
+            "id": "290",
+            "name": "Dorian",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
+            "at": 1794807299243,
+            "what": "Flipped a coin. **Tails**."
+          },
+          {
+            "id": "289",
+            "name": "Jasper",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
+            "at": 1794799444697,
+            "what": "Rolled a d20 and got **18**."
+          },
+          {
+            "id": "288",
+            "name": "Isolde",
+            "avatar": "https://cdn.discordapp.com/avatars/300000000000000118/tabletop.png",
+            "at": 1794791590152,
+            "what": "Rolled **thunderwave** (2d8) and got **9**."
+          },
+          {
+            "id": "287",
+            "name": "kestrel",
+            "avatar": "https://cdn.discordapp.com/avatars/300000000000000103/tabletop.png",
+            "at": 1794783735606,
+            "what": "Rolled 2d6+3 and got **10**."
+          },
+          {
+            "id": "286",
+            "name": "Corvin",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
+            "at": 1794775881061,
+            "what": "Rolled a d20 and got **3**."
+          },
+          {
+            "id": "285",
+            "name": "Indigo",
+            "avatar": "https://cdn.discordapp.com/avatars/300000000000000136/tabletop.png",
+            "at": 1794768026516,
+            "what": "Rolled **thunderwave** (2d8) and got **5**."
+          },
+          {
+            "id": "284",
+            "name": "Kaia",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
+            "at": 1794760171970,
+            "what": "Rolled a d20 and got **4**."
+          },
+          {
+            "id": "283",
+            "name": "Quill",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
+            "at": 1794752317425,
+            "what": "Rolled a d20 and got **7**."
+          },
+          {
+            "id": "282",
+            "name": "Dorian",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
+            "at": 1794744462879,
+            "what": "Rolled **lucky** (adv) and got **20**.",
+            "tag": "Natural 20",
+            "tone": "success"
+          },
+          {
+            "id": "281",
+            "name": "mossy",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
+            "at": 1794736608334,
+            "what": "Rolled a d20 and got **5**."
+          },
+          {
+            "id": "280",
+            "name": "Captain Elowen Thistlewood of…",
+            "avatar": "https://cdn.discordapp.com/avatars/300000000000000112/tabletop.png",
+            "at": 1794728753788,
+            "what": "Flipped a coin. **Tails**."
+          },
+          {
+            "id": "279",
+            "name": "Juniper",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
+            "at": 1794720899243,
+            "what": "Rolled **guidance** (d4) and got **2**."
+          },
+          {
+            "id": "278",
+            "name": "Juniper",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
+            "at": 1794713044697,
+            "what": "Rolled a d20 and got **6**."
+          },
+          {
+            "id": "277",
+            "name": "Vesper",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
+            "at": 1794705190152,
+            "what": "Rolled a d20 and got **16**."
+          },
+          {
+            "id": "276",
+            "name": "Arlo",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
+            "at": 1794697335606,
+            "what": "Rolled **chaos\\-bolt** (2d8+d6) and got **12**."
+          },
+          {
+            "id": "275",
+            "name": "Isolde",
+            "avatar": "https://cdn.discordapp.com/avatars/300000000000000118/tabletop.png",
+            "at": 1794689481061,
+            "what": "Rolled a d20 and got **4**."
+          },
+          {
+            "id": "274",
+            "name": "Theo the Bard",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
+            "at": 1794681626516,
+            "what": "Rolled a d20 and got **18**."
+          },
+          {
+            "id": "273",
+            "name": "Indigo",
+            "avatar": "https://cdn.discordapp.com/avatars/300000000000000136/tabletop.png",
+            "at": 1794673771970,
+            "what": "Rolled **bless** (d4) and got **1**."
+          },
+          {
+            "id": "272",
+            "name": "Sable",
+            "avatar": "https://cdn.discordapp.com/avatars/300000000000000106/tabletop.png",
+            "at": 1794665917425,
+            "what": "Rolled a d20 and got **6**."
+          },
+          {
+            "id": "271",
+            "name": "Ember",
+            "avatar": "https://cdn.discordapp.com/avatars/300000000000000124/tabletop.png",
+            "at": 1794658062879,
+            "what": "Rolled a d20 and got **17**."
+          },
+          {
+            "id": "270",
+            "name": "Bramble",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
+            "at": 1794650208334,
+            "what": "Flipped a coin. **Heads**."
+          }
+        ],
+        "total": 200
+      }
+    },
+    {
+      "name": "dice_rolls",
+      "args": {
+        "limit": 25,
+        "page": 1,
+        "show": "n20"
+      },
+      "value": {
+        "rows": [
+          {
+            "id": "282",
+            "name": "Dorian",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
+            "at": 1794744462879,
+            "what": "Rolled **lucky** (adv) and got **20**.",
+            "tag": "Natural 20",
+            "tone": "success"
+          },
+          {
+            "id": "262",
+            "name": "Wren",
+            "avatar": "https://cdn.discordapp.com/avatars/300000000000000109/tabletop.png",
+            "at": 1794587371970,
+            "what": "Rolled a d20 and got **20**.",
+            "tag": "Natural 20",
+            "tone": "success"
+          },
+          {
+            "id": "241",
+            "name": "Saoirse",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
+            "at": 1794422426516,
+            "what": "Rolled a d20 and got **20**.",
+            "tag": "Natural 20",
+            "tone": "success"
+          },
+          {
+            "id": "144",
+            "name": "Basil",
+            "avatar": "https://cdn.discordapp.com/avatars/300000000000000121/tabletop.png",
+            "at": 1793660535606,
+            "what": "Rolled **lucky** (adv) and got **20**.",
+            "tag": "Natural 20",
+            "tone": "success"
+          }
+        ],
+        "total": 4
+      }
+    },
+    {
+      "name": "dice_rolls",
+      "args": {
+        "limit": 25,
+        "page": 1,
+        "show": "n1"
+      },
+      "value": {
+        "rows": [
+          {
+            "id": "316",
+            "name": "Hazel",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
+            "at": 1795011517425,
+            "what": "Rolled a d20 and got **1**.",
+            "tag": "Natural 1",
+            "tone": "warning"
+          },
+          {
+            "id": "233",
+            "name": "Nyx",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
+            "at": 1794359590152,
+            "what": "Rolled a d20 and got **1**.",
+            "tag": "Natural 1",
+            "tone": "warning"
+          },
+          {
+            "id": "169",
+            "name": "Hollis",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
+            "at": 1793856899243,
+            "what": "Rolled a d20 and got **1**.",
+            "tag": "Natural 1",
+            "tone": "warning"
+          },
+          {
+            "id": "166",
+            "name": "mossy",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
+            "at": 1793833335606,
+            "what": "Rolled a d20 and got **1**.",
+            "tag": "Natural 1",
+            "tone": "warning"
+          }
+        ],
+        "total": 4
+      }
+    },
+    {
+      "name": "dice_rolls",
+      "args": {
+        "limit": 25,
+        "page": 1,
+        "show": "coin"
+      },
+      "value": {
+        "rows": [
+          {
+            "id": "310",
+            "name": "Kip",
+            "avatar": "https://cdn.discordapp.com/avatars/300000000000000127/tabletop.png",
+            "at": 1794964390152,
+            "what": "Flipped a coin. **Tails**."
+          },
+          {
+            "id": "300",
+            "name": "Kip",
+            "avatar": "https://cdn.discordapp.com/avatars/300000000000000127/tabletop.png",
+            "at": 1794885844697,
+            "what": "Flipped a coin. **Tails**."
+          },
+          {
+            "id": "290",
+            "name": "Dorian",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
+            "at": 1794807299243,
+            "what": "Flipped a coin. **Tails**."
+          },
+          {
+            "id": "280",
+            "name": "Captain Elowen Thistlewood of…",
+            "avatar": "https://cdn.discordapp.com/avatars/300000000000000112/tabletop.png",
+            "at": 1794728753788,
+            "what": "Flipped a coin. **Tails**."
+          },
+          {
+            "id": "270",
+            "name": "Bramble",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
+            "at": 1794650208334,
+            "what": "Flipped a coin. **Heads**."
+          },
+          {
+            "id": "260",
+            "name": "Tamsin",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
+            "at": 1794571662879,
+            "what": "Flipped a coin. **Heads**."
+          },
+          {
+            "id": "250",
+            "name": "Ash",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
+            "at": 1794493117425,
+            "what": "Flipped a coin. **Tails**."
+          },
+          {
+            "id": "240",
+            "name": "Marigold",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
+            "at": 1794414571970,
+            "what": "Flipped a coin. **Tails**."
+          },
+          {
+            "id": "230",
+            "name": "Hollis",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
+            "at": 1794336026516,
+            "what": "Flipped a coin. **Tails**."
+          },
+          {
+            "id": "220",
+            "name": "Bramble",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
+            "at": 1794257481061,
+            "what": "Flipped a coin. **Heads**."
+          },
+          {
+            "id": "210",
+            "name": "Juniper",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
+            "at": 1794178935606,
+            "what": "Flipped a coin. **Heads**."
+          },
+          {
+            "id": "200",
+            "name": "Lark",
+            "avatar": "https://cdn.discordapp.com/avatars/300000000000000139/tabletop.png",
+            "at": 1794100390152,
+            "what": "Flipped a coin. **Heads**."
+          },
+          {
+            "id": "190",
+            "name": "Pip",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
+            "at": 1794021844697,
+            "what": "Flipped a coin. **Heads**."
+          },
+          {
+            "id": "180",
+            "name": "Quill",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
+            "at": 1793943299243,
+            "what": "Flipped a coin. **Tails**."
+          },
+          {
+            "id": "170",
+            "name": "Dorian",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
+            "at": 1793864753788,
+            "what": "Flipped a coin. **Heads**."
+          },
+          {
+            "id": "160",
+            "name": "kestrel",
+            "avatar": "https://cdn.discordapp.com/avatars/300000000000000103/tabletop.png",
+            "at": 1793786208334,
+            "what": "Flipped a coin. **Tails**."
+          },
+          {
+            "id": "150",
+            "name": "Calla",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
+            "at": 1793707662879,
+            "what": "Flipped a coin. **Heads**."
+          },
+          {
+            "id": "140",
+            "name": "mossy",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
+            "at": 1793629117425,
+            "what": "Flipped a coin. **Heads**."
+          },
+          {
+            "id": "130",
+            "name": "Esme",
+            "avatar": "https://cdn.discordapp.com/avatars/300000000000000133/tabletop.png",
+            "at": 1793550571970,
+            "what": "Flipped a coin. **Tails**."
+          },
+          {
+            "id": "120",
+            "name": "Briar",
+            "avatar": "https://cdn.discordapp.com/avatars/300000000000000130/tabletop.png",
+            "at": 1793472026516,
+            "what": "Flipped a coin. **Tails**."
+          }
+        ],
+        "total": 20
+      }
+    },
+    {
+      "name": "dice_people",
+      "args": {
+        "limit": 25,
+        "page": 2
+      },
+      "value": {
+        "rows": [
+          {
+            "id": "300000000000000118",
+            "name": "Isolde",
+            "avatar": "https://cdn.discordapp.com/avatars/300000000000000118/tabletop.png",
+            "rolls": 3,
+            "n20": 0,
+            "n1": 0,
+            "last": 1794791590152
+          },
+          {
+            "id": "300000000000000104",
+            "name": "Juniper",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
+            "rolls": 3,
+            "n20": 0,
+            "n1": 0,
+            "last": 1794720899243
+          },
+          {
+            "id": "300000000000000124",
+            "name": "Ember",
+            "avatar": "https://cdn.discordapp.com/avatars/300000000000000124/tabletop.png",
+            "rolls": 3,
+            "n20": 0,
+            "n1": 0,
+            "last": 1794658062879
+          },
+          {
+            "id": "300000000000000112",
+            "name": "Captain Elowen Thistlewood of…",
+            "avatar": "https://cdn.discordapp.com/avatars/300000000000000112/tabletop.png",
+            "rolls": 3,
+            "n20": 0,
+            "n1": 0,
+            "last": 1794461699243
+          },
+          {
+            "id": "300000000000000105",
+            "name": "Dax",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
+            "rolls": 3,
+            "n20": 0,
+            "n1": 0,
+            "last": 1794226062879
+          },
+          {
+            "id": "300000000000000139",
+            "name": "Lark",
+            "avatar": "https://cdn.discordapp.com/avatars/300000000000000139/tabletop.png",
+            "rolls": 3,
+            "n20": 0,
+            "n1": 0,
+            "last": 1794061117425
+          },
+          {
+            "id": "300000000000000117",
+            "name": "Fenwick",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
+            "rolls": 3,
+            "n20": 0,
+            "n1": 0,
+            "last": 1793574135606
+          },
+          {
+            "id": "300000000000000114",
+            "name": "Corvin",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
+            "rolls": 2,
+            "n20": 0,
+            "n1": 0,
+            "last": 1794775881061
+          },
+          {
+            "id": "300000000000000129",
+            "name": "Arlo",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
+            "rolls": 2,
+            "n20": 0,
+            "n1": 0,
+            "last": 1794697335606
+          },
+          {
+            "id": "300000000000000127",
+            "name": "Kip",
+            "avatar": "https://cdn.discordapp.com/avatars/300000000000000127/tabletop.png",
+            "rolls": 2,
+            "n20": 0,
+            "n1": 0,
+            "last": 1794398862879
+          },
+          {
+            "id": "300000000000000107",
+            "name": "Orin",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
+            "rolls": 2,
+            "n20": 0,
+            "n1": 0,
+            "last": 1793982571970
+          },
+          {
+            "id": "300000000000000111",
+            "name": "Nyx",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
+            "rolls": 4,
+            "n20": 0,
+            "n1": 1,
+            "last": 1794524535606
+          },
+          {
+            "id": "300000000000000125",
+            "name": "Hollis",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
+            "rolls": 3,
+            "n20": 0,
+            "n1": 1,
+            "last": 1793856899243
+          },
+          {
+            "id": "300000000000000135",
+            "name": "Hazel",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
+            "rolls": 2,
+            "n20": 0,
+            "n1": 1,
+            "last": 1795011517425
+          },
+          {
+            "id": "300000000000000116",
+            "name": "mossy",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
+            "rolls": 2,
+            "n20": 0,
+            "n1": 1,
+            "last": 1794736608334
+          }
+        ],
+        "total": 40
+      }
+    },
+    {
+      "name": "dice_rolls",
+      "args": {
+        "limit": 25,
+        "page": 1,
+        "q": "ro",
+        "show": "all"
+      },
+      "value": {
+        "rows": [
+          {
+            "id": "315",
+            "name": "Rook",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
+            "at": 1795003662879,
+            "what": "Rolled **guidance** (d4) and got **4**."
+          },
+          {
+            "id": "314",
+            "name": "Rowan",
+            "avatar": "https://cdn.discordapp.com/avatars/300000000000000100/tabletop.png",
+            "at": 1794995808334,
+            "what": "Rolled a d20 and got **6**."
+          },
+          {
+            "id": "312",
+            "name": "Rowan",
+            "avatar": "https://cdn.discordapp.com/avatars/300000000000000100/tabletop.png",
+            "at": 1794980099243,
+            "what": "Rolled **wild\\-magic** (d100) and got **2**."
+          },
+          {
+            "id": "307",
+            "name": "Rook",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
+            "at": 1794940826516,
+            "what": "Rolled a d20 and got **11**."
+          },
+          {
+            "id": "302",
+            "name": "Rook",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
+            "at": 1794901553788,
+            "what": "Rolled a d20 and got **12**."
+          },
+          {
+            "id": "301",
+            "name": "Rook",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
+            "at": 1794893699243,
+            "what": "Rolled 2d6+3 and got **12**."
+          },
+          {
+            "id": "291",
+            "name": "Rowan",
+            "avatar": "https://cdn.discordapp.com/avatars/300000000000000100/tabletop.png",
+            "at": 1794815153788,
+            "what": "Rolled **dagger** (d4+3) and got **7**."
+          },
+          {
+            "id": "235",
+            "name": "Rook",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
+            "at": 1794375299243,
+            "what": "Rolled a d20 and got **16**."
+          },
+          {
+            "id": "229",
+            "name": "Rowan",
+            "avatar": "https://cdn.discordapp.com/avatars/300000000000000100/tabletop.png",
+            "at": 1794328171970,
+            "what": "Rolled a d20 and got **7**."
+          },
+          {
+            "id": "211",
+            "name": "Rowan",
+            "avatar": "https://cdn.discordapp.com/avatars/300000000000000100/tabletop.png",
+            "at": 1794186790152,
+            "what": "Rolled a d20 and got **18**."
+          },
+          {
+            "id": "204",
+            "name": "Rowan",
+            "avatar": "https://cdn.discordapp.com/avatars/300000000000000100/tabletop.png",
+            "at": 1794131808334,
+            "what": "Rolled **longsword** (d8+3) and got **6**."
+          },
+          {
+            "id": "194",
+            "name": "Rook",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
+            "at": 1794053262879,
+            "what": "Rolled a d20 and got **3**."
+          },
+          {
+            "id": "159",
+            "name": "Nyx",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
+            "at": 1793778353788,
+            "what": "Rolled **crossbow** (d8+2) and got **10**."
+          },
+          {
+            "id": "156",
+            "name": "Quill",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
+            "at": 1793754790152,
+            "what": "Rolled **crossbow** (d8+2) and got **4**."
+          }
+        ],
+        "total": 14
+      }
+    },
+    {
+      "name": "dice_rolls",
+      "args": {
+        "limit": 25,
+        "page": 1,
+        "q": "zzzz",
+        "show": "all"
+      },
+      "value": {
+        "rows": [],
+        "total": 0
+      }
+    },
+    {
+      "name": "dice_people",
+      "args": {
+        "limit": 25,
+        "page": 1,
+        "q": "ro"
+      },
+      "value": {
+        "rows": [
+          {
+            "id": "300000000000000123",
+            "name": "Rook",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
+            "rolls": 6,
+            "n20": 0,
+            "n1": 0,
+            "last": 1795003662879
+          },
+          {
+            "id": "300000000000000100",
+            "name": "Rowan",
+            "avatar": "https://cdn.discordapp.com/avatars/300000000000000100/tabletop.png",
+            "rolls": 6,
+            "n20": 0,
+            "n1": 0,
+            "last": 1794995808334
+          }
+        ],
+        "total": 2
+      }
+    },
+    {
+      "name": "dice_people",
+      "args": {
+        "limit": 25,
+        "page": 1,
+        "q": "zzzz"
+      },
+      "value": {
+        "rows": [],
+        "total": 0
+      }
+    }
+  ],
+  "done": [
+    {
+      "method": "dice_save",
+      "args": {
+        "dice_rolls": [
+          {
+            "dice": "8d6",
+            "name": "fireball",
+            "note": "Fire damage. Dex save for half."
+          },
+          {
+            "dice": "3d6",
+            "name": "sneak-attack",
+            "note": "Extra damage once a turn."
+          },
+          {
+            "dice": "d8+3",
+            "name": "longsword"
+          },
+          {
+            "dice": "2d6+4",
+            "name": "greatsword"
+          },
+          {
+            "dice": "d4+3",
+            "name": "healing-word",
+            "note": "A little help from across the room."
+          },
+          {
+            "dice": "d8+3",
+            "name": "cure-wounds"
+          },
+          {
+            "dice": "d10",
+            "name": "eldritch-blast"
+          },
+          {
+            "dice": "3d4+3",
+            "name": "magic-missile",
+            "note": "Three darts."
+          },
+          {
+            "dice": "d20+2",
+            "name": "initiative"
+          },
+          {
+            "dice": "d20+5",
+            "name": "stealth",
+            "note": "Keep it quiet."
+          },
+          {
+            "dice": "d20+3",
+            "name": "perception"
+          },
+          {
+            "dice": "d20",
+            "name": "death-save"
+          },
+          {
+            "dice": "4d6kh3",
+            "name": "stats",
+            "note": "Drop the lowest."
+          },
+          {
+            "dice": "d10+2",
+            "name": "hit-die"
+          },
+          {
+            "dice": "2d8",
+            "name": "smite",
+            "note": "Radiant damage."
+          },
+          {
+            "dice": "d8+2",
+            "name": "crossbow"
+          },
+          {
+            "dice": "d4+3",
+            "name": "dagger"
+          },
+          {
+            "dice": "d6+3",
+            "name": "shortbow"
+          },
+          {
+            "dice": "d4",
+            "name": "bless"
+          },
+          {
+            "dice": "d4",
+            "name": "guidance"
+          },
+          {
+            "dice": "d6",
+            "name": "inspiration"
+          },
+          {
+            "dice": "d100",
+            "name": "wild-magic",
+            "note": "Roll on the Wild Magic Surge table first, then tell the table what happens before anything else."
+          },
+          {
+            "dice": "2d8+d6",
+            "name": "chaos-bolt"
+          },
+          {
+            "dice": "2d8",
+            "name": "thunderwave"
+          },
+          {
+            "dice": "adv",
+            "name": "lucky",
+            "note": "Take the better d20."
+          }
+        ]
+      },
+      "done": "Saved 25 rolls."
+    },
+    {
+      "method": "dice_try",
+      "args": {
+        "dice_roll": "4d6kh3"
+      },
+      "done": "You rolled 4d6kh3 and got 16 (5 + 5 + 6; the 3 doesn't count)."
+    },
+    {
+      "method": "dice_try",
+      "args": {
+        "dice_roll": "fireball"
+      },
+      "done": "You rolled fireball (8d6) and got 37 (5 + 1 + 6 + 6 + 6 + 2 + 6 + 5)."
+    },
+    {
+      "method": "dice_clear",
+      "args": {},
+      "done": "Roll history cleared. Saved rolls stay."
+    }
+  ]
+}

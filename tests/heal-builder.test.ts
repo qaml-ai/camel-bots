@@ -53,7 +53,8 @@ function setup() {
       return { id: owner, available: 0, today: { buckets: [{ bucket: "builder", allowance: 10_000_000, allowanceSpent: spent * 1e6, paidSpent: 0, allowanceLeft: (10 - spent) * 1e6 }] } };
     } } },
     limits: { dailyUsd: 10, messages: 50, windowMs: 60_000 },
-    ownerQueues: new Map(), managers: { busy: async () => false }, workers: { busy: async (agent: string) => agent === "active-worker" ? workerBusy : busy }, drafts: { unsaved: async () => unsaved },
+    ownerQueues: new Map(), v2ByOwner: new Map(), v2ByAgent: new Map(),
+    managers: { busy: async () => false }, workers: { busy: async (agent: string) => agent === "active-worker" ? workerBusy : busy }, drafts: { unsaved: async () => unsaved },
     ensureAgent: async () => "builder-owner", pendingInputs: async () => pending ? [{ id: "question" }] : [],
     // budget's accounting reads are irrelevant here; admission uses the real credits.today path below.
     budget: async () => { if (unreadable) throw new Error("credit unavailable"); return { dailyUsd: 10, spentUsd: spent }; },
