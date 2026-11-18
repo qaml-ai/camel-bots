@@ -1,17 +1,20 @@
-import type { TemplateRig } from "../template-harness.ts";
+// A busy server after a stream: people waiting for staff, people stuck part-way, people turned away, a month of
+// activity. The new server has verification added and nobody through it yet.
+import type { ReplaySeed } from "../page-replay.ts";
 import { replayChannels, seedBusy } from "../templates-verification-rig.ts";
-
-// Replace these local ReplaySeed types with the import from tests/page-replay.ts when that branch lands.
-interface ReplayFetch { name: string; args: Record<string, unknown> }
-interface ReplayPress { method: string; args: Record<string, unknown> }
-interface ReplayNames { users?: Record<string, string>; roles?: Record<string, { name: string; color: number }>; channels?: Record<string, string> }
-interface SeedResult { extra?: ReplayFetch[]; press?: ReplayPress[]; names?: ReplayNames }
-interface ReplaySeed { module: string; modules?: string[]; seed(rig: TemplateRig): Promise<SeedResult | void>; extra?: ReplayFetch[]; press?: ReplayPress[]; names?: ReplayNames }
 
 export default {
   module: "verification",
   async seed(rig) {
     const { users } = await seedBusy(rig);
-    return { names: { users, channels: replayChannels } };
+    return { names: { users, channels: replayChannels }, search: ["zzzz"] };
+  },
+} satisfies ReplaySeed;
+
+/** A new server: verification added, nothing set up and nobody waiting. Its channels are there to pick from. */
+export const empty = {
+  module: "verification",
+  async seed() {
+    return { names: { channels: replayChannels } };
   },
 } satisfies ReplaySeed;
