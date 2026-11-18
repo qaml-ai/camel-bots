@@ -274,6 +274,11 @@ export const PICKER_FIELDS: Readonly<Record<string, Readonly<Record<string, stri
     roblox_linkedRole: "linkedRole", roblox_logChannel: "logChannel", roblox_rankLog: "rankLog",
     roblox_gameChannel: "gameChannel", roblox_rankRoles: "rankRoles",
   },
+  // streams_where and streams_ping pick one followed channel's own channel and role (a row, not a setting).
+  streams: {
+    streams_channel: "channel", streams_ping_role: "pingRole", streams_member_channel: "memberChannel",
+    streams_where: null, streams_ping: null,
+  },
 };
 
 /** A setting as pickerFieldProblems compares it: templates/lib/core/module.ts's Setting, its kinds as plain strings. */
