@@ -1,6 +1,6 @@
 {
   "module": "roblox",
-  "recordedAt": 1795033303032,
+  "recordedAt": 1795033676551,
   "tree": {
     "v": 1,
     "kit": 4,
@@ -67,7 +67,7 @@
       "roblox_rank"
     ],
     "configKeys": [],
-    "sourceHash": "6c4aa400541aa2c4",
+    "sourceHash": "72155a88997503fa",
     "root": {
       "t": "Page",
       "p": {
@@ -591,10 +591,6 @@
                     "columns": {
                       "lit": [
                         {
-                          "key": "what",
-                          "label": "What gives it"
-                        },
-                        {
                           "key": "role_id",
                           "label": "Role",
                           "format": "role"
@@ -603,6 +599,10 @@
                           "key": "problem",
                           "label": "Problem",
                           "tag": "tone"
+                        },
+                        {
+                          "key": "what",
+                          "label": "What gives it"
                         },
                         {
                           "key": "members",
@@ -916,11 +916,6 @@
                               "name"
                             ]
                           },
-                          "detail": {
-                            "row": [
-                              "roblox_name"
-                            ]
-                          },
                           "time": {
                             "row": [
                               "at"
@@ -950,6 +945,29 @@
                           {
                             "row": [
                               "change"
+                            ]
+                          }
+                        ]
+                      },
+                      {
+                        "t": "Text",
+                        "p": {
+                          "size": {
+                            "lit": "sm"
+                          },
+                          "tone": {
+                            "lit": "muted"
+                          },
+                          "when": {
+                            "row": [
+                              "roblox_name"
+                            ]
+                          }
+                        },
+                        "c": [
+                          {
+                            "row": [
+                              "roblox_name"
                             ]
                           }
                         ]
@@ -1514,7 +1532,7 @@
                               ]
                             },
                             "hint": {
-                              "lit": "A second member linking the same account is held for staff. The strongest sign of an alt."
+                              "lit": "A second member linking the same account is held for staff. It's the surest sign of a second account."
                             }
                           }
                         }
@@ -1630,14 +1648,17 @@
                             "choices": {
                               "lit": [
                                 {
-                                  "label": "Take their Roblox roles",
+                                  "label": "Take their roles",
                                   "value": "take"
                                 },
                                 {
-                                  "label": "Keep their roles until staff update them",
+                                  "label": "Keep their roles for now",
                                   "value": "keep"
                                 }
                               ]
+                            },
+                            "hint": {
+                              "lit": "Kept roles go when staff press Update roles, or at Update everyone."
                             }
                           }
                         }
@@ -1909,11 +1930,6 @@
                   "name": {
                     "row": [
                       "name"
-                    ]
-                  },
-                  "detail": {
-                    "row": [
-                      "roblox_name"
                     ]
                   }
                 }
@@ -2550,7 +2566,7 @@
           "rank_from_applications": false
         },
         "setup_line": "Roblox isn't set up in this server yet. Run /setup in Discord to pick your group and roles.",
-        "everyone_line": "This checks the 0 members who linked Roblox here, about 60 a minute, so it takes about 1 minute.",
+        "everyone_line": "This checks the 0 members linked here, about 60 a minute, so it takes about 1 minute.",
         "can_everyone": false,
         "group_line": "No Roblox group is set. Pick one with /setup in Discord.",
         "help_line": "Change the group and which ranks give which roles with /setup in Discord."

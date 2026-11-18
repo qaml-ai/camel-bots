@@ -1,6 +1,6 @@
 {
   "module": "roblox",
-  "recordedAt": 1795033326733,
+  "recordedAt": 1795033700909,
   "tree": {
     "v": 1,
     "kit": 4,
@@ -67,7 +67,7 @@
       "roblox_rank"
     ],
     "configKeys": [],
-    "sourceHash": "6c4aa400541aa2c4",
+    "sourceHash": "72155a88997503fa",
     "root": {
       "t": "Page",
       "p": {
@@ -591,10 +591,6 @@
                     "columns": {
                       "lit": [
                         {
-                          "key": "what",
-                          "label": "What gives it"
-                        },
-                        {
                           "key": "role_id",
                           "label": "Role",
                           "format": "role"
@@ -603,6 +599,10 @@
                           "key": "problem",
                           "label": "Problem",
                           "tag": "tone"
+                        },
+                        {
+                          "key": "what",
+                          "label": "What gives it"
                         },
                         {
                           "key": "members",
@@ -916,11 +916,6 @@
                               "name"
                             ]
                           },
-                          "detail": {
-                            "row": [
-                              "roblox_name"
-                            ]
-                          },
                           "time": {
                             "row": [
                               "at"
@@ -950,6 +945,29 @@
                           {
                             "row": [
                               "change"
+                            ]
+                          }
+                        ]
+                      },
+                      {
+                        "t": "Text",
+                        "p": {
+                          "size": {
+                            "lit": "sm"
+                          },
+                          "tone": {
+                            "lit": "muted"
+                          },
+                          "when": {
+                            "row": [
+                              "roblox_name"
+                            ]
+                          }
+                        },
+                        "c": [
+                          {
+                            "row": [
+                              "roblox_name"
                             ]
                           }
                         ]
@@ -1514,7 +1532,7 @@
                               ]
                             },
                             "hint": {
-                              "lit": "A second member linking the same account is held for staff. The strongest sign of an alt."
+                              "lit": "A second member linking the same account is held for staff. It's the surest sign of a second account."
                             }
                           }
                         }
@@ -1630,14 +1648,17 @@
                             "choices": {
                               "lit": [
                                 {
-                                  "label": "Take their Roblox roles",
+                                  "label": "Take their roles",
                                   "value": "take"
                                 },
                                 {
-                                  "label": "Keep their roles until staff update them",
+                                  "label": "Keep their roles for now",
                                   "value": "keep"
                                 }
                               ]
+                            },
+                            "hint": {
+                              "lit": "Kept roles go when staff press Update roles, or at Update everyone."
                             }
                           }
                         }
@@ -1909,11 +1930,6 @@
                   "name": {
                     "row": [
                       "name"
-                    ]
-                  },
-                  "detail": {
-                    "row": [
-                      "roblox_name"
                     ]
                   }
                 }
@@ -2526,8 +2542,8 @@
         "ranking": {
           "state": "paused",
           "text": "Paused",
-          "hint": "For 30 minutes",
-          "line": "Rank changes are paused for 30 minutes, since just now. This bot changed many ranks, or removed many members, in a short time. The bot's owner can raise the limit under Safety limits on the bot's page."
+          "hint": "30 minutes left",
+          "line": "Rank changes are paused for 30 minutes more. This bot changed many ranks, or removed many members, in a short time. The bot's owner can raise the limit under Safety limits on the bot's page."
         },
         "game": {
           "can_post": false,
@@ -2555,14 +2571,14 @@
           "show_roblox_changes": true,
           "rank_roles": [],
           "rank_from_applications": false,
-          "game": "1204",
+          "game": "https://www.roblox.com/games/5678/Fort-Hood-RP",
           "game_channel": "200000000000000043"
         },
         "problems": {
-          "key": "Rank changes are paused for 30 minutes, since just now. This bot changed many ranks, or removed many members, in a short time. The bot's owner can raise the limit under Safety limits on the bot's page.",
-          "roles": "Since 2 hours ago the bot couldn't give one of your rank roles, because its role, mochi, is below it. The Roles tab shows which. After you move it, press Update everyone there."
+          "key": "Rank changes are paused for 30 minutes more. The Settings tab says why.",
+          "roles": "The bot can't give one of your rank roles, because its role, mochi, is below it. This started 2 hours ago. The Roles tab shows which role."
         },
-        "everyone_line": "This checks the 30 members who linked Roblox here, about 60 a minute, so it takes about 1 minute.",
+        "everyone_line": "This checks 30 members: the 29 linked here, and 1 who unlinked but kept their roles. It goes about 60 a minute, so it takes about 1 minute.",
         "can_everyone": true,
         "everyone_last": "Last run 2 days ago. 30 checked, 4 changed, 0 left the group, 0 unlinked.",
         "group_line": "Your Roblox group is Ace Military. Change it with /setup in Discord.",
@@ -2586,7 +2602,7 @@
             "rank": "Recruit (1)",
             "status": "Shared account",
             "tone": "warning",
-            "checked_at": 1795026090052
+            "checked_at": 1795026465320
           },
           {
             "id": "310000000000000005",
@@ -2596,7 +2612,7 @@
             "rank": "Lieutenant (200)",
             "status": "Banned on Roblox",
             "tone": "warning",
-            "checked_at": 1795026090052
+            "checked_at": 1795026465320
           },
           {
             "id": "310000000000000004",
@@ -2605,7 +2621,7 @@
             "roblox_name": "@FortJuniper_4",
             "status": "Not in group",
             "tone": "warning",
-            "checked_at": 1795026090052
+            "checked_at": 1795026465320
           },
           {
             "id": "310000000000000003",
@@ -2615,7 +2631,7 @@
             "rank": "Staff Sergeant (60)",
             "status": "Account too new",
             "tone": "warning",
-            "checked_at": 1795026090052
+            "checked_at": 1795026465320
           },
           {
             "id": "310000000000000029",
@@ -2625,7 +2641,7 @@
             "rank": "Lieutenant (200)",
             "status": "Linked",
             "tone": "success",
-            "checked_at": 1795026090052
+            "checked_at": 1795026465320
           },
           {
             "id": "310000000000000028",
@@ -2635,7 +2651,7 @@
             "rank": "Corporal (40)",
             "status": "Linked",
             "tone": "success",
-            "checked_at": 1795026090052
+            "checked_at": 1795026465320
           },
           {
             "id": "310000000000000027",
@@ -2645,7 +2661,7 @@
             "rank": "Staff Sergeant (60)",
             "status": "Linked",
             "tone": "success",
-            "checked_at": 1795026090052
+            "checked_at": 1795026465320
           },
           {
             "id": "310000000000000026",
@@ -2655,7 +2671,7 @@
             "rank": "Sergeant (50)",
             "status": "Linked",
             "tone": "success",
-            "checked_at": 1795026090052
+            "checked_at": 1795026465320
           },
           {
             "id": "310000000000000025",
@@ -2665,7 +2681,7 @@
             "rank": "Recruit (1)",
             "status": "Linked",
             "tone": "success",
-            "checked_at": 1795026090052
+            "checked_at": 1795026465320
           },
           {
             "id": "310000000000000024",
@@ -2675,7 +2691,7 @@
             "rank": "Private (10)",
             "status": "Linked",
             "tone": "success",
-            "checked_at": 1795026090052
+            "checked_at": 1795026465320
           },
           {
             "id": "310000000000000023",
@@ -2685,7 +2701,7 @@
             "rank": "Lieutenant (200)",
             "status": "Linked",
             "tone": "success",
-            "checked_at": 1795026090052
+            "checked_at": 1795026465320
           },
           {
             "id": "310000000000000022",
@@ -2695,7 +2711,7 @@
             "rank": "Corporal (40)",
             "status": "Linked",
             "tone": "success",
-            "checked_at": 1795026090052
+            "checked_at": 1795026465320
           },
           {
             "id": "310000000000000021",
@@ -2705,7 +2721,7 @@
             "rank": "Staff Sergeant (60)",
             "status": "Linked",
             "tone": "success",
-            "checked_at": 1795026090052
+            "checked_at": 1795026465320
           },
           {
             "id": "310000000000000020",
@@ -2715,7 +2731,7 @@
             "rank": "Sergeant (50)",
             "status": "Linked",
             "tone": "success",
-            "checked_at": 1795026090052
+            "checked_at": 1795026465320
           },
           {
             "id": "310000000000000019",
@@ -2725,7 +2741,7 @@
             "rank": "Recruit (1)",
             "status": "Linked",
             "tone": "success",
-            "checked_at": 1795026090052
+            "checked_at": 1795026465320
           },
           {
             "id": "310000000000000018",
@@ -2735,7 +2751,7 @@
             "rank": "Private (10)",
             "status": "Linked",
             "tone": "success",
-            "checked_at": 1795026090052
+            "checked_at": 1795026465320
           },
           {
             "id": "310000000000000017",
@@ -2745,7 +2761,7 @@
             "rank": "Lieutenant (200)",
             "status": "Linked",
             "tone": "success",
-            "checked_at": 1795026090052
+            "checked_at": 1795026465320
           },
           {
             "id": "310000000000000016",
@@ -2755,7 +2771,7 @@
             "rank": "Corporal (40)",
             "status": "Linked",
             "tone": "success",
-            "checked_at": 1795026090052
+            "checked_at": 1795026465320
           },
           {
             "id": "310000000000000015",
@@ -2765,7 +2781,7 @@
             "rank": "Staff Sergeant (60)",
             "status": "Linked",
             "tone": "success",
-            "checked_at": 1795026090052
+            "checked_at": 1795026465320
           },
           {
             "id": "310000000000000014",
@@ -2775,7 +2791,7 @@
             "rank": "Sergeant (50)",
             "status": "Linked",
             "tone": "success",
-            "checked_at": 1795026090052
+            "checked_at": 1795026465320
           },
           {
             "id": "310000000000000013",
@@ -2785,7 +2801,7 @@
             "rank": "Recruit (1)",
             "status": "Linked",
             "tone": "success",
-            "checked_at": 1795026090052
+            "checked_at": 1795026465320
           },
           {
             "id": "310000000000000012",
@@ -2795,7 +2811,7 @@
             "rank": "Private (10)",
             "status": "Linked",
             "tone": "success",
-            "checked_at": 1795026090052
+            "checked_at": 1795026465320
           },
           {
             "id": "310000000000000011",
@@ -2805,16 +2821,16 @@
             "rank": "Lieutenant (200)",
             "status": "Linked",
             "tone": "success",
-            "checked_at": 1795026090052
+            "checked_at": 1795026465320
           },
           {
             "id": "310000000000000010",
             "user_id": "310000000000000010",
             "name": "Pvt. Ellis",
             "roblox_name": "@FortPvtEllis_10",
-            "status": "Not in group",
+            "status": "Linked, not in group",
             "tone": "muted",
-            "checked_at": 1795026090052
+            "checked_at": 1795026465320
           },
           {
             "id": "310000000000000009",
@@ -2824,7 +2840,7 @@
             "rank": "Staff Sergeant (60)",
             "status": "Unlinked, roles kept",
             "tone": "muted",
-            "checked_at": 1795026090052
+            "checked_at": 1795026465320
           }
         ],
         "total": 30
@@ -2878,7 +2894,7 @@
         ],
         "about_line": "Each row is a role the bot gives and takes by Roblox rank. Change them on the Roles page of /setup.",
         "problems": {
-          "below": "The bot's role, mochi, is below one of these roles, so it can't give it. In Server Settings, Roles, drag mochi above it.",
+          "below": "Drag mochi above Staff Sergeant in Server Settings, Roles. Then press Update everyone at the bottom of this tab.",
           "deleted": "One of these roles was deleted. Remove it on the Roles page of /setup."
         },
         "linked_role": "400000000000000011",
@@ -2932,7 +2948,7 @@
             "tone": "success",
             "change": "Sergeant to Staff Sergeant",
             "by": "Made on Roblox",
-            "at": 1795033326640
+            "at": 1795033700833
           },
           {
             "id": 40,
@@ -2942,8 +2958,8 @@
             "tone": "warning",
             "change": "Private to Recruit",
             "by": "By the bot",
-            "at": 1795026090052,
-            "reason": "Completed training. xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+            "at": 1795026465320,
+            "reason": "Completed basic training with top marks, led two patrols this week without a single complaint, and helped three recruits through their first shifts. Recommended by Sgt. Rivera and Lt. Park after the weekend exercise. Keep an eye on radio discipline, which still needs work before the next promotion b"
           },
           {
             "id": 39,
@@ -2953,7 +2969,7 @@
             "tone": "warning",
             "change": "Sergeant to Corporal",
             "by": "Made on Roblox",
-            "at": 1795022490052
+            "at": 1795022865320
           },
           {
             "id": 38,
@@ -2962,8 +2978,8 @@
             "tag": "Demoted",
             "tone": "warning",
             "change": "Lieutenant to Staff Sergeant",
-            "by": "From application #12",
-            "at": 1795018890052,
+            "by": "From application #49",
+            "at": 1795019265320,
             "group": "In your previous group",
             "reason": "Patrol review 38"
           },
@@ -2975,7 +2991,7 @@
             "tone": "success",
             "change": "Staff Sergeant to Lieutenant",
             "by": "By Bo",
-            "at": 1795015290052,
+            "at": 1795015665320,
             "reason": "Patrol review 37"
           },
           {
@@ -2986,7 +3002,7 @@
             "tone": "success",
             "change": "Sergeant to Staff Sergeant",
             "by": "By Ada",
-            "at": 1795011690052,
+            "at": 1795012065320,
             "reason": "Patrol review 36"
           },
           {
@@ -2997,7 +3013,7 @@
             "tone": "success",
             "change": "Corporal to Sergeant",
             "by": "By the bot",
-            "at": 1795008090052,
+            "at": 1795008465320,
             "reason": "Patrol review 35"
           },
           {
@@ -3008,7 +3024,7 @@
             "tone": "success",
             "change": "Private to Corporal",
             "by": "Made on Roblox",
-            "at": 1795004490052
+            "at": 1795004865320
           },
           {
             "id": 33,
@@ -3017,8 +3033,8 @@
             "tag": "Promoted",
             "tone": "success",
             "change": "Recruit to Private",
-            "by": "From application #12",
-            "at": 1795000890052,
+            "by": "From application #44",
+            "at": 1795001265320,
             "reason": "Patrol review 33"
           },
           {
@@ -3029,7 +3045,7 @@
             "tone": "warning",
             "change": "Private to Recruit",
             "by": "By Bo",
-            "at": 1794997290052,
+            "at": 1794997665320,
             "reason": "Patrol review 32"
           },
           {
@@ -3040,7 +3056,7 @@
             "tone": "warning",
             "change": "Sergeant to Corporal",
             "by": "By Ada",
-            "at": 1794993690052,
+            "at": 1794994065320,
             "reason": "Patrol review 31"
           },
           {
@@ -3051,7 +3067,7 @@
             "tone": "warning",
             "change": "Lieutenant to Staff Sergeant",
             "by": "By the bot",
-            "at": 1794990090052,
+            "at": 1794990465320,
             "reason": "Patrol review 30"
           },
           {
@@ -3062,7 +3078,7 @@
             "tone": "success",
             "change": "Staff Sergeant to Lieutenant",
             "by": "Made on Roblox",
-            "at": 1794986490052
+            "at": 1794986865320
           },
           {
             "id": 28,
@@ -3071,8 +3087,8 @@
             "tag": "Promoted",
             "tone": "success",
             "change": "Sergeant to Staff Sergeant",
-            "by": "From application #12",
-            "at": 1794982890052,
+            "by": "From application #39",
+            "at": 1794983265320,
             "reason": "Patrol review 28"
           },
           {
@@ -3083,7 +3099,7 @@
             "tone": "success",
             "change": "Corporal to Sergeant",
             "by": "By Bo",
-            "at": 1794979290052,
+            "at": 1794979665320,
             "reason": "Patrol review 27"
           },
           {
@@ -3094,7 +3110,7 @@
             "tone": "success",
             "change": "Private to Corporal",
             "by": "By Ada",
-            "at": 1794975690052,
+            "at": 1794976065320,
             "reason": "Patrol review 26"
           },
           {
@@ -3105,7 +3121,7 @@
             "tone": "success",
             "change": "Recruit to Private",
             "by": "By the bot",
-            "at": 1794972090052,
+            "at": 1794972465320,
             "reason": "Patrol review 25"
           },
           {
@@ -3116,7 +3132,7 @@
             "tone": "warning",
             "change": "Private to Recruit",
             "by": "Made on Roblox",
-            "at": 1794968490052
+            "at": 1794968865320
           },
           {
             "id": 23,
@@ -3125,8 +3141,8 @@
             "tag": "Demoted",
             "tone": "warning",
             "change": "Sergeant to Corporal",
-            "by": "From application #12",
-            "at": 1794964890052,
+            "by": "From application #34",
+            "at": 1794965265320,
             "reason": "Patrol review 23"
           },
           {
@@ -3137,7 +3153,7 @@
             "tone": "warning",
             "change": "Lieutenant to Staff Sergeant",
             "by": "By Bo",
-            "at": 1794961290052,
+            "at": 1794961665320,
             "reason": "Patrol review 22"
           },
           {
@@ -3148,7 +3164,7 @@
             "tone": "success",
             "change": "Staff Sergeant to Lieutenant",
             "by": "By Ada",
-            "at": 1794957690052,
+            "at": 1794958065320,
             "reason": "Patrol review 21"
           },
           {
@@ -3159,7 +3175,7 @@
             "tone": "success",
             "change": "Sergeant to Staff Sergeant",
             "by": "By the bot",
-            "at": 1794954090052,
+            "at": 1794954465320,
             "reason": "Patrol review 20"
           },
           {
@@ -3170,7 +3186,7 @@
             "tone": "success",
             "change": "Corporal to Sergeant",
             "by": "Made on Roblox",
-            "at": 1794950490052
+            "at": 1794950865320
           },
           {
             "id": 18,
@@ -3179,8 +3195,8 @@
             "tag": "Promoted",
             "tone": "success",
             "change": "Private to Corporal",
-            "by": "From application #12",
-            "at": 1794946890052,
+            "by": "From application #29",
+            "at": 1794947265320,
             "reason": "Patrol review 18"
           },
           {
@@ -3191,7 +3207,7 @@
             "tone": "success",
             "change": "Recruit to Private",
             "by": "By Bo",
-            "at": 1794943290052,
+            "at": 1794943665320,
             "reason": "Patrol review 17"
           }
         ],
@@ -3215,7 +3231,7 @@
             "rank": "Sergeant (50)",
             "status": "Let in",
             "tone": "default",
-            "checked_at": 1795026090052
+            "checked_at": 1795026465320
           },
           {
             "id": "310000000000000007",
@@ -3225,7 +3241,7 @@
             "rank": "Recruit (1)",
             "status": "Linked",
             "tone": "success",
-            "checked_at": 1795026090052
+            "checked_at": 1795026465320
           },
           {
             "id": "310000000000000002",
@@ -3235,7 +3251,7 @@
             "rank": "Staff Sergeant (60)",
             "status": "Linked",
             "tone": "success",
-            "checked_at": 1795033326633
+            "checked_at": 1795033700827
           },
           {
             "id": "300000000000000002",
@@ -3245,7 +3261,7 @@
             "rank": "Sergeant (50)",
             "status": "Linked",
             "tone": "success",
-            "checked_at": 1795026090052
+            "checked_at": 1795026465320
           },
           {
             "id": "300000000000000001",
@@ -3255,7 +3271,7 @@
             "rank": "Owner (255)",
             "status": "Linked",
             "tone": "success",
-            "checked_at": 1795026090052
+            "checked_at": 1795026465320
           }
         ],
         "total": 30
@@ -3278,7 +3294,7 @@
             "rank": "Recruit (1)",
             "status": "Shared account",
             "tone": "warning",
-            "checked_at": 1795026090052
+            "checked_at": 1795026465320
           },
           {
             "id": "310000000000000005",
@@ -3288,7 +3304,7 @@
             "rank": "Lieutenant (200)",
             "status": "Banned on Roblox",
             "tone": "warning",
-            "checked_at": 1795026090052
+            "checked_at": 1795026465320
           },
           {
             "id": "310000000000000004",
@@ -3297,7 +3313,7 @@
             "roblox_name": "@FortJuniper_4",
             "status": "Not in group",
             "tone": "warning",
-            "checked_at": 1795026090052
+            "checked_at": 1795026465320
           },
           {
             "id": "310000000000000003",
@@ -3307,7 +3323,7 @@
             "rank": "Staff Sergeant (60)",
             "status": "Account too new",
             "tone": "warning",
-            "checked_at": 1795026090052
+            "checked_at": 1795026465320
           }
         ],
         "total": 4
@@ -3330,7 +3346,7 @@
             "rank": "Sergeant (50)",
             "status": "Let in",
             "tone": "default",
-            "checked_at": 1795026090052
+            "checked_at": 1795026465320
           }
         ],
         "total": 1
@@ -3352,16 +3368,16 @@
             "roblox_name": "@FortJuniper_4",
             "status": "Not in group",
             "tone": "warning",
-            "checked_at": 1795026090052
+            "checked_at": 1795026465320
           },
           {
             "id": "310000000000000010",
             "user_id": "310000000000000010",
             "name": "Pvt. Ellis",
             "roblox_name": "@FortPvtEllis_10",
-            "status": "Not in group",
+            "status": "Linked, not in group",
             "tone": "muted",
-            "checked_at": 1795026090052
+            "checked_at": 1795026465320
           }
         ],
         "total": 2
@@ -3384,7 +3400,7 @@
             "rank": "Staff Sergeant (60)",
             "status": "Unlinked, roles kept",
             "tone": "muted",
-            "checked_at": 1795026090052
+            "checked_at": 1795026465320
           }
         ],
         "total": 1
@@ -3407,7 +3423,7 @@
             "tone": "warning",
             "change": "Private to Recruit",
             "by": "By Ada",
-            "at": 1794939690052,
+            "at": 1794940065320,
             "reason": "Patrol review 16"
           },
           {
@@ -3418,7 +3434,7 @@
             "tone": "warning",
             "change": "Sergeant to Corporal",
             "by": "By the bot",
-            "at": 1794936090052,
+            "at": 1794936465320,
             "reason": "Patrol review 15"
           },
           {
@@ -3429,7 +3445,7 @@
             "tone": "warning",
             "change": "Lieutenant to Staff Sergeant",
             "by": "Made on Roblox",
-            "at": 1794932490052
+            "at": 1794932865320
           },
           {
             "id": 13,
@@ -3438,8 +3454,8 @@
             "tag": "Promoted",
             "tone": "success",
             "change": "Staff Sergeant to Lieutenant",
-            "by": "From application #12",
-            "at": 1794928890052,
+            "by": "From application #24",
+            "at": 1794929265320,
             "reason": "Patrol review 13"
           },
           {
@@ -3450,7 +3466,7 @@
             "tone": "success",
             "change": "Sergeant to Staff Sergeant",
             "by": "By Bo",
-            "at": 1794925290052,
+            "at": 1794925665320,
             "reason": "Patrol review 12"
           },
           {
@@ -3461,7 +3477,7 @@
             "tone": "success",
             "change": "Corporal to Sergeant",
             "by": "By Ada",
-            "at": 1794921690052,
+            "at": 1794922065320,
             "reason": "Patrol review 11"
           },
           {
@@ -3472,7 +3488,7 @@
             "tone": "success",
             "change": "Private to Corporal",
             "by": "By the bot",
-            "at": 1794918090052,
+            "at": 1794918465320,
             "reason": "Patrol review 10"
           },
           {
@@ -3483,7 +3499,7 @@
             "tone": "success",
             "change": "Recruit to Private",
             "by": "Made on Roblox",
-            "at": 1794914490052
+            "at": 1794914865320
           },
           {
             "id": 8,
@@ -3492,8 +3508,8 @@
             "tag": "Demoted",
             "tone": "warning",
             "change": "Private to Recruit",
-            "by": "From application #12",
-            "at": 1794910890052,
+            "by": "From application #19",
+            "at": 1794911265320,
             "reason": "Patrol review 8"
           },
           {
@@ -3504,7 +3520,7 @@
             "tone": "warning",
             "change": "Sergeant to Corporal",
             "by": "By Bo",
-            "at": 1794907290052,
+            "at": 1794907665320,
             "reason": "Patrol review 7"
           },
           {
@@ -3515,7 +3531,7 @@
             "tone": "warning",
             "change": "Lieutenant to Staff Sergeant",
             "by": "By Ada",
-            "at": 1794903690052,
+            "at": 1794904065320,
             "reason": "Patrol review 6"
           },
           {
@@ -3526,7 +3542,7 @@
             "tone": "success",
             "change": "Staff Sergeant to Lieutenant",
             "by": "By the bot",
-            "at": 1794900090052,
+            "at": 1794900465320,
             "reason": "Patrol review 5"
           },
           {
@@ -3537,7 +3553,7 @@
             "tone": "success",
             "change": "Sergeant to Staff Sergeant",
             "by": "Made on Roblox",
-            "at": 1794896490052
+            "at": 1794896865320
           },
           {
             "id": 3,
@@ -3546,8 +3562,8 @@
             "tag": "Promoted",
             "tone": "success",
             "change": "Corporal to Sergeant",
-            "by": "From application #12",
-            "at": 1794892890052,
+            "by": "From application #14",
+            "at": 1794893265320,
             "reason": "Patrol review 3"
           },
           {
@@ -3558,7 +3574,7 @@
             "tone": "success",
             "change": "Private to Corporal",
             "by": "By Bo",
-            "at": 1794889290052,
+            "at": 1794889665320,
             "reason": "Patrol review 2"
           },
           {
@@ -3569,7 +3585,7 @@
             "tone": "success",
             "change": "Recruit to Private",
             "by": "By Ada",
-            "at": 1794885690052,
+            "at": 1794886065320,
             "reason": "Patrol review 1"
           }
         ],
@@ -3593,7 +3609,7 @@
             "tone": "success",
             "change": "Sergeant to Staff Sergeant",
             "by": "Made on Roblox",
-            "at": 1795033326640
+            "at": 1795033700833
           },
           {
             "id": 37,
@@ -3603,7 +3619,7 @@
             "tone": "success",
             "change": "Staff Sergeant to Lieutenant",
             "by": "By Bo",
-            "at": 1795015290052,
+            "at": 1795015665320,
             "reason": "Patrol review 37"
           },
           {
@@ -3614,7 +3630,7 @@
             "tone": "success",
             "change": "Sergeant to Staff Sergeant",
             "by": "By Ada",
-            "at": 1795011690052,
+            "at": 1795012065320,
             "reason": "Patrol review 36"
           },
           {
@@ -3625,7 +3641,7 @@
             "tone": "success",
             "change": "Corporal to Sergeant",
             "by": "By the bot",
-            "at": 1795008090052,
+            "at": 1795008465320,
             "reason": "Patrol review 35"
           },
           {
@@ -3636,7 +3652,7 @@
             "tone": "success",
             "change": "Private to Corporal",
             "by": "Made on Roblox",
-            "at": 1795004490052
+            "at": 1795004865320
           },
           {
             "id": 33,
@@ -3645,8 +3661,8 @@
             "tag": "Promoted",
             "tone": "success",
             "change": "Recruit to Private",
-            "by": "From application #12",
-            "at": 1795000890052,
+            "by": "From application #44",
+            "at": 1795001265320,
             "reason": "Patrol review 33"
           },
           {
@@ -3657,7 +3673,7 @@
             "tone": "success",
             "change": "Staff Sergeant to Lieutenant",
             "by": "Made on Roblox",
-            "at": 1794986490052
+            "at": 1794986865320
           },
           {
             "id": 28,
@@ -3666,8 +3682,8 @@
             "tag": "Promoted",
             "tone": "success",
             "change": "Sergeant to Staff Sergeant",
-            "by": "From application #12",
-            "at": 1794982890052,
+            "by": "From application #39",
+            "at": 1794983265320,
             "reason": "Patrol review 28"
           },
           {
@@ -3678,7 +3694,7 @@
             "tone": "success",
             "change": "Corporal to Sergeant",
             "by": "By Bo",
-            "at": 1794979290052,
+            "at": 1794979665320,
             "reason": "Patrol review 27"
           },
           {
@@ -3689,7 +3705,7 @@
             "tone": "success",
             "change": "Private to Corporal",
             "by": "By Ada",
-            "at": 1794975690052,
+            "at": 1794976065320,
             "reason": "Patrol review 26"
           },
           {
@@ -3700,7 +3716,7 @@
             "tone": "success",
             "change": "Recruit to Private",
             "by": "By the bot",
-            "at": 1794972090052,
+            "at": 1794972465320,
             "reason": "Patrol review 25"
           },
           {
@@ -3711,7 +3727,7 @@
             "tone": "success",
             "change": "Staff Sergeant to Lieutenant",
             "by": "By Ada",
-            "at": 1794957690052,
+            "at": 1794958065320,
             "reason": "Patrol review 21"
           },
           {
@@ -3722,7 +3738,7 @@
             "tone": "success",
             "change": "Sergeant to Staff Sergeant",
             "by": "By the bot",
-            "at": 1794954090052,
+            "at": 1794954465320,
             "reason": "Patrol review 20"
           },
           {
@@ -3733,7 +3749,7 @@
             "tone": "success",
             "change": "Corporal to Sergeant",
             "by": "Made on Roblox",
-            "at": 1794950490052
+            "at": 1794950865320
           },
           {
             "id": 18,
@@ -3742,8 +3758,8 @@
             "tag": "Promoted",
             "tone": "success",
             "change": "Private to Corporal",
-            "by": "From application #12",
-            "at": 1794946890052,
+            "by": "From application #29",
+            "at": 1794947265320,
             "reason": "Patrol review 18"
           },
           {
@@ -3754,7 +3770,7 @@
             "tone": "success",
             "change": "Recruit to Private",
             "by": "By Bo",
-            "at": 1794943290052,
+            "at": 1794943665320,
             "reason": "Patrol review 17"
           },
           {
@@ -3764,8 +3780,8 @@
             "tag": "Promoted",
             "tone": "success",
             "change": "Staff Sergeant to Lieutenant",
-            "by": "From application #12",
-            "at": 1794928890052,
+            "by": "From application #24",
+            "at": 1794929265320,
             "reason": "Patrol review 13"
           },
           {
@@ -3776,7 +3792,7 @@
             "tone": "success",
             "change": "Sergeant to Staff Sergeant",
             "by": "By Bo",
-            "at": 1794925290052,
+            "at": 1794925665320,
             "reason": "Patrol review 12"
           },
           {
@@ -3787,7 +3803,7 @@
             "tone": "success",
             "change": "Corporal to Sergeant",
             "by": "By Ada",
-            "at": 1794921690052,
+            "at": 1794922065320,
             "reason": "Patrol review 11"
           },
           {
@@ -3798,7 +3814,7 @@
             "tone": "success",
             "change": "Private to Corporal",
             "by": "By the bot",
-            "at": 1794918090052,
+            "at": 1794918465320,
             "reason": "Patrol review 10"
           },
           {
@@ -3809,7 +3825,7 @@
             "tone": "success",
             "change": "Recruit to Private",
             "by": "Made on Roblox",
-            "at": 1794914490052
+            "at": 1794914865320
           },
           {
             "id": 5,
@@ -3819,7 +3835,7 @@
             "tone": "success",
             "change": "Staff Sergeant to Lieutenant",
             "by": "By the bot",
-            "at": 1794900090052,
+            "at": 1794900465320,
             "reason": "Patrol review 5"
           },
           {
@@ -3830,7 +3846,7 @@
             "tone": "success",
             "change": "Sergeant to Staff Sergeant",
             "by": "Made on Roblox",
-            "at": 1794896490052
+            "at": 1794896865320
           },
           {
             "id": 3,
@@ -3839,8 +3855,8 @@
             "tag": "Promoted",
             "tone": "success",
             "change": "Corporal to Sergeant",
-            "by": "From application #12",
-            "at": 1794892890052,
+            "by": "From application #14",
+            "at": 1794893265320,
             "reason": "Patrol review 3"
           },
           {
@@ -3851,7 +3867,7 @@
             "tone": "success",
             "change": "Private to Corporal",
             "by": "By Bo",
-            "at": 1794889290052,
+            "at": 1794889665320,
             "reason": "Patrol review 2"
           }
         ],
@@ -3875,7 +3891,7 @@
             "tone": "success",
             "change": "Recruit to Private",
             "by": "By Ada",
-            "at": 1794885690052,
+            "at": 1794886065320,
             "reason": "Patrol review 1"
           }
         ],
@@ -3899,8 +3915,8 @@
             "tone": "warning",
             "change": "Private to Recruit",
             "by": "By the bot",
-            "at": 1795026090052,
-            "reason": "Completed training. xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+            "at": 1795026465320,
+            "reason": "Completed basic training with top marks, led two patrols this week without a single complaint, and helped three recruits through their first shifts. Recommended by Sgt. Rivera and Lt. Park after the weekend exercise. Keep an eye on radio discipline, which still needs work before the next promotion b"
           },
           {
             "id": 39,
@@ -3910,7 +3926,7 @@
             "tone": "warning",
             "change": "Sergeant to Corporal",
             "by": "Made on Roblox",
-            "at": 1795022490052
+            "at": 1795022865320
           },
           {
             "id": 38,
@@ -3919,8 +3935,8 @@
             "tag": "Demoted",
             "tone": "warning",
             "change": "Lieutenant to Staff Sergeant",
-            "by": "From application #12",
-            "at": 1795018890052,
+            "by": "From application #49",
+            "at": 1795019265320,
             "group": "In your previous group",
             "reason": "Patrol review 38"
           },
@@ -3932,7 +3948,7 @@
             "tone": "warning",
             "change": "Private to Recruit",
             "by": "By Bo",
-            "at": 1794997290052,
+            "at": 1794997665320,
             "reason": "Patrol review 32"
           },
           {
@@ -3943,7 +3959,7 @@
             "tone": "warning",
             "change": "Sergeant to Corporal",
             "by": "By Ada",
-            "at": 1794993690052,
+            "at": 1794994065320,
             "reason": "Patrol review 31"
           },
           {
@@ -3954,7 +3970,7 @@
             "tone": "warning",
             "change": "Lieutenant to Staff Sergeant",
             "by": "By the bot",
-            "at": 1794990090052,
+            "at": 1794990465320,
             "reason": "Patrol review 30"
           },
           {
@@ -3965,7 +3981,7 @@
             "tone": "warning",
             "change": "Private to Recruit",
             "by": "Made on Roblox",
-            "at": 1794968490052
+            "at": 1794968865320
           },
           {
             "id": 23,
@@ -3974,8 +3990,8 @@
             "tag": "Demoted",
             "tone": "warning",
             "change": "Sergeant to Corporal",
-            "by": "From application #12",
-            "at": 1794964890052,
+            "by": "From application #34",
+            "at": 1794965265320,
             "reason": "Patrol review 23"
           },
           {
@@ -3986,7 +4002,7 @@
             "tone": "warning",
             "change": "Lieutenant to Staff Sergeant",
             "by": "By Bo",
-            "at": 1794961290052,
+            "at": 1794961665320,
             "reason": "Patrol review 22"
           },
           {
@@ -3997,7 +4013,7 @@
             "tone": "warning",
             "change": "Private to Recruit",
             "by": "By Ada",
-            "at": 1794939690052,
+            "at": 1794940065320,
             "reason": "Patrol review 16"
           },
           {
@@ -4008,7 +4024,7 @@
             "tone": "warning",
             "change": "Sergeant to Corporal",
             "by": "By the bot",
-            "at": 1794936090052,
+            "at": 1794936465320,
             "reason": "Patrol review 15"
           },
           {
@@ -4019,7 +4035,7 @@
             "tone": "warning",
             "change": "Lieutenant to Staff Sergeant",
             "by": "Made on Roblox",
-            "at": 1794932490052
+            "at": 1794932865320
           },
           {
             "id": 8,
@@ -4028,8 +4044,8 @@
             "tag": "Demoted",
             "tone": "warning",
             "change": "Private to Recruit",
-            "by": "From application #12",
-            "at": 1794910890052,
+            "by": "From application #19",
+            "at": 1794911265320,
             "reason": "Patrol review 8"
           },
           {
@@ -4040,7 +4056,7 @@
             "tone": "warning",
             "change": "Sergeant to Corporal",
             "by": "By Bo",
-            "at": 1794907290052,
+            "at": 1794907665320,
             "reason": "Patrol review 7"
           },
           {
@@ -4051,7 +4067,7 @@
             "tone": "warning",
             "change": "Lieutenant to Staff Sergeant",
             "by": "By Ada",
-            "at": 1794903690052,
+            "at": 1794904065320,
             "reason": "Patrol review 6"
           }
         ],
@@ -4075,7 +4091,7 @@
             "tone": "success",
             "change": "Staff Sergeant to Lieutenant",
             "by": "By Bo",
-            "at": 1795015290052,
+            "at": 1795015665320,
             "reason": "Patrol review 37"
           },
           {
@@ -4086,7 +4102,7 @@
             "tone": "success",
             "change": "Sergeant to Staff Sergeant",
             "by": "By Ada",
-            "at": 1795011690052,
+            "at": 1795012065320,
             "reason": "Patrol review 36"
           },
           {
@@ -4097,7 +4113,7 @@
             "tone": "warning",
             "change": "Private to Recruit",
             "by": "By Bo",
-            "at": 1794997290052,
+            "at": 1794997665320,
             "reason": "Patrol review 32"
           },
           {
@@ -4108,7 +4124,7 @@
             "tone": "warning",
             "change": "Sergeant to Corporal",
             "by": "By Ada",
-            "at": 1794993690052,
+            "at": 1794994065320,
             "reason": "Patrol review 31"
           },
           {
@@ -4119,7 +4135,7 @@
             "tone": "success",
             "change": "Corporal to Sergeant",
             "by": "By Bo",
-            "at": 1794979290052,
+            "at": 1794979665320,
             "reason": "Patrol review 27"
           },
           {
@@ -4130,7 +4146,7 @@
             "tone": "success",
             "change": "Private to Corporal",
             "by": "By Ada",
-            "at": 1794975690052,
+            "at": 1794976065320,
             "reason": "Patrol review 26"
           },
           {
@@ -4141,7 +4157,7 @@
             "tone": "warning",
             "change": "Lieutenant to Staff Sergeant",
             "by": "By Bo",
-            "at": 1794961290052,
+            "at": 1794961665320,
             "reason": "Patrol review 22"
           },
           {
@@ -4152,7 +4168,7 @@
             "tone": "success",
             "change": "Staff Sergeant to Lieutenant",
             "by": "By Ada",
-            "at": 1794957690052,
+            "at": 1794958065320,
             "reason": "Patrol review 21"
           },
           {
@@ -4163,7 +4179,7 @@
             "tone": "success",
             "change": "Recruit to Private",
             "by": "By Bo",
-            "at": 1794943290052,
+            "at": 1794943665320,
             "reason": "Patrol review 17"
           },
           {
@@ -4174,7 +4190,7 @@
             "tone": "warning",
             "change": "Private to Recruit",
             "by": "By Ada",
-            "at": 1794939690052,
+            "at": 1794940065320,
             "reason": "Patrol review 16"
           },
           {
@@ -4185,7 +4201,7 @@
             "tone": "success",
             "change": "Sergeant to Staff Sergeant",
             "by": "By Bo",
-            "at": 1794925290052,
+            "at": 1794925665320,
             "reason": "Patrol review 12"
           },
           {
@@ -4196,7 +4212,7 @@
             "tone": "success",
             "change": "Corporal to Sergeant",
             "by": "By Ada",
-            "at": 1794921690052,
+            "at": 1794922065320,
             "reason": "Patrol review 11"
           },
           {
@@ -4207,7 +4223,7 @@
             "tone": "warning",
             "change": "Sergeant to Corporal",
             "by": "By Bo",
-            "at": 1794907290052,
+            "at": 1794907665320,
             "reason": "Patrol review 7"
           },
           {
@@ -4218,7 +4234,7 @@
             "tone": "warning",
             "change": "Lieutenant to Staff Sergeant",
             "by": "By Ada",
-            "at": 1794903690052,
+            "at": 1794904065320,
             "reason": "Patrol review 6"
           },
           {
@@ -4229,7 +4245,7 @@
             "tone": "success",
             "change": "Private to Corporal",
             "by": "By Bo",
-            "at": 1794889290052,
+            "at": 1794889665320,
             "reason": "Patrol review 2"
           },
           {
@@ -4240,7 +4256,7 @@
             "tone": "success",
             "change": "Recruit to Private",
             "by": "By Ada",
-            "at": 1794885690052,
+            "at": 1794886065320,
             "reason": "Patrol review 1"
           }
         ],
@@ -4263,8 +4279,8 @@
             "tag": "Demoted",
             "tone": "warning",
             "change": "Lieutenant to Staff Sergeant",
-            "by": "From application #12",
-            "at": 1795018890052,
+            "by": "From application #49",
+            "at": 1795019265320,
             "group": "In your previous group",
             "reason": "Patrol review 38"
           },
@@ -4275,8 +4291,8 @@
             "tag": "Promoted",
             "tone": "success",
             "change": "Recruit to Private",
-            "by": "From application #12",
-            "at": 1795000890052,
+            "by": "From application #44",
+            "at": 1795001265320,
             "reason": "Patrol review 33"
           },
           {
@@ -4286,8 +4302,8 @@
             "tag": "Promoted",
             "tone": "success",
             "change": "Sergeant to Staff Sergeant",
-            "by": "From application #12",
-            "at": 1794982890052,
+            "by": "From application #39",
+            "at": 1794983265320,
             "reason": "Patrol review 28"
           },
           {
@@ -4297,8 +4313,8 @@
             "tag": "Demoted",
             "tone": "warning",
             "change": "Sergeant to Corporal",
-            "by": "From application #12",
-            "at": 1794964890052,
+            "by": "From application #34",
+            "at": 1794965265320,
             "reason": "Patrol review 23"
           },
           {
@@ -4308,8 +4324,8 @@
             "tag": "Promoted",
             "tone": "success",
             "change": "Private to Corporal",
-            "by": "From application #12",
-            "at": 1794946890052,
+            "by": "From application #29",
+            "at": 1794947265320,
             "reason": "Patrol review 18"
           },
           {
@@ -4319,8 +4335,8 @@
             "tag": "Promoted",
             "tone": "success",
             "change": "Staff Sergeant to Lieutenant",
-            "by": "From application #12",
-            "at": 1794928890052,
+            "by": "From application #24",
+            "at": 1794929265320,
             "reason": "Patrol review 13"
           },
           {
@@ -4330,8 +4346,8 @@
             "tag": "Demoted",
             "tone": "warning",
             "change": "Private to Recruit",
-            "by": "From application #12",
-            "at": 1794910890052,
+            "by": "From application #19",
+            "at": 1794911265320,
             "reason": "Patrol review 8"
           },
           {
@@ -4341,8 +4357,8 @@
             "tag": "Promoted",
             "tone": "success",
             "change": "Corporal to Sergeant",
-            "by": "From application #12",
-            "at": 1794892890052,
+            "by": "From application #14",
+            "at": 1794893265320,
             "reason": "Patrol review 3"
           }
         ],
@@ -4366,7 +4382,7 @@
             "tone": "success",
             "change": "Sergeant to Staff Sergeant",
             "by": "Made on Roblox",
-            "at": 1795033326640
+            "at": 1795033700833
           },
           {
             "id": 39,
@@ -4376,7 +4392,7 @@
             "tone": "warning",
             "change": "Sergeant to Corporal",
             "by": "Made on Roblox",
-            "at": 1795022490052
+            "at": 1795022865320
           },
           {
             "id": 34,
@@ -4386,7 +4402,7 @@
             "tone": "success",
             "change": "Private to Corporal",
             "by": "Made on Roblox",
-            "at": 1795004490052
+            "at": 1795004865320
           },
           {
             "id": 29,
@@ -4396,7 +4412,7 @@
             "tone": "success",
             "change": "Staff Sergeant to Lieutenant",
             "by": "Made on Roblox",
-            "at": 1794986490052
+            "at": 1794986865320
           },
           {
             "id": 24,
@@ -4406,7 +4422,7 @@
             "tone": "warning",
             "change": "Private to Recruit",
             "by": "Made on Roblox",
-            "at": 1794968490052
+            "at": 1794968865320
           },
           {
             "id": 19,
@@ -4416,7 +4432,7 @@
             "tone": "success",
             "change": "Corporal to Sergeant",
             "by": "Made on Roblox",
-            "at": 1794950490052
+            "at": 1794950865320
           },
           {
             "id": 14,
@@ -4426,7 +4442,7 @@
             "tone": "warning",
             "change": "Lieutenant to Staff Sergeant",
             "by": "Made on Roblox",
-            "at": 1794932490052
+            "at": 1794932865320
           },
           {
             "id": 9,
@@ -4436,7 +4452,7 @@
             "tone": "success",
             "change": "Recruit to Private",
             "by": "Made on Roblox",
-            "at": 1794914490052
+            "at": 1794914865320
           },
           {
             "id": 4,
@@ -4446,7 +4462,7 @@
             "tone": "success",
             "change": "Sergeant to Staff Sergeant",
             "by": "Made on Roblox",
-            "at": 1794896490052
+            "at": 1794896865320
           }
         ],
         "total": 9
@@ -4466,9 +4482,9 @@
           "can_update": true,
           "can_let_in": true,
           "can_rank": true,
-          "linked_at": 1794939690052,
-          "checked_at": 1795026090052,
-          "made_at": 1760466090052,
+          "linked_at": 1794940065320,
+          "checked_at": 1795026465320,
+          "made_at": 1760466465320,
           "why_line": "Held back. Cedar, another member here, linked this same Roblox account.",
           "let_in_line": "Milo and Cedar will both use @FortCedar_7. If Milo links a different account, the rule checks again.",
           "rank_choices": [
@@ -4494,7 +4510,7 @@
             }
           ],
           "rank_default": 10,
-          "rank_now_line": "Milo is Recruit (1)."
+          "rank_now_line": "Milo is Recruit (1). Cedar uses @FortCedar_7 too, so Cedar's rank changes as well."
         }
       }
     },
@@ -4512,9 +4528,9 @@
           "can_update": true,
           "can_let_in": true,
           "can_rank": true,
-          "linked_at": 1794936090052,
-          "checked_at": 1795026090052,
-          "made_at": 1760466090052,
+          "linked_at": 1794936465320,
+          "checked_at": 1795026465320,
+          "made_at": 1760466465320,
           "why_line": "Held back. Their Roblox account is banned on Roblox.",
           "let_in_line": "Their Roblox account is banned on Roblox.",
           "rank_choices": [
@@ -4558,9 +4574,9 @@
           "can_update": true,
           "can_let_in": true,
           "can_rank": false,
-          "linked_at": 1794932490052,
-          "checked_at": 1795026090052,
-          "made_at": 1760466090052,
+          "linked_at": 1794932865320,
+          "checked_at": 1795026465320,
+          "made_at": 1760466465320,
           "why_line": "Held back. They aren't in Ace Military on Roblox, and this server asks for it.",
           "let_in_line": "They aren't in Ace Military on Roblox.",
           "missing_line": "Juniper isn't in Ace Military, so their rank can't be changed here."
@@ -4581,9 +4597,9 @@
           "can_update": true,
           "can_let_in": true,
           "can_rank": true,
-          "linked_at": 1794928890052,
-          "checked_at": 1795026090052,
-          "made_at": 1794594090052,
+          "linked_at": 1794929265320,
+          "checked_at": 1795026465320,
+          "made_at": 1794594465320,
           "why_line": "Held back. Their Roblox account is 5 days old, and this server asks for 30. They pass on December 13.",
           "let_in_line": "Their account is 5 days old. Without this, they'd get roles on December 13.",
           "rank_choices": [
@@ -4627,9 +4643,9 @@
           "can_update": true,
           "can_let_in": false,
           "can_rank": true,
-          "linked_at": 1795022490052,
-          "checked_at": 1795026090052,
-          "made_at": 1760466090052,
+          "linked_at": 1795022865320,
+          "checked_at": 1795026465320,
+          "made_at": 1760466465320,
           "rank_choices": [
             {
               "label": "Staff Sergeant (60)",
@@ -4671,9 +4687,9 @@
           "can_update": true,
           "can_let_in": false,
           "can_rank": true,
-          "linked_at": 1795018890052,
-          "checked_at": 1795026090052,
-          "made_at": 1760466090052,
+          "linked_at": 1795019265320,
+          "checked_at": 1795026465320,
+          "made_at": 1760466465320,
           "rank_choices": [
             {
               "label": "Lieutenant (200)",
@@ -4715,9 +4731,9 @@
           "can_update": true,
           "can_let_in": false,
           "can_rank": true,
-          "linked_at": 1795015290052,
-          "checked_at": 1795026090052,
-          "made_at": 1760466090052,
+          "linked_at": 1795015665320,
+          "checked_at": 1795026465320,
+          "made_at": 1760466465320,
           "rank_choices": [
             {
               "label": "Lieutenant (200)",
@@ -4759,9 +4775,9 @@
           "can_update": true,
           "can_let_in": false,
           "can_rank": true,
-          "linked_at": 1795011690052,
-          "checked_at": 1795026090052,
-          "made_at": 1760466090052,
+          "linked_at": 1795012065320,
+          "checked_at": 1795026465320,
+          "made_at": 1760466465320,
           "rank_choices": [
             {
               "label": "Lieutenant (200)",
@@ -4803,9 +4819,9 @@
           "can_update": true,
           "can_let_in": false,
           "can_rank": true,
-          "linked_at": 1795008090052,
-          "checked_at": 1795026090052,
-          "made_at": 1760466090052,
+          "linked_at": 1795008465320,
+          "checked_at": 1795026465320,
+          "made_at": 1760466465320,
           "rank_choices": [
             {
               "label": "Lieutenant (200)",
@@ -4847,9 +4863,9 @@
           "can_update": true,
           "can_let_in": false,
           "can_rank": true,
-          "linked_at": 1795004490052,
-          "checked_at": 1795026090052,
-          "made_at": 1760466090052,
+          "linked_at": 1795004865320,
+          "checked_at": 1795026465320,
+          "made_at": 1760466465320,
           "rank_choices": [
             {
               "label": "Lieutenant (200)",
@@ -4891,9 +4907,9 @@
           "can_update": true,
           "can_let_in": false,
           "can_rank": true,
-          "linked_at": 1795000890052,
-          "checked_at": 1795026090052,
-          "made_at": 1760466090052,
+          "linked_at": 1795001265320,
+          "checked_at": 1795026465320,
+          "made_at": 1760466465320,
           "rank_choices": [
             {
               "label": "Staff Sergeant (60)",
@@ -4935,9 +4951,9 @@
           "can_update": true,
           "can_let_in": false,
           "can_rank": true,
-          "linked_at": 1794997290052,
-          "checked_at": 1795026090052,
-          "made_at": 1760466090052,
+          "linked_at": 1794997665320,
+          "checked_at": 1795026465320,
+          "made_at": 1760466465320,
           "rank_choices": [
             {
               "label": "Lieutenant (200)",
@@ -4979,9 +4995,9 @@
           "can_update": true,
           "can_let_in": false,
           "can_rank": true,
-          "linked_at": 1794993690052,
-          "checked_at": 1795026090052,
-          "made_at": 1760466090052,
+          "linked_at": 1794994065320,
+          "checked_at": 1795026465320,
+          "made_at": 1760466465320,
           "rank_choices": [
             {
               "label": "Lieutenant (200)",
@@ -5023,9 +5039,9 @@
           "can_update": true,
           "can_let_in": false,
           "can_rank": true,
-          "linked_at": 1794990090052,
-          "checked_at": 1795026090052,
-          "made_at": 1760466090052,
+          "linked_at": 1794990465320,
+          "checked_at": 1795026465320,
+          "made_at": 1760466465320,
           "rank_choices": [
             {
               "label": "Lieutenant (200)",
@@ -5067,9 +5083,9 @@
           "can_update": true,
           "can_let_in": false,
           "can_rank": true,
-          "linked_at": 1794986490052,
-          "checked_at": 1795026090052,
-          "made_at": 1760466090052,
+          "linked_at": 1794986865320,
+          "checked_at": 1795026465320,
+          "made_at": 1760466465320,
           "rank_choices": [
             {
               "label": "Lieutenant (200)",
@@ -5111,9 +5127,9 @@
           "can_update": true,
           "can_let_in": false,
           "can_rank": true,
-          "linked_at": 1794982890052,
-          "checked_at": 1795026090052,
-          "made_at": 1760466090052,
+          "linked_at": 1794983265320,
+          "checked_at": 1795026465320,
+          "made_at": 1760466465320,
           "rank_choices": [
             {
               "label": "Lieutenant (200)",
@@ -5155,9 +5171,9 @@
           "can_update": true,
           "can_let_in": false,
           "can_rank": true,
-          "linked_at": 1794979290052,
-          "checked_at": 1795026090052,
-          "made_at": 1760466090052,
+          "linked_at": 1794979665320,
+          "checked_at": 1795026465320,
+          "made_at": 1760466465320,
           "rank_choices": [
             {
               "label": "Staff Sergeant (60)",
@@ -5199,9 +5215,9 @@
           "can_update": true,
           "can_let_in": false,
           "can_rank": true,
-          "linked_at": 1794975690052,
-          "checked_at": 1795026090052,
-          "made_at": 1760466090052,
+          "linked_at": 1794976065320,
+          "checked_at": 1795026465320,
+          "made_at": 1760466465320,
           "rank_choices": [
             {
               "label": "Lieutenant (200)",
@@ -5243,9 +5259,9 @@
           "can_update": true,
           "can_let_in": false,
           "can_rank": true,
-          "linked_at": 1794972090052,
-          "checked_at": 1795026090052,
-          "made_at": 1760466090052,
+          "linked_at": 1794972465320,
+          "checked_at": 1795026465320,
+          "made_at": 1760466465320,
           "rank_choices": [
             {
               "label": "Lieutenant (200)",
@@ -5287,9 +5303,9 @@
           "can_update": true,
           "can_let_in": false,
           "can_rank": true,
-          "linked_at": 1794968490052,
-          "checked_at": 1795026090052,
-          "made_at": 1760466090052,
+          "linked_at": 1794968865320,
+          "checked_at": 1795026465320,
+          "made_at": 1760466465320,
           "rank_choices": [
             {
               "label": "Lieutenant (200)",
@@ -5331,9 +5347,9 @@
           "can_update": true,
           "can_let_in": false,
           "can_rank": true,
-          "linked_at": 1794964890052,
-          "checked_at": 1795026090052,
-          "made_at": 1760466090052,
+          "linked_at": 1794965265320,
+          "checked_at": 1795026465320,
+          "made_at": 1760466465320,
           "rank_choices": [
             {
               "label": "Lieutenant (200)",
@@ -5375,9 +5391,9 @@
           "can_update": true,
           "can_let_in": false,
           "can_rank": true,
-          "linked_at": 1794961290052,
-          "checked_at": 1795026090052,
-          "made_at": 1760466090052,
+          "linked_at": 1794961665320,
+          "checked_at": 1795026465320,
+          "made_at": 1760466465320,
           "rank_choices": [
             {
               "label": "Lieutenant (200)",
@@ -5419,9 +5435,9 @@
           "can_update": true,
           "can_let_in": false,
           "can_rank": true,
-          "linked_at": 1794957690052,
-          "checked_at": 1795026090052,
-          "made_at": 1760466090052,
+          "linked_at": 1794958065320,
+          "checked_at": 1795026465320,
+          "made_at": 1760466465320,
           "rank_choices": [
             {
               "label": "Staff Sergeant (60)",
@@ -5463,9 +5479,9 @@
           "can_update": true,
           "can_let_in": false,
           "can_rank": false,
-          "linked_at": 1794954090052,
-          "checked_at": 1795026090052,
-          "made_at": 1760466090052,
+          "linked_at": 1794954465320,
+          "checked_at": 1795026465320,
+          "made_at": 1760466465320,
           "missing_line": "Pvt. Ellis isn't in Ace Military, so their rank can't be changed here."
         }
       }
@@ -5484,9 +5500,9 @@
           "can_update": true,
           "can_let_in": false,
           "can_rank": false,
-          "linked_at": 1794950490052,
-          "checked_at": 1795026090052,
-          "made_at": 1760466090052,
+          "linked_at": 1794950865320,
+          "checked_at": 1795026465320,
+          "made_at": 1760466465320,
           "why_line": "They unlinked Roblox. The roles they had stay until staff update them."
         }
       }
@@ -5505,9 +5521,9 @@
           "can_update": true,
           "can_let_in": false,
           "can_rank": true,
-          "linked_at": 1794946890052,
-          "checked_at": 1795026090052,
-          "made_at": 1794594090052,
+          "linked_at": 1794947265320,
+          "checked_at": 1795026465320,
+          "made_at": 1794594465320,
           "allowed_line": "Let in past the age limit by Ada.",
           "rank_choices": [
             {
@@ -5550,9 +5566,9 @@
           "can_update": true,
           "can_let_in": false,
           "can_rank": true,
-          "linked_at": 1794943290052,
-          "checked_at": 1795026090052,
-          "made_at": 1760466090052,
+          "linked_at": 1794943665320,
+          "checked_at": 1795026465320,
+          "made_at": 1760466465320,
           "rank_choices": [
             {
               "label": "Lieutenant (200)",
@@ -5576,7 +5592,7 @@
             }
           ],
           "rank_default": 10,
-          "rank_now_line": "Cedar is Recruit (1)."
+          "rank_now_line": "Cedar is Recruit (1). Milo uses @FortCedar_7 too, so Milo's rank changes as well."
         }
       }
     },
@@ -5594,9 +5610,9 @@
           "can_update": true,
           "can_let_in": false,
           "can_rank": true,
-          "linked_at": 1794925290052,
-          "checked_at": 1795033326633,
-          "made_at": 1760466090052,
+          "linked_at": 1794925665320,
+          "checked_at": 1795033700827,
+          "made_at": 1760466465320,
           "rank_choices": [
             {
               "label": "Lieutenant (200)",
@@ -5638,9 +5654,9 @@
           "can_update": true,
           "can_let_in": false,
           "can_rank": true,
-          "linked_at": 1794921690052,
-          "checked_at": 1795026090052,
-          "made_at": 1760466090052,
+          "linked_at": 1794922065320,
+          "checked_at": 1795026465320,
+          "made_at": 1760466465320,
           "rank_choices": [
             {
               "label": "Lieutenant (200)",
@@ -5682,9 +5698,9 @@
           "can_update": true,
           "can_let_in": false,
           "can_rank": false,
-          "linked_at": 1794918090052,
-          "checked_at": 1795026090052,
-          "made_at": 1760466090052,
+          "linked_at": 1794918465320,
+          "checked_at": 1795026465320,
+          "made_at": 1760466465320,
           "missing_line": "You can't change your own rank."
         }
       }
