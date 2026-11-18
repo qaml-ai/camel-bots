@@ -32,7 +32,7 @@ const rankName = (rank: number) => RANKS_IN_GROUP.find(([n]) => n === rank)![1];
 /** Promotions and demotions up and down the group's ladder, for the rank log. */
 const LADDER: ReadonlyArray<readonly [number, number]> = [[1, 10], [10, 40], [40, 50], [50, 60], [60, 200], [200, 60], [50, 40], [10, 1]];
 
-/** The server's text channels the seed uses (a settings save checks a channel is the server's: core.checkSettingIn). */
+/** The server's text channels the seed uses, so the bot's reads of the server's channels find them. */
 export const CHANNEL_NAMES: Readonly<Record<string, string>> = {
   [IDS.general]: "general", [IDS.spam]: "spam", [LOG]: "roblox-log", [RANKS]: "rank-log", [GAME_CHANNEL]: "game-status",
 };

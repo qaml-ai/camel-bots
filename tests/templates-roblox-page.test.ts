@@ -6,7 +6,9 @@ import { isPageNode, PAGE_LIMITS, prunePage, resolvePath, type PageNode, type Pa
 import { checkBotClean, components, IDS, pageBudgetProblems, TemplateRig, type PagePerson, type Run } from "./template-harness.ts";
 import { agoWords, PAGE, TEXT } from "../templates/lib/roblox/config.ts";
 import { ada, DAY, GROUP, LOG, ok, pool, RANKS, RANKS_IN_GROUP, ROLE, robloxBot, setRoblox, skip } from "./templates-roblox-rig.ts";
-import { GAME_LINK, DELETED_ROLE, GAME_CHANNEL, GAME_MESSAGE, installPageDiscord, seedRobloxServer, type RobloxSeed, type SeedPerson } from "./templates-roblox-page-seed.ts";
+import { CHANNEL_NAMES, GAME_LINK, DELETED_ROLE, GAME_CHANNEL, GAME_MESSAGE, installPageDiscord, seedRobloxServer, type RobloxSeed, type SeedPerson } from "./templates-roblox-page-seed.ts";
+import { offeredFields, pageFieldValues, pageNormalizedArgs, pagePickerProblem, pageVisibleArgs, type PagePickerTargets } from "../src/api/page-fields.ts";
+import { SETTINGS } from "../templates/lib/roblox/settings.ts";
 
 const options = { skip, timeout: 300_000 };
 type Answer = Record<string, any>;
@@ -312,6 +314,57 @@ test("preview and pruning: owner and manager read every fetch and keep every met
     const run = await rig.pageAs("member", "data", fetch.name, argsUsed[i], { preview: true });
     assert.deepEqual([run.outcome.ok, run.outcome.reason, run.calls, run.sql], [false, "request", [], []]);
   }
+});
+
+// roblox_settings checks a channel or role's shape only (core.checkSetting): each comes from one of the page's pickers,
+// and camel checks those on every call before the method runs (src/api/page-routes.ts, checkFields), with this server's
+// lists as Discord gives them (pickerChannels, pickerRoles: no @everyone, no managed role). The rig sends a call's args
+// straight to the method, without that check, so it is tried here on the compiled page, as camel runs it.
+test("camel's picker check turns away another server's channel or role, and a channel of the wrong kind, before roblox_settings runs", options, async () => {
+  const { page } = await compiled(), trees = [page], method = "roblox_settings";
+  const fields = offeredFields(trees, trees, method);
+  const pickers = Object.fromEntries(fields.filter(f => f.type === "channel" || f.type === "role").map(f => [f.name, [f.type, f.multiple, f.channelTypes ?? null]]));
+  assert.deepEqual(pickers, {
+    roblox_gameChannel: ["channel", false, ["text", "announcement"]], roblox_linkedRole: ["role", false, null],
+    roblox_logChannel: ["channel", false, ["text"]], roblox_rankLog: ["channel", false, ["text"]], roblox_rankRoles: ["role", true, null],
+  });
+  // Each picker offers the setting's own kinds, as /settings' picker does.
+  for (const [name, [, , kinds]] of Object.entries(pickers)) {
+    const setting = SETTINGS[name.slice(7) as keyof typeof SETTINGS] as { kind: string; channelTypes?: readonly string[] };
+    assert.deepEqual(kinds, setting.channelTypes ?? null, name);
+  }
+  const OTHER_CHANNEL = "200000000000000077", OTHER_ROLE = "400000000000000077", NEWS = "200000000000000044";
+  const targets: PagePickerTargets = {
+    channels: [...Object.keys(CHANNEL_NAMES).map(id => ({ id, kind: "text" })), { id: IDS.lounge, kind: "voice" }, { id: NEWS, kind: "announcement" }],
+    roles: Object.values(ROLE).map(id => ({ id })),
+  };
+  const check = (args: Record<string, unknown>) => {
+    const values = pageFieldValues(fields, pageNormalizedArgs(fields, pageVisibleArgs(trees, method, args)));
+    for (const { field, value } of values) {
+      const problem = pagePickerProblem(field, value) ?? pagePickerProblem(field, value, targets);
+      if (problem) return problem;
+    }
+    return null;
+  };
+  const channel = "That channel isn't in this server. Pick another.", role = "That role isn't in this server. Pick another.";
+  for (const [args, words] of [
+    [{ action: "logs", roblox_logChannel: LOG, roblox_rankLog: RANKS, sent: ["roblox_logChannel", "roblox_rankLog"] }, null],
+    [{ action: "logs", roblox_showRobloxChanges: false, sent: ["roblox_logChannel", "roblox_rankLog"] }, null],
+    [{ action: "game", roblox_game: GAME_LINK, roblox_gameChannel: NEWS }, null],
+    [{ action: "linked", roblox_linkedRole: ROLE.linked }, null],
+    [{ action: "ranking", roblox_rankRoles: [ROLE.sergeant, ROLE.staffSergeant], roblox_rankFromApplications: false }, null],
+    [{ action: "ranking", roblox_rankRoles: [] }, null],
+    [{ action: "logs", roblox_logChannel: OTHER_CHANNEL, roblox_rankLog: RANKS }, channel],
+    [{ action: "logs", roblox_logChannel: IDS.lounge }, channel],
+    [{ action: "logs", roblox_rankLog: NEWS }, channel],
+    [{ action: "game", roblox_game: GAME_LINK, roblox_gameChannel: OTHER_CHANNEL }, channel],
+    [{ action: "game", roblox_gameChannel: IDS.lounge }, channel],
+    [{ action: "linked", roblox_linkedRole: OTHER_ROLE }, role],
+    [{ action: "linked", roblox_linkedRole: IDS.guildA }, role],
+    [{ action: "ranking", roblox_rankRoles: [ROLE.sergeant, OTHER_ROLE], roblox_rankFromApplications: false }, role],
+    // Every Form of the method declares its fields, so one sent with another part's action is checked as well.
+    [{ action: "logs", roblox_linkedRole: OTHER_ROLE }, role],
+  ] as const) assert.equal(check(args), words, JSON.stringify(args));
 });
 
 test("before the first event every data handler answers its empty value without making tables", options, async () => {

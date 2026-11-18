@@ -183,7 +183,9 @@ page's door). Each calls the card's own function, with the card's checks inside.
   `roblox_<setting key>`, and `sent`: the fields that Form holds which can be left empty (an empty picker or text
   sends nothing), which are then cleared. Any other field missing from a call stays as it is, so an older copy of the
   page never clears a setting it doesn't show. A save does what /settings does: the same value checks, `core.setSetting` for each changed
-  key, then the module's `settingsChanged` (changed.ts). A Game that Roblox doesn't find, or ER:LC's own place, is
+  key, then the module's `settingsChanged` (changed.ts). Every channel and role comes from one of the page's pickers, each
+  with its setting's own `channelTypes`; camel checks those on every call (this server's, of those kinds), so the method
+  checks only their shape (`core.checkSetting`) and reads nothing from Discord for them. A Game that Roblox doesn't find, or ER:LC's own place, is
   refused before anything is saved. An empty Game clears it, here and in /settings (`clearGame`: the server forgets
   the game and its post stops updating, so a later channel change posts nothing). `post_game`: setup's Post it again
   (`postGame`), only while the post is gone.

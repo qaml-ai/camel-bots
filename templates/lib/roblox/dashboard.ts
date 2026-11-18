@@ -602,15 +602,10 @@ async function settings(args: Args, who: PageCaller, ctx: Ctx, core: RobloxCore)
     }
     // An empty Game clears it: settingsChanged forgets the game and stops the status post.
     if (key === "game") value = textArg(value, who).trim();
-    // /settings' own checks, and a channel or role is this server's (core.checkSettingIn): its words are one plain
-    // sentence naming the setting. Discord saying wait while it reads the server's channels or roles saves nothing.
-    let check: Awaited<ReturnType<typeof core.checkSettingIn>>;
-    try {
-      check = await core.checkSettingIn(guild, key, value);
-    } catch (error) {
-      if (isBusy(error)) who.refuse(PAGE.discordBusy);
-      throw error;
-    }
+    // /settings' own checks (core.checkSetting): its words are one plain sentence naming the setting. Every channel and
+    // role here comes from one of the page's pickers, which camel checks on every call (this server's, of the Field's
+    // channelTypes, never @everyone or a managed role), so nothing is read from Discord here.
+    const check = core.checkSetting(key, value);
     if (!check.ok) who.refuse(check.words.length <= 200 && !check.words.includes("<") ? clean(check.words, 200) : PAGE.badSetting(SETTINGS[key].label));
     values.push({ key, value: check.value as Values[keyof Values] });
   }
