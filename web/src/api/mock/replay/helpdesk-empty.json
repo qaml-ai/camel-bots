@@ -1,6 +1,6 @@
 {
   "module": "helpdesk",
-  "recordedAt": 1795037576616,
+  "recordedAt": 1795039083686,
   "tree": {
     "v": 1,
     "kit": 4,
@@ -91,7 +91,7 @@
       "helpdesk_note"
     ],
     "configKeys": [],
-    "sourceHash": "acd66403af58b1ea",
+    "sourceHash": "e7b681e283e38842",
     "root": {
       "t": "Page",
       "p": {
@@ -2828,6 +2828,25 @@
                   },
                   "c": [
                     {
+                      "t": "Text",
+                      "p": {
+                        "format": {
+                          "lit": "markdown"
+                        },
+                        "tone": {
+                          "lit": "muted"
+                        }
+                      },
+                      "c": [
+                        {
+                          "data": 0,
+                          "path": [
+                            "staff_roles_line"
+                          ]
+                        }
+                      ]
+                    },
+                    {
                       "t": "Form",
                       "p": {
                         "action": {
@@ -2848,36 +2867,6 @@
                         }
                       },
                       "c": [
-                        {
-                          "t": "Field",
-                          "p": {
-                            "name": {
-                              "lit": "helpdesk_staffRoles"
-                            },
-                            "label": {
-                              "lit": "Staff roles"
-                            },
-                            "type": {
-                              "lit": "role"
-                            },
-                            "multiple": {
-                              "lit": true
-                            },
-                            "max": {
-                              "lit": 25
-                            },
-                            "default": {
-                              "data": 0,
-                              "path": [
-                                "settings",
-                                "staffRoles"
-                              ]
-                            },
-                            "hint": {
-                              "lit": "Who may press the buttons in the help requests channel. The owner and anyone with Manage Server always may. Other parts of the bot use these roles too."
-                            }
-                          }
-                        },
                         {
                           "t": "Field",
                           "p": {
@@ -4252,6 +4241,7 @@
       "show_ping_role": false,
       "setup_line": "I have no notes yet, so I can't answer anything. Add some in the Notes tab, or import a channel like #rules there.",
       "files_line": "To import a .txt or .md file, or download every note, use the help desk's import and export commands in Discord.",
+      "staff_roles_line": "Staff roles: none set. They are shared by every part of the bot. Change them in /settings in Discord.",
       "days": [],
       "synced": [],
       "settings": {
@@ -4294,6 +4284,7 @@
         "show_ping_role": false,
         "setup_line": "I have no notes yet, so I can't answer anything. Add some in the Notes tab, or import a channel like #rules there.",
         "files_line": "To import a .txt or .md file, or download every note, use the help desk's import and export commands in Discord.",
+        "staff_roles_line": "Staff roles: none set. They are shared by every part of the bot. Change them in /settings in Discord.",
         "days": [],
         "synced": [],
         "settings": {
