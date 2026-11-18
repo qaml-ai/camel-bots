@@ -342,11 +342,11 @@ test("each refusal counts; builder news groups rules and claims counts once per 
   const claimed = (await Promise.all([news(),news()])).filter(Boolean);
   assert.equal(claimed.length, 1);
   assert.match(claimed[0]!, /shared is on Camel's app.*2 DMs to people who hadn't used it.*switch_app/);
-  assert.match(claimed[0]!, /1 DM containing server invites/);
+  assert.match(claimed[0]!, /1 DM with server invite links \(not sent, or sent without the link\)/);
   await assert.rejects(host().dm(ana,"discord.gg/abc"), refusal("camel_app_dm_invite"));
   assert.equal(await news(), null);
   await db.query("update camel_rule_hits set told_at = now() - interval '25 hours'");
-  assert.match((await news())!, /1 DM containing server invites/);
+  assert.match((await news())!, /1 DM with server invite links \(not sent, or sent without the link\)/);
 });
 
 test("builder news skips a banned bot when offering to move bots that hit a limit", async () => {

@@ -74,10 +74,10 @@ export function AppStep({ app, onApp, name, appName, look, emoji, connected, kin
 /** One fact on a card: its topic's icon, then the words. Both cards use the same three topics in the same order. */
 function Fact({ icon: Icon, children }: { icon: LucideIcon; children: ReactNode }) {
   return (
-    <li className="flex items-start gap-2">
+    <span role="listitem" className="flex items-start gap-2">
       <Icon aria-hidden className="mt-[3px] size-3.5 flex-none text-muted-foreground" />
       <span className="min-w-0">{children}</span>
-    </li>
+    </span>
   );
 }
 
@@ -122,10 +122,11 @@ export function AppCards({ app, onApp, name, appName, camelName, command, connec
       // Camel's app's limits (docs/operations/camel-app-rules.md): the ones a bot is most likely to meet, as what they mean.
       catch: (
         <Catch icon={ShieldAlert} title={<T source={"Safety limits"} />} tone="limit">
-          <ul data-slot="camel-limits" className="grid list-disc pl-3.5 text-[13px] leading-[1.45] text-muted-foreground marker:text-warning">
-            <li><T source={"No welcome DMs. Only DMs you, server owners and people who use it."} /></li>
-            <li>{t("Up to {kicks} kicks or bans an hour", { kicks: CAMEL_APP_RULES.kickBanPerHour })}</li>
-          </ul>
+          {/* Spans with list roles: a label (the radio card) takes only phrasing content. */}
+          <span role="list" data-slot="camel-limits" className="grid list-disc pl-3.5 text-[13px] leading-[1.45] text-muted-foreground marker:text-warning">
+            <span role="listitem" className="list-item"><T source={"No welcome DMs. Only DMs you, server owners and people who use it."} /></span>
+            <span role="listitem" className="list-item">{t("Up to {kicks} kicks or bans an hour", { kicks: CAMEL_APP_RULES.kickBanPerHour })}</span>
+          </span>
         </Catch>
       ),
     },
@@ -175,7 +176,7 @@ export function AppCards({ app, onApp, name, appName, camelName, command, connec
                 </span>
                 <span className="text-[14px] font-medium text-foreground">{option.headline}</span>
               </span>
-              <ul className="grid text-[13.5px] leading-[1.45] text-muted-foreground">{option.facts}</ul>
+              <span role="list" className="grid text-[13.5px] leading-[1.45] text-muted-foreground">{option.facts}</span>
               {option.catch}
             </span>
           </label>

@@ -72,6 +72,8 @@ export interface StreamState {
   shown?: string[];
   /** The agent's tools' own lines for while they run (BotToolSpec.working), by tool name, as the turn started. */
   working?: Record<string, string>;
+  /** A server invite link was taken out of the answer and its owner will be told (`noInvites`): once per turn. */
+  inviteHeld?: boolean;
 }
 
 export interface TurnStreamOptions {
@@ -129,7 +131,6 @@ export class TurnStream {
   private flushing: Promise<void> = Promise.resolve();
   private stopped = false;
   private persona?: Promise<Persona | null>;
-  private inviteHeld = false;
 
   constructor(options: TurnStreamOptions) {
     this.options = options;
@@ -331,19 +332,21 @@ export class TurnStream {
   private pieces(): string[] {
     const clean = (text: string) => this.options.noInvites ? withoutInvites(text) : text;
     const text = clean(this.text.trim());
-    // Only the answer's own links are told: a status line can name a site it reads ("reading discord.gg").
-    if (text !== this.text.trim() && !this.inviteHeld) {
-      this.inviteHeld = true;
+    // Only the answer's own links are told: a status line can name a site it reads ("reading discord.gg"). Saved with
+    // the next message it writes, so a turn another node takes over isn't told again.
+    if (text !== this.text.trim() && !this.state.inviteHeld) {
+      this.state.inviteHeld = true;
       this.options.noInvites!.held();
     }
     const body = [text, this.status ? `-# ${clean(this.status)}` : ""].filter(Boolean).join("\n\n");
     if (!body) return [];
-    const pieces = splitMessage(body);
+    // Again after splitting and cutting: a link glued to a long word reads as another site until a cut frees it.
+    const pieces = splitMessage(body).map(clean);
     const most = this.options.messages ?? STREAM_LIMITS.messages;
     if (pieces.length <= most) return pieces.map(piece => this.lined(piece));
     const kept = pieces.slice(0, most);
     const cut = this.options.cut ?? "-# (cut: the answer is longer than Discord can show)";
-    kept[most - 1] = `${kept[most - 1]!.slice(0, STREAM_LIMITS.chunk - cut.length - 2)}\n${cut}`;
+    kept[most - 1] = `${clean(kept[most - 1]!.slice(0, STREAM_LIMITS.chunk - cut.length - 2))}\n${cut}`;
     return kept.map(piece => this.lined(piece));
   }
 

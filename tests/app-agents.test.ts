@@ -15,6 +15,7 @@ import { TurnStream, splitMessage } from "../src/app/stream.ts";
 import { dailyLimit } from "../src/app/agents.ts";
 import { TurnText, toolStatus, turnEnd } from "../src/app/turns.ts";
 import { DiscordApps, LocalTokenVault, dmButtonRow } from "../src/discord/index.ts";
+import { hasDmInvite } from "../src/discord/camel-app-rules.ts";
 import { FakeApps, FakeRest, ed25519, signRequest, snowflake, until } from "./discord/fakes.ts";
 import { fakeAgentRuntime } from "./fake-agent-runtime.ts";
 import { tempDir, testDatabase } from "./storage-helpers.ts";
@@ -188,6 +189,20 @@ test("a Camel's-app bot's answer in a DM to someone other than its owner: invite
   await stream(true).finish("All good.", "🌐 reading discord.gg");
   assert.deepEqual(calls.map(call => call.body.content), ["-# support\nAll good.\n\n-# 🌐 reading (invite link removed)"]);
   assert.equal(held, 1);
+  // A link glued to a long word reads as another site until the split cuts it free: each message is cleaned too.
+  calls.length = 0;
+  await stream(true).finish(`hi ${"a".repeat(1893)}discord.gg/abc`);
+  assert.ok(calls.length >= 2, String(calls.length));
+  assert.ok(calls.every(call => !hasDmInvite({ content: call.body.content })), JSON.stringify(calls.map(call => call.body.content.slice(-40))));
+  // Told once a turn, kept in its saved state: a node taking the turn over isn't told again.
+  const state = { target: { kind: "channel" as const, channel: "200000000000000099" }, messages: [] };
+  let told = 0;
+  const first = new TurnStream({ bot: BOT, rest: rest as any, directory: { recordSent: async () => {} }, state, save: async () => {}, noInvites: { held: () => { told++; } } });
+  first.show("See discord.gg/acme");
+  await first.finish("See discord.gg/acme");
+  const taken = new TurnStream({ bot: BOT, rest: rest as any, directory: { recordSent: async () => {} }, state, save: async () => {}, noInvites: { held: () => { told++; } } });
+  await taken.finish("See discord.gg/acme, again");
+  assert.equal(told, 1);
 });
 
 test("how a turn reads: its end from the request's record, its text and status from its events", () => {
