@@ -79,6 +79,32 @@ test("replacements retain the other set, increment revisions, queue once and log
   assert.deepEqual(await store.read(BOT, GUILD), { commands: [], forms: {} });
 });
 
+test("removing a referenced form names the first stored command and changes nothing until that command is changed", async () => {
+  const { db, directory, store, queued } = await fixture();
+  // Removing a server override must not silently switch a stored command to the manifest's form.
+  await directory.setManifest(BOT, { modals: { ticket: form, manifest: form } });
+  await store.replace(BOT, GUILD, USER, "forms", { ticket: form, unused: form });
+  const commands = [{ ...command, form: "ticket" }, { name: "apply", description: "Apply", form: "ticket" },
+    { name: "fixed", description: "Manifest form", form: "manifest" }];
+  const before = await store.replace(BOT, GUILD, USER, "commands", commands);
+  await store.read(BOT, GUILD); // Refusals leave the cached set intact too.
+  for (const forms of [{}, { renamed: form }]) {
+    await assert.rejects(store.replace(BOT, GUILD, USER, "forms", forms),
+      { name: "HostError", message: "/rules opens this form. Change /rules first." });
+  }
+  assert.deepEqual(await store.get(BOT, GUILD), before);
+  assert.deepEqual(await store.read(BOT, GUILD), { commands, forms: before.forms });
+  assert.equal(queued.length, 2);
+  assert.equal((await db.query("select 1 from bot_server_command_changes")).rowCount, 2);
+  assert.equal((await db.query("select 1 from bot_changes where kind in ('server_commands', 'server_forms')")).rowCount, 2);
+  await store.replace(BOT, GUILD, USER, "forms", { ticket: { ...form, title: "Updated" } }); // Editing and removing unused forms work.
+  await store.replace(BOT, GUILD, USER, "commands", [command, ...commands.slice(1)]);
+  await assert.rejects(store.replace(BOT, GUILD, USER, "forms", {}),
+    { name: "HostError", message: "/apply opens this form. Change /apply first." });
+  await store.replace(BOT, GUILD, USER, "commands", [command, commands[2]!]);
+  assert.deepEqual((await store.replace(BOT, GUILD, USER, "forms", {})).forms, {});
+});
+
 test("concurrent saves preserve both sets, share twenty changes, and an unchanged set stays free at the limit", async () => {
   const { db, store } = await fixture();
   await Promise.all([

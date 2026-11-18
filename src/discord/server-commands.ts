@@ -82,6 +82,12 @@ export function checkServerForms(value: unknown, bot?: string): Record<string, B
   return JSON.parse(json) as Record<string, BotModal>;
 }
 
+/** Keep a command's form until the manager changes the command, even if a manifest form has the same name. */
+export function checkServerFormRemoval(commands: ServerCommand[], before: Record<string, BotModal>, forms: Record<string, BotModal>): void {
+  const command = commands.find(command => command.form !== undefined && Object.hasOwn(before, command.form) && !Object.hasOwn(forms, command.form));
+  if (command) throw new HostError(`/${command.name} opens this form. Change /${command.name} first.`);
+}
+
 export function serverCommandPaths(commands: ServerCommand[], prefix: string): string[] {
   return commands.map(command => `/${prefix ? `${prefix} ` : ""}${command.name}`);
 }
@@ -237,6 +243,7 @@ export class ServerCommands {
       if (before && isDeepStrictEqual(before[kind], value)) return { changed: false, row: before };
       const commands = kind === "commands" ? checkServerCommands(value, profile?.manifest ?? {}, before?.forms ?? {}, bot) : before?.commands ?? [];
       const forms = kind === "forms" ? checkServerForms(value, bot) : before?.forms ?? {};
+      if (kind === "forms") checkServerFormRemoval(commands, before?.forms ?? {}, forms);
       if (isDeepStrictEqual(before?.commands ?? [], commands) && isDeepStrictEqual(before?.forms ?? {}, forms)) {
         return { changed: false, row: before ?? { commands, forms, revision: 0, updated_at: new Date(), updated_by: user, synced_at: null, sync_error: null } };
       }

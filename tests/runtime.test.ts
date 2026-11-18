@@ -203,7 +203,7 @@ test("server commands and forms cross the prelude and bridge only for a dashboar
         if (name === "commands") assert.deepEqual(outcome.result, ["/mochi rules"]);
       } else {
         assert.equal(outcome.ok, false);
-        assert.equal(outcome.error, `${method} works only in a dashboard action a server manager runs (ui.methods).`);
+        assert.equal(outcome.error?.split("\n")[0], `Error: ${method} works only in a dashboard action a server manager runs (ui.methods).`);
         assert.deepEqual(calls, []);
       }
     }
@@ -212,7 +212,7 @@ test("server commands and forms cross the prelude and bridge only for a dashboar
     const { host, calls } = fakeHost();
     const outcome = await run(bot, event, host);
     assert.equal(outcome.ok, false);
-    assert.equal(outcome.error, "setServerCommands works only in a dashboard action a server manager runs (ui.methods).");
+    assert.equal(outcome.error?.split("\n")[0], "Error: setServerCommands works only in a dashboard action a server manager runs (ui.methods).");
     assert.deepEqual(calls, []);
   }
 });

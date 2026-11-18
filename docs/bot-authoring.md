@@ -34,7 +34,8 @@ In a `ui.methods` handler, with `call.rights` `owner` or `manager`, `ctx.discord
 the commands in `call.guild.id` and returns their spelling: `/mochi rules` on Camel's app, `/rules` on its own app.
 Each has `name`, `description`, optional `ephemeral`, and optional `form` naming a form. Save forms first with
 `ctx.discord.setServerForms({ name: { title, fields } })`; a stored form overrides the manifest's of that name in this
-server. Other events, data handlers and member calls are refused with words a page can show.
+server. Before removing a form, change any stored command that names it; otherwise the save is refused with the
+command's name. Other events, data handlers and member calls are refused with words a page can show.
 
 At most 10 commands and 10 forms per server; forms together fit in 16 KB of JSON. Commands and forms share 20 changes
 an hour; saving an unchanged set costs nothing. Own apps may try 50 new command names per server per UTC day,

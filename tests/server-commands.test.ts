@@ -91,7 +91,7 @@ test("both hosts check rights on every call and select only call.guild.id", asyn
   assert.ok(writes.every(args => args[0] === BOT && args[1] === GUILD && args[2] === USER));
   const data = page(); data.op = "data";
   const wrongGuild = page(); wrongGuild.call.guild.id = "other";
-  const noGuild = page(); noGuild.guild = null; noGuild.call.guild.id = "";
+  const noGuild = page(); noGuild.guild = ""; noGuild.call.guild.id = "";
   const schedule: BotEvent = { kind: "schedule", bot: BOT, guild: GUILD, channel: null, user: null, at: 0, name: "tick", scheduledAt: 0, firedAt: 0 };
   const message: BotEvent = { kind: "message", bot: BOT, guild: GUILD, channel: "400000000000000001", at: 0, user: { id: USER, name: "Ana" }, message: { id: "500000000000000001", content: "save", mentionsBot: true } };
   const before = writes.length;
@@ -139,6 +139,11 @@ test("preview records changes, validates form references and makes an unchanged 
   await host.setServerCommands([{ description: command.description, name: "rules", form: "ticket" }]);
   assert.equal(host.actions.length, 2);
   assert.deepEqual(host.actions.map(action => action.type === "discord" && action.note), ["Set this server's forms: ticket", "Set this server's commands: /mochi rules"].map(note => `${note} (a preview changes nothing in Discord)`));
+  await assert.rejects(host.setServerForms({}), { name: "HostError", message: "/rules opens this form. Change /rules first." });
+  assert.equal(host.actions.length, 2, "a refused removal records no preview change");
+  await host.setServerCommands([command]);
+  await host.setServerForms({});
+  assert.equal(host.actions.length, 4);
 });
 
 test("cache scopes both keys, expires at ten seconds, and cannot refill after an invalidated in-flight read", async () => {

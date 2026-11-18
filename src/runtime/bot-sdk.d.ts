@@ -1300,7 +1300,8 @@ export type ConfigOverrides = Record<string, { type: ConfigOption["type"]; value
     /**
      * Replace call.guild.id's forms, under the same dashboard-action rights as setServerCommands. At most 10 forms,
      * 16 KB of JSON together; {} clears them. Names: 1-32 lowercase letters, digits, - or _. A name also in the
-     * manifest overrides that form in this server. A form changed while open must be opened again before submitting.
+     * manifest overrides that form in this server. Removing a form a stored command names is refused: change the
+     * command first. A form changed while open must be opened again before submitting.
      * Previews record both calls and keep their sets for that test-data generation, without writing to Discord.
      */
     setServerForms(forms: Record<string, Modal>): Promise<void>;
