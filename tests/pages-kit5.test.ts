@@ -411,9 +411,10 @@ test("picture declarations agree by method and field path across pages and Submi
   assert.deepEqual(compilePages({ "ui/index.tsx": page(paths) }, manifest).problems, [], "top-level and row-cell names are independent");
 });
 
-test("the server checks every picture value and refuses non-empty values until ids can be verified", async () => {
+test("the server checks every picture value: shape in pagePickerProblem, the id against this bot and server, and no store fails closed", async () => {
   const { pagePickerFields, pageFieldValues, pageNormalizedArgs, pageVisibleArgs, pageBoundedArgs, pagePickerProblem, pagePictureProblem, serverPicker } = await import("../src/api/page-fields.ts");
   const id = "pic_0123456789abcdefghjkmnpqrst";
+  const scope = { bot: "b00000000000000aa", guild: "100000000000000000", preview: false };
   for (const method of ["save", "post"]) {
     const trees = [compiled(fixture("picture-form")).tree];
     const fields = pagePickerFields(trees, method);
@@ -430,11 +431,13 @@ test("the server checks every picture value and refuses non-empty values until i
     for (const { field, value } of values) {
       assert.equal(field.multiple, false);
       assert.equal(serverPicker(field), false, "picture ids are not Discord ids");
-      assert.equal(pagePickerProblem(field, value), value === "" ? null : "Pick a picture again.");
-      assert.equal(pagePictureProblem(value), value === "" ? null : "refuse");
-      for (const bad of [id, "https://evil.example/x.png", "pic_other_server", " ", null, 123, false, [], {}]) {
-        assert.equal(pagePickerProblem(field, bad), "Pick a picture again.");
+      assert.equal(pagePickerProblem(field, value), null, "a string is the right shape; the id is checked against the store");
+      if (value === "") await pagePictureProblem(field, value, undefined, scope);
+      else await assert.rejects(pagePictureProblem(field, value, undefined, scope), /Pick a picture again/, "with no picture store, an id is refused");
+      for (const bad of [id, "https://evil.example/x.png", "pic_other_server", " "]) {
+        await assert.rejects(pagePictureProblem(field, bad, undefined, scope), /Pick a picture again/);
       }
+      for (const bad of [123, false, [], {}]) assert.equal(pagePickerProblem(field, bad), "Pick a picture again.");
     }
   }
   const trees = [compiled(fixture("picture-list")).tree];
@@ -451,7 +454,8 @@ test("the server checks every picture value and refuses non-empty values until i
       ["pictures.0.banner", "pictures", "banner", id], ["pictures.2.banner", "pictures", "banner", ""],
     ]);
     for (const {field, value} of pageFieldValues(fields, visible).filter(({field}) => field.type === "picture")) {
-      assert.equal(pagePickerProblem(field, value), value === "" ? null : "Pick a picture again.");
+      assert.equal(pagePickerProblem(field, value), null);
+      if (value !== "") await assert.rejects(pagePictureProblem(field, value, undefined, scope), /Pick a picture again/);
     }
   }
   for (const name of ["picture-button", "picture-window"]) {

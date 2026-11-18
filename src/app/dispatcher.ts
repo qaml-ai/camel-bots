@@ -166,6 +166,7 @@ export interface DispatcherOptions {
    * moderation breaker's limits (src/discord/breaker.ts).
    */
   discord: {
+    pictures?: DiscordHostOptions["pictures"];
     rest: DiscordRest; applicationId: string; directory: BotDirectory; limiter: SendLimiter; createLimiter?: SendLimiter; moderationLimiter?: SendLimiter; deleteLimiter?: SendLimiter; dmLimiter?: SendLimiter;
     /** `joinLimiter`: its people added to servers; `authorizations`: people's authorizations of own apps (both own apps' only). */
     joinLimiter?: SendLimiter; authorizations?: DiscordHostOptions["authorizations"];
@@ -1419,6 +1420,7 @@ export class Dispatcher {
       serverModalNames: Object.keys(serverForms),
       commandPrefix: profile?.app ? "" : profile?.name ?? "",
       ...(generation !== undefined ? { serverCommands: new PreviewServerCommands(this.options.db).writer(bot, generation, request.manifest) } : {}),
+      pictures: this.options.discord.pictures,
       ...(count ? { caught: count } : {}),
       ...(profile && !profile.app ? { dmLine: nameLine(profile, reads) } : {}), ...(profile?.app ? { ownApp: true } : {}),
       ...(server ? { server } : {}),

@@ -183,6 +183,11 @@ export class CamelRun {
     return body as T;
   }
 
+  /** Scan redrawn image bytes with this node's tenant. The picture policy validates the response. */
+  moderateImage(bytes: Uint8Array, contentType: "image/jpeg" | "image/png", signal: AbortSignal): Promise<unknown> {
+    return this.call<unknown>("POST", "/v1/moderations/images", { bytes, headers: { "content-type": contentType }, signal });
+  }
+
   /**
    * Start a run (202 at once). `requestId` makes it idempotent: sending the same one again returns the same request.
    * `files` by URL are fetched by camelRun into the agent's workspace (audio among them transcribed for the model);

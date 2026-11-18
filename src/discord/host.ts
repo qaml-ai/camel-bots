@@ -5,6 +5,8 @@
  * the directory's ledger tells them apart), and every action counts against a per-event cap and a per-bot rate.
  */
 
+import { attachPictures } from "./pictures.ts";
+import type { PagePictures } from "../api/page-pictures.ts";
 import { camelRuleMessage, choseForDm, hasDmInvite, type CamelRule } from "./camel-app-rules.ts";
 import { AppDmsStopped } from "./dm-stops.ts";
 import { lookupChannel, serverChannelIds } from "./channel-lookups.ts";
@@ -137,6 +139,7 @@ export class SendLimiter {
 export interface DiscordHostOptions {
   /** The live server-command store. Each call checks its trusted page event afresh. */
   serverCommands?: ServerCommands;
+  pictures?: Pick<PagePictures, "read">;
   rest: DiscordRest;
   applicationId: Snowflake;
   /** The bot is on its own app (`applicationId` is its app's): its Chat in DMs buttons are plain ones (validate.ts). */
@@ -394,6 +397,7 @@ export class DiscordBotHost implements DiscordHost {
   readonly #directory: BotDirectory;
   readonly #limiter: SendLimiter;
   readonly #share: { most: number; name: string } | null;
+  readonly #pictures: DiscordHostOptions["pictures"];
   readonly #event: BotEvent;
   readonly #bot: string;
   readonly #maxActions: number;
@@ -478,6 +482,7 @@ export class DiscordBotHost implements DiscordHost {
     this.#limiter = options.limiter;
     this.#share = options.share ?? null;
     this.#event = options.event;
+    this.#pictures = options.pictures;
     this.#bot = options.event.bot;
     this.#maxActions = options.maxActionsPerEvent ?? 200;
     this.#threads = options.threads ?? null;
@@ -882,8 +887,9 @@ export class DiscordBotHost implements DiscordHost {
   }
 
   /** A bot's message checked and built; `line`: the name line it will start with (a DM's), whose room is kept. */
-  #message(message: OutgoingMessage | string, allowEphemeral: boolean, line: string | null = null, edit = false) {
+  async #message(message: OutgoingMessage | string, allowEphemeral: boolean, line: string | null = null, edit = false) {
     try {
+      message = await attachPictures(message, this.#pictures, { bot: this.#bot, guild: this.#event.guild ?? "", preview: false }, warning => this.#log(warning, "warn"));
       return toDiscordMessage(message, {
         bot: this.#bot, allowEphemeral, edit, warn: (warning) => this.#log(warning, "warn"), ...(this.#modals ? { modals: this.#modals } : {}), serverModals: this.#serverModals, ...(line ? { line } : {}),
         ...(this.#ownApp ? { ownApp: true } : {}),
@@ -1104,7 +1110,7 @@ export class DiscordBotHost implements DiscordHost {
     if (asked.ephemeral) this.#log("ctx.reply: ephemeral was left out, as this conversation is a DM, which only that person sees", "warn");
     // In a DM (no server): it starts with the bot's name line, and has its button (dm-chat.ts).
     const line = await this.#lineIn(e.channel);
-    const { files, ...built } = this.#message(asked.message, interactive, line);
+    const { files, ...built } = await this.#message(asked.message, interactive, line);
     let payload = line ? withNameLine(built, line) : built;
     const dmUser = this.#inDm(e.channel) ? this.#dmUser() : null;
     await this.#actionRoom(); this.#take();
@@ -1178,7 +1184,7 @@ export class DiscordBotHost implements DiscordHost {
       message = asked.message;
     }
     const line = await this.#lineIn(target);
-    const { files, ...built } = this.#message(message, false, line);
+    const { files, ...built } = await this.#message(message, false, line);
     const payload = line ? withNameLine(built, line) : built;
     await this.#actionRoom(); this.#take();
     const nonce = this.#nonce();
@@ -1206,7 +1212,7 @@ export class DiscordBotHost implements DiscordHost {
     if (!componentMessage && (await this.#directory.sentBy(target, messageId)) !== this.#bot) throw new HostError("a bot can only edit its own messages");
     // With files, the payload's `attachments` lists only them: they replace the message's.
     const line = await this.#lineIn(target);
-    const { files, ...payload } = this.#message(message, false, line, true);
+    const { files, ...payload } = await this.#message(message, false, line, true);
     // In a DM, the name line again where the edit replaces the content or layout that had it.
     const body = line ? withNameLineEdit(editBody(payload), line) : editBody(payload);
     await this.#actionRoom(); this.#take();
@@ -1386,7 +1392,7 @@ export class DiscordBotHost implements DiscordHost {
     if (consentGuild && this.#capabilities.messages) await this.requirePublicCapability("messages", consentGuild);
     if (consentGuild && ownerGuild && await publicPermissions(this.#publicConsent, consentGuild) !== undefined) requireCapability(this.#capabilities, "messages", "dm");
     const line = await this.#line();
-    const { files, ...payload } = this.#message(message, false, line);
+    const { files, ...payload } = await this.#message(message, false, line);
     const rules = await this.#dmRules(user, requested, payload);
     rules.ownerGuild ??= ownerGuild;
     const member = await this.#user(user, "DM");
@@ -1433,7 +1439,7 @@ export class DiscordBotHost implements DiscordHost {
     const user = "user" in e && e.user ? e.user.id : null;
     // A message the bot got wrong fails as it always did: that is its code's to fix, not this.
     const line = await this.#line();
-    const { files, ...payload } = this.#message(message, false, line);
+    const { files, ...payload } = await this.#message(message, false, line);
     try {
       if (!user || !e.guild) throw new HostError("the event has no person to send it to");
       await this.#rest.checkDm();
@@ -1642,7 +1648,7 @@ export class DiscordBotHost implements DiscordHost {
     if (forum && opts.message) throw new HostError("a forum post starts with its own first message (`post`), not from a message");
     if (forum && (options as { private?: unknown }).private === true) throw new HostError("a forum post is public: leave private out");
     if (!forum && opts.post !== undefined) throw new HostError("`post` is for a forum or media channel's post: in a text channel, send to the thread once it is made");
-    const post = forum ? this.#message(opts.post ?? opts.name, false) : null;
+    const post = forum ? await this.#message(opts.post ?? opts.name, false) : null;
     if (opts.private && !forum && raw.type === 5) throw new HostError("an announcement channel has no private threads: pass private: false");
     await this.#actionRoom(); this.#take();
     const reason = await this.#reason();

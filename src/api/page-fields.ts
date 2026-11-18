@@ -1,3 +1,4 @@
+import { checkPictureField, type PagePictures, type PictureScope } from "./page-pictures.ts";
 import { pageNames, type PageNameField, type PageNameFormat } from "../shared/pages/name-paths.ts";
 import { pageNameBudget, pageNameStep, walkPagePaths, type PageNameBudget, type PageNamePath } from "./page-paths.ts";
 import { pageColor, pageCustomEmoji, pageEmoji, pageTime, showIfMatches } from "../shared/pages/field-values.ts";
@@ -297,12 +298,12 @@ export function pageLiveMethods(trees: readonly PageTree[], name: string): reado
 }
 export const pageLiveData = (trees: readonly PageTree[], name: string): boolean => pageLiveMethods(trees, name).length > 0;
 
-const childKeys = new WeakMap<PagePickerField, Set<string>>();
-
-/** Fail closed until picture ids can be checked against this bot and server. Empty clears the picture. */
-export function pagePictureProblem(value: unknown): "refuse" | null {
-  return value === "" ? null : "refuse";
+/** Kit 5's picture picker check; kept separate so the compiler/renderer branch can replace its stub. */
+export async function pagePictureProblem(field: PagePickerField, value: unknown, pictures: PagePictures | undefined, scope: PictureScope): Promise<void> {
+  if (field.type === "picture") await checkPictureField(pictures?.db, scope, value, field.name);
 }
+
+const childKeys = new WeakMap<PagePickerField, Set<string>>();
 
 /** Check shape before asking Discord. Supplied lists then decide which ids belong to this server. */
 export function pagePickerProblem(field: PagePickerField, value: unknown, targets: PagePickerTargets = {}): string | null {
@@ -316,12 +317,12 @@ export function pagePickerProblem(field: PagePickerField, value: unknown, target
     : field.type === "list" ? "Enter a list of rows using this form's fields." : field.type === "reorder" ? "Send up to 200 different row ids." : "Pick from the list.";
   if ((field.type === "list" && value === undefined) || (field.type === "text" && field.multiple && typeof value === "string")) return PAGE_CHANGED;
   if (field.offered === false) return words;
-  if (field.type === "picture") return pagePictureProblem(value) === "refuse" ? words : null;
   if (field.type === "list" && !childKeys.has(field)) childKeys.set(field, new Set(field.children));
   if (field.type === "list") return Array.isArray(value) && value.length <= field.max && value.length >= (field.min ?? 0)
     && value.every(row => row !== null && typeof row === "object" && !Array.isArray(row) && Object.keys(row).every(key => childKeys.get(field)!.has(key))) ? null : words;
   if (field.type === "reorder") return Array.isArray(value) && value.length <= 200 && new Set(value).size === value.length
     && value.every(id => typeof id === "string" || typeof id === "number" && Number.isFinite(id)) ? null : words;
+  if (field.type === "picture") return value === undefined || value === null || typeof value === "string" ? null : words;
   if (field.type === "boolean") return typeof value === "boolean" ? null : words;
   if (field.type === "number") return typeof value === "number" && Number.isFinite(value) ? null : words;
   if (field.type === "text" && !field.multiple) return typeof value === "string" ? null : words;

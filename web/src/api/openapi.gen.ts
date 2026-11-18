@@ -4,6 +4,41 @@
  */
 
 export interface paths {
+    "/api/servers/{guildId}/bots/{botId}/pictures": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** This server's pictures and quota use, newest first, with fresh 10-minute private links; previews count and list only their own test server. The same rights as uploading */
+        get: operations["getApiServersBy_guildIdBotsBy_botIdPictures"];
+        put?: never;
+        /** Upload a raw PNG, JPEG, WebP or GIF, at most 10 MB; redrawn and checked before storage. Live rights as for roles: owner or editor in that server, or server manager. 503 pictures_off without a bucket; uploads fail closed when image moderation is unavailable */
+        post: operations["postApiServersBy_guildIdBotsBy_botIdPictures"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/servers/{guildId}/bots/{botId}/pictures/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Remove a picture and delete its stored object immediately; posted Discord copies remain. The same rights as uploading */
+        delete: operations["deleteApiServersBy_guildIdBotsBy_botIdPicturesBy_id"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/creators/me": {
         parameters: {
             query?: never;
@@ -4719,11 +4754,16 @@ export interface components {
             };
             warnings?: string[];
             imageHost?: string;
+            pictureHost?: string;
+            pictures: boolean;
         };
         PageDataResult: {
             /** @enum {boolean} */
             ok: true;
             value: unknown;
+            pictures?: {
+                [key: string]: string;
+            };
             /** @description Names from this server for Message, markdown text and role displays. Missing people and roles are left out. A channel this viewer cannot see is null. */
             mentions?: {
                 users?: {
@@ -4768,6 +4808,24 @@ export interface components {
             members: components["schemas"]["ConfigMember"][];
             emojis: components["schemas"]["ConfigEmoji"][];
         };
+        PictureUpload: {
+            id: string;
+            width: number;
+            height: number;
+            url: string;
+        };
+        PictureList: {
+            pictures: {
+                id: string;
+                width: number;
+                height: number;
+                url: string;
+                bytes: number;
+                at: string;
+            }[];
+            used: number;
+            max: number;
+        };
     };
     responses: never;
     parameters: never;
@@ -4777,6 +4835,112 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+    getApiServersBy_guildIdBotsBy_botIdPictures: {
+        parameters: {
+            query?: {
+                /** @description true for the selected test server */
+                preview?: string;
+            };
+            header?: never;
+            path: {
+                guildId: string;
+                botId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PictureList"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    postApiServersBy_guildIdBotsBy_botIdPictures: {
+        parameters: {
+            query?: {
+                /** @description true for the owner's or editor's selected test server */
+                preview?: string;
+            };
+            header?: never;
+            path: {
+                guildId: string;
+                botId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PictureUpload"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    deleteApiServersBy_guildIdBotsBy_botIdPicturesBy_id: {
+        parameters: {
+            query?: {
+                /** @description true for the selected test server */
+                preview?: string;
+            };
+            header?: never;
+            path: {
+                guildId: string;
+                botId: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Ok"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
     getApiCreatorsMe: {
         parameters: {
             query?: never;

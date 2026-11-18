@@ -146,6 +146,18 @@ exact HTTPS hostname of the operator's object-store image host. The proxy also a
 `media.discordapp.net`. It rejects redirects, credentials in URLs, non-default ports and images over 5 MB, and sniffs
 PNG, JPEG, GIF, WebP and AVIF; SVG is not served.
 
+`PAGES_PICTURE_BUCKET` names a separate private, unversioned S3 bucket for dashboard pictures. Without it the picture
+routes return 503 `pictures_off`. `PAGES_ENABLED=false` disables them too. Uploads send only redrawn bytes to
+camelRun's image moderation route and fail closed if it is unavailable, takes over five seconds, or does not confirm
+sexual-category image coverage. A sexual flag or score of at least 0.2 refuses the picture. The decoder runs in its own
+process. Pictures get private S3 GET links lasting 10 minutes; removal deletes the object immediately. Daily cleanup
+deletes previews older than 30 days and live pictures 30 days after their bot leaves the server or is deleted.
+Live uploads, listings and removal use the same rights as `/roles`: the bot's owner or editors must be in that
+server, or the person must manage it. Previews belong to the owner/editor's selected test server. Each bot keeps
+50 pictures (100 MB) per server, with live and preview pictures counted and listed separately; a different test
+server's previews use none of the selected server's quota. A person can upload 30 pictures in a rolling hour,
+including removed uploads across their bots. There is no daily cap or picture block list.
+
 Page reads use the released version, or only the current draft and preview generation when `preview=true`.
 Choose an installed server with `guild`; a preview can omit it to select the test server. A preview version is a
 numeric fingerprint of draft source and generation. Live versions are release numbers. The API prunes inaccessible

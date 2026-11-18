@@ -132,6 +132,11 @@ export class GuildAccess {
     return { roles: await (await this.pickerAccess(session, guild, bot)).configRoles(guild, bot) };
   }
 
+  /** Picture uploads/listing/removal have exactly the role picker's server and owner/manager checks. */
+  async pictureAccess(session: Session, guild: string, bot: string): Promise<void> {
+    await this.pickerAccess(session, guild, bot);
+  }
+
   /** Server emojis, with the same rights as the role picker. */
   async emojis(session: Session, guild: string, bot: string): Promise<{ emojis: ConfigEmoji[] }> {
     // PageRoutes charged this request already, even when the shared copy answers it without a Discord read.

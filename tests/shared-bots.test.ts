@@ -426,6 +426,127 @@ test("each answer goes back to whoever asked, with their own questions; the acti
   assert.equal((await api("dee", "GET", `/api/bots/${mochi}/activity`)).status, 404);
 });
 
+test("preview_ui: the owner, a collaborator and the manager agent in either's brief see the draft page alike, in the owner's test server", async () => {
+  const volume = await draftVolume(mochi);
+  const files = camelRun.volumes.get(volume)!;
+  const before = new Map(files.files);
+  const write = (path: string, content: string) => files.files.set(path, { content: Buffer.from(content), version: ++files.seq });
+  write("/bot.ts", `import type { Bot, Manifest, Ui } from "camel-bots";
+  export const manifest = { storage: "server" } satisfies Manifest;
+  export default { async message(event, ctx) {
+    await ctx.sql.exec("create table if not exists notes (id integer primary key, guild text, value text)");
+    await ctx.sql.exec("insert into notes(guild, value) values (?, ?)", event.guild, "preview row");
+  } } satisfies Bot;
+  export const ui = { data: {
+    who: { access: "member", async run(args, ctx, call) { return { rights: call.rights, user: call.user.id, guild: call.guild.id, preview: call.preview, rows: await ctx.sql.query("select guild, value from notes") }; } },
+    secret: { async run() { return "owner-only-value"; } },
+  } } satisfies Ui;`);
+  write("/ui/index.tsx", `import { Page, Text, bot } from "@camel/ui";
+    export default (<Page title="Dashboard" access="member"><Text>{bot.data("who")}</Text><Text>{bot.data("secret")}</Text></Page>);`);
+  const copies = async () => (await db.query("select count(*)::int as n from preview_copies where bot = $1", [mochi])).rows[0].n;
+  const copiesBefore = await copies();
+  try {
+    await call("open_bot", { bot: "mochi" }, builders.ana);
+    await call("open_bot", { bot: "mochi" }, builders.bo);
+    // Ana's message preview writes the row the pages below read: the bot's preview database for the test server.
+    assert.equal((await call("preview", { bot: "mochi", kind: "message", content: "seed" }, builders.ana)).error, false);
+    const guilds = new Set<string>();
+    const manager: Identity = { subject: USERS.ana.id, context: { builder: "manager", bot: mochi }, agent: managerAgent };
+    /** `who`'s brief under way while `inside` runs as the manager agent; its answer comes back however `inside` ends. */
+    const inBrief = async (who: Who, task: string, inside: (brief: string) => Promise<void>) => {
+      const brief = (await call("work_on_bot", { bot: "mochi", task }, builders[who], { run: runOf(who, task) })).value.brief as string;
+      await until(async () => (await briefOf(brief)).state === "sent", `${who}'s brief given`);
+      try { await inside(brief); }
+      finally {
+        endBrief(managerAgent, brief, { summary: "The dashboard works.", checks: "passed", saved: false, questions: [], objective: "A dice bot that greets" });
+        await until(async () => (await briefOf(brief)).state === "delivered", `${who}'s answer`);
+      }
+    };
+    /** preview_ui as each persona, as `as` calls it for `person` (owner and manager are them; member is the test server's Sam). */
+    const looks = async (as: Identity, person: string, run?: string) => {
+      for (const persona of ["owner", "manager", "member"]) {
+        const reply = await call("preview_ui", { bot: "mochi", as: persona }, as, run ? { run } : {});
+        assert.equal(reply.error, false, `${persona}: ${reply.value}`);
+        assert.deepEqual([reply.value.bot.id, reply.value.as, reply.value.compileErrors], [mochi, persona, []]);
+        const who = reply.value.data.find((entry: { name: string }) => entry.name === "who").value;
+        // The row Ana's message preview wrote, from the server the page is looked at in: one test server.
+        assert.deepEqual([who.rights, who.preview, who.rows], [persona, true, [{ guild: who.guild, value: "preview row" }]]);
+        assert.equal(who.user === person, persona !== "member", persona);
+        guilds.add(who.guild);
+        if (persona !== "owner") assert.doesNotMatch(JSON.stringify(reply.value), /owner-only-value/);
+      }
+    };
+    await looks(builders.ana, USERS.ana.id);
+    // Bo, a collaborator, from his own camel-builder: the same page, the same data, the same test server.
+    await looks(builders.bo, USERS.bo.id);
+    const read = await call("preview_data", { bot: "mochi", sql: "select value from notes" }, builders.bo);
+    assert.match(JSON.stringify(read.value), /preview row/);
+    // The manager agent, in Bo's brief (as Bo) and then in Ana's (as Ana); its checks too.
+    for (const who of ["bo", "ana"] as const) await inBrief(who, "Check the dashboard.", async brief => {
+      await looks(manager, USERS[who].id, brief);
+      const checked = await call("check", { bot: "mochi" }, manager, { run: brief });
+      assert.deepEqual([checked.error, checked.value.problems], [false, []], JSON.stringify(checked.value));
+      assert.match(JSON.stringify((await call("preview_data", { bot: "mochi", sql: "select value from notes" }, manager, { run: brief })).value), /preview row/);
+      // Its bot only, never solo (Ana's other bot): in Bo's brief solo is no bot of his, so the name means the open one;
+      // in Ana's it is refused.
+      const other = await call("preview_ui", { bot: solo }, manager, { run: brief });
+      if (who === "bo") assert.equal(other.value.bot.id, mochi);
+      else assert.match(other.value, /your own bot only/);
+    });
+    assert.equal(guilds.size, 1, [...guilds].join(", "));
+    // No test server was made or changed for anyone, and nobody else may look.
+    assert.equal(await copies(), copiesBefore);
+    assert.equal((await call("preview_ui", { bot: solo }, builders.bo)).value.bot.id, mochi);
+    assert.match((await call("preview_ui", { bot: mochi }, builders.dee)).value, /No bot/);
+
+    // A test server picked for the bot (preview_copies: one choice per bot, whoever made it) is read as whoever asks,
+    // as their message previews read it. Ana owns that server and Bo is an admin there: both get its copy. Cy, another
+    // collaborator, isn't in it: for him it is the made-up server. The manager agent in Bo's brief is Bo.
+    const [madeUp] = guilds;
+    const COPY_GUILD = "800000000000000002", ADMINS = "820000000000000002";
+    const handler = discord.handler;
+    discord.handler = async req => {
+      // The server's read asks with_counts: its path has a query.
+      const path = req.method === "GET" ? req.path.split("?")[0] : "";
+      if (path === `/guilds/${COPY_GUILD}`) return { body: { id: COPY_GUILD, name: "Ana's server", icon: null, owner_id: USERS.ana.id } };
+      if (path === `/guilds/${COPY_GUILD}/channels`) return { body: [{ id: "810000000000000002", name: "general", type: 0, position: 0 }] };
+      if (path === `/guilds/${COPY_GUILD}/roles`) return { body: [{ id: COPY_GUILD, name: "@everyone", permissions: "0", position: 0 }, { id: ADMINS, name: "Admins", permissions: "8", position: 1 }] };
+      if (path === `/guilds/${COPY_GUILD}/members/${USERS.bo.id}`) return { body: { roles: [ADMINS] } };
+      if (path === `/guilds/${COPY_GUILD}/members/${USERS.cy.id}`) return { status: 404, body: { message: "Unknown Member", code: 10007 } };
+      return handler(req);
+    };
+    await db.query("insert into preview_copies (bot, guild) values ($1, $2) on conflict (bot) do update set guild = excluded.guild", [mochi, COPY_GUILD]);
+    try {
+      const pageAs = async (as: Identity, run?: string) => {
+        const reply = await call("preview_ui", { bot: "mochi" }, as, run ? { run } : {});
+        assert.equal(reply.error, false, reply.value);
+        return reply.value.data.find((entry: { name: string }) => entry.name === "who").value;
+      };
+      await call("open_bot", { bot: "mochi" }, builders.cy);
+      // Bo's message preview writes the copied server's row (storage: "server": a database per server).
+      assert.equal((await call("preview", { bot: "mochi", kind: "message", content: "seed" }, builders.bo)).error, false);
+      for (const who of ["ana", "bo"] as const) {
+        const seen = await pageAs(builders[who]);
+        assert.deepEqual([seen.user, seen.guild, seen.rows], [USERS[who].id, COPY_GUILD, [{ guild: COPY_GUILD, value: "preview row" }]], who);
+      }
+      const cy = await pageAs(builders.cy);
+      assert.deepEqual([cy.user, cy.guild, cy.rows], [USERS.cy.id, madeUp, [{ guild: madeUp, value: "preview row" }]]);
+      await inBrief("bo", "Check the dashboard in my server.", async brief => {
+        const viaManager = await pageAs(manager, brief);
+        assert.deepEqual([viaManager.user, viaManager.guild], [USERS.bo.id, COPY_GUILD]);
+      });
+      // Nobody's preview changed the choice.
+      assert.deepEqual((await db.query("select guild from preview_copies where bot = $1", [mochi])).rows, [{ guild: COPY_GUILD }]);
+    } finally {
+      discord.handler = handler;
+      await db.query("delete from preview_copies where bot = $1", [mochi]);
+    }
+  } finally {
+    files.files.clear();
+    for (const [path, file] of before) files.files.set(path, { ...file, version: ++files.seq });
+  }
+});
+
 test("the manager agent's tools: its bot's draft only, in a brief's run, as the person who asked", async () => {
   const run = runOf("bo", "try it as a member");
   const sent = await call("work_on_bot", { bot: "mochi", task: "Try /roll as Alex." }, builders.bo, { run });
@@ -454,6 +575,8 @@ test("the manager agent's tools: its bot's draft only, in a brief's run, as the 
   await until(async () => (await briefOf(waiting)).state === "delivered", "the waiting brief stopped");
   assert.deepEqual([(await briefOf(waiting)).status, camelRun.agent(managerAgent)!.prompts.length], ["stopped", prompts]);
   assert.match((await call("check", { bot: "mochi" }, manager, { run: brief })).value, /no longer works on this bot/);
+  assert.match((await call("preview_ui", { bot: "mochi" }, manager, { run: brief })).value, /no longer works on this bot/);
+  assert.match((await call("preview_ui", { bot: "mochi" }, builders.bo)).value, /No bot/);
   assert.match((await call("open_bot", { bot: "mochi" }, builders.bo)).value, /No bot/);
   assert.match((await call("work_on_bot", { bot: mochi, task: "One more thing" }, builders.bo)).value, /No bot/);
   assert.equal(mountOf(builders.bo.agent), undefined);

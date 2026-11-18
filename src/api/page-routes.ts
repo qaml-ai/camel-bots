@@ -1,6 +1,8 @@
+import { pagePictureIds, pagePicturePaths, type PagePicturePath } from "./page-picture-paths.ts";
+import type { PagePictures } from "./page-pictures.ts";
 import { pageNames, pageNameBudget, patchPageNames, type PageNameBudget, type PageNameField } from "./page-paths.ts";
 import { preparePageUsers, resolvePageUsers, formatPageTreeUsers, pageUserName, type PageUserNames } from "./page-users.ts";
-import { pageLiveData, pageLiveMethods, pageBoundedArgs, pageNormalizedArgs, offeredFields, pageVisibleArgs, pageFieldValues, pageEmojiId, PAGE_CHANGED, pageMentionIds, messageNamePaths, pagePickerProblem, serverPicker, type PageMentionIds, type PageMentions, type PagePickerTargets } from "./page-fields.ts";
+import { pageLiveData, pageLiveMethods, pageBoundedArgs, pageNormalizedArgs, offeredFields, pageVisibleArgs, pageFieldValues, pageEmojiId, pagePictureProblem, PAGE_CHANGED, pageMentionIds, messageNamePaths, pagePickerProblem, serverPicker, type PageMentionIds, type PageMentions, type PagePickerTargets } from "./page-fields.ts";
 import { createHash, randomUUID } from "node:crypto";
 import { z } from "zod";
 import { pageEvent } from "../app/page-calls.ts";
@@ -81,8 +83,8 @@ export class PageGuard {
 
 export const PAGE_VIEW_BYTES = 16_000_000;
 export const PAGE_VIEW_IDLE_MS = 10 * 60_000;
-type PageView = { all: PageTree[]; pages: PageTree[]; nameFields: PageNameField[]; bytes: number; at: number };
-type PageAnswer = { json: string; naming?: {
+type PageView = { all: PageTree[]; pages: PageTree[]; nameFields: PageNameField[]; picturePaths: PagePicturePath[]; bytes: number; at: number };
+type PageAnswer = { json: string; pictures?: { ids: Set<string>; bot: string; guild: string; preview: boolean }; naming?: {
   prepared: ReturnType<typeof preparePageUsers>; ids: PageMentionIds; names: PageUserNames;
   level: "owner" | "guildAdmin" | "member"; guild: string; preview: boolean; user: string; bot: string;
 } };
@@ -153,9 +155,9 @@ export class PageRoutes {
     if (view && now - view.at >= PAGE_VIEW_IDLE_MS) { this.dropView(key, view); view = undefined; }
     if (view) { this.views.delete(key); view.at = now; this.views.set(key, view); return view; }
     const all = [...(build.pages ?? [])], pages = viewerPages(build, level, closed);
-    const nameFields = pageNames(pages);
-    const bytes = 8 * Buffer.byteLength(JSON.stringify({ all, pages, nameFields })) + Buffer.byteLength(key);
-    view = { all, pages, nameFields, bytes, at: now };
+    const nameFields = pageNames(pages), picturePaths = pagePicturePaths(pages);
+    const bytes = 8 * Buffer.byteLength(JSON.stringify({ all, pages, nameFields, picturePaths })) + Buffer.byteLength(key);
+    view = { all, pages, nameFields, picturePaths, bytes, at: now };
     if (bytes <= PAGE_VIEW_BYTES) {
       this.views.set(key, view); this.viewBytes += bytes;
       // One iterator per eviction pass: do not rescan deleted Map slots for each removed entry.
@@ -169,7 +171,9 @@ export class PageRoutes {
   }
   private readonly bots: Bots;
   private readonly access: GuildAccess;
-  constructor(bots: Bots, access: GuildAccess) {
+  private readonly pictures?: PagePictures;
+  constructor(bots: Bots, access: GuildAccess, pictures?: PagePictures) {
+    this.pictures = pictures;
     this.bots = bots; this.access = access;
     bots.setPageAuthorizer(async (event, waitMs) => {
       const proof = event.pageAuth!;
@@ -323,7 +327,7 @@ export class PageRoutes {
     const shown = await pending;
     // Only what is sent has the reload line: the kept tree does not.
     const root = kit < 2 && (shown.kit ?? 1) > kit ? { ...shown.root, c: [RELOAD_LINE, ...(shown.root.c ?? [])] } : shown.root;
-    return { ...answer, tree: { ...shown, root, configKeys: Object.keys(answer.config) } };
+    return { ...answer, pictures: !!this.pictures, ...(this.pictures ? { pictureHost: this.pictures.host } : {}), tree: { ...shown, root, configKeys: Object.keys(answer.config) } };
   }
 
   private async prepareTree(session: Session, bot: string, page: string, scope: Scope) {
@@ -348,7 +352,7 @@ export class PageRoutes {
 
   private async run(...args: Parameters<PageRoutes["prepareRun"]>) {
     const answer = await this.finishNames(await this.prepareRun(...args));
-    return { value: JSON.parse(answer.json), ...(answer.mentions ? { mentions: answer.mentions } : {}) };
+    return { value: JSON.parse(answer.json), ...(answer.mentions ? { mentions: answer.mentions } : {}), ...(answer.pictures ? { pictures: answer.pictures } : {}) };
   }
 
   /** These closures live outside the preparation frame, so they never capture its loaded build or answer. */
@@ -414,7 +418,7 @@ export class PageRoutes {
     const fields = checks.flatMap(check => pageFieldValues(check.fields, args));
     if (loaded.rights === "member" && fields.some(({ field }) => serverPicker(field) || field.type === "picture")) throw new ApiError(403, "page_forbidden", "You no longer have access.");
     // Data naming needs only this handler's name fields, not the build or all of its trees.
-    const naming = { nameFields: op === "data" ? loaded.nameFields.filter(field => field.name === name) : [], level: loaded.level, guild: loaded.guild,
+    const naming = { picturePaths: op === "data" ? loaded.picturePaths.filter(path => path.name === name) : [], nameFields: op === "data" ? loaded.nameFields.filter(field => field.name === name) : [], level: loaded.level, guild: loaded.guild,
       live: op === "data" && pageLiveData(loaded.all, name) };
     return { loaded: loaded as typeof loaded | undefined, event, fields, naming };
   }
@@ -495,6 +499,10 @@ export class PageRoutes {
         if (field.type === "role" && !empty) targets.roles ??= await serverList(() => this.bots.pickerRoles(event.guild, bot, named("role"), spend, waiting));
         if (field.type === "member" && !scope.preview) targets.members ??= await this.present(bot, session.user.id, picked, names, member, waiting);
         if (field.type === "emoji" && pageEmojiId(value)) targets.emojis ??= scope.preview ? [] : await serverList(() => this.bots.pickerEmojis(event.guild, bot, emojis, spend, waiting));
+        if (field.type === "picture") {
+          waiting();
+          await pagePictureProblem(field, value, this.pictures, { bot, guild: event.guild, preview: scope.preview });
+        }
         refuse(pagePickerProblem(field, value, targets), field.name);
       }
     }
@@ -525,7 +533,10 @@ export class PageRoutes {
     }
     if (op === "method") return { json: JSON.stringify(outcome.result ?? null) };
     const lookup = this.nameLookup(this.memberLookup(event, session.user), turn, naming.live, bot, session.user.id);
-    return this.nameData(outcome.result ?? null, naming, name, names, lookup, scope, session.user.id, bot, request?.budget ?? pageNameBudget());
+    const answer = this.nameData(outcome.result ?? null, naming, name, names, lookup, scope, session.user.id, bot, request?.budget ?? pageNameBudget());
+    const ids = pagePictureIds(outcome.result, naming.picturePaths);
+    if (ids.size) answer.pictures = { ids, bot, guild: event.guild, preview: scope.preview };
+    return answer;
   }
 
   private nameData(raw: unknown, loaded: Pick<Awaited<ReturnType<PageRoutes["load"]>>, "nameFields" | "level" | "guild">, name: string, names: PageUserNames,
@@ -540,9 +551,11 @@ export class PageRoutes {
     return { json, naming: { prepared, ids, names, level: loaded.level, guild: loaded.guild.id, preview: scope.preview, user, bot } };
   }
 
-  private async finishNames(answer: PageAnswer): Promise<{ json: string; mentions?: PageMentions }> {
+  private async finishNames(answer: PageAnswer): Promise<{ json: string; mentions?: PageMentions; pictures?: Record<string, string> }> {
     const { json, naming } = answer;
-    if (!naming) return { json };
+    const pictures = answer.pictures && this.pictures
+      ? await this.pictures.signIds(answer.pictures, answer.pictures.ids) : undefined;
+    if (!naming) return { json, ...(pictures ? { pictures } : {}) };
     const { prepared, ids, names, level, guild, preview: isPreview, user, bot } = naming;
     const spend = this.spend(bot, user);
     const resolved = await resolvePageUsers(prepared.found);
@@ -571,7 +584,7 @@ export class PageRoutes {
         (mentions.channels ??= {})[id] = channel && (level !== "member" || channel.everyoneCanView === true) ? channel.name : null;
       }
     }
-    return { json: prepared.positions.length ? JSON.stringify(patchPageNames(JSON.parse(json), prepared.positions, resolved)) : json,
+    return { ...(pictures ? { pictures } : {}), json: prepared.positions.length ? JSON.stringify(patchPageNames(JSON.parse(json), prepared.positions, resolved)) : json,
       ...(Object.keys(mentions).length ? { mentions } : {}) };
   }
 
@@ -627,7 +640,7 @@ export class PageRoutes {
     const answers = await Promise.all(prepared.map(async answer => answer.ok
       ? { ok: true as const, ...await this.finishNames(answer) } : answer));
     return answers.map(answer => answer.ok ? { ok: true as const, value: JSON.parse(answer.json),
-      ...(answer.mentions ? { mentions: answer.mentions } : {}) } : answer);
+      ...(answer.mentions ? { mentions: answer.mentions } : {}), ...(answer.pictures ? { pictures: answer.pictures } : {}) } : answer);
   }
 
   private async prepareData(session: Session, bot: string, input: z.infer<typeof PageDataInput>) {
@@ -734,9 +747,9 @@ export const PageSummary = z.object({
   sourceHash: z.string().describe("The page's change id, the same as its tree's sourceHash: it is new whenever the page's file changes"),
   generated: z.boolean().optional().describe("true on the Settings page made from the bot's settings, when its code has no page of its own"),
 }).meta({ id: "PageSummary" });
-export const PageView = z.object({ tree: z.unknown(), version: z.number(), config: z.record(z.string(), z.unknown()), warnings: z.array(z.string()).optional(), imageHost: z.string().optional() }).meta({ id: "PageView" });
+export const PageView = z.object({ tree: z.unknown(), version: z.number(), config: z.record(z.string(), z.unknown()), warnings: z.array(z.string()).optional(), imageHost: z.string().optional(), pictureHost: z.string().optional(), pictures: z.boolean() }).meta({ id: "PageView" });
 export const PageDataResult = z.union([
-  z.object({ ok: z.literal(true), value: z.unknown(), mentions: z.object({
+  z.object({ ok: z.literal(true), value: z.unknown(), pictures: z.record(z.string(), z.string()).optional(), mentions: z.object({
     users: z.record(z.string(), z.string()).optional(),
     roles: z.record(z.string(), z.object({ name: z.string(), color: z.number().int() })).optional(),
     channels: z.record(z.string(), z.string().nullable()).optional(),
