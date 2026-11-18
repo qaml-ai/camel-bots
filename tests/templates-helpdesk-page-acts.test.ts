@@ -1,0 +1,313 @@
+// Press a real staff card and the same dashboard action in twin servers. Compare what the member and staff
+// see, then exercise stale cards, failed posts, notes, imports and settings through the page's methods.
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { RecordingDiscordHost } from "../src/app/preview.ts";
+import { COPY, LIMITS, PAGE } from "../templates/lib/helpdesk/config.ts";
+import type { Question } from "../templates/lib/helpdesk/store.ts";
+import { components, IDS, textOf, type Run, type TemplateRig } from "./template-harness.ts";
+import {
+  ADA, ASKER, CY, FAQ, HELP, RULES, STAFF, act, cardPress, doneOf, liveQuestion, liveWords, ok, read, refusalOf, requestProblem,
+  savedSettings, setSettings, setStaff, skip, snapshot, start, writeRows, type Args,
+} from "./templates-helpdesk-page-rig.ts";
+
+const options = { skip, timeout: 180_000 };
+const guild = IDS.guildA, answer = "Yes. Meet the hosts at the east gate.", title = "Guests on the lantern walk";
+const seen: Array<{ name: string; run: Run }> = [];
+const press = async (rig: TemplateRig, name: string, args: Args) => {
+  const run = await act(rig, name, args);
+  seen.push({ name, run });
+  return run;
+};
+const done = async (rig: TemplateRig, name: string, args: Args, words: string) => {
+  const run = await press(rig, name, args);
+  assert.equal(doneOf(run), words);
+  return run;
+};
+async function no(rig: TemplateRig, name: string, args: Args, words: string) {
+  const before = snapshot(rig);
+  const run = await press(rig, name, args);
+  assert.equal(refusalOf(run), words);
+  assert.equal(snapshot(rig), before);
+  assert.deepEqual(run.actions, []);
+  return run;
+}
+const questions = (rig: TemplateRig) => rig.query<Question>("select * from helpdesk_questions where guild_id = ? order by id", guild);
+const notes = (rig: TemplateRig) => rig.query<{ id: number; title: string; body: string; also: string; source: string; source_message: string; author_name: string }>(
+  "select id, title, body, also, source, source_message, author_name from helpdesk_notes where guild_id = ? order by id", guild);
+const posted = (run: Run) => run.actions.filter(a => a.type === "send");
+const edits = (run: Run) => run.actions.filter(a => a.type === "edit");
+function postInHelp(run: Run) {
+  const sends = posted(run);
+  assert.equal(sends.length, 1);
+  assert.equal(sends[0]!.channel, HELP);
+  const content = sends[0]!.message.content!;
+  assert.ok(content.includes(`<@${ASKER.id}>`) && content.includes(answer), content);
+  return content;
+}
+const expectedWords = {
+  take: PAGE.done.take, done: PAGE.done.done, answer: PAGE.done.posted(ASKER.name) + " " + PAGE.done.savedToo,
+  teach: PAGE.done.taught(title) + " " + PAGE.done.told(ASKER.name), dismiss: PAGE.done.dismissed(3),
+};
+for (const action of ["take", "done", "answer", "teach", "dismiss"] as const) test(`the card and page do the same work for ${action}`, options, async t => {
+  const effects = [];
+  for (const side of ["card", "page"] as const) {
+    const rig = await start(); t.after(() => rig.close());
+    setStaff(rig, CY);
+    const open = action === "teach" || action === "dismiss";
+    const { row, card, message } = await liveQuestion(rig, open ? "unanswered" : "request");
+    writeRows(rig, guild, { questions: ["unknown", "unsure"].map(status => ({ text: row.text, norm: row.norm, status, mode: "" })) });
+    const actor = side === "card" ? CY : ADA;
+    const button = `helpdesk:card:${action}:${row.id}`;
+    assert.ok(components(message).some(b => b.customId === button));
+    const form: Parameters<typeof cardPress>[4] = action === "answer" ? { modal: "helpdesk-reply", fields: { answer }, checked: { save: true } }
+      : action === "teach" ? { modal: "helpdesk-teach", fields: { answer, title }, checked: { tell: true } } : undefined;
+    const run = side === "card" ? await cardPress(rig, button, card, actor, form)
+      : await done(rig, "question", { action, question: row.id, ...(form ? { answer, save: true } : {}), ...(action === "teach" ? { title, tell: true } : {}) }, expectedWords[action]);
+    ok(run);
+    const [changed, ...same] = questions(rig);
+    const normalize = (s: string) => s.replaceAll(actor.name, "{staff}").replace(/<t:\d+(:\w)?>/g, "<time>");
+    const stored = notes(rig).map(n => ({ ...n, author_name: normalize(n.author_name) }));
+    assert.deepEqual(stored, form ? [{ id: 1, title: action === "teach" ? title : liveWords, body: answer, also: liveWords, source: "staff", source_message: "", author_name: "{staff}" }] : []);
+    assert.equal(changed!.status, action === "dismiss" ? "dismissed" : form ? "answered" : "handed");
+    assert.equal(changed!.card_done, ["done", "dismiss", "teach"].includes(action) ? 1 : 0);
+    assert.equal(changed!.claimed_by, action === "take" ? actor.name : "");
+    const expectedLine = { take: COPY.onIt, done: COPY.doneBy, answer: COPY.answeredBy, teach: COPY.answeredBy, dismiss: COPY.dismissedBy }[action];
+    assert.deepEqual(JSON.parse(changed!.card_lines), [expectedLine.replace("{staff}", actor.name), ...(form ? [COPY.savedAsNote] : [])]);
+    assert.deepEqual(same.map(q => q.status), action === "dismiss" ? ["dismissed", "dismissed"] : form ? ["answered", "answered"] : ["unknown", "unsure"]);
+    const cardEdits = edits(run);
+    assert.equal(cardEdits.length, 1);
+    const edit = cardEdits[0]!;
+    assert.deepEqual([edit.channel, edit.messageId], [STAFF, card]);
+    if (!form) assert.deepEqual(posted(run), []);
+    effects.push({ status: changed!.status, done: changed!.card_done, lines: normalize(changed!.card_lines), claimed: normalize(changed!.claimed_by),
+      staffAnswer: normalize(changed!.staff_answer), stored, post: form ? normalize(postInHelp(run)) : "",
+      cardText: normalize(textOf(edit.message)), buttons: components(edit.message) });
+  }
+  assert.deepEqual(effects[1], effects[0]);
+});
+
+test("a card press redraws the pressed request, while the page redraws the newest request", options, async t => {
+  const rig = await start(); t.after(() => rig.close());
+  setStaff(rig, CY);
+  const { row, card: first } = await liveQuestion(rig, "request");
+  // Reopen the hand-off and send it through Ask the staff again. Both IDs are real bot-owned cards.
+  rig.exec("update helpdesk_questions set handed_at = 0 where guild_id = ? and id = ?", guild, row.id);
+  ok(await rig.click(`helpdesk:staff:${row.id}`, { user: ASKER, channel: HELP, messageId: row.answer_id }));
+  const cards = JSON.parse(questions(rig)[0]!.cards) as [string, string][];
+  assert.deepEqual(cards.map(c => c[1]), ["unanswered", "request", "request"]);
+  const latest = cards.at(-1)![0];
+  assert.notEqual(first, latest);
+  const taken = await cardPress(rig, `helpdesk:card:take:${row.id}`, first, CY);
+  ok(taken);
+  assert.deepEqual(edits(taken).map(e => [e.channel, e.messageId]), [[STAFF, first]]);
+  const finished = await done(rig, "question", { action: "done", question: row.id }, PAGE.done.done);
+  assert.deepEqual(edits(finished).map(e => [e.channel, e.messageId]), [[STAFF, latest]]);
+});
+
+test("a page action leaves the live card alone when its kind belongs to a different action", options, async t => {
+  for (const kind of ["request", "unanswered"] as const) {
+    const rig = await start(); t.after(() => rig.close());
+    const { row } = await liveQuestion(rig, kind);
+    // An open wording still has a request card, or the newer request's card hasn't been posted yet.
+    rig.exec("update helpdesk_questions set status = 'unknown', handed_at = ? where guild_id = ? and id = ?", Date.now(), guild, row.id);
+    const dismiss = kind === "request";
+    const run = await done(rig, "question", { action: dismiss ? "dismiss" : "done", question: row.id }, dismiss ? PAGE.done.dismissed(1) : PAGE.done.done);
+    assert.equal(questions(rig)[0]!.card_done, 1);
+    assert.ok(!run.calls.some(c => c.method === "edit"), kind);
+  }
+});
+
+test("Teach can tell without saving, refuses to do neither, and says when a tell failed", options, async t => {
+  const rig = await start(); t.after(() => rig.close());
+  const { row } = await liveQuestion(rig, "unanswered");
+  const args = { action: "teach", question: row.id, answer, save: false };
+  await no(rig, "question", { ...args, tell: false }, PAGE.refusal.nothingToDo);
+  assert.equal(PAGE.done.noNote, "No note was saved.");
+  const sent = await done(rig, "question", { ...args, tell: true }, PAGE.done.told(ASKER.name) + " " + PAGE.done.noNote);
+  postInHelp(sent);
+  assert.equal(questions(rig)[0]!.status, "answered");
+  assert.deepEqual(notes(rig), []);
+  const { questions: [id] } = writeRows(rig, guild, { questions: [{ text: "Are guests welcome?", status: "unknown" }] });
+  rig.refuse.set(HELP, "Missing Permissions");
+  const failed = await done(rig, "question", { action: "teach", question: id, answer, title, tell: true },
+    PAGE.done.taught(title) + " " + PAGE.done.notTold(ASKER.name));
+  assert.deepEqual(posted(failed), []);
+  assert.equal(notes(rig)[0]!.body, answer);
+});
+
+for (const editWorks of [true, false]) test(`when the answer post fails and editing the reply ${editWorks ? "works" : "fails"}, staff hear what happened`, options, async t => {
+  const rig = await start(); t.after(() => rig.close());
+  const { row } = await liveQuestion(rig, "request");
+  rig.refuse.set(HELP, "Missing Permissions");
+  if (!editWorks) rig.refusals.set(`edit:${row.answer_id}`, "Unknown Message");
+  const run = await done(rig, "question", { action: "answer", question: row.id, answer }, editWorks ? PAGE.done.postedInReply : PAGE.done.notPosted(ASKER.name));
+  assert.deepEqual(posted(run), []);
+  assert.ok(run.calls.some(c => c.method === "edit" && c.args[0] === HELP && c.args[1] === row.answer_id));
+  const reply = edits(run).find(e => e.channel === HELP && e.messageId === row.answer_id);
+  assert.equal(Boolean(reply), editWorks);
+  assert.ok(questions(rig)[0]!.staff_answer.includes(answer));
+  if (reply) assert.ok(reply.message.content!.includes(questions(rig)[0]!.staff_answer));
+});
+
+test("request actions look up the question again after the tab was opened", options, async t => {
+  const rig = await start(); t.after(() => rig.close());
+  const { row } = await liveQuestion(rig, "request");
+  assert.equal((await read(rig, "questions", { view: "waiting" })).rows[0].can_take, true);
+  rig.exec("update helpdesk_questions set claimed_by = 'kai' where guild_id = ? and id = ?", guild, row.id);
+  const args = { question: row.id, answer };
+  await no(rig, "question", { ...args, action: "take" }, PAGE.refusal.claimed("kai"));
+  await no(rig, "question", { ...args, action: "answer", answer: "  " }, PAGE.refusal.writeAnswer);
+  await done(rig, "question", { ...args, action: "done" }, PAGE.done.done);
+  for (const action of ["done", "answer"]) await no(rig, "question", { ...args, action }, PAGE.refusal.doneAlready);
+  const ids = writeRows(rig, guild, { questions: [
+    { text: "A private booking", status: "handed", mode: "private", message_id: "", handed_at: Date.now() },
+    { text: "Voice booking", status: "handed", mode: "agent", message_id: "", channel_id: "", handed_at: Date.now() },
+    { text: "Which gate?", status: "unknown" }, { text: "Which dock?", status: "unsure" },
+  ] }).questions;
+  await no(rig, "question", { action: "answer", question: ids[0], answer }, PAGE.answerPrivate("/ask"));
+  await no(rig, "question", { action: "answer", question: ids[1], answer }, PAGE.answerVoice);
+  assert.equal((await read(rig, "questions", { view: "unanswered" })).total, 2);
+  for (const [index, status] of ["answered", "dismissed"].entries()) {
+    rig.exec("update helpdesk_questions set status = ? where guild_id = ? and id = ?", status, guild, ids[index + 2]!);
+    for (const action of ["teach", "dismiss"]) await no(rig, "question", { action, question: ids[index + 2], answer }, PAGE.refusal.handled);
+  }
+  ok(await rig.command("help", {}, { guild: IDS.guildB }));
+  writeRows(rig, IDS.guildB, { state: { next_question: 77 } });
+  const [other] = writeRows(rig, IDS.guildB, { questions: [{ text: "A question in the other server" }] }).questions;
+  for (const question of [other, 1001]) await no(rig, "question", { action: "done", question }, PAGE.refusal.gone);
+});
+
+test("a private request with no original message cannot post an answer to its channel", options, async t => {
+  const rig = await start(); t.after(() => rig.close());
+  const [question] = writeRows(rig, guild, { questions: [{ text: "Please check my booking.", mode: "reply", message_id: "", status: "handed", handed_at: Date.now() }] }).questions;
+  const { rows: [row] } = await read(rig, "questions", { view: "waiting" });
+  // BRIEF: the row's location uses the private-question predicate, but canAnswer only checks mode against "private".
+  const run = await press(rig, "question", { action: "answer", question, answer });
+  assert.deepEqual([row.can_answer, row.missing_line, run.outcome.ok, run.outcome.reason, run.outcome.error, posted(run)],
+    [false, PAGE.answerPrivate("/ask"), false, "refused", PAGE.answerPrivate("/ask"), []]);
+});
+
+test("Ping me on and off twice keeps just the requested membership", options, async t => {
+  const rig = await start(); t.after(() => rig.close());
+  for (const on of [true, true, false, false]) {
+    await done(rig, "question", { action: "ping", on }, on ? PAGE.done.pingOn : PAGE.done.pingOff);
+    assert.deepEqual(rig.query("select user_id from helpdesk_pings where guild_id = ?", guild).map(r => r.user_id), on ? [ADA.id] : []);
+    assert.equal((await read(rig, "overview")).ping_on, on);
+  }
+});
+
+test("a busy answer post rolls back the answer, the new note and other questions closed by it", options, async t => {
+  const rig = await start(); t.after(() => rig.close());
+  const { row } = await liveQuestion(rig, "request");
+  writeRows(rig, guild, { questions: [{ text: row.text, norm: row.norm, status: "unknown" }] });
+  rig.refuse.set(HELP, "Discord rate limited this request (try it again later)");
+  const run = await no(rig, "question", { action: "answer", question: row.id, answer, save: true }, PAGE.refusal.busy);
+  assert.ok(run.calls.some(c => c.method === "send" && c.args[0] === HELP));
+});
+
+test("editing an imported note detaches it, reindexes its chips, and removing it deletes its index", options, async t => {
+  const rig = await start(); t.after(() => rig.close());
+  const [id] = writeRows(rig, guild, { notes: [{ title: "Old gate", body: "Try the quay.", source: "import", source_channel: RULES, source_message: "630000000000000001" }] }).notes;
+  await done(rig, "note", { action: "edit", note: id, title, body: answer, helpdesk_also: ["  plus one ", "companion"] }, PAGE.done.noteSaved(title));
+  assert.deepEqual(notes(rig), [{ id, title, body: answer, also: "plus one, companion", source: "staff", source_message: "", author_name: "" }]);
+  const terms = () => rig.query("select term from helpdesk_terms where guild_id = ? and note_id = ?", guild, id!).map(r => r.term);
+  assert.ok(terms().includes("companion"));
+  await done(rig, "note", { action: "remove", note: id }, PAGE.done.removed(title));
+  assert.deepEqual([notes(rig), terms()], [[], []]);
+});
+
+test("Add validates every note, saves one or three, and only saves the rows that fit at the cap", options, async t => {
+  const rig = await start(); t.after(() => rig.close());
+  const row = (i: number) => ({ title: "Workshop " + i, body: "Meet outside the studio.", helpdesk_also: ["class", "session"] });
+  await no(rig, "add", { helpdesk_new: [row(1), { title: "Missing body" }] }, PAGE.refusal.writeNote);
+  await no(rig, "add", { helpdesk_new: [{}, { title: " ", body: "" }] }, PAGE.refusal.noNotes);
+  await no(rig, "add", { helpdesk_new: [{ ...row(1), helpdesk_also: ["a".repeat(150), "b".repeat(149)] }] }, PAGE.refusal.alsoTooLong);
+  await done(rig, "add", { helpdesk_new: [row(1)] }, PAGE.done.added(1, row(1).title));
+  await done(rig, "add", { helpdesk_new: [row(2), row(3), row(4)] }, PAGE.done.added(3, row(2).title));
+  assert.deepEqual(notes(rig).map(n => [n.title, n.body, n.also]), [1, 2, 3, 4].map(i => [row(i).title, row(i).body, "class, session"]));
+  writeRows(rig, guild, { notes: Array.from({ length: LIMITS.notes - 6 }, (_, i) => ({ title: "Archive " + i, body: answer })) });
+  await done(rig, "add", { helpdesk_new: [row(5), row(6), row(7)] }, PAGE.done.addedSome(2, 1));
+  assert.equal(notes(rig).length, LIMITS.notes);
+  assert.deepEqual(notes(rig).slice(-2).map(n => n.title), [row(5).title, row(6).title]);
+  await no(rig, "add", { helpdesk_new: [row(7)] }, PAGE.refusal.cap(LIMITS.notes));
+});
+
+test("each settings form validates its own fields, persists changes and recognizes a repeat save", options, async t => {
+  const rig = await start(); t.after(() => rig.close());
+  ok(await rig.command("faq notes"));
+  setSettings(rig, { staffChannel: STAFF });
+  requestProblem(rig);
+  const down = () => rig.query("select staff_down from helpdesk_state where guild_id = ?", guild)[0]!.staff_down;
+  const save = (part: string, fields: Args) => ({ action: "save", part, ...fields });
+  const parts: Array<[string, Args, Args]> = [
+    ["where", { helpdesk_helpChannels: [HELP, FAQ], answerAddressed: false, whenUnknown: "say" }, { helpChannels: [HELP, FAQ], answerAddressed: false, whenUnknown: "say" }],
+    ["how", { topic: "Art walks", confidence: "careful", dailyAnswers: 20, perPerson: 5 }, { topic: "Art walks", confidence: "careful", dailyAnswers: 20, perPerson: 5 }],
+    ["requests", { helpdesk_staffChannel: FAQ, unknownToStaff: "each" }, { staffChannel: FAQ, unknownToStaff: "each" }],
+    ["staff", { helpdesk_staffRoles: [IDS.roleA], timezone: "Asia/Tokyo" }, { staffRoles: [IDS.roleA], timezone: "Asia/Tokyo" }],
+  ];
+  const timer = () => rig.query<{ due: number }>("select due from core_timers where guild = ? and module = 'helpdesk' and kind = 'weekly' and key = 'summary'", guild)[0]!.due;
+  const initial = timer();
+  for (const [part, fields, expected] of parts) {
+    const args = save(part, fields);
+    await done(rig, "settings", args, PAGE.done.saved);
+    const values = savedSettings(rig, part === "staff" ? "core" : "helpdesk");
+    for (const [k, v] of Object.entries(expected)) assert.deepEqual(values[k], v, part + "." + k);
+    await done(rig, "settings", args, PAGE.done.unchanged);
+    if (part === "requests") assert.equal(down(), "");
+  }
+  assert.notEqual(timer(), initial);
+  const tokyo = timer();
+  await done(rig, "settings", save("staff", { helpdesk_staffRoles: [IDS.roleA], timezone: "london" }), PAGE.done.saved);
+  assert.notEqual(timer(), tokyo);
+  assert.equal(new Date(timer()).toLocaleTimeString("en-GB", { timeZone: "Europe/London", hour: "2-digit", minute: "2-digit" }), "10:00");
+  assert.equal(savedSettings(rig, "core").timezone, "Europe/London");
+  await no(rig, "settings", save("staff", { helpdesk_staffRoles: [IDS.roleB], timezone: "Somewhere/Moon" }), PAGE.refusal.zone);
+  await no(rig, "settings", save("how", { ...parts[1]![1], dailyAnswers: -1 }), "Written answers a day: a whole number from 0 to 2,000.");
+  await no(rig, "settings", save("requests", { ...parts[2]![1], helpdesk_pingRole: IDS.roleA }), PAGE.refusal.reload);
+  await no(rig, "settings", save("how", { ...parts[1]![1], helpdesk_staffChannel: RULES }), PAGE.refusal.reload);
+  rig.exec("update helpdesk_state set staff_down = ? where guild_id = ?", FAQ, guild);
+  assert.ok(rig.query("select purpose from core_problems where guild = ? and module = 'helpdesk'", guild).length);
+  await done(rig, "settings", { action: "recheck" }, PAGE.done.rechecked);
+  assert.equal(down(), "");
+  assert.deepEqual(rig.query("select purpose from core_problems where guild = ? and module = 'helpdesk'", guild), []);
+});
+
+test("import follows a listed channel, rereads its edited message and keeps its notes when following stops", options, async t => {
+  const rig = await start(); t.after(() => rig.close());
+  setSettings(rig, { staffChannel: STAFF });
+  const host = RecordingDiscordHost.prototype;
+  t.mock.method(host, "listChannels", async () => [{ id: RULES, guild, type: "text" as const, name: "rules", topic: null, category: null, slowmode: 0, nsfw: false, position: 0, overwrites: [] }]);
+  const imported = (id: string) => ({ action: "import", helpdesk_channel: id });
+  rig.addHistory(STAFF, "**Private review**\nOnly staff may read this.", { user: ADA });
+  const forbidden = await no(rig, "settings", imported(STAFF), PAGE.refusal.staffChannel);
+  assert.ok(!forbidden.calls.some(c => ["listChannels", "fetchMessages"].includes(c.method)));
+  const missing = await no(rig, "settings", imported(FAQ), PAGE.refusal.cantRead(""));
+  assert.ok(!missing.calls.some(c => c.method === "fetchMessages"));
+  const post = rig.addHistory(RULES, "## Guests\nMeet outside.\n## Lanterns\nBring your own.", { user: ADA });
+  await done(rig, "settings", imported(RULES), PAGE.done.imported(2, 1, "rules"));
+  assert.deepEqual(notes(rig).map(n => [n.title, n.source_message]), [["Guests", post.id], ["Lanterns", post.id]]);
+  assert.deepEqual(savedSettings(rig, "helpdesk").syncChannels, [RULES]);
+  rig.history.set(RULES, [{ ...post, content: "## Guests\nMeet at the east gate.\n## Lanterns\nBring your own." }]);
+  await done(rig, "settings", { action: "reread", synced: RULES }, PAGE.done.reimported(1, 0, 0, "rules"));
+  assert.equal(notes(rig)[0]!.body, "Meet at the east gate.");
+  const kept = notes(rig);
+  await done(rig, "settings", { action: "unsync", synced: RULES }, PAGE.done.unsynced);
+  assert.deepEqual((await read(rig, "overview")).synced, []);
+  assert.deepEqual(notes(rig), kept);
+  for (const action of ["reread", "unsync"]) await no(rig, "settings", { action, synced: RULES }, PAGE.refusal.notSynced);
+});
+
+test("every action gives short plain sentences and none opens a DM, sends a DM, kicks or bans", options, () => {
+  assert.deepEqual([...new Set(seen.map(s => s.name))].sort(), ["add", "note", "question", "settings"]);
+  for (const { run, name } of seen) {
+    const words = run.outcome.ok ? doneOf(run) : refusalOf(run);
+    assert.ok(words.length <= 200 && words.endsWith("."), words);
+    assert.doesNotMatch(words, /<[@#]|<t:|<\/|\d{15,}|(?:^|[.!?])\s*\./);
+    assert.deepEqual(run.calls.filter(c => /^(dm|openDm|createDm|kick|ban)$/i.test(c.method)), [], name);
+    for (const action of run.actions) {
+      if (action.type === "send") assert.equal(action.channel, HELP, name);
+      if (action.type === "discord") assert.doesNotMatch(action.note, /\bDM(?:ed)?\b|\bkicked\b|\bbanned\b/i, name);
+    }
+  }
+});
