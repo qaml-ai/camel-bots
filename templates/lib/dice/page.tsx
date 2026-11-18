@@ -17,7 +17,7 @@ export default (
           columns={[{ key: "name", label: "Name" }, { key: "dice", label: "Roll" }, { key: "note", label: "Note" }]}
           empty="No saved rolls yet. Add the server's usual rolls just below, like fireball for 8d6." />
         <Section title="Add or change saved rolls" fold>
-          <Form action={bot.method("dice_save")} submit="Save rolls">
+          <Form action={bot.method("dice_save")} args={{ version: bot.data("dice_overview").saved_version }} submit="Save rolls">
             <FieldList name="dice_rolls" label="Rolls" add="Add a roll" max={25} default={bot.data("dice_overview").saved}
               hint="A name is one word, like fireball or sneak-attack. A roll is like 8d6, 2d6+3, 4d6kh3 (keep the best 3) or adv (the better of two d20s).">
               <Field name="name" label="Name" type="text" required max={24} />

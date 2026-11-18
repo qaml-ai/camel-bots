@@ -6,7 +6,7 @@ import type { Ctx } from "camel-bots";
 import { V8Exec, v8ExecBinary } from "../src/runtime/index.ts";
 import { components, IDS, lastMessage, TemplateRig, type Run } from "./template-harness.ts";
 import { bo, cy } from "./templates-games-rig.ts";
-import { DAY, NOTHING, NO_PLAYERS, NO_ROLLS, diceFiles, diceRig, done, kvOf, kvRows, ok, putKv, read, reply, type List, type Overview, type RollRow } from "./templates-dice-page-rig.ts";
+import { DAY, NOTHING, NO_PLAYERS, NO_ROLLS, diceFiles, diceRig, done, kvOf, kvRows, ok, putKv, read, reply, savedVersionOf, type List, type Overview, type RollRow } from "./templates-dice-page-rig.ts";
 import { fitText, type Core, type PageCaller } from "../templates/lib/core/index.ts";
 import { COPY, PAGE } from "../templates/lib/dice/copy.ts";
 import { dashboardUi } from "../templates/lib/dice/dashboard.ts";
@@ -20,8 +20,11 @@ const options = { skip, timeout: 300_000 };
 const LIST = "/rolls";
 const words: string[] = [];
 const method = (rig: TemplateRig, name: string, args: Record<string, unknown> = {}) => rig.pageAs("owner", "method", `dice_${name}`, args);
+/** Save as the page does: the list, and the version it read. */
+const save = async (rig: TemplateRig, rows: unknown[], who: "owner" | "manager" = "owner") =>
+  rig.pageAs(who, "method", "dice_save", { dice_rolls: rows, version: await savedVersionOf(rig) });
 const saved = async (rig: TemplateRig, rows: unknown[]) => {
-  const text = done(rig, "save", await method(rig, "save", { dice_rolls: rows }));
+  const text = done(rig, "save", await save(rig, rows));
   words.push(text);
   return text;
 };
@@ -81,7 +84,7 @@ test("saving normalises names and notation, cleans notes, keeps unchanged author
     assert.ok(first.every(row => row.by === IDS.ada && row.at > 0));
     assert.ok(first.slice(1).every(row => !("note" in row)));
     // A different editor cannot take credit for an unchanged row, even when the list moves.
-    const manager = await rig.pageAs("manager", "method", "dice_save", { dice_rolls: [...rows].reverse() });
+    const manager = await save(rig, [...rows].reverse(), "manager");
     words.push(done(rig, "save", manager));
     assert.deepEqual(await readSaved(kvOf(rig), IDS.guildA), [...first].reverse());
     assert.match(reply(await rig.command("fun roll", { dice: "__init__" })).content, /\*\*\\_\\_init\\_\\_\*\*/);
@@ -106,7 +109,7 @@ test("every save and try refusal uses its full words and leaves the saved list u
       [Array.from({ length: 26 }, (_, i) => ({ name: `roll-${i}`, dice: "d6" })), PAGE.tooManySaved],
     ];
     for (const [dice_rolls, text] of bad) {
-      refused(await method(rig, "save", { dice_rolls }), text);
+      refused(await save(rig, dice_rolls), text);
       assert.deepEqual(kvRows(rig), before, text);
     }
     // A name-shaped word that isn't saved, words that are neither, and too many dice.
@@ -118,6 +121,28 @@ test("every save and try refusal uses its full words and leaves the saved list u
     const invalid = await rig.pageAs("owner", "data", "dice_rolls", { show: "nope" });
     assert.deepEqual([invalid.outcome.ok, invalid.outcome.reason, invalid.calls, invalid.sql], [false, "request", [], []]);
     assert.deepEqual(kvRows(rig), before);
+  } finally { rig.close(); }
+});
+
+test("two saves from the same opened page: the first saves, the second is refused and drops nothing (security lens B, L4)", options, async () => {
+  const rig = await diceRig(undefined, undefined, pool);
+  try {
+    await saved(rig, [{ name: "fireball", dice: "8d6" }]);
+    // Two managers open the page: both read the same version, and the overview says it.
+    const opened = (await read<Overview>(rig, "overview")).saved_version;
+    assert.equal(opened, await savedVersionOf(rig));
+    const first = await rig.pageAs("owner", "method", "dice_save", { dice_rolls: [{ name: "fireball", dice: "8d6" }, { name: "smite", dice: "2d8" }], version: opened });
+    words.push(done(rig, "save", first));
+    const after = kvRows(rig);
+    const second = await rig.pageAs("manager", "method", "dice_save", { dice_rolls: [{ name: "fireball", dice: "6d6" }], version: opened });
+    refused(second, PAGE.savedChanged);
+    assert.deepEqual(kvRows(rig), after);
+    assert.deepEqual((await readSaved(kvOf(rig), IDS.guildA)).map(row => row.name), ["fireball", "smite"]);
+    // Reloaded, the same save goes through.
+    const reloaded = (await read<Overview>(rig, "overview")).saved_version;
+    assert.notEqual(reloaded, opened);
+    words.push(done(rig, "save", await rig.pageAs("manager", "method", "dice_save", { dice_rolls: [{ name: "fireball", dice: "6d6" }], version: reloaded })));
+    assert.deepEqual((await readSaved(kvOf(rig), IDS.guildA)).map(row => [row.name, row.dice]), [["fireball", "6d6"]]);
   } finally { rig.close(); }
 });
 
@@ -177,7 +202,8 @@ test("Clear removes only this server's history and counters, keeps saved rolls, 
     words.push(text);
     assert.equal(text, PAGE.cleared);
     assert.deepEqual(await read(rig, "rolls"), NO_ROLLS); assert.deepEqual(await read(rig, "people"), NO_PLAYERS);
-    assert.deepEqual(await read<Overview>(rig, "overview"), { ...NOTHING, saved_count: 1, saved: [{ name: "fireball", dice: "8d6" }], saved_rows: [{ id: "fireball", name: "fireball", dice: "8d6" }] });
+    assert.deepEqual(await read<Overview>(rig, "overview"), { ...NOTHING, saved_count: 1, saved: [{ name: "fireball", dice: "8d6" }],
+      saved_rows: [{ id: "fireball", name: "fireball", dice: "8d6" }], saved_version: await savedVersionOf(rig) });
     assert.deepEqual(kvRows(rig).map(row => row.key), [`dice:saved:${IDS.guildA}`]);
     ok(await rig.command("fun roll"));
     assert.deepEqual((await readLog(kvOf(rig), IDS.guildA)).map(entry => entry.i), [0]);
