@@ -14,16 +14,12 @@ export async function redrawPicture(input: Uint8Array): Promise<RedrawnPicture> 
     const metadata = await sharp(bytes, options).metadata();
     if (!metadata.width || !metadata.height) throw new PictureError("corrupt");
     if (metadata.width * (metadata.pageHeight ?? metadata.height) > PICTURE_LIMITS.pixels) throw new PictureError("pixels");
-    const format = metadata.hasAlpha ? "png" : "jpg";
     for (const side of [2048, 1600, 1280]) {
-      const image = sharp(bytes, options).rotate().resize({ width: side, height: side, fit: "inside", withoutEnlargement: true });
+      const image = sharp(bytes, options).rotate().resize({ width: side, height: side, fit: "inside", withoutEnlargement: true })
+        .flatten({ background: "#2b2d31" });
       // sharp strips EXIF, XMP, ICC and other metadata unless explicitly told to keep it.
-      const { data, info } = await (format === "png" ? image.png({ compressionLevel: 9 }) : image.jpeg({ quality: 86, mozjpeg: true })).toBuffer({ resolveWithObject: true });
-      if (data.length <= PICTURE_LIMITS.outputBytes) return { bytes: data, width: info.width, height: info.height, format };
-      if (format === "png") {
-        const palette = await sharp(data).png({ palette: true, quality: 86 }).toBuffer();
-        if (palette.length <= PICTURE_LIMITS.outputBytes) return { bytes: palette, width: info.width, height: info.height, format };
-      }
+      const { data, info } = await image.jpeg({ quality: 86, mozjpeg: true }).toBuffer({ resolveWithObject: true });
+      if (data.length <= PICTURE_LIMITS.outputBytes) return { bytes: data, width: info.width, height: info.height, format: "jpg" };
     }
     throw new PictureError("output");
   } catch (error) {

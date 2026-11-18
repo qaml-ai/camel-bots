@@ -12,6 +12,7 @@ import { nodeListener } from "../src/discord/http.ts";
 
 test("refusals keep the spec's words", () => {
   assert.equal(PICTURE_WORDS.type, "Use a PNG, JPG, WebP or GIF picture.");
+  assert.equal(PICTURE_WORDS.pixels, "Use a picture of at most 4096 by 4096 pixels.");
   assert.equal(PICTURE_WORDS.busy, "Lots of uploads right now. Try again in a moment.");
   assert.equal(PICTURE_WORDS.scan, "Couldn't check this picture. Try again in a few minutes.");
   assert.equal(PICTURE_WORDS.refused, "This picture can't be used here.");
@@ -51,9 +52,9 @@ test("picture ids and object keys separate live and preview scopes", () => {
   const ids = Array.from({ length: 100 }, newPictureId);
   assert.equal(new Set(ids).size, 100);
   assert.ok(ids.every(id => PICTURE_ID.test(id)));
-  const row = { id: ids[0], bot_id: "bot", guild_id: "server", format: "png" as const, preview: false };
-  assert.equal(pictureKey(row), `p/bot/server/${row.id}.png`);
-  assert.equal(pictureKey({ ...row, preview: true }), `pv/bot/server/${row.id}.png`);
+  const row = { id: ids[0], bot_id: "bot", guild_id: "server", format: "jpg" as const, preview: false };
+  assert.equal(pictureKey(row), `p/bot/server/${row.id}.jpg`);
+  assert.equal(pictureKey({ ...row, preview: true }), `pv/bot/server/${row.id}.jpg`);
 });
 
 test("HTTP body overflow returns the route's JSON refusal before dispatch", async () => {
@@ -79,13 +80,13 @@ test("private S3 GET links last ten minutes and use the bucket's own host", asyn
   const client = new S3Client({ region: "us-west-2", credentials: { accessKeyId: "test-access", secretAccessKey: "test-secret" } });
   try {
     const store = new S3ObjectStore(client, { bucket: "camel-bots-pictures-test" });
-    const url = new URL(await store.signedGet("p/bot/guild/pic_test.png", "image/png", 600));
+    const url = new URL(await store.signedGet("p/bot/guild/pic_test.jpg", "image/jpeg", 600));
     assert.equal(url.protocol, "https:");
     assert.equal(url.host, "camel-bots-pictures-test.s3.us-west-2.amazonaws.com");
-    assert.equal(url.pathname, "/p/bot/guild/pic_test.png");
+    assert.equal(url.pathname, "/p/bot/guild/pic_test.jpg");
     assert.equal(url.searchParams.get("X-Amz-Expires"), "600");
     assert.match(url.searchParams.get("X-Amz-Credential")!, /\/us-west-2\/s3\/aws4_request$/);
-    assert.equal(url.searchParams.get("response-content-type"), "image/png");
+    assert.equal(url.searchParams.get("response-content-type"), "image/jpeg");
     assert.equal(url.searchParams.get("response-content-disposition"), "inline");
     assert.match(url.searchParams.get("X-Amz-Signature")!, /^[a-f0-9]{64}$/);
     assert.equal(url.searchParams.get("X-Amz-SignedHeaders"), "host");

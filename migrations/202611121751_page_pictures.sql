@@ -9,7 +9,7 @@ create table page_pictures (
   bytes integer not null check (bytes > 0 and bytes <= 2097152),
   width integer not null check (width > 0 and width <= 2048),
   height integer not null check (height > 0 and height <= 2048),
-  format text not null check (format in ('jpg', 'png')),
+  format text not null check (format = 'jpg'),
   sha256 text not null check (sha256 ~ '^[a-f0-9]{64}$'),
   moderation_id text not null,
   moderation_model text not null,
@@ -32,16 +32,21 @@ create index page_pictures_cleanup on page_pictures (detached_at) where detached
 -- The same installation rule as configGuild (src/app/bot-config.ts). Keep the time here, since a deleted binding
 -- has no tombstone and an app's updated_at also changes for unrelated gateway updates. No sweep-time approximation.
 create function page_pictures_presence(wanted_bot text, wanted_guild text) returns void language sql as $$
-  update page_pictures p set detached_at = case when
-    exists (select 1 from app_bots o where o.bot = p.bot_id) and exists (
-      select 1 from discord_bindings b join discord_bots d on d.bot = b.bot
-      left join discord_guilds g on g.guild = b.guild and d.app is null
-      left join app_guilds a on a.guild = b.guild and a.app = d.app
-      where b.bot = p.bot_id and b.guild = p.guild_id
-        and coalesce(case when d.app is null then g.installed else a.installed end, true)
-    ) then null else coalesce(p.detached_at, now()) end
-  where not p.preview and (wanted_bot is null or p.bot_id = wanted_bot)
-    and (wanted_guild is null or p.guild_id = wanted_guild);
+  with wanted as (
+    select p.id, case when
+      exists (select 1 from app_bots o where o.bot = p.bot_id) and exists (
+        select 1 from discord_bindings b join discord_bots d on d.bot = b.bot
+        left join discord_guilds g on g.guild = b.guild and d.app is null
+        left join app_guilds a on a.guild = b.guild and a.app = d.app
+        where b.bot = p.bot_id and b.guild = p.guild_id
+          and coalesce(case when d.app is null then g.installed else a.installed end, true)
+      ) then null else coalesce(p.detached_at, now()) end as detached_at
+    from page_pictures p
+    where not p.preview and (wanted_bot is null or p.bot_id = wanted_bot)
+      and (wanted_guild is null or p.guild_id = wanted_guild)
+  )
+  update page_pictures p set detached_at = wanted.detached_at from wanted
+  where p.id = wanted.id and p.detached_at is distinct from wanted.detached_at;
 $$;
 
 create function page_pictures_presence_changed() returns trigger language plpgsql as $$

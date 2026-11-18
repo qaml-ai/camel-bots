@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { attachPictures } from "../src/discord/pictures.ts";
+import { attachPictures, PictureReads, PICTURE_READ_WARNING } from "../src/discord/pictures.ts";
 import { toDiscordMessage } from "../src/discord/validate.ts";
 import type { OutgoingMessage } from "../src/types.ts";
 
@@ -30,15 +30,27 @@ test("the picture hook resolves icons and media without depending on embed valid
   const bytes = new Uint8Array([1, 2, 3]);
   const pictures = { read: async (where: typeof scope, wanted: unknown) => {
     assert.deepEqual(where, scope); reads.push(wanted);
-    return wanted === id ? { row: { format: "png" }, bytes } : null;
+    return wanted === id ? { row: { format: "jpg" }, bytes } : null;
   } } as Parameters<typeof attachPictures>[1];
   const message = { embeds: [{ image: { url: id }, thumbnail: { url: gone },
     author: { name: "Author", icon_url: id }, footer: { text: "Footer", iconUrl: id } }, { image: { url: "" } }] };
   const attached = await attachPictures(message, pictures, scope, line => warnings.push(line));
-  const url = `attachment://${id}.png`;
+  const url = `attachment://${id}.jpg`;
   assert.deepEqual(attached, { embeds: [{ image: { url }, author: { name: "Author", icon_url: url },
-    footer: { text: "Footer", iconUrl: url } }], files: [{ name: `${id}.png`, data: bytes, contentType: "image/png" }] });
+    footer: { text: "Footer", iconUrl: url } }], files: [{ name: `${id}.jpg`, data: bytes, contentType: "image/jpeg" }] });
   assert.deepEqual(reads, [id, gone]);
   assert.deepEqual(warnings, ["A picture was removed."]);
   assert.equal(message.embeds[0].author!.icon_url, id);
+});
+
+test("missing ids consume the event budget too; repeated slots within a message read once", async () => {
+  const budget = new PictureReads(), warnings: string[] = [], read: unknown[] = [];
+  const id = "pic_" + "a".repeat(26);
+  const pictures = { read: async (_scope: unknown, id: unknown) => { read.push(id); return null; } };
+  for (let i = 0; i < 11; i++) {
+    await attachPictures({ content: "Hello", embeds: [{ image: { url: id }, thumbnail: { url: id } }] },
+      pictures, scope, line => warnings.push(line), { reads: budget });
+  }
+  assert.equal(read.length, 10);
+  assert.equal(warnings.at(-1), PICTURE_READ_WARNING);
 });

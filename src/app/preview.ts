@@ -1,4 +1,4 @@
-import { attachPictures } from "../discord/pictures.ts";
+import { attachPictures, PictureReads } from "../discord/pictures.ts";
 import type { PagePictures } from "../api/page-pictures.ts";
 import { randomInt } from "node:crypto";
 import type {
@@ -157,6 +157,7 @@ export class RecordingDiscordHost implements DiscordHost {
   /** The files the bot attached, with their bytes, by the message they are on: kept after the event (keep). */
   private readonly attached: Array<{ message: PreviewMessage; files: Array<{ name: string; contentType: string; data: Uint8Array }> }> = [];
   private readonly pictures?: Pick<PagePictures, "read">;
+  private readonly pictureReads = new PictureReads();
   private readonly event: BotEvent;
   private readonly copy: ServerCopy | null;
   private readonly grant: string | undefined;
@@ -285,10 +286,12 @@ export class RecordingDiscordHost implements DiscordHost {
   private saidSplit = false;
 
   /** `line`: a DM's name line, as live: content past what it leaves is shortened (with a warning), a layout refused. */
-  private async message(message: OutgoingMessage | string, ephemeral: boolean, line: string | null = null, edit = false): Promise<PreviewMessage> {
+  private async message(message: OutgoingMessage | string, ephemeral: boolean, line: string | null = null, edit = false,
+    channel: Snowflake | null = null): Promise<PreviewMessage> {
     let payload;
     try {
-      message = await attachPictures(message, this.pictures, { bot: this.event.bot, guild: this.event.guild ?? "", preview: true }, this.warn);
+      message = await attachPictures(message, this.pictures, { bot: this.event.bot, guild: this.event.guild ?? "", preview: true }, this.warn,
+        { targetGuild: this.pictureGuild(channel), reads: this.pictureReads });
       payload = toDiscordMessage(message, { bot: this.event.bot, allowEphemeral: ephemeral, edit, warn: this.warn, modals: new Set(Object.keys(this.manifest.modals ?? {})), serverModals: this.serverModals, ...(line ? { line } : {}), ...(this.ownApp ? { ownApp: true } : {}) }); }
     catch (error) { throw error instanceof ValidationError ? new HostError(`invalid message: ${error.message}`) : error; }
     const written = asWritten(payload);
@@ -305,6 +308,12 @@ export class RecordingDiscordHost implements DiscordHost {
     }
     if (payload.files?.length) this.attached.push({ message: written, files: payload.files });
     return written;
+  }
+
+  private pictureGuild(channel: Snowflake | null): Snowflake | null {
+    if (channel === null || channel === this.event.channel || this.types.has(channel)) return this.event.guild;
+    if (this.copyIds.has(channel)) return this.copy!.guild;
+    return null;
   }
 
   /** Keep the files the bot attached (their bytes, where the panel can show them): each file's meta gets its URL. */
@@ -368,7 +377,7 @@ export class RecordingDiscordHost implements DiscordHost {
     }
     const id = fakeId();
     this.responded = true;
-    const written = await this.message(message, this.event.kind !== "message");
+    const written = await this.message(message, this.event.kind !== "message", null, false, this.event.channel);
     // An ephemeral command's response is private, whatever the reply says (the edge deferred it privately).
     if ((this.event.kind === "command" || this.event.kind === "interaction") && this.event.interaction.ephemeral) written.ephemeral = true;
     // A reply goes to the event's channel: said when that's not one of the test channels (a thread the bot made).
@@ -396,7 +405,7 @@ export class RecordingDiscordHost implements DiscordHost {
       if (this.event.kind === "message" || this.event.kind === "reaction" || this.event.kind === "messageEdited" || this.event.kind === "boost" || this.event.kind === "speech") return { id: await this.dmInstead("ctx.discord.send", asked.message) };
     }
     const id = fakeId();
-    this.actions.push({ type: "send", id, channel: target, message: await this.message(message, false), ...await this.warning(target) });
+    this.actions.push({ type: "send", id, channel: target, message: await this.message(message, false, null, false, target), ...await this.warning(target) });
     return { id };
   }
 
@@ -405,7 +414,7 @@ export class RecordingDiscordHost implements DiscordHost {
     const target = this.channel(channel);
     if (!this.componentMessage(target, messageId) && inUserContext(this.event)) throw new HostError(`edit: ${USER_CONTEXT_ONLY}`);
     if (!await this.own(target, messageId)) throw new HostError("a bot can only edit its own messages");
-    const written = await this.message(message, false, null, true);
+    const written = await this.message(message, false, null, true, target);
     if (!written.layout && await this.isLayout(messageId)) {
       throw new HostError("Discord refuses this edit: that message is a layout (sent with `layout`, or edited into one), and a layout message can't go back to content and embeds. Edit it with `layout` too");
     }
@@ -482,12 +491,12 @@ export class RecordingDiscordHost implements DiscordHost {
       if (!ownerDm) requireCapability(this.manifest, "messages", "dm");
     }
     const who = this.person(snowflake(user, "user"));
-    const written = await this.message(message, false, this.dmLine);
     if (ownerDm) {
       const last = this.ownerDms.get(user);
       if (last !== undefined && last > Date.now() - 600_000) throw new HostError("the owner was already DMed in the last 10 minutes; try again later");
       this.ownerDms.set(user, Date.now());
     }
+    const written = await this.message(message, false, this.dmLine);
     const id = fakeId();
     this.note(`Sent ${who} a DM${written.content ? `: “${written.content.length > 200 ? `${written.content.slice(0, 200)}…` : written.content}”` : ""}`, { id, ...(written.files?.some(file => file.name.startsWith("pic_")) ? { message: written } : {}) });
     return { id };

@@ -54,8 +54,8 @@ import { READ_TOKEN_EXCLUDED, type OpsReadTokens } from "../ops/read-tokens.ts";
 import { OPENAI_APPS_CHALLENGE } from "./apps-challenge.ts";
 import { managesGuild } from "./signup-context.ts";
 import type { GuildAccess } from "./guild-access.ts";
-import type { PagePictures, PictureScope } from "./page-pictures.ts";
-import { pictureContentType, PICTURE_WORDS } from "../runtime/picture.ts";
+import { logPictureRefusal, type PagePictures, type PictureScope } from "./page-pictures.ts";
+import { readPictureUpload } from "./picture-upload.ts";
 import { TERMS_VERSION } from "../shared/legal.ts";
 import * as S from "./schemas.ts";
 import { TIPS_STOP_PATH, helloChannelOf, tipsUserOf, type FirstUsers } from "./first-users.ts";
@@ -1345,15 +1345,23 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
     if (scope.preview) {
       if (await bots.pagePictureGuild(session.user.id, scope.bot) !== scope.guild) throw notFound("Choose the test server");
     } else {
-      // The same owner/manager installation check used by the role picker, including link-added servers.
+      // Picker membership plus open, unblocked page rights for non-owners.
       await guildAccess().pictureAccess(session, scope.guild, scope.bot);
     }
   };
   route("POST", "/api/servers/:guild/bots/:bot/pictures", async (request, params, context) => {
-    const session = signedIn(context), pictures = picturesOn(), scope = pictureScope(request, params);
-    await authorizePictures(session, scope);
-    if (!pictureContentType(request.headers.get("content-type"))) throw new ApiError(400, "picture_type", PICTURE_WORDS.type);
-    return json(await pictures.upload(scope, session.user.id, new Uint8Array(await request.arrayBuffer()), () => authorizePictures(session, scope)));
+    let user: string | null = null;
+    const initial = { bot: params.bot, guild: params.guild, preview: new URL(request.url).searchParams.get("preview") === "true" };
+    const allowed = await (async () => {
+      try {
+        const session = signedIn(context); user = session.user.id;
+        const pictures = picturesOn(), scope = pictureScope(request, params);
+        await authorizePictures(session, scope);
+        return { session, pictures, scope };
+      } catch (error) { logPictureRefusal(initial, user, error); throw error; }
+    })();
+    const { session, pictures, scope } = allowed;
+    return json(await pictures.upload(scope, session.user.id, () => readPictureUpload(request), () => authorizePictures(session, scope)));
   });
   route("GET", "/api/servers/:guild/bots/:bot/pictures", async (request, params, context) => {
     const session = signedIn(context), pictures = picturesOn(), scope = pictureScope(request, params);

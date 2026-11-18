@@ -13,10 +13,11 @@ import { ApiError, notFound } from "./http.ts";
 export const PICTURE_ID = /^pic_[a-z2-7]{26}$/;
 export const PICTURE_QUOTAS = Object.freeze({ count: 50, bytes: 100 * 1024 * 1024, hour: 30 });
 export const PICTURE_RETENTION_MS = 30 * 24 * 3600_000;
+export const PICTURE_REMOVAL_RETENTION_MS = 90 * 24 * 3600_000;
 export const PICTURE_URL_SECONDS = 600;
 export type PictureScope = { bot: string; guild: string; preview: boolean };
 export type PictureRow = { id: string; bot_id: string; guild_id: string; preview: boolean; uploader: string;
-  bytes: number; width: number; height: number; format: "jpg" | "png"; sha256: string; created_at: Date;
+  bytes: number; width: number; height: number; format: "jpg"; sha256: string; created_at: Date;
   moderation_id: string; moderation_model: string; moderation_sexual: string; moderation_result: PictureModeration;
   removed_at: Date | null; removed_by: string | null; removed_reason: string | null; detached_at: Date | null };
 
@@ -26,8 +27,13 @@ export async function scanPicture(bytes: Uint8Array, scanner = new PictureScanne
   if (result.status === "unavailable" && result.timeoutMs !== undefined) {
     limitHit("picture_scan", context?.bot ?? null, context?.user ?? null, result.timeoutMs);
   }
-  if (result.status === "refused") throw new ApiError(400, "picture_refused", PICTURE_WORDS.refused);
-  if (result.status !== "ok") throw new ApiError(503, "picture_check_unavailable", PICTURE_WORDS.scan);
+  if (result.status === "refused") throw Object.assign(new ApiError(400, "picture_refused", PICTURE_WORDS.refused), {
+    moderation_id: result.moderation.id, moderation_sexual: result.moderation.category_scores.sexual,
+  });
+  if (result.status === "unavailable") throw Object.assign(new ApiError(503, "picture_check_unavailable", PICTURE_WORDS.scan), {
+    reason: result.timeoutMs === undefined ? "picture_check_unavailable" : "picture_scan_timeout",
+    moderation_id: null, moderation_sexual: null,
+  });
   return result.moderation;
 }
 
@@ -71,6 +77,15 @@ export function pictureFailure(error: unknown, bot: string | null, user: string 
     `picture_${error.code}`, error.message);
 }
 
+/** Every refusal, without rate suppression or the error's text (which may contain a URL). */
+export function logPictureRefusal(scope: PictureScope, user: string | null, error: unknown): void {
+  const detail = error as { reason?: string; moderation_id?: string | null; moderation_sexual?: number | null } | null;
+  console.log(JSON.stringify({ type: "picture_refused", ...scope, user,
+    reason: error instanceof ApiError ? detail?.reason ?? error.code : error instanceof PictureError ? `picture_${error.code}` : "picture_failed",
+    ...(detail?.moderation_id !== undefined ? { moderation_id: detail.moderation_id, moderation_sexual: detail.moderation_sexual } : {}),
+  }));
+}
+
 type PictureOptions = {
   db: Db; objects: ObjectStore; host: string;
   sign: (key: string, contentType: string, expiresIn: number) => Promise<string>;
@@ -91,32 +106,52 @@ export class PagePictures {
   }
 
   private async quota(sql: Pick<Sql, "query">, scope: PictureScope, user: string, bytes: number) {
-    const { rows: [counts] } = await sql.query<{ count: number; bytes: number; hour: number; name: string }>(`
+    const { rows: [counts] } = await sql.query<{ count: number; bytes: number; name: string }>(`
       select (select count(*)::int from page_pictures where bot_id = $1 and preview = $3
         and guild_id = $2 and removed_at is null) as count,
         (select coalesce(sum(bytes), 0)::bigint from page_pictures where bot_id = $1 and preview = $3
         and guild_id = $2 and removed_at is null) as bytes,
-        (select count(*)::int from page_pictures where uploader = $4 and created_at > now() - interval '1 hour') as hour,
-        coalesce((select name from discord_bots where bot = $1), $1) as name`, [scope.bot, scope.guild, scope.preview, user]);
+        coalesce((select name from discord_bots where bot = $1), $1) as name`, [scope.bot, scope.guild, scope.preview]);
     if (counts.count >= PICTURE_QUOTAS.count || Number(counts.bytes) + bytes > PICTURE_QUOTAS.bytes) {
       const count = counts.count >= PICTURE_QUOTAS.count;
       limitHit(scope.preview ? "pictures_preview" : count ? "pictures_server_count" : "pictures_server_bytes", scope.bot, user,
         count ? PICTURE_QUOTAS.count : PICTURE_QUOTAS.bytes);
-      throw new ApiError(429, "pictures_server_limit", `This server has 50 pictures for ${counts.name}. Remove one first.`);
+      throw new ApiError(429, "pictures_server_limit", count ? `This server has 50 pictures for ${counts.name}. Remove one first.`
+        : `This server's pictures for ${counts.name} use 100 MB. Remove one first.`);
     }
-    if (counts.hour >= PICTURE_QUOTAS.hour) {
+  }
+
+  private async takeAttempt(user: string): Promise<void> {
+    const taken = await transaction(this.db, async sql => {
+      await sql.query("select pg_advisory_xact_lock(hashtext($1))", [`pictures:user:${user}`]);
+      const { rows: [counts] } = await sql.query<{ count: number }>(`select count(*)::int as count from page_picture_attempts
+        where uploader = $1 and attempted_at > clock_timestamp() - interval '1 hour'`, [user]);
+      if (counts.count >= PICTURE_QUOTAS.hour) return false;
+      await sql.query("insert into page_picture_attempts (uploader) values ($1)", [user]);
+      return true;
+    });
+    if (!taken) {
       limitHit("pictures_person_hour", null, user, PICTURE_QUOTAS.hour);
       throw new ApiError(429, "pictures_hour_limit", "You've uploaded a lot of pictures. Try again in an hour.", undefined, 3600);
     }
   }
 
-  /** The route authorizes before buffering, and again after decoding/scanning through `authorize`. */
-  async upload(scope: PictureScope, user: string, input: Uint8Array, authorize: () => Promise<void>): Promise<{ id: string; width: number; height: number; url: string }> {
+  /** Charge before reading/checking the body. Commit the attempt even when decoding, scanning or storage fails. */
+  async upload(scope: PictureScope, user: string, input: Uint8Array | (() => Promise<Uint8Array>), authorize: () => Promise<void>): Promise<{ id: string; width: number; height: number; url: string }> {
+    try {
+      await this.takeAttempt(user);
+      return await this.store(scope, user, typeof input === "function" ? await input() : input, authorize);
+    } catch (error) {
+      logPictureRefusal(scope, user, error);
+      pictureFailure(error, scope.bot, user);
+    }
+  }
+
+  private async store(scope: PictureScope, user: string, input: Uint8Array, authorize: () => Promise<void>) {
     const { db, objects } = this.options;
-    try { checkPictureInput(input); } catch (error) { pictureFailure(error, scope.bot, user); }
+    checkPictureInput(input);
     await this.quota(db, scope, user, 0);
-    let picture: RedrawnPicture;
-    try { picture = await this.options.redraw(input); } catch (error) { pictureFailure(error, scope.bot, user); }
+    const picture = await this.options.redraw(input);
     const sha256 = createHash("sha256").update(picture.bytes).digest("hex");
     const moderation = await scanPicture(picture.bytes, this.scanner, { bot: scope.bot, user });
     await authorize();
@@ -124,11 +159,12 @@ export class PagePictures {
     const row = { id, bot_id: scope.bot, guild_id: scope.guild, preview: scope.preview, format: picture.format };
     const key = pictureKey(row);
     // Sign before storing: a broken signing configuration must not leave an upload the caller cannot use.
-    const url = await this.options.sign(key, picture.format === "png" ? "image/png" : "image/jpeg", PICTURE_URL_SECONDS);
-    let put = false;
+    const url = await this.options.sign(key, "image/jpeg", PICTURE_URL_SECONDS);
     try {
+      // Storage can take seconds. Put before taking any transaction locks; a refused insert removes it below.
+      await objects.put(key, picture.bytes);
       await transaction(db, async sql => {
-        // All nodes take these in the same order. Removed rows still count against the person's rolling hour.
+        // All nodes take these in the same order. The attempt was already committed before the redraw.
         await sql.query("select pg_advisory_xact_lock(hashtext($1))", [`pictures:user:${user}`]);
         await sql.query("select pg_advisory_xact_lock(hashtext($1))", [`pictures:scope:${scope.bot}:${scope.preview}:${scope.guild}`]);
         if (!(await sql.query("select 1 from app_bots where bot = $1 for key share", [scope.bot])).rowCount) throw notFound("No such bot");
@@ -142,8 +178,6 @@ export class PagePictures {
           if (!(await configGuilds(sql, scope.bot, true)).some(guild => guild.id === scope.guild)) throw notFound("No such bot in that server");
         }
         await this.quota(sql, scope, user, picture.bytes.byteLength);
-        put = true;
-        await objects.put(key, picture.bytes);
         await sql.query(`insert into page_pictures (id, bot_id, guild_id, preview, uploader, bytes, width, height, format, sha256,
           moderation_id, moderation_model, moderation_sexual, moderation_result)
           values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)`, [id, scope.bot, scope.guild, scope.preview, user,
@@ -153,7 +187,7 @@ export class PagePictures {
       });
     } catch (error) {
       // A lost COMMIT acknowledgement is ambiguous: never destroy an object whose row did commit.
-      if (put && !(await db.query("select 1 from page_pictures where id = $1", [id])).rowCount) await objects.delete(key);
+      if (!(await db.query("select 1 from page_pictures where id = $1", [id])).rowCount) await objects.delete(key);
       throw error;
     }
     await recordChange(db, scope.bot, user, "picture_uploaded", { id, guild: scope.guild, preview: scope.preview });
@@ -169,7 +203,7 @@ export class PagePictures {
   }
 
   private sign(row: PictureRow) {
-    return this.options.sign(pictureKey(row), row.format === "png" ? "image/png" : "image/jpeg", PICTURE_URL_SECONDS);
+    return this.options.sign(pictureKey(row), "image/jpeg", PICTURE_URL_SECONDS);
   }
 
   /**
@@ -190,8 +224,14 @@ export class PagePictures {
   async read(scope: PictureScope, id: unknown): Promise<{ row: PictureRow; bytes: Uint8Array } | null> {
     const row = await findPicture(this.options.db, scope, id);
     if (!row) return null;
-    const bytes = await this.options.objects.get(pictureKey(row));
-    return bytes ? { row, bytes } : null;
+    try {
+      const bytes = await this.options.objects.get(pictureKey(row));
+      return bytes ? { row, bytes } : null;
+    } catch (error) {
+      // S3 can hide missing keys behind AccessDenied when ListBucket is not yet applied.
+      if ((error as { name?: string })?.name === "AccessDenied") return null;
+      throw error;
+    }
   }
 
   /** The scoped manager removal. Takedown callers can use removeById after their own operator authorization. */
@@ -209,7 +249,7 @@ export class PagePictures {
       // Delete first. A failed delete leaves the row available for retry; no successful removal keeps an object.
       await objects.delete(pictureKey(row));
       await sql.query(`update page_pictures set removed_at = coalesce(removed_at, now()), removed_by = $2,
-        removed_reason = $3 where id = $1`, [id, user, reason]);
+        removed_reason = $3 where id = $1 and removed_at is null`, [id, user, reason]);
       return row;
     });
     if (!row.removed_at) await recordChange(db, row.bot_id, user, "picture_removed", { id, guild: row.guild_id, preview: row.preview });
@@ -219,17 +259,22 @@ export class PagePictures {
   async cleanup(now = new Date(), holds: () => boolean = () => true): Promise<number> {
     const { db, objects } = this.options;
     const cutoff = new Date(now.getTime() - PICTURE_RETENTION_MS);
+    const removedCutoff = new Date(now.getTime() - PICTURE_REMOVAL_RETENTION_MS);
+    if (!holds()) return 0;
+    await db.query("delete from page_picture_attempts where attempted_at <= $1", [new Date(now.getTime() - 3600_000)]);
     const { rows } = await db.query<{ id: string }>(`select id from page_pictures
-      where (preview and created_at <= $1) or (not preview and detached_at <= $1) order by id`, [cutoff]);
+      where removed_at <= $2 or (removed_at is null and ((preview and created_at <= $1)
+        or (not preview and detached_at <= $1))) order by id`, [cutoff, removedCutoff]);
     let deleted = 0;
     for (const { id } of rows) {
       if (!holds()) break;
       deleted += await transaction(db, async sql => {
         const { rows: [row] } = await sql.query<PictureRow>(`select * from page_pictures where id = $1
-          and ((preview and created_at <= $2) or (not preview and detached_at <= $2)) for update`, [id, cutoff]);
+          and (removed_at <= $3 or (removed_at is null and ((preview and created_at <= $2)
+            or (not preview and detached_at <= $2)))) for update`, [id, cutoff, removedCutoff]);
         if (!row || !holds()) return 0;
         // A rejoin that committed after the candidate read keeps its pictures.
-        if (!row.preview && (await sql.query("select 1 from app_bots where bot = $1", [row.bot_id])).rowCount
+        if (!row.removed_at && !row.preview && (await sql.query("select 1 from app_bots where bot = $1", [row.bot_id])).rowCount
           && await configGuild(sql, row.bot_id, row.guild_id)) {
           await sql.query("update page_pictures set detached_at = null where id = $1", [id]);
           return 0;
