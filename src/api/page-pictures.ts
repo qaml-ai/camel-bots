@@ -160,8 +160,9 @@ export class PagePictures {
     const key = pictureKey(row);
     // Sign before storing: a broken signing configuration must not leave an upload the caller cannot use.
     const url = await this.options.sign(key, "image/jpeg", PICTURE_URL_SECONDS);
-    let put = false;
     try {
+      // Storage can take seconds. Put before taking any transaction locks; a refused insert removes it below.
+      await objects.put(key, picture.bytes);
       await transaction(db, async sql => {
         // All nodes take these in the same order. The attempt was already committed before the redraw.
         await sql.query("select pg_advisory_xact_lock(hashtext($1))", [`pictures:user:${user}`]);
@@ -177,8 +178,6 @@ export class PagePictures {
           if (!(await configGuilds(sql, scope.bot, true)).some(guild => guild.id === scope.guild)) throw notFound("No such bot in that server");
         }
         await this.quota(sql, scope, user, picture.bytes.byteLength);
-        put = true;
-        await objects.put(key, picture.bytes);
         await sql.query(`insert into page_pictures (id, bot_id, guild_id, preview, uploader, bytes, width, height, format, sha256,
           moderation_id, moderation_model, moderation_sexual, moderation_result)
           values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)`, [id, scope.bot, scope.guild, scope.preview, user,
@@ -188,7 +187,7 @@ export class PagePictures {
       });
     } catch (error) {
       // A lost COMMIT acknowledgement is ambiguous: never destroy an object whose row did commit.
-      if (put && !(await db.query("select 1 from page_pictures where id = $1", [id])).rowCount) await objects.delete(key);
+      if (!(await db.query("select 1 from page_pictures where id = $1", [id])).rowCount) await objects.delete(key);
       throw error;
     }
     await recordChange(db, scope.bot, user, "picture_uploaded", { id, guild: scope.guild, preview: scope.preview });

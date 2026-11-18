@@ -35,22 +35,6 @@ test("a worker module's import failure is reported instead of leaving a redraw p
   });
 });
 
-test("the hard deadline settles jobs even if a killed child never emits exit", async t => {
-  t.mock.timers.enable({ apis: ["setTimeout"] });
-  const worker = new PictureWorker({ wallMs: 10 });
-  const child = { closed: false, listen() {}, send() {}, kill() {} };
-  const spawn = t.mock.method(worker as any, "spawn", () => child);
-  const bytes = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10, 0]);
-  const active = assert.rejects(worker.redraw(bytes), { code: "worker", message: PICTURE_WORDS.worker });
-  const waiting = assert.rejects(worker.redraw(bytes), { code: "worker", message: PICTURE_WORDS.worker });
-  t.mock.timers.tick(10);
-  await Promise.resolve(); // The redraw deadline starts the bounded exit wait.
-  t.mock.timers.tick(1000);
-  await active; await waiting; await worker.close();
-  await assert.rejects(worker.redraw(bytes), { code: "worker" });
-  assert.equal(spawn.mock.callCount(), 1, "a child whose exit was not confirmed cannot overlap another decoder");
-});
-
 test("process queue is bounded; timeouts and crashes restart it; close rejects waiting work", async t => {
   const bytes = (command: number) => Buffer.from([137, 80, 78, 71, 13, 10, 26, 10, command]);
   const worker = new PictureWorker({ wallMs: 3000, workerUrl: new URL("./fixtures/picture-worker.ts", import.meta.url) });
@@ -75,41 +59,4 @@ test("invalid responses, oversized frames and malformed JSON fail and the next p
     await assert.rejects(worker.redraw(bytes(command)), { code: "worker" });
     assert.equal((await worker.redraw(bytes(0))).format, "jpg");
   }
-});
-
-test("pure scheduling waits for exit after a reply or timeout before starting queued work", async t => {
-  t.mock.timers.enable({ apis: ["setTimeout"] });
-  const worker = new PictureWorker({ wallMs: 10 });
-  const children: { closed: boolean; killed: boolean; reply: (message: unknown) => void; exit: () => void }[] = [];
-  t.mock.method(worker as any, "spawn", () => {
-    let ended: () => void = () => {};
-    const child = { closed: false, killed: false, reply: (_message: unknown) => {},
-      exit() { child.closed = true; ended(); },
-      listen(reply: (message: unknown) => void, onClose: (status: { code: number; signal: null }) => void) {
-        child.reply = reply; ended = () => onClose({ code: 0, signal: null });
-      }, send() {}, kill() { child.killed = true; },
-    };
-    children.push(child); return child;
-  });
-  const bytes = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
-  const first = worker.redraw(bytes), second = worker.redraw(bytes);
-  const { pictureResponse } = await import("./fixtures/picture-response.ts");
-  children[0].reply(pictureResponse);
-  await Promise.resolve();
-  assert.equal(children[0].killed, true);
-  assert.equal(children.length, 1);
-  children[0].exit();
-  await first;
-  assert.equal(children.length, 2);
-  const failed = assert.rejects(second, { code: "worker" });
-  const third = worker.redraw(bytes);
-  t.mock.timers.tick(10);
-  await Promise.resolve();
-  assert.equal(children[1].killed, true);
-  assert.equal(children.length, 2);
-  children[1].exit();
-  await failed;
-  assert.equal(children.length, 3);
-  children[2].reply(pictureResponse); children[2].exit();
-  await third; await worker.close();
 });

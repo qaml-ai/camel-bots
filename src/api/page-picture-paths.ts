@@ -25,18 +25,18 @@ export function pagePicturePaths(trees: readonly PageTree[]): PagePicturePath[] 
       }
       if (prop && "row" in prop && row) return { name: row.name, path: [...row.path, ...prop.row] };
     };
-    const visit = (node: PageNode, row?: Binding, inWindow = false) => {
+    const visit = (node: PageNode, row?: Binding, depth = 0) => {
       if (node.t === "Window") return;
       const of = binding(node.p?.of, row);
       const shown = node.t === "Image" ? binding(node.p?.src, row) : node.t === "Message" ? of : undefined;
       if (shown) paths.push({ ...shown, message: node.t === "Message" });
-      for (const child of node.c ?? []) if (isPageNode(child)) visit(child, row, inWindow);
+      for (const child of node.c ?? []) if (isPageNode(child)) visit(child, row, depth);
       const item: Binding | undefined = of && { name: of.name, path: [...of.path, PAGE_EACH] };
-      if (node.row) visit(node.row, item, inWindow);
-      const opens = literal(node.p?.opens);
-      if (!inWindow && item && typeof opens === "string" && (node.t === "List" || node.t === "Table")) {
+      if (node.row) visit(node.row, item, depth);
+      const opens = literal(depth ? node.p?.opensOver : node.p?.opens);
+      if (depth < 2 && item && typeof opens === "string" && (node.t === "List" || node.t === "Table")) {
         const window = windows.get(opens);
-        if (window?.row) visit(window.row, item, true);
+        if (window?.row) visit(window.row, item, depth + 1);
       }
     };
     visit(tree.root);
