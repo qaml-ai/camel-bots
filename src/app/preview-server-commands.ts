@@ -2,13 +2,14 @@ import { mergeServerCommands, serverCommand } from "../discord/commands.ts";
 import { isDeepStrictEqual } from "node:util";
 import { transaction, type Db } from "../db.ts";
 import type { BotManifest } from "../types.ts";
-import { checkServerCommands, checkServerFormRemoval, checkServerForms, type ServerCommandSet } from "../discord/server-commands.ts";
+import { cleanServerCommandText, checkServerCommands, checkServerFormRemoval, checkServerForms, type ServerCommandSet } from "../discord/server-commands.ts";
 
 export type PreviewCommandWriter = (guild: string, kind: "commands" | "forms", value: unknown) => Promise<ServerCommandSet & { changed: boolean }>;
 
 /** Same validation as live; preview changes never spend a live rate budget or enter the Discord queue. */
 export function previewCommandChange(before: ServerCommandSet, kind: "commands" | "forms", value: unknown,
   manifest: Pick<BotManifest, "commands" | "modals">, bot: string): ServerCommandSet & { changed: boolean } {
+  value = cleanServerCommandText(value, kind === "commands" ? "Commands" : "Forms");
   if (isDeepStrictEqual(before[kind], value)) return { ...before, changed: false };
   const commands = kind === "commands" ? checkServerCommands(value, manifest, before.forms, bot) : before.commands;
   const forms = kind === "forms" ? checkServerForms(value, bot) : before.forms;

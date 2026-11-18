@@ -49,7 +49,6 @@
  * apps this node holds an `app:<id>` lease on, and hands off one it gives to another node (gateway-leases.ts).
  */
 
-import { syncOwnGuildCommands } from "./server-command-sync.ts";
 import type { BotEvent, MemberPresence, Snowflake } from "../types.ts";
 import { Intents, InteractionType, MessageFlags, ResponseType, type RawInteraction, type RawMessage } from "./api.ts";
 import { AppFlags, TOKEN_RESET_DETAIL, appIntents, appPresence, discordFailure, type AppClient, type AppGateway, type AppRecord, type CommandsProblem, type DiscordApps } from "./apps.ts";
@@ -564,10 +563,6 @@ export class AppGateways {
       if (!bot) return;
       if (await directory.bindJoined(bot.id, guild.id)) logAutoBound({ app, bot: bot.id, guild: guild.id, reason: "join" });
       await appGuildPlaced(db, app, guild.id);
-      if (directory.serverCommands) {
-        const { rest } = await this.#options.apps.client(app);
-        await syncOwnGuildCommands(rest, app, guild.id, directory);
-      }
     } catch (error) {
       this.#error(error);
     }
@@ -650,13 +645,12 @@ export class AppGateways {
           // registering its old ones with the same token, say) in their place.
           if (changed) log("app_commands_restored", { ...fields, bot: bot.id, ...drift });
           await apps.setEntryPoint(connection.app, entryPoint);
-          if (directory.serverCommands) for (const guild of await directory.botGuilds(bot.id)) {
-            await syncOwnGuildCommands(rest, connection.app, guild, directory);
-          }
         } catch (error) {
           if (error instanceof DiscordTimeoutError) throw error;
           problem = { kind: "registration", detail: registrationDetail(bot.name, error, connection.app) };
         }
+        // Page work is independent of the global command audit, including a queue database failure.
+        await directory.serverCommands?.enqueue(bot.id).catch(error => this.#error(error));
       }
     }
     // Last, as the least of them: an invite link that can't add the app (its commands work where it is already).

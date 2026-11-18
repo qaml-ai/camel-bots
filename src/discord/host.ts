@@ -403,6 +403,7 @@ export class DiscordBotHost implements DiscordHost {
   readonly #capabilities: Partial<Record<Capability, boolean>>;
   readonly #modals: ReadonlySet<string> | undefined;
   #serverModals: ReadonlySet<string>;
+  #serverModalLoad?: Promise<void>;
   readonly #createLimiter: SendLimiter;
   #saidSplit = false;
   readonly #reportedRules = new Set<CamelRule>();
@@ -881,6 +882,24 @@ export class DiscordBotHost implements DiscordHost {
     }
   }
 
+  /** Only messages naming a form absent from the manifest need stored form names. */
+  async #prepareMessage(message: OutgoingMessage | string, allowEphemeral: boolean, line: string | null = null, edit = false) {
+    const needsStoredForm = (value: unknown): boolean => {
+      if (Array.isArray(value)) return value.some(needsStoredForm);
+      if (!value || typeof value !== "object") return false;
+      const item = value as Record<string, unknown>;
+      return (typeof item.modal === "string" && !this.#modals?.has(item.modal) && !this.#serverModals.has(item.modal))
+        || [item.components, item.layout, item.accessory].some(needsStoredForm);
+    };
+    if (this.#event.guild && this.#serverCommands && needsStoredForm(message)) {
+      this.#serverModalLoad ??= this.#serverCommands.read(this.#bot, this.#event.guild).then(row => {
+        this.#serverModals = new Set(Object.keys(row.forms));
+      }).catch(error => { this.#serverModalLoad = undefined; throw error; });
+      await this.#serverModalLoad;
+    }
+    return this.#message(message, allowEphemeral, line, edit);
+  }
+
   /** A bot's message checked and built; `line`: the name line it will start with (a DM's), whose room is kept. */
   #message(message: OutgoingMessage | string, allowEphemeral: boolean, line: string | null = null, edit = false) {
     try {
@@ -1104,7 +1123,7 @@ export class DiscordBotHost implements DiscordHost {
     if (asked.ephemeral) this.#log("ctx.reply: ephemeral was left out, as this conversation is a DM, which only that person sees", "warn");
     // In a DM (no server): it starts with the bot's name line, and has its button (dm-chat.ts).
     const line = await this.#lineIn(e.channel);
-    const { files, ...built } = this.#message(asked.message, interactive, line);
+    const { files, ...built } = await this.#prepareMessage(asked.message, interactive, line);
     let payload = line ? withNameLine(built, line) : built;
     const dmUser = this.#inDm(e.channel) ? this.#dmUser() : null;
     await this.#actionRoom(); this.#take();
@@ -1178,7 +1197,7 @@ export class DiscordBotHost implements DiscordHost {
       message = asked.message;
     }
     const line = await this.#lineIn(target);
-    const { files, ...built } = this.#message(message, false, line);
+    const { files, ...built } = await this.#prepareMessage(message, false, line);
     const payload = line ? withNameLine(built, line) : built;
     await this.#actionRoom(); this.#take();
     const nonce = this.#nonce();
@@ -1206,7 +1225,7 @@ export class DiscordBotHost implements DiscordHost {
     if (!componentMessage && (await this.#directory.sentBy(target, messageId)) !== this.#bot) throw new HostError("a bot can only edit its own messages");
     // With files, the payload's `attachments` lists only them: they replace the message's.
     const line = await this.#lineIn(target);
-    const { files, ...payload } = this.#message(message, false, line, true);
+    const { files, ...payload } = await this.#prepareMessage(message, false, line, true);
     // In a DM, the name line again where the edit replaces the content or layout that had it.
     const body = line ? withNameLineEdit(editBody(payload), line) : editBody(payload);
     await this.#actionRoom(); this.#take();
@@ -1642,7 +1661,7 @@ export class DiscordBotHost implements DiscordHost {
     if (forum && opts.message) throw new HostError("a forum post starts with its own first message (`post`), not from a message");
     if (forum && (options as { private?: unknown }).private === true) throw new HostError("a forum post is public: leave private out");
     if (!forum && opts.post !== undefined) throw new HostError("`post` is for a forum or media channel's post: in a text channel, send to the thread once it is made");
-    const post = forum ? this.#message(opts.post ?? opts.name, false) : null;
+    const post = forum ? await this.#prepareMessage(opts.post ?? opts.name, false) : null;
     if (opts.private && !forum && raw.type === 5) throw new HostError("an announcement channel has no private threads: pass private: false");
     await this.#actionRoom(); this.#take();
     const reason = await this.#reason();

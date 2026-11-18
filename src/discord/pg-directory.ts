@@ -99,7 +99,7 @@ export async function bindChannels(sql: Sql, bot: string, guild: Snowflake, chan
     [guild, bot, unique, all, all && options.auto === true, all && options.joined === true && options.auto !== true],
   );
   await queueGuilds(sql, [guild]);
-  await queueServerCommandSync(sql, rows[0].app, guild);
+  await queueBotServerCommands(sql, bot, guild);
 }
 
 export class PgBotDirectory implements BotDirectory {
@@ -159,7 +159,8 @@ export class PgBotDirectory implements BotDirectory {
       const { rows } = await sql.query<BotRow>(`select ${BOT_COLUMNS} from discord_bots b where b.bot = $1`, [bot]);
       if (!rows[0]) throw new BindingConflict(`unknown bot ${bot}`);
       if (!app) await checkGuilds(sql, { ...profile(rows[0]), app: undefined });
-      const guilds = (await sql.query<{ guild: string }>("select guild from discord_bindings where bot = $1 order by guild", [bot])).rows.map(row => row.guild);
+      await sql.query("select 1 from discord_bindings where bot = $1 order by guild for update", [bot]);
+      const guilds = (await sql.query<{ guild: string }>("select guild_id as guild from bot_server_commands where bot_id = $1 order by guild_id", [bot])).rows.map(row => row.guild);
       try {
         await sql.query("update discord_bots set app = $2, updated_at = now() where bot = $1", [bot, app]);
         // An on code becomes the own-app address on attach, or a live Camel link on detach.
@@ -184,14 +185,13 @@ export class PgBotDirectory implements BotDirectory {
       await lockPublicBot(sql, bot);
       await lockBot(sql, bot);
       await sql.query("select 1 from discord_bindings where bot = $1 order by guild for update", [bot]);
-      const app = (await sql.query<{ app: string | null }>("select app from discord_bots where bot = $1", [bot])).rows[0]?.app;
+      await queueBotServerCommands(sql, bot);
       const { rowCount } = await sql.query("update discord_bots set app = null, updated_at = now() where bot = $1", [bot]);
       if (!rowCount) throw new BindingConflict(`unknown bot ${bot}`);
       await sql.query('update bot_public_links set ever_public = true where bot = $1 and "on" and not ever_public', [bot]);
       await sql.query("delete from bot_public_servers where bot = $1", [bot]);
       const { rows } = await sql.query<{ guild: string }>("delete from discord_bindings where bot = $1 returning guild", [bot]);
       await queueGuilds(sql, rows.map(row => row.guild));
-      if (app) for (const row of rows) await queueServerCommandSync(sql, app, row.guild);
       return rows.map((r) => r.guild);
     });
     invalidatePublicServers(this.#db, bot);
@@ -227,12 +227,11 @@ export class PgBotDirectory implements BotDirectory {
     const guilds = await transaction(this.#db, async (sql) => {
       await lockBot(sql, bot);
       await sql.query("select 1 from discord_bindings where bot = $1 order by guild for update", [bot]);
-      const app = (await sql.query<{ app: string | null }>("select app from discord_bots where bot = $1", [bot])).rows[0]?.app ?? null;
+      await queueBotServerCommands(sql, bot);
       await sql.query("delete from bot_public_servers where bot = $1", [bot]);
       const { rows } = await sql.query<{ guild: string }>("delete from discord_bindings where bot = $1 returning guild", [bot]);
       await sql.query("delete from discord_bots where bot = $1", [bot]);
       await queueGuilds(sql, rows.map((r) => r.guild));
-      for (const row of rows) await queueServerCommandSync(sql, app, row.guild);
       return rows.map((r) => r.guild);
     });
     invalidatePublicServers(this.#db, bot);
@@ -312,7 +311,8 @@ export class PgBotDirectory implements BotDirectory {
          on conflict (guild, bot) do nothing`,
         [guild, bot],
       );
-      if (rowCount) { await queueGuilds(sql, [guild]); await queueBotServerCommands(sql, bot); }
+      if (rowCount) await queueGuilds(sql, [guild]);
+      await queueBotServerCommands(sql, bot, guild);
       return !!rowCount;
     });
   }
@@ -322,11 +322,10 @@ export class PgBotDirectory implements BotDirectory {
       await lockPublicBot(sql, bot);
       await sql.query("delete from bot_public_adds where guild = $2 and code in (select code from bot_public_links where bot = $1)", [bot, guild]);
       await sql.query("select 1 from discord_bindings where bot = $1 and guild = $2 for update", [bot, guild]);
-      const { rows: [profile] } = await sql.query<{ app: string | null }>("select app from discord_bots where bot = $1", [bot]);
+      await queueBotServerCommands(sql, bot, guild);
       const { rowCount } = await sql.query("delete from discord_bindings where guild = $1 and bot = $2", [guild, bot]);
       await sql.query("delete from bot_public_servers where bot = $1 and guild = $2", [bot, guild]);
       if (rowCount) await queueGuilds(sql, [guild]);
-      if (profile) await queueServerCommandSync(sql, profile.app, guild);
     });
     invalidatePublicServers(this.#db, bot);
     invalidateServerCommands(this.#db, bot, guild);

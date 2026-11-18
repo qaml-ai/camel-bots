@@ -27,7 +27,7 @@ test("server commands validate names, clashes, fields, descriptions and forms wi
   refuses(() => check([command, command]), "/rules is listed twice. Give each command a different name.");
   for (const name of ["camel", "help", "settings"]) refuses(() => check([{ ...command, name }]), `/${name} is reserved. Choose another name.`);
   for (const name of ["fixed", "staff", "add"]) refuses(() => check([{ ...command, name }]), `/${name} is already a manifest command or group. Choose another name.`);
-  for (const description of ["", " ", "a\nb", "a\rb", "a\u2028b", "x".repeat(101), 7]) refuses(() => check([{ ...command, description }]), "/rules needs a description of 1 to 100 characters on one line.");
+  for (const description of ["", " ", "a\u2028b", "x".repeat(101), 7]) refuses(() => check([{ ...command, description }]), "/rules needs a description of 1 to 100 characters on one line.");
   assert.equal(check([{ ...command, description: "x".repeat(100) }]).length, 1);
   for (const name of ["missing", "", "toString", 3]) refuses(() => check([{ ...command, form: name }]), "/rules must name a manifest form or a form saved for this server. Call setServerForms first.");
   refuses(() => check([{ ...command, ephemeral: "yes" }]), "/rules: ephemeral must be true or false.");
@@ -185,4 +185,60 @@ test("advisory lock pins one connection, releases after failures, and destroys a
   failUnlock = false; failAcquire = true; calls.length = 0;
   await assert.rejects(withServerCommandLock(db, "app", GUILD, async () => assert.fail("must not enter")), /connection lost/);
   assert.deepEqual(calls.at(-1), ["release", true]);
+});
+
+test("page text strips Discord's invisible characters before checks and refuses C0/C1 controls with words", () => {
+  for (const invisible of ["\u200b", "\u200d", "\ufe0f", "\u2060"]) {
+    assert.throws(() => checkServerCommands([{ ...command, description: invisible }], {}, {}), /description of 1 to 100/);
+    assert.throws(() => checkServerForms({ ticket: { ...form, title: invisible } }), /must not be empty/);
+    assert.throws(() => checkServerForms({ ticket: { ...form, fields: [{ id: "q", label: invisible }] } }), /must not be empty/);
+    assert.equal(checkServerCommands([{ ...command, description: `a${invisible}`.repeat(100) }], {}, {})[0]!.description, "a".repeat(100));
+  }
+  for (const control of ["\0", "\n", "\r", "\u001f", "\u007f", "\u0085", "\u009f"]) {
+    for (const key of ["name", "description", "form"]) assert.throws(() => checkServerCommands([{ ...command, [key]: `x${control}` }], {}, {}), /control characters/);
+    for (const value of [
+      { [`bad${control}`]: form }, { ticket: { ...form, title: `Title${control}` } },
+      { ticket: { ...form, fields: [{ id: "q", label: `Label${control}` }] } },
+      { ticket: { ...form, fields: [{ type: "text", content: `Text${control}` }, ...form.fields] } },
+    ]) assert.throws(() => checkServerForms(value), /control characters/);
+  }
+});
+
+test("cache misses have constant clock work and sweep only when the ten-second window expires", async () => {
+  let now = 1, clocks = 0;
+  const cache = new ServerCommandCache(() => { clocks++; return now; });
+  const read = async () => ({ commands: [], forms: {} });
+  for (let i = 0; i < 500; i++) await cache.get(BOT, String(i), read);
+  assert.equal(clocks, 500, "the old sweep called the clock once per cached entry on every miss");
+  now += 10_000;
+  await cache.get(BOT, "new", read);
+  assert.equal(clocks, 501);
+});
+
+test("ordinary sends and manifest forms never load server forms; unknown modal names load them lazily once", async () => {
+  const directory = new MemoryBotDirectory();
+  await directory.createBot({ id: BOT, name: "mochi" });
+  let reads = 0;
+  const store = { read: async (bot: string, guild: string) => {
+    assert.equal(bot, BOT); assert.equal(guild, GUILD); reads++; return { commands: [], forms: { ticket: form } };
+  } } as unknown as ServerCommands;
+  const rest = { within() { return this; }, patch: async () => ({ id: "500000000000000001" }), post: async () => ({ id: "500000000000000001" }) } as unknown as DiscordRest;
+  const event: CommandEvent = { kind: "command", bot: BOT, guild: GUILD, channel: "400000000000000001", at: 0, user: { id: USER, name: "Ana" }, name: "panel", options: {}, interaction: { id: "600000000000000001", token: "test" } };
+  const host = new DiscordBotHost({ event, directory, rest, applicationId: "300000000000000001", limiter: new SendLimiter(), modals: ["fixed"], serverCommands: store });
+  const button = (modal: string): OutgoingMessage => ({ components: [{ type: "row", components: [{ type: "button", customId: "open", label: "Open", modal }] }] });
+  assert.equal(reads, 0);
+  await host.reply(event, "Hello"); await host.reply(event, button("fixed"));
+  assert.equal(reads, 0);
+  await host.reply(event, button("ticket")); await host.reply(event, button("ticket"));
+  assert.equal(reads, 1);
+  await assert.rejects(host.reply(event, button("missing")), /the manifest has no modal "missing"/);
+  assert.equal(reads, 1);
+});
+
+test("an unchanged legacy preview set still has its text checked", async () => {
+  const { previewCommandChange } = await import("../src/app/preview-server-commands.ts");
+  for (const description of ["\u200b", "bad\u0085text"]) {
+    const commands = [{ ...command, description }];
+    assert.throws(() => previewCommandChange({ commands, forms: {} }, "commands", commands, {}, BOT), /description of 1 to 100|control characters/);
+  }
 });
