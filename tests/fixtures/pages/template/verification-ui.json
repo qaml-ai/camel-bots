@@ -10,8 +10,7 @@
           "part": {
             "type": "string",
             "enum": [
-              "panel",
-              "staff"
+              "panel"
             ]
           },
           "panelMessage": {
@@ -64,9 +63,6 @@
           "deny_all_label": {
             "type": "string"
           },
-          "staff_line": {
-            "type": "string"
-          },
           "problems": {
             "type": "array",
             "items": {
@@ -78,13 +74,17 @@
                 "text": {
                   "type": "string"
                 },
+                "at": {
+                  "type": "number"
+                },
                 "channel": {
                   "type": "string"
                 }
               },
               "required": [
                 "id",
-                "text"
+                "text",
+                "at"
               ],
               "additionalProperties": false
             }
@@ -322,15 +322,14 @@
               "ends_line": {
                 "type": "string"
               },
-              "can_deny_all": {
-                "type": "boolean"
+              "deny_all_label": {
+                "type": "string"
               }
             },
             "required": [
               "started_line",
               "mode_line",
-              "ends_line",
-              "can_deny_all"
+              "ends_line"
             ],
             "additionalProperties": false
           },
@@ -496,6 +495,9 @@
                   "type": "string"
                 },
                 "roblox_line": {
+                  "type": "string"
+                },
+                "remove_line": {
                   "type": "string"
                 },
                 "step_name": {
@@ -678,6 +680,9 @@
             "type": "string"
           },
           "missing_line": {
+            "type": "string"
+          },
+          "remove_line": {
             "type": "string"
           }
         },

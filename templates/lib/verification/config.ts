@@ -99,6 +99,9 @@ export const DENY_ALL_CHUNK = 1_000;
 export const DENY_ALL_MOST = 20_000;
 
 const quote = (text: string) => `“${text}”`;
+/** Who'd count as staff if a staff role were `which` (TEXT.overlap's words): the Unverified role goes to everyone who joins. */
+const staffToo = (which: string, would: boolean) => (which === "the Unverified role"
+  ? `everyone who joins ${would ? "would count" : "counts"} as staff until they verify` : `everyone who verifies ${would ? "would count" : "counts"} as staff`);
 /** A quote that ends a sentence: its own last stop is the sentence's (“Read the rules.”), else one after it (“ok”.). */
 const quoted = (text: string) => (/[.!?…][)"'’”]*$/.test(text.trim()) ? quote(text) : `${quote(text)}.`);
 const number = (count: number) => count.toLocaleString("en-US");
@@ -391,7 +394,7 @@ export const TEXT = {
   recheckFixed: "Staff roles and the roles verification gives no longer overlap.",
   /** Core's own words for a Recheck with nothing to resume. */
   recheckLater: "Cleared: the bot tries again next time.",
-  staffOverlap: (which: string) => `Staff roles include ${which}, so everyone who verifies counts as staff. Pick other staff roles in /settings under General.`,
+  staffOverlap: (which: string) => `Staff roles include ${which}, so ${staffToo(which, false)}. Pick other staff roles in /settings under General.`,
   roleStaffPowers: (role: string) => `${role} gives staff powers, like kicking, timeouts, or managing messages, roles or channels. People who pass would get that too. Choose a role that only opens the server.`,
 };
 
@@ -464,7 +467,7 @@ export const PAGE = {
   staffRoles: "Staff roles",
   /** The module's own problems that the page can fix: the panel's message, and staff roles that overlap (TEXT.staffOverlap). */
   problemPanel: (setup: string) => `The bot couldn't change the Verify button's message. Press Post the Verify button again in Settings, or run /${setup} in Discord.`,
-  problemStaff: (which: string) => `Staff roles include ${which}, so everyone who verifies counts as staff. Pick other staff roles in Settings, under Staff.`,
+  problemStaff: (which: string) => `Staff roles include ${which}, so ${staffToo(which, false)}. Pick other staff roles in Settings, under Staff.`,
   problemPost: "Discord refused the bot's message in the channel. Check the bot's permissions there, or pick another channel in Settings.",
   /** A refused post's problem line by core's kind, in the page's words (core's own name the channel with a colon join). */
   problemKind: {
@@ -540,10 +543,10 @@ export const PAGE = {
       return why === "staff" ? TEXT.roleIsStaff(role) : why === "managed" ? TEXT.roleManaged(role) : why === "powers" ? TEXT.roleStaffPowers(role) : TEXT.roleTooStrong(role);
     },
     /** A staff role that verification gives (security ruling 18): everyone who passes would be staff. */
-    staffGiven: (which: string) => `Staff roles can't include ${which}, or everyone who verifies would count as staff. Pick staff roles of their own. Nothing was saved.`,
+    staffGiven: (which: string) => `Staff roles can't include ${which}, or ${staffToo(which, true)}. Pick staff roles of their own. Nothing was saved.`,
     staffRoles: "Those staff roles couldn't be saved. Reload the page and pick them again.",
     /** One of the roles verification gives is a staff role now: `which` is TEXT.overlap's. */
-    isStaff: (which: string) => `${which.charAt(0).toUpperCase()}${which.slice(1)} is a staff role, so everyone who verifies would count as staff. Pick another role, or other staff roles under Staff. Nothing was saved.`,
+    isStaff: (which: string) => `${which.charAt(0).toUpperCase()}${which.slice(1)} is a staff role, so ${staffToo(which, true)}. Pick another role, or other staff roles under Staff. Nothing was saved.`,
     reload: "This page is out of date. Reload it and try again.",
     busy: "Discord didn't answer. Try again in a minute.",
   },

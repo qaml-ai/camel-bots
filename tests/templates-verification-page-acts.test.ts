@@ -6,7 +6,7 @@ import { PREVIEW_ROLES, RecordingDiscordHost } from "../src/app/preview.ts";
 import type { CommandPermission } from "../src/types.ts";
 import { DENY_ALL_REASON, PAGE, TEXT } from "../templates/lib/verification/config.ts";
 import { IDS, components, lastMessage, textOf, type PagePerson, type Person, type Run, type TemplateRig } from "./template-harness.ts";
-import { checkRunsAndClose, A, DAY, HOUR, MINUTE, JOINED, TIMED_OUT, LOGS, STAFF, VERIFY, account, ada, answer, askDenyAll, bo, calls, configure, cy,
+import { checkRunsAndClose, A, B, DAY, HOUR, MINUTE, JOINED, TIMED_OUT, LOGS, STAFF, VERIFY, account, ada, answer, askDenyAll, bo, calls, configure, cy,
   denyAllYes, denyCard, drain, fire, general, member, method, ok, options, press, putMember, read, server, setUp, shown, start, tap, type Args } from "./templates-verification-rig.ts";
 
 checkRunsAndClose();
@@ -194,7 +194,7 @@ for (const mode of ["calm", "raid"] as const) {
       denyAllYes(raidAsk);
     }
     const overview = await read(right, "overview");
-    assert.equal(overview.deny_all_line, `They'll be told “${reason}” Anyone who starts waiting after this opened keeps waiting.`);
+    assert.equal(overview.deny_all_line, `They'll be told “${reason}” Anyone who starts waiting after you opened this keeps waiting.`);
     const card = await left.click(denyAllYes(ask), { messageId: shown(left, ask) });
     ok(card);
     assert.equal(answer(card), "Turned away 2.");
@@ -210,6 +210,35 @@ for (const mode of ["calm", "raid"] as const) {
     }
   });
 }
+
+test("quoted reasons and answers use one sentence stop on the cards", options, async () => {
+  const reason = "Please read the rules first.";
+  const texts = (value: string) => [
+    TEXT.saidNo("Ada", "today", value), TEXT.recordTurnedAway("Ada", value),
+    TEXT.reviewAnswer("What brings you here?", value), TEXT.log.question("Kai", value), TEXT.log.denied("Ada", "Kai", value),
+  ];
+  for (const value of [reason, "ok"]) {
+    const ending = value === reason ? `“${reason}”` : "“ok”.";
+    assert.equal(TEXT.turnedAway(value), `Staff couldn't let you in. They said ${ending} If you think this is a mistake, ask a staff member.`);
+    for (const words of texts(value)) {
+      assert.ok(words.endsWith(ending), words);
+      assert.doesNotMatch(words, /\.”\./u);
+    }
+  }
+  const rig = await ready(), user = account(400, "Kai");
+  const review = await waitForStaff(rig, user);
+  const denial = await denyCard(rig, user.id, reason, false, ada, review);
+  const lookup = await rig.command("verify lookup", { member: user.id });
+  const next = await press(rig, user);
+  for (const run of [denial, lookup, next]) {
+    ok(run);
+    const words = run.actions.flatMap(a => "message" in a ? [textOf(a.message)] : []).join("\n");
+    assert.ok(words.includes(`“${reason}”`), words);
+    assert.doesNotMatch(words, /\.”\./u);
+  }
+  rig.exec("update verification_members set at = ? where guild_id = ? and user_id = ?", Date.now() - 20_000, A, user.id);
+  assert.equal((await read(rig, "person", { member: user.id })).status_line, PAGE.status.denied("you", "just now"));
+});
 
 const raid = (rig: TemplateRig) => JSON.parse(String(rig.query("select value from core_settings where guild = ? and module = 'core.raid'", A)[0]?.value ?? "{}")).on;
 test("starting, extending and ending raid mode post one named alert, extend its actual expiry and edit that alert; repost sends a new panel to the stored channel", options, async () => {
@@ -537,13 +566,16 @@ test("removals after the verification wait or six misses still kick without any 
 });
 
 // The pickers offer real roles and channels from this server. checkSettingIn reads the same lists on save.
+const managedRole = "900000000000000076", otherServerRole = "900000000000000077";
 function settingsPickers(t: TestContext, workshopPermissions: CommandPermission[] = []) {
   const host = RecordingDiscordHost.prototype, { listRoles, listChannels } = host;
   t.mock.method(host, "listRoles", async function (this: RecordingDiscordHost, guild: string) {
     const roles = await listRoles.call(this, guild);
-    if (guild !== A) return roles;
     const memberRole = roles.find(r => r.id === role)!;
-    return [...roles, { ...memberRole, id: IDS.roleB, name: "Workshop", permissions: workshopPermissions }, { ...memberRole, id: IDS.roleC, name: "New arrival" }];
+    if (guild === B) return [...roles, { ...memberRole, id: otherServerRole, name: "Elsewhere" }];
+    if (guild !== A) return roles;
+    return [...roles, { ...memberRole, id: IDS.roleB, name: "Workshop", permissions: workshopPermissions }, { ...memberRole, id: IDS.roleC, name: "New arrival" },
+      { ...memberRole, id: managedRole, name: "Integration", managed: true }];
   });
   t.mock.method(host, "listChannels", async function (this: RecordingDiscordHost, guild: string | null) {
     const channels = await listChannels.call(this, guild);
@@ -553,6 +585,13 @@ function settingsPickers(t: TestContext, workshopPermissions: CommandPermission[
       id, guild, name, type: "text" as const, category: null, topic: null, slowmode: 0, nsfw: false, position: 0, overwrites: [],
     }))];
   });
+}
+
+const staffFields = ["review", "verification_staffYounger", "verification_staffChannel", "verification_staffRoles", "verification_logChannel"];
+const roleFields = ["verification_verifiedRole", "verification_alsoGive", "verification_unverifiedRole"];
+async function shownFields(rig: TemplateRig, fields: string[]) {
+  const values = (await read(rig, "overview")).settings;
+  return Object.fromEntries(fields.filter(key => Object.hasOwn(values, key)).map(key => [key, values[key]]));
 }
 
 test("each Settings part saves as /settings saves it; replaying its shown fields changes nothing; General notifies the other module and verification once", options, async t => {
@@ -571,22 +610,21 @@ test("each Settings part saves as /settings saves it; replaying its shown fields
   // The same pickers, text inputs and switches as the forms. Include every shown value when saving a part.
   const parts: Record<string, string[]> = {
     check: ["challenge", "question", "goodAnswer", "verification_newAccounts", "checkNames", "agreeRules"],
-    rules: ["rules", "verification_rulesChannel"], staff: ["review", "verification_staffYounger", "verification_staffChannel", "verification_logChannel"],
-    roles: ["verification_verifiedRole", "verification_alsoGive", "verification_unverifiedRole"], panel: ["panelMessage"],
+    rules: ["rules", "verification_rulesChannel"], staff: staffFields,
+    roles: roleFields, panel: ["panelMessage"],
     arrival: ["verification_sendTo", "beforeSetup"], raid: ["raidAt", "raidMode", "verification_raidLasts"], roblox: ["robloxRequired"],
     minecraft: ["minecraftRequired", "minecraftOnePer", "minecraftNames"], kicks: ["verification_removeAfter", "removeMisses"], channels: ["hideVerify"],
   };
-  async function fields(rig: TemplateRig, part: string) {
-    const values = (await read(rig, "overview")).settings;
-    return Object.fromEntries(parts[part]!.filter(key => Object.hasOwn(values, key)).map(key => [key, values[key]]));
-  }
   const stored = (rig: TemplateRig) => Object.fromEntries(rig.query<{ module: string; value: string }>(
     "select module,value from core_settings where module in ('core','verification')").map(r => [r.module, JSON.parse(r.value)]));
   type Change = [part: string, field: string, value: string | boolean | number | string[], click: "ask" | "set" | "flip", label: string, typed?: string];
   const changes: Change[] = [
     ["check", "question", "Which workshop are you joining?", "ask", "Question"],
+    ["check", "verification_newAccounts", DAY, "ask", "Ask the question to accounts under", "1d"],
     ["rules", "rules", `Meet in <#${VERIFY}>.`, "ask", "Rules"],
     ["staff", "verification_staffChannel", LOGS, "set", "Staff channel"],
+    ["staff", "verification_staffYounger", DAY, "ask", "Staff let in accounts under", "1d"],
+    ["staff", "verification_staffRoles", [moderator], "set", PAGE.staffRoles],
     ["roles", "verification_alsoGive", [IDS.roleB], "set", "Also give"],
     ["panel", "panelMessage", "Meet the builders of {server}.", "ask", "Panel message"],
     ["arrival", "beforeSetup", true, "flip", "Members from before setup skip it"],
@@ -597,22 +635,25 @@ test("each Settings part saves as /settings saves it; replaying its shown fields
     ["channels", "hideVerify", false, "flip", "Hide the verify channel after"],
   ];
   for (const [part, field, value, click, label, typed] of changes) {
-    const key = field.replace(/^verification_/, ""), module = "verification";
+    const key = field.replace(/^verification_/, ""), module = key === "staffRoles" ? "core" : "verification";
     const byCard = await left.click(`core:s:${click}:${module}:${key}`, click === "ask" ? {
       modal: typeof value === "string" ? "core-text" : "core-value", fields: { value: typed ?? String(value) },
     } : click === "set" ? { values: Array.isArray(value) ? value : [String(value)] } : {});
     ok(byCard);
-    const changed = await settings(right, part, { ...await fields(right, part), [field]: value });
+    const changed = await settings(right, part, { ...await shownFields(right, parts[part]!), [field]: value });
     done(changed, `Saved ${label}.`);
     assert.deepEqual(stored(right), stored(left), part);
     assert.deepEqual(stored(right)[module][key], value);
+    if (key === "staffRoles") assert.deepEqual(changed.logs.filter(s => /(?:verification|observer) saw /.test(s)), [
+      "info: [observer] observer saw core.staffRoles", "info: [verification] verification saw core.staffRoles",
+    ]);
     if (part === "panel") {
       assert.deepEqual(calls(changed, "edit").map(c => c.args.slice(0, 2)), [[VERIFY, server(right)!.panel_message]]);
       assert.ok(textOf(calls(changed, "edit")[0]!.args[2]).includes("Meet the builders of Test server."));
       const preview = await read(right, "overview", { part: "panel", panelMessage: "Hello from {server}!" });
       assert.ok(textOf(preview.panel).includes("Hello from Test server!"));
     }
-    const shown = await fields(right, part);
+    const shown = await shownFields(right, parts[part]!);
     if (part === "rules") assert.equal(shown.rules, "Meet in someone.");
     const again = await settings(right, part, shown);
     done(again, "Nothing changed.");
@@ -620,50 +661,139 @@ test("each Settings part saves as /settings saves it; replaying its shown fields
     assert.deepEqual(again.logs.filter(s => s.includes("verification saw") || s.includes("observer saw")), []);
     assert.deepEqual(stored(right), stored(left), "the mention stays in the stored rules");
   }
+  const combined = await settings(right, "staff", { ...await shownFields(right, staffFields), review: "never", verification_staffRoles: [] });
+  done(combined, PAGE.done.saved(["Staff review", PAGE.staffRoles]));
+  assert.deepEqual(combined.logs.filter(s => /(?:verification|observer) saw /.test(s)), [
+    "info: [observer] observer saw core.staffRoles", "info: [verification] verification saw review,core.staffRoles",
+  ]);
+  assert.deepEqual([stored(right).core.staffRoles, stored(right).verification.review], [[], "never"]);
   done(await settings(right, "raid", { raidAt: 11, raidMode: "pause" }), "Saved Raid mode at and When raid mode is on.");
 });
+
+async function settingsRefused(rig: TemplateRig, part: string, args: Args, words: string) {
+  const before = state(rig);
+  refused(await settings(rig, part, args), words);
+  assert.deepEqual(state(rig), before);
+}
 
 test("invalid settings, hidden parts, and unsafe Verified, Also give and Unverified roles are refused before saving anything", options, async t => {
   settingsPickers(t);
   const rig = await ready();
-  async function no(r: TemplateRig, part: string, args: Args, words: string) {
-    const before = state(r); refused(await settings(r, part, args), words); assert.deepEqual(state(r), before);
-  }
-  await no(rig, "retired_section", {}, reload);
-  await no(rig, "raid", { raidAt: -1, raidMode: "pause" }, "Raid mode at takes a whole number from 0 to 100.");
-  await no(rig, "check", { challenge: "unknown" }, "Challenge takes one of emoji, button, question.");
-  // Staff roles are General's and read-only on the page: one sent by hand (another server's role, or any) saves nothing.
-  for (const sent of [["900000000000000077"], [IDS.roleA], []]) {
-    await no(rig, "staff", { verification_staffRoles: sent, review: "never" }, "Staff roles are changed in Discord, in /settings under General. Nothing was saved.");
-  }
+  await settingsRefused(rig, "retired_section", {}, reload);
+  await settingsRefused(rig, "raid", { raidAt: -1, raidMode: "pause" }, "Raid mode at takes a whole number from 0 to 100.");
+  await settingsRefused(rig, "check", { challenge: "unknown" }, "Challenge takes one of emoji, button, question.");
   const hidden = "This setting isn't used in this bot. Reload the page.";
-  for (const part of ["roblox", "minecraft", "kicks", "channels"]) await no(rig, part, {}, hidden);
-  await no(await start({ modules: ["welcome"] }), "rules", {}, hidden);
+  for (const part of ["roblox", "minecraft", "kicks", "channels"]) await settingsRefused(rig, part, {}, hidden);
+  await settingsRefused(await start({ modules: ["welcome"] }), "rules", {}, hidden);
   const unsafe = PREVIEW_ROLES.find(r => r.id === moderator)!;
   assert.equal(PAGE.refusal.role("powers", unsafe.name), TEXT.roleStaffPowers("The Moderator role"));
   const old = { managed: unsafe.managed, permissions: [...unsafe.permissions] };
   try {
-    for (const why of ["staff", "managed", "administrator", "ban", "manageServer", "kick", "timeout", "manageMessages", "manageRoles", "manageChannels"] as const) {
+    for (const why of ["managed", "administrator", "ban", "manageServer", "kick", "timeout", "manageMessages", "manageRoles", "manageChannels"] as const) {
       unsafe.managed = why === "managed";
       unsafe.permissions.splice(0, unsafe.permissions.length);
-      if (why !== "staff" && why !== "managed") unsafe.permissions.push(why);
-      general(rig, { staffRoles: why === "staff" ? [unsafe.id] : [] });
-      const words = why === "staff" ? "The Moderator role is a staff role here. Choose a role that only opens the server."
-        : why === "managed" ? "The Moderator role is managed by an integration, so nobody can give it. Choose another role."
+      if (why !== "managed") unsafe.permissions.push(why);
+      const words = why === "managed" ? "The Moderator role is managed by an integration, so nobody can give it. Choose another role."
         : ["administrator", "ban", "manageServer"].includes(why) ? "The Moderator role can manage the server or ban people. People who pass would get that too. Choose a role that only opens the server."
         : PAGE.refusal.role("powers", unsafe.name);
       for (const field of ["verification_verifiedRole", "verification_alsoGive", "verification_unverifiedRole"]) {
         // Verification's own words come first; core's checkSettingIn (which refuses an integration's role too) is the backstop.
-        await no(rig, "roles", { verification_alsoGive: [IDS.roleB], verification_unverifiedRole: IDS.roleC,
+        await settingsRefused(rig, "roles", { verification_alsoGive: [IDS.roleB], verification_unverifiedRole: IDS.roleC,
           [field]: field === "verification_alsoGive" ? [IDS.roleB, unsafe.id] : unsafe.id }, words);
       }
     }
   } finally { unsafe.managed = old.managed; unsafe.permissions.splice(0, unsafe.permissions.length, ...old.permissions); }
+});
 
+test("the Staff part refuses foreign, everyone, managed and overlapping roles without saving any field", options, async t => {
+  settingsPickers(t);
+  const rig = await ready();
   configure(rig, { alsoGive: [IDS.roleB], unverifiedRole: IDS.roleC });
-  for (const given of [role, IDS.roleB, IDS.roleC]) {
-    await no(rig, "staff", { verification_staffRoles: [moderator, given], review: "never" }, PAGE.refusal.staffRolesHere);
+  general(rig, { staffRoles: [moderator] });
+  const changes = { review: "never", verification_staffYounger: DAY, verification_staffChannel: LOGS, verification_logChannel: STAFF };
+  for (const invalid of [otherServerRole, A, managedRole]) {
+    await settingsRefused(rig, "staff", { ...changes, verification_staffRoles: [moderator, invalid] }, "Staff roles takes up to 25 roles of this server.");
   }
+  // Even a valid change to General waits for the last field to pass its check.
+  await settingsRefused(rig, "staff", { ...changes, verification_staffRoles: [], verification_logChannel: otherServerRole },
+    "Log channel takes a channel of this server that the bot can see (text), or none.");
+  for (const [key, id] of [["verifiedRole", role], ["alsoGive", IDS.roleB], ["unverifiedRole", IDS.roleC]] as const) {
+    const roles = [moderator, id];
+    const words = PAGE.refusal.staffGiven(TEXT.overlap[key]);
+    general(rig, { staffRoles: [moderator] });
+    await settingsRefused(rig, "staff", { ...changes, verification_staffRoles: roles }, words);
+    general(rig, { staffRoles: roles });
+    await settingsRefused(rig, "staff", await shownFields(rig, staffFields), words);
+    await settingsRefused(rig, "staff", { ...changes, verification_staffRoles: roles }, words);
+  }
+});
+
+test("the Roles part refuses a staff role in each picker on changed and unchanged saves", options, async t => {
+  settingsPickers(t);
+  const rig = await ready();
+  general(rig, { staffRoles: [IDS.roleB] });
+  const original = { verifiedRole: role, alsoGive: [], unverifiedRole: null };
+  const changes = { verification_verifiedRole: IDS.roleC, verification_alsoGive: [role] };
+  for (const key of ["verifiedRole", "alsoGive", "unverifiedRole"] as const) {
+    const overlapping = key === "alsoGive" ? [role, IDS.roleB] : IDS.roleB;
+    const sent = { ...changes, [`verification_${key}`]: overlapping }, words = PAGE.refusal.isStaff(TEXT.overlap[key]);
+    configure(rig, original);
+    await settingsRefused(rig, "roles", sent, words);
+    configure(rig, { ...original, [key]: overlapping });
+    await settingsRefused(rig, "roles", await shownFields(rig, roleFields), words);
+    await settingsRefused(rig, "roles", sent, words);
+  }
+});
+
+test("General's role picker raises and clears the overlap problem and Recheck reads the current roles", options, async () => {
+  const rig = await ready(), which = TEXT.overlap.verifiedRole;
+  const panel = await rig.command("settings");
+  ok(panel);
+  const messageId = shown(rig, panel), picker = "core:s:set:core:staffRoles", recheck = "core:s:recheck:verification:staff-roles";
+  assert.ok(components(lastMessage(panel)).some(c => c.customId === picker));
+  const save = async (id: string) => {
+    const run = await rig.click(picker, { messageId, values: [id] });
+    ok(run);
+    assert.deepEqual((await read(rig, "overview")).settings.verification_staffRoles, [id]);
+  };
+  const check = async (overlaps: boolean) => {
+    const stored = rig.query("select detail, at from core_problems where guild = ? and module = 'verification' and purpose = 'staff-roles'", A);
+    const rows = (await read(rig, "overview")).problems ?? [];
+    if (overlaps) {
+      assert.deepEqual(stored.map(r => r.detail), [TEXT.staffOverlap(which)]);
+      assert.ok(typeof stored[0]!.at === "number");
+      assert.deepEqual(rows, [{ id: "staff-roles", text: PAGE.problemStaff(which), at: stored[0]!.at }]);
+    } else {
+      assert.deepEqual(stored, []);
+      assert.deepEqual(rows, []);
+    }
+  };
+  await save(role);
+  await check(true);
+  const problem = await rig.click("core:s:go", { messageId, values: ["verification"] });
+  ok(problem);
+  assert.ok(components(lastMessage(problem)).some(c => c.customId === recheck));
+  const still = await rig.click(recheck, { messageId });
+  ok(still);
+  assert.ok(answer(still).split("\n").includes(`> ${TEXT.staffOverlap(which)}`));
+  await check(true);
+  const back = await rig.click("core:s:go", { messageId, values: ["core"] });
+  ok(back);
+  assert.ok(components(lastMessage(back)).some(c => c.customId === picker));
+  await save(moderator);
+  await check(false);
+
+  // Leave a real problem on the card, then repair the underlying value without firing settingsChanged.
+  await save(role);
+  await check(true);
+  const stale = await rig.click("core:s:go", { messageId, values: ["verification"] });
+  ok(stale);
+  assert.ok(components(lastMessage(stale)).some(c => c.customId === recheck));
+  general(rig, { staffRoles: [moderator] });
+  const fixed = await rig.click(recheck, { messageId });
+  ok(fixed);
+  assert.ok(answer(fixed).split("\n").includes(`> ${TEXT.recheckFixed}`));
+  await check(false);
 });
 
 test("/settings clears an unsafe Unverified or Verified role and shows why on the settings card", options, async t => {
@@ -674,13 +804,18 @@ test("/settings clears an unsafe Unverified or Verified role and shows why on th
     ["unverifiedRole", IDS.roleB, TEXT.roleStaffPowers(`<@&${IDS.roleB}>`)],
     ["unverifiedRole", moderator, TEXT.roleIsStaff(`<@&${moderator}>`)],
     ["verifiedRole", IDS.roleB, TEXT.roleStaffPowers(`<@&${IDS.roleB}>`)],
+    ["verifiedRole", moderator, TEXT.roleIsStaff(`<@&${moderator}>`)],
   ] as const) {
     const run = await rig.click(`core:s:set:verification:${key}`, { values: [id] });
     ok(run);
     assert.ok(answer(run).includes(words), answer(run));
     const [row] = rig.query<{ value: string }>("select value from core_settings where guild = ? and module = 'verification'", A);
     assert.equal(JSON.parse(row!.value)[key], null);
+    assert.deepEqual(rig.query("select purpose from core_problems where guild = ? and module = 'verification' and purpose = 'staff-roles'", A), []);
   }
+  const rechecked = await rig.click("core:s:recheck:verification:verified-role");
+  ok(rechecked);
+  assert.ok(answer(rechecked).includes(TEXT.recheckLater));
 });
 
 test("the action still checks staff and timeout after the page's own permission gate", options, async () => {
@@ -701,8 +836,16 @@ test("the action still checks staff and timeout after the page's own permission 
   } finally { TIMED_OUT.delete(who.id); }
 });
 
-test("every refusal and completion returned by act and settings fits a plain sentence on the page", options, () => {
-  for (const words of outcomes) {
+test("every refusal, completion and new explanatory line fits a plain sentence on the page", options, () => {
+  const at = PAGE.missesAt;
+  const lines = [PAGE.refusal.staffRoles, PAGE.stopped.role("setup"), PAGE.stopped.panel("setup"), PAGE.problemPanel("setup"),
+    PAGE.removeHow(false), PAGE.removeHow(true), PAGE.missing.kick, PAGE.quietHint(10), PAGE.onBreak("9 minutes"),
+    ...Object.values(TEXT.overlap).flatMap(which => [PAGE.problemStaff(which), PAGE.refusal.staffGiven(which), PAGE.refusal.isStaff(which)]),
+    PAGE.raidStarted("just now", "Ada turned it on."), PAGE.status.waiting(null), PAGE.status.denied("you", "just now"),
+    ...[at.emoji, at.question].flatMap(step => [1, 2, 3].flatMap(n => [PAGE.misses(n) + at.all(n, step), PAGE.misses(5) + at.last(n, step)])),
+    PAGE.misses(2) + at.mixedAll(1, 1), PAGE.misses(5) + at.mixedLast(3, 1, 2), PAGE.misses(3) + at.unknown,
+    ...Object.values(DENY_ALL_REASON).map(PAGE.denyAllLine)];
+  for (const words of [...outcomes, ...lines]) {
     assert.ok(words.length <= 200, words);
     assert.match(words, /\.$/);
     assert.doesNotMatch(words, /<[@#]|<t:|<\/|\d{15,}|\*\*|__|~~|`|\|\||[\u0000-\u001f\u007f-\u009f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/u);

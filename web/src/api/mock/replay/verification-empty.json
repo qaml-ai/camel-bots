@@ -1,6 +1,6 @@
 {
   "module": "verification",
-  "recordedAt": 1795044635115,
+  "recordedAt": 1795045187336,
   "tree": {
     "v": 1,
     "kit": 4,
@@ -127,7 +127,7 @@
       "verification_settings"
     ],
     "configKeys": [],
-    "sourceHash": "d3533736260baafe",
+    "sourceHash": "e6d36c6786e0057e",
     "root": {
       "t": "Page",
       "p": {
@@ -693,6 +693,9 @@
                 },
                 "confirm": {
                   "lit": "Raid mode is for every module of the bot."
+                },
+                "submit": {
+                  "lit": "Turn it on"
                 }
               },
               "c": [

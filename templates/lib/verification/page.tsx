@@ -53,7 +53,7 @@ export default (
         when={bot.data("verification_overview").quiet.raid_at} />
       <Text size="sm" tone="muted" when={bot.data("verification_overview").quiet.manual_line}>{bot.data("verification_overview").quiet.manual_line}</Text>
       <Button action={bot.method("verification_act")} args={{ action: "raid_on" }} label="Turn on raid mode"
-        when={bot.data("verification_overview").quiet.can_start} confirm="Raid mode is for every module of the bot.">
+        when={bot.data("verification_overview").quiet.can_start} confirm="Raid mode is for every module of the bot." submit="Turn it on">
         <Text title>Turn on raid mode?</Text>
         <Text>{bot.data("verification_overview").quiet.start_line}</Text>
         <Field name="verification_raidFor" label="For how long" type="duration" min={300000} max={86400000} required

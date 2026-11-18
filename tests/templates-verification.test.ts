@@ -857,7 +857,9 @@ test("23-24: a refused Verified role is told with the fix and /settings shows th
     rig.refuseRoles.set(role!, "Missing Permissions (50013)");
     joinedNow(bo);
     assert.match(answer(await tap(rig, bo, await press(rig, bo))), /You passed, but I couldn't give you your role\. Staff have been told\./);
-    assert.match(await settingsPage(rig), /verified-role[\s\S]*I couldn't give <@&\d+>\. In Server Settings > Roles, drag the bot's role above/);
+    const settings = await settingsPage(rig);
+    assert.match(settings, /verified-role/);
+    assert.ok(settings.includes(TEXT.roleProblem(`<@&${role}>`)), settings);
     rig.refuseRoles.clear();
     rig.exec("delete from verification_members where user_id = ?", bo.id);
     assert.match(answer(await tap(rig, bo, await press(rig, bo))), /You're in! 🎉/);
