@@ -114,9 +114,17 @@ test("Undo and Accept still unban past the limit: unbans have none", options, as
   const rig = await rigWith();
   try {
     decideWith(rig, {});
-    ok(await rig.command("mod ban", { member: IDS.bo, reason: "spam" }));
-    ok(await rig.command("mod ban", { member: IDS.cy, reason: "spam" }));
-    const [bo, cy] = [cases(rig, IDS.bo).at(-1)!, cases(rig, IDS.cy).at(-1)!];
+    const nia = newAccount(300, "Nia");
+    for (const member of [IDS.bo, IDS.cy, nia.id]) ok(await rig.command("mod ban", { member, reason: "spam" }));
+    const [bo, cy, ban] = [cases(rig, IDS.bo).at(-1)!, cases(rig, IDS.cy).at(-1)!, cases(rig, nia.id).at(-1)!];
+    assert.deepEqual([bo.kind, cy.kind, ban.kind], ["ban", "ban", "ban"]);
+    // Nia appeals her ban from the bot's DM.
+    ok(await send(rig, {
+      kind: "interaction", guild: null, channel: "200000000000000077", user: nia, customId: `moderation:appeal:${GUILD}:${ban.case_id}`, interaction: { id: snowflake(), token: "rig" },
+      modal: "moderation-appeal", fields: { what: "I didn't mean it", why: "It won't happen again" },
+    }));
+    ok((await rig.alarm("moderation:appeals"))!);
+    // Now every kick and ban is past the limit.
     rig.refusals.set("ban", REFUSED);
     rig.refusals.set("kick", REFUSED);
     const undone = await method(rig, "undo", { case: bo.case_id });
@@ -125,19 +133,9 @@ test("Undo and Accept still unban past the limit: unbans have none", options, as
     const pressed = await press(rig, `moderation:undo:${cy.case_id}`, cardOf(rig, cy.case_id));
     assert.deepEqual(calls(pressed, "unban").map(call => call.args[1]), [IDS.cy]);
     assert.match(replyText(pressed), /They're unbanned\./);
-
-    // An accepted appeal of a ban.
-    ok(await rig.command("mod ban", { member: IDS.bo, reason: "again" }));
-    const ban = cases(rig, IDS.bo).at(-1)!;
-    const appealed = await send(rig, {
-      kind: "interaction", guild: null, channel: "200000000000000077", user: BO, customId: `moderation:appeal:${GUILD}:${ban.case_id}`, interaction: { id: snowflake(), token: "rig" },
-      modal: "moderation-appeal", fields: { what: "I didn't mean it", why: "It won't happen again" },
-    });
-    ok(appealed);
-    ok((await rig.alarm("moderation:appeals"))!);
     const accepted = await method(rig, "appeal", { case: ban.case_id, answer: "accept" });
     ok(accepted);
-    assert.deepEqual(calls(accepted, "unban").map(call => call.args[1]), [IDS.bo]);
+    assert.deepEqual(calls(accepted, "unban").map(call => call.args[1]), [nia.id]);
   } finally { rig.close(); }
 });
 
