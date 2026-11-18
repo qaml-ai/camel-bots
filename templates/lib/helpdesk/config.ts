@@ -273,10 +273,10 @@ export const PAGE = {
   // The tiles and the notices above the tabs.
   askedOf: (count: number) => `Of ${count} asked`,
   saidNot: (count: number) => `${count} said it didn't`,
-  writtenOff: "Written answers are off, so I answer with notes as written.",
+  writtenOff: "AI answers are off, so I reply with the closest note, word for word.",
   down: "I can't post in the help requests channel, so my answers don't offer Ask the staff. Check that I'm added there and can send messages, then check it again.",
   problem: "Something stopped my posts in the help requests channel. Fix what it says here, then check the channel again.",
-  paused: "AI answers are paused until midnight UTC, because the bot's AI allowance for today is used. I'm answering with notes as written.",
+  paused: "AI answers are paused until midnight UTC, because the bot's AI allowance for today is used. Until then I reply with the closest note, word for word.",
   setupNotes: "I have no notes yet, so I can't answer anything. Add some in the Notes tab, or import a channel like #rules there.",
   setupRequests: "Pick a help requests channel in Settings, so members can reach the staff from my answers.",
   setupHelp: "Pick a help channel in Settings, and I'll answer the questions asked there that my notes cover.",
@@ -284,9 +284,10 @@ export const PAGE = {
 
   // The Notes tab.
   notesUnit: (most: number) => `of ${most}`,
-  synced: "Notes from synced channels follow them. A post, edit or delete there changes its notes.",
   /** A markdown line: the commands as pills (`</faq import-notes>`). */
   files: (importNotes: string, exportNotes: string) => `To import a .txt or .md file, or download every note, use </${importNotes}> or </${exportNotes}> in Discord.`,
+  /** The same, before the bot has run here (a new server's page can't name the commands, which depend on the bot). */
+  filesUnnamed: "To import a .txt or .md file, or download every note, use the help desk's import and export commands in Discord.",
   syncedNotes: (count: number) => n(count, "note"),
   source: { staff: "Added by staff", import: "From a channel", file: "From a file", setup: "From setup", tickets: "From tickets" } as Readonly<Record<string, string>>,
   sourceLine: {
@@ -302,26 +303,30 @@ export const PAGE = {
     `Used ${times(uses)}, ${recent} in the last 30 days. ${helpful} said it helped and ${unhelpful} said it didn't.`,
   detach: "It came from a synced channel. Saving it here stops it following that message.",
   comesBack: "It came from a synced channel, so it comes back if that message is edited or the channel is imported again.",
+  cantUndo: "You can't undo this.",
 
   // Questions.
   someone: "Someone",
   someoneInVoice: "Someone in a voice call",
   them: "them",
   tag: {
-    answered: "Answered", quoted: "Note as written", unknown: "Didn't know", unsure: "Not sure", handed: "Passed to staff",
+    answered: "AI answered", quoted: "Note word for word", unknown: "Didn't know", unsure: "Not sure", handed: "Passed to staff",
     staffAnswered: "Staff answered", staff: "Only staff can do it", limited: "Over the daily limit", dismissed: "Dismissed",
     removed: "Answer deleted", answering: "Answering",
   } as Readonly<Record<string, string>>,
   rating: { helped: "Helped", unhelped: "Didn't help" },
-  askedTimes: (count: number) => `Asked ${times(count)}`,
-  timesLine: (count: number) => `Asked ${times(count)} in the last 30 days, worded like this.`,
+  timesLine: (count: number) => `Asked ${times(count)} in 30 days.`,
   privately: (ask: string) => `Asked privately with ${ask}.`,
   inVoice: "Asked in a voice call.",
   /** What it said, when it posted nothing: a help channel's question it didn't know stays quiet. */
   quiet: "Nothing. It was asked in a help channel, and I stay quiet there when I don't know.",
   nobody: "Nobody has taken it yet.",
-  teachLine: (count: number) => (count > 1 ? `This answers the ${count} questions worded like this.` : "This answers their question."),
-  dismissLine: (count: number) => (count > 1 ? `The ${count} questions worded like this leave the list too. Nobody is told.` : "It leaves the list. Nobody is told."),
+  /** Teach's window, when the wording was asked more than once. */
+  teachLine: (count: number) => `It was asked ${times(count)} like this, and your answer covers all ${count}.`,
+  /** Under Teach's Tell switch, when the wording was asked more than once: only the newest asker hears, as on the card. */
+  tellOne: (name: string, others: number) => `I'll mention ${name} where they asked. Nobody is told about the other ${others}.`,
+  /** Dismiss's window, when the wording was asked more than once (its confirm says the rest). */
+  dismissLine: (count: number) => `The ${count - 1} other ${count - 1 === 1 ? "question" : "questions"} worded like this ${count - 1 === 1 ? "leaves" : "leave"} it too.`,
   tellOld: "It's over 7 days old, so I won't tell them.",
   tellPrivate: "They asked privately, so I can't tell them where they asked.",
   tellNowhere: "They asked in a voice call, so there's nowhere to tell them.",

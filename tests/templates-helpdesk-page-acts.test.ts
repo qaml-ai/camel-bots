@@ -256,7 +256,13 @@ test("each settings form validates its own fields, persists changes and recogniz
     const values = savedSettings(rig, part === "staff" ? "core" : "helpdesk");
     for (const [k, v] of Object.entries(expected)) assert.deepEqual(values[k], v, part + "." + k);
     await done(rig, "settings", args, PAGE.done.unchanged);
-    if (part === "requests") assert.equal(down(), "");
+    if (part === "requests") {
+      // A new help requests channel starts with no problems: the old channel's line goes (ruling 19).
+      assert.equal(down(), "");
+      assert.deepEqual(rig.query("select purpose from core_problems where guild = ? and module = 'helpdesk'", guild), []);
+      const overview = await read(rig, "overview");
+      assert.deepEqual([overview.down_line, overview.problems_line, overview.problem_channel], [undefined, undefined, undefined]);
+    }
   }
   assert.notEqual(timer(), initial);
   const tokyo = timer();
@@ -265,12 +271,13 @@ test("each settings form validates its own fields, persists changes and recogniz
   assert.equal(new Date(timer()).toLocaleTimeString("en-GB", { timeZone: "Europe/London", hour: "2-digit", minute: "2-digit" }), "10:00");
   assert.equal(savedSettings(rig, "core").timezone, "Europe/London");
   await no(rig, "settings", save("staff", { helpdesk_staffRoles: [IDS.roleB], timezone: "Somewhere/Moon" }), PAGE.refusal.zone);
-  await no(rig, "settings", save("how", { ...parts[1]![1], dailyAnswers: -1 }), "Written answers a day takes a whole number from 0 to 2,000.");
+  await no(rig, "settings", save("how", { ...parts[1]![1], dailyAnswers: -1 }), "AI answers a day takes a whole number from 0 to 2,000.");
   await no(rig, "settings", save("requests", { ...parts[2]![1], helpdesk_pingRole: IDS.roleA }), PAGE.refusal.reload);
   await no(rig, "settings", save("how", { ...parts[1]![1], helpdesk_staffChannel: RULES }), PAGE.refusal.reload);
   // A channel of another server, or one the bot can't see, isn't saved (core.checkSettingIn's words).
   await no(rig, "settings", save("requests", { helpdesk_staffChannel: "200000000000000099", unknownToStaff: "each" }),
     "Help requests channel takes a channel of this server that the bot can see (text), or none.");
+  requestProblem(rig);
   rig.exec("update helpdesk_state set staff_down = ? where guild_id = ?", FAQ, guild);
   assert.ok(rig.query("select purpose from core_problems where guild = ? and module = 'helpdesk'", guild).length);
   await done(rig, "settings", { action: "recheck" }, PAGE.done.rechecked);

@@ -232,10 +232,13 @@ export async function workQuestion(
   return say({ ok: true, text: fillTemplate(COPY.couldntPost, { channel: where, link: messageLink(guild, row.channel_id, row.answer_id) }), posted, saved, fallback });
 }
 
-/** Keep synced channels, staff availability and the weekly timer in step with settings. */
+/**
+ * Keep synced channels, staff availability and the weekly timer in step with settings. A new help requests channel
+ * starts with no problems: the old channel's were about that channel.
+ */
 export async function settingsChanged(guild: string, changed: readonly string[], ctx: Ctx, core: HelpdeskCore): Promise<void> {
   if (changed.includes("syncChannels")) await forgetUnsynced(ctx, guild, (await core.settings(guild)).syncChannels);
-  if (changed.includes("staffChannel")) await setStaffDown(ctx, guild, "");
+  if (changed.includes("staffChannel")) await recheckRequests(ctx, core, guild);
   if (changed.includes("core.timezone")) await armWeekly(core, guild);
 }
 
