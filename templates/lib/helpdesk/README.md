@@ -96,6 +96,23 @@ owner, or Manage Server), never while Discord has them timed out (the cards refu
 never labels, counts or sorts a question as a crisis: such a message is a question like any other (see Safety).
 Camel's app limits: the help desk DMs nobody and kicks or bans nobody. Answers go in the question's own channel.
 
+Privacy and safety on the page and the cards (security round 1):
+
+- A question asked privately (`faq ask`, by its mode or its shape: `askedPrivately` in `store.ts`) is never answered
+  back, told, or put in a note in its own words. Teach for it has Save it as a note off to start, no title from their
+  words, no "other ways people ask", and nobody told; with Save off, or no title of the staff's own, it is refused and
+  says so. On a card it opens its own form, `helpdesk-teach-private` (Save unticked, a title of their own); a card
+  posted before that form opens the old one, whose empty title is refused the same way.
+- Import a channel and Import again read the channel only for someone who may read it in Discord themselves: View
+  Channel and Read Message History there, asked fresh (`memberPermissions` with the channel), since Manage Server
+  doesn't show every channel. Otherwise refused in the page's words, before anything is read.
+- Problem lines are the help desk's own words by the problem's kind (`PAGE.problemWhy`), never Discord's or the
+  host's text, beside the channel; Check the channel again clears an answer's problem too.
+- Words people wrote go through one cleaner (`tidy`: control, direction and zero-width characters), and every line is
+  cut (the stands line keeps its newest presses, a file's name 100 characters).
+- Once an answer or a tell is posted, Discord being busy after it never fails the press (that would undo what it
+  saved, and a retry would post again): the card is drawn again by a `redraw` timer, and the press says it's done.
+
 Data (read-only, `guild_id = ?` on every query, no Discord calls; a field that doesn't apply is left out, never
 null). A new server's page (before the bot's first event there, no tables) gets each data's `empty`: the code's
 defaults (the settings' defaults, `STARTER_NOTES` as notes 1 to n, the first setup tip, the file line without the
@@ -125,7 +142,8 @@ Methods (each needs Manage Server, asked fresh; done answers `{ done }`):
   `tell`, `on`. The card's I'll take it, Done, Answer, Teach me the answer, Dismiss and Ping me, through `workQuestion`
   and `setPing`. The question's state is read again first (taken, done, answered or dismissed since: refused). A page
   press edits the question's newest card in the help requests channel when it is the card the action belongs to.
-  Teach with the note off answers without one and says so; with the note off and nobody to tell, it is refused.
+  Teach with the note off answers without one and says so; with the note off and nobody to tell, it is refused. A
+  question asked privately: see Privacy above.
 - `helpdesk_note`: `action` (edit, remove), `note`, `title`, `body`, `helpdesk_also`. `faq notes`' Replace and Remove;
   editing a note from a channel stops it following its message.
 - `helpdesk_add`: `helpdesk_new` (up to 10 rows of `title body helpdesk_also`). `faq note`, at the 250-note cap.
@@ -136,7 +154,8 @@ Methods (each needs Manage Server, asked fresh; done answers `{ done }`):
   (`core.checkSettingIn`), all before anything is saved, then `core.setSetting` per changed key,
   then `settingsChanged` (a new help requests channel clears the old one's problems, in /settings too); staff roles and
   time zone through `core.setGeneral`. Import is `faq import-notes`' channel
-  import (never the help requests channel; only a channel of this server); Recheck is /settings' Recheck. Hidden keys
+  import (never the help requests channel; only a channel of this server, and one the caller may read there);
+  Recheck is /settings' Recheck, and clears an answer's problem too. Hidden keys
   (`helpChannels` with `ADDRESSED_ONLY`, `pingRole` without `ROLE_PINGS`) and any other arg are refused.
 
 Safe to change: the page's layout and fixed words (keep each true for every row it shows on), which tabs show and
@@ -166,7 +185,8 @@ today, and when they were told they had asked too much; swept daily), `helpdesk_
 `helpdesk:sync:<guild>:<channel>` only (who is trusted in a synced channel). Timers: `forget` (a conversation idle 30
 minutes), `late` (a turn that never ended), `recheck` (an answer the after-check was too busy to judge), `show` (an
 answer's last edit or delete Discord was too busy for), `drain` (the waiting line), `card` (a help request or "couldn't
-answer" card Discord was too busy for: `<question>-<kind>`), `import` (a long import going on), `weekly` (Mondays 10:00
+answer" card Discord was too busy for: `<question>-<kind>`), `redraw` (a card whose edit Discord was too busy for after an
+answer or a tell was posted: `<question>-<message>`), `import` (a long import going on), `weekly` (Mondays 10:00
 in the server's time zone). Add a column with a new migration at the end of `MIGRATIONS`.
 
 ## For other modules

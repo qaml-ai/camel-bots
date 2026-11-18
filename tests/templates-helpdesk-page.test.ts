@@ -12,7 +12,7 @@ import type { Note, Question } from "../templates/lib/helpdesk/store.ts";
 import { checkBotClean, IDS, pageBudgetProblems, type TemplateRig } from "./template-harness.ts";
 import {
   ASKER, DAY, FAQ, HELP, KAI, RULES, STAFF, alsoVerify, distressWords, freshWords, isoDay, oldWords, pool, privateWords,
-  read, requestProblem, seedBusy, skip, start, writeRows, type Answer, type Args,
+  ok, read, requestProblem, seedBusy, setSettings, skip, start, writeRows, type Answer, type Args,
 } from "./templates-helpdesk-page-rig.ts";
 
 const options = { skip, timeout: 300_000 };
@@ -61,7 +61,7 @@ test("the compiled page has its five fetches in tab order, four methods and the 
   const counts: Record<string, number> = {};
   for (const node of tree) counts[node.t] = (counts[node.t] ?? 0) + 1;
   assert.deepEqual(counts, { Page: 1, Section: 33, Text: 69, Button: 16, Chart: 1, DiscordLink: 3, Field: 34, FieldList: 1, Form: 7,
-    List: 4, Person: 8, Progress: 1, Stat: 7, Switch: 1, Tab: 5, Table: 1, Tabs: 1, Tag: 3, Window: 2 });
+    List: 4, Person: 6, Progress: 1, Stat: 7, Switch: 1, Tab: 5, Table: 1, Tabs: 1, Tag: 3, Window: 2 });
   assert.deepEqual(page.data.map(f => [f.name, Object.fromEntries(Object.entries(f.args).map(([k, v]) => [k, literal(v)]))]), fetches);
   const methods = ["helpdesk_add", "helpdesk_note", "helpdesk_question", "helpdesk_settings"];
   assert.deepEqual([...page.methods].sort(), methods);
@@ -152,7 +152,7 @@ test("waiting requests start with the oldest hand-off, and private and voice req
   assert.deepEqual([publicRow!.can_take, publicRow!.can_answer, publicRow!.stands_line], [true, true, PAGE.nobody]);
   const raw = question(rig, seed.claimed);
   assert.deepEqual(claimed, { id: raw.id, at: raw.asked_at, name: raw.user_name, text: raw.text, question_md: md(raw.text), said: COPY.iDidntKnow, tag: PAGE.tag.handed,
-    tone: "default", tell_ok: true, can_take: false, can_answer: true, can_done: true, can_teach: false, can_dismiss: false,
+    tone: "default", tell_ok: true, can_take: false, can_answer: true, can_done: true, can_teach: false, can_dismiss: false, save_default: true,
     title_default: raw.text, channel_id: HELP, message_id: raw.message_id, stands_line: "kai is on it." });
   assert.deepEqual([privateRow!.can_take, privateRow!.can_answer, privateRow!.can_done, privateRow!.missing_line, privateRow!.where_line, privateRow!.channel_id, privateRow!.message_id],
     [true, false, true, PAGE.answerPrivate("/ask"), PAGE.privately("/ask"), undefined, undefined]);
@@ -171,10 +171,12 @@ test("unanswered groups show their newest question, the number Teach and Dismiss
     // The count is the row's small line (one tag per row); Teach tells only this row's asker, and says so.
     assert.deepEqual(rows[i], { id: q.id, at: q.asked_at, name: q.user_name, text: q.text, question_md: md(q.text), title_default: q.text, tag: PAGE.tag[q.status], tone: "warning",
       said: PAGE.quiet, times: n, times_line: PAGE.timesLine(n), channel_id: HELP, message_id: q.message_id,
-      can_take: false, can_done: false, can_answer: false, can_teach: true, can_dismiss: true, tell_ok: i !== 2,
-      teach_line: PAGE.teachLine(n), dismiss_line: PAGE.dismissLine(n), tell_line: i === 2 ? PAGE.tellOld : PAGE.tellOne(q.user_name, n - 1) });
+      can_take: false, can_done: false, can_answer: false, can_teach: true, can_dismiss: true, tell_ok: i !== 2, save_default: true,
+      teach_line: PAGE.teachLine(n, q.user_name), dismiss_line: PAGE.dismissLine(n), tell_line: i === 2 ? PAGE.tellOld : PAGE.tellOne(q.user_name, n - 1) });
   }
   assert.equal(PAGE.timesLine(5), "Asked 5 times in 30 days.");
+  assert.deepEqual([PAGE.teachLine(5, "tov"), PAGE.teachLine(5, ""), PAGE.teachLine(1, "tov"), PAGE.teachLine(1, "")],
+    ["It was asked 5 times like this, most recently by tov. Your answer covers all 5.", "It was asked 5 times like this. Your answer covers all 5.", "tov asked this.", ""]);
   assert.equal(PAGE.tellOne("tov", 4), "I'll mention tov where they asked. Nobody is told about the other 4.");
   assert.deepEqual([PAGE.dismissLine(2), PAGE.dismissLine(5)],
     ["The 1 other question worded like this leaves it too.", "The 4 other questions worded like this leave it too."]);
@@ -203,7 +205,7 @@ test("question filters, words, names and exact user IDs find only matching visib
   assert.deepEqual(row, { id: quoted.id, at: quoted.asked_at, text: quoted.text, question_md: md(quoted.text), title_default: quoted.text, name: quoted.user_name,
     channel_id: quoted.channel_id, message_id: quoted.message_id, sources_line: source.title, said: quoted.answer, tag: PAGE.tag.quoted, tone: "default",
     rating_tag: PAGE.rating.unhelped, rating_tone: "danger", tell_ok: Date.now() - quoted.asked_at < 7 * DAY,
-    can_take: false, can_done: false, can_answer: false, can_teach: false, can_dismiss: false });
+    can_take: false, can_done: false, can_answer: false, can_teach: false, can_dismiss: false, save_default: true });
   const staff = visible.find(q => q.staff_answer)!;
   const staffPage = await read(rig, "questions", { view: "all", q: staff.text });
   assert.equal(staffPage.total, 1);
@@ -269,7 +271,7 @@ function inspect(value: unknown, path: string, problems: string[]) {
     }
   } else if (typeof value === "string") {
     // Tabs and line breaks are the person's own; any other control or direction character isn't kept.
-    if (/[^\P{Cc}\t\n]|\p{Bidi_Control}/u.test(value)) problems.push(path + " contains control or direction characters");
+    if (/[^\P{Cc}\t\n]|\p{Bidi_Control}|[\u200b-\u200d\u2060\ufeff]/u.test(value)) problems.push(path + " contains control, direction or zero-width characters");
     const exempt = /\.(channel_id|message_id|source_channel|source_message|question_md|said|staff_answer|body|files_line)$|\.synced\[\]\.id$|\.settings\.(staffChannel|pingRole|staffRoles\[\]|helpChannels\[\])$/;
     if (!exempt.test(path) && markup.test(value)) problems.push(path + " contains Discord markup or a bare ID");
   }
@@ -304,7 +306,7 @@ test("spoilers are concealed, long questions are cut, and a question about self-
   const q = question(rig, seed.distress);
   assert.deepEqual(row(q.id), { id: q.id, at: q.asked_at, name: q.user_name, text: distressWords, question_md: md(distressWords), title_default: distressWords, said: q.answer,
     tag: PAGE.tag.answered, tone: "success", channel_id: HELP, message_id: q.message_id, tell_ok: true,
-    can_take: false, can_answer: false, can_done: false, can_teach: false, can_dismiss: false });
+    can_take: false, can_answer: false, can_done: false, can_teach: false, can_dismiss: false, save_default: true });
 });
 
 test("reads ask Discord nothing, a problem on the help requests channel included", options, async t => {
@@ -321,7 +323,7 @@ test("reads ask Discord nothing, a problem on the help requests channel included
     const overview = await read(rig, "overview", {}, who);
     assert.deepEqual(rig.runs.at(-1)!.calls, []);
     assert.equal(overview.down_line, PAGE.down);
-    assert.equal(overview.problems_line, "I can't send messages in the channel.");
+    assert.equal(overview.problems_line, "My role can't send messages in the channel.");
     assert.equal(overview.problem_channel, STAFF);
     for (const [name, args] of fetches.slice(1)) {
       await read(rig, name.slice(9), args, who);
@@ -374,4 +376,60 @@ test("a new server's page shows the code's defaults and its first setup step, an
   const tree = [...nodes(page.root)];
   assert.ok(tree.some(node => node.t === "Section" && literal(node.p?.tone) === "warning" && whenOf(node) === "helpdesk_overview.setup_line"));
   assert.equal(whenOf(tree.find(node => node.t === "Chart")!), "helpdesk_overview.days_any");
+});
+
+test("words people wrote reach the page with no control, direction or zero-width characters, and long lines are cut", options, async t => {
+  const rig = await start(); t.after(() => rig.close());
+  // C1, the Arabic letter mark, zero-width space, word joiner and byte-order mark, and a zero-width joiner.
+  const dirty = "Is\u0085 the\u061c gate\u200b open\u2060 to\ufeff gue\u200dsts?";
+  const lines = Array.from({ length: 60 }, (_, i) => `-# Bo looked at it, time ${i + 1}.`);
+  writeRows(rig, guild, {
+    questions: [
+      { text: dirty, status: "unknown", answer: `I didn't\u200b know\u0085.`, staff_answer: `Ask\u061c Bo\u2060.` },
+      { text: "Is the gate open?", status: "handed", mode: "reply", handed_at: Date.now() - DAY, card_lines: JSON.stringify(lines) },
+    ],
+    notes: [{ title: "Gate\u200b times", body: "Open\u0085 9 to 5\ufeff.", source: "file", source_file: `${"lantern-club-".repeat(30)}faq.md` }],
+  });
+  const problems: string[] = [];
+  for (const view of ["all", "unanswered", "waiting"]) inspect(await rowsOf(rig, "questions", { view }), view, problems);
+  inspect(await rowsOf(rig, "notes", {}), "notes", problems);
+  assert.deepEqual([...new Set(problems)], []);
+  const [asked] = (await read(rig, "questions", { view: "unanswered" })).rows;
+  assert.deepEqual([asked.text, asked.question_md, asked.said, asked.staff_answer], ["Is the gate open to guests?", "> Is the gate open to guests?", "I didn't know.", "Ask Bo."]);
+  // The stands line keeps the newest presses whole, under 400 characters, and says there were more.
+  const [request] = (await read(rig, "questions", { view: "waiting" })).rows;
+  assert.ok(request.stands_line.length <= 402 && request.stands_line.startsWith("… ") && request.stands_line.endsWith("Bo looked at it, time 60."), request.stands_line);
+  const [note] = (await read(rig, "notes", {})).rows;
+  assert.ok(note.source_line.length <= 120 && note.source_line.startsWith(PAGE.sourceLine.file("").slice(0, -1)), note.source_line);
+  assert.deepEqual([note.title, note.body], ["Gate times", "Open 9 to 5."]);
+});
+
+test("problem lines are the help desk's own words by kind, never Discord's or the host's", options, async t => {
+  const rig = await start(); t.after(() => rig.close());
+  writeRows(rig, guild, {});
+  setSettings(rig, { staffChannel: STAFF });
+  const problem = (purpose: string, kind: string, detail: string, channel = "") => rig.exec(
+    "insert into core_problems (guild,module,purpose,channel_id,kind,detail,at) values (?, 'helpdesk', ?, ?, ?, ?, ?) on conflict (guild, module, purpose) do update set kind = excluded.kind, detail = excluded.detail, channel_id = excluded.channel_id",
+    guild, purpose, channel, kind, detail, Date.now());
+  for (const kind of ["not_added", "no_permission", "no_access", "gone", "invalid", "other", "anything"]) {
+    for (const purpose of ["request", "answer"]) {
+      const words = PAGE.problemWhy(kind, purpose);
+      assert.ok(words.endsWith(".") && words.length <= 120 && !/[<:]|\d{15,}/.test(words), words);
+    }
+  }
+  // Discord's own refusal, as core keeps it, never reaches the page.
+  problem("request", "other", `Discord refused it in <#${STAFF}>: Missing Access (50001)`, STAFF);
+  let overview = await read(rig, "overview");
+  assert.deepEqual([overview.down_line, overview.problems_line, overview.problem_channel], [PAGE.problem, PAGE.problemWhy("other", "request"), STAFF]);
+  assert.doesNotMatch(JSON.stringify(overview), /Missing Access|50001/);
+  // An answer the bot couldn't post (the module's own problem, with Discord's words in it) says so in a help channel's words.
+  rig.exec("delete from core_problems where guild = ?", guild);
+  problem("answer", "other", `I can't post in <#${HELP}>. Missing Permissions (50013)`);
+  overview = await read(rig, "overview");
+  assert.deepEqual([overview.down_line, overview.problems_line, overview.problem_channel], [PAGE.answerProblem, PAGE.problemWhy("other", "answer"), HELP]);
+  assert.doesNotMatch(JSON.stringify(overview), /Missing Permissions|50013/);
+  // Check the channel again clears it too.
+  ok(await rig.pageAs("owner", "method", "helpdesk_settings", { action: "recheck" }));
+  overview = await read(rig, "overview");
+  assert.deepEqual([overview.down_line, overview.problems_line], [undefined, undefined]);
 });

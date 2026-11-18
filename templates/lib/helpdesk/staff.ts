@@ -4,13 +4,15 @@
 // Staff who press Ping me are mentioned on new help requests, and so is Ping a role when it's set.
 import type { Button, Ctx, InteractionEvent, LayoutMessage } from "camel-bots";
 import {
-  COLORS, card, channelMention, escapeMarkdown, fillTemplate, fitText, idParts, isBusy, nextRepeat, privately, roleMention, timestamp, userMention, type Timer,
+  COLORS, card, channelMention, errorText, escapeMarkdown, fillTemplate, fitText, idParts, isBusy, nextRepeat, privately, roleMention, timestamp, userMention, type Timer,
 } from "../core/index.ts";
 import { COPY, LIMITS, ROLE_PINGS, times } from "./config.ts";
 import type { HelpdeskCore, HelpdeskSettings } from "./settings.ts";
-import { closeSameWording, getQuestion, readState, setStaffDown, unansweredGroups, unlessBusy, updateQuestion, weekCounts, type Question } from "./store.ts";
+import {
+  askedPrivately, closeSameWording, getQuestion, readState, setStaffDown, teachForm, unansweredGroups, unlessBusy, updateQuestion, weekCounts, type Question,
+} from "./store.ts";
 import { isAnswer, messageLink, refreshAnswer, staffWay, unmentioned } from "./answers.ts";
-import { saveNote, teachQuestion } from "./notes.ts";
+import { saveNote, saveTicked, teachQuestion } from "./notes.ts";
 import { forgetUnsynced } from "./importer.ts";
 import { named, unansweredCard } from "./views.ts";
 
@@ -19,8 +21,9 @@ export type Actor = { id: string; name: string };
 /**
  * Why not. staff: not staff here. timedOut: Discord has them timed out. gone: no such question or note in this server.
  * handled: someone did it first, or a newer card took over. cap: the server is at its notes cap. nothing: nothing to do.
+ * unsaved, untitled: Teach on a question asked privately, with no note asked for, or no title of the staff's own.
  */
-export type Why = "staff" | "timedOut" | "gone" | "handled" | "cap" | "nothing";
+export type Why = "staff" | "timedOut" | "gone" | "handled" | "cap" | "nothing" | "unsaved" | "untitled";
 export type Refused = { ok: false; why: Why; text: string };
 /** Done (`text`: what the card or command says to the presser, "" for nothing), or refused (`text`: the card's words). */
 export type Result<T = unknown> = ({ ok: true; text: string } & T) | Refused;
@@ -56,8 +59,8 @@ const DOWN: readonly string[] = ["stopped", "not_added", "no_permission", "no_ac
 
 /** "> " before each line. */
 export const quoted = (text: string) => unmentioned(text).split("\n").map(line => `> ${line}`).join("\n");
-/** Staff can answer back in the question's channel: not a private question, nor a voice call's. */
-const canAnswer = (row: Question) => row.mode !== "private" && row.channel_id !== "" && row.user_id !== "";
+/** Staff can answer back in the question's channel: not a private question (by its mode or its shape), nor a voice call's. */
+const canAnswer = (row: Question) => !askedPrivately(row) && row.channel_id !== "" && row.user_id !== "";
 
 /** Where a question was asked, as a card's small line. */
 function whereLine(core: HelpdeskCore, guild: string, row: Question): string {
@@ -76,7 +79,7 @@ function cardMessage(core: HelpdeskCore, guild: string, row: Question, kind: Car
   const button = (action: string, label: string, style: Button["style"], modal?: string): Button =>
     ({ type: "button", customId: `helpdesk:card:${action}`, label, style, ...(modal ? { modal } : {}) });
   const buttons = kind === "unanswered"
-    ? [button(`teach:${row.id}`, COPY.answer, "primary", "helpdesk-teach"), button(`dismiss:${row.id}`, COPY.dismiss, "secondary")]
+    ? [button(`teach:${row.id}`, COPY.answer, "primary", teachForm(row)), button(`dismiss:${row.id}`, COPY.dismiss, "secondary")]
     : [
       ...(row.claimed_by ? [] : [button(`take:${row.id}`, COPY.take, "primary")]),
       ...(kind === "request" && canAnswer(row) ? [button(`answer:${row.id}`, COPY.answer, "secondary", "helpdesk-reply")] : []),
@@ -123,6 +126,22 @@ async function closeCard(ctx: Ctx, core: HelpdeskCore, guild: string, channel: s
   await ctx.discord.edit(message, cardMessage(core, guild, next, "unanswered"), channel).catch(() => undefined);
 }
 
+/**
+ * A card whose edit Discord was too busy for after a post that can't be taken back (`<question>-<message>`): drawn
+ * again from the question as it is now (or, busy again, in another 30 s).
+ */
+export async function redrawTimer(timer: Timer, ctx: Ctx, core: HelpdeskCore): Promise<void> {
+  const [id, message = ""] = timer.key.split("-");
+  const row = await getQuestion(ctx, timer.guild, Number(id));
+  const kind = row && cardsOf(row).find(([posted]) => posted === message)?.[1];
+  const channel = (await core.settings(timer.guild)).staffChannel;
+  if (!row || !kind || !channel) return;
+  await ctx.discord.edit(message, cardMessage(core, timer.guild, row, kind), channel).catch(async error => {
+    if (!isBusy(error)) return void console.warn(`[helpdesk] card ${message} not redrawn: ${errorText(error)}`);
+    await core.timers.set({ guild: timer.guild, kind: "redraw", key: timer.key, when: 30_000 });
+  });
+}
+
 /** A card Discord was too busy for (`<question>-<kind>`): posted now, unless it was posted since (or, busy again, in another 30 s). */
 export async function cardTimer(timer: Timer, ctx: Ctx, core: HelpdeskCore): Promise<void> {
   const [id, kind] = timer.key.split("-") as [string, CardKind];
@@ -143,7 +162,7 @@ export async function cardClick(event: InteractionEvent, ctx: Ctx, core: Helpdes
   }
   // A card press without a message still refuses as gone; it must not become a page action.
   await workQuestion(ctx, core, guild, event.user, Number(id), action as QuestionAction, {
-    answer: event.fields?.answer, title: event.fields?.title, tell: event.checked?.tell, save: action === "teach" || event.checked?.save === true,
+    answer: event.fields?.answer, title: event.fields?.title, tell: event.checked?.tell, save: action === "teach" ? saveTicked(event) : event.checked?.save === true,
   }, { pressed: event.message?.id ?? "", say });
 }
 
@@ -157,8 +176,19 @@ export async function workQuestion(
   work: { answer?: string; save?: boolean; title?: string; tell?: boolean },
   options: { pressed?: string; manager?: boolean; say?: (text: string) => Promise<unknown> } = {},
 ): Promise<Result<Worked>> {
+  /**
+   * Set once a post Discord can't take back has gone out (an answer, or a tell). From then on Discord being busy never
+   * fails the press: that would undo what it saved and leave the post, and a retry would post again. A card edit then
+   * waits for a `redraw` timer, and a private reply is skipped.
+   */
+  let posted = false;
+  const afterPost = (what: string, message: string) => async (error: unknown) => {
+    if (!posted || !isBusy(error)) throw error;
+    console.warn(`[helpdesk] ${what} after a post, Discord busy: ${errorText(error)}`);
+    if (message) await core.timers.set({ guild, kind: "redraw", key: `${id}-${message}`, when: 30_000 });
+  };
   const say = async (result: Result<Worked>): Promise<Result<Worked>> => {
-    if (result.text && options.say) await options.say(result.text);
+    if (result.text && options.say) await options.say(result.text).catch(afterPost("private reply", ""));
     return result;
   };
   const refused = await mayStaff(core, guild, actor.id, options.manager);
@@ -180,10 +210,11 @@ export async function workQuestion(
   const update = async (added: string[], change: { card_done?: number; claimed_by?: string; status?: string }) => {
     const next = { ...row, ...change, card_lines: JSON.stringify([...lines, ...added]) };
     await updateQuestion(ctx, guild, row.id, { card_lines: next.card_lines, ...change });
-    if (pressed !== undefined && kind) await ctx.discord.edit(pressed, cardMessage(core, guild, next, kind));
+    if (pressed !== undefined && kind) await ctx.discord.edit(pressed, cardMessage(core, guild, next, kind)).catch(afterPost("card", pressed));
     else if (current && fits) {
       const settings = await core.settings(guild);
-      await ctx.discord.edit(current[0], cardMessage(core, guild, next, current[1]), settings.staffChannel ?? undefined).catch(unlessBusy("staff card not updated"));
+      await ctx.discord.edit(current[0], cardMessage(core, guild, next, current[1]), settings.staffChannel ?? undefined)
+        .catch(unlessBusy("staff card not updated")).catch(afterPost("card", current[0]));
     }
   };
   if (action === "take") {
@@ -201,6 +232,7 @@ export async function workQuestion(
   }
   if (action === "teach") {
     const result = await teachQuestion(ctx, core, guild, actor, row, { ...work, answer: work.answer ?? "", save: work.save ?? true });
+    posted = result.ok && result.told;
     await say(result);
     if (result.ok) await update([fillTemplate(COPY.answeredBy, { staff }), ...(result.saved ? [COPY.savedAsNote] : [])], { card_done: 1 });
     return result;
@@ -216,7 +248,7 @@ export async function workQuestion(
   if (saved) await closeSameWording(ctx, guild, row.norm, "answered");
   const text = `${fillTemplate(COPY.staffAnswered, { member: userMention(row.user_id), staff })}\n${quoted(fitText(row.text, 500))}\n${answer}`;
   // Posted before the card says "Answered by": Discord too busy for the post stops the event with the card as it was.
-  const posted = await ctx.discord.send(row.channel_id, fitText(text, 2_000)).then(() => true, error => {
+  posted = await ctx.discord.send(row.channel_id, fitText(text, 2_000)).then(() => true, error => {
     unlessBusy("staff answer not posted")(error);
     return false;
   });

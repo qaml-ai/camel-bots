@@ -69,6 +69,15 @@ export interface Question {
 export interface State { notes: number; chars: number; seeded: number; server_name: string; name_at: number; staff_down: string; ai_off: string; written: number; checked: number }
 
 export const utcDay = (at = Date.now()) => new Date(at).toISOString().slice(0, 10);
+
+/**
+ * Asked privately (`faq ask`): by its mode, or by its shape (no message of its own, in a channel, not through another
+ * module's agent), whatever mode its answer left. Its words are never posted, told or put in a note.
+ */
+export const askedPrivately = (q: Pick<Question, "mode" | "message_id" | "channel_id">) =>
+  q.mode === "private" || (q.message_id === "" && q.mode !== "agent" && q.channel_id !== "");
+/** Teach's form for a question: one asking for a title of the staff's own when it was asked privately (its words stay out). */
+export const teachForm = (q: Pick<Question, "mode" | "message_id" | "channel_id">) => (askedPrivately(q) ? "helpdesk-teach-private" : "helpdesk-teach");
 /** The ids in a JSON list (a question's notes). */
 export const idList = (json: string): number[] => (JSON.parse(json || "[]") as unknown[]).map(Number).filter(Number.isInteger);
 const first = <T>(rows: T[]): T | null => rows[0] ?? null;

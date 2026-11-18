@@ -75,15 +75,14 @@ export default (
               <Button action={bot.method("helpdesk_question")} args={{ action: "teach", question: row.id }} label="Teach me the answer" when={row.can_teach}
                 confirm="Write the answer they needed." submit="Save the answer">
                 <Text title>Teach me the answer</Text>
-                <Person name={row.name} time={row.at} />
                 <Text quote when={row.text}>{row.text}</Text>
                 <Text quote spoiler when={row.spoiler_text}>{row.spoiler_text}</Text>
                 <Text when={row.teach_line}>{row.teach_line}</Text>
                 <Field name="answer" label="The answer" type="text" multiline max={1500} required />
-                <Field name="save" label="Save it as a note for everyone" type="boolean" default={true}
+                <Field name="save" label="Save it as a note for everyone" type="boolean" default={row.save_default}
                   hint="Everyone can get a note's answer, so leave out anything private." />
                 <Field name="title" label="Note title" type="text" max={100} default={row.title_default} showIf={{ key: "save", equals: true }}
-                  hint="Their question, unless you write a shorter one." />
+                  hint="What the note answers, in a few words." />
                 <Field name="tell" label="Tell the person who asked" type="boolean" default={true} when={row.tell_ok} />
                 <Text size="sm" tone="muted" when={row.tell_line}>{row.tell_line}</Text>
               </Button>
@@ -289,15 +288,14 @@ export default (
           <Button action={bot.method("helpdesk_question")} args={{ action: "teach", question: row.id }} label="Teach me the answer" when={row.can_teach}
             confirm="Write the answer they needed." submit="Save the answer">
             <Text title>Teach me the answer</Text>
-            <Person name={row.name} time={row.at} />
             <Text quote when={row.text}>{row.text}</Text>
             <Text quote spoiler when={row.spoiler_text}>{row.spoiler_text}</Text>
             <Text when={row.teach_line}>{row.teach_line}</Text>
             <Field name="answer" label="The answer" type="text" multiline max={1500} required />
-            <Field name="save" label="Save it as a note for everyone" type="boolean" default={true}
+            <Field name="save" label="Save it as a note for everyone" type="boolean" default={row.save_default}
               hint="Everyone can get a note's answer, so leave out anything private." />
             <Field name="title" label="Note title" type="text" max={100} default={row.title_default} showIf={{ key: "save", equals: true }}
-              hint="Their question, unless you write a shorter one." />
+              hint="What the note answers, in a few words." />
             <Field name="tell" label="Tell the person who asked" type="boolean" default={true} when={row.tell_ok} />
             <Text size="sm" tone="muted" when={row.tell_line}>{row.tell_line}</Text>
           </Button>

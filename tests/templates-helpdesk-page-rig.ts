@@ -185,7 +185,7 @@ export function snapshot(rig: TemplateRig, guild: string = IDS.guildA) {
 }
 export function requestProblem(rig: TemplateRig) {
   rig.exec("update helpdesk_state set staff_down = ? where guild_id = ?", STAFF, IDS.guildA);
-  rig.exec("insert into core_problems (guild,module,purpose,channel_id,kind,detail,at) values (?, 'helpdesk','request',?,'permission',?,?)",
+  rig.exec("insert into core_problems (guild,module,purpose,channel_id,kind,detail,at) values (?, 'helpdesk','request',?,'no_permission',?,?)",
     IDS.guildA, STAFF, `I can't send messages in <#${STAFF}>.`, Date.now());
 }
 
