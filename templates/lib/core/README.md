@@ -177,7 +177,9 @@ channel and role ones may say what `empty` means.
   (`core.staffRoles(guild)`) and the time zone (`await core.timezone(guild)`, "UTC" until set; staff pick one of 25
   common zones, each with its time now, or type any zone or city). A module's own setup may set them with
   `await core.setGeneral(guild, "timezone" | "staffRoles", value)` (checked as /settings checks it; every other
-  module's settingsChanged hears it): call it only for staff.
+  module's settingsChanged hears it): call it only for staff. On a page, check the value first with
+  `await core.checkSettingIn(guild, "staffRoles" | "timezone", value)`, which checks General's own setting for a
+  module with `staff: true` or `timezone: true` (a module's own setting of that name is checked instead).
 - `hidden(guild, ctx, core)` on a module: the keys of its settings /settings leaves out in that server, unused there
   (tickets' FAQ channel while the help desk is in the bot: `core.module("helpdesk") ? ["faqChannel"] : []`).
 - `settingsChanged(guild, changed, ctx, core)` runs after staff change settings in /settings: `changed` is the keys of
