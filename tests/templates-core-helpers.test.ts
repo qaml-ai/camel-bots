@@ -98,6 +98,11 @@ test("plainText: a problem's words with no Discord markup, and a channel always 
   assert.equal(plainText(`Discord refused it in <#${A}>: this bot isn't added to channel ${C} (#spam): it can only use the channels it is added to`),
     "Discord refused it in the channel: this bot isn't added to the channel: it can only use the channels it is added to");
   assert.equal(plainText(`Channel ${B} is gone and channel ${D} (#\u202eslevel) too.`), "The channel is gone and the channel too.");
+  // A name with ")" in it (a thread's, a voice channel's) is read up to the host's own words after it, all of it.
+  assert.equal(plainText(`Discord refused it: this bot isn't added to channel ${C} (#ops (staff) log): it can only use the channels it is added to`),
+    "Discord refused it: this bot isn't added to the channel: it can only use the channels it is added to");
+  assert.equal(plainText(`this bot isn't added to channel ${C} (#a): it can only use b): it can only use the channels it is added to (and the ones it made)`),
+    "this bot isn't added to the channel: it can only use the channels it is added to (and the ones it made)", "even one that holds the host's words");
   // Roles, people, commands, times, emoji, bare ids, bold, code, spoilers and escapes.
   assert.equal(
     plainText(`Couldn't give <@&400000000000000001> to <@300000000000000002> or <@!300000000000000003> by <t:1700000000:R>: see </probs setup:900000000000000001> in <#${B}>, **now** \`ok\` ||hush||. Discord said 123456789012345678.`),
