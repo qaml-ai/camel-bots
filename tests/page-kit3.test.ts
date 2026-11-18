@@ -12,7 +12,7 @@ import { HostError, PageBusyError, SendLimiter } from "../src/discord/host.ts";
 import { DiscordApiError, DiscordRest, DiscordTimeoutError } from "../src/discord/rest.ts";
 import { FakeRest } from "./discord/fakes.ts";
 import { forgetRefusedLookups } from "../src/discord/channel-lookups.ts";
-import { BOT_INVALID_MAX, noteDiscordResponse, resetDiscordGuard } from "../src/discord/invalid-requests.ts";
+import { BOT_INVALID_MAX, NODE_INVALID_MAX, noteDiscordResponse, resetDiscordGuard } from "../src/discord/invalid-requests.ts";
 import type { PageNode, PageTree } from "../src/shared/pages/tree.ts";
 
 const G = "100000000000000001", C = "200000000000000001", PRIVATE = "200000000000000002", UNKNOWN = "200000000000000003";
@@ -948,4 +948,36 @@ test("a call pays only for the thread ids the check's memory can't answer: a For
   assert.equal(await real.pickerThread(G, "pages", MISSING), false);
   offset += PICKER_REREAD_MS + 1;
   assert.deepEqual([...await real.pickerThreadsKnown(G, "pages", [MISSING, saved[0]!])], [MISSING], "a found thread only for a few seconds");
+});
+
+test("a guard hold is no answer: it isn't kept for the next asker, and the node's own says to try again shortly (code review L1)", async t => {
+  resetDiscordGuard(); forgetRefusedLookups();
+  t.after(() => { resetDiscordGuard(); forgetRefusedLookups(); });
+  t.mock.method(console, "log", () => {});
+  const fake = await new FakeRest().start();
+  t.after(() => fake.stop());
+  const [THREAD, OTHER] = THREAD_IDS as [string, string];
+  const reads = threadDiscord(fake, { [THREAD]: [11, G], [OTHER]: [11, G] });
+  const base = Date.now();
+  t.mock.method(Date, "now", () => base);
+  const real = new Bots({ db: {}, rest: new DiscordRest({ token: "t", baseUrl: fake.url, maxRetries: 0 }), admin: { directory: { bot: async () => ({}) } } } as any);
+  const { state, bots, call } = serving();
+  Object.assign(bots, { pickerThread: real.pickerThread.bind(real), pickerThreadsKnown: real.pickerThreadsKnown.bind(real) });
+  state.pages = [tree({ t: "Page", c: [form(field("chat", "channel", { channelTypes: { lit: ["text", "thread"] } }))] })];
+  state.rights = "manager";
+  // The node at its ceiling: nothing is sent, and the call says to try again, as when Discord doesn't answer.
+  for (let i = 0; i < NODE_INVALID_MAX; i++) noteDiscordResponse(403, null, "GET /channels/:id");
+  const held = await call({ chat: THREAD });
+  assert.deepEqual([held.status, held.body.error.code, held.body.error.message], [503, "page_unavailable", "Couldn't check that. Try again shortly."]);
+  assert.deepEqual([reads().length, state.events.length], [0, 0]);
+  // The hold ends within the same second: the next call asks Discord, as nothing was kept, and the thread passes.
+  resetDiscordGuard();
+  assert.equal((await call({ chat: THREAD })).status, 200);
+  assert.deepEqual(reads(), [THREAD]);
+  // One bot's own hold: the usual refusal for its checks, and another bot on the same app checking the same thread in
+  // the same second asks for itself.
+  for (let i = 0; i < BOT_INVALID_MAX; i++) noteDiscordResponse(403, null, "GET /channels/:id", "pages:page");
+  assert.deepEqual([(await call({ chat: OTHER })).status, reads().length], [400, 1]);
+  assert.equal(await real.pickerThread(G, "other", OTHER), true);
+  assert.deepEqual(reads(), [THREAD, OTHER]);
 });

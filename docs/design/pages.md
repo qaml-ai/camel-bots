@@ -963,8 +963,11 @@ every kind but threads, as before, and a bot config setting's kinds never includ
   can't view, is Discord's 403 Missing Access (code 50001): the usual refusal, and it counts against the node's
   address (`src/discord/invalid-requests.ts`). The read is the bot's page traffic (`<bot>:page`, as the host's page
   lookups are), so the guard holds that bot's checks (1,000 refused in 10 minutes, or 50 near the node's ceiling) long
-  before every bot on the node stops; a held check is the usual refusal. And it goes through `lookupChannel`, which
-  remembers a 403 or 404 for a minute whoever asks, so cycling refused ids asks Discord about each once a minute.
+  before every bot on the node stops; a check that bot's own count holds is the usual refusal. One held at the node's
+  or the address's ceiling is 503 `page_unavailable` ("Couldn't check that. Try again shortly."), as when Discord
+  doesn't answer. A hold is no answer of Discord's, so neither is kept for the next asker (code review, L1). And the
+  read goes through `lookupChannel`, which remembers a 403 or 404 for a minute whoever asks, so cycling refused ids
+  asks Discord about each once a minute.
 - **The picker.** Its list adds the server's active threads, each under its channel, from
   `GET /api/servers/:guild/bots/:bot/threads` (the channel list's rights): only threads whose channel the channel list
   has, so none under a channel the bot can't see; no archived ones (one saved before still passes the check); a private

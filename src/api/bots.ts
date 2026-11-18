@@ -3393,21 +3393,31 @@ export class Bots {
    *
    * Another server's channel is a 403, which counts against the node's address (invalid-requests.ts). So the read is the
    * bot's page traffic (`<bot>:page`, as the host's page lookups are), and the guard holds that bot's checks long before
-   * the node's ceiling; a held read is false too. And it goes through `lookupChannel`, which remembers a 403 or 404 for
-   * a minute, whoever asks: an id refused once isn't asked again in that time.
+   * the node's ceiling: false, the usual refusal. A hold of the node or the address is channelsError's 503, as when
+   * Discord doesn't answer. Neither is kept. And it goes through `lookupChannel`, which remembers a 403 or 404 for a
+   * minute, whoever asks: an id refused once isn't asked again in that time.
    */
   async pickerThread(guild: string, bot: string, id: string, waiting?: () => void, spend?: () => void): Promise<boolean> {
     const app = (await this.deps.admin.directory.bot(bot))?.app ?? null;
-    return this.reread(threadKey(app, guild, id), async () => {
-      const rest = pickerRest(await this.restOf(app), spend).within({ who: () => `${bot}:page` });
-      let channel: { type?: number; guild_id?: string };
-      try { channel = await lookupChannel<{ type?: number; guild_id?: string }>(rest, bot, id); }
-      catch (error) {
-        if (error instanceof DiscordHeldError || error instanceof DiscordApiError && [400, 403, 404].includes(error.status)) return false;
-        throw channelsError(error, !!app);
-      }
-      return channel.type !== undefined && THREAD_TYPES.has(channel.type) && channel.guild_id === guild;
-    }, waiting);
+    try {
+      return await this.reread(threadKey(app, guild, id), async () => {
+        const rest = pickerRest(await this.restOf(app), spend).within({ who: () => `${bot}:page` });
+        let channel: { type?: number; guild_id?: string };
+        try { channel = await lookupChannel<{ type?: number; guild_id?: string }>(rest, bot, id); }
+        catch (error) {
+          if (error instanceof DiscordHeldError) throw error;
+          if (error instanceof DiscordApiError && [400, 403, 404].includes(error.status)) return false;
+          throw channelsError(error, !!app);
+        }
+        return channel.type !== undefined && THREAD_TYPES.has(channel.type) && channel.guild_id === guild;
+      }, waiting);
+    } catch (error) {
+      // Held by the guard: no answer of Discord's, so not kept (`reread`), and the next asker checks for itself. The
+      // bot's own hold is the usual refusal; the node's or the address's is a check Discord didn't answer (try again).
+      if (!(error instanceof DiscordHeldError)) throw error;
+      if (error.scope === "bot") return false;
+      throw channelsError(error, !!app);
+    }
   }
 
   /**
@@ -3461,7 +3471,12 @@ export class Bots {
     const entry = { at: now, value, pending: true };
     this.pickerReads.set(key, entry);
     // Each asker is told the failure; kept, it answers the next ones in PICKER_REREAD_MS without an unhandled rejection.
-    void value.then(() => { entry.pending = false; }, () => { entry.pending = false; });
+    // A request the guard held (DiscordHeldError) isn't Discord's answer, and may be the first asker's bot's own hold:
+    // it isn't kept.
+    void value.then(() => { entry.pending = false; }, error => {
+      entry.pending = false;
+      if (error instanceof DiscordHeldError && this.pickerReads.get(key) === entry) this.pickerReads.delete(key);
+    });
     return value;
   }
 
