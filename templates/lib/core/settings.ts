@@ -88,7 +88,7 @@ export function checkSetting(module: AnyModule, key: string, value: unknown): Se
   if (!setting) return { ok: false, words: "That setting is gone." };
   if (typeof value === "string" && (TYPED.includes(setting.kind) || !value.trim())) {
     const typed = parseTyped(setting, value);
-    return "error" in typed ? { ok: false, words: takes(setting.label, allowed(setting)) } : { ok: true, value: typed.value };
+    return "error" in typed ? { ok: false, words: typed.error } : { ok: true, value: typed.value };
   }
   const many = setting.kind === "channels" || setting.kind === "roles";
   const clean = many && Array.isArray(value) && new Set(value).size > Math.min(setting.max ?? 25, 25) ? undefined : cleanValue(setting, value);
@@ -215,29 +215,22 @@ export function cleanValue(setting: Setting, value: unknown): Json | undefined {
   }
 }
 
-/** What someone typed in the settings form, as the setting's value, or what is wrong with it. Empty is the default. */
+/**
+ * What someone typed in the settings form, as the setting's value, or what is wrong with it: the sentence a page gets
+ * from checkSetting ("Daily limit takes a whole number from 1 to 10."), so /settings and a page say one thing. Empty is
+ * the default.
+ */
 export function parseTyped(setting: Setting, typed: string): { value: Json } | { error: string } {
   const text = typed.trim();
   if (!text) return { value: defaultValue(setting) };
-  if (setting.kind === "number") {
-    const value = Number(text.replace(/,/g, ""));
-    const fits = cleanValue(setting, value);
-    return fits === undefined ? { error: `${setting.label}: type ${describeKind(setting)}.` } : { value: fits };
-  }
-  if (setting.kind === "duration") {
+  const refused = { error: takes(setting.label, allowed(setting)) };
+  let fits: Json | undefined;
+  if (setting.kind === "number") fits = cleanValue(setting, Number(text.replace(/,/g, "")));
+  else if (setting.kind === "duration") {
     const ms = parseDuration(text);
-    const fits = ms === null ? undefined : cleanValue(setting, ms);
-    return fits === undefined ? { error: `${setting.label}: type ${describeKind(setting)}.` } : { value: fits };
-  }
-  if (setting.kind === "text") {
-    const max = setting.max ?? 1000;
-    return text.length > max ? { error: `${setting.label}: ${max} characters at most.` } : { value: text };
-  }
-  if (setting.kind === "timezone") {
-    const zone = canonicalZone(text);
-    return zone ? { value: zone } : { error: `${setting.label}: I don't know "${fitText(text, 40)}". Type ${describeKind(setting)}.` };
-  }
-  return { error: `${setting.label} is changed with its picker, not typed.` };
+    fits = ms === null ? undefined : cleanValue(setting, ms);
+  } else if (setting.kind === "text" || setting.kind === "timezone") fits = cleanValue(setting, text);
+  return fits === undefined ? refused : { value: fits };
 }
 
 /** What the setting takes, for help lines and errors: "a number from 1 to 10". */

@@ -150,7 +150,8 @@ channel and role ones may say what `empty` means.
 - `await core.setSetting(guild, key, value)` changes one (a module's own command, say).
 - `core.checkSetting(key, value)` checks one of the module's own as /settings does, for a page's settings method:
   `{ ok: true, value }` (clean, ready for `setSetting`) or `{ ok: false, words }` (one sentence for the person, saying
-  what it takes). An unknown key is a no, never a throw. A string for a number, a time, a text or a time zone is read
+  what it takes: "Daily limit takes a whole number from 1 to 10.", the same as /settings' form says). An unknown key
+  is a no, never a throw. A string for a number, a time, a text or a time zone is read
   as the form reads what people type (empty is the default, "10m" is ten minutes). It checks the shape only (a
   channel or a role is any id) and asks Discord nothing.
 - `await core.checkSettingIn(guild, key, value)` is `checkSetting`, and for a channel or role setting a read of the

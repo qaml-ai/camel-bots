@@ -7,9 +7,9 @@ import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
 import { V8Exec, v8ExecBinary } from "../src/runtime/index.ts";
 import { assembleTemplate, botTs } from "../src/templates/assemble.ts";
-import { checkSetting } from "../templates/lib/core/settings.ts";
+import { checkSetting, parseTyped } from "../templates/lib/core/settings.ts";
 import { plainText } from "../templates/lib/core/post.ts";
-import type { AnyModule } from "../templates/lib/core/module.ts";
+import type { AnyModule, Setting } from "../templates/lib/core/module.ts";
 import { PREVIEW_ROLES, RecordingDiscordHost } from "../src/app/preview.ts";
 import { requireCapability } from "../src/discord/manage.ts";
 import { checkBotClean, IDS, TemplateRig, type Run } from "./template-harness.ts";
@@ -85,6 +85,12 @@ test("checkSetting: each kind of setting, clean and refused, as /settings checks
   // A key the module doesn't have: a no, never a throw, whatever the key.
   for (const key of ["nope", "toString", "__proto__", ""]) assert.deepEqual(check(key, 1), no("That setting is gone."), key);
   assert.deepEqual(checkSetting({ id: "bare", title: "Bare" }, "alerts", A), no("That setting is gone."));
+  // /settings' own form (parseTyped) refuses a typed value in the same sentence, so Discord and a page say one thing.
+  for (const [key, typed] of [["limit", "lots"], ["limit", "11"], ["greeting", "x".repeat(21)], ["wait", "soon"], ["zone", "Atlantis"]] as const) {
+    const said = check(key, typed);
+    assert.ok(!said.ok);
+    assert.deepEqual(parseTyped((MODULE.settings as Record<string, Setting>)[key]!, typed), { error: said.words }, key);
+  }
   // Every refusal is one sentence ending with a period.
   for (const [key, value] of [["alerts", 5], ["rooms", 5], ["limit", 0], ["greeting", 1], ["speed", 1], ["wait", 0], ["zone", 1], ["on", 1]] as const) {
     const said = check(key, value);
