@@ -462,6 +462,34 @@
       ],
       "data": false,
       "summary": "Moderation appeals now always say the answer is read with Check my appeal, and staff see when the member couldn't be sent a DM."
+    },
+    {
+      "version": 24,
+      "kind": "normal",
+      "files": [
+        "lib/core/README.md",
+        "lib/core/compose.ts",
+        "lib/core/core.ts",
+        "lib/core/guard.ts",
+        "lib/core/index.ts",
+        "lib/core/module.ts",
+        "lib/core/post.ts",
+        "lib/core/settings.ts",
+        "lib/core/version.ts",
+        "lib/moderation/README.md",
+        "lib/moderation/act.ts",
+        "lib/moderation/commands.ts",
+        "lib/moderation/copy.ts",
+        "lib/moderation/dashboard.ts",
+        "lib/moderation/raid.ts",
+        "lib/moderation/respond.ts",
+        "lib/verification/README.md",
+        "lib/verification/config.ts",
+        "lib/verification/join.ts",
+        "lib/verification/kicks.ts"
+      ],
+      "data": false,
+      "summary": "Raid cards show each warning sign once and keep counting the accounts left to ban, kicks and bans past Camel's app's limit say so in plain words, and /settings says in one sentence what a setting takes."
     }
   ]
 }

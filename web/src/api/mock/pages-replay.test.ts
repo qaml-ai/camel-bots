@@ -148,6 +148,16 @@ describe.each(Object.keys(REPLAYS))("the recorded %s page", name => {
     expect(warn).toHaveBeenCalledTimes(2);
   });
 
+  test("answers a fetch with form values merged over recorded args by the most specific recorded answer whose args are among them (a live Message in a Form)", async () => {
+    await load(name);
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const keys = (one: { args: Record<string, unknown> }) => Object.keys(one.args).length;
+    const richest = replay.answers.reduce((most, one) => (keys(one) > keys(most) ? one : most));
+    const [served] = values(await api.botPageData("bot_mochi", { ...live, version: 1, fetches: [{ name: richest.name, args: { ...richest.args, formField: "typed in the form" } }] }));
+    expect(untimed(served)).toEqual(untimed(richest.value));
+    expect(warn).toHaveBeenCalledTimes(1);
+  });
+
   test("answers each recorded press with its words, and any other press of the page with Done.", async () => {
     await load(name);
     let n = 0;
