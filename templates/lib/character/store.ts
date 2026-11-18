@@ -44,7 +44,7 @@ export const utcDay = (at: number) => new Date(at).toISOString().slice(0, 10);
 export const nextMidnight = (at: number) => Date.parse(utcDay(at)) + DAY;
 
 /** Whether someone else added the bot to this server (a public link, or a stranger's server on its own app). */
-export const othersServer = (ctx: Ctx) => (ctx as Ctx & { othersServer?: boolean }).othersServer === true;
+export const othersServer = (ctx: Ctx) => ctx.othersServer === true;
 /** The replies it gives here a day: Replies a day, and no more than OTHERS_DAILY_REPLIES in someone else's server. */
 export const dailyCap = (ctx: Ctx, settings: CharacterSettings) =>
   othersServer(ctx) ? Math.min(settings.dailyReplies, OTHERS_DAILY_REPLIES) : settings.dailyReplies;

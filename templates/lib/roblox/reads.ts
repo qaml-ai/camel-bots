@@ -48,9 +48,7 @@ const NOT_KEYS: readonly string[] = ["ROBLOX_GAME_SECRET"];
  * or a stranger's server on its own app. False with no server.
  */
 export function othersServer(ctx: Ctx): boolean {
-  // The platform renames ctx.addedByPublicLink to ctx.othersServer: read the new name, else the old one, until it lands.
-  const facts = ctx as unknown as { othersServer?: unknown; addedByPublicLink?: unknown };
-  return typeof facts.othersServer === "boolean" ? facts.othersServer : facts.addedByPublicLink === true;
+  return ctx.othersServer === true;
 }
 
 /** Whether ranking may use the owner's key in `guild` as this event sees it: one of the owner's servers, or one RANKING_SERVERS allows. */

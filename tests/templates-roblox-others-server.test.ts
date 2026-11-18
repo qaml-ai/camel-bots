@@ -16,11 +16,8 @@ const restoreDiscord = installPageDiscord();
 test.after(async () => { restoreDiscord(); await pool.close(); });
 type World = { rig: TemplateRig; roblox: FakeRoblox; seed: RobloxSeed };
 const LINE = TEXT.othersServerRank;
-/**
- * camel's fact for the next events and page calls. Both kinds of server are one fact to bot code, so the rig's one
- * knob stands for either: `othersServer` once the platform's rename lands, `addedByPublicLink` until then.
- */
-const othersServer = (rig: TemplateRig, on: boolean) => { Object.assign(rig, { othersServer: on, addedByPublicLink: on }); };
+/** camel's fact for the next events and page calls: both kinds of server are one fact to bot code, so one rig knob. */
+const othersServer = (rig: TemplateRig, on: boolean) => { rig.othersServer = on; };
 const labels = (run: Run) => run.actions.flatMap(action => "message" in action ? components(action.message).map(c => c.label) : []);
 type Person = { can_rank: boolean; missing_line?: string };
 type Ranking = { state: string; text: string; hint: string; line: string; steps_line?: string };

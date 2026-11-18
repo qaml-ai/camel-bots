@@ -184,7 +184,7 @@ for (const storage of ["bot", "server"] as const) describe(`character page actio
     const rig = await characterRig(storage);
     try {
       await ready(rig);
-      rig.addedByPublicLink = true;
+      rig.othersServer = true;
       for (const error of ["This server hasn't allowed Mochi to read channels. Its link is off, so nobody can allow it there for now.", "Discord request failed"]) {
         rig.refusals.set("listChannels", error);
         for (const key of ["character_chatChannels", "character_quietChannels"]) {

@@ -94,7 +94,7 @@ for (const storage of ["bot", "server"] as const) describe(`character page permi
     try {
       await seed(rig);
       const before = snapshot(rig), settings = [IDS.guildA, IDS.guildB].map(guild => storedSettings(rig, guild));
-      rig.addedByPublicLink = true;
+      rig.othersServer = true;
       rig.refusals.set(`memberPermissions:${IDS.bo}`, "This server hasn't allowed Mochi to read permissions. Its link is off, so nobody can allow it there for now.");
       for (const [name, args] of METHODS) {
         const run = await act(rig, name, args, "manager");
