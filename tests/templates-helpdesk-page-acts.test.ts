@@ -256,7 +256,13 @@ test("each settings form validates its own fields, persists changes and recogniz
     const values = savedSettings(rig, part === "staff" ? "core" : "helpdesk");
     for (const [k, v] of Object.entries(expected)) assert.deepEqual(values[k], v, part + "." + k);
     await done(rig, "settings", args, PAGE.done.unchanged);
-    if (part === "requests") assert.equal(down(), "");
+    if (part === "requests") {
+      // A new help requests channel starts with no problems: the old channel's line goes (ruling 19).
+      assert.equal(down(), "");
+      assert.deepEqual(rig.query("select purpose from core_problems where guild = ? and module = 'helpdesk'", guild), []);
+      const overview = await read(rig, "overview");
+      assert.deepEqual([overview.down_line, overview.problems_line, overview.problem_channel], [undefined, undefined, undefined]);
+    }
   }
   assert.notEqual(timer(), initial);
   const tokyo = timer();
@@ -265,12 +271,13 @@ test("each settings form validates its own fields, persists changes and recogniz
   assert.equal(new Date(timer()).toLocaleTimeString("en-GB", { timeZone: "Europe/London", hour: "2-digit", minute: "2-digit" }), "10:00");
   assert.equal(savedSettings(rig, "core").timezone, "Europe/London");
   await no(rig, "settings", save("staff", { helpdesk_staffRoles: [IDS.roleB], timezone: "Somewhere/Moon" }), PAGE.refusal.zone);
-  await no(rig, "settings", save("how", { ...parts[1]![1], dailyAnswers: -1 }), "Written answers a day takes a whole number from 0 to 2,000.");
+  await no(rig, "settings", save("how", { ...parts[1]![1], dailyAnswers: -1 }), "AI answers a day takes a whole number from 0 to 2,000.");
   await no(rig, "settings", save("requests", { ...parts[2]![1], helpdesk_pingRole: IDS.roleA }), PAGE.refusal.reload);
   await no(rig, "settings", save("how", { ...parts[1]![1], helpdesk_staffChannel: RULES }), PAGE.refusal.reload);
   // A channel of another server, or one the bot can't see, isn't saved (core.checkSettingIn's words).
   await no(rig, "settings", save("requests", { helpdesk_staffChannel: "200000000000000099", unknownToStaff: "each" }),
     "Help requests channel takes a channel of this server that the bot can see (text), or none.");
+  requestProblem(rig);
   rig.exec("update helpdesk_state set staff_down = ? where guild_id = ?", FAQ, guild);
   assert.ok(rig.query("select purpose from core_problems where guild = ? and module = 'helpdesk'", guild).length);
   await done(rig, "settings", { action: "recheck" }, PAGE.done.rechecked);
@@ -283,6 +290,7 @@ test("import follows a listed channel, rereads its edited message and keeps its 
   setSettings(rig, { staffChannel: STAFF });
   const host = RecordingDiscordHost.prototype;
   t.mock.method(host, "listChannels", async () => [{ id: RULES, guild, type: "text" as const, name: "rules", topic: null, category: null, slowmode: 0, nsfw: false, position: 0, overwrites: [] }]);
+  inChannel(t, () => ["view", "history", "send"]);
   const imported = (id: string) => ({ action: "import", helpdesk_channel: id });
   rig.addHistory(STAFF, "**Private review**\nOnly staff may read this.", { user: ADA });
   const forbidden = await no(rig, "settings", imported(STAFF), PAGE.refusal.staffChannel);
@@ -301,6 +309,123 @@ test("import follows a listed channel, rereads its edited message and keeps its 
   assert.deepEqual((await read(rig, "overview")).synced, []);
   assert.deepEqual(notes(rig), kept);
   for (const action of ["reread", "unsync"]) await no(rig, "settings", { action, synced: RULES }, PAGE.refusal.notSynced);
+});
+
+/** What Discord says the caller holds in a channel; the gate's own read of the server (no channel) is the host's. */
+function inChannel(t: { mock: { method: Function } }, held: () => string[] | null) {
+  const host = RecordingDiscordHost.prototype, real = host.memberPermissions;
+  t.mock.method(host, "memberPermissions", async function (this: RecordingDiscordHost, guild: string, user: string, channel?: string | null) {
+    return channel ? held() : real.call(this, guild, user, channel ?? null);
+  });
+}
+
+test("import and import again read a channel only for someone who may read it in Discord themselves", options, async t => {
+  const rig = await start(); t.after(() => rig.close());
+  setSettings(rig, { staffChannel: STAFF });
+  const host = RecordingDiscordHost.prototype;
+  t.mock.method(host, "listChannels", async () => [{ id: RULES, guild, type: "text" as const, name: "rules", topic: null, category: null, slowmode: 0, nsfw: false, position: 0, overwrites: [] }]);
+  let held: string[] | null | Error = [];
+  inChannel(t, () => { if (held instanceof Error) throw held; return held; });
+  rig.addHistory(RULES, "## Guests\nMeet outside.", { user: ADA });
+  const imported = { action: "import", helpdesk_channel: RULES };
+  // Manage Server doesn't let someone see every channel: the bot asks Discord what they hold there, fresh, first.
+  const cases: Array<[string[] | null | Error, string]> = [
+    [[], PAGE.refusal.cantSeeChannel], [["view", "send"], PAGE.refusal.cantSeeChannel], [["history"], PAGE.refusal.cantSeeChannel],
+    [null, PAGE.refusal.cantSeeChannel], [new Error("Missing Access (50001)"), PAGE.refusal.cantCheckChannel],
+    [new Error("Discord rate limited this request (try it again later)"), PAGE.refusal.busy],
+  ];
+  for (const [answer, words] of cases) {
+    held = answer;
+    const run = await no(rig, "settings", imported, words);
+    assert.deepEqual(run.calls.filter(c => c.method === "memberPermissions" && c.args[2]).map(c => c.args), [[guild, ADA.id, RULES]]);
+    assert.ok(!run.calls.some(c => ["listChannels", "fetchMessages"].includes(c.method)));
+  }
+  held = ["view", "history"];
+  await done(rig, "settings", imported, PAGE.done.imported(1, 1, "rules"));
+  // Import again asks again: someone who can't read the channel any more can't read it through the page.
+  held = ["view"];
+  const again = await no(rig, "settings", { action: "reread", synced: RULES }, PAGE.refusal.cantSeeChannel);
+  assert.ok(!again.calls.some(c => c.method === "fetchMessages"));
+  held = ["view", "history"];
+  await done(rig, "settings", { action: "reread", synced: RULES }, PAGE.done.reimported(0, 0, 0, "rules"));
+});
+
+const secret = "My order 4417 never came. Can someone check my address?";
+const lateOrders = "Orders ship within 5 days. Open a ticket with your order number.";
+
+test("Teach on the page keeps a private question's words out of the note, starts with Save off, and never tells them", options, async t => {
+  const rig = await start(); t.after(() => rig.close());
+  const { row } = await liveQuestion(rig, "unanswered", { privateText: secret });
+  const [listed] = (await read(rig, "questions", { view: "unanswered" })).rows;
+  assert.deepEqual([listed.id, listed.save_default, listed.title_default, listed.tell_ok, listed.tell_line], [row.id, false, undefined, false, PAGE.tellPrivate]);
+  const teach = { action: "teach", question: row.id, answer: lateOrders };
+  await no(rig, "question", teach, PAGE.refusal.privateUnsaved);
+  await no(rig, "question", { ...teach, save: false, tell: true }, PAGE.refusal.privateUnsaved);
+  await no(rig, "question", { ...teach, save: true }, PAGE.refusal.privateUntitled);
+  await no(rig, "question", { ...teach, save: true, title: "   " }, PAGE.refusal.privateUntitled);
+  const run = await done(rig, "question", { ...teach, save: true, title: "Late orders", tell: true }, PAGE.done.taught("Late orders"));
+  assert.deepEqual(posted(run), []);
+  assert.deepEqual(notes(rig).map(n => [n.title, n.body, n.also]), [["Late orders", lateOrders, ""]]);
+  assert.doesNotMatch(JSON.stringify(rig.query("select * from helpdesk_notes")), /4417/);
+  assert.equal(questions(rig).at(-1)!.status, "answered");
+});
+
+test("the card's Teach for a private question has its own form: Save unticked, a title of the staff's own, nobody told", options, async t => {
+  const rig = await start(); t.after(() => rig.close());
+  setStaff(rig, CY);
+  const { row, card, message } = await liveQuestion(rig, "unanswered", { privateText: secret });
+  const button = `helpdesk:card:teach:${row.id}`;
+  assert.ok(components(message).some(b => b.customId === button && b.modal === "helpdesk-teach-private"));
+  const replyOf = (run: Run) => run.actions.filter(a => a.type === "reply").map(a => textOf((a as { message: unknown }).message)).join("\n");
+  const press = (form: { modal: string; fields: Record<string, string>; checked?: Record<string, boolean> }) => cardPress(rig, button, card, CY, form);
+  let run = await press({ modal: "helpdesk-teach-private", fields: { answer: lateOrders, title: "" }, checked: { save: false } });
+  ok(run);
+  assert.equal(replyOf(run), COPY.privateUnsaved);
+  run = await press({ modal: "helpdesk-teach-private", fields: { answer: lateOrders, title: "" }, checked: { save: true } });
+  assert.equal(replyOf(run), COPY.privateUntitled);
+  // A card posted before this form existed opens the old one: its empty title still never becomes their words.
+  run = await press({ modal: "helpdesk-teach", fields: { answer: lateOrders, title: "" }, checked: { tell: true } });
+  assert.equal(replyOf(run), COPY.privateUntitled);
+  assert.deepEqual([notes(rig), questions(rig).at(-1)!.status], [[], "unknown"]);
+  run = await press({ modal: "helpdesk-teach-private", fields: { answer: lateOrders, title: "Late orders" }, checked: { save: true } });
+  ok(run);
+  assert.deepEqual(posted(run), []);
+  assert.deepEqual(notes(rig).map(n => [n.title, n.also]), [["Late orders", ""]]);
+  assert.equal(questions(rig).at(-1)!.status, "answered");
+});
+
+test("Discord busy after an answer or a tell is posted never undoes the press: it's done, and the card is drawn later", options, async t => {
+  const busy = "Discord rate limited this request (try it again later)";
+  const redraws = (rig: TemplateRig) => rig.query<{ key: string }>("select key from core_timers where guild = ? and module = 'helpdesk' and kind = 'redraw'", guild).map(r => r.key);
+  for (const side of ["page", "card"] as const) {
+    const rig = await start(); t.after(() => rig.close());
+    setStaff(rig, CY);
+    const { row, card } = await liveQuestion(rig, "request");
+    rig.refusals.set("edit", busy);
+    const run = side === "page" ? await done(rig, "question", { action: "answer", question: row.id, answer }, PAGE.done.posted(ASKER.name))
+      : await cardPress(rig, `helpdesk:card:answer:${row.id}`, card, CY, { modal: "helpdesk-reply", fields: { answer }, checked: { save: false } });
+    ok(run);
+    postInHelp(run);
+    const after = questions(rig)[0]!;
+    assert.equal(after.status, "answered", side);
+    assert.match(after.card_lines, /answered/i);
+    assert.deepEqual(redraws(rig), [`${row.id}-${card}`], side);
+    // Later, Discord has room: the card is drawn from the question as it is now.
+    rig.refusals.delete("edit");
+    rig.exec("update core_timers set due = ? where kind = 'redraw'", Date.now() - 1_000);
+    const redrawn = await rig.alarm();
+    ok(redrawn!);
+    assert.deepEqual(edits(redrawn!).map(e => [e.channel, e.messageId]), [[STAFF, card]]);
+    assert.ok(textOf(edits(redrawn!)[0]!.message).includes(COPY.answeredBy.split("{staff}")[0]!.replace(/^-# /, "")), side);
+    assert.deepEqual(redraws(rig), []);
+  }
+  // Teach's tell, the same.
+  const rig = await start(); t.after(() => rig.close());
+  const { row } = await liveQuestion(rig, "unanswered");
+  rig.refusals.set("edit", busy);
+  const run = await done(rig, "question", { action: "teach", question: row.id, answer, title, save: true, tell: true }, PAGE.done.taught(title) + " " + PAGE.done.told(ASKER.name));
+  postInHelp(run);
+  assert.deepEqual([notes(rig).length, questions(rig)[0]!.status], [1, "answered"]);
 });
 
 test("every action gives short plain sentences and none opens a DM, sends a DM, kicks or bans", options, () => {

@@ -8,7 +8,7 @@ import { MIGRATIONS, closeSameWording, getQuestion, readState, setStaffDown, utc
 import { askCommand, onMessage } from "./ask.ts";
 import { AGENT, AGENT_NAME, agentTimer, aiPaused, onAgentEnd } from "./agent.ts";
 import { answerClick, questionsDeleted, ticketOpened } from "./answers.ts";
-import { cardClick, cardTimer, settingsChanged, weeklySummary } from "./staff.ts";
+import { cardClick, cardTimer, redrawTimer, settingsChanged, weeklySummary } from "./staff.ts";
 import { noteFormSent, notesClick, notesCommand, teach, tipFor } from "./notes.ts";
 import { exportCommand, importCommand, importTimer, syncDeleted, syncEdited } from "./importer.ts";
 import { panelLines, unansweredCard } from "./views.ts";
@@ -46,6 +46,13 @@ const FORMS: Record<string, Modal> = {
     { id: "answer", label: "The answer", style: "paragraph", max: LIMITS.noteChars, required: true },
     { id: "title", label: "Note title", style: "short", max: 100, required: false, description: "Leave it empty to use their question." },
     { type: "checkbox", id: "tell", label: "Tell the person who asked", default: true, description: "Only for questions from the last 7 days." },
+  ] },
+  // A question asked privately (`faq ask`): they can't be told where they asked, so the answer helps only as a note,
+  // which starts unticked, and its title is the staff's own (their words stay out).
+  "helpdesk-teach-private": { title: "Teach me the answer", fields: [
+    { id: "answer", label: "The answer", style: "paragraph", max: LIMITS.noteChars, required: true },
+    { type: "checkbox", id: "save", label: "Save it as a note for everyone", default: false, description: "Everyone can get a note's answer, so leave out anything private." },
+    { id: "title", label: "Note title", style: "short", max: 100, required: false, description: "They asked privately, so write your own. I won't use their words." },
   ] },
 };
 
@@ -107,6 +114,7 @@ export default defineModule({
   agent: (event, ctx, core) => onAgentEnd(event, ctx, core),
 
   timer: (timer, ctx, core) => (timer.kind === "weekly" ? weeklySummary(timer, ctx, core) : timer.kind === "card" ? cardTimer(timer, ctx, core)
+    : timer.kind === "redraw" ? redrawTimer(timer, ctx, core)
     : timer.kind === "import" ? importTimer(timer, ctx, core) : agentTimer(timer, ctx, core)),
 
   // A ticket opened from Ask the staff's button: the question it carries is with the staff now.

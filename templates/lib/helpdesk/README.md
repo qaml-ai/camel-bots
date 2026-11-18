@@ -15,7 +15,7 @@ who turn their answers into notes. The full design is docs/templates/ai-helpdesk
   didn't help, not a question, answered by a note, only the staff can do it, off-topic, or unknown. A written answer
   comes from the agent (agent.ts, no tools) after the handler returns; the after-check then judges that everything it
   says is in the notes. Stopped, it shows the best note as written, or "I'm not sure".
-- **No AI when it can't.** Past the daily written answers (Written answers a day), when the bot's AI allowance is
+- **No AI when it can't.** Past the daily AI answers (AI answers a day), when the bot's AI allowance is
   used (every server's row says `ai_off` for the day, and a server first used later that day starts with it), or when
   decisions are unavailable, it shows a note as written when the words match clearly. The AI service saying it is busy
   is a different thing: nothing is guessed, the asker is told to ask again (a help channel stays quiet), a turn waits
@@ -59,27 +59,35 @@ who turn their answers into notes. The full design is docs/templates/ai-helpdesk
 | What it says to someone in danger | the agent's instructions: the "hurting themselves or others" line in `RULES` in `agent.ts` |
 | Facts that change (products, a schedule) | notes, or a tool of the owner's own module added to `AGENT` in `agent.ts` |
 | The agent's rules | `RULES` in `agent.ts`; the check's questions in `check.ts` |
-| Limits (notes, sizes, checks a day, timings) | `LIMITS` in `config.ts`; written answers a day: `DAILY_ANSWERS` |
+| Limits (notes, sizes, checks a day, timings) | `LIMITS` in `config.ts`; AI answers a day: `DAILY_ANSWERS` |
 | With the AI character in the bot | `CHAT_MODULE = true` in `config.ts`: Answer when mentioned starts off, and chat and mentions outside help channels are the character's |
 
 ## Dashboard (`page.tsx`, `dashboard.ts`, words in `PAGE` in `config.ts`)
 
 `page.tsx` is a bot's `ui/helpdesk.tsx`. Server managers open it (`access="guildAdmin"`, and every handler needs
 `manageServer`); volunteer staff keep the help requests channel's cards and the `faq` commands in Discord, as its first
-line says. From the top: four tiles (Waiting for staff, Couldn't answer in 30 days, Answered this week, Helped this
-week), Written answers today, then notices: the help requests channel's problems (the module's line, core's
-`core.problems` words, and Check the channel again), AI paused for the day, the first setup tip. Five tabs:
+line says. From the top: four tiles (Waiting for staff, Couldn't answer in 30 days, Answered this week, Said it
+helped), AI answers today, then notices: the help requests channel's problems (the module's line, core's
+`core.problems` words, and Check the channel again), AI paused for the day, the first setup tip. The page calls the
+answers the AI writes "AI answers", and a note sent as written "Note word for word". Five tabs:
 
-- **Waiting**: help requests in the help requests channel not done yet, oldest first; Ping me; I'll take it, Answer
-  (posted where they asked, with a mention; Save it as a note for everyone, off), Done. With tickets (`TICKETS_TYPE`)
-  most requests are tickets, and a line says so.
-- **Couldn't answer**: one row per wording, 30 days; Teach me the answer (Save it as a note for everyone, on; the note's
-  title; Tell the person who asked, within 7 days, in their channel), Dismiss (every question worded the same).
-- **Notes**: Notes, Used this week, Didn't help; Add notes (up to 10 at once); From channels (Import a channel, each
-  synced channel's Import again and Stop following, and a line naming `faq import-notes` and `faq export-notes` for
-  files, which stay in Discord); every note (From, Show, Order filters) opening the note window (Edit note, Remove note).
-- **Questions**: a 30-day chart, and every question with What happened and Rating filters. A private question
-  (`faq ask`) is listed only while it is unanswered or went to the staff; answered ones are counted, never listed.
+- **Waiting**: help requests in the help requests channel not done yet, oldest first; I'll take it, Answer (posted
+  where they asked, with a mention; the window shows who asked and what; Save it as a note for everyone, off), Done;
+  then Ping me. With tickets (`TICKETS_TYPE`) most requests are tickets, and a line says so.
+- **Couldn't answer**: one row per wording, 30 days, how many times it was asked in the row's small line; Teach me the
+  answer (the question; Save it as a note for everyone, on; the note's title; Tell the person who asked, within 7
+  days, in their channel: only the row's asker, the newest, as a card's Teach tells only its own question's, and the
+  window says so), Dismiss (every question worded the same).
+- **Notes**: Notes, Used this week (of the notes), Rated down; Add notes (up to 10 at once); From channels (Import a
+  channel, each synced channel's Import again and Stop following, and a line naming `faq import-notes` and
+  `faq export-notes` for files, which stay in Discord); every note (From, Show, Order filters; Most used puts the notes
+  rated down first; Needs a look is the second column, so a phone shows it) opening the note window (Edit note, Remove
+  note).
+- **Questions**: a 30-day chart (shown once there is a question; Couldn't answer is its last series, the amber one),
+  and every question with What happened and Rating filters. A private question (`faq ask`) is listed only while it is
+  unanswered or went to the staff; answered ones are counted, never listed. In rows, a mention in a question reads
+  "someone", "a role" or "a channel", and a Discord time is written out in the server's time zone; the question
+  window shows the question as Discord's quote, mentions named.
 - **Settings**: Where I answer, How I answer, Help requests, Staff and time zone. The tone (`PERSONA`) stays in code.
 
 Who: anyone with Manage Server in the server, the server's owner, and the bot's owner and editors (reads). Every
@@ -88,24 +96,45 @@ owner, or Manage Server), never while Discord has them timed out (the cards refu
 never labels, counts or sorts a question as a crisis: such a message is a question like any other (see Safety).
 Camel's app limits: the help desk DMs nobody and kicks or bans nobody. Answers go in the question's own channel.
 
+Privacy and safety on the page and the cards (security round 1):
+
+- A question asked privately (`faq ask`, by its mode or its shape: `askedPrivately` in `store.ts`) is never answered
+  back, told, or put in a note in its own words. Teach for it has Save it as a note off to start, no title from their
+  words, no "other ways people ask", and nobody told; with Save off, or no title of the staff's own, it is refused and
+  says so. On a card it opens its own form, `helpdesk-teach-private` (Save unticked, a title of their own); a card
+  posted before that form opens the old one, whose empty title is refused the same way.
+- Import a channel and Import again read the channel only for someone who may read it in Discord themselves: View
+  Channel and Read Message History there, asked fresh (`memberPermissions` with the channel), since Manage Server
+  doesn't show every channel. Otherwise refused in the page's words, before anything is read.
+- Problem lines are the help desk's own words by the problem's kind (`PAGE.problemWhy`), never Discord's or the
+  host's text, beside the channel; Check the channel again clears an answer's problem too.
+- Words people wrote go through one cleaner (`tidy`: control, direction and zero-width characters), and every line is
+  cut (the stands line keeps its newest presses, a file's name 100 characters).
+- Once an answer or a tell is posted, Discord being busy after it never fails the press (that would undo what it
+  saved, and a retry would post again): the card is drawn again by a `redraw` timer, and the press says it's done.
+
 Data (read-only, `guild_id = ?` on every query, no Discord calls; a field that doesn't apply is left out, never
-null):
+null). A new server's page (before the bot's first event there, no tables) gets each data's `empty`: the code's
+defaults (the settings' defaults, `STARTER_NOTES` as notes 1 to n, the first setup tip, the file line without the
+commands' names, which depend on the bot). Until that first event writes the starter notes, the reads count and list
+them as they will be, and Edit note or Remove note writes them first.
 
 - `helpdesk_overview`: no args. `waiting unanswered asked answered helped unhelped written daily_answers notes
   used_week flagged`, `asked_hint? unhelped_hint? written_off_line? down_line? problems_line? problem_channel? paused_line? setup_line?
-  tickets_line? sync_line?`, `notes_unit files_line ping_on show_help_channels show_ping_role`, `days` (30, oldest
-  first: `id label written quoted unknown handed`), `synced` (`id channel_id notes_line`), `settings` (every value,
-  `staffChannel`/`pingRole` only when set, General's `staffRoles` and `timezone`).
+  tickets_line? used_unit? days_any?`, `notes_unit files_line ping_on show_help_channels show_ping_role`, `days` (30,
+  oldest first: `id label written quoted unknown handed`; a new server's `empty` has none), `synced` (`id channel_id
+  notes_line`), `settings` (every value, `staffChannel`/`pingRole` only when set, General's `staffRoles` and
+  `timezone`).
 - `helpdesk_questions`: `view` (waiting, unanswered, all), `page`, `limit` (10 at most), `q` (words or name; in all,
   also an exact user id), `what` (all, answered, quoted, unknown, handed, removed), `rating` (all, helped, unhelped,
   none). `rows` and `total`. Each row: `id at name said tag tone tell_ok can_take can_answer can_done can_teach
-  can_dismiss`, and `text` or `spoiler_text`, `rating_tag rating_tone channel_id message_id where_line sources_line
-  stands_line staff_answer times times_tag times_line missing_line teach_line dismiss_line title_default tell_line`
-  when they apply. `said` and `staff_answer` are markdown; the rest are plain.
+  can_dismiss`, and `text` or `spoiler_text` with `question_md`, `rating_tag rating_tone channel_id message_id
+  where_line sources_line stands_line staff_answer times times_line missing_line teach_line dismiss_line title_default
+  tell_line` when they apply. `question_md`, `said` and `staff_answer` are markdown; the rest are plain.
 - `helpdesk_notes`: `page`, `limit`, `q`, `source` (all, staff, import, file, setup, tickets), `show` (all, flagged,
-  unused), `order` (used, newest, title). `rows` (`id title tag uses helpful unhelpful body also_list source_line
-  uses_line`, and `flag flag_tone also_line source_channel source_message detach_line remove_line` when they apply) and
-  `total`.
+  unused), `order` (used: rated down first, then by uses; newest; title). `rows` (`id title tag uses helpful unhelpful
+  body also_list source_line uses_line remove_line`, and `flag flag_tone also_line source_channel source_message
+  detach_line` when they apply) and `total`.
 
 Methods (each needs Manage Server, asked fresh; done answers `{ done }`):
 
@@ -113,7 +142,8 @@ Methods (each needs Manage Server, asked fresh; done answers `{ done }`):
   `tell`, `on`. The card's I'll take it, Done, Answer, Teach me the answer, Dismiss and Ping me, through `workQuestion`
   and `setPing`. The question's state is read again first (taken, done, answered or dismissed since: refused). A page
   press edits the question's newest card in the help requests channel when it is the card the action belongs to.
-  Teach with the note off answers without one and says so; with the note off and nobody to tell, it is refused.
+  Teach with the note off answers without one and says so; with the note off and nobody to tell, it is refused. A
+  question asked privately: see Privacy above.
 - `helpdesk_note`: `action` (edit, remove), `note`, `title`, `body`, `helpdesk_also`. `faq notes`' Replace and Remove;
   editing a note from a channel stops it following its message.
 - `helpdesk_add`: `helpdesk_new` (up to 10 rows of `title body helpdesk_also`). `faq note`, at the 250-note cap.
@@ -122,8 +152,10 @@ Methods (each needs Manage Server, asked fresh; done answers `{ done }`):
   `helpdesk_staffChannel helpdesk_pingRole unknownToStaff`, `helpdesk_staffRoles timezone`), `helpdesk_channel`
   (import), `synced` (reread, unsync). /settings' own checks, each channel and role as this server's
   (`core.checkSettingIn`), all before anything is saved, then `core.setSetting` per changed key,
-  then `settingsChanged`; staff roles and time zone through `core.setGeneral`. Import is `faq import-notes`' channel
-  import (never the help requests channel; only a channel of this server); Recheck is /settings' Recheck. Hidden keys
+  then `settingsChanged` (a new help requests channel clears the old one's problems, in /settings too); staff roles and
+  time zone through `core.setGeneral`. Import is `faq import-notes`' channel
+  import (never the help requests channel; only a channel of this server, and one the caller may read there);
+  Recheck is /settings' Recheck, and clears an answer's problem too. Hidden keys
   (`helpChannels` with `ADDRESSED_ONLY`, `pingRole` without `ROLE_PINGS`) and any other arg are refused.
 
 Safe to change: the page's layout and fixed words (keep each true for every row it shows on), which tabs show and
@@ -153,7 +185,8 @@ today, and when they were told they had asked too much; swept daily), `helpdesk_
 `helpdesk:sync:<guild>:<channel>` only (who is trusted in a synced channel). Timers: `forget` (a conversation idle 30
 minutes), `late` (a turn that never ended), `recheck` (an answer the after-check was too busy to judge), `show` (an
 answer's last edit or delete Discord was too busy for), `drain` (the waiting line), `card` (a help request or "couldn't
-answer" card Discord was too busy for: `<question>-<kind>`), `import` (a long import going on), `weekly` (Mondays 10:00
+answer" card Discord was too busy for: `<question>-<kind>`), `redraw` (a card whose edit Discord was too busy for after an
+answer or a tell was posted: `<question>-<message>`), `import` (a long import going on), `weekly` (Mondays 10:00
 in the server's time zone). Add a column with a new migration at the end of `MIGRATIONS`.
 
 ## For other modules

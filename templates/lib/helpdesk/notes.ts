@@ -4,7 +4,7 @@ import type { Ctx, InteractionEvent, Message } from "camel-bots";
 import { card, fillTemplate, fitText, idParts, isBusy, privately, userMention } from "../core/index.ts";
 import { ADDRESSED_ONLY, COPY, LIMITS, STARTER_NOTES } from "./config.ts";
 import type { HelpdeskCore } from "./settings.ts";
-import { closeSameWording, getNote, readState, refreshCounts, unlessBusy, type Question, type State } from "./store.ts";
+import { askedPrivately, closeSameWording, getNote, readState, refreshCounts, unlessBusy, type Question, type State } from "./store.ts";
 import { indexNote } from "./words.ts";
 import { named, notesCard, noteView } from "./views.ts";
 import { armWeekly, quoted, refuse, type Actor, type Result } from "./staff.ts";
@@ -168,22 +168,29 @@ export async function notesClick(event: InteractionEvent, ctx: Ctx, core: Helpde
   }
 }
 
-/** Teach an answer: optionally save a note, close the same questions and, within 7 days, tell the person in their channel. */
+/**
+ * Teach an answer: optionally save a note, close the same questions and, within 7 days, tell the person in their channel.
+ * A question asked privately is never told, and its words never go in a note: its note is saved only under a title the
+ * staff wrote (the card's form for it asks for one; the page's switch starts off), else nothing is done.
+ */
 export async function teachQuestion(
   ctx: Ctx, core: HelpdeskCore, guild: string, actor: Actor, row: Question,
   work: { answer: string; title?: string; tell?: boolean; save?: boolean },
 ): Promise<Result<{ saved: boolean; told: boolean; title: string; same: number }>> {
   const answer = work.answer.trim();
   if (!answer) return refuse("nothing", "");
-  const title = clean({ title: work.title?.trim() || row.text, body: "" }).title;
+  const secret = askedPrivately(row);
+  if (secret && work.save === false) return refuse("unsaved", COPY.privateUnsaved);
+  const title = clean({ title: work.title?.trim() || (secret ? "" : row.text), body: "" }).title;
+  if (secret && !title) return refuse("untitled", COPY.privateUntitled);
   await ensureState(ctx, core, guild);
   const saved = work.save !== false;
-  if (saved && (await saveNote(ctx, guild, { title, body: answer, also: row.text, source: "staff", author: actor })) === null) {
+  if (saved && (await saveNote(ctx, guild, { title, body: answer, also: secret ? "" : row.text, source: "staff", author: actor })) === null) {
     return refuse("cap", named(core, COPY.noteCap));
   }
   const same = await closeSameWording(ctx, guild, row.norm, "answered");
   let told = false;
-  if (work.tell !== false && Date.now() - row.asked_at < LIMITS.tellMs && row.mode !== "private" && row.channel_id && row.user_id) {
+  if (work.tell !== false && Date.now() - row.asked_at < LIMITS.tellMs && !secret && row.channel_id && row.user_id) {
     const text = `${fillTemplate(COPY.staffAdded, { member: userMention(row.user_id) })}\n${quoted(fitText(row.text, 500))}\n${answer}`;
     told = await ctx.discord.send(row.channel_id, fitText(text, 2_000)).then(() => true, error => {
       unlessBusy(`couldn't tell ${row.user_id}`)(error);
@@ -193,10 +200,13 @@ export async function teachQuestion(
   return { ok: true, text: saved ? fillTemplate(COPY.noteSaved, { title }) : "", saved, told, title, same };
 }
 
+/** Teach's "Save it as a note": only the private question's form asks (unticked to start); the other always saves. */
+export const saveTicked = (event: InteractionEvent) => (event.modal === "helpdesk-teach-private" ? event.checked?.save === true : true);
+
 /** The card's or unanswered list's Teach form: say what happened, and whether it saved a note. */
 export async function teach(event: InteractionEvent, ctx: Ctx, core: HelpdeskCore, row: Question): Promise<boolean> {
   const result = await teachQuestion(ctx, core, event.guild!, event.user, row, {
-    answer: event.fields?.answer ?? "", title: event.fields?.title, tell: event.checked?.tell,
+    answer: event.fields?.answer ?? "", title: event.fields?.title, tell: event.checked?.tell, save: saveTicked(event),
   });
   if (result.text) await reply(ctx, result.text);
   return result.ok && result.saved;

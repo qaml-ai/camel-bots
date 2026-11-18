@@ -184,6 +184,9 @@ export const COPY = {
   // Notes.
   noteSaved: "Saved **{title}**. I'll answer from it from now on.",
   noteCap: `This server has ${LIMITS.notes} notes, the most I keep. Remove some with \`{notes}\` first.`,
+  /** Teach on a question asked privately: not saved as a note (they can't be told), or no title written (their words never go in one). */
+  privateUnsaved: "They asked privately, so I can't tell them. Tick Save it as a note, or press Dismiss.",
+  privateUntitled: "They asked privately, so I won't use their words. Give the note a title of your own, or press Dismiss.",
   notesTitle: "Notes · {n}",
   noNotesYet: "No notes yet.",
   noteLine: "**{number}. {title}** · {source}",
@@ -273,10 +276,21 @@ export const PAGE = {
   // The tiles and the notices above the tabs.
   askedOf: (count: number) => `Of ${count} asked`,
   saidNot: (count: number) => `${count} said it didn't`,
-  writtenOff: "Written answers are off, so I answer with notes as written.",
+  writtenOff: "AI answers are off, so I reply with the closest note, word for word.",
   down: "I can't post in the help requests channel, so my answers don't offer Ask the staff. Check that I'm added there and can send messages, then check it again.",
   problem: "Something stopped my posts in the help requests channel. Fix what it says here, then check the channel again.",
-  paused: "AI answers are paused until midnight UTC, because the bot's AI allowance for today is used. I'm answering with notes as written.",
+  answerProblem: "Something stopped my answers in a channel. Fix what it says here, then check the channel again.",
+  /** A problem's line, by its kind (core.problems): the help desk's own words, never Discord's. The channel shows beside it. */
+  problemWhy: (kind: string, purpose: string) => {
+    switch (kind) {
+      case "not_added": return "I'm not added to the channel. Run /camel add there.";
+      case "no_permission": return "My role can't send messages in the channel.";
+      case "no_access": return "My role can't see the channel.";
+      case "gone": return purpose === "answer" ? "The channel was deleted." : "The channel was deleted. Pick another help requests channel in Settings.";
+      default: return purpose === "answer" ? "Discord turned down one of my answers in the channel." : "Discord turned down my post in the channel.";
+    }
+  },
+  paused: "AI answers are paused until midnight UTC, because the bot's AI allowance for today is used. Until then I reply with the closest note, word for word.",
   setupNotes: "I have no notes yet, so I can't answer anything. Add some in the Notes tab, or import a channel like #rules there.",
   setupRequests: "Pick a help requests channel in Settings, so members can reach the staff from my answers.",
   setupHelp: "Pick a help channel in Settings, and I'll answer the questions asked there that my notes cover.",
@@ -284,9 +298,10 @@ export const PAGE = {
 
   // The Notes tab.
   notesUnit: (most: number) => `of ${most}`,
-  synced: "Notes from synced channels follow them. A post, edit or delete there changes its notes.",
   /** A markdown line: the commands as pills (`</faq import-notes>`). */
   files: (importNotes: string, exportNotes: string) => `To import a .txt or .md file, or download every note, use </${importNotes}> or </${exportNotes}> in Discord.`,
+  /** The same, before the bot has run here (a new server's page can't name the commands, which depend on the bot). */
+  filesUnnamed: "To import a .txt or .md file, or download every note, use the help desk's import and export commands in Discord.",
   syncedNotes: (count: number) => n(count, "note"),
   source: { staff: "Added by staff", import: "From a channel", file: "From a file", setup: "From setup", tickets: "From tickets" } as Readonly<Record<string, string>>,
   sourceLine: {
@@ -302,28 +317,34 @@ export const PAGE = {
     `Used ${times(uses)}, ${recent} in the last 30 days. ${helpful} said it helped and ${unhelpful} said it didn't.`,
   detach: "It came from a synced channel. Saving it here stops it following that message.",
   comesBack: "It came from a synced channel, so it comes back if that message is edited or the channel is imported again.",
+  cantUndo: "You can't undo this.",
 
   // Questions.
   someone: "Someone",
   someoneInVoice: "Someone in a voice call",
   them: "them",
   tag: {
-    answered: "Answered", quoted: "Note as written", unknown: "Didn't know", unsure: "Not sure", handed: "Passed to staff",
+    answered: "AI answered", quoted: "Note word for word", unknown: "Didn't know", unsure: "Not sure", handed: "Passed to staff",
     staffAnswered: "Staff answered", staff: "Only staff can do it", limited: "Over the daily limit", dismissed: "Dismissed",
     removed: "Answer deleted", answering: "Answering",
   } as Readonly<Record<string, string>>,
   rating: { helped: "Helped", unhelped: "Didn't help" },
-  askedTimes: (count: number) => `Asked ${times(count)}`,
-  timesLine: (count: number) => `Asked ${times(count)} in the last 30 days, worded like this.`,
+  timesLine: (count: number) => `Asked ${times(count)} in 30 days.`,
   privately: (ask: string) => `Asked privately with ${ask}.`,
   inVoice: "Asked in a voice call.",
   /** What it said, when it posted nothing: a help channel's question it didn't know stays quiet. */
   quiet: "Nothing. It was asked in a help channel, and I stay quiet there when I don't know.",
   nobody: "Nobody has taken it yet.",
-  teachLine: (count: number) => (count > 1 ? `This answers the ${count} questions worded like this.` : "This answers their question."),
-  dismissLine: (count: number) => (count > 1 ? `The ${count} questions worded like this leave the list too. Nobody is told.` : "It leaves the list. Nobody is told."),
+  /** Teach's window: who asked (none in a voice call) and, when the wording was asked more than once, how often. */
+  teachLine: (count: number, name: string) => count > 1
+    ? `It was asked ${times(count)} like this${name ? `, most recently by ${name}` : ""}. Your answer covers all ${count}.`
+    : name ? `${name} asked this.` : "",
+  /** Under Teach's Tell switch, when the wording was asked more than once: only the newest asker hears, as on the card. */
+  tellOne: (name: string, others: number) => `I'll mention ${name} where they asked. Nobody is told about the other ${others}.`,
+  /** Dismiss's window, when the wording was asked more than once (its confirm says the rest). */
+  dismissLine: (count: number) => `The ${count - 1} other ${count - 1 === 1 ? "question" : "questions"} worded like this ${count - 1 === 1 ? "leaves" : "leave"} it too.`,
   tellOld: "It's over 7 days old, so I won't tell them.",
-  tellPrivate: "They asked privately, so I can't tell them where they asked.",
+  tellPrivate: "They asked privately, so I can't tell them, and I keep their words out of the note.",
   tellNowhere: "They asked in a voice call, so there's nowhere to tell them.",
   answerPrivate: (ask: string) => `They asked privately with ${ask}, so I can't answer where they asked. Reach them in a ticket or by DM.`,
   answerVoice: "They asked in a voice call, so there's nowhere to post an answer.",
@@ -351,7 +372,7 @@ export const PAGE = {
     saved: "Saved.",
     unchanged: "Nothing changed.",
     unsynced: "I stopped following that channel. Its notes stay.",
-    rechecked: "I'll try the help requests channel again next time.",
+    rechecked: "I'll try the channel again next time.",
     imported: (notes: number, messages: number, name: string) => `Made ${n(notes, "note")} from ${n(messages, "message")} in ${hash(name)}. When those messages change, the notes change too.`,
     reimported: (updated: number, added: number, removed: number, name: string) => `Updated ${updated}, added ${added} and removed ${removed} notes from ${hash(name)}.`,
     nothingUsable: (name: string) => `I found nothing to make notes from in ${hash(name)}.`,
@@ -374,6 +395,10 @@ export const PAGE = {
     handled: "Someone answered or dismissed this question already.",
     writeAnswer: "Write your answer first.",
     nothingToDo: "Tick Save it as a note, or tell the person who asked. To drop the question, press Dismiss.",
+    privateUnsaved: "They asked privately, so I can't tell them. Turn on Save it as a note, or press Dismiss.",
+    privateUntitled: "They asked privately, so I won't use their words. Give the note a title of your own, or press Dismiss.",
+    cantSeeChannel: "You can't read that channel in Discord, so I won't read it for you.",
+    cantCheckChannel: "I couldn't check that you can read that channel. Make sure I'm added there with /camel add, then try again.",
     cap: (most: number) => `This server has ${most} notes, the most I keep. Remove some in the Notes tab first.`,
     writeNote: "Give each note a question or topic and an answer.",
     noNotes: "Add a note first.",
