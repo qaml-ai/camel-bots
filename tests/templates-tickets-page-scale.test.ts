@@ -10,13 +10,16 @@ import {
   DAY,
   G,
   HOUR,
+  REPORT,
   TEAM,
   answer,
   base,
+  calls,
   checkStatsCards,
   closePool,
   data,
   filesFor,
+  fresh,
   ok,
   options as usual,
   pool,
@@ -194,13 +197,47 @@ async function pages(guild: string, args: Args, allPages = false) {
   }
 }
 test("each large list pages through exact totals in order, including its last and empty following page", options, async () => {
-  await board();
-  for (const guild of [G, B])
-    for (const args of [{ view: "open" }, { view: "closed" }, { view: "member", member: memberId(0), except: 53 }]) {
+  const { rows, now } = await board();
+  for (const guild of [G, B]) {
+    const member = { view: "member", member: memberId(0), except: 53 };
+    for (const args of [{ view: "open" }, { view: "closed" }, member]) {
       await pages(guild, args, true);
       const first = await fetch(guild, "tickets", { ...args, page: 1, limit: LIMIT });
       assert.deepEqual(await fetch(guild, "tickets", { ...args, page: 1, limit: 200 }), first);
     }
+    const others = expected(rows.get(guild)!, member, guild, now);
+    const open = others.filter((t) => t.status === "open").length;
+    const window = await fetch(guild, "ticket", { number: member.except });
+    assert.equal(window.others_line, PAGE.othersLine(open, others.length - open));
+  }
+});
+
+test("Settings reads only the viewer while Who's pinged checks the thirty listed people", options, async (t) => {
+  const rig = await fresh(t);
+  settings(rig, base);
+  const listed = Array.from({ length: 30 }, (_, i) => {
+    const id = memberId(i), type = TICKET_TYPES[i % TICKET_TYPES.length]!.id;
+    rig.roles.set(id, new Set(i % 4 === 0 ? [TEAM] : i % 4 === 1 ? [REPORT] : []));
+    rig.exec("insert into tickets_pings (guild_id, user_id, type) values (?, ?, ?)", G, id, type);
+    return { id, type };
+  });
+  const setup = await data(rig, "overview", { part: "setup" });
+  const config = answer(setup);
+  assert.deepEqual(calls(setup, "fetchMember").map((c) => c.args), [[G, ADA.id]]);
+  assert.ok(!Object.hasOwn(config, "pinged_types"));
+  for (const type of config.types) assert.ok(!Object.hasOwn(type, "pinged"));
+
+  const run = await data(rig, "overview", { part: "pinged" });
+  assert.deepEqual(answer(run), {
+    pinged_types: TICKET_TYPES.map((type) => {
+      const role = type.id === "report" ? REPORT : TEAM;
+      const ids = listed.filter((person) => person.type === type.id && rig.roles.get(person.id)!.has(role));
+      return { id: type.id, type: type.emoji + " " + type.name, pinged: ids.map(({ id }) => `<@${id}>`).join(" ") || PAGE.ownerPinged };
+    }),
+  });
+  assert.deepEqual(calls(run, "fetchMember").map((c) => c.args[1]).sort(), listed.map((person) => person.id).sort());
+  // The thirty member reads and the server lookup for staff checks. This part doesn't look up the viewer separately.
+  assert.ok(run.calls.length > listed.length);
 });
 test("name, id, ticket number, percent and underscore searches use the literal text in their own server", options, async () => {
   await board();
@@ -286,8 +323,8 @@ test("period counts include all tickets and sampled durations and staff use each
     assert.equal(got.days.length, 30);
     const top = await fetch(guild, "overview", { part: "top" });
     assert.deepEqual(
-      [top.waiting, top.unclaimed],
-      ["staff", "unclaimed"].map((show) => expected(ours, { view: "open", show }, guild, now).length),
+      [top.open, top.waiting, top.unclaimed],
+      ["all", "staff", "unclaimed"].map((show) => expected(ours, { view: "open", show }, guild, now).length),
     );
     // Stats' Open now, by type: every type of the bot in its order, with the queue's own Waiting on staff and Unclaimed.
     assert.deepEqual(

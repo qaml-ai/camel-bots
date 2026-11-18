@@ -62,7 +62,7 @@ const methods: [string, Args][] = [
   ["setup", { action: "panel", panel: "main", tickets_channel: IDS.general }],
 ];
 const reads: [string, Args][] = [
-  ...["top", "stats", "setup"].map((part) => ["overview", { part }] as [string, Args]),
+  ...["top", "stats", "setup", "pinged"].map((part) => ["overview", { part }] as [string, Args]),
   ["tickets", { view: "open" }],
   ["tickets", { view: "closed" }],
   ["tickets", { view: "member", member: CY.id }],
@@ -122,12 +122,16 @@ test("the owner reads every part and can use each ticket and setup action", opti
   const rig = await fresh(t),
     { ticket } = await one(rig);
   for (const [name, args] of reads) ok(await data(rig, name, args));
-  checkFlags(await read(rig, "ticket", { number: 1 }), ["join", "claim", "note", "priority", "move", "close", "add"]);
+  checkFlags(await read(rig, "ticket", { number: 1 }), ["claim", "note", "priority", "move", "close", "add"]);
   rig.roles.set(BO.id, new Set([TEAM]));
   ok(await card(rig, ticket, "claim", { user: BO }));
-  assert.equal((await read(rig, "ticket", { number: 1 })).can_take, true);
+  ok(await rig.message("I found the badge.", { channel: ticket.channel_id, user: BO }));
+  const claimed = await read(rig, "ticket", { number: 1 });
+  checkFlags(claimed, ["join", "take", "unclaim", "note", "priority", "move", "close", "add"]);
+  assert.equal(claimed.people.find((p: Args) => p.id === BO.id).role_line, "Staff. Has it, joined and wrote in it.");
+  ok(await act(rig, { action: "join", number: 1 }));
+  assert.equal((await read(rig, "ticket", { number: 1 })).can_join, false);
   for (const args of [
-    { action: "join" },
     { action: "take" },
     { action: "unclaim" },
     { action: "claim" },
@@ -152,7 +156,7 @@ test("a manager reads every type and can change settings while ticket actions re
   for (const [name, args] of reads) {
     const run = await data(rig, name, args, "manager");
     ok(run);
-    if (name === "tickets" || (name === "overview" && args.part !== "setup")) assert.deepEqual(run.calls, []);
+    if (name === "tickets" || (name === "overview" && (args.part === "top" || args.part === "stats"))) assert.deepEqual(run.calls, []);
   }
   const w = await read(rig, "ticket", { number: 1 }, "manager");
   checkFlags(w, []);
@@ -220,6 +224,29 @@ test("a Support team manager can read a Report but its team handles the ticket",
   assert.equal(s.ping_line, PAGE.pingLine("Support"));
 });
 
+test("a channel ticket shows the opener's claim and a helper's reply without offering either person Join", options, async (t) => {
+  const rig = await fresh(t), { ticket } = await one(rig, { where: "channel" }, BO);
+  rig.roles.set(BO.id, new Set([TEAM]));
+  const number = ticket.number;
+  assert.deepEqual(answer(await act(rig, { action: "claim", number }, "manager")), { done: PAGE.done.claimed });
+  // A channel claim doesn't add the holder to joined. The helper only wrote in the channel.
+  assert.equal((await read(rig, "ticket", { number })).can_join, true);
+  ok(await rig.message("I checked the badge.", { channel: ticket.channel_id, user: ADA }));
+  assert.deepEqual(JSON.parse(row(rig, number).joined), []);
+  for (const who of ["owner", "manager"] as const) {
+    const window = await read(rig, "ticket", { number }, who);
+    assert.equal(window.can_join, false);
+    assert.deepEqual(window.people.map((p: Args) => [p.id, p.role_line]), [
+      [BO.id, "Opened it. Staff. Has it."], [ADA.id, "Staff. Wrote in it."],
+    ]);
+  }
+  assert.deepEqual(answer(await act(rig, { action: "close", number, how: "now" })), { done: PAGE.done.closed });
+  const closed = await read(rig, "ticket", { number });
+  assert.deepEqual(closed.people.map((p: Args) => [p.id, p.role_line]), [
+    [BO.id, "Opened it. Staff. Had it."], [ADA.id, "Staff. Wrote in it."],
+  ]);
+});
+
 test("the timed-out manager can read the reason and is refused before either method reaches ticket code", options, async (t) => {
   const host = server(t),
     rig = await fresh(t);
@@ -256,6 +283,13 @@ test("a manager who opened or was added to a ticket cannot read its staff notes 
     for (const key of ["notes_line", "summary"]) assert.ok(!Object.hasOwn(w, key), key);
     assert.doesNotMatch(JSON.stringify(w), /Staff note \d|private account details/);
   };
+  for (const count of [0, 1, 2, 15]) {
+    rig.exec("update tickets_tickets set notes=? where guild_id=? and number=?", JSON.stringify(notes.slice(0, count)), G, ticket.number);
+    const owner = await read(rig, "ticket", { number: ticket.number });
+    assert.equal(owner.notes.length, count);
+    assert.equal(owner.notes_line, count > 1 ? PAGE.notesOrder : undefined);
+    hidden(await read(rig, "ticket", { number: ticket.number }, "manager"), PAGE.notesHidden.opener);
+  }
   for (const [number, line] of [[ticket.number, PAGE.notesHidden.opener], [other.number, PAGE.notesHidden.added]] as const) {
     rig.exec("update tickets_tickets set notes=? where guild_id=? and number=?", JSON.stringify(notes), G, number);
     if (number === other.number) {
@@ -274,7 +308,7 @@ test("a manager who opened or was added to a ticket cannot read its staff notes 
     const owner = await read(rig, "ticket", { number });
     assert.ok(!Object.hasOwn(owner, "notes_hidden_line"));
     assert.deepEqual(owner.notes.map((n: Args) => n.text), notes.slice(1).map((n) => n.text));
-    assert.deepEqual([owner.notes_line, owner.summary], [PAGE.notesMore(15, 16), summary]);
+    assert.deepEqual([owner.notes_line, owner.summary], [PAGE.notesMore(15, notes.length), summary]);
     for (const text of [owner.notes_line, owner.summary, ...owner.notes.map((n: Args) => n.text)]) plain(text);
   }
 });
@@ -311,7 +345,7 @@ for (const mayAdd of [false, true])
       assert.deepEqual(answer(await mine({ action: "reopen" })), { done: PAGE.done.reopened });
       rig.roles.set(BO.id, new Set([TEAM]));
       const staff = await window();
-      checkFlags(staff, ["join", "claim", "note", "priority", "move", "close", "add"]);
+      checkFlags(staff, ["claim", "note", "priority", "move", "close", "add"]);
       assert.equal(staff.missing_line, undefined);
       assert.deepEqual(
         staff.close_choices.map((c: Args) => c.value),
@@ -334,7 +368,7 @@ for (const storage of ["bot", "server"] as const)
     const before = stored(rig);
     const fromB = (name: string, args: Args) => data(rig, name, args, "otherServer");
     const top = answer(await fromB("overview", { part: "top" }));
-    assert.deepEqual([top.waiting, top.unclaimed, top.closed_today], [1, 1, 0]);
+    assert.deepEqual([top.open, top.waiting, top.unclaimed, top.closed_today, top.longest_hint], [1, 1, 1, 0, PAGE.longestHint(1)]);
     const stats = answer(await fromB("overview", { part: "stats" }));
     assert.deepEqual(
       stats.periods.map((p: Args) => p.opened),

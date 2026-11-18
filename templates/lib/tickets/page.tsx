@@ -6,14 +6,15 @@ export default (
       <Stat label="Waiting on staff" value={bot.data("tickets_overview", { part: "top" }).waiting} format="number" />
       <Stat label="Unclaimed" value={bot.data("tickets_overview", { part: "top" }).unclaimed} format="number" />
       <Stat label="Closed today" value={bot.data("tickets_overview", { part: "top" }).closed_today} format="number" />
-      <Stat label="First answer" value={bot.data("tickets_overview", { part: "top" }).first_answer}
-        hint="Half of those answered, 7 days" />
+      <Stat label="Waiting longest" value={bot.data("tickets_overview", { part: "top" }).longest}
+        hint={bot.data("tickets_overview", { part: "top" }).longest_hint} />
     </Section>
     <Text tone="muted">Staff keep handling tickets in Discord with the staff cards. Only people with Manage Server see this page.</Text>
 
     <Tabs>
-      <Tab title="Open" count={bot.data("tickets_overview", { part: "top" }).waiting}>
+      <Tab title="Open" count={bot.data("tickets_overview", { part: "top" }).open}>
         <Text when={bot.data("tickets_overview", { part: "top" }).start_line}>{bot.data("tickets_overview", { part: "top" }).start_line}</Text>
+        <Text size="sm" tone="muted" when={!bot.data("tickets_overview", { part: "top" }).start_line}>Waiting on staff first, then unclaimed. Then by priority, and the longest wait first.</Text>
         <Table of={bot.data("tickets_tickets", { view: "open" }).rows} paged limit={10} opens="ticket"
           when={!bot.data("tickets_overview", { part: "top" }).start_line}
           search="Search by name, ID or ticket number"
@@ -37,6 +38,7 @@ export default (
 
       <Tab title="Closed">
         <Text when={bot.data("tickets_overview", { part: "top" }).start_line}>{bot.data("tickets_overview", { part: "top" }).start_line}</Text>
+        <Text size="sm" tone="muted" when={!bot.data("tickets_overview", { part: "top" }).start_line}>Newest closed first.</Text>
         <Table of={bot.data("tickets_tickets", { view: "closed" }).rows} paged limit={10} opens="ticket"
           when={!bot.data("tickets_overview", { part: "top" }).start_line}
           search="Search by name, ID or ticket number"
@@ -96,7 +98,7 @@ export default (
               { key: "rating", label: "Rating", align: "end" },
             ]}
             empty="No staff wrote in a ticket in the last 30 days." />
-          <Text size="sm" tone="muted">A rating counts for whoever had the ticket, else the first to answer it.</Text>
+          <Text size="sm" tone="muted">Most helped first. A rating counts for whoever had the ticket, else the first to answer it.</Text>
         </Section>
         <Text size="sm" tone="muted" when={bot.data("tickets_overview", { part: "stats" }).cap_line}>{bot.data("tickets_overview", { part: "stats" }).cap_line}</Text>
       </Tab>
@@ -142,7 +144,6 @@ export default (
               { key: "type", label: "Type" },
               { key: "form_line", label: "Form" },
               { key: "handled_by", label: "Handled by", format: "markdown" },
-              { key: "pinged", label: "Pinged", format: "markdown" },
             ]}>
             {(row) => (
               <Button action={bot.method("tickets_setup")} args={{ action: "team", type: row.id }} label="Change team"
@@ -153,6 +154,15 @@ export default (
             )}
           </Table>
           <Text tone="muted">To add a ticket type or change its questions, ask camel-builder.</Text>
+        </Section>
+
+        <Section title="Who's pinged" fold>
+          <Text size="sm" tone="muted">A new ticket pings the staff of its type who turned on Ping me.</Text>
+          <Table of={bot.data("tickets_overview", { part: "pinged" }).pinged_types}
+            columns={[
+              { key: "type", label: "Type" },
+              { key: "pinged", label: "Pinged", format: "markdown" },
+            ]} />
         </Section>
 
         <Section title="Panels" description="Members press a button on a panel to open a ticket. Post it in a channel they can see.">
@@ -172,7 +182,7 @@ export default (
           </List>
         </Section>
 
-        <Section title="Posted panels">
+        <Section title="Posted panels" description="Where a panel is up now, newest first.">
           <List of={bot.data("tickets_overview", { part: "setup" }).posted} empty="No panel is posted yet. Post one above.">
             {(row) => (
               <Section>
@@ -242,6 +252,7 @@ export default (
               choices={[{ label: "Off", value: "off" }, { label: "Sorts by urgency and sums up closed tickets", value: "sort" },
                 { label: "Also answers first from your FAQ", value: "answer" }]} />
           </Form>
+          <Text tone="muted" when={bot.data("tickets_overview", { part: "setup" }).faq_empty_line}>{bot.data("tickets_overview", { part: "setup" }).faq_empty_line}</Text>
           <Text tone="muted" when={bot.data("tickets_overview", { part: "setup" }).helpdesk_line}>{bot.data("tickets_overview", { part: "setup" }).helpdesk_line}</Text>
         </Section>
 
@@ -305,8 +316,10 @@ export default (
               <Section title="Outcome" fact when={bot.data("tickets_ticket", { number: row.number }).outcome}>
                 <Text>{bot.data("tickets_ticket", { number: row.number }).outcome}</Text>
               </Section>
+              <Section title="Their comment" fact when={bot.data("tickets_ticket", { number: row.number }).rating_note}>
+                <Text>{bot.data("tickets_ticket", { number: row.number }).rating_note}</Text>
+              </Section>
             </Section>
-            <Text quote when={bot.data("tickets_ticket", { number: row.number }).rating_note}>{bot.data("tickets_ticket", { number: row.number }).rating_note}</Text>
             <Section title="Summary" when={bot.data("tickets_ticket", { number: row.number }).summary}>
               <Text>{bot.data("tickets_ticket", { number: row.number }).summary}</Text>
               <Text size="sm" tone="muted">Written by AI from the ticket, staff notes included. It can be wrong.</Text>
@@ -351,17 +364,19 @@ export default (
             </Button>
           </Section>
 
-          <Section title="Messages" fold>
-            <Text size="sm" tone="muted">{bot.data("tickets_ticket", { number: row.number, part: "messages" }).messages_line}</Text>
-            <List of={bot.data("tickets_ticket", { number: row.number, part: "messages" }).messages} when={bot.data("tickets_ticket", { number: row.number, part: "messages" }).messages}>
-              {(message) => (
-                <Section>
-                  <Person name={message.name} avatar={message.avatar} time={message.at} detail={message.detail} />
-                  <Text when={message.text}>{message.text}</Text>
-                  <Text size="sm" tone="muted" when={message.files_line}>{message.files_line}</Text>
-                </Section>
-              )}
-            </List>
+          <Section>
+            <Section title="Messages" fold>
+              <Text size="sm" tone="muted">{bot.data("tickets_ticket", { number: row.number, part: "messages" }).messages_line}</Text>
+              <List of={bot.data("tickets_ticket", { number: row.number, part: "messages" }).messages} when={bot.data("tickets_ticket", { number: row.number, part: "messages" }).messages}>
+                {(message) => (
+                  <Section>
+                    <Person name={message.name} avatar={message.avatar} time={message.at} detail={message.detail} />
+                    <Text when={message.text}>{message.text}</Text>
+                    <Text size="sm" tone="muted" when={message.files_line}>{message.files_line}</Text>
+                  </Section>
+                )}
+              </List>
+            </Section>
           </Section>
 
           <Section title="People">
@@ -386,20 +401,21 @@ export default (
           </Section>
 
           <Section title="Their other tickets">
+            <Text size="sm" tone="muted" when={bot.data("tickets_ticket", { number: row.number }).others_line}>{bot.data("tickets_ticket", { number: row.number }).others_line}</Text>
             <List of={bot.data("tickets_tickets", { view: "member", member: row.opener_id, except: row.number }).rows} paged limit={5}
               empty="This is their only ticket.">
               {(other) => (
                 <Section>
                   <Text>{other.title}</Text>
                   <Text size="sm" tone="muted">{other.stands}</Text>
-                  <Text size="sm" tone="muted" format="relative">{other.opened_at}</Text>
+                  <Text size="sm" tone="muted">{other.opened_line}</Text>
                 </Section>
               )}
             </List>
           </Section>
 
           <Text tone="muted" when={bot.data("tickets_ticket", { number: row.number }).missing_line}>{bot.data("tickets_ticket", { number: row.number }).missing_line}</Text>
-          <Button action={bot.method("tickets_act")} args={{ action: "join", number: row.number }} label="Join"
+          <Button action={bot.method("tickets_act")} args={{ action: "join", number: row.number }} label="Join to help"
             when={bot.data("tickets_ticket", { number: row.number }).can_join} />
           <Button action={bot.method("tickets_act")} args={{ action: "claim", number: row.number }} label="Claim"
             when={bot.data("tickets_ticket", { number: row.number }).can_claim} />

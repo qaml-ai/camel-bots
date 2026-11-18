@@ -1,6 +1,6 @@
 {
   "module": "tickets",
-  "recordedAt": 1795039094671,
+  "recordedAt": 1795044336670,
   "tree": {
     "v": 1,
     "kit": 4,
@@ -74,6 +74,14 @@
         }
       },
       {
+        "name": "tickets_overview",
+        "args": {
+          "part": {
+            "lit": "pinged"
+          }
+        }
+      },
+      {
         "name": "tickets_ticket",
         "args": {
           "number": {
@@ -126,7 +134,7 @@
       "tickets_setup"
     ],
     "configKeys": [],
-    "sourceHash": "8ad9de1c305701fd",
+    "sourceHash": "84efc2461fcf7957",
     "root": {
       "t": "Page",
       "p": {
@@ -207,16 +215,19 @@
               "t": "Stat",
               "p": {
                 "label": {
-                  "lit": "First answer"
+                  "lit": "Waiting longest"
                 },
                 "value": {
                   "data": 0,
                   "path": [
-                    "first_answer"
+                    "longest"
                   ]
                 },
                 "hint": {
-                  "lit": "Half of those answered, 7 days"
+                  "data": 0,
+                  "path": [
+                    "longest_hint"
+                  ]
                 }
               }
             }
@@ -248,7 +259,7 @@
                 "count": {
                   "data": 0,
                   "path": [
-                    "waiting"
+                    "open"
                   ]
                 }
               },
@@ -269,6 +280,28 @@
                       "path": [
                         "start_line"
                       ]
+                    }
+                  ]
+                },
+                {
+                  "t": "Text",
+                  "p": {
+                    "size": {
+                      "lit": "sm"
+                    },
+                    "tone": {
+                      "lit": "muted"
+                    },
+                    "unless": {
+                      "data": 0,
+                      "path": [
+                        "start_line"
+                      ]
+                    }
+                  },
+                  "c": [
+                    {
+                      "lit": "Waiting on staff first, then unclaimed. Then by priority, and the longest wait first."
                     }
                   ]
                 },
@@ -401,6 +434,28 @@
                       "path": [
                         "start_line"
                       ]
+                    }
+                  ]
+                },
+                {
+                  "t": "Text",
+                  "p": {
+                    "size": {
+                      "lit": "sm"
+                    },
+                    "tone": {
+                      "lit": "muted"
+                    },
+                    "unless": {
+                      "data": 0,
+                      "path": [
+                        "start_line"
+                      ]
+                    }
+                  },
+                  "c": [
+                    {
+                      "lit": "Newest closed first."
                     }
                   ]
                 },
@@ -808,7 +863,7 @@
                       },
                       "c": [
                         {
-                          "lit": "A rating counts for whoever had the ticket, else the first to answer it."
+                          "lit": "Most helped first. A rating counts for whoever had the ticket, else the first to answer it."
                         }
                       ]
                     }
@@ -1158,11 +1213,6 @@
                               "key": "handled_by",
                               "label": "Handled by",
                               "format": "markdown"
-                            },
-                            {
-                              "key": "pinged",
-                              "label": "Pinged",
-                              "format": "markdown"
                             }
                           ]
                         }
@@ -1257,6 +1307,59 @@
                           "lit": "To add a ticket type or change its questions, ask camel-builder."
                         }
                       ]
+                    }
+                  ]
+                },
+                {
+                  "t": "Section",
+                  "p": {
+                    "title": {
+                      "lit": "Who's pinged"
+                    },
+                    "fold": {
+                      "lit": true
+                    }
+                  },
+                  "c": [
+                    {
+                      "t": "Text",
+                      "p": {
+                        "size": {
+                          "lit": "sm"
+                        },
+                        "tone": {
+                          "lit": "muted"
+                        }
+                      },
+                      "c": [
+                        {
+                          "lit": "A new ticket pings the staff of its type who turned on Ping me."
+                        }
+                      ]
+                    },
+                    {
+                      "t": "Table",
+                      "p": {
+                        "of": {
+                          "data": 5,
+                          "path": [
+                            "pinged_types"
+                          ]
+                        },
+                        "columns": {
+                          "lit": [
+                            {
+                              "key": "type",
+                              "label": "Type"
+                            },
+                            {
+                              "key": "pinged",
+                              "label": "Pinged",
+                              "format": "markdown"
+                            }
+                          ]
+                        }
+                      }
                     }
                   ]
                 },
@@ -1401,6 +1504,9 @@
                   "p": {
                     "title": {
                       "lit": "Posted panels"
+                    },
+                    "description": {
+                      "lit": "Where a panel is up now, newest first."
                     }
                   },
                   "c": [
@@ -2070,6 +2176,28 @@
                         "when": {
                           "data": 4,
                           "path": [
+                            "faq_empty_line"
+                          ]
+                        }
+                      },
+                      "c": [
+                        {
+                          "data": 4,
+                          "path": [
+                            "faq_empty_line"
+                          ]
+                        }
+                      ]
+                    },
+                    {
+                      "t": "Text",
+                      "p": {
+                        "tone": {
+                          "lit": "muted"
+                        },
+                        "when": {
+                          "data": 4,
+                          "path": [
                             "helpdesk_line"
                           ]
                         }
@@ -2257,7 +2385,7 @@
                     "lit": 1
                   },
                   "when": {
-                    "data": 5,
+                    "data": 6,
                     "path": [
                       "stands_line"
                     ]
@@ -2280,7 +2408,7 @@
                         "p": {},
                         "c": [
                           {
-                            "data": 5,
+                            "data": 6,
                             "path": [
                               "stands_line"
                             ]
@@ -2301,7 +2429,7 @@
                     "lit": true
                   },
                   "when": {
-                    "data": 5,
+                    "data": 6,
                     "path": [
                       "priority_tag"
                     ]
@@ -2312,13 +2440,13 @@
                     "t": "Tag",
                     "p": {
                       "text": {
-                        "data": 5,
+                        "data": 6,
                         "path": [
                           "priority_tag"
                         ]
                       },
                       "tone": {
-                        "data": 5,
+                        "data": 6,
                         "path": [
                           "priority_tone"
                         ]
@@ -2337,7 +2465,7 @@
                     "lit": true
                   },
                   "when": {
-                    "data": 5,
+                    "data": 6,
                     "path": [
                       "claimer_id"
                     ]
@@ -2353,7 +2481,7 @@
                     },
                     "c": [
                       {
-                        "data": 5,
+                        "data": 6,
                         "path": [
                           "claimer_id"
                         ]
@@ -2372,7 +2500,7 @@
                     "lit": true
                   },
                   "when": {
-                    "data": 5,
+                    "data": 6,
                     "path": [
                       "has_line"
                     ]
@@ -2384,7 +2512,7 @@
                     "p": {},
                     "c": [
                       {
-                        "data": 5,
+                        "data": 6,
                         "path": [
                           "has_line"
                         ]
@@ -2409,7 +2537,7 @@
                     "p": {},
                     "c": [
                       {
-                        "data": 5,
+                        "data": 6,
                         "path": [
                           "first_line"
                         ]
@@ -2422,7 +2550,7 @@
                 "t": "DiscordLink",
                 "p": {
                   "channel": {
-                    "data": 5,
+                    "data": 6,
                     "path": [
                       "channel_id"
                     ]
@@ -2431,7 +2559,7 @@
                     "lit": "Go to the ticket"
                   },
                   "when": {
-                    "data": 5,
+                    "data": 6,
                     "path": [
                       "channel_id"
                     ]
@@ -2445,7 +2573,7 @@
                     "lit": "muted"
                   },
                   "when": {
-                    "data": 5,
+                    "data": 6,
                     "path": [
                       "gone_line"
                     ]
@@ -2453,7 +2581,7 @@
                 },
                 "c": [
                   {
-                    "data": 5,
+                    "data": 6,
                     "path": [
                       "gone_line"
                     ]
@@ -2467,7 +2595,7 @@
                     "lit": "How it ended"
                   },
                   "when": {
-                    "data": 5,
+                    "data": 6,
                     "path": [
                       "closed_at"
                     ]
@@ -2494,7 +2622,7 @@
                         },
                         "c": [
                           {
-                            "data": 5,
+                            "data": 6,
                             "path": [
                               "closed_at"
                             ]
@@ -2513,7 +2641,7 @@
                         "lit": true
                       },
                       "when": {
-                        "data": 5,
+                        "data": 6,
                         "path": [
                           "closed_by"
                         ]
@@ -2529,7 +2657,7 @@
                         },
                         "c": [
                           {
-                            "data": 5,
+                            "data": 6,
                             "path": [
                               "closed_by"
                             ]
@@ -2554,7 +2682,7 @@
                         "p": {},
                         "c": [
                           {
-                            "data": 5,
+                            "data": 6,
                             "path": [
                               "took_line"
                             ]
@@ -2573,7 +2701,7 @@
                         "lit": true
                       },
                       "when": {
-                        "data": 5,
+                        "data": 6,
                         "path": [
                           "rating_line"
                         ]
@@ -2585,7 +2713,7 @@
                         "p": {},
                         "c": [
                           {
-                            "data": 5,
+                            "data": 6,
                             "path": [
                               "rating_line"
                             ]
@@ -2612,7 +2740,7 @@
                             "lit": true
                           },
                           "when": {
-                            "data": 5,
+                            "data": 6,
                             "path": [
                               "reason"
                             ]
@@ -2624,7 +2752,7 @@
                             "p": {},
                             "c": [
                               {
-                                "data": 5,
+                                "data": 6,
                                 "path": [
                                   "reason"
                                 ]
@@ -2643,7 +2771,7 @@
                             "lit": true
                           },
                           "when": {
-                            "data": 5,
+                            "data": 6,
                             "path": [
                               "outcome"
                             ]
@@ -2655,7 +2783,7 @@
                             "p": {},
                             "c": [
                               {
-                                "data": 5,
+                                "data": 6,
                                 "path": [
                                   "outcome"
                                 ]
@@ -2663,27 +2791,36 @@
                             ]
                           }
                         ]
-                      }
-                    ]
-                  },
-                  {
-                    "t": "Text",
-                    "p": {
-                      "quote": {
-                        "lit": true
                       },
-                      "when": {
-                        "data": 5,
-                        "path": [
-                          "rating_note"
-                        ]
-                      }
-                    },
-                    "c": [
                       {
-                        "data": 5,
-                        "path": [
-                          "rating_note"
+                        "t": "Section",
+                        "p": {
+                          "title": {
+                            "lit": "Their comment"
+                          },
+                          "fact": {
+                            "lit": true
+                          },
+                          "when": {
+                            "data": 6,
+                            "path": [
+                              "rating_note"
+                            ]
+                          }
+                        },
+                        "c": [
+                          {
+                            "t": "Text",
+                            "p": {},
+                            "c": [
+                              {
+                                "data": 6,
+                                "path": [
+                                  "rating_note"
+                                ]
+                              }
+                            ]
+                          }
                         ]
                       }
                     ]
@@ -2695,7 +2832,7 @@
                         "lit": "Summary"
                       },
                       "when": {
-                        "data": 5,
+                        "data": 6,
                         "path": [
                           "summary"
                         ]
@@ -2707,7 +2844,7 @@
                         "p": {},
                         "c": [
                           {
-                            "data": 5,
+                            "data": 6,
                             "path": [
                               "summary"
                             ]
@@ -2736,13 +2873,13 @@
                     "t": "DiscordLink",
                     "p": {
                       "channel": {
-                        "data": 5,
+                        "data": 6,
                         "path": [
                           "transcript_channel"
                         ]
                       },
                       "message": {
-                        "data": 5,
+                        "data": 6,
                         "path": [
                           "transcript_message"
                         ]
@@ -2751,7 +2888,7 @@
                         "lit": "Go to the transcript"
                       },
                       "when": {
-                        "data": 5,
+                        "data": 6,
                         "path": [
                           "transcript_message"
                         ]
@@ -2768,7 +2905,7 @@
                         "lit": "muted"
                       },
                       "when": {
-                        "data": 5,
+                        "data": 6,
                         "path": [
                           "transcript_line"
                         ]
@@ -2776,7 +2913,7 @@
                     },
                     "c": [
                       {
-                        "data": 5,
+                        "data": 6,
                         "path": [
                           "transcript_line"
                         ]
@@ -2792,7 +2929,7 @@
                     "lit": "What they wrote"
                   },
                   "when": {
-                    "data": 5,
+                    "data": 6,
                     "path": [
                       "wrote"
                     ]
@@ -2809,7 +2946,7 @@
                         "lit": "muted"
                       },
                       "when": {
-                        "data": 5,
+                        "data": 6,
                         "path": [
                           "heading"
                         ]
@@ -2817,7 +2954,7 @@
                     },
                     "c": [
                       {
-                        "data": 5,
+                        "data": 6,
                         "path": [
                           "heading"
                         ]
@@ -2828,13 +2965,13 @@
                     "t": "List",
                     "p": {
                       "of": {
-                        "data": 5,
+                        "data": 6,
                         "path": [
                           "answers"
                         ]
                       },
                       "when": {
-                        "data": 5,
+                        "data": 6,
                         "path": [
                           "answers"
                         ]
@@ -2868,13 +3005,13 @@
                     "t": "List",
                     "p": {
                       "of": {
-                        "data": 5,
+                        "data": 6,
                         "path": [
                           "lines"
                         ]
                       },
                       "when": {
-                        "data": 5,
+                        "data": 6,
                         "path": [
                           "lines"
                         ]
@@ -2902,7 +3039,7 @@
                         "lit": "muted"
                       },
                       "when": {
-                        "data": 5,
+                        "data": 6,
                         "path": [
                           "files_line"
                         ]
@@ -2910,7 +3047,7 @@
                     },
                     "c": [
                       {
-                        "data": 5,
+                        "data": 6,
                         "path": [
                           "files_line"
                         ]
@@ -2937,7 +3074,7 @@
                         "lit": "muted"
                       },
                       "when": {
-                        "data": 5,
+                        "data": 6,
                         "path": [
                           "notes_line"
                         ]
@@ -2945,7 +3082,7 @@
                     },
                     "c": [
                       {
-                        "data": 5,
+                        "data": 6,
                         "path": [
                           "notes_line"
                         ]
@@ -2959,7 +3096,7 @@
                         "lit": "muted"
                       },
                       "when": {
-                        "data": 5,
+                        "data": 6,
                         "path": [
                           "notes_hidden_line"
                         ]
@@ -2967,7 +3104,7 @@
                     },
                     "c": [
                       {
-                        "data": 5,
+                        "data": 6,
                         "path": [
                           "notes_hidden_line"
                         ]
@@ -2978,13 +3115,13 @@
                     "t": "List",
                     "p": {
                       "of": {
-                        "data": 5,
+                        "data": 6,
                         "path": [
                           "notes"
                         ]
                       },
                       "unless": {
-                        "data": 5,
+                        "data": 6,
                         "path": [
                           "notes_hidden_line"
                         ]
@@ -3053,7 +3190,7 @@
                         "lit": "Add a note"
                       },
                       "when": {
-                        "data": 5,
+                        "data": 6,
                         "path": [
                           "can_note"
                         ]
@@ -3113,121 +3250,127 @@
               },
               {
                 "t": "Section",
-                "p": {
-                  "title": {
-                    "lit": "Messages"
-                  },
-                  "fold": {
-                    "lit": true
-                  }
-                },
+                "p": {},
                 "c": [
                   {
-                    "t": "Text",
+                    "t": "Section",
                     "p": {
-                      "size": {
-                        "lit": "sm"
+                      "title": {
+                        "lit": "Messages"
                       },
-                      "tone": {
-                        "lit": "muted"
+                      "fold": {
+                        "lit": true
                       }
                     },
                     "c": [
                       {
-                        "data": 6,
-                        "path": [
-                          "messages_line"
-                        ]
-                      }
-                    ]
-                  },
-                  {
-                    "t": "List",
-                    "p": {
-                      "of": {
-                        "data": 6,
-                        "path": [
-                          "messages"
-                        ]
-                      },
-                      "when": {
-                        "data": 6,
-                        "path": [
-                          "messages"
-                        ]
-                      }
-                    },
-                    "row": {
-                      "t": "Section",
-                      "p": {},
-                      "c": [
-                        {
-                          "t": "Person",
-                          "p": {
-                            "name": {
-                              "row": [
-                                "name"
-                              ]
-                            },
-                            "avatar": {
-                              "row": [
-                                "avatar"
-                              ]
-                            },
-                            "time": {
-                              "row": [
-                                "at"
-                              ]
-                            },
-                            "detail": {
-                              "row": [
-                                "detail"
-                              ]
-                            }
+                        "t": "Text",
+                        "p": {
+                          "size": {
+                            "lit": "sm"
+                          },
+                          "tone": {
+                            "lit": "muted"
                           }
                         },
-                        {
-                          "t": "Text",
-                          "p": {
-                            "when": {
-                              "row": [
-                                "text"
-                              ]
-                            }
+                        "c": [
+                          {
+                            "data": 7,
+                            "path": [
+                              "messages_line"
+                            ]
+                          }
+                        ]
+                      },
+                      {
+                        "t": "List",
+                        "p": {
+                          "of": {
+                            "data": 7,
+                            "path": [
+                              "messages"
+                            ]
                           },
-                          "c": [
-                            {
-                              "row": [
-                                "text"
-                              ]
-                            }
-                          ]
+                          "when": {
+                            "data": 7,
+                            "path": [
+                              "messages"
+                            ]
+                          }
                         },
-                        {
-                          "t": "Text",
-                          "p": {
-                            "size": {
-                              "lit": "sm"
-                            },
-                            "tone": {
-                              "lit": "muted"
-                            },
-                            "when": {
-                              "row": [
-                                "files_line"
-                              ]
-                            }
-                          },
+                        "row": {
+                          "t": "Section",
+                          "p": {},
                           "c": [
                             {
-                              "row": [
-                                "files_line"
+                              "t": "Person",
+                              "p": {
+                                "name": {
+                                  "row": [
+                                    "name"
+                                  ]
+                                },
+                                "avatar": {
+                                  "row": [
+                                    "avatar"
+                                  ]
+                                },
+                                "time": {
+                                  "row": [
+                                    "at"
+                                  ]
+                                },
+                                "detail": {
+                                  "row": [
+                                    "detail"
+                                  ]
+                                }
+                              }
+                            },
+                            {
+                              "t": "Text",
+                              "p": {
+                                "when": {
+                                  "row": [
+                                    "text"
+                                  ]
+                                }
+                              },
+                              "c": [
+                                {
+                                  "row": [
+                                    "text"
+                                  ]
+                                }
+                              ]
+                            },
+                            {
+                              "t": "Text",
+                              "p": {
+                                "size": {
+                                  "lit": "sm"
+                                },
+                                "tone": {
+                                  "lit": "muted"
+                                },
+                                "when": {
+                                  "row": [
+                                    "files_line"
+                                  ]
+                                }
+                              },
+                              "c": [
+                                {
+                                  "row": [
+                                    "files_line"
+                                  ]
+                                }
                               ]
                             }
                           ]
                         }
-                      ]
-                    }
+                      }
+                    ]
                   }
                 ]
               },
@@ -3243,7 +3386,7 @@
                     "t": "List",
                     "p": {
                       "of": {
-                        "data": 5,
+                        "data": 6,
                         "path": [
                           "people"
                         ]
@@ -3391,7 +3534,7 @@
                         "lit": "Add someone"
                       },
                       "when": {
-                        "data": 5,
+                        "data": 6,
                         "path": [
                           "can_add"
                         ]
@@ -3455,10 +3598,35 @@
                 },
                 "c": [
                   {
+                    "t": "Text",
+                    "p": {
+                      "size": {
+                        "lit": "sm"
+                      },
+                      "tone": {
+                        "lit": "muted"
+                      },
+                      "when": {
+                        "data": 6,
+                        "path": [
+                          "others_line"
+                        ]
+                      }
+                    },
+                    "c": [
+                      {
+                        "data": 6,
+                        "path": [
+                          "others_line"
+                        ]
+                      }
+                    ]
+                  },
+                  {
                     "t": "List",
                     "p": {
                       "of": {
-                        "data": 7,
+                        "data": 8,
                         "path": [
                           "rows"
                         ]
@@ -3514,15 +3682,12 @@
                             },
                             "tone": {
                               "lit": "muted"
-                            },
-                            "format": {
-                              "lit": "relative"
                             }
                           },
                           "c": [
                             {
                               "row": [
-                                "opened_at"
+                                "opened_line"
                               ]
                             }
                           ]
@@ -3539,7 +3704,7 @@
                     "lit": "muted"
                   },
                   "when": {
-                    "data": 5,
+                    "data": 6,
                     "path": [
                       "missing_line"
                     ]
@@ -3547,7 +3712,7 @@
                 },
                 "c": [
                   {
-                    "data": 5,
+                    "data": 6,
                     "path": [
                       "missing_line"
                     ]
@@ -3573,10 +3738,10 @@
                     }
                   },
                   "label": {
-                    "lit": "Join"
+                    "lit": "Join to help"
                   },
                   "when": {
-                    "data": 5,
+                    "data": 6,
                     "path": [
                       "can_join"
                     ]
@@ -3605,7 +3770,7 @@
                     "lit": "Claim"
                   },
                   "when": {
-                    "data": 5,
+                    "data": 6,
                     "path": [
                       "can_claim"
                     ]
@@ -3634,7 +3799,7 @@
                     "lit": "Take it over"
                   },
                   "when": {
-                    "data": 5,
+                    "data": 6,
                     "path": [
                       "can_take"
                     ]
@@ -3673,7 +3838,7 @@
                     "p": {},
                     "c": [
                       {
-                        "data": 5,
+                        "data": 6,
                         "path": [
                           "take_line"
                         ]
@@ -3704,7 +3869,7 @@
                     "lit": "Unclaim"
                   },
                   "when": {
-                    "data": 5,
+                    "data": 6,
                     "path": [
                       "can_unclaim"
                     ]
@@ -3733,7 +3898,7 @@
                     "lit": "Priority"
                   },
                   "when": {
-                    "data": 5,
+                    "data": 6,
                     "path": [
                       "can_priority"
                     ]
@@ -3777,7 +3942,7 @@
                         "lit": "select"
                       },
                       "default": {
-                        "data": 5,
+                        "data": 6,
                         "path": [
                           "priority"
                         ]
@@ -3828,7 +3993,7 @@
                     "lit": "Move"
                   },
                   "when": {
-                    "data": 5,
+                    "data": 6,
                     "path": [
                       "can_move"
                     ]
@@ -3875,7 +4040,7 @@
                         "lit": "select"
                       },
                       "choices": {
-                        "data": 5,
+                        "data": 6,
                         "path": [
                           "move_choices"
                         ]
@@ -3912,7 +4077,7 @@
                     "lit": "danger"
                   },
                   "when": {
-                    "data": 5,
+                    "data": 6,
                     "path": [
                       "can_close"
                     ]
@@ -3951,7 +4116,7 @@
                     "p": {},
                     "c": [
                       {
-                        "data": 5,
+                        "data": 6,
                         "path": [
                           "close_line"
                         ]
@@ -3974,7 +4139,7 @@
                         "lit": "now"
                       },
                       "choices": {
-                        "data": 5,
+                        "data": 6,
                         "path": [
                           "close_choices"
                         ]
@@ -4022,7 +4187,7 @@
                     "lit": "Reopen"
                   },
                   "when": {
-                    "data": 5,
+                    "data": 6,
                     "path": [
                       "can_reopen"
                     ]
@@ -4061,7 +4226,7 @@
                     "p": {},
                     "c": [
                       {
-                        "data": 5,
+                        "data": 6,
                         "path": [
                           "reopen_line"
                         ]
@@ -4138,10 +4303,11 @@
   },
   "empty": {
     "tickets_overview": {
+      "open": 0,
       "waiting": 0,
       "unclaimed": 0,
       "closed_today": 0,
-      "first_answer": "None yet",
+      "longest": "Nobody",
       "start_line": "No panel is posted yet. Post one under Settings so members can open tickets.",
       "periods": [
         {
@@ -4212,7 +4378,6 @@
           "type": "🛟 Support",
           "form_line": "1 question",
           "handled_by": "No roles yet",
-          "pinged": "The server's owner",
           "team": []
         },
         {
@@ -4220,7 +4385,6 @@
           "type": "🚩 Report a member",
           "form_line": "2 questions",
           "handled_by": "No roles yet",
-          "pinged": "The server's owner",
           "team": []
         },
         {
@@ -4228,10 +4392,27 @@
           "type": "⚖️ Appeal",
           "form_line": "2 questions",
           "handled_by": "No roles yet",
-          "pinged": "The server's owner",
           "team": []
         }
       ],
+      "pinged_types": [
+        {
+          "id": "support",
+          "type": "🛟 Support",
+          "pinged": "The server's owner"
+        },
+        {
+          "id": "report",
+          "type": "🚩 Report a member",
+          "pinged": "The server's owner"
+        },
+        {
+          "id": "appeal",
+          "type": "⚖️ Appeal",
+          "pinged": "The server's owner"
+        }
+      ],
+      "faq_empty_line": "Your FAQ is empty, so the AI only sorts tickets for now. Write it under Your FAQ.",
       "panels": [
         {
           "id": "main",
@@ -4283,10 +4464,11 @@
         "part": "top"
       },
       "value": {
+        "open": 0,
         "waiting": 0,
         "unclaimed": 0,
         "closed_today": 0,
-        "first_answer": "None yet",
+        "longest": "Nobody",
         "start_line": "No panel is posted yet. Post one under Settings so members can open tickets.",
         "periods": [
           {
@@ -4357,7 +4539,6 @@
             "type": "🛟 Support",
             "form_line": "1 question",
             "handled_by": "No roles yet",
-            "pinged": "The server's owner",
             "team": []
           },
           {
@@ -4365,7 +4546,6 @@
             "type": "🚩 Report a member",
             "form_line": "2 questions",
             "handled_by": "No roles yet",
-            "pinged": "The server's owner",
             "team": []
           },
           {
@@ -4373,10 +4553,27 @@
             "type": "⚖️ Appeal",
             "form_line": "2 questions",
             "handled_by": "No roles yet",
-            "pinged": "The server's owner",
             "team": []
           }
         ],
+        "pinged_types": [
+          {
+            "id": "support",
+            "type": "🛟 Support",
+            "pinged": "The server's owner"
+          },
+          {
+            "id": "report",
+            "type": "🚩 Report a member",
+            "pinged": "The server's owner"
+          },
+          {
+            "id": "appeal",
+            "type": "⚖️ Appeal",
+            "pinged": "The server's owner"
+          }
+        ],
+        "faq_empty_line": "Your FAQ is empty, so the AI only sorts tickets for now. Write it under Your FAQ.",
         "panels": [
           {
             "id": "main",
@@ -4456,10 +4653,11 @@
         "part": "stats"
       },
       "value": {
+        "open": 0,
         "waiting": 0,
         "unclaimed": 0,
         "closed_today": 0,
-        "first_answer": "None yet",
+        "longest": "Nobody",
         "start_line": "No panel is posted yet. Post one under Settings so members can open tickets.",
         "periods": [
           {
@@ -4530,7 +4728,6 @@
             "type": "🛟 Support",
             "form_line": "1 question",
             "handled_by": "No roles yet",
-            "pinged": "The server's owner",
             "team": []
           },
           {
@@ -4538,7 +4735,6 @@
             "type": "🚩 Report a member",
             "form_line": "2 questions",
             "handled_by": "No roles yet",
-            "pinged": "The server's owner",
             "team": []
           },
           {
@@ -4546,10 +4742,27 @@
             "type": "⚖️ Appeal",
             "form_line": "2 questions",
             "handled_by": "No roles yet",
-            "pinged": "The server's owner",
             "team": []
           }
         ],
+        "pinged_types": [
+          {
+            "id": "support",
+            "type": "🛟 Support",
+            "pinged": "The server's owner"
+          },
+          {
+            "id": "report",
+            "type": "🚩 Report a member",
+            "pinged": "The server's owner"
+          },
+          {
+            "id": "appeal",
+            "type": "⚖️ Appeal",
+            "pinged": "The server's owner"
+          }
+        ],
+        "faq_empty_line": "Your FAQ is empty, so the AI only sorts tickets for now. Write it under Your FAQ.",
         "panels": [
           {
             "id": "main",
@@ -4566,10 +4779,11 @@
         "part": "setup"
       },
       "value": {
+        "open": 0,
         "waiting": 0,
         "unclaimed": 0,
         "closed_today": 0,
-        "first_answer": "None yet",
+        "longest": "Nobody",
         "start_line": "No panel is posted yet. Post one under Settings so members can open tickets.",
         "periods": [
           {
@@ -4640,7 +4854,6 @@
             "type": "🛟 Support",
             "form_line": "1 question",
             "handled_by": "No roles yet",
-            "pinged": "The server's owner",
             "team": []
           },
           {
@@ -4648,7 +4861,6 @@
             "type": "🚩 Report a member",
             "form_line": "2 questions",
             "handled_by": "No roles yet",
-            "pinged": "The server's owner",
             "team": []
           },
           {
@@ -4656,10 +4868,153 @@
             "type": "⚖️ Appeal",
             "form_line": "2 questions",
             "handled_by": "No roles yet",
-            "pinged": "The server's owner",
             "team": []
           }
         ],
+        "pinged_types": [
+          {
+            "id": "support",
+            "type": "🛟 Support",
+            "pinged": "The server's owner"
+          },
+          {
+            "id": "report",
+            "type": "🚩 Report a member",
+            "pinged": "The server's owner"
+          },
+          {
+            "id": "appeal",
+            "type": "⚖️ Appeal",
+            "pinged": "The server's owner"
+          }
+        ],
+        "faq_empty_line": "Your FAQ is empty, so the AI only sorts tickets for now. Write it under Your FAQ.",
+        "panels": [
+          {
+            "id": "main",
+            "title": "🎫 Need help?",
+            "offers_line": "Offers Support, Report a member and Appeal."
+          }
+        ],
+        "posted": []
+      }
+    },
+    {
+      "name": "tickets_overview",
+      "args": {
+        "part": "pinged"
+      },
+      "value": {
+        "open": 0,
+        "waiting": 0,
+        "unclaimed": 0,
+        "closed_today": 0,
+        "longest": "Nobody",
+        "start_line": "No panel is posted yet. Post one under Settings so members can open tickets.",
+        "periods": [
+          {
+            "id": "7d",
+            "label": "Last 7 days",
+            "opened": 0,
+            "closed": 0,
+            "rating": "No ratings"
+          },
+          {
+            "id": "30d",
+            "label": "Last 30 days",
+            "opened": 0,
+            "closed": 0,
+            "rating": "No ratings"
+          },
+          {
+            "id": "all",
+            "label": "All time",
+            "opened": 0,
+            "closed": 0,
+            "rating": "No ratings"
+          }
+        ],
+        "days": [],
+        "by_type": [
+          {
+            "id": "support",
+            "type": "Support",
+            "open": 0,
+            "waiting": 0,
+            "unclaimed": 0
+          },
+          {
+            "id": "report",
+            "type": "Report a member",
+            "open": 0,
+            "waiting": 0,
+            "unclaimed": 0
+          },
+          {
+            "id": "appeal",
+            "type": "Appeal",
+            "open": 0,
+            "waiting": 0,
+            "unclaimed": 0
+          }
+        ],
+        "staff": [],
+        "stats_line": "Stats start with the first ticket.",
+        "problems": [],
+        "staffRoles": [],
+        "where": "thread",
+        "maxOpen": 1,
+        "ai": "answer",
+        "remindStaff": 3600000,
+        "quietClose": 172800000,
+        "deleteAfter": 86400000,
+        "ratings": true,
+        "transcripts": true,
+        "role_pings": false,
+        "faq_here": true,
+        "can_ping": false,
+        "pinged": false,
+        "types": [
+          {
+            "id": "support",
+            "type": "🛟 Support",
+            "form_line": "1 question",
+            "handled_by": "No roles yet",
+            "team": []
+          },
+          {
+            "id": "report",
+            "type": "🚩 Report a member",
+            "form_line": "2 questions",
+            "handled_by": "No roles yet",
+            "team": []
+          },
+          {
+            "id": "appeal",
+            "type": "⚖️ Appeal",
+            "form_line": "2 questions",
+            "handled_by": "No roles yet",
+            "team": []
+          }
+        ],
+        "pinged_types": [
+          {
+            "id": "support",
+            "type": "🛟 Support",
+            "pinged": "The server's owner"
+          },
+          {
+            "id": "report",
+            "type": "🚩 Report a member",
+            "pinged": "The server's owner"
+          },
+          {
+            "id": "appeal",
+            "type": "⚖️ Appeal",
+            "pinged": "The server's owner"
+          }
+        ],
+        "faq_empty_line": "Your FAQ is empty, so the AI only sorts tickets for now. Write it under Your FAQ.",
         "panels": [
           {
             "id": "main",

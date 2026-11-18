@@ -559,6 +559,42 @@ test("the Ping me switch sets its submitted state and the card toggles on each p
   assert.deepEqual(twins[1], twins[0]);
 });
 
+for (const ownerFallback of [undefined, "no-staff-channel"] as const)
+  test("turning pings off names only types that will reach the owner with " + (ownerFallback ?? "always") + " fallback", options, async (t) => {
+    const rig = await fixture(t, await filesFor({ pingUsers: [CY.id], ownerFallback }));
+    settings(rig, base);
+    rig.roles.set(BO.id, new Set([TEAM, REPORT]));
+    assert.deepEqual(answer(await act(rig, { action: "pings", on: true }, "manager")), { done: PAGE.done.pingOn(allTypes) });
+    const subscriptions = () => rig.query('select type, "on" from tickets_pings where guild_id=? and user_id=? order by type', G, BO.id);
+    const before = subscriptions();
+    // Bo stays subscribed as their roles change. Cy is configured in PING_USERS and starts with no staff role.
+    const cases: [string[], string[], string | null][] = ownerFallback
+      ? [[[], [], STAFF], [[], [], null]]
+      : [[[], [], STAFF], [[REPORT], [], STAFF], [[TEAM, REPORT], [], STAFF], [[], [TEAM, REPORT], STAFF]];
+    for (const [boRoles, cyRoles, logChannel] of cases) {
+      settings(rig, { ...base, logChannel });
+      rig.roles.set(BO.id, new Set(boRoles));
+      rig.roles.set(CY.id, new Set(cyRoles));
+      const reached = new Set([...boRoles, ...cyRoles]);
+      const alone = ownerFallback && logChannel ? [] : TICKET_TYPES.filter((type) => !reached.has(type.id === "report" ? REPORT : TEAM));
+      const names = joinList(alone.map((type) => type.name));
+      assert.deepEqual(answer(await act(rig, { action: "pings", on: true })), { done: PAGE.done.pingOn(allTypes) });
+      assert.deepEqual(answer(await act(rig, { action: "pings", on: false })), {
+        done: alone.length ? PAGE.done.pingOffOwner(names) : PAGE.done.pingOff,
+      });
+      assert.deepEqual(subscriptions(), before);
+
+      const press = () => rig.click("tickets:pingme", { user: ADA, channel: STAFF });
+      const on = await press();
+      ok(on);
+      assert.equal(said(on), fillTemplate(TEXT.pingOn, { types: allTypes }));
+      const off = await press();
+      ok(off);
+      assert.equal(said(off), alone.length ? fillTemplate(TEXT.pingOffOwner, { types: names }) : TEXT.pingOff);
+      assert.deepEqual(subscriptions(), before);
+    }
+  });
+
 for (const update of [false, true])
   test(
     update ? "updating a stale panel edits its original message" : "posting a panel subscribes its poster and remembers who set it up",
@@ -801,12 +837,13 @@ for (const [name, args, text] of [
     assert.deepEqual(snapshot(rig), before);
   });
 
-test("both staff reads translate a busy Discord member lookup", options, async (t) => {
+test("the ticket, Settings and Who's pinged translate a busy Discord member lookup", options, async (t) => {
   const rig = await fixture(t);
   await one(rig);
   rig.refusals.set("fetchMember", new Error("rate limited by Discord (try it again later)"));
   refused(await data(rig, "ticket", { number: 1 }), R.busy);
   refused(await data(rig, "overview", { part: "setup" }), R.busy);
+  refused(await data(rig, "overview", { part: "pinged" }), R.busy);
 });
 
 test("timed-out ticket staff can open their queue but every staff control explains the timeout", options, async (t) => {
@@ -1140,7 +1177,7 @@ function checkWords(value: unknown, key = "") {
 test("every visible line, row and message on the busy server reads as plain text", options, async (t) => {
   const rig = await fixture(t),
     { people } = await seedBusyServer(rig);
-  for (const part of ["top", "stats", "setup"]) checkWords(await read(rig, "overview", { part }));
+  for (const part of ["top", "stats", "setup", "pinged"]) checkWords(await read(rig, "overview", { part }));
   for (const view of ["open", "closed"])
     for (const page of [1, 2]) {
       checkWords(await read(rig, "tickets", { view, page, limit: 25 }));
@@ -1154,6 +1191,15 @@ test("every visible line, row and message on the busy server reads as plain text
     const words = typeof value === "function" ? value("Report a member") : value;
     plain(words);
     assert.ok(words.endsWith(".") && words.length <= 200, words);
+  }
+  for (const line of [
+    PAGE.nobodyWaiting, PAGE.longestHint(42), PAGE.faqEmpty, ...Object.values(PAGE.role), ...Object.values(PAGE.staffRole),
+    PAGE.staffLine("Has it, joined and wrote in it"), PAGE.othersLine(2, 0), PAGE.othersLine(0, 3), PAGE.othersLine(2, 3),
+    PAGE.opened("a day"), PAGE.notesOrder, PAGE.notesMore(15, 16), PAGE.done.claimed,
+    ...[0, 1, 2, 50].map(PAGE.messages),
+  ]) {
+    plain(line);
+    assert.doesNotMatch(line, /: /);
   }
 });
 

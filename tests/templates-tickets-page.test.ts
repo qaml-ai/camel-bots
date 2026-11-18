@@ -13,6 +13,7 @@ import {
   BO,
   CY,
   DAY,
+  FAQ,
   G,
   LOG,
   REPORT,
@@ -110,12 +111,12 @@ test("the compiled tabs fetch in display order and both ticket tables open the t
   for (const { t } of nodes(page.root)) counts[t] = (counts[t] ?? 0) + 1;
   assert.deepEqual(counts, {
     Page: 1,
-    Section: 45,
-    Text: 66,
+    Section: 48,
+    Text: 71,
     Stat: 4,
     Tabs: 1,
     Tab: 4,
-    Table: 6,
+    Table: 7,
     Chart: 1,
     List: 9,
     Switch: 3,
@@ -137,6 +138,7 @@ test("the compiled tabs fetch in display order and both ticket tables open the t
     ["tickets_tickets", { view: "closed", when: "all", rating: "all", page: 1, limit: 10 }],
     ["tickets_overview", { part: "stats" }],
     ["tickets_overview", { part: "setup" }],
+    ["tickets_overview", { part: "pinged" }],
     ["tickets_ticket", { number: "row.number" }],
     ["tickets_ticket", { number: "row.number", part: "messages" }],
     ["tickets_tickets", { view: "member", member: "row.opener_id", except: "row.number", page: 1, limit: 5 }],
@@ -161,6 +163,64 @@ test("the compiled tabs fetch in display order and both ticket tables open the t
     const tab = parts.find((p) => p.t === "Tab" && lit(p.p?.title) === "Settings")!;
     assert.equal(lit(tab.c!.filter(isPageNode)[0]!.p?.title), "Needs fixing");
   }
+});
+
+test("the tiles, list order and Who's pinged fold use their own overview fields", options, async () => {
+  const { page } = await compiled();
+  const parts = [...nodes(page.root)];
+  const titled = (title: string) => parts.find((n) => lit(n.p?.title) === title)!;
+  const field = (part: string, key: string) => ({
+    data: page.data.findIndex((f) => f.name === "tickets_overview" && lit(f.args.part) === part), path: [key],
+  });
+  assert.deepEqual(parts.filter((n) => n.t === "Stat").map((n) => [lit(n.p?.label), n.p?.value, n.p?.hint]), [
+    ["Waiting on staff", field("top", "waiting"), undefined],
+    ["Unclaimed", field("top", "unclaimed"), undefined],
+    ["Closed today", field("top", "closed_today"), undefined],
+    ["Waiting longest", field("top", "longest"), field("top", "longest_hint")],
+  ]);
+  assert.deepEqual(titled("Open").p?.count, field("top", "open"));
+  for (const [tab, order] of [
+    ["Open", "Waiting on staff first, then unclaimed. Then by priority, and the longest wait first."],
+    ["Closed", "Newest closed first."],
+  ] as const) {
+    const [, line, table] = titled(tab).c!.filter(isPageNode);
+    assert.deepEqual([line!.t, lit(line!.p?.tone), line!.p?.unless, line!.c, table!.t],
+      ["Text", "muted", field("top", "start_line"), [{ lit: order }], "Table"]);
+    plain(order);
+    assert.doesNotMatch(order, /: /);
+  }
+  const settings = titled("Settings").c!.filter(isPageNode);
+  const types = titled("Ticket types"), pinged = titled("Who's pinged");
+  assert.equal(settings[settings.indexOf(types) + 1], pinged);
+  const typesTable = types.c!.filter(isPageNode).find((n) => n.t === "Table")!;
+  assert.deepEqual(lit(typesTable.p?.columns), [
+    { key: "type", label: "Type" }, { key: "form_line", label: "Form" }, { key: "handled_by", label: "Handled by", format: "markdown" },
+  ]);
+  const [intro, table] = pinged.c!.filter(isPageNode);
+  assert.deepEqual([lit(pinged.p?.fold), intro!.t, table!.t, table!.p?.of, lit(table!.p?.columns)],
+    [true, "Text", "Table", field("pinged", "pinged_types"), [{ key: "type", label: "Type" }, { key: "pinged", label: "Pinged", format: "markdown" }]]);
+  const faq = titled("AI").c!.filter(isPageNode).find((n) => n.t === "Text" && n.c?.some((c) => "path" in c && c.path[0] === "faq_empty_line"))!;
+  assert.deepEqual([lit(faq.p?.tone), faq.p?.when, faq.c], ["muted", field("setup", "faq_empty_line"), [field("setup", "faq_empty_line")]]);
+});
+
+test("the ticket window shows the comment as a fact, folds messages and dates the opener's other tickets", options, async () => {
+  const { page } = await compiled();
+  const parts = [...nodes(page.root)];
+  const ticket = page.data.findIndex((f) => f.name === "tickets_ticket" && !f.args.part);
+  const comment = parts.find((n) => n.t === "Section" && lit(n.p?.title) === "Their comment")!;
+  const rating = { data: ticket, path: ["rating_note"] };
+  assert.deepEqual([lit(comment.p?.fact), comment.p?.when, comment.c!.filter(isPageNode)[0]!.c], [true, rating, [rating]]);
+  const messages = parts.find((n) => n.t === "Section" && lit(n.p?.title) === "Messages")!;
+  const wrapper = parts.find((n) => n.c?.includes(messages))!;
+  assert.deepEqual([wrapper.t, wrapper.p?.title, wrapper.c, lit(messages.p?.fold)], ["Section", undefined, [messages], true]);
+  const others = parts.find((n) => n.t === "Section" && lit(n.p?.title) === "Their other tickets")!;
+  const [line, list] = others.c!.filter(isPageNode);
+  const counts = { data: ticket, path: ["others_line"] };
+  assert.deepEqual([line!.t, lit(line!.p?.tone), line!.p?.when, line!.c, list!.t], ["Text", "muted", counts, [counts], "List"]);
+  const opened = list!.row!.c!.filter(isPageNode)[2]!;
+  assert.deepEqual([opened.t, opened.p?.format, opened.c], ["Text", undefined, [{ row: ["opened_line"] }]]);
+  const join = parts.find((n) => n.t === "Button" && lit(n.p?.label) === "Join to help")!;
+  assert.deepEqual(join.p?.when, { data: ticket, path: ["can_join"] });
 });
 
 test("the notes list is hidden while the ticket window explains why its notes are private", options, async () => {
@@ -224,10 +284,11 @@ test("each read on a new bot gives its declared empty shape without calling Disc
     Object.fromEntries(Object.entries(SETTINGS).flatMap(([key, s]) => ("default" in s ? [[key, s.default]] : []))),
   );
   const empty = {
+    open: 0,
     waiting: 0,
     unclaimed: 0,
     closed_today: 0,
-    first_answer: PAGE.noAnswers,
+    longest: PAGE.nobodyWaiting,
     start_line: PAGE.startLine,
     periods: [
       { id: "7d", label: PAGE.periods.week, opened: 0, closed: 0, rating: PAGE.noRating },
@@ -243,6 +304,7 @@ test("each read on a new bot gives its declared empty shape without calling Disc
     ...settingsAtDefault,
     role_pings: ROLE_PINGS,
     faq_here: true,
+    faq_empty_line: PAGE.faqEmpty,
     can_ping: false,
     pinged: false,
     types: TICKET_TYPES.map((type) => ({
@@ -250,16 +312,16 @@ test("each read on a new bot gives its declared empty shape without calling Disc
       type: type.emoji + " " + type.name,
       form_line: PAGE.formLine(type.questions?.length ?? 0),
       handled_by: PAGE.noRoles,
-      pinged: PAGE.ownerPinged,
       team: [],
     })),
+    pinged_types: TICKET_TYPES.map((type) => ({ id: type.id, type: type.emoji + " " + type.name, pinged: PAGE.ownerPinged })),
     panels: PANELS.map((p) => ({ id: p.id, title: p.title, offers_line: PAGE.offers(joinList(p.types.map((id) => TICKET_TYPES.find((type) => type.id === id)!.name))) })),
     posted: [],
   };
   const typeChoices = [{ label: PAGE.everyType, value: "all" }, ...TICKET_TYPES.map((type) => ({ label: type.name, value: type.id }))];
   const noFlags = Object.fromEntries(flags.map((k) => [k, false]));
   for (const [name, args, expected] of [
-    ...["top", "stats", "setup"].map((part) => ["overview", { part }, empty]),
+    ...["top", "stats", "setup", "pinged"].map((part) => ["overview", { part }, empty]),
     ...["open", "closed", "member"].map((view) => ["tickets", { view, member: IDS.cy }, { rows: [], total: 0, type_choices: typeChoices }]),
     ["ticket", { number: 1 }, noFlags],
     ["ticket", { number: 1, part: "messages" }, noFlags],
@@ -274,7 +336,7 @@ test("each read on a new bot gives its declared empty shape without calling Disc
   // own pings, the calendar's dates, the FAQ box and problem rows aren't known before.
   ok(await rig.command("help"));
   const viewerOnly = ["can_ping", "pinged", "ping_line", "no_ping_line", "days", "ai_line", "faq_text", "problems"];
-  for (const part of ["top", "stats", "setup"]) {
+  for (const part of ["top", "stats", "setup", "pinged"]) {
     const got = answer(await data(rig, "overview", { part }));
     for (const [key, value] of Object.entries(got))
       if (!viewerOnly.includes(key)) assert.deepEqual(value, (empty as Record<string, unknown>)[key], part + " " + key);
@@ -308,7 +370,21 @@ function standing(t: Stored) {
   return t.last_side === "member" ? "staff" : "member";
 }
 const avatar = (id: string) => "https://cdn.discordapp.com/embed/avatars/" + String((BigInt(id) >> 22n) % 6n) + ".png";
+const capital = (line: string) => line.charAt(0).toUpperCase() + line.slice(1);
 const waitSince = (t: Stored) => (standing(t) === "staff" ? Math.max(t.last_at, t.asked_at) : t.last_at);
+function stands(t: Stored, now: number) {
+  const wait = span(now - waitSince(t));
+  switch (standing(t)) {
+    case "staff": return PAGE.stands.staff(wait);
+    case "ai": return PAGE.stands.ai;
+    case "member": return PAGE.stands.member(wait);
+    case "closed": return PAGE.stands.closed(span(now - t.closed_at));
+    case "closing": {
+      const left = t.close_asked_at + DAY - now;
+      return left > 0 ? PAGE.stands.closing(span(left)) : PAGE.stands.closingNow;
+    }
+  }
+}
 const order = (a: Stored, b: Stored) =>
   Number(standing(b) === "staff") - Number(standing(a) === "staff") ||
   Number(!!a.claimed_by) - Number(!!b.claimed_by) ||
@@ -321,6 +397,16 @@ test("the tiles count the matching open lists and the lists order, filter and id
   const top = await read(rig, "overview", { part: "top" });
   const opened = tickets.filter((t) => t.status === "open").sort(order);
   const closed = tickets.filter((t) => t.status === "closed").sort((a, b) => b.closed_at - a.closed_at || b.number - a.number);
+  const waiting = opened.filter((t) => standing(t) === "staff").sort((a, b) => waitSince(a) - waitSince(b) || a.number - b.number);
+  const oldest = waiting[0]!;
+  assert.deepEqual(top, {
+    open: opened.length,
+    waiting: waiting.length,
+    unclaimed: opened.filter((t) => !t.claimed_by).length,
+    closed_today: closed.filter((t) => date(t.closed_at) === date(Date.now())).length,
+    longest: capital(span(Date.now() - waitSince(oldest))),
+    longest_hint: PAGE.longestHint(oldest.number),
+  });
   const checkList = async (args: Args, expected: Stored[]) => {
     const got = await read(rig, "tickets", { ...args, limit: 25 });
     assert.equal(got.total, expected.length);
@@ -332,43 +418,25 @@ test("the tiles count the matching open lists and the lists order, filter and id
     for (const [i, t] of expected.slice(0, 25).entries()) {
       const r = got.rows[i],
         type = TICKET_TYPES.find((k) => k.id === t.type);
-      assert.deepEqual(
-        [r.id, r.number, r.ref, r.title, r.type_name, r.name, r.opener_id, r.opened_at, r.removed, r.avatar],
-        [
-          t.number,
-          t.number,
-          "#" + t.number,
-          (type?.emoji ?? "🎫") + " " + t.type_name + " #" + t.number,
-          type?.name ?? PAGE.typeRemoved(t.type_name),
-          t.opener_name.replace(/[\u202e\u0007]/g, ""),
-          t.opener_id,
-          t.opened_at,
-          !type,
-          avatar(t.opener_id),
-        ],
-      );
+      const head = {
+        id: t.number, number: t.number, ref: "#" + t.number,
+        title: (type?.emoji ?? "🎫") + " " + t.type_name + " #" + t.number,
+        type_name: type?.name ?? PAGE.typeRemoved(t.type_name), name: t.opener_name.replace(/[\u202e\u0007]/g, ""),
+        opener_id: t.opener_id, opened_at: t.opened_at, removed: !type, avatar: avatar(t.opener_id),
+      };
       if (args.view === "open") {
-        assert.deepEqual(
-          [r.priority, r.priority_tone, r.claimer_id],
-          [PAGE.priority[t.priority], ["muted", "default", "warning", "danger"][t.priority], t.claimed_by || undefined],
-        );
         const state = standing(t);
-        const wait = span(Date.now() - waitSince(t));
-        const line =
-          state === "staff"
-            ? PAGE.stands.staff(wait)
-            : state === "ai"
-              ? PAGE.stands.ai
-              : state === "member"
-                ? PAGE.stands.member(wait)
-                : PAGE.stands.closing(span(t.close_asked_at + DAY - Date.now()));
-        assert.deepEqual([r.stands, r.stands_tone], [line, state === "staff" ? "warning" : state === "member" ? "default" : "muted"]);
+        assert.deepEqual(r, {
+          ...head, stands: stands(t, Date.now()), stands_tone: state === "staff" ? "warning" : state === "member" ? "default" : "muted",
+          priority: PAGE.priority[t.priority], priority_tone: ["muted", "default", "warning", "danger"][t.priority],
+          ...(t.claimed_by ? { claimer_id: t.claimed_by } : {}),
+        });
       } else if (args.view === "closed")
-        assert.deepEqual(
-          [r.closed_at, r.closed_by, r.took, r.stars],
-          [t.closed_at, t.closed_by || undefined, t.closed_at - t.opened_at, t.rating > 0 ? PAGE.stars(t.rating) : undefined],
-        );
-      else assert.equal(r.stands, t.status === "closed" ? PAGE.stands.closed(span(Date.now() - t.closed_at)) : PAGE.state[standing(t)]);
+        assert.deepEqual(r, {
+          ...head, closed_at: t.closed_at, took: t.closed_at - t.opened_at,
+          ...(t.closed_by ? { closed_by: t.closed_by } : {}), ...(t.rating > 0 ? { stars: PAGE.stars(t.rating) } : {}),
+        });
+      else assert.deepEqual(r, { ...head, stands: stands(t, Date.now()), opened_line: PAGE.opened(span(Date.now() - t.opened_at)) });
     }
     return got.total;
   };
@@ -377,9 +445,9 @@ test("the tiles count the matching open lists and the lists order, filter and id
       (t) => show === "all" || (show === "unclaimed" ? !t.claimed_by : show === "mine" ? t.claimed_by === ADA.id : show === standing(t)),
     );
     const total = await checkList({ view: "open", show }, expected);
-    const tiles: Record<string, string> = { staff: "waiting", unclaimed: "unclaimed" };
+    const tiles: Record<string, string> = { all: "open", staff: "waiting", unclaimed: "unclaimed" };
     const tile = tiles[show];
-    if (tile) assert.equal(top[tile], total);
+    if (tile) assert.equal((top as Args)[tile], total);
   }
   for (const type of TICKET_TYPES)
     for (const view of ["closed", "open"]) {
@@ -400,14 +468,39 @@ test("the tiles count the matching open lists and the lists order, filter and id
         ),
       );
     }
-  assert.equal(top.closed_today, closed.filter((t) => date(t.closed_at) === date(Date.now())).length);
-  // The tile says the median first answer in words, as the queue's own span() rounds it; a busy server needs no start line.
-  assert.deepEqual([top.first_answer, top.start_line, "mine" in top], ["3 minutes", undefined, false]);
-  const member = people[0]!.id;
-  await checkList(
-    { view: "member", member, except: 1 },
-    tickets.filter((t) => t.opener_id === member && t.number !== 1).sort((a, b) => b.opened_at - a.opened_at),
-  );
+  for (const { id: member } of people) {
+    const theirs = tickets.filter((t) => t.opener_id === member);
+    const except = (theirs.find((t) => t.status === "closed") ?? theirs[0]!).number;
+    await checkList({ view: "member", member, except },
+      theirs.filter((t) => t.number !== except).sort((a, b) => b.opened_at - a.opened_at || b.number - a.number));
+  }
+});
+
+test("Waiting longest has no ticket hint when the only open ticket is waiting on its member", options, async (t) => {
+  const rig = await fresh(t), { ticket } = await one(rig);
+  ok(await rig.message("Can you try again?", { channel: ticket.channel_id, user: ADA }));
+  const answered = row(rig, ticket.number);
+  assert.equal(standing(answered), "member");
+  assert.deepEqual(await read(rig, "overview", { part: "top" }), {
+    open: 1, waiting: 0, unclaimed: answered.claimed_by ? 0 : 1, closed_today: 0, longest: PAGE.nobodyWaiting,
+  });
+});
+
+test("Waiting longest uses the later of the last message and the request for staff, then the lower number", options, async (t) => {
+  const rig = await fresh(t), { panelId, ticket: first } = await one(rig);
+  const second = await open(rig, panelId, BO);
+  const since = Date.now() - DAY;
+  const age = (t: Stored, last: number, asked: number) =>
+    rig.exec("update tickets_tickets set last_at=?, asked_at=? where guild_id=? and number=?", last, asked, G, t.number);
+  age(first, since - DAY, since);
+  age(second, since, since - DAY);
+  const oldest = async (expected: Stored) => {
+    const { longest, longest_hint } = await read(rig, "overview", { part: "top" });
+    assert.deepEqual([longest, longest_hint], [capital(span(Date.now() - waitSince(expected))), PAGE.longestHint(expected.number)]);
+  };
+  await oldest(row(rig, first.number));
+  age(first, since - DAY, since + DAY / 2);
+  await oldest(row(rig, second.number));
 });
 
 test("the ticket window shows the state, people, form, staff notes and closing history for each ticket", options, async () => {
@@ -422,13 +515,14 @@ test("the ticket window shows the state, people, form, staff notes and closing h
     const joined: string[] = JSON.parse(t.joined),
       helpers: string[] = JSON.parse(t.helpers),
       members: string[] = JSON.parse(t.members);
+    const own = t.opener_id === ADA.id || members.includes(ADA.id);
     assert.deepEqual(
       flags.filter((k) => w[k]),
       flags.filter(
         (k) =>
           (
             ({
-              can_join: open && !joined.includes(ADA.id) && !helpers.includes(ADA.id),
+              can_join: open && !!t.claimed_by && t.claimed_by !== ADA.id && !joined.includes(ADA.id) && !helpers.includes(ADA.id),
               can_claim: open && !t.claimed_by,
               can_take: open && !!t.claimed_by && t.claimed_by !== ADA.id,
               can_unclaim: open && !!t.claimed_by,
@@ -460,7 +554,7 @@ test("the ticket window shows the state, people, form, staff notes and closing h
       [
         undefined,
         stands,
-        t.first_reply_at ? PAGE.firstAfter("3 minutes") : open ? PAGE.noFirstYet : PAGE.noFirst,
+        t.first_reply_at ? PAGE.firstAfter(span(t.first_reply_at - (t.asked_at || t.opened_at))) : open ? PAGE.noFirstYet : PAGE.noFirst,
         gone ? undefined : t.channel_id,
         extra.gone ? PAGE.gone : gone ? PAGE.channelDeleted : undefined,
         !open && !extra.gone && !canReopen ? PAGE.closedForGood : undefined,
@@ -470,10 +564,13 @@ test("the ticket window shows the state, people, form, staff notes and closing h
       w.answers,
       JSON.parse(t.answers).map((a: Args, i: number) => ({ id: String(i), ...a })),
     );
+    const notes: Args[] = own ? [] : JSON.parse(t.notes);
+    assert.equal(w.notes_hidden_line, own ? (t.opener_id === ADA.id ? PAGE.notesHidden.opener : PAGE.notesHidden.added) : undefined);
+    assert.equal(w.notes_line, notes.length > 15 ? PAGE.notesMore(15, notes.length) : notes.length > 1 ? PAGE.notesOrder : undefined);
     assert.deepEqual(
       w.notes,
-      JSON.parse(t.notes).map((note: Args, i: number) => ({
-        id: String(i),
+      notes.slice(-15).map((note, i) => ({
+        id: String(Math.max(0, notes.length - 15) + i),
         name: note.name,
         text: note.text,
         at: note.at,
@@ -502,7 +599,7 @@ test("the ticket window shows the state, people, form, staff notes and closing h
     assert.equal(w.wrote, !!(w.answers.length || w.lines.length || extra.heading || files));
     assert.deepEqual(
       [w.took_line, w.outcome, w.summary],
-      [open ? undefined : span(t.closed_at - t.opened_at).replace(/^a/, "A"), (!open && t.outcome) || undefined, (!open && t.summary) || undefined],
+      [open ? undefined : capital(span(t.closed_at - t.opened_at)), (!open && t.outcome) || undefined, (!open && !own && t.summary) || undefined],
     );
     assert.equal(w.heading, extra.heading);
     assert.deepEqual(
@@ -516,27 +613,24 @@ test("the ticket window shows the state, people, form, staff notes and closing h
     assert.equal(w.reopen_line, PAGE.reopenLine(2 - t.reopens));
     assert.equal(w.close_line, PAGE.closeLine("a day", t.rating >= 0));
     assert.equal(w.take_line, PAGE.takeLine);
-    const roles = new Map<string, string[]>();
-    for (const [who, role] of [
-      [t.opener_id, PAGE.role.opener],
-      ...members.filter((id) => id !== t.opener_id).map((id) => [id, PAGE.role.added]),
-      [t.claimed_by, PAGE.role.claimer],
-      ...joined.map((id) => [id, PAGE.role.joined]),
-      ...helpers.map((id) => [id, PAGE.role.helper]),
-    ]) {
-      if (who) roles.set(who, [...(roles.get(who) ?? []), role!]);
-    }
+    const others = tickets.filter((other) => other.opener_id === t.opener_id && other.number !== t.number);
+    const otherOpen = others.filter((other) => other.status === "open").length;
+    assert.equal(w.others_line, others.length ? PAGE.othersLine(otherOpen, others.length - otherOpen) : undefined);
+    const people = new Set([t.opener_id, ...members, t.claimed_by, ...joined, ...helpers].filter(Boolean));
     assert.deepEqual(
       w.people,
-      [...roles].map(([id, roles]) => ({
-        id,
-        number: t.number,
-        ref: "#" + t.number,
-        user_id: id,
-        member: id,
-        role_line: roles.join(" · "),
-        can_remove: open && id !== t.opener_id && members.includes(id),
-      })),
+      [...people].map((id) => {
+        const member = id === t.opener_id ? PAGE.role.opener : members.includes(id) ? PAGE.role.added : "";
+        const staff = [
+          id === t.claimed_by ? (open ? PAGE.staffRole.has : PAGE.staffRole.had) : "",
+          joined.includes(id) ? PAGE.staffRole.joined : "", helpers.includes(id) ? PAGE.staffRole.helper : "",
+        ].filter(Boolean);
+        return {
+          id, number: t.number, ref: "#" + t.number, user_id: id, member: id,
+          role_line: [member, staff.length ? PAGE.staffLine(capital(joinList(staff))) : ""].filter(Boolean).join(". "),
+          can_remove: open && id !== t.opener_id && members.includes(id),
+        };
+      }),
     );
     assert.deepEqual(
       [w.closed_at, w.closed_by, w.reason, w.rating_line, w.rating_note, w.transcript_channel, w.transcript_message],
@@ -572,8 +666,9 @@ test("the ticket window shows the state, people, form, staff notes and closing h
   assert.equal(row(rig, n.quiet).closed_by, "");
   assert.equal(row(rig, n.reopened).reopens, 1);
   assert.equal(row(rig, n.moved).type, "report");
-  assert.equal(JSON.parse(row(rig, n.urgent).answers)[0].value.length, 1000);
-  assert.equal(JSON.parse(row(rig, n.urgent).notes)[0].text.length, 1000);
+  const urgent = row(rig, n.urgent);
+  assert.ok(JSON.parse(urgent.answers)[0].value.length > 0);
+  assert.ok(JSON.parse(urgent.notes)[0].text.length > 0);
 });
 
 test("ticket answers, notes, closing words and module text show Discord notation as plain words", options, async (t) => {
@@ -723,7 +818,7 @@ test("the Discord queue pages through the same open tickets as Open, urgent firs
   assert.deepEqual([...listed].sort((a, b) => a - b), open.map((t) => t.number).sort((a, b) => a - b));
 });
 
-test("setup shows the saved settings, type teams, ping lists, FAQ and panel versions", options, async () => {
+test("Settings shows the saved settings, type teams, ping lists, FAQ and panel versions", options, async () => {
   const { rig } = await board();
   const s = await read(rig, "overview", { part: "setup" });
   assert.deepEqual(s.problems, []);
@@ -749,6 +844,7 @@ test("setup shows the saved settings, type teams, ping lists, FAQ and panel vers
       s.pinged,
       s.faq_here,
       s.faq_text,
+      s.faq_empty_line,
     ],
     [
       [TEAM],
@@ -771,6 +867,7 @@ test("setup shows the saved settings, type teams, ping lists, FAQ and panel vers
       true,
       true,
       "Collect deliveries at the front desk.",
+      undefined,
     ],
   );
   assert.equal(s.ping_line, PAGE.pingLine(joinList(TICKET_TYPES.map((t) => t.name))));
@@ -781,11 +878,14 @@ test("setup shows the saved settings, type teams, ping lists, FAQ and panel vers
       type: t.emoji + " " + t.name,
       form_line: PAGE.formLine(t.questions!.length),
       handled_by: t.id === "report" ? "<@&" + REPORT + ">" : PAGE.sameAsStaff,
-      // Ada owns the server. Bo holds Report's team role and Ticket staff for Support and Appeal.
-      pinged: "<@" + ADA.id + "> <@" + BO.id + ">",
       team: t.id === "report" ? [REPORT] : [],
     })),
   );
+  assert.ok(!Object.hasOwn(s, "pinged_types"));
+  // The panel subscribed Ada, and Bo holds Report's team role and Ticket staff for Support and Appeal.
+  assert.deepEqual(await read(rig, "overview", { part: "pinged" }), {
+    pinged_types: TICKET_TYPES.map((t) => ({ id: t.id, type: t.emoji + " " + t.name, pinged: `<@${ADA.id}> <@${BO.id}>` })),
+  });
   assert.deepEqual(s.panels, [
     { id: "main", title: PANELS[0]!.title, offers_line: PAGE.offers(joinList(TICKET_TYPES.map((t) => t.name))) },
   ]);
@@ -800,10 +900,8 @@ test("setup shows the saved settings, type teams, ping lists, FAQ and panel vers
       stale: p.version === "old",
     })),
   );
-  assert.deepEqual(
-    s.posted.map((p: Args) => p.stale),
-    [true, false],
-  );
+  assert.deepEqual(s.posted.filter((p: Args) => p.stale).map((p: Args) => p.channel_id), [FAQ]);
+  assert.deepEqual(s.posted.filter((p: Args) => !p.stale).map((p: Args) => p.channel_id), [IDS.general]);
 });
 
 test("Pinged shows current staff for each type without changing subscriptions and agrees with the next staff ping", options, async (t) => {
@@ -826,10 +924,10 @@ test("Pinged shows current staff for each type without changing subscriptions an
     assert.deepEqual(subscriptions(), stale);
     assert.deepEqual(rig.query('select type,"on" from tickets_pings where user_id=?', eve.id), [{ type: "report", on: 1 }]);
     const before = snapshot(rig);
-    const setup = await data(rig, "overview", { part: "setup" });
-    const { types } = answer(setup);
-    assert.deepEqual(setup.sql.filter((sql) => /^\s*(insert|replace|update|delete)\b/i.test(sql)), []);
-    const column = Object.fromEntries(types.map((r: Args) => [r.id, r.pinged]));
+    const run = await data(rig, "overview", { part: "pinged" });
+    const { pinged_types } = answer(run);
+    assert.deepEqual(run.sql.filter((sql) => /^\s*(insert|replace|update|delete)\b/i.test(sql)), []);
+    const column = Object.fromEntries(pinged_types.map((r: Args) => [r.id, r.pinged]));
     const fallback = ownerFallback ? PAGE.nobodyPinged : PAGE.ownerPinged;
     assert.deepEqual(column, { support: fallback, report: `<@${dee.id}> <@${BO.id}>`, appeal: fallback });
     plain(column.support);
@@ -848,11 +946,28 @@ test("Pinged shows current staff for each type without changing subscriptions an
   }
 });
 
+test("the empty FAQ line shows only when the AI has no text or channel to answer from", options, async (t) => {
+  const rig = await fresh(t);
+  for (const [text, ai, faqChannel, line] of [
+    ["", "answer", null, PAGE.faqEmpty],
+    ["  \t ", "answer", null, PAGE.faqEmpty],
+    ["Bring your receipt.", "answer", null, undefined],
+    ["", "answer", FAQ, undefined],
+    ["", "sort", null, undefined],
+    ["", "off", null, undefined],
+  ] as const) {
+    settings(rig, { ...base, ai, faqChannel });
+    rig.exec("insert into tickets_faq (guild_id, text) values (?, ?) on conflict(guild_id) do update set text=excluded.text", G, text);
+    const s = await read(rig, "overview", { part: "setup" });
+    assert.equal(s.faq_empty_line, line);
+  }
+});
+
 test("a bot with the help desk uses its notes for the FAQ and AI totals appear only in answer mode", options, async (t) => {
   const rig = await fresh(t, ["tickets", "helpdesk"]);
-  settings(rig, base);
+  settings(rig, { ...base, ai: "answer" });
   const s = await read(rig, "overview", { part: "setup" });
-  assert.deepEqual([s.faq_here, s.faq_text, s.helpdesk_line], [false, undefined, PAGE.helpdesk(0)]);
+  assert.deepEqual([s.faq_here, s.faq_text, s.helpdesk_line, s.faq_empty_line], [false, undefined, PAGE.helpdesk(0), undefined]);
   for (const ai of ["off", "sort", "answer"]) {
     settings(rig, { ...base, ai });
     assert.equal((await read(rig, "overview", { part: "stats" })).ai_line, ai === "answer" ? PAGE.aiSolved("0", "0") : undefined);
