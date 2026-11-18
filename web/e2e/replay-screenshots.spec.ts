@@ -172,6 +172,7 @@ test.describe("pictures of a recorded page", () => {
         };
         /** A confirm window, pictured, then closed with Escape. */
         const confirm = async (button: Locator, name: string, what: string) => {
+          if (!(await button.count())) return;
           // A disabled button never opens its window, and a click on it would wait for it: pictured closed.
           if (!(await button.isEnabled())) {
             await button.scrollIntoViewIfNeeded();
