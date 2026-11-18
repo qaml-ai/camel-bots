@@ -1,6 +1,6 @@
 {
   "module": "trivia",
-  "recordedAt": 1795036712490,
+  "recordedAt": 1795037913489,
   "tree": {
     "v": 1,
     "kit": 4,
@@ -34,16 +34,16 @@
         }
       },
       {
-        "name": "trivia_admin",
-        "args": {}
-      },
-      {
         "name": "trivia_board",
         "args": {
           "view": {
             "lit": "rounds"
           }
         }
+      },
+      {
+        "name": "trivia_admin",
+        "args": {}
       },
       {
         "name": "trivia_questions",
@@ -84,7 +84,7 @@
       "trivia_settings"
     ],
     "configKeys": [],
-    "sourceHash": "1dad0960a9ad3c53",
+    "sourceHash": "80fe40fbeb485175",
     "root": {
       "t": "Page",
       "p": {
@@ -106,7 +106,7 @@
           "t": "Section",
           "p": {
             "columns": {
-              "lit": 4
+              "lit": 3
             }
           },
           "c": [
@@ -139,7 +139,13 @@
                 "value": {
                   "data": 0,
                   "path": [
-                    "week_place_line"
+                    "week_place"
+                  ]
+                },
+                "hint": {
+                  "data": 0,
+                  "path": [
+                    "week_place_hint"
                   ]
                 },
                 "icon": {
@@ -170,26 +176,6 @@
                 },
                 "icon": {
                   "lit": "flame"
-                }
-              }
-            },
-            {
-              "t": "Stat",
-              "p": {
-                "label": {
-                  "lit": "Players this week"
-                },
-                "value": {
-                  "data": 0,
-                  "path": [
-                    "week_players"
-                  ]
-                },
-                "format": {
-                  "lit": "number"
-                },
-                "icon": {
-                  "lit": "users"
                 }
               }
             }
@@ -224,6 +210,9 @@
                     },
                     "search": {
                       "lit": "Search by name"
+                    },
+                    "opens": {
+                      "lit": "player"
                     },
                     "filters": {
                       "lit": [
@@ -274,300 +263,119 @@
                     "empty": {
                       "lit": "No one to show. Players show up here once they score."
                     }
-                  },
-                  "row": {
-                    "t": "Button",
-                    "p": {
-                      "action": {
-                        "lit": "trivia_points"
-                      },
-                      "args": {
-                        "args": {
-                          "member": {
-                            "row": [
-                              "user_id"
-                            ]
-                          }
-                        }
-                      },
-                      "label": {
-                        "lit": "Change points"
-                      },
-                      "confirm": {
-                        "lit": "Their all-time, this week's and this month's points change together."
-                      },
-                      "submit": {
-                        "lit": "Save"
-                      }
-                    },
-                    "c": [
-                      {
-                        "t": "Text",
-                        "p": {
-                          "title": {
-                            "lit": true
-                          }
-                        },
-                        "c": [
-                          {
-                            "lit": "Change "
-                          },
-                          {
-                            "row": [
-                              "name"
-                            ]
-                          },
-                          {
-                            "lit": "'s points"
-                          }
-                        ]
-                      },
-                      {
-                        "t": "Field",
-                        "p": {
-                          "name": {
-                            "lit": "what"
-                          },
-                          "label": {
-                            "lit": "What to do"
-                          },
-                          "type": {
-                            "lit": "select"
-                          },
-                          "default": {
-                            "lit": "give"
-                          },
-                          "choices": {
-                            "lit": [
-                              {
-                                "label": "Give points",
-                                "value": "give"
-                              },
-                              {
-                                "label": "Take points",
-                                "value": "take"
-                              },
-                              {
-                                "label": "Reset their points and streaks",
-                                "value": "reset"
-                              }
-                            ]
-                          }
-                        }
-                      },
-                      {
-                        "t": "Field",
-                        "p": {
-                          "name": {
-                            "lit": "amount"
-                          },
-                          "label": {
-                            "lit": "How many points"
-                          },
-                          "type": {
-                            "lit": "number"
-                          },
-                          "min": {
-                            "lit": 1
-                          },
-                          "max": {
-                            "lit": 100000
-                          },
-                          "required": {
-                            "lit": true
-                          },
-                          "showIf": {
-                            "lit": {
-                              "key": "what",
-                              "equals": [
-                                "give",
-                                "take"
-                              ]
-                            }
-                          }
-                        }
-                      }
-                    ]
                   }
                 },
                 {
-                  "t": "Section",
+                  "t": "Button",
                   "p": {
-                    "title": {
-                      "lit": "Points"
+                    "action": {
+                      "lit": "trivia_points"
                     },
-                    "icon": {
-                      "lit": "coins"
+                    "label": {
+                      "lit": "Change someone's points"
+                    },
+                    "confirm": {
+                      "lit": "Their all-time, this week's and this month's points change together."
+                    },
+                    "submit": {
+                      "lit": "Change points"
                     }
                   },
                   "c": [
                     {
-                      "t": "Button",
+                      "t": "Text",
                       "p": {
-                        "action": {
-                          "lit": "trivia_points"
-                        },
-                        "label": {
-                          "lit": "Give or take points"
-                        },
-                        "confirm": {
-                          "lit": "Their all-time, this week's and this month's points change together."
-                        },
-                        "submit": {
-                          "lit": "Save"
+                        "title": {
+                          "lit": true
                         }
                       },
                       "c": [
                         {
-                          "t": "Text",
-                          "p": {
-                            "title": {
-                              "lit": true
-                            }
-                          },
-                          "c": [
-                            {
-                              "lit": "Give or take points"
-                            }
-                          ]
-                        },
-                        {
-                          "t": "Field",
-                          "p": {
-                            "name": {
-                              "lit": "trivia_member"
-                            },
-                            "label": {
-                              "lit": "Member"
-                            },
-                            "type": {
-                              "lit": "member"
-                            },
-                            "required": {
-                              "lit": true
-                            }
-                          }
-                        },
-                        {
-                          "t": "Field",
-                          "p": {
-                            "name": {
-                              "lit": "what"
-                            },
-                            "label": {
-                              "lit": "What to do"
-                            },
-                            "type": {
-                              "lit": "select"
-                            },
-                            "default": {
-                              "lit": "give"
-                            },
-                            "choices": {
-                              "lit": [
-                                {
-                                  "label": "Give points",
-                                  "value": "give"
-                                },
-                                {
-                                  "label": "Take points",
-                                  "value": "take"
-                                },
-                                {
-                                  "label": "Reset their points and streaks",
-                                  "value": "reset"
-                                }
-                              ]
-                            }
-                          }
-                        },
-                        {
-                          "t": "Field",
-                          "p": {
-                            "name": {
-                              "lit": "amount"
-                            },
-                            "label": {
-                              "lit": "How many points"
-                            },
-                            "type": {
-                              "lit": "number"
-                            },
-                            "min": {
-                              "lit": 1
-                            },
-                            "max": {
-                              "lit": 100000
-                            },
-                            "required": {
-                              "lit": true
-                            },
-                            "showIf": {
-                              "lit": {
-                                "key": "what",
-                                "equals": [
-                                  "give",
-                                  "take"
-                                ]
-                              }
-                            }
-                          }
+                          "lit": "Change someone's points"
                         }
                       ]
                     },
                     {
-                      "t": "Button",
+                      "t": "Field",
                       "p": {
-                        "action": {
-                          "lit": "trivia_points"
-                        },
-                        "args": {
-                          "args": {
-                            "everyone": {
-                              "lit": true
-                            }
-                          }
+                        "name": {
+                          "lit": "trivia_member"
                         },
                         "label": {
-                          "lit": "Reset everyone's points"
+                          "lit": "Member"
                         },
-                        "tone": {
-                          "lit": "danger"
+                        "type": {
+                          "lit": "member"
                         },
-                        "confirm": {
-                          "lit": "This can't be undone."
-                        },
-                        "submit": {
-                          "lit": "Reset everyone"
+                        "required": {
+                          "lit": true
                         }
-                      },
-                      "c": [
-                        {
-                          "t": "Text",
-                          "p": {
-                            "title": {
-                              "lit": true
-                            }
-                          },
-                          "c": [
+                      }
+                    },
+                    {
+                      "t": "Field",
+                      "p": {
+                        "name": {
+                          "lit": "what"
+                        },
+                        "label": {
+                          "lit": "What to do"
+                        },
+                        "type": {
+                          "lit": "select"
+                        },
+                        "default": {
+                          "lit": "give"
+                        },
+                        "choices": {
+                          "lit": [
                             {
-                              "lit": "Reset everyone's trivia points?"
+                              "label": "Give points",
+                              "value": "give"
+                            },
+                            {
+                              "label": "Take points",
+                              "value": "take"
+                            },
+                            {
+                              "label": "Reset their points and streaks",
+                              "value": "reset"
                             }
                           ]
-                        },
-                        {
-                          "t": "Text",
-                          "p": {},
-                          "c": [
-                            {
-                              "data": 2,
-                              "path": [
-                                "reset_line"
-                              ]
-                            }
-                          ]
                         }
-                      ]
+                      }
+                    },
+                    {
+                      "t": "Field",
+                      "p": {
+                        "name": {
+                          "lit": "amount"
+                        },
+                        "label": {
+                          "lit": "How many points"
+                        },
+                        "type": {
+                          "lit": "number"
+                        },
+                        "min": {
+                          "lit": 1
+                        },
+                        "max": {
+                          "lit": 100000
+                        },
+                        "required": {
+                          "lit": true
+                        },
+                        "showIf": {
+                          "lit": {
+                            "key": "what",
+                            "equals": [
+                              "give",
+                              "take"
+                            ]
+                          }
+                        }
+                      }
                     }
                   ]
                 },
@@ -612,6 +420,9 @@
                     "tone": {
                       "lit": "muted"
                     },
+                    "format": {
+                      "lit": "markdown"
+                    },
                     "when": {
                       "data": 0,
                       "path": [
@@ -625,136 +436,6 @@
                       "path": [
                         "me_line"
                       ]
-                    }
-                  ]
-                },
-                {
-                  "t": "Section",
-                  "p": {
-                    "columns": {
-                      "lit": 3
-                    }
-                  },
-                  "c": [
-                    {
-                      "t": "Stat",
-                      "p": {
-                        "label": {
-                          "lit": "This month"
-                        },
-                        "value": {
-                          "data": 0,
-                          "path": [
-                            "month_points"
-                          ]
-                        },
-                        "format": {
-                          "lit": "number"
-                        },
-                        "unit": {
-                          "lit": "points"
-                        }
-                      }
-                    },
-                    {
-                      "t": "Stat",
-                      "p": {
-                        "label": {
-                          "lit": "All time"
-                        },
-                        "value": {
-                          "data": 0,
-                          "path": [
-                            "all_points"
-                          ]
-                        },
-                        "format": {
-                          "lit": "number"
-                        },
-                        "unit": {
-                          "lit": "points"
-                        },
-                        "hint": {
-                          "data": 0,
-                          "path": [
-                            "all_place_line"
-                          ]
-                        }
-                      }
-                    },
-                    {
-                      "t": "Stat",
-                      "p": {
-                        "label": {
-                          "lit": "Right answers"
-                        },
-                        "value": {
-                          "data": 0,
-                          "path": [
-                            "right"
-                          ]
-                        },
-                        "format": {
-                          "lit": "number"
-                        },
-                        "hint": {
-                          "data": 0,
-                          "path": [
-                            "right_hint"
-                          ]
-                        }
-                      }
-                    },
-                    {
-                      "t": "Stat",
-                      "p": {
-                        "label": {
-                          "lit": "Best streak in a round"
-                        },
-                        "value": {
-                          "data": 0,
-                          "path": [
-                            "best_streak"
-                          ]
-                        },
-                        "format": {
-                          "lit": "number"
-                        }
-                      }
-                    },
-                    {
-                      "t": "Stat",
-                      "p": {
-                        "label": {
-                          "lit": "Rounds played"
-                        },
-                        "value": {
-                          "data": 0,
-                          "path": [
-                            "rounds"
-                          ]
-                        },
-                        "format": {
-                          "lit": "number"
-                        }
-                      }
-                    },
-                    {
-                      "t": "Stat",
-                      "p": {
-                        "label": {
-                          "lit": "Rounds won"
-                        },
-                        "value": {
-                          "data": 0,
-                          "path": [
-                            "wins"
-                          ]
-                        },
-                        "format": {
-                          "lit": "number"
-                        }
-                      }
                     }
                   ]
                 },
@@ -940,8 +621,141 @@
                 {
                   "t": "Section",
                   "p": {
+                    "columns": {
+                      "lit": 3
+                    }
+                  },
+                  "c": [
+                    {
+                      "t": "Stat",
+                      "p": {
+                        "label": {
+                          "lit": "This month"
+                        },
+                        "value": {
+                          "data": 0,
+                          "path": [
+                            "month_points"
+                          ]
+                        },
+                        "format": {
+                          "lit": "number"
+                        },
+                        "unit": {
+                          "lit": "points"
+                        }
+                      }
+                    },
+                    {
+                      "t": "Stat",
+                      "p": {
+                        "label": {
+                          "lit": "All time"
+                        },
+                        "value": {
+                          "data": 0,
+                          "path": [
+                            "all_points"
+                          ]
+                        },
+                        "format": {
+                          "lit": "number"
+                        },
+                        "unit": {
+                          "lit": "points"
+                        },
+                        "hint": {
+                          "data": 0,
+                          "path": [
+                            "all_place_line"
+                          ]
+                        }
+                      }
+                    },
+                    {
+                      "t": "Stat",
+                      "p": {
+                        "label": {
+                          "lit": "Right answers"
+                        },
+                        "value": {
+                          "data": 0,
+                          "path": [
+                            "right"
+                          ]
+                        },
+                        "format": {
+                          "lit": "number"
+                        },
+                        "hint": {
+                          "data": 0,
+                          "path": [
+                            "right_hint"
+                          ]
+                        }
+                      }
+                    },
+                    {
+                      "t": "Stat",
+                      "p": {
+                        "label": {
+                          "lit": "Best streak in a round"
+                        },
+                        "value": {
+                          "data": 0,
+                          "path": [
+                            "best_streak"
+                          ]
+                        },
+                        "format": {
+                          "lit": "number"
+                        }
+                      }
+                    },
+                    {
+                      "t": "Stat",
+                      "p": {
+                        "label": {
+                          "lit": "Rounds played"
+                        },
+                        "value": {
+                          "data": 0,
+                          "path": [
+                            "rounds"
+                          ]
+                        },
+                        "format": {
+                          "lit": "number"
+                        }
+                      }
+                    },
+                    {
+                      "t": "Stat",
+                      "p": {
+                        "label": {
+                          "lit": "Rounds won"
+                        },
+                        "value": {
+                          "data": 0,
+                          "path": [
+                            "wins"
+                          ]
+                        },
+                        "format": {
+                          "lit": "number"
+                        }
+                      }
+                    }
+                  ]
+                },
+                {
+                  "t": "Section",
+                  "p": {
                     "title": {
                       "lit": "Your answers"
+                    },
+                    "fold": {
+                      "lit": true
                     }
                   },
                   "c": [
@@ -953,6 +767,9 @@
                           "path": [
                             "days"
                           ]
+                        },
+                        "limit": {
+                          "lit": 10
                         },
                         "empty": {
                           "lit": "You haven't answered a question of the day yet."
@@ -1049,6 +866,9 @@
                   "p": {
                     "tone": {
                       "lit": "muted"
+                    },
+                    "format": {
+                      "lit": "markdown"
                     }
                   },
                   "c": [
@@ -1064,13 +884,13 @@
                   "t": "List",
                   "p": {
                     "of": {
-                      "data": 3,
+                      "data": 2,
                       "path": [
                         "rows"
                       ]
                     },
                     "empty": {
-                      "data": 3,
+                      "data": 2,
                       "path": [
                         "empty_line"
                       ]
@@ -1209,7 +1029,7 @@
                   "lit": "Questions"
                 },
                 "count": {
-                  "data": 2,
+                  "data": 3,
                   "path": [
                     "reported"
                   ]
@@ -1231,7 +1051,7 @@
                           "lit": "Your questions"
                         },
                         "value": {
-                          "data": 2,
+                          "data": 3,
                           "path": [
                             "own"
                           ]
@@ -1240,7 +1060,7 @@
                           "lit": "number"
                         },
                         "hint": {
-                          "data": 2,
+                          "data": 3,
                           "path": [
                             "own_hint"
                           ]
@@ -1254,16 +1074,19 @@
                       "t": "Stat",
                       "p": {
                         "label": {
-                          "lit": "Benched"
+                          "lit": "On hold"
                         },
                         "value": {
-                          "data": 2,
+                          "data": 3,
                           "path": [
                             "benched"
                           ]
                         },
                         "format": {
                           "lit": "number"
+                        },
+                        "icon": {
+                          "lit": "hourglass"
                         }
                       }
                     },
@@ -1274,7 +1097,7 @@
                           "lit": "Reported"
                         },
                         "value": {
-                          "data": 2,
+                          "data": 3,
                           "path": [
                             "reported"
                           ]
@@ -1298,7 +1121,7 @@
                   },
                   "c": [
                     {
-                      "data": 2,
+                      "data": 3,
                       "path": [
                         "report_line"
                       ]
@@ -1466,7 +1289,7 @@
                                 "lit": "Keep question"
                               },
                               "confirm": {
-                                "lit": "Players can report it again."
+                                "lit": "Its reports are cleared."
                               },
                               "submit": {
                                 "lit": "Keep"
@@ -1579,7 +1402,7 @@
                       },
                       "c": [
                         {
-                          "data": 2,
+                          "data": 3,
                           "path": [
                             "own_line"
                           ]
@@ -1800,6 +1623,9 @@
                             },
                             "required": {
                               "lit": true
+                            },
+                            "hint": {
+                              "lit": "Like this. Which planet is red? | Mars | Venus | Jupiter | Saturn | Space"
                             }
                           }
                         }
@@ -1834,7 +1660,7 @@
                                   "value": "all"
                                 },
                                 {
-                                  "label": "Benched",
+                                  "label": "On hold",
                                   "value": "benched"
                                 },
                                 {
@@ -1988,7 +1814,7 @@
                                 "lit": "Edit question"
                               },
                               "confirm": {
-                                "lit": "It's saved under a new number, and its reports start again."
+                                "lit": "Its reports start again."
                               },
                               "submit": {
                                 "lit": "Save"
@@ -2245,7 +2071,7 @@
                         "args": {
                           "args": {
                             "was": {
-                              "data": 2,
+                              "data": 3,
                               "path": [
                                 "settings"
                               ]
@@ -2270,7 +2096,7 @@
                               "lit": "select"
                             },
                             "default": {
-                              "data": 2,
+                              "data": 3,
                               "path": [
                                 "settings",
                                 "answerMode"
@@ -2309,7 +2135,7 @@
                               "lit": 20
                             },
                             "default": {
-                              "data": 2,
+                              "data": 3,
                               "path": [
                                 "settings",
                                 "questions"
@@ -2339,7 +2165,7 @@
                               "lit": 120000
                             },
                             "default": {
-                              "data": 2,
+                              "data": 3,
                               "path": [
                                 "settings",
                                 "questionTime"
@@ -2366,7 +2192,7 @@
                               "lit": "select"
                             },
                             "default": {
-                              "data": 2,
+                              "data": 3,
                               "path": [
                                 "settings",
                                 "difficulty"
@@ -2413,7 +2239,7 @@
                               "lit": 25
                             },
                             "default": {
-                              "data": 2,
+                              "data": 3,
                               "path": [
                                 "settings",
                                 "channels"
@@ -2440,53 +2266,60 @@
                   },
                   "c": [
                     {
-                      "t": "Progress",
+                      "t": "Section",
                       "p": {
-                        "label": {
-                          "lit": "AI rounds today"
-                        },
-                        "value": {
-                          "data": 2,
-                          "path": [
-                            "ai_today"
-                          ]
-                        },
-                        "max": {
-                          "data": 2,
-                          "path": [
-                            "ai_max"
-                          ]
+                        "columns": {
+                          "lit": 2
                         }
-                      }
-                    },
-                    {
-                      "t": "Stat",
-                      "p": {
-                        "label": {
-                          "lit": "Answer checks today"
+                      },
+                      "c": [
+                        {
+                          "t": "Progress",
+                          "p": {
+                            "label": {
+                              "lit": "AI rounds today"
+                            },
+                            "value": {
+                              "data": 3,
+                              "path": [
+                                "ai_today"
+                              ]
+                            },
+                            "max": {
+                              "data": 3,
+                              "path": [
+                                "ai_max"
+                              ]
+                            }
+                          }
                         },
-                        "value": {
-                          "data": 2,
-                          "path": [
-                            "checks_today"
-                          ]
-                        },
-                        "format": {
-                          "lit": "number"
-                        },
-                        "hint": {
-                          "data": 2,
-                          "path": [
-                            "checks_hint"
-                          ]
+                        {
+                          "t": "Progress",
+                          "p": {
+                            "label": {
+                              "lit": "Answer checks today"
+                            },
+                            "value": {
+                              "data": 3,
+                              "path": [
+                                "checks_today"
+                              ]
+                            },
+                            "max": {
+                              "data": 3,
+                              "path": [
+                                "checks_max"
+                              ]
+                            }
+                          }
                         }
-                      }
+                      ]
                     },
                     {
                       "t": "Chart",
                       "p": {
                         "of": {
-                          "data": 2,
+                          "data": 3,
                           "path": [
                             "ai_days"
                           ]
@@ -2519,7 +2352,7 @@
                         "args": {
                           "args": {
                             "was": {
-                              "data": 2,
+                              "data": 3,
                               "path": [
                                 "settings"
                               ]
@@ -2547,7 +2380,7 @@
                               "lit": 30
                             },
                             "default": {
-                              "data": 2,
+                              "data": 3,
                               "path": [
                                 "settings",
                                 "language"
@@ -2580,7 +2413,7 @@
                               "lit": 100
                             },
                             "default": {
-                              "data": 2,
+                              "data": 3,
                               "path": [
                                 "settings",
                                 "aiRounds"
@@ -2614,7 +2447,7 @@
                       "p": {},
                       "c": [
                         {
-                          "data": 2,
+                          "data": 3,
                           "path": [
                             "daily_line"
                           ]
@@ -2633,7 +2466,7 @@
                       },
                       "c": [
                         {
-                          "data": 2,
+                          "data": 3,
                           "path": [
                             "zone_line"
                           ]
@@ -2650,7 +2483,7 @@
                           "lit": true
                         },
                         "when": {
-                          "data": 2,
+                          "data": 3,
                           "path": [
                             "next_at"
                           ]
@@ -2666,7 +2499,7 @@
                           },
                           "c": [
                             {
-                              "data": 2,
+                              "data": 3,
                               "path": [
                                 "next_at"
                               ]
@@ -2684,7 +2517,7 @@
                         "args": {
                           "args": {
                             "was": {
-                              "data": 2,
+                              "data": 3,
                               "path": [
                                 "settings"
                               ]
@@ -2703,13 +2536,13 @@
                               "lit": "daily"
                             },
                             "label": {
-                              "lit": "Question of the day"
+                              "lit": "Post it"
                             },
                             "type": {
                               "lit": "select"
                             },
                             "default": {
-                              "data": 2,
+                              "data": 3,
                               "path": [
                                 "daily"
                               ]
@@ -2717,7 +2550,7 @@
                             "choices": {
                               "lit": [
                                 {
-                                  "label": "Post one every day",
+                                  "label": "Every day",
                                   "value": "on"
                                 },
                                 {
@@ -2747,7 +2580,7 @@
                               ]
                             },
                             "default": {
-                              "data": 2,
+                              "data": 3,
                               "path": [
                                 "settings",
                                 "dailyChannel"
@@ -2768,14 +2601,11 @@
                               "lit": "select"
                             },
                             "default": {
-                              "data": 2,
+                              "data": 3,
                               "path": [
                                 "settings",
                                 "dailyHour"
                               ]
-                            },
-                            "hint": {
-                              "lit": "In the server's time zone."
                             },
                             "choices": {
                               "lit": [
@@ -2892,7 +2722,7 @@
                               "lit": "select"
                             },
                             "default": {
-                              "data": 2,
+                              "data": 3,
                               "path": [
                                 "settings",
                                 "dailySource"
@@ -2932,7 +2762,7 @@
                               "lit": 100
                             },
                             "default": {
-                              "data": 2,
+                              "data": 3,
                               "path": [
                                 "settings",
                                 "dailyTopic"
@@ -2961,7 +2791,7 @@
                           "lit": "Post last week's top 3 each Monday"
                         },
                         "value": {
-                          "data": 2,
+                          "data": 3,
                           "path": [
                             "settings",
                             "weekly"
@@ -2976,7 +2806,7 @@
                         "args": {
                           "args": {
                             "was": {
-                              "data": 2,
+                              "data": 3,
                               "path": [
                                 "settings"
                               ]
@@ -2989,10 +2819,274 @@
                       }
                     }
                   ]
+                },
+                {
+                  "t": "Section",
+                  "p": {
+                    "tone": {
+                      "lit": "danger"
+                    }
+                  },
+                  "c": [
+                    {
+                      "t": "Text",
+                      "p": {},
+                      "c": [
+                        {
+                          "data": 3,
+                          "path": [
+                            "reset_line"
+                          ]
+                        }
+                      ]
+                    },
+                    {
+                      "t": "Button",
+                      "p": {
+                        "action": {
+                          "lit": "trivia_points"
+                        },
+                        "args": {
+                          "args": {
+                            "everyone": {
+                              "lit": true
+                            }
+                          }
+                        },
+                        "label": {
+                          "lit": "Reset everyone's points"
+                        },
+                        "tone": {
+                          "lit": "danger"
+                        },
+                        "submit": {
+                          "lit": "Reset everyone"
+                        },
+                        "confirm": {
+                          "lit": "Every member goes back to 0 points, this week's and this month's too, and streaks start again. This can't be undone."
+                        }
+                      },
+                      "c": [
+                        {
+                          "t": "Text",
+                          "p": {
+                            "title": {
+                              "lit": true
+                            }
+                          },
+                          "c": [
+                            {
+                              "lit": "Reset everyone's trivia points?"
+                            }
+                          ]
+                        },
+                        {
+                          "t": "Text",
+                          "p": {},
+                          "c": [
+                            {
+                              "data": 3,
+                              "path": [
+                                "reset_line"
+                              ]
+                            }
+                          ]
+                        }
+                      ]
+                    }
+                  ]
                 }
               ]
             }
           ]
+        },
+        {
+          "t": "Window",
+          "p": {
+            "id": {
+              "lit": "player"
+            },
+            "title": {
+              "lit": "Player"
+            }
+          },
+          "row": {
+            "t": "Section",
+            "p": {},
+            "c": [
+              {
+                "t": "Person",
+                "p": {
+                  "name": {
+                    "row": [
+                      "name"
+                    ]
+                  },
+                  "avatar": {
+                    "row": [
+                      "avatar"
+                    ]
+                  }
+                }
+              },
+              {
+                "t": "Section",
+                "p": {
+                  "columns": {
+                    "lit": 2
+                  }
+                },
+                "c": [
+                  {
+                    "t": "Stat",
+                    "p": {
+                      "label": {
+                        "lit": "Place"
+                      },
+                      "value": {
+                        "row": [
+                          "place_label"
+                        ]
+                      }
+                    }
+                  },
+                  {
+                    "t": "Stat",
+                    "p": {
+                      "label": {
+                        "lit": "Points"
+                      },
+                      "value": {
+                        "row": [
+                          "points"
+                        ]
+                      },
+                      "format": {
+                        "lit": "number"
+                      },
+                      "unit": {
+                        "lit": "points"
+                      }
+                    }
+                  }
+                ]
+              },
+              {
+                "t": "Button",
+                "p": {
+                  "action": {
+                    "lit": "trivia_points"
+                  },
+                  "args": {
+                    "args": {
+                      "member": {
+                        "row": [
+                          "user_id"
+                        ]
+                      }
+                    }
+                  },
+                  "label": {
+                    "lit": "Change points"
+                  },
+                  "confirm": {
+                    "lit": "Their all-time, this week's and this month's points change together."
+                  },
+                  "submit": {
+                    "lit": "Change points"
+                  }
+                },
+                "c": [
+                  {
+                    "t": "Text",
+                    "p": {
+                      "title": {
+                        "lit": true
+                      }
+                    },
+                    "c": [
+                      {
+                        "lit": "Change "
+                      },
+                      {
+                        "row": [
+                          "name"
+                        ]
+                      },
+                      {
+                        "lit": "'s points"
+                      }
+                    ]
+                  },
+                  {
+                    "t": "Field",
+                    "p": {
+                      "name": {
+                        "lit": "what"
+                      },
+                      "label": {
+                        "lit": "What to do"
+                      },
+                      "type": {
+                        "lit": "select"
+                      },
+                      "default": {
+                        "lit": "give"
+                      },
+                      "choices": {
+                        "lit": [
+                          {
+                            "label": "Give points",
+                            "value": "give"
+                          },
+                          {
+                            "label": "Take points",
+                            "value": "take"
+                          },
+                          {
+                            "label": "Reset their points and streaks",
+                            "value": "reset"
+                          }
+                        ]
+                      }
+                    }
+                  },
+                  {
+                    "t": "Field",
+                    "p": {
+                      "name": {
+                        "lit": "amount"
+                      },
+                      "label": {
+                        "lit": "How many points"
+                      },
+                      "type": {
+                        "lit": "number"
+                      },
+                      "min": {
+                        "lit": 1
+                      },
+                      "max": {
+                        "lit": 100000
+                      },
+                      "required": {
+                        "lit": true
+                      },
+                      "showIf": {
+                        "lit": {
+                          "key": "what",
+                          "equals": [
+                            "give",
+                            "take"
+                          ]
+                        }
+                      }
+                    }
+                  }
+                ]
+              }
+            ]
+          }
         }
       ]
     }
@@ -3122,11 +3216,11 @@
       "ai_today": 0,
       "ai_max": 20,
       "checks_today": 0,
-      "checks_hint": "of 2,000",
+      "checks_max": 2000,
       "ai_days": [],
       "daily_line": "Off. Pick a channel, set it to post every day, and save.",
       "zone_line": "Times are in UTC. Change it with /settings in Discord.",
-      "reset_line": "0 members have points now. Every member goes back to 0 points, this week's and this month's too. Streaks start again. This can't be undone."
+      "reset_line": "Nobody has points now."
     },
     "trivia_board": {
       "rows": [],
@@ -3137,8 +3231,7 @@
       "week_points": 0,
       "month_points": 0,
       "all_points": 0,
-      "week_players": 0,
-      "week_place_line": "No points yet",
+      "week_place": "No points yet",
       "right": 0,
       "answered": 0,
       "right_hint": "0% of 0",
@@ -3149,7 +3242,7 @@
       "streak_unit": "days",
       "daily_best": 0,
       "notify": false,
-      "notify_hint": "At most 40 people get mentioned.",
+      "notify_hint": "Up to 40 people can ask.",
       "daily_on": false,
       "today_line": "The question of the day is off in this server.",
       "days": [],
@@ -3169,8 +3262,8 @@
         "week_points": 1315,
         "month_points": 3890,
         "all_points": 8420,
-        "week_players": 38,
-        "week_place_line": "#20 of 38",
+        "week_place": "#20",
+        "week_place_hint": "of 38 players",
         "all_place_line": "#17 of 44",
         "right": 310,
         "answered": 402,
@@ -3182,10 +3275,10 @@
         "streak_unit": "days",
         "daily_best": 12,
         "notify": true,
-        "notify_hint": "At most 40 people get mentioned.",
+        "notify_hint": "Up to 40 people can ask.",
         "daily_on": true,
         "today_line": "Today's question is open. You haven't answered it yet.",
-        "today_closes_at": 1795112312049,
+        "today_closes_at": 1795113513093,
         "today_channel_id": "200000000000000046",
         "today_message_id": "800000000000000030",
         "days": [
@@ -3268,146 +3361,10 @@
             "answer_line": "The answer was Lesotho.",
             "tag": "Right",
             "tone": "success"
-          },
-          {
-            "id": "19",
-            "day_line": "Day 19 · Geography · Nov 7",
-            "question": "What is the capital of Norway?",
-            "answer_line": "The answer was Oslo.",
-            "tag": "Right",
-            "tone": "success"
-          },
-          {
-            "id": "18",
-            "day_line": "Day 18 · Geography · Nov 6",
-            "question": "Which strait separates Spain from Morocco?",
-            "answer_line": "The answer was Gibraltar.",
-            "tag": "Right",
-            "tone": "success"
-          },
-          {
-            "id": "17",
-            "day_line": "Day 17 · Geography · Nov 5",
-            "question": "Which imaginary line divides Earth into the Northern and Southern Hemispheres?",
-            "answer_line": "The answer was Equator.",
-            "tag": "Right",
-            "tone": "success"
-          },
-          {
-            "id": "16",
-            "day_line": "Day 16 · Geography · Nov 4",
-            "question": "What is the capital of Italy?",
-            "answer_line": "The answer was Rome.",
-            "tag": "Right",
-            "tone": "success"
-          },
-          {
-            "id": "15",
-            "day_line": "Day 15 · History · Nov 3",
-            "question": "Which explorer led the first voyage from Europe to India around Africa, in 1498?",
-            "answer_line": "The answer was Vasco da Gama.",
-            "tag": "Right",
-            "tone": "success"
-          },
-          {
-            "id": "14",
-            "day_line": "Day 14 · History · Nov 2",
-            "question": "Which Indian independence leader led the 1930 Salt March?",
-            "answer_line": "The answer was Mahatma Gandhi.",
-            "tag": "Right",
-            "tone": "success"
-          },
-          {
-            "id": "13",
-            "day_line": "Day 13 · History · Nov 1",
-            "question": "Which empire built the mountain city of Machu Picchu in Peru?",
-            "answer_line": "The answer was Inca.",
-            "tag": "Right",
-            "tone": "success"
-          },
-          {
-            "id": "12",
-            "day_line": "Day 12 · History · Oct 31",
-            "question": "Which country gave the Statue of Liberty to the United States?",
-            "answer_line": "The answer was France.",
-            "tag": "Right",
-            "tone": "success"
-          },
-          {
-            "id": "10",
-            "day_line": "Day 10 · Science · Oct 29",
-            "question": "Whose polio vaccine was announced as safe and effective in 1955?",
-            "answer_line": "The answer was Jonas Salk.",
-            "tag": "Right",
-            "tone": "success"
-          },
-          {
-            "id": "9",
-            "day_line": "Day 9 · Science · Oct 28",
-            "question": "How many bits make up one byte?",
-            "answer_line": "The answer was 8.",
-            "tag": "Right",
-            "tone": "success"
-          },
-          {
-            "id": "8",
-            "day_line": "Day 8 · Science · Oct 27",
-            "question": "Which scientist won Nobel Prizes in both physics and chemistry?",
-            "answer_line": "The answer was Marie Curie.",
-            "tag": "Not this time",
-            "tone": "default"
-          },
-          {
-            "id": "7",
-            "day_line": "Day 7 · Science · Oct 26",
-            "question": "Which two digits make up binary code?",
-            "answer_line": "The answer was 0 and 1.",
-            "tag": "Right",
-            "tone": "success"
-          },
-          {
-            "id": "6",
-            "day_line": "Day 6 · Science · Oct 25",
-            "question": "What is the closest star to Earth?",
-            "answer_line": "The answer was The Sun.",
-            "tag": "Right",
-            "tone": "success"
-          },
-          {
-            "id": "5",
-            "day_line": "Day 5 · General · Oct 24",
-            "question": "Petra, the ancient city carved into rose-red cliffs, is in which country?",
-            "answer_line": "The answer was Jordan.",
-            "tag": "Right",
-            "tone": "success"
-          },
-          {
-            "id": "4",
-            "day_line": "Day 4 · General · Oct 23",
-            "question": "What do all the dots on a standard six-sided die add up to?",
-            "answer_line": "The answer was 21.",
-            "tag": "Right",
-            "tone": "success"
-          },
-          {
-            "id": "2",
-            "day_line": "Day 2 · General · Oct 21",
-            "question": "Which wedding anniversary marks 25 years of marriage?",
-            "answer_line": "The answer was Silver.",
-            "tag": "Right",
-            "tone": "success"
-          },
-          {
-            "id": "1",
-            "day_line": "Day 1 · General · Oct 20",
-            "question": "What color is the circle in the middle of Japan's flag?",
-            "answer_line": "The answer was Red.",
-            "tag": "Right",
-            "tone": "success"
           }
         ],
         "points_line": "In a round, a right answer scores 100 for an easy question, 150 for a medium one and 200 for a hard one. With buttons, a fast answer scores up to 50% more. A typed answer scores half once the hint shows. From your 3rd right answer in a row, each one scores 25 more. The question of the day scores 100, plus 10 for each day of your streak after the first, up to 200.",
-        "rounds_line": "Each channel keeps its latest round for 7 days. Start one in Discord with /play."
+        "rounds_line": "Each channel keeps its latest round for 7 days. Start one in Discord with </play>."
       }
     },
     {
@@ -3425,6 +3382,7 @@
             "user_id": "500007919000000000",
             "avatar": "https://cdn.discordapp.com/embed/avatars/5.png",
             "place": 1,
+            "place_label": "#1",
             "name": "Mika",
             "points": 2480
           },
@@ -3433,6 +3391,7 @@
             "user_id": "500015838000000000",
             "avatar": "https://cdn.discordapp.com/embed/avatars/4.png",
             "place": 2,
+            "place_label": "#2",
             "name": "Rowan",
             "points": 2416
           },
@@ -3441,6 +3400,7 @@
             "user_id": "500023757000000000",
             "avatar": "https://cdn.discordapp.com/embed/avatars/2.png",
             "place": 3,
+            "place_label": "#3",
             "name": "Ada Lin",
             "points": 2352
           },
@@ -3449,6 +3409,7 @@
             "user_id": "500031676000000000",
             "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
             "place": 4,
+            "place_label": "#4",
             "name": "Noor",
             "points": 2288
           },
@@ -3457,6 +3418,7 @@
             "user_id": "500039595000000000",
             "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
             "place": 5,
+            "place_label": "#5",
             "name": "kai",
             "points": 2224
           },
@@ -3465,6 +3427,7 @@
             "user_id": "500047514000000000",
             "avatar": "https://cdn.discordapp.com/embed/avatars/5.png",
             "place": 6,
+            "place_label": "#6",
             "name": "Jun Park",
             "points": 2160
           },
@@ -3473,6 +3436,7 @@
             "user_id": "500055433000000000",
             "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
             "place": 7,
+            "place_label": "#7",
             "name": "Priya",
             "points": 2096
           },
@@ -3481,6 +3445,7 @@
             "user_id": "500063352000000000",
             "avatar": "https://cdn.discordapp.com/embed/avatars/2.png",
             "place": 8,
+            "place_label": "#8",
             "name": "Theo",
             "points": 2032
           },
@@ -3489,6 +3454,7 @@
             "user_id": "500071271000000000",
             "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
             "place": 9,
+            "place_label": "#9",
             "name": "Lena",
             "points": 1968
           },
@@ -3497,11 +3463,79 @@
             "user_id": "500079190000000000",
             "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
             "place": 10,
+            "place_label": "#10",
             "name": "Sam",
             "points": 1904
           }
         ],
         "total": 38
+      }
+    },
+    {
+      "name": "trivia_board",
+      "args": {
+        "view": "rounds"
+      },
+      "value": {
+        "rows": [
+          {
+            "id": "200000000000000001",
+            "channel_id": "200000000000000001",
+            "title": "Mixed trivia",
+            "tag": "Playing now",
+            "tone": "success",
+            "progress_line": "Question 4 of 10.",
+            "result_line": "Ada leads with 450 points. 5 players so far.",
+            "started_line": "Started by Mika",
+            "at": 1795037908093
+          },
+          {
+            "id": "200000000000000041",
+            "channel_id": "200000000000000041",
+            "title": "Science trivia",
+            "tag": "Ended",
+            "tone": "default",
+            "progress_line": "All 10 questions played.",
+            "result_line": "kai won with 1,250 points. 6 played.",
+            "started_line": "Started by Rowan",
+            "at": 1795030713093
+          },
+          {
+            "id": "200000000000000043",
+            "channel_id": "200000000000000043",
+            "title": "Trivia with our questions",
+            "tag": "Ended",
+            "tone": "default",
+            "progress_line": "All 5 questions played.",
+            "result_line": "Bo won with 600 points. 2 played.",
+            "started_line": "Started by Bo",
+            "at": 1795019913093
+          },
+          {
+            "id": "200000000000000042",
+            "channel_id": "200000000000000042",
+            "title": "Trivia about 90s cartoons",
+            "tag": "Ended",
+            "tone": "default",
+            "progress_line": "Ended after question 4 of 10.",
+            "result_line": "Jun Park won with 300 points. 3 played.",
+            "started_line": "Started by Jun Park",
+            "at": 1794944313093
+          },
+          {
+            "id": "200000000000000044",
+            "channel_id": "200000000000000044",
+            "title": "Geography trivia",
+            "tag": "Ended",
+            "tone": "default",
+            "progress_line": "All 5 questions played.",
+            "result_line": "Theo played alone and scored 475 points.",
+            "started_line": "Started by Theo",
+            "at": 1794778713093
+          }
+        ],
+        "total": 5,
+        "empty_line": "No rounds from the last 7 days."
       }
     },
     {
@@ -3533,115 +3567,48 @@
         "ai_today": 6,
         "ai_max": 20,
         "checks_today": 234,
-        "checks_hint": "of 2,000",
+        "checks_max": 2000,
         "ai_days": [
           {
             "id": "2026-11-12",
-            "day": "Nov 12",
+            "day": "Thu",
             "rounds": 3
           },
           {
             "id": "2026-11-13",
-            "day": "Nov 13",
+            "day": "Fri",
             "rounds": 5
           },
           {
             "id": "2026-11-14",
-            "day": "Nov 14",
+            "day": "Sat",
             "rounds": 0
           },
           {
             "id": "2026-11-15",
-            "day": "Nov 15",
+            "day": "Sun",
             "rounds": 2
           },
           {
             "id": "2026-11-16",
-            "day": "Nov 16",
+            "day": "Mon",
             "rounds": 7
           },
           {
             "id": "2026-11-17",
-            "day": "Nov 17",
+            "day": "Tue",
             "rounds": 4
           },
           {
             "id": "2026-11-18",
-            "day": "Nov 18",
+            "day": "Wed",
             "rounds": 6
           }
         ],
-        "daily_line": "On. It posts every day at 18:00, New York time.",
+        "daily_line": "On. It posts every day at 18:00.",
         "next_at": 1795042800000,
         "zone_line": "Times are in New York time. Change it with /settings in Discord.",
-        "reset_line": "44 members have points now. Every member goes back to 0 points, this week's and this month's too. Streaks start again. This can't be undone."
-      }
-    },
-    {
-      "name": "trivia_board",
-      "args": {
-        "view": "rounds"
-      },
-      "value": {
-        "rows": [
-          {
-            "id": "200000000000000001",
-            "channel_id": "200000000000000001",
-            "title": "Mixed trivia",
-            "tag": "Playing now",
-            "tone": "success",
-            "progress_line": "Question 4 of 10.",
-            "result_line": "Ada leads with 450 points. 5 players so far.",
-            "started_line": "Started by Mika.",
-            "at": 1795036707049
-          },
-          {
-            "id": "200000000000000041",
-            "channel_id": "200000000000000041",
-            "title": "Science trivia",
-            "tag": "Ended",
-            "tone": "default",
-            "progress_line": "All 10 questions played.",
-            "result_line": "kai won with 1,250 points. 6 played.",
-            "started_line": "Started by Rowan.",
-            "at": 1795029512049
-          },
-          {
-            "id": "200000000000000043",
-            "channel_id": "200000000000000043",
-            "title": "Trivia with our questions",
-            "tag": "Ended",
-            "tone": "default",
-            "progress_line": "All 5 questions played.",
-            "result_line": "Bo won with 600 points. 2 played.",
-            "started_line": "Started by Bo.",
-            "at": 1795018712049
-          },
-          {
-            "id": "200000000000000042",
-            "channel_id": "200000000000000042",
-            "title": "Trivia about 90s cartoons",
-            "tag": "Ended",
-            "tone": "default",
-            "progress_line": "Ended after question 4 of 10.",
-            "result_line": "Jun Park won with 300 points. 3 played.",
-            "started_line": "Started by Jun Park.",
-            "at": 1794943112049
-          },
-          {
-            "id": "200000000000000044",
-            "channel_id": "200000000000000044",
-            "title": "Geography trivia",
-            "tag": "Ended",
-            "tone": "default",
-            "progress_line": "All 5 questions played.",
-            "result_line": "Theo played alone and scored 475 points.",
-            "started_line": "Started by Theo.",
-            "at": 1794777512049
-          }
-        ],
-        "total": 5,
-        "empty_line": "No rounds from the last 7 days."
+        "reset_line": "44 members have points now."
       }
     },
     {
@@ -3657,65 +3624,65 @@
             "id": "b:sci07",
             "key": "b:sci07",
             "question": "What is the closest star to Earth?",
-            "answer_line": "The answer is The Sun.",
-            "wrong_line": "Wrong options: Proxima Centauri, Sirius and Polaris.",
+            "answer_line": "The answer is The Sun",
+            "wrong_line": "Wrong options are Proxima Centauri, Sirius and Polaris",
             "from_line": "Built-in · Science",
-            "reports_line": "Reported by 2 players.",
-            "tag": "Benched",
+            "reports_line": "Reported by 2 players",
+            "tag": "On hold",
             "tone": "warning",
-            "keep_line": "It goes back into rounds, and its reports are cleared.",
+            "keep_line": "It goes back into rounds, and players can report it again.",
             "remove_line": "It won't be asked in this server again."
           },
           {
             "id": "q:7",
             "key": "q:7",
             "question": "What color is our server icon?",
-            "answer_line": "The answer is Orange.",
-            "wrong_line": "Wrong options: Blue, Green and Purple.",
+            "answer_line": "The answer is Orange",
+            "wrong_line": "Wrong options are Blue, Green and Purple",
             "from_line": "Your question 7",
-            "reports_line": "Reported by 1 player.",
-            "tag": "Benched",
+            "reports_line": "Reported by 1 player",
+            "tag": "On hold",
             "tone": "warning",
-            "keep_line": "It goes back into rounds, and its reports are cleared.",
+            "keep_line": "It goes back into rounds, and players can report it again.",
             "remove_line": "Question 7 is deleted for good."
           },
           {
             "id": "q:6",
             "key": "q:6",
             "question": "How many members did we have on our first birthday?",
-            "answer_line": "The answer is 500.",
-            "wrong_line": "Wrong options: 250, 1000 and 100.",
+            "answer_line": "The answer is 500",
+            "wrong_line": "Wrong options are 250, 1000 and 100",
             "from_line": "Your question 6",
-            "reports_line": "Reported by 2 players.",
-            "tag": "Benched",
+            "reports_line": "Reported by 2 players",
+            "tag": "On hold",
             "tone": "warning",
-            "keep_line": "It goes back into rounds, and its reports are cleared.",
+            "keep_line": "It goes back into rounds, and players can report it again.",
             "remove_line": "Question 6 is deleted for good."
           },
           {
             "id": "a:1",
             "key": "a:1",
             "question": "Which 90s cartoon featured a pair of mischievous squirrels named Chip and Dale?",
-            "answer_line": "The answer is Chip 'n Dale: Rescue Rangers.",
-            "wrong_line": "Wrong options: DuckTales, TaleSpin and Darkwing Duck.",
+            "answer_line": "The answer is Chip 'n Dale: Rescue Rangers",
+            "wrong_line": "Wrong options are DuckTales, TaleSpin and Darkwing Duck",
             "from_line": "Written by AI · 90s cartoons",
-            "reports_line": "Reported by 1 player.",
+            "reports_line": "Reported by 1 player",
             "tag": "Reported",
             "tone": "default",
-            "keep_line": "Its reports are cleared. It stays in rounds.",
+            "keep_line": "It stays in rounds, and players can report it again.",
             "remove_line": "It won't be asked in this server again."
           },
           {
             "id": "b:geo12",
             "key": "b:geo12",
             "question": "What is the capital of Spain?",
-            "answer_line": "The answer is Madrid.",
-            "wrong_line": "Wrong options: Barcelona, Seville and Valencia.",
+            "answer_line": "The answer is Madrid",
+            "wrong_line": "Wrong options are Barcelona, Seville and Valencia",
             "from_line": "Built-in · Geography",
-            "reports_line": "Reported by 1 player.",
+            "reports_line": "Reported by 1 player",
             "tag": "Reported",
             "tone": "default",
-            "keep_line": "Its reports are cleared. It stays in rounds.",
+            "keep_line": "It stays in rounds, and players can report it again.",
             "remove_line": "It won't be asked in this server again."
           }
         ],
@@ -3744,8 +3711,8 @@
             ],
             "also": [],
             "category": "Server history",
-            "answer_line": "The answer is Cozy Corner.",
-            "wrong_line": "Wrong options: Quiz Café, The Hangout and Night Owls.",
+            "answer_line": "The answer is Cozy Corner",
+            "wrong_line": "Wrong options are Quiz Café, The Hangout and Night Owls",
             "category_line": "Server history"
           },
           {
@@ -3760,8 +3727,8 @@
             ],
             "also": [],
             "category": "Server history",
-            "answer_line": "The answer is March.",
-            "wrong_line": "Wrong options: May, July and October.",
+            "answer_line": "The answer is March",
+            "wrong_line": "Wrong options are May, July and October",
             "category_line": "Server history"
           },
           {
@@ -3776,8 +3743,8 @@
             ],
             "also": [],
             "category": "Server history",
-            "answer_line": "The answer is Mika.",
-            "wrong_line": "Wrong options: Rowan, Noor and Theo.",
+            "answer_line": "The answer is Mika",
+            "wrong_line": "Wrong options are Rowan, Noor and Theo",
             "category_line": "Server history"
           },
           {
@@ -3794,9 +3761,9 @@
               "Biscuit the cat"
             ],
             "category": "Server history",
-            "answer_line": "The answer is Biscuit.",
-            "wrong_line": "Wrong options: Mochi, Pudding and Waffles.",
-            "also_line": "Also right: Biscuit the cat.",
+            "answer_line": "The answer is Biscuit",
+            "wrong_line": "Wrong options are Mochi, Pudding and Waffles",
+            "also_line": "Biscuit the cat is right too",
             "category_line": "Server history"
           },
           {
@@ -3811,8 +3778,8 @@
             ],
             "also": [],
             "category": "Server history",
-            "answer_line": "The answer is #movies.",
-            "wrong_line": "Wrong options: #general, #off-topic and #events.",
+            "answer_line": "The answer is #movies",
+            "wrong_line": "Wrong options are #general, #off-topic and #events",
             "category_line": "Server history"
           },
           {
@@ -3827,10 +3794,10 @@
             ],
             "also": [],
             "category": "Server history",
-            "answer_line": "The answer is 500.",
-            "wrong_line": "Wrong options: 250, 1000 and 100.",
+            "answer_line": "The answer is 500",
+            "wrong_line": "Wrong options are 250, 1000 and 100",
             "category_line": "Server history",
-            "tag": "Benched",
+            "tag": "On hold",
             "tone": "warning"
           },
           {
@@ -3845,10 +3812,10 @@
             ],
             "also": [],
             "category": "Server history",
-            "answer_line": "The answer is Orange.",
-            "wrong_line": "Wrong options: Blue, Green and Purple.",
+            "answer_line": "The answer is Orange",
+            "wrong_line": "Wrong options are Blue, Green and Purple",
             "category_line": "Server history",
-            "tag": "Benched",
+            "tag": "On hold",
             "tone": "warning"
           },
           {
@@ -3863,8 +3830,8 @@
             ],
             "also": [],
             "category": "Server history",
-            "answer_line": "The answer is Among Us.",
-            "wrong_line": "Wrong options: Minecraft, Fortnite and Valorant.",
+            "answer_line": "The answer is Among Us",
+            "wrong_line": "Wrong options are Minecraft, Fortnite and Valorant",
             "category_line": "Server history"
           },
           {
@@ -3879,8 +3846,8 @@
             ],
             "also": [],
             "category": "Server history",
-            "answer_line": "The answer is kai.",
-            "wrong_line": "Wrong options: Mika, Priya and Jun Park.",
+            "answer_line": "The answer is kai",
+            "wrong_line": "Wrong options are Mika, Priya and Jun Park",
             "category_line": "Server history"
           },
           {
@@ -3895,8 +3862,8 @@
             ],
             "also": [],
             "category": "Server history",
-            "answer_line": "The answer is Friday Frenzy.",
-            "wrong_line": "Wrong options: Game Jam, Fun Friday and Night Raid.",
+            "answer_line": "The answer is Friday Frenzy",
+            "wrong_line": "Wrong options are Game Jam, Fun Friday and Night Raid",
             "category_line": "Server history"
           }
         ],
@@ -3918,6 +3885,7 @@
             "user_id": "500087109000000000",
             "avatar": "https://cdn.discordapp.com/embed/avatars/4.png",
             "place": 11,
+            "place_label": "#11",
             "name": "✦ starlight ✦",
             "points": 1840
           },
@@ -3926,6 +3894,7 @@
             "user_id": "500095028000000000",
             "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
             "place": 12,
+            "place_label": "#12",
             "name": "Zoë",
             "points": 1776
           },
@@ -3934,6 +3903,7 @@
             "user_id": "500102947000000000",
             "avatar": "https://cdn.discordapp.com/embed/avatars/2.png",
             "place": 13,
+            "place_label": "#13",
             "name": "Mateus",
             "points": 1712
           },
@@ -3942,6 +3912,7 @@
             "user_id": "500110866000000000",
             "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
             "place": 14,
+            "place_label": "#14",
             "name": "Hana",
             "points": 1648
           },
@@ -3950,6 +3921,7 @@
             "user_id": "500118785000000000",
             "avatar": "https://cdn.discordapp.com/embed/avatars/5.png",
             "place": 15,
+            "place_label": "#15",
             "name": "QuizGoblinOfTheNorthernServerLol",
             "points": 1584
           },
@@ -3958,6 +3930,7 @@
             "user_id": "500126704000000000",
             "avatar": "https://cdn.discordapp.com/embed/avatars/4.png",
             "place": 16,
+            "place_label": "#16",
             "name": "Ifeoma",
             "points": 1520
           },
@@ -3966,6 +3939,7 @@
             "user_id": "500134623000000000",
             "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
             "place": 17,
+            "place_label": "#17",
             "name": "Tomás",
             "points": 1456
           },
@@ -3974,6 +3948,7 @@
             "user_id": "500142542000000000",
             "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
             "place": 18,
+            "place_label": "#18",
             "name": "Wren",
             "points": 1392
           },
@@ -3982,6 +3957,7 @@
             "user_id": "500150461000000000",
             "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
             "place": 19,
+            "place_label": "#19",
             "name": "Bao",
             "points": 1328
           },
@@ -3990,6 +3966,7 @@
             "user_id": "300000000000000001",
             "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
             "place": 20,
+            "place_label": "#20",
             "name": "Ada",
             "points": 1315
           }
@@ -4012,6 +3989,7 @@
             "user_id": "500007919000000000",
             "avatar": "https://cdn.discordapp.com/embed/avatars/5.png",
             "place": 1,
+            "place_label": "#1",
             "name": "Mika",
             "points": 5200
           },
@@ -4020,6 +3998,7 @@
             "user_id": "500015838000000000",
             "avatar": "https://cdn.discordapp.com/embed/avatars/4.png",
             "place": 2,
+            "place_label": "#2",
             "name": "Rowan",
             "points": 5080
           },
@@ -4028,6 +4007,7 @@
             "user_id": "500023757000000000",
             "avatar": "https://cdn.discordapp.com/embed/avatars/2.png",
             "place": 3,
+            "place_label": "#3",
             "name": "Ada Lin",
             "points": 4960
           },
@@ -4036,6 +4016,7 @@
             "user_id": "500031676000000000",
             "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
             "place": 4,
+            "place_label": "#4",
             "name": "Noor",
             "points": 4840
           },
@@ -4044,6 +4025,7 @@
             "user_id": "500039595000000000",
             "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
             "place": 5,
+            "place_label": "#5",
             "name": "kai",
             "points": 4720
           },
@@ -4052,6 +4034,7 @@
             "user_id": "500047514000000000",
             "avatar": "https://cdn.discordapp.com/embed/avatars/5.png",
             "place": 6,
+            "place_label": "#6",
             "name": "Jun Park",
             "points": 4600
           },
@@ -4060,6 +4043,7 @@
             "user_id": "500055433000000000",
             "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
             "place": 7,
+            "place_label": "#7",
             "name": "Priya",
             "points": 4480
           },
@@ -4068,6 +4052,7 @@
             "user_id": "500063352000000000",
             "avatar": "https://cdn.discordapp.com/embed/avatars/2.png",
             "place": 8,
+            "place_label": "#8",
             "name": "Theo",
             "points": 4360
           },
@@ -4076,6 +4061,7 @@
             "user_id": "500071271000000000",
             "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
             "place": 9,
+            "place_label": "#9",
             "name": "Lena",
             "points": 4240
           },
@@ -4084,6 +4070,7 @@
             "user_id": "500079190000000000",
             "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
             "place": 10,
+            "place_label": "#10",
             "name": "Sam",
             "points": 4120
           }
@@ -4106,6 +4093,7 @@
             "user_id": "500087109000000000",
             "avatar": "https://cdn.discordapp.com/embed/avatars/4.png",
             "place": 11,
+            "place_label": "#11",
             "name": "✦ starlight ✦",
             "points": 4000
           },
@@ -4114,6 +4102,7 @@
             "user_id": "300000000000000001",
             "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
             "place": 12,
+            "place_label": "#12",
             "name": "Ada",
             "points": 3890
           },
@@ -4122,6 +4111,7 @@
             "user_id": "500095028000000000",
             "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
             "place": 13,
+            "place_label": "#13",
             "name": "Zoë",
             "points": 3880
           },
@@ -4130,6 +4120,7 @@
             "user_id": "500102947000000000",
             "avatar": "https://cdn.discordapp.com/embed/avatars/2.png",
             "place": 14,
+            "place_label": "#14",
             "name": "Mateus",
             "points": 3760
           },
@@ -4138,6 +4129,7 @@
             "user_id": "500110866000000000",
             "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
             "place": 15,
+            "place_label": "#15",
             "name": "Hana",
             "points": 3640
           },
@@ -4146,6 +4138,7 @@
             "user_id": "500118785000000000",
             "avatar": "https://cdn.discordapp.com/embed/avatars/5.png",
             "place": 16,
+            "place_label": "#16",
             "name": "QuizGoblinOfTheNorthernServerLol",
             "points": 3520
           },
@@ -4154,6 +4147,7 @@
             "user_id": "500126704000000000",
             "avatar": "https://cdn.discordapp.com/embed/avatars/4.png",
             "place": 17,
+            "place_label": "#17",
             "name": "Ifeoma",
             "points": 3400
           },
@@ -4162,6 +4156,7 @@
             "user_id": "500134623000000000",
             "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
             "place": 18,
+            "place_label": "#18",
             "name": "Tomás",
             "points": 3280
           },
@@ -4170,6 +4165,7 @@
             "user_id": "500142542000000000",
             "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
             "place": 19,
+            "place_label": "#19",
             "name": "Wren",
             "points": 3160
           },
@@ -4178,6 +4174,7 @@
             "user_id": "500150461000000000",
             "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
             "place": 20,
+            "place_label": "#20",
             "name": "Bao",
             "points": 3040
           }
@@ -4200,6 +4197,7 @@
             "user_id": "500007919000000000",
             "avatar": "https://cdn.discordapp.com/embed/avatars/5.png",
             "place": 1,
+            "place_label": "#1",
             "name": "Mika",
             "points": 12600
           },
@@ -4208,6 +4206,7 @@
             "user_id": "500015838000000000",
             "avatar": "https://cdn.discordapp.com/embed/avatars/4.png",
             "place": 2,
+            "place_label": "#2",
             "name": "Rowan",
             "points": 12330
           },
@@ -4216,6 +4215,7 @@
             "user_id": "500023757000000000",
             "avatar": "https://cdn.discordapp.com/embed/avatars/2.png",
             "place": 3,
+            "place_label": "#3",
             "name": "Ada Lin",
             "points": 12060
           },
@@ -4224,6 +4224,7 @@
             "user_id": "500031676000000000",
             "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
             "place": 4,
+            "place_label": "#4",
             "name": "Noor",
             "points": 11790
           },
@@ -4232,6 +4233,7 @@
             "user_id": "500039595000000000",
             "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
             "place": 5,
+            "place_label": "#5",
             "name": "kai",
             "points": 11520
           },
@@ -4240,6 +4242,7 @@
             "user_id": "500047514000000000",
             "avatar": "https://cdn.discordapp.com/embed/avatars/5.png",
             "place": 6,
+            "place_label": "#6",
             "name": "Jun Park",
             "points": 11250
           },
@@ -4248,6 +4251,7 @@
             "user_id": "500055433000000000",
             "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
             "place": 7,
+            "place_label": "#7",
             "name": "Priya",
             "points": 10980
           },
@@ -4256,6 +4260,7 @@
             "user_id": "500063352000000000",
             "avatar": "https://cdn.discordapp.com/embed/avatars/2.png",
             "place": 8,
+            "place_label": "#8",
             "name": "Theo",
             "points": 10710
           },
@@ -4264,6 +4269,7 @@
             "user_id": "500071271000000000",
             "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
             "place": 9,
+            "place_label": "#9",
             "name": "Lena",
             "points": 10440
           },
@@ -4272,6 +4278,7 @@
             "user_id": "500079190000000000",
             "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
             "place": 10,
+            "place_label": "#10",
             "name": "Sam",
             "points": 10170
           }
@@ -4294,6 +4301,7 @@
             "user_id": "500087109000000000",
             "avatar": "https://cdn.discordapp.com/embed/avatars/4.png",
             "place": 11,
+            "place_label": "#11",
             "name": "✦ starlight ✦",
             "points": 9900
           },
@@ -4302,6 +4310,7 @@
             "user_id": "500095028000000000",
             "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
             "place": 12,
+            "place_label": "#12",
             "name": "Zoë",
             "points": 9630
           },
@@ -4310,6 +4319,7 @@
             "user_id": "500102947000000000",
             "avatar": "https://cdn.discordapp.com/embed/avatars/2.png",
             "place": 13,
+            "place_label": "#13",
             "name": "Mateus",
             "points": 9360
           },
@@ -4318,6 +4328,7 @@
             "user_id": "500110866000000000",
             "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
             "place": 14,
+            "place_label": "#14",
             "name": "Hana",
             "points": 9090
           },
@@ -4326,6 +4337,7 @@
             "user_id": "500118785000000000",
             "avatar": "https://cdn.discordapp.com/embed/avatars/5.png",
             "place": 15,
+            "place_label": "#15",
             "name": "QuizGoblinOfTheNorthernServerLol",
             "points": 8820
           },
@@ -4334,6 +4346,7 @@
             "user_id": "500126704000000000",
             "avatar": "https://cdn.discordapp.com/embed/avatars/4.png",
             "place": 16,
+            "place_label": "#16",
             "name": "Ifeoma",
             "points": 8550
           },
@@ -4342,6 +4355,7 @@
             "user_id": "300000000000000001",
             "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
             "place": 17,
+            "place_label": "#17",
             "name": "Ada",
             "points": 8420
           },
@@ -4350,6 +4364,7 @@
             "user_id": "500134623000000000",
             "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
             "place": 18,
+            "place_label": "#18",
             "name": "Tomás",
             "points": 8280
           },
@@ -4358,6 +4373,7 @@
             "user_id": "500142542000000000",
             "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
             "place": 19,
+            "place_label": "#19",
             "name": "Wren",
             "points": 8010
           },
@@ -4366,6 +4382,7 @@
             "user_id": "500150461000000000",
             "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
             "place": 20,
+            "place_label": "#20",
             "name": "Bao",
             "points": 7740
           }
@@ -4388,6 +4405,7 @@
             "user_id": "500007919000000000",
             "avatar": "https://cdn.discordapp.com/embed/avatars/5.png",
             "place": 1,
+            "place_label": "#1",
             "name": "Mika",
             "points": 2200
           },
@@ -4396,6 +4414,7 @@
             "user_id": "500015838000000000",
             "avatar": "https://cdn.discordapp.com/embed/avatars/4.png",
             "place": 2,
+            "place_label": "#2",
             "name": "Rowan",
             "points": 2150
           },
@@ -4404,6 +4423,7 @@
             "user_id": "500023757000000000",
             "avatar": "https://cdn.discordapp.com/embed/avatars/2.png",
             "place": 3,
+            "place_label": "#3",
             "name": "Ada Lin",
             "points": 2100
           },
@@ -4412,6 +4432,7 @@
             "user_id": "500031676000000000",
             "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
             "place": 4,
+            "place_label": "#4",
             "name": "Noor",
             "points": 2050
           },
@@ -4420,6 +4441,7 @@
             "user_id": "300000000000000001",
             "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
             "place": 5,
+            "place_label": "#5",
             "name": "Ada",
             "points": 2040
           },
@@ -4428,6 +4450,7 @@
             "user_id": "500039595000000000",
             "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
             "place": 6,
+            "place_label": "#6",
             "name": "kai",
             "points": 2000
           },
@@ -4436,6 +4459,7 @@
             "user_id": "500047514000000000",
             "avatar": "https://cdn.discordapp.com/embed/avatars/5.png",
             "place": 7,
+            "place_label": "#7",
             "name": "Jun Park",
             "points": 1950
           },
@@ -4444,6 +4468,7 @@
             "user_id": "500055433000000000",
             "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
             "place": 8,
+            "place_label": "#8",
             "name": "Priya",
             "points": 1900
           },
@@ -4452,6 +4477,7 @@
             "user_id": "500063352000000000",
             "avatar": "https://cdn.discordapp.com/embed/avatars/2.png",
             "place": 9,
+            "place_label": "#9",
             "name": "Theo",
             "points": 1850
           },
@@ -4460,6 +4486,7 @@
             "user_id": "500071271000000000",
             "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
             "place": 10,
+            "place_label": "#10",
             "name": "Lena",
             "points": 1800
           }
@@ -4482,6 +4509,7 @@
             "user_id": "500079190000000000",
             "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
             "place": 11,
+            "place_label": "#11",
             "name": "Sam",
             "points": 1750
           },
@@ -4490,6 +4518,7 @@
             "user_id": "500087109000000000",
             "avatar": "https://cdn.discordapp.com/embed/avatars/4.png",
             "place": 12,
+            "place_label": "#12",
             "name": "✦ starlight ✦",
             "points": 1700
           },
@@ -4498,6 +4527,7 @@
             "user_id": "500095028000000000",
             "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
             "place": 13,
+            "place_label": "#13",
             "name": "Zoë",
             "points": 1650
           },
@@ -4506,6 +4536,7 @@
             "user_id": "500102947000000000",
             "avatar": "https://cdn.discordapp.com/embed/avatars/2.png",
             "place": 14,
+            "place_label": "#14",
             "name": "Mateus",
             "points": 1600
           },
@@ -4514,6 +4545,7 @@
             "user_id": "500110866000000000",
             "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
             "place": 15,
+            "place_label": "#15",
             "name": "Hana",
             "points": 1550
           },
@@ -4522,6 +4554,7 @@
             "user_id": "500118785000000000",
             "avatar": "https://cdn.discordapp.com/embed/avatars/5.png",
             "place": 16,
+            "place_label": "#16",
             "name": "QuizGoblinOfTheNorthernServerLol",
             "points": 1500
           },
@@ -4530,6 +4563,7 @@
             "user_id": "500126704000000000",
             "avatar": "https://cdn.discordapp.com/embed/avatars/4.png",
             "place": 17,
+            "place_label": "#17",
             "name": "Ifeoma",
             "points": 1450
           },
@@ -4538,6 +4572,7 @@
             "user_id": "500134623000000000",
             "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
             "place": 18,
+            "place_label": "#18",
             "name": "Tomás",
             "points": 1400
           },
@@ -4546,6 +4581,7 @@
             "user_id": "500142542000000000",
             "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
             "place": 19,
+            "place_label": "#19",
             "name": "Wren",
             "points": 1350
           },
@@ -4554,6 +4590,7 @@
             "user_id": "500150461000000000",
             "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
             "place": 20,
+            "place_label": "#20",
             "name": "Bao",
             "points": 1300
           }
@@ -4583,8 +4620,8 @@
             ],
             "also": [],
             "category": "Geography",
-            "answer_line": "The answer is Canberra.",
-            "wrong_line": "Wrong options: Sydney, Melbourne and Perth.",
+            "answer_line": "The answer is Canberra",
+            "wrong_line": "Wrong options are Sydney, Melbourne and Perth",
             "category_line": "Geography"
           },
           {
@@ -4599,8 +4636,8 @@
             ],
             "also": [],
             "category": "Science",
-            "answer_line": "The answer is Saturn.",
-            "wrong_line": "Wrong options: Jupiter, Uranus and Neptune.",
+            "answer_line": "The answer is Saturn",
+            "wrong_line": "Wrong options are Jupiter, Uranus and Neptune",
             "category_line": "Science"
           },
           {
@@ -4615,8 +4652,8 @@
             ],
             "also": [],
             "category": "Maths",
-            "answer_line": "The answer is 2.",
-            "wrong_line": "Wrong options: 1, 3 and 0.",
+            "answer_line": "The answer is 2",
+            "wrong_line": "Wrong options are 1, 3 and 0",
             "category_line": "Maths"
           },
           {
@@ -4631,8 +4668,8 @@
             ],
             "also": [],
             "category": "Nature",
-            "answer_line": "The answer is 3.",
-            "wrong_line": "Wrong options: 1, 2 and 8.",
+            "answer_line": "The answer is 3",
+            "wrong_line": "Wrong options are 1, 2 and 8",
             "category_line": "Nature"
           },
           {
@@ -4647,8 +4684,8 @@
             ],
             "also": [],
             "category": "Science",
-            "answer_line": "The answer is Potassium.",
-            "wrong_line": "Wrong options: Krypton, Calcium and Phosphorus.",
+            "answer_line": "The answer is Potassium",
+            "wrong_line": "Wrong options are Krypton, Calcium and Phosphorus",
             "category_line": "Science"
           },
           {
@@ -4663,8 +4700,8 @@
             ],
             "also": [],
             "category": "Tech",
-            "answer_line": "The answer is 2007.",
-            "wrong_line": "Wrong options: 2005, 2008 and 2010.",
+            "answer_line": "The answer is 2007",
+            "wrong_line": "Wrong options are 2005, 2008 and 2010",
             "category_line": "Tech"
           },
           {
@@ -4679,8 +4716,8 @@
             ],
             "also": [],
             "category": "Geography",
-            "answer_line": "The answer is Amazon.",
-            "wrong_line": "Wrong options: Paraná, Orinoco and Magdalena.",
+            "answer_line": "The answer is Amazon",
+            "wrong_line": "Wrong options are Paraná, Orinoco and Magdalena",
             "category_line": "Geography"
           },
           {
@@ -4697,9 +4734,9 @@
               "Mandarin"
             ],
             "category": "Words",
-            "answer_line": "The answer is Mandarin Chinese.",
-            "wrong_line": "Wrong options: Spanish, English and Hindi.",
-            "also_line": "Also right: Mandarin.",
+            "answer_line": "The answer is Mandarin Chinese",
+            "wrong_line": "Wrong options are Spanish, English and Hindi",
+            "also_line": "Mandarin is right too",
             "category_line": "Words"
           },
           {
@@ -4714,8 +4751,8 @@
             ],
             "also": [],
             "category": "Nature",
-            "answer_line": "The answer is Honey.",
-            "wrong_line": "Wrong options: Milk, Silk and Wax paper.",
+            "answer_line": "The answer is Honey",
+            "wrong_line": "Wrong options are Milk, Silk and Wax paper",
             "category_line": "Nature"
           },
           {
@@ -4730,8 +4767,8 @@
             ],
             "also": [],
             "category": "Music",
-            "answer_line": "The answer is Piano.",
-            "wrong_line": "Wrong options: Organ, Accordion and Harp.",
+            "answer_line": "The answer is Piano",
+            "wrong_line": "Wrong options are Organ, Accordion and Harp",
             "category_line": "Music"
           }
         ],
@@ -4760,10 +4797,10 @@
             ],
             "also": [],
             "category": "Server history",
-            "answer_line": "The answer is 500.",
-            "wrong_line": "Wrong options: 250, 1000 and 100.",
+            "answer_line": "The answer is 500",
+            "wrong_line": "Wrong options are 250, 1000 and 100",
             "category_line": "Server history",
-            "tag": "Benched",
+            "tag": "On hold",
             "tone": "warning"
           },
           {
@@ -4778,10 +4815,10 @@
             ],
             "also": [],
             "category": "Server history",
-            "answer_line": "The answer is Orange.",
-            "wrong_line": "Wrong options: Blue, Green and Purple.",
+            "answer_line": "The answer is Orange",
+            "wrong_line": "Wrong options are Blue, Green and Purple",
             "category_line": "Server history",
-            "tag": "Benched",
+            "tag": "On hold",
             "tone": "warning"
           }
         ],
@@ -4806,8 +4843,8 @@
             "wrong": [],
             "also": [],
             "category": "",
-            "answer_line": "The answer is camelBot.",
-            "wrong_line": "Asked typed only, as it has no wrong options.",
+            "answer_line": "The answer is camelBot",
+            "wrong_line": "Asked typed only, as it has no wrong options",
             "tag": "Typed only",
             "tone": "default"
           },
@@ -4819,8 +4856,8 @@
             "wrong": [],
             "also": [],
             "category": "",
-            "answer_line": "The answer is cozy.",
-            "wrong_line": "Asked typed only, as it has no wrong options.",
+            "answer_line": "The answer is cozy",
+            "wrong_line": "Asked typed only, as it has no wrong options",
             "tag": "Typed only",
             "tone": "default"
           },
@@ -4834,9 +4871,9 @@
               "Chips"
             ],
             "category": "",
-            "answer_line": "The answer is Crunchy chips.",
-            "wrong_line": "Asked typed only, as it has no wrong options.",
-            "also_line": "Also right: Chips.",
+            "answer_line": "The answer is Crunchy chips",
+            "wrong_line": "Asked typed only, as it has no wrong options",
+            "also_line": "Chips is right too",
             "tag": "Typed only",
             "tone": "default"
           }
@@ -4860,6 +4897,7 @@
             "user_id": "500007919000000000",
             "avatar": "https://cdn.discordapp.com/embed/avatars/5.png",
             "place": 1,
+            "place_label": "#1",
             "name": "Mika",
             "points": 2480
           }
@@ -4890,8 +4928,8 @@
             ],
             "also": [],
             "category": "Server history",
-            "answer_line": "The answer is Cozy Corner.",
-            "wrong_line": "Wrong options: Quiz Café, The Hangout and Night Owls.",
+            "answer_line": "The answer is Cozy Corner",
+            "wrong_line": "Wrong options are Quiz Café, The Hangout and Night Owls",
             "category_line": "Server history"
           },
           {
@@ -4906,8 +4944,8 @@
             ],
             "also": [],
             "category": "Server history",
-            "answer_line": "The answer is March.",
-            "wrong_line": "Wrong options: May, July and October.",
+            "answer_line": "The answer is March",
+            "wrong_line": "Wrong options are May, July and October",
             "category_line": "Server history"
           },
           {
@@ -4924,9 +4962,9 @@
               "Biscuit the cat"
             ],
             "category": "Server history",
-            "answer_line": "The answer is Biscuit.",
-            "wrong_line": "Wrong options: Mochi, Pudding and Waffles.",
-            "also_line": "Also right: Biscuit the cat.",
+            "answer_line": "The answer is Biscuit",
+            "wrong_line": "Wrong options are Mochi, Pudding and Waffles",
+            "also_line": "Biscuit the cat is right too",
             "category_line": "Server history"
           },
           {
@@ -4941,10 +4979,10 @@
             ],
             "also": [],
             "category": "Server history",
-            "answer_line": "The answer is Orange.",
-            "wrong_line": "Wrong options: Blue, Green and Purple.",
+            "answer_line": "The answer is Orange",
+            "wrong_line": "Wrong options are Blue, Green and Purple",
             "category_line": "Server history",
-            "tag": "Benched",
+            "tag": "On hold",
             "tone": "warning"
           },
           {
@@ -4955,8 +4993,8 @@
             "wrong": [],
             "also": [],
             "category": "",
-            "answer_line": "The answer is camelBot.",
-            "wrong_line": "Asked typed only, as it has no wrong options.",
+            "answer_line": "The answer is camelBot",
+            "wrong_line": "Asked typed only, as it has no wrong options",
             "tag": "Typed only",
             "tone": "default"
           },
@@ -4968,8 +5006,8 @@
             "wrong": [],
             "also": [],
             "category": "",
-            "answer_line": "The answer is cozy.",
-            "wrong_line": "Asked typed only, as it has no wrong options.",
+            "answer_line": "The answer is cozy",
+            "wrong_line": "Asked typed only, as it has no wrong options",
             "tag": "Typed only",
             "tone": "default"
           },
@@ -4985,8 +5023,8 @@
             ],
             "also": [],
             "category": "Server history",
-            "answer_line": "The answer is Matcha.",
-            "wrong_line": "Wrong options: Coffee, Bubble tea and Cocoa.",
+            "answer_line": "The answer is Matcha",
+            "wrong_line": "Wrong options are Coffee, Bubble tea and Cocoa",
             "category_line": "Server history"
           }
         ],

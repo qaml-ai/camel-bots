@@ -1,6 +1,6 @@
 {
   "module": "leveling",
-  "recordedAt": 1795036684393,
+  "recordedAt": 1795037886168,
   "tree": {
     "v": 1,
     "kit": 4,
@@ -89,7 +89,7 @@
       "leveling_xp"
     ],
     "configKeys": [],
-    "sourceHash": "d1f91972ca25c53f",
+    "sourceHash": "e47c186dcbcf5029",
     "root": {
       "t": "Page",
       "p": {
@@ -301,6 +301,28 @@
               },
               "c": [
                 {
+                  "t": "Text",
+                  "p": {
+                    "tone": {
+                      "lit": "muted"
+                    },
+                    "when": {
+                      "data": 0,
+                      "path": [
+                        "how_line"
+                      ]
+                    }
+                  },
+                  "c": [
+                    {
+                      "data": 0,
+                      "path": [
+                        "how_line"
+                      ]
+                    }
+                  ]
+                },
+                {
                   "t": "Table",
                   "p": {
                     "of": {
@@ -355,28 +377,6 @@
                       "lit": "Nobody has XP yet. Chatting in this server earns it."
                     }
                   }
-                },
-                {
-                  "t": "Text",
-                  "p": {
-                    "tone": {
-                      "lit": "muted"
-                    },
-                    "when": {
-                      "data": 0,
-                      "path": [
-                        "how_line"
-                      ]
-                    }
-                  },
-                  "c": [
-                    {
-                      "data": 0,
-                      "path": [
-                        "how_line"
-                      ]
-                    }
-                  ]
                 }
               ]
             },
@@ -430,162 +430,124 @@
                           "format": "number"
                         },
                         {
-                          "key": "role_id",
+                          "key": "tag",
+                          "label": "You",
+                          "tag": "tone"
+                        },
+                        {
+                          "key": "role",
                           "label": "Role",
-                          "format": "role"
+                          "format": "markdown"
                         },
                         {
                           "key": "reached",
                           "label": "Reached by",
                           "format": "number"
-                        },
-                        {
-                          "key": "tag",
-                          "label": "You",
-                          "tag": "tone"
                         }
                       ]
                     }
                   },
                   "row": {
-                    "t": "Section",
-                    "p": {},
+                    "t": "Button",
+                    "p": {
+                      "action": {
+                        "lit": "leveling_reward"
+                      },
+                      "args": {
+                        "args": {
+                          "level": {
+                            "row": [
+                              "level"
+                            ]
+                          }
+                        }
+                      },
+                      "label": {
+                        "lit": "Change"
+                      },
+                      "when": {
+                        "data": 2,
+                        "path": [
+                          "can_edit"
+                        ]
+                      },
+                      "confirm": {
+                        "lit": "Members past this level are updated too, about 20 role changes a minute."
+                      },
+                      "submit": {
+                        "lit": "Save"
+                      }
+                    },
                     "c": [
                       {
-                        "t": "Button",
+                        "t": "Text",
                         "p": {
-                          "action": {
-                            "lit": "leveling_reward"
-                          },
-                          "args": {
-                            "args": {
-                              "action": {
-                                "lit": "change"
-                              },
-                              "level": {
-                                "row": [
-                                  "level"
-                                ]
-                              }
-                            }
-                          },
-                          "label": {
-                            "lit": "Change role"
-                          },
-                          "when": {
-                            "data": 2,
-                            "path": [
-                              "can_edit"
-                            ]
-                          },
-                          "confirm": {
-                            "lit": "Members who reach this level get the new role. Members past it are updated too, about 20 role changes a minute."
-                          },
-                          "submit": {
-                            "lit": "Change role"
+                          "title": {
+                            "lit": true
                           }
                         },
                         "c": [
                           {
-                            "t": "Text",
-                            "p": {
-                              "title": {
-                                "lit": true
-                              }
-                            },
-                            "c": [
-                              {
-                                "lit": "Change the role for level "
-                              },
-                              {
-                                "row": [
-                                  "level"
-                                ]
-                              },
-                              {
-                                "lit": "?"
-                              }
-                            ]
+                            "lit": "Change the reward for level "
                           },
                           {
-                            "t": "Field",
-                            "p": {
-                              "name": {
-                                "lit": "leveling_role"
-                              },
-                              "label": {
-                                "lit": "New role"
-                              },
-                              "type": {
-                                "lit": "role"
-                              },
-                              "required": {
-                                "lit": true
-                              }
-                            }
+                            "row": [
+                              "level"
+                            ]
                           }
                         ]
                       },
                       {
-                        "t": "Button",
+                        "t": "Field",
                         "p": {
-                          "action": {
-                            "lit": "leveling_reward"
-                          },
-                          "args": {
-                            "args": {
-                              "action": {
-                                "lit": "remove"
-                              },
-                              "level": {
-                                "row": [
-                                  "level"
-                                ]
-                              }
-                            }
+                          "name": {
+                            "lit": "what"
                           },
                           "label": {
-                            "lit": "Remove reward"
+                            "lit": "What to do"
                           },
-                          "tone": {
-                            "lit": "danger"
+                          "type": {
+                            "lit": "select"
                           },
-                          "when": {
-                            "data": 2,
-                            "path": [
-                              "can_edit"
-                            ]
+                          "default": {
+                            "lit": "change"
                           },
-                          "confirm": {
-                            "lit": "Members past this level lose its role, about 20 role changes a minute."
-                          },
-                          "submit": {
-                            "lit": "Remove reward"
-                          }
-                        },
-                        "c": [
-                          {
-                            "t": "Text",
-                            "p": {
-                              "title": {
-                                "lit": true
-                              }
-                            },
-                            "c": [
+                          "choices": {
+                            "lit": [
                               {
-                                "lit": "Remove the reward for level "
+                                "label": "Give a different role",
+                                "value": "change"
                               },
                               {
-                                "row": [
-                                  "level"
-                                ]
-                              },
-                              {
-                                "lit": "?"
+                                "label": "Remove this reward",
+                                "value": "remove"
                               }
                             ]
                           }
-                        ]
+                        }
+                      },
+                      {
+                        "t": "Field",
+                        "p": {
+                          "name": {
+                            "lit": "leveling_role"
+                          },
+                          "label": {
+                            "lit": "New role"
+                          },
+                          "type": {
+                            "lit": "role"
+                          },
+                          "required": {
+                            "lit": true
+                          },
+                          "showIf": {
+                            "lit": {
+                              "key": "what",
+                              "equals": "change"
+                            }
+                          }
+                        }
                       }
                     ]
                   }
@@ -757,8 +719,17 @@
                   ]
                 },
                 {
-                  "t": "Form",
+                  "t": "Switch",
                   "p": {
+                    "label": {
+                      "lit": "Keep only the highest reward role"
+                    },
+                    "value": {
+                      "data": 2,
+                      "path": [
+                        "replace"
+                      ]
+                    },
                     "action": {
                       "lit": "leveling_settings"
                     },
@@ -766,54 +737,16 @@
                       "args": {
                         "what": {
                           "lit": "rewards"
-                        },
-                        "was": {
-                          "data": 2,
-                          "path": [
-                            "was",
-                            "rewards"
-                          ]
                         }
                       }
                     },
-                    "submit": {
-                      "lit": "Save"
+                    "name": {
+                      "lit": "replace"
+                    },
+                    "hint": {
+                      "lit": "When it's off, members keep every reward role they reach."
                     }
-                  },
-                  "c": [
-                    {
-                      "t": "Field",
-                      "p": {
-                        "name": {
-                          "lit": "rewardMode"
-                        },
-                        "label": {
-                          "lit": "Reward roles kept"
-                        },
-                        "type": {
-                          "lit": "select"
-                        },
-                        "default": {
-                          "data": 2,
-                          "path": [
-                            "rewardMode"
-                          ]
-                        },
-                        "choices": {
-                          "lit": [
-                            {
-                              "label": "Every reward role earned",
-                              "value": "stack"
-                            },
-                            {
-                              "label": "Only the highest reward role",
-                              "value": "replace"
-                            }
-                          ]
-                        }
-                      }
-                    }
-                  ]
+                  }
                 },
                 {
                   "t": "Text",
@@ -925,7 +858,7 @@
                       "t": "Stat",
                       "p": {
                         "label": {
-                          "lit": "Earned XP this week"
+                          "lit": "Active this week"
                         },
                         "value": {
                           "data": 3,
@@ -936,6 +869,9 @@
                         "format": {
                           "lit": "number"
                         },
+                        "hint": {
+                          "lit": "Members who earned XP."
+                        },
                         "icon": {
                           "lit": "activity"
                         }
@@ -945,7 +881,7 @@
                       "t": "Stat",
                       "p": {
                         "label": {
-                          "lit": "Left, XP kept"
+                          "lit": "Left the server"
                         },
                         "value": {
                           "data": 3,
@@ -955,6 +891,9 @@
                         },
                         "format": {
                           "lit": "number"
+                        },
+                        "hint": {
+                          "lit": "Their XP is kept if they come back."
                         },
                         "icon": {
                           "lit": "user-minus"
@@ -1244,7 +1183,7 @@
                               "lit": true
                             },
                             "hint": {
-                              "lit": "How many times the XP bonus roles earn."
+                              "lit": "Bonus roles earn this many times the XP."
                             },
                             "default": {
                               "data": 4,
@@ -1722,7 +1661,7 @@
                     "t": "Stat",
                     "p": {
                       "label": {
-                        "lit": "Place"
+                        "lit": "Rank"
                       },
                       "value": {
                         "row": [
@@ -2070,6 +2009,11 @@
                       "max": {
                         "lit": 10000000
                       },
+                      "default": {
+                        "row": [
+                          "xp"
+                        ]
+                      },
                       "required": {
                         "lit": true
                       }
@@ -2275,6 +2219,7 @@
       "can_edit": false,
       "full": false,
       "can_recheck": false,
+      "replace": false,
       "was": {
         "earning": {
           "xpMin": 15,
@@ -2288,9 +2233,6 @@
         "messages": {
           "announceLevels": "every",
           "message": "🎉 {user} reached **level {level}**!"
-        },
-        "rewards": {
-          "rewardMode": "stack"
         }
       }
     },
@@ -2320,13 +2262,13 @@
         "how_line": "Each message earns 15 to 25 XP, at most once a minute. Members with a bonus role earn 2 times as much. Messages in some channels earn none.",
         "rank_label": "#21",
         "rank_line": "of 340 members",
-        "next_line": "Next reward: Keeper of the Ancient Scrolls… at level 35.",
+        "next_line": "The next reward is Keeper of the Ancient Scrolls and Very Long Role Names, at level 35.",
         "rewards_line": "Members keep every reward role they reach.",
         "rewards": [
           {
             "id": 1,
             "level": 1,
-            "role_id": "400000000000000011",
+            "role": "<@&400000000000000011>",
             "reached": 120,
             "tag": "Reached",
             "tone": "success"
@@ -2334,7 +2276,7 @@
           {
             "id": 5,
             "level": 5,
-            "role_id": "400000000000000012",
+            "role": "<@&400000000000000012>",
             "reached": 73,
             "tag": "Reached",
             "tone": "success"
@@ -2342,7 +2284,7 @@
           {
             "id": 10,
             "level": 10,
-            "role_id": "400000000000000013",
+            "role": "<@&400000000000000013>",
             "reached": 51,
             "tag": "Reached",
             "tone": "success"
@@ -2350,7 +2292,7 @@
           {
             "id": 20,
             "level": 20,
-            "role_id": "400000000000000014",
+            "role": "<@&400000000000000014>",
             "reached": 26,
             "tag": "Reached",
             "tone": "success"
@@ -2358,7 +2300,7 @@
           {
             "id": 35,
             "level": 35,
-            "role_id": "400000000000000015",
+            "role": "<@&400000000000000015>",
             "reached": 3,
             "tag": "13 levels to go",
             "tone": "muted"
@@ -2366,7 +2308,7 @@
           {
             "id": 50,
             "level": 50,
-            "role_id": "400000000000000016",
+            "role": "<@&400000000000000016>",
             "reached": 0,
             "tag": "28 levels to go",
             "tone": "muted"
@@ -2423,7 +2365,7 @@
             "into": 3857,
             "needed": 8795,
             "progress_label": "Level 37 to 38",
-            "next_line": "Next reward: Hall of Fame at level 50."
+            "next_line": "The next reward is Hall of Fame, at level 50."
           },
           {
             "id": "600000000000000008",
@@ -2437,7 +2379,7 @@
             "into": 3779,
             "needed": 8380,
             "progress_label": "Level 36 to 37",
-            "next_line": "Next reward: Hall of Fame at level 50."
+            "next_line": "The next reward is Hall of Fame, at level 50."
           },
           {
             "id": "600000000000000009",
@@ -2451,7 +2393,7 @@
             "into": 3972,
             "needed": 7975,
             "progress_label": "Level 35 to 36",
-            "next_line": "Next reward: Hall of Fame at level 50."
+            "next_line": "The next reward is Hall of Fame, at level 50."
           },
           {
             "id": "600000000000000010",
@@ -2465,7 +2407,7 @@
             "into": 4308,
             "needed": 7580,
             "progress_label": "Level 34 to 35",
-            "next_line": "Next reward: Keeper of the Ancient Scrolls… at level 35."
+            "next_line": "The next reward is Keeper of the Ancient Scrolls and Very Long Role Names, at level 35."
           },
           {
             "id": "600000000000000011",
@@ -2479,7 +2421,7 @@
             "into": 4665,
             "needed": 7195,
             "progress_label": "Level 33 to 34",
-            "next_line": "Next reward: Keeper of the Ancient Scrolls… at level 35."
+            "next_line": "The next reward is Keeper of the Ancient Scrolls and Very Long Role Names, at level 35."
           },
           {
             "id": "600000000000000012",
@@ -2493,7 +2435,7 @@
             "into": 5211,
             "needed": 6820,
             "progress_label": "Level 32 to 33",
-            "next_line": "Next reward: Keeper of the Ancient Scrolls… at level 35."
+            "next_line": "The next reward is Keeper of the Ancient Scrolls and Very Long Role Names, at level 35."
           },
           {
             "id": "600000000000000013",
@@ -2507,7 +2449,7 @@
             "into": 5827,
             "needed": 6455,
             "progress_label": "Level 31 to 32",
-            "next_line": "Next reward: Keeper of the Ancient Scrolls… at level 35."
+            "next_line": "The next reward is Keeper of the Ancient Scrolls and Very Long Role Names, at level 35."
           },
           {
             "id": "600000000000000014",
@@ -2521,7 +2463,7 @@
             "into": 297,
             "needed": 6455,
             "progress_label": "Level 31 to 32",
-            "next_line": "Next reward: Keeper of the Ancient Scrolls… at level 35."
+            "next_line": "The next reward is Keeper of the Ancient Scrolls and Very Long Role Names, at level 35."
           },
           {
             "id": "600000000000000015",
@@ -2535,7 +2477,7 @@
             "into": 1340,
             "needed": 6100,
             "progress_label": "Level 30 to 31",
-            "next_line": "Next reward: Keeper of the Ancient Scrolls… at level 35."
+            "next_line": "The next reward is Keeper of the Ancient Scrolls and Very Long Role Names, at level 35."
           },
           {
             "id": "600000000000000016",
@@ -2549,7 +2491,7 @@
             "into": 2292,
             "needed": 5755,
             "progress_label": "Level 29 to 30",
-            "next_line": "Next reward: Keeper of the Ancient Scrolls… at level 35."
+            "next_line": "The next reward is Keeper of the Ancient Scrolls and Very Long Role Names, at level 35."
           },
           {
             "id": "600000000000000017",
@@ -2563,7 +2505,7 @@
             "into": 3334,
             "needed": 5420,
             "progress_label": "Level 28 to 29",
-            "next_line": "Next reward: Keeper of the Ancient Scrolls… at level 35."
+            "next_line": "The next reward is Keeper of the Ancient Scrolls and Very Long Role Names, at level 35."
           },
           {
             "id": "500000000000000001",
@@ -2577,7 +2519,7 @@
             "into": 4355,
             "needed": 5095,
             "progress_label": "Level 27 to 28",
-            "next_line": "Next reward: Keeper of the Ancient Scrolls… at level 35."
+            "next_line": "The next reward is Keeper of the Ancient Scrolls and Very Long Role Names, at level 35."
           },
           {
             "id": "600000000000000018",
@@ -2591,7 +2533,7 @@
             "into": 4355,
             "needed": 5095,
             "progress_label": "Level 27 to 28",
-            "next_line": "Next reward: Keeper of the Ancient Scrolls… at level 35."
+            "next_line": "The next reward is Keeper of the Ancient Scrolls and Very Long Role Names, at level 35."
           },
           {
             "id": "600000000000000019",
@@ -2605,7 +2547,7 @@
             "into": 467,
             "needed": 5095,
             "progress_label": "Level 27 to 28",
-            "next_line": "Next reward: Keeper of the Ancient Scrolls… at level 35."
+            "next_line": "The next reward is Keeper of the Ancient Scrolls and Very Long Role Names, at level 35."
           },
           {
             "id": "600000000000000020",
@@ -2619,7 +2561,7 @@
             "into": 1720,
             "needed": 4780,
             "progress_label": "Level 26 to 27",
-            "next_line": "Next reward: Keeper of the Ancient Scrolls… at level 35."
+            "next_line": "The next reward is Keeper of the Ancient Scrolls and Very Long Role Names, at level 35."
           },
           {
             "id": "600000000000000021",
@@ -2633,7 +2575,7 @@
             "into": 2817,
             "needed": 4475,
             "progress_label": "Level 25 to 26",
-            "next_line": "Next reward: Keeper of the Ancient Scrolls… at level 35."
+            "next_line": "The next reward is Keeper of the Ancient Scrolls and Very Long Role Names, at level 35."
           },
           {
             "id": "600000000000000022",
@@ -2647,7 +2589,7 @@
             "into": 3944,
             "needed": 4180,
             "progress_label": "Level 24 to 25",
-            "next_line": "Next reward: Keeper of the Ancient Scrolls… at level 35."
+            "next_line": "The next reward is Keeper of the Ancient Scrolls and Very Long Role Names, at level 35."
           },
           {
             "id": "600000000000000023",
@@ -2661,7 +2603,7 @@
             "into": 1105,
             "needed": 4180,
             "progress_label": "Level 24 to 25",
-            "next_line": "Next reward: Keeper of the Ancient Scrolls… at level 35."
+            "next_line": "The next reward is Keeper of the Ancient Scrolls and Very Long Role Names, at level 35."
           },
           {
             "id": "600000000000000024",
@@ -2675,7 +2617,7 @@
             "into": 2262,
             "needed": 3895,
             "progress_label": "Level 23 to 24",
-            "next_line": "Next reward: Keeper of the Ancient Scrolls… at level 35."
+            "next_line": "The next reward is Keeper of the Ancient Scrolls and Very Long Role Names, at level 35."
           },
           {
             "id": "600000000000000025",
@@ -2689,7 +2631,7 @@
             "into": 3425,
             "needed": 3620,
             "progress_label": "Level 22 to 23",
-            "next_line": "Next reward: Keeper of the Ancient Scrolls… at level 35."
+            "next_line": "The next reward is Keeper of the Ancient Scrolls and Very Long Role Names, at level 35."
           },
           {
             "id": "300000000000000001",
@@ -2703,7 +2645,7 @@
             "into": 2200,
             "needed": 3620,
             "progress_label": "Level 22 to 23",
-            "next_line": "Next reward: Keeper of the Ancient Scrolls… at level 35."
+            "next_line": "The next reward is Keeper of the Ancient Scrolls and Very Long Role Names, at level 35."
           },
           {
             "id": "600000000000000026",
@@ -2717,7 +2659,7 @@
             "into": 1140,
             "needed": 3620,
             "progress_label": "Level 22 to 23",
-            "next_line": "Next reward: Keeper of the Ancient Scrolls… at level 35."
+            "next_line": "The next reward is Keeper of the Ancient Scrolls and Very Long Role Names, at level 35."
           },
           {
             "id": "500000000000000002",
@@ -2731,7 +2673,7 @@
             "into": 2274,
             "needed": 3355,
             "progress_label": "Level 21 to 22",
-            "next_line": "Next reward: Keeper of the Ancient Scrolls… at level 35."
+            "next_line": "The next reward is Keeper of the Ancient Scrolls and Very Long Role Names, at level 35."
           },
           {
             "id": "600000000000000027",
@@ -2745,7 +2687,7 @@
             "into": 2274,
             "needed": 3355,
             "progress_label": "Level 21 to 22",
-            "next_line": "Next reward: Keeper of the Ancient Scrolls… at level 35."
+            "next_line": "The next reward is Keeper of the Ancient Scrolls and Very Long Role Names, at level 35."
           },
           {
             "id": "600000000000000028",
@@ -2759,7 +2701,7 @@
             "into": 298,
             "needed": 3355,
             "progress_label": "Level 21 to 22",
-            "next_line": "Next reward: Keeper of the Ancient Scrolls… at level 35."
+            "next_line": "The next reward is Keeper of the Ancient Scrolls and Very Long Role Names, at level 35."
           }
         ],
         "total": 340
@@ -2773,14 +2715,9 @@
       "value": {
         "can_edit": true,
         "full": false,
-        "rewardMode": "stack",
+        "replace": false,
         "can_recheck": true,
-        "recheck_line": "Moved the bot's role or changed a reward role? Check everyone's reward roles again.",
-        "was": {
-          "rewards": {
-            "rewardMode": "stack"
-          }
-        }
+        "recheck_line": "Moved the bot's role or changed a reward role? Check everyone's reward roles again."
       }
     },
     {
@@ -2792,7 +2729,7 @@
         "members": 340,
         "active_week": 290,
         "left_kept": 12,
-        "reset_line": "352 members have XP now. That counts 12 who left the server.",
+        "reset_line": "340 members have XP, and 12 people who left keep theirs.",
         "can_reset": true
       }
     },
@@ -2818,7 +2755,7 @@
           "200000000000000003"
         ],
         "ignoredRoles": [],
-        "channels_line": "XP counts only in channels the bot is in. To count every message, the bot's owner picks All channels on the bot's page.",
+        "channels_line": "XP counts only in channels the bot is in. To count every message, pick All channels on the bot's page (only the bot's owner can).",
         "was": {
           "earning": {
             "xpMin": 15,
@@ -2879,7 +2816,7 @@
             "into": 1464,
             "needed": 3100,
             "progress_label": "Level 20 to 21",
-            "next_line": "Next reward: Keeper of the Ancient Scrolls… at level 35."
+            "next_line": "The next reward is Keeper of the Ancient Scrolls and Very Long Role Names, at level 35."
           },
           {
             "id": "600000000000000030",
@@ -2893,7 +2830,7 @@
             "into": 2612,
             "needed": 2855,
             "progress_label": "Level 19 to 20",
-            "next_line": "Next reward: Veteran at level 20."
+            "next_line": "The next reward is Veteran, at level 20."
           },
           {
             "id": "600000000000000031",
@@ -2907,7 +2844,7 @@
             "into": 1024,
             "needed": 2855,
             "progress_label": "Level 19 to 20",
-            "next_line": "Next reward: Veteran at level 20."
+            "next_line": "The next reward is Veteran, at level 20."
           },
           {
             "id": "600000000000000032",
@@ -2921,7 +2858,7 @@
             "into": 2072,
             "needed": 2620,
             "progress_label": "Level 18 to 19",
-            "next_line": "Next reward: Veteran at level 20."
+            "next_line": "The next reward is Veteran, at level 20."
           },
           {
             "id": "600000000000000033",
@@ -2935,7 +2872,7 @@
             "into": 701,
             "needed": 2620,
             "progress_label": "Level 18 to 19",
-            "next_line": "Next reward: Veteran at level 20."
+            "next_line": "The next reward is Veteran, at level 20."
           },
           {
             "id": "600000000000000034",
@@ -2949,7 +2886,7 @@
             "into": 1821,
             "needed": 2395,
             "progress_label": "Level 17 to 18",
-            "next_line": "Next reward: Veteran at level 20."
+            "next_line": "The next reward is Veteran, at level 20."
           },
           {
             "id": "600000000000000035",
@@ -2963,7 +2900,7 @@
             "into": 541,
             "needed": 2395,
             "progress_label": "Level 17 to 18",
-            "next_line": "Next reward: Veteran at level 20."
+            "next_line": "The next reward is Veteran, at level 20."
           },
           {
             "id": "500000000000000003",
@@ -2977,7 +2914,7 @@
             "into": 1621,
             "needed": 2180,
             "progress_label": "Level 16 to 17",
-            "next_line": "Next reward: Veteran at level 20."
+            "next_line": "The next reward is Veteran, at level 20."
           },
           {
             "id": "600000000000000036",
@@ -2991,7 +2928,7 @@
             "into": 1621,
             "needed": 2180,
             "progress_label": "Level 16 to 17",
-            "next_line": "Next reward: Veteran at level 20."
+            "next_line": "The next reward is Veteran, at level 20."
           },
           {
             "id": "600000000000000037",
@@ -3005,7 +2942,7 @@
             "into": 503,
             "needed": 2180,
             "progress_label": "Level 16 to 17",
-            "next_line": "Next reward: Veteran at level 20."
+            "next_line": "The next reward is Veteran, at level 20."
           },
           {
             "id": "600000000000000038",
@@ -3019,7 +2956,7 @@
             "into": 1530,
             "needed": 1975,
             "progress_label": "Level 15 to 16",
-            "next_line": "Next reward: Veteran at level 20."
+            "next_line": "The next reward is Veteran, at level 20."
           },
           {
             "id": "600000000000000039",
@@ -3033,7 +2970,7 @@
             "into": 649,
             "needed": 1975,
             "progress_label": "Level 15 to 16",
-            "next_line": "Next reward: Veteran at level 20."
+            "next_line": "The next reward is Veteran, at level 20."
           },
           {
             "id": "600000000000000040",
@@ -3047,7 +2984,7 @@
             "into": 1515,
             "needed": 1780,
             "progress_label": "Level 14 to 15",
-            "next_line": "Next reward: Veteran at level 20."
+            "next_line": "The next reward is Veteran, at level 20."
           },
           {
             "id": "600000000000000041",
@@ -3061,7 +2998,7 @@
             "into": 757,
             "needed": 1780,
             "progress_label": "Level 14 to 15",
-            "next_line": "Next reward: Veteran at level 20."
+            "next_line": "The next reward is Veteran, at level 20."
           },
           {
             "id": "600000000000000042",
@@ -3075,7 +3012,7 @@
             "into": 1552,
             "needed": 1595,
             "progress_label": "Level 13 to 14",
-            "next_line": "Next reward: Veteran at level 20."
+            "next_line": "The next reward is Veteran, at level 20."
           },
           {
             "id": "600000000000000043",
@@ -3089,7 +3026,7 @@
             "into": 899,
             "needed": 1595,
             "progress_label": "Level 13 to 14",
-            "next_line": "Next reward: Veteran at level 20."
+            "next_line": "The next reward is Veteran, at level 20."
           },
           {
             "id": "600000000000000044",
@@ -3103,7 +3040,7 @@
             "into": 295,
             "needed": 1595,
             "progress_label": "Level 13 to 14",
-            "next_line": "Next reward: Veteran at level 20."
+            "next_line": "The next reward is Veteran, at level 20."
           },
           {
             "id": "500000000000000004",
@@ -3117,7 +3054,7 @@
             "into": 1057,
             "needed": 1420,
             "progress_label": "Level 12 to 13",
-            "next_line": "Next reward: Veteran at level 20."
+            "next_line": "The next reward is Veteran, at level 20."
           },
           {
             "id": "600000000000000045",
@@ -3131,7 +3068,7 @@
             "into": 1057,
             "needed": 1420,
             "progress_label": "Level 12 to 13",
-            "next_line": "Next reward: Veteran at level 20."
+            "next_line": "The next reward is Veteran, at level 20."
           },
           {
             "id": "600000000000000046",
@@ -3145,7 +3082,7 @@
             "into": 538,
             "needed": 1420,
             "progress_label": "Level 12 to 13",
-            "next_line": "Next reward: Veteran at level 20."
+            "next_line": "The next reward is Veteran, at level 20."
           },
           {
             "id": "600000000000000047",
@@ -3159,7 +3096,7 @@
             "into": 57,
             "needed": 1420,
             "progress_label": "Level 12 to 13",
-            "next_line": "Next reward: Veteran at level 20."
+            "next_line": "The next reward is Veteran, at level 20."
           },
           {
             "id": "600000000000000048",
@@ -3173,7 +3110,7 @@
             "into": 769,
             "needed": 1255,
             "progress_label": "Level 11 to 12",
-            "next_line": "Next reward: Veteran at level 20."
+            "next_line": "The next reward is Veteran, at level 20."
           },
           {
             "id": "600000000000000049",
@@ -3187,7 +3124,7 @@
             "into": 357,
             "needed": 1255,
             "progress_label": "Level 11 to 12",
-            "next_line": "Next reward: Veteran at level 20."
+            "next_line": "The next reward is Veteran, at level 20."
           },
           {
             "id": "600000000000000050",
@@ -3201,7 +3138,7 @@
             "into": 979,
             "needed": 1100,
             "progress_label": "Level 10 to 11",
-            "next_line": "Next reward: Veteran at level 20."
+            "next_line": "The next reward is Veteran, at level 20."
           },
           {
             "id": "600000000000000051",
@@ -3215,7 +3152,7 @@
             "into": 627,
             "needed": 1100,
             "progress_label": "Level 10 to 11",
-            "next_line": "Next reward: Veteran at level 20."
+            "next_line": "The next reward is Veteran, at level 20."
           }
         ],
         "total": 340
@@ -3243,7 +3180,7 @@
             "into": 1720,
             "needed": 4780,
             "progress_label": "Level 26 to 27",
-            "next_line": "Next reward: Keeper of the Ancient Scrolls… at level 35."
+            "next_line": "The next reward is Keeper of the Ancient Scrolls and Very Long Role Names, at level 35."
           },
           {
             "id": "600000000000000040",
@@ -3257,7 +3194,7 @@
             "into": 1515,
             "needed": 1780,
             "progress_label": "Level 14 to 15",
-            "next_line": "Next reward: Veteran at level 20."
+            "next_line": "The next reward is Veteran, at level 20."
           },
           {
             "id": "600000000000000060",
@@ -3271,7 +3208,7 @@
             "into": 645,
             "needed": 695,
             "progress_label": "Level 7 to 8",
-            "next_line": "Next reward: Active at level 10."
+            "next_line": "The next reward is Active, at level 10."
           },
           {
             "id": "600000000000000080",
@@ -3285,7 +3222,7 @@
             "into": 238,
             "needed": 295,
             "progress_label": "Level 3 to 4",
-            "next_line": "Next reward: Regular at level 5."
+            "next_line": "The next reward is Regular, at level 5."
           },
           {
             "id": "600000000000000100",
@@ -3299,7 +3236,7 @@
             "into": 73,
             "needed": 155,
             "progress_label": "Level 1 to 2",
-            "next_line": "Next reward: Regular at level 5."
+            "next_line": "The next reward is Regular, at level 5."
           },
           {
             "id": "600000000000000120",
@@ -3313,7 +3250,7 @@
             "into": 13,
             "needed": 155,
             "progress_label": "Level 1 to 2",
-            "next_line": "Next reward: Regular at level 5."
+            "next_line": "The next reward is Regular, at level 5."
           },
           {
             "id": "600000000000000220",
@@ -3327,7 +3264,7 @@
             "into": 89,
             "needed": 100,
             "progress_label": "Level 0 to 1",
-            "next_line": "Next reward: Newcomer at level 1."
+            "next_line": "The next reward is Newcomer, at level 1."
           },
           {
             "id": "600000000000000280",
@@ -3341,7 +3278,7 @@
             "into": 78,
             "needed": 100,
             "progress_label": "Level 0 to 1",
-            "next_line": "Next reward: Newcomer at level 1."
+            "next_line": "The next reward is Newcomer, at level 1."
           },
           {
             "id": "600000000000000180",
@@ -3355,7 +3292,7 @@
             "into": 65,
             "needed": 100,
             "progress_label": "Level 0 to 1",
-            "next_line": "Next reward: Newcomer at level 1."
+            "next_line": "The next reward is Newcomer, at level 1."
           },
           {
             "id": "600000000000000240",
@@ -3369,7 +3306,7 @@
             "into": 53,
             "needed": 100,
             "progress_label": "Level 0 to 1",
-            "next_line": "Next reward: Newcomer at level 1."
+            "next_line": "The next reward is Newcomer, at level 1."
           },
           {
             "id": "600000000000000140",
@@ -3383,7 +3320,7 @@
             "into": 48,
             "needed": 100,
             "progress_label": "Level 0 to 1",
-            "next_line": "Next reward: Newcomer at level 1."
+            "next_line": "The next reward is Newcomer, at level 1."
           },
           {
             "id": "600000000000000300",
@@ -3397,7 +3334,7 @@
             "into": 42,
             "needed": 100,
             "progress_label": "Level 0 to 1",
-            "next_line": "Next reward: Newcomer at level 1."
+            "next_line": "The next reward is Newcomer, at level 1."
           },
           {
             "id": "600000000000000200",
@@ -3411,7 +3348,7 @@
             "into": 28,
             "needed": 100,
             "progress_label": "Level 0 to 1",
-            "next_line": "Next reward: Newcomer at level 1."
+            "next_line": "The next reward is Newcomer, at level 1."
           },
           {
             "id": "600000000000000260",
@@ -3425,7 +3362,7 @@
             "into": 17,
             "needed": 100,
             "progress_label": "Level 0 to 1",
-            "next_line": "Next reward: Newcomer at level 1."
+            "next_line": "The next reward is Newcomer, at level 1."
           },
           {
             "id": "600000000000000160",
@@ -3439,7 +3376,7 @@
             "into": 15,
             "needed": 100,
             "progress_label": "Level 0 to 1",
-            "next_line": "Next reward: Newcomer at level 1."
+            "next_line": "The next reward is Newcomer, at level 1."
           },
           {
             "id": "600000000000000320",
@@ -3453,7 +3390,7 @@
             "into": 15,
             "needed": 100,
             "progress_label": "Level 0 to 1",
-            "next_line": "Next reward: Newcomer at level 1."
+            "next_line": "The next reward is Newcomer, at level 1."
           }
         ],
         "total": 16
@@ -3466,7 +3403,7 @@
         "view": "member"
       },
       "value": {
-        "last_at": 1795036628801
+        "last_at": 1795037830606
       }
     },
     {
@@ -3476,7 +3413,7 @@
         "view": "member"
       },
       "value": {
-        "last_at": 1795036620882
+        "last_at": 1795037822687
       }
     },
     {
@@ -3494,7 +3431,7 @@
         "view": "member"
       },
       "value": {
-        "last_at": 1795036605044
+        "last_at": 1795037806849
       }
     },
     {
@@ -3504,7 +3441,7 @@
         "view": "member"
       },
       "value": {
-        "last_at": 1795036597125
+        "last_at": 1795037798930
       }
     },
     {
@@ -3514,7 +3451,7 @@
         "view": "member"
       },
       "value": {
-        "last_at": 1795036589206
+        "last_at": 1795037791011
       }
     },
     {
@@ -3524,7 +3461,7 @@
         "view": "member"
       },
       "value": {
-        "last_at": 1795036581287
+        "last_at": 1795037783092
       }
     },
     {
@@ -3534,7 +3471,7 @@
         "view": "member"
       },
       "value": {
-        "last_at": 1795036573368
+        "last_at": 1795037775173
       }
     },
     {
@@ -3544,7 +3481,7 @@
         "view": "member"
       },
       "value": {
-        "last_at": 1795036565449
+        "last_at": 1795037767254
       }
     },
     {
@@ -3554,7 +3491,7 @@
         "view": "member"
       },
       "value": {
-        "last_at": 1795036557530
+        "last_at": 1795037759335
       }
     },
     {
@@ -3564,7 +3501,7 @@
         "view": "member"
       },
       "value": {
-        "last_at": 1795036549611
+        "last_at": 1795037751416
       }
     },
     {
@@ -3574,7 +3511,7 @@
         "view": "member"
       },
       "value": {
-        "last_at": 1795036668396
+        "last_at": 1795037870201
       }
     },
     {
@@ -3592,7 +3529,7 @@
         "view": "member"
       },
       "value": {
-        "last_at": 1795036533773
+        "last_at": 1795037735578
       }
     },
     {
@@ -3602,7 +3539,7 @@
         "view": "member"
       },
       "value": {
-        "last_at": 1795036525854
+        "last_at": 1795037727659
       }
     },
     {
@@ -3612,7 +3549,7 @@
         "view": "member"
       },
       "value": {
-        "last_at": 1795036517935
+        "last_at": 1795037719740
       }
     },
     {
@@ -3622,7 +3559,7 @@
         "view": "member"
       },
       "value": {
-        "last_at": 1795036510016
+        "last_at": 1795037711821
       }
     },
     {
@@ -3642,7 +3579,7 @@
         "view": "member"
       },
       "value": {
-        "last_at": 1795036494178
+        "last_at": 1795037695983
       }
     },
     {
@@ -3652,7 +3589,7 @@
         "view": "member"
       },
       "value": {
-        "last_at": 1795036486259
+        "last_at": 1795037688064
       }
     },
     {
@@ -3662,7 +3599,7 @@
         "view": "member"
       },
       "value": {
-        "last_at": 1795036504234
+        "last_at": 1795037706039
       }
     },
     {
@@ -3672,7 +3609,7 @@
         "view": "member"
       },
       "value": {
-        "last_at": 1795036478340
+        "last_at": 1795037680145
       }
     },
     {
@@ -3682,7 +3619,7 @@
         "view": "member"
       },
       "value": {
-        "last_at": 1795036660477
+        "last_at": 1795037862282
       }
     },
     {
@@ -3700,7 +3637,7 @@
         "view": "member"
       },
       "value": {
-        "last_at": 1795036462502
+        "last_at": 1795037664307
       }
     },
     {
@@ -3710,7 +3647,7 @@
         "view": "member"
       },
       "value": {
-        "last_at": 1795036454583
+        "last_at": 1795037656388
       }
     },
     {
@@ -3720,7 +3657,7 @@
         "view": "member"
       },
       "value": {
-        "last_at": 1795036446664
+        "last_at": 1795037648469
       }
     },
     {
@@ -3730,7 +3667,7 @@
         "view": "member"
       },
       "value": {
-        "last_at": 1795036438745
+        "last_at": 1795037640550
       }
     },
     {
@@ -3740,7 +3677,7 @@
         "view": "member"
       },
       "value": {
-        "last_at": 1795036430826
+        "last_at": 1795037632631
       }
     },
     {
@@ -3750,7 +3687,7 @@
         "view": "member"
       },
       "value": {
-        "last_at": 1795036422907
+        "last_at": 1795037624712
       }
     },
     {
@@ -3760,7 +3697,7 @@
         "view": "member"
       },
       "value": {
-        "last_at": 1795036414988
+        "last_at": 1795037616793
       }
     },
     {
@@ -3770,7 +3707,7 @@
         "view": "member"
       },
       "value": {
-        "last_at": 1795036407069
+        "last_at": 1795037608874
       }
     },
     {
@@ -3780,7 +3717,7 @@
         "view": "member"
       },
       "value": {
-        "last_at": 1795036652558
+        "last_at": 1795037854363
       }
     },
     {
@@ -3798,7 +3735,7 @@
         "view": "member"
       },
       "value": {
-        "last_at": 1795036391231
+        "last_at": 1795037593036
       }
     },
     {
@@ -3808,7 +3745,7 @@
         "view": "member"
       },
       "value": {
-        "last_at": 1795036383312
+        "last_at": 1795037585117
       }
     },
     {
@@ -3818,7 +3755,7 @@
         "view": "member"
       },
       "value": {
-        "last_at": 1795036375393
+        "last_at": 1795037577198
       }
     },
     {
@@ -3828,7 +3765,7 @@
         "view": "member"
       },
       "value": {
-        "last_at": 1795036367474
+        "last_at": 1795037569279
       }
     },
     {
@@ -3838,7 +3775,7 @@
         "view": "member"
       },
       "value": {
-        "last_at": 1795036359555
+        "last_at": 1795037561360
       }
     },
     {
@@ -3848,7 +3785,7 @@
         "view": "member"
       },
       "value": {
-        "last_at": 1795036351636
+        "last_at": 1795037553441
       }
     },
     {
@@ -3858,7 +3795,7 @@
         "view": "member"
       },
       "value": {
-        "last_at": 1795036343717
+        "last_at": 1795037545522
       }
     },
     {
@@ -3868,7 +3805,7 @@
         "view": "member"
       },
       "value": {
-        "last_at": 1795036335798
+        "last_at": 1795037537603
       }
     },
     {
@@ -3878,7 +3815,7 @@
         "view": "member"
       },
       "value": {
-        "last_at": 1795036644639
+        "last_at": 1795037846444
       }
     },
     {
@@ -3906,7 +3843,7 @@
         "view": "member"
       },
       "value": {
-        "last_at": 1795036312041
+        "last_at": 1795037513846
       }
     },
     {
@@ -3916,7 +3853,7 @@
         "view": "member"
       },
       "value": {
-        "last_at": 1795036304122
+        "last_at": 1795037505927
       }
     },
     {
@@ -3926,7 +3863,7 @@
         "view": "member"
       },
       "value": {
-        "last_at": 1795036296203
+        "last_at": 1795037498008
       }
     },
     {
@@ -3936,7 +3873,7 @@
         "view": "member"
       },
       "value": {
-        "last_at": 1795036288284
+        "last_at": 1795037490089
       }
     },
     {
@@ -3946,7 +3883,7 @@
         "view": "member"
       },
       "value": {
-        "last_at": 1795036280365
+        "last_at": 1795037482170
       }
     },
     {
@@ -3956,7 +3893,7 @@
         "view": "member"
       },
       "value": {
-        "last_at": 1795036209094
+        "last_at": 1795037410899
       }
     },
     {
@@ -3966,7 +3903,7 @@
         "view": "member"
       },
       "value": {
-        "last_at": 1795036050714
+        "last_at": 1795037252519
       }
     },
     {
@@ -3976,7 +3913,7 @@
         "view": "member"
       },
       "value": {
-        "last_at": 1795035892334
+        "last_at": 1795037094139
       }
     },
     {
@@ -3986,7 +3923,7 @@
         "view": "member"
       },
       "value": {
-        "last_at": 1795035733954
+        "last_at": 1795036935759
       }
     },
     {
@@ -3996,7 +3933,7 @@
         "view": "member"
       },
       "value": {
-        "last_at": 1795034942054
+        "last_at": 1795036143859
       }
     },
     {
@@ -4006,7 +3943,7 @@
         "view": "member"
       },
       "value": {
-        "last_at": 1795034466914
+        "last_at": 1795035668719
       }
     },
     {
@@ -4024,7 +3961,7 @@
         "view": "member"
       },
       "value": {
-        "last_at": 1795034783674
+        "last_at": 1795035985479
       }
     },
     {
@@ -4034,7 +3971,7 @@
         "view": "member"
       },
       "value": {
-        "last_at": 1795035575574
+        "last_at": 1795036777379
       }
     },
     {
@@ -4044,7 +3981,7 @@
         "view": "member"
       },
       "value": {
-        "last_at": 1795034308534
+        "last_at": 1795035510339
       }
     },
     {
@@ -4054,7 +3991,7 @@
         "view": "member"
       },
       "value": {
-        "last_at": 1795035100434
+        "last_at": 1795036302239
       }
     },
     {
@@ -4064,7 +4001,7 @@
         "view": "member"
       },
       "value": {
-        "last_at": 1795034625294
+        "last_at": 1795035827099
       }
     },
     {
@@ -4074,7 +4011,7 @@
         "view": "member"
       },
       "value": {
-        "last_at": 1795035417194
+        "last_at": 1795036618999
       }
     },
     {
@@ -4084,7 +4021,7 @@
         "view": "member"
       },
       "value": {
-        "last_at": 1795034150154
+        "last_at": 1795035351959
       }
     }
   ],
@@ -4136,17 +4073,17 @@
     {
       "method": "leveling_reward",
       "args": {
-        "action": "change",
         "level": 10,
-        "leveling_role": "400000000000000019"
+        "leveling_role": "400000000000000019",
+        "what": "change"
       },
       "done": "Level 10 gives Chatterbox now. Members past it are updated at about 20 roles a minute. The bot's role must stay above it in Server Settings > Roles."
     },
     {
       "method": "leveling_reward",
       "args": {
-        "action": "remove",
-        "level": 1
+        "level": 1,
+        "what": "remove"
       },
       "done": "Level 1 gives no role now. Members past it are updated at about 20 roles a minute."
     },
@@ -4207,13 +4144,10 @@
     {
       "method": "leveling_settings",
       "args": {
-        "rewardMode": "replace",
-        "was": {
-          "rewardMode": "stack"
-        },
+        "replace": true,
         "what": "rewards"
       },
-      "done": "Saved. Members' reward roles are updated at about 20 role changes a minute."
+      "done": "Members keep only their highest reward role. Their reward roles are updated at about 20 role changes a minute."
     },
     {
       "method": "leveling_settings",
