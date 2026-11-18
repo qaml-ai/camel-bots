@@ -224,14 +224,14 @@ export async function changeItem(h: Here, presser: string, item: Item, change: I
   if (change.tell && !item.tell_staff && !h.s.requestChannel && !h.s.logChannel && !(REQUEST_TICKET_TYPE && h.core.module("tickets"))) {
     return "Pick a request or log channel in /settings first, so I can tell staff.";
   }
-  const set = (column: string, value: string | number | null) => h.ctx.sql.exec(`update economy_items set ${column} = ? where guild_id = ? and id = ?`, value, h.guild, item.id);
-  if (change.role === null) await h.ctx.sql.exec("update economy_items set role_id = null, role_name = '', duration_ms = null where guild_id = ? and id = ?", h.guild, item.id);
-  else if (change.role) await h.ctx.sql.exec("update economy_items set role_id = ?, role_name = ? where guild_id = ? and id = ?", change.role.id, await change.role.name(), h.guild, item.id);
-  if (change.durationMs !== undefined && change.role !== null) await set("duration_ms", change.durationMs);
-  if (change.stock !== undefined) await set("stock", change.stock);
-  if (change.needsRole !== undefined) await set("needs_role", change.needsRole);
-  if (change.tell !== undefined) await set("tell_staff", change.tell ? 1 : 0);
-  if (change.hidden !== undefined) await set("hidden", change.hidden ? 1 : 0);
+  const { guild } = h, id = item.id, sql = h.ctx.sql;
+  if (change.role === null) await sql.exec("update economy_items set role_id = null, role_name = '', duration_ms = null where guild_id = ? and id = ?", guild, id);
+  else if (change.role) await sql.exec("update economy_items set role_id = ?, role_name = ? where guild_id = ? and id = ?", change.role.id, await change.role.name(), guild, id);
+  if (change.durationMs !== undefined && change.role !== null) await sql.exec("update economy_items set duration_ms = ? where guild_id = ? and id = ?", change.durationMs, guild, id);
+  if (change.stock !== undefined) await sql.exec("update economy_items set stock = ? where guild_id = ? and id = ?", change.stock, guild, id);
+  if (change.needsRole !== undefined) await sql.exec("update economy_items set needs_role = ? where guild_id = ? and id = ?", change.needsRole, guild, id);
+  if (change.tell !== undefined) await sql.exec("update economy_items set tell_staff = ? where guild_id = ? and id = ?", change.tell ? 1 : 0, guild, id);
+  if (change.hidden !== undefined) await sql.exec("update economy_items set hidden = ? where guild_id = ? and id = ?", change.hidden ? 1 : 0, guild, id);
   return "";
 }
 

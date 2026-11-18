@@ -6,7 +6,7 @@ import type { Ctx, JsonSchema } from "camel-bots";
 import { fillTemplate, fitText, formatNumber, zoneOffset, type ModuleUi, type PageCaller } from "../core/index.ts";
 import { PAGE } from "./copy.ts";
 import { DAY, cmd, here, inWords, type Here } from "./format.ts";
-import { boostOn, multiplierNow, type EconomyCore, type SETTINGS, type Values } from "./settings.ts";
+import { SETTINGS, boostOn, multiplierNow, type EconomyCore, type Values } from "./settings.ts";
 import { getItem, inventory, listItems, listJobs, listPay, shopRoles, wallet, type Item } from "./store.ts";
 import { READY_MS, STREAK_MS } from "./daily.ts";
 import { MAX_JOBS } from "./work.ts";
@@ -185,6 +185,9 @@ function whyWords(s: Values, no: WhyNot, named: (role: string) => string): strin
   switch (no.why) {
     case "frozen": return PAGE.why.frozen;
     case "gone": return PAGE.why.gone;
+    case "powers": return PAGE.why.powers;
+    case "staffRole": return PAGE.why.staffRole;
+    case "above": return PAGE.why.above;
     case "soldOut": return PAGE.why.soldOut;
     case "onlyFor": return PAGE.why.onlyFor(named(no.role));
     case "have": return PAGE.why.have;
@@ -258,8 +261,8 @@ const SHOWN = ["currencyName", "currencyEmoji", "dailyAmount", "streakBonus", "s
   "logChannel", "requestChannel", "staffSelfEdit"] as const;
 type Shown = typeof SHOWN[number];
 /** The settings whose Fields are pickers or durations: the page names them `economy_<key>` (a Field's name is one type in every page of a bot). */
-const PICKED: ReadonlySet<Shown> = new Set(["workCooldown", "chatCooldown", "noCoinChannels", "casinoChannels", "minAccountAge", "newMemberWait", "logChannel", "requestChannel"]);
-const fieldName = (key: Shown) => (PICKED.has(key) ? `economy_${key}` : key);
+const PICKED: readonly Shown[] = ["workCooldown", "chatCooldown", "noCoinChannels", "casinoChannels", "minAccountAge", "newMemberWait", "logChannel", "requestChannel"];
+const fieldName = (key: Shown) => (PICKED.includes(key) ? `economy_${key}` : key);
 
 /** The server's money over the last `days` days, by day: earned (routine pay, prizes, rewards), spent in the shop, lost at the casino. */
 async function moneyDays(h: Here, days: number) {
@@ -267,9 +270,9 @@ async function moneyDays(h: Here, days: number) {
   const routine = await h.ctx.sql.query<{ day: number; earned: number; lost: number }>(
     "select day, sum(daily + pay + work + chat + prizes) as earned, sum(wagered - won) as lost from economy_days where guild_id = ? and day > ? group by day", h.guild, since);
   const logged = await h.ctx.sql.query<{ day: number; reward: number; spent: number }>(
-    `select cast((at + ?) / ${DAY} as integer) as day, sum(case when kind = 'reward' then delta else 0 end) as reward,
+    `select cast((at + ?) / ? as integer) as day, sum(case when kind = 'reward' then delta else 0 end) as reward,
        sum(case when kind = 'bought' then -delta when kind = 'refund' then -delta else 0 end) as spent
-     from economy_log where guild_id = ? and at >= ? and kind in ('reward', 'bought', 'refund') group by 1`, offset, h.guild, (since + 1) * DAY - offset);
+     from economy_log where guild_id = ? and at >= ? and kind in ('reward', 'bought', 'refund') group by 1`, offset, DAY, h.guild, (since + 1) * DAY - offset);
   const byDay = new Map<number, { earned: number; spent: number; lost: number }>();
   for (let day = since + 1; day <= h.day; day++) byDay.set(day, { earned: 0, spent: 0, lost: 0 });
   for (const row of routine) { const one = byDay.get(row.day); if (one) { one.earned += row.earned; one.lost += row.lost; } }
@@ -353,10 +356,15 @@ async function overview(args: Args, who: PageCaller, ctx: Ctx, core: EconomyCore
 /** What an item is, for staff: its role and how long, a request, or a collectible. */
 const givesLine = (item: Item) => (item.role_id ? `${roleWords(item.role_name)} ${item.duration_ms ? `for ${inWords(item.duration_ms)}` : PAGE.forGood}` : item.tell_staff ? PAGE.tellsStaff : PAGE.collectible);
 
-/** roleProblem's words for an item's role, fit for the page ("" when it is fine, or the role couldn't be checked). */
+/**
+ * roleProblem's words for an item's role, fit for the page ("" when it is fine, or the role couldn't be checked): what
+ * keeps it from being sold or given now (#785's checks, and the bot's role). Asked as the server's owner would be, so the
+ * line is about the role, not about whose highest role is above it: that check is the one who picks it (changeItem).
+ */
 async function roleLine(h: Here, item: Item): Promise<string> {
   if (!item.role_id) return "";
-  return pageWords(await roleProblem(h, item.role_id).catch(() => ""));
+  const owner = (await h.ctx.discord.getServer(h.guild).catch(() => null))?.owner;
+  return owner ? pageWords(await roleProblem(h, owner, item.role_id).catch(() => "")) : "";
 }
 
 async function records(args: Args, who: PageCaller, ctx: Ctx, core: EconomyCore) {
@@ -365,13 +373,15 @@ async function records(args: Args, who: PageCaller, ctx: Ctx, core: EconomyCore)
   if (view === "history") return logRows(h, idArg(args.member, who), limit, offset);
   if (view === "members") {
     const show = choice(args.show, ["all", "frozen"] as const, who, "all"), q = search(args, who);
-    const where = "guild_id = ? and (? = 'all' or frozen = 1) and (? = '' or user_id = ? or name like ? escape '\\' collate nocase)";
+    // The same filter in both: this server, Frozen coins or everyone, and the search as a name or an exact id.
     const bound = [guild, show, q, q, like(q)];
     const found = await ctx.sql.query<{ user_id: string; name: string; balance: number; earned: number; streak: number; last_at: number }>(
       `select user_id, name, balance, earned, streak, max(daily_at, work_at, chat_at, game_at,
          coalesce((select max(at) from (select at from economy_log l where l.guild_id = m.guild_id and l.user_id = m.user_id and l.kind in ('bought', 'used', 'sent') order by id desc limit 1)), 0)) as last_at
-       from economy_members m where ${where} order by balance desc, user_id limit ? offset ?`, ...bound, limit, offset);
-    const [count] = await ctx.sql.query<{ n: number }>(`select count(*) as n from economy_members where ${where}`, ...bound);
+       from economy_members m where guild_id = ? and (? = 'all' or frozen = 1) and (? = '' or user_id = ? or name like ? escape '\\' collate nocase)
+       order by balance desc, user_id limit ? offset ?`, ...bound, limit, offset);
+    const [count] = await ctx.sql.query<{ n: number }>(
+      "select count(*) as n from economy_members where guild_id = ? and (? = 'all' or frozen = 1) and (? = '' or user_id = ? or name like ? escape '\\' collate nocase)", ...bound);
     return {
       rows: found.map(row => ({
         id: row.user_id, user_id: row.user_id, name: nameOr(row.name, "A member"), balance_line: cash(s, row.balance), earned_line: cash(s, row.earned), streak: row.streak,
@@ -386,7 +396,9 @@ async function records(args: Args, who: PageCaller, ctx: Ctx, core: EconomyCore)
       `select r.id, r.user_id, r.channel, r.message_id, r.ticket, r.at, m.name, i.name as item, d.name as done
        from economy_requests r left join economy_members m on m.guild_id = r.guild_id and m.user_id = r.user_id
          left join economy_items i on i.guild_id = r.guild_id and i.id = r.item_id left join economy_members d on d.guild_id = r.guild_id and d.user_id = r.done_by
-       where r.guild_id = ? and r.status = ? order by ${status === "open" ? "r.id" : "r.done_at desc, r.id desc"} limit ? offset ?`, guild, status, limit, offset);
+       where r.guild_id = ? and r.status = ?
+       order by case when r.status = 'open' then 0 else -coalesce(r.done_at, 0) end, case when r.status = 'open' then r.id else -r.id end
+       limit ? offset ?`, guild, status, limit, offset);
     const [count] = await ctx.sql.query<{ n: number }>("select count(*) as n from economy_requests where guild_id = ? and status = ?", guild, status);
     return {
       rows: found.map(row => ({
@@ -451,7 +463,7 @@ async function item(args: Args, who: PageCaller, ctx: Ctx, core: EconomyCore) {
     if (!held.tell_staff) who.refuse(PAGE.notRequest);
     if (((await core.member(h.guild, user))?.timedOutUntil ?? 0) > h.now) who.refuse(PAGE.timedOut);
     const used = await useItem(h, who.user, id);
-    if (!used.ok) who.refuse(used.why === "none" ? PAGE.noItem : used.why === "untold" ? PAGE.untold : pageWords(used.text) || PAGE.ticketNo);
+    if (!used.ok) who.refuse(used.why === "refused" ? pageWords(used.text) || PAGE.ticketNo : used.why === "none" ? PAGE.noItem : PAGE.untold);
     return { done: used.ticket ? PAGE.usedTicket : PAGE.used };
   }
   const price = rowArg(args.price, who);
@@ -538,7 +550,7 @@ async function shop(args: Args, who: PageCaller, ctx: Ctx, core: EconomyCore) {
       return { done: PAGE.deleted(name) };
     }
     if (typeof args.on !== "boolean") who.refuse(PAGE.reload);
-    await changeItem(h, old, { hidden: !args.on });
+    await changeItem(h, who.user.id, old, { hidden: !args.on });
     return { done: args.on ? PAGE.inShop(name) : PAGE.hidden(name) };
   }
   const name = fitText(textArg(args.name, who).trim(), 60);
@@ -555,7 +567,7 @@ async function shop(args: Args, who: PageCaller, ctx: Ctx, core: EconomyCore) {
   if (!saved.ok) who.refuse(pageWords(saved.text));
   const fresh = (await getItem(ctx, h.guild, saved.id))!;
   // A role kept as it was isn't checked again (the card checks one when it is picked); a new one is.
-  const why = await changeItem(h, fresh, { role, durationMs: length === "none" ? null : Number(length), stock, needsRole: only?.id ?? null, tell: kind === "request" }, false);
+  const why = await changeItem(h, who.user.id, fresh, { role, durationMs: length === "none" ? null : Number(length), stock, needsRole: only?.id ?? null, tell: kind === "request" }, false);
   if (why) who.refuse(pageWords(why));
   return { done: old ? PAGE.saved : PAGE.added(name) };
 }
@@ -619,19 +631,31 @@ async function staff(args: Args, who: PageCaller, ctx: Ctx, core: EconomyCore) {
 }
 
 /**
- * /settings' own check of one value (core.checkSetting, lib/core 6). Typed here until that core is on main; then this
- * is `h.core.checkSetting(key, value)`.
+ * The channels a save picked are this server's, of the kind the setting takes, as /settings' Discord picker offers
+ * them: the page's picker does too, but what a page sends is the page's to choose. One read of the server's channels,
+ * only when a channel was picked.
  */
-type CheckSetting = (key: string, value: unknown) => { ok: true; value: unknown } | { ok: false; words: string } | Promise<{ ok: true; value: unknown } | { ok: false; words: string }>;
-const checkSetting = (core: EconomyCore, key: Shown, value: unknown) => (core as unknown as { checkSetting: CheckSetting }).checkSetting(key, value);
+async function channelsHere(ctx: Ctx, who: PageCaller, changes: ReadonlyArray<[Shown, unknown]>): Promise<void> {
+  const picked = changes.flatMap(([key, value]) => (Array.isArray(value) ? value : typeof value === "string" && SETTINGS[key].kind === "channel" ? [value] : [])
+    .map(id => ({ key, id: String(id) })));
+  if (!picked.length) return;
+  const listed = await ctx.discord.listChannels(who.guild.id).catch(() => null);
+  if (!listed) who.refuse(PAGE.channelsUnchecked);
+  const found = new Map(listed.map(channel => [channel.id, channel.type]));
+  for (const { key, id } of picked) {
+    const type = found.get(id), only = (SETTINGS[key] as { channelTypes?: readonly string[] }).channelTypes;
+    if (!type) who.refuse(PAGE.notHere);
+    if (only && !only.includes(type)) who.refuse(PAGE.textOnly(SETTINGS[key].label));
+  }
+}
 
 /** The forms of the Earning and Settings tabs: a channel Field left empty is sent as nothing, so its form clears it. */
 const FORMS: Readonly<Record<string, readonly Shown[]>> = { channels: ["logChannel", "requestChannel"] };
 
 /**
- * What /settings does with the values the page sent: each checked by /settings' own checks (and the money's name and
- * emoji as /coins manage checks them), then core.setSetting for each. Economy has no settingsChanged, so nothing is
- * called after. A value that doesn't fit refuses the whole save, in /settings' words.
+ * What /settings does with the values the page sent: each checked by /settings' own checks (core.checkSetting, and the
+ * money's name and emoji as /coins manage checks them), then core.setSetting for each. Economy has no settingsChanged,
+ * so nothing is called after. A value that doesn't fit refuses the whole save, in /settings' words.
  */
 async function settings(args: Args, who: PageCaller, ctx: Ctx, core: EconomyCore) {
   const guild = who.guild.id, form = args.form === undefined ? undefined : choice(args.form, Object.keys(FORMS), who);
@@ -646,11 +670,12 @@ async function settings(args: Args, who: PageCaller, ctx: Ctx, core: EconomyCore
     }
     if (key === "currencyEmoji" && (typeof sent !== "string" || !EMOJI.test(sent.trim()))) who.refuse(PAGE.notEmoji);
     if (key === "currencyEmoji") value = (sent as string).trim();
-    const checked = await checkSetting(core, key, value);
+    const checked = core.checkSetting(key, value);
     if (!checked.ok) who.refuse(pageWords(checked.words));
     changes.push([key, checked.value]);
   }
   if (!changes.length) who.refuse(PAGE.reload);
+  await channelsHere(ctx, who, changes);
   for (const [key, value] of changes) await core.setSetting(guild, key, value as never);
   // Economy has no settingsChanged: nothing in it follows a setting's change but the values it reads each event.
   return { done: PAGE.saved };

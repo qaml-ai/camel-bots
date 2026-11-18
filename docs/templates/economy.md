@@ -104,8 +104,11 @@ roles, chat money, a custom currency name and symbol, and logs.
 6. **Fair odds, said out loud.** Every game says what it pays and what the house keeps, and that is exact at every bet
    (payouts that aren't whole coins round up or down by chance). The Odds button shows what this server's casino
    actually paid back over the last 30 days.
-7. **Discord-native and cheap.** No dashboard: one card for each thing, with buttons. Most messages cost one query and
-   no AI, and nothing posts by itself except what a member or staff started.
+7. **Discord-native and cheap.** One card for each thing, with buttons. The dashboard page mirrors the cards on the
+   web through the same functions and checks: members see their wallet, the shop and the boards and buy or use their
+   own items; staff run members, the shop, requests, earning and settings. Daily, work, giving and the casino stay in
+   Discord, so coins are earned in the server. Most messages cost one query and no AI, and nothing posts by itself
+   except what a member or staff started.
 
 ## 4. Out of the box
 

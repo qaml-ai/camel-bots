@@ -89,6 +89,106 @@ and limits that stay in code are listed under "Where to change what".
 The words of the history are `LOG_TEXT` in `views.ts`; the balance card, boards and history are `views.ts`; the staff
 card and its forms are `manage.ts`; staff changes, reset everyone and the export are `admin.ts`.
 
+## Dashboard (`page.tsx`, `dashboard.ts`, words in `PAGE` in `copy.ts`)
+
+`page.tsx` is a bot's `ui/economy.tsx`. Everyone in the server can open it (`access="member"`), including people in a
+server that added the bot through its public link. A member sees their own wallet and what any member already sees in
+Discord: the shop (`/coins shop`), the boards (`/coins richest`) and the casino's odds. The staff tabs and the three
+windows need Manage Server and are left out of the page for everyone else. `refresh="off"`: every paid chat message is
+a write, so a live page would read again every 2 seconds; a press reads the presser's page again, others reload.
+
+From the top: four tiles (Balance, Your place, Daily streak, Earned in all), a line when staff froze the viewer's coins
+and one while a coin boost is on, then the tabs:
+
+- **Wallet**: when the next daily and shift are ready (both are claimed in Discord), what chat pays, the last 7 days,
+  Your items (Use on a request item), Roles from the shop, History (paged), and How the casino pays while it is on.
+- **Shop**: the items for sale, 12 a page, each with its price, what it gives and why the viewer can't buy it yet;
+  Buy opens a confirm window with what they'll have left.
+- **Leaderboard**: Richest, or Top earners this week (daily, role pay, work, chat and prizes of the last 7 days).
+- **Members** (staff): coins held, members with coins, earned and spent in the shop this week, a 14-day chart of coins
+  in and out, and the members table (search, Frozen coins), whose rows open the **member** window: their coins,
+  items and roles, Give, Take, Set, Undo last change, Freeze, Unfreeze, Reset their coins, and their history.
+- **Shop items** (staff): every item, hidden ones too, with an In the shop switch; a row opens the **item** window
+  (change it, or Delete item); Add an item below. A line says when the shop has only the default items.
+- **Requests** (staff, its count the open ones): request items members used, Open or Done, with a link to the post
+  or ticket and Mark done.
+- **Earning** (staff): Daily, Work with its jobs (a row opens the **job** window) and Add a job, Chat, Role pay,
+  Coin multiplier, and Coin boost.
+- **Settings** (staff): Money, Casino, Sending coins, Channels, Staff. Each value is a `/settings` value.
+
+Kept in Discord, by design: daily, work, give and the casino (they bring people into the server, the give line and
+the games are public, and the casino's channels would be skipped on the web), reset everyone, export, Starter shop,
+posting the shop and announcing a boost (they post where they're used).
+
+Data (read-only, `guild_id = ?` first; a field that doesn't apply is left out, never null):
+
+- `economy_me` (`needs: []`): no args, the viewer's own. `balance_line earned_line have_line place_line streak_line
+  daily_line work_line chat_line frozen_line? boost_line? request_line? has_roles`, `days` (`id label total_line tone
+  line`, the last 7), `items` (`id item_id name can_use use_label qty_line? about_line? reply_line?`: collectibles and
+  request items they hold, an item's message only to them), `roles` (`id role_id until_line reply_line?`), `casino`
+  (`flip_line slots_line here_line where_line`, only while it is on). No Discord read.
+- `economy_lists` (`needs: []`): `view` (shop, history, board), `page`, `limit` (25 at most), `board` (rich, week).
+  `rows` and `total`. Shop: `id item_id name price price_line about_line? why_line? cannot buy_label buy_line`, with
+  hidden and deleted items left out and no item's message; at most two Discord reads (the viewer's member, when an
+  item needs or gives a role, and the server's roles). History: the viewer's own (`id at line tone delta_line?`).
+  Board: `id user_id place name amount_line`, frozen coins left off.
+- `economy_overview` (Manage Server): `view` (server, member), `member`. Server: `held_line members earned_line
+  spent_line days (id day earned spent lost) open_requests boost_on boost_line casino_line start_line? discord_line
+  settings jobs (id job_id name pay_line role_id?) can_add_job pay (id role_id amount_line)`; `settings` holds each
+  shown setting under its Field's name (pickers and durations as `economy_<key>`). Member: the member window's `name
+  balance_line earned_line spent_line streak_line place_line frozen can_change frozen_line? items_line? roles_line?
+  cant_line? give_line take_line set_line freeze_line reset_line undo_id? undo_line?` (`cant_line`: the role order,
+  a bot, or the self rule, as `/coins change` asks them, two to four Discord reads).
+- `economy_records` (Manage Server): `view` (members, history, requests, items, item, job), `page`, `limit` (50 at
+  most), `q`, `show` (all, frozen), `status` (open, done), `member`, `item`, `job`. Members: `id user_id name
+  balance_line earned_line streak last_at?`. History: a member's, as the viewer's own. Requests: `id request_id
+  user_id name at item_line tag tone can_done channel_id? message_id? ticket_id? done_line?`. Items: `id item_id name
+  price_line gives_line stock_line sold in_shop role_line?`. Item and job: the window's form defaults. `role_line` says
+  what keeps an item's role from being sold or given now (`roleProblem`), read once for the whole list (three Discord
+  reads).
+
+Methods. Done answers `{ done }`, the words shown after the press; a refusal is one sentence saying what to do next.
+
+- `economy_item` (`needs: []`, for the presser alone): `item`, `what` (buy, use), `price` (what the confirm showed).
+  Discord's Buy and Use it. Free checks first, from this server's rows: 3 seconds since the presser's last purchase or
+  use (the page's only, from their last log line), the item still for sale at that price, frozen coins, stock, the
+  each-member limit, the balance; then a member Discord timed out is refused (camel's member read, already made). Then
+  `shopper` (the server's roles, the one Discord read, for an item that gives one) and the card's `buyItem`, which
+  checks it all again with every shop-role check of the card (staff powers, one of the bot's staff roles, a role above
+  a buyer with staff powers, a deleted role) before the charge. Use is the card's `useItem`: staff are told first (the
+  request post or a ticket), then the item is used up.
+- `economy_change` (Manage Server): `member`, `what` (give, take, set, reset, freeze, unfreeze, undo), `amount`,
+  `reason`, `undo`. `/coins change` and its Undo, through `changeCoins` and `undoChange`: never a bot or the server's
+  owner, only a member below the presser (`core.mayActOn`), their own coins only with Staff can change their own coins
+  or as the owner, Undo only the presser's own and only once, for 15 minutes.
+- `economy_shop` (Manage Server): `item` (0 for a new one), `what` (save, show, delete), `on`, `name`, `price`,
+  `description`, `reply`, `limit`, `kind` (collectible, role, request), `economy_role`, `length`, `stock`,
+  `economy_only_for`. The staff card's item form and Role and stock page, through `saveItem` and `changeItem`: the
+  real-money check, and a role picked now goes through `roleProblem` with the presser's own roles; a request item
+  needs a request or log channel. A role kept as it was isn't checked again. Delete keeps the row, so members keep
+  what they bought. The default items are added first, as the staff card adds them.
+- `economy_staff` (Manage Server): `what` (done, job, delete_job, pay, unpay, boost, end_boost), `request`, `job`,
+  `name`, `economy_role`, `low`, `high`, `lines`, `pay`, `coins`, `times`, `length`. A request's Done (its post is
+  edited as Done edits it; a post someone deleted is named in the done words), the staff card's Jobs (25 at most;
+  empty lines are written for you), Role pay and Coin boost, with the card's own choices.
+- `economy_settings` (Manage Server): any shown setting, by its Field's name, and `form` (channels: an empty channel
+  Field clears it). What `/settings` does: `core.checkSetting` for each value (and the money's name and emoji as
+  `/coins manage` checks them), a picked channel this server's and of the kind the setting takes (one read of the
+  server's channels), then `core.setSetting` for each. Economy has no `settingsChanged`. The boost and the done-once
+  flags aren't settable here.
+
+Economy sends no DMs, here or in Discord, and kicks or bans no one: every message goes to a channel (`core.post`) or
+answers the press.
+
+Safe to change: the page's layout and its fixed words (keep each true for every case it shows on), which tabs show
+and their order, page sizes (`most` in `pageOf` keeps each list under 64,000 characters), the words in `PAGE`, and
+`BUY_GAP_MS`.
+
+Not safe to change, as bots keep old copies of the page: a released handler's name, args and fields (add-only: new
+names, optional args and fields are free; `released-ui.json` and `tests/templates-pages-copy.test.ts` guard it);
+`needs` (only grows); the member handlers taking no member id (they read `who.user.id` alone); and the checks inside
+each method, which are the cards' own functions (a page that skipped one would sell what Discord refuses).
+
 ## For other modules
 
 - On the bus: `economy:reward` `{ guild, user, name, amount, from, note? }` → `{ balance }` (a prize, never

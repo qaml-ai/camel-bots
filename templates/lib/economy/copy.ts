@@ -41,6 +41,9 @@ export const PAGE = {
   why: {
     frozen: "Staff froze your coins, so you can't buy.",
     gone: "Its role is gone, so it can't be bought.",
+    powers: "Its role has staff powers, so it can't be bought until staff change the item.",
+    staffRole: "Its role is one of the bot's staff roles, so it can't be bought until staff change the item.",
+    above: "Its role is above your own highest role, and you have staff powers, so you can't buy it.",
     soldOut: "Sold out.",
     onlyFor: (role: string) => `Only for ${role}.`,
     have: "You have this.",
@@ -159,5 +162,8 @@ export const PAGE = {
   nameLength: "A name is 1 to 24 characters.",
   notEmoji: "That isn't an emoji. Pick one from the emoji list, or one of this server's.",
   type: (label: string) => `Fill in ${label}.`,
+  notHere: "That channel isn't in this server. Pick one from the list.",
+  textOnly: (label: string) => `${label} takes a text channel. Pick one from the list.`,
+  channelsUnchecked: "Couldn't check this server's channels. Try again shortly.",
   inDiscord: (command: string) => `Reset everyone, export, Starter shop, posting the shop and announcing a boost are on ${command} in Discord.`,
 } as const;
