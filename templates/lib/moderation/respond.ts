@@ -6,7 +6,7 @@
 import type { Ctx, Embed, Row } from "camel-bots";
 import { COLORS, channelMention, escapeMarkdown, fitText, userMention, type Job, type Raid } from "../core/index.ts";
 import { BREAKER, DM_STALE_MS, FORGIVE_MS, GENTLE, MINORS_DELETE_AT_ONCE, NOTICE_COOLDOWN, NOTICE_MS, RAID } from "./config.ts";
-import { CARD, DM, DONE, NOTE, RESPONSE_DOES, lengthWords, nextStepSentence, quoted, reasonFor, APPEAL } from "./copy.ts";
+import { CARD, DM, DONE, LIMITS_TEXT, NOTE, RESPONSE_DOES, lengthWords, nextStepSentence, quoted, reasonFor, APPEAL } from "./copy.ts";
 import { actLine, gentleUntil, rowOf, saveRow, type Server, type Rule } from "./server.ts";
 import type { Found } from "./checks.ts";
 import { accountMadeAt } from "./checks.ts";
@@ -311,7 +311,8 @@ async function stepRemoval(ctx: Ctx, core: ModCore, server: Server, data: StepJo
   }
   if (!refused) return;
   await drop(own);
-  if (strike) await noteOnCard(ctx, guild, strike.case_id, refused.text);
+  // Camel's app's kicks and bans used for now: the strike's card says the step didn't happen, then core's words.
+  if (strike) await noteOnCard(ctx, guild, strike.case_id, refused.why === "camelApp" ? `${LIMITS_TEXT.stepStopped(ban)} ${refused.text}` : refused.text);
 }
 
 /** The timer that queues a step's kick or ban again, after camel's rate said wait. */
