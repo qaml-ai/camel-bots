@@ -10,7 +10,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type pg from "pg";
 import type { PageEvent, BotEvent, BotHost, BotManifest, BotVersion, EventOutcome, RobloxHost, FetchOptions, FetchedMessage, SqlRow, SqlValue, VoiceRecording, VoiceAudioState } from "../types.ts";
-import { DiscordBotHost, HostError, PAGE_BUSY, PAGE_LOOKUP_SHARE, addressedOnly, commandPath, hearsMessages, isSnowflake, nameLine, snowflakeTime, type BotDirectory, type BreakerLimits, type DiscordApps, type DiscordRest, type DmChat, type DmCounter, type DmKind, type DiscordHostOptions, type Personas, type SendLimiter, type ThreadMap } from "../discord/index.ts";
+import { DiscordBotHost, HostError, PAGE_BUSY, PAGE_LOOKUP_SHARE, addressedOnly, pageRetryAfterMs, commandPath, hearsMessages, isSnowflake, nameLine, snowflakeTime, type BotDirectory, type BreakerLimits, type DiscordApps, type DiscordRest, type DmChat, type DmCounter, type DmKind, type DiscordHostOptions, type Personas, type SendLimiter, type ThreadMap } from "../discord/index.ts";
 import { PAGE_LIMITS } from "../shared/bot-ui.ts";
 import { TurnExpired, type BotDatabase, type PageCallRecord } from "../storage/bot-database.ts";
 import { limitHit } from "../ops/limit-hits.ts";
@@ -1131,7 +1131,7 @@ export class Dispatcher {
     // wait (page_calls_queued: 429): its bot's own events came first, its code didn't fail. It may ask again once what
     // refused has room (`busyMs`), held to 1 to 10 s: the share's and the slice's windows are 10 s.
     if (event.kind === "page" && pageBusy(outcome, discord.pastShare)) {
-      outcome = { ...outcome, reason: "page_calls_queued", retryAfterMs: Math.min(10_000, Math.max(1_000, Math.ceil(discord.busyMs ?? 0))) };
+      outcome = { ...outcome, reason: "page_calls_queued", retryAfterMs: pageRetryAfterMs(discord.busyMs ?? 0) };
     }
     try { if (await stores.finish(outcome.ok)) worked = true; }
     catch (error) { outcome = { ...outcome, ok: false, reason: "code", error: (error as Error).message }; }

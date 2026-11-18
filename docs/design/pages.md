@@ -979,7 +979,9 @@ slot in the way ageing out of its window), held to 1 to 10 s, since the share an
 page queue's stays a second. A fetch asks once more by itself after that wait. If that fails too, it says "Too many
 updates. Try again in N s." next to its Retry button, promising no try of its own. A method, which is never tried again
 by itself, says "The bot is busy. Try again in a moment." (any 429 of a method's), and its kept record says busy too
-(`BUSY`, as `REFUSED` is), so a retry with its call id is told busy again.
+(`BUSY`, as `REFUSED` is), so a retry with its call id is told busy again. A member field whose check (its lookup) is
+refused for the share or the slice gets the same busy answer, with the same wait (`PageBusyError`, in `present`), not
+"Couldn't check that".
 It is not the bot failing, so it leaves no event row. A handler that catches the refusal and then fails for a bug of its
 own is that bug, with its row, as are the same words thrown when nothing was refused. A method's writes are rolled
 back as for any failure; what it did in Discord before the refusal stays done.

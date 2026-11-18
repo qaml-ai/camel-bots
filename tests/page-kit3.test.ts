@@ -8,7 +8,7 @@ import { Dispatcher } from "../src/app/dispatcher.ts";
 import { pageEvent } from "../src/app/page-calls.ts";
 import { Permissions } from "../src/discord/api.ts";
 import { MemoryBotDirectory } from "../src/discord/directory.ts";
-import { HostError, SendLimiter } from "../src/discord/host.ts";
+import { HostError, PageBusyError, SendLimiter } from "../src/discord/host.ts";
 import { DiscordApiError, DiscordRest, DiscordTimeoutError } from "../src/discord/rest.ts";
 import { FakeRest } from "./discord/fakes.ts";
 import type { PageNode, PageTree } from "../src/shared/pages/tree.ts";
@@ -42,7 +42,13 @@ function serving() {
     setPageAuthorizer() {}, worked: async () => {},
     pageBuild: async () => ({ version: 1, generation: 0, savedHash: null, manifest, pages: state.pages, config: {}, guild: { id: G, name: "Test" } }),
     runPage: async (_bot: string, _user: string, _build: unknown, event: any) => { state.events.push(event); return { ok: true, result: event.op === "method" ? event.args : state.result }; },
-    pageMember: async (_event: unknown, _manifest: unknown, id: string): Promise<string | null> => { state.lookups.push(id); if (state.failure === "member") throw new Error("Discord failed"); return id === M ? "Alex" : null; },
+    pageMember: async (_event: unknown, _manifest: unknown, id: string): Promise<string | null> => {
+      state.lookups.push(id);
+      if (state.failure === "member") throw new Error("Discord failed");
+      // The host's refusal past the bot's share for pages, or the viewer's slice of it, with its wait (6.4 s).
+      if (state.failure === "member busy") throw new PageBusyError(6400);
+      return id === M ? "Alex" : null;
+    },
     configChannels: async () => { state.listCalls.push("channels"); return channels; },
     configRoles: async () => { state.listCalls.push("roles"); return roles; },
     // A picker check's lists: the ids it looks up, and `requestsPerList` Discord requests charged to the viewer.
@@ -69,6 +75,21 @@ function serving() {
   };
   return { state, bots, access, session, call, read, request, search };
 }
+
+test("a member field whose check is past the bot's share for pages, or the viewer's slice of it, is the busy answer, not \"Couldn't check that\"", async () => {
+  const { state, call } = serving();
+  state.pages = [{ ...tree({ t: "Page", c: [form(field("person", "member"))] }), access: "guildAdmin" }];
+  state.rights = "manager";
+  state.failure = "member busy";
+  const answer = await call({ person: U });
+  assert.deepEqual([answer.status, answer.body.error.code, answer.body.error.message], [429, "page_calls_queued", "The bot is busy. Try again in a moment."]);
+  // When to ask again: when the share or slice has room, as for a call past it.
+  assert.deepEqual([answer.body.error.retryAfter, answer.body.error.retryAfterMs], [7, 6400]);
+  assert.equal(state.events.length, 0, "the method never ran");
+  // Discord failing otherwise is still a failure to check.
+  state.failure = "member";
+  assert.deepEqual([(await call({ person: U })).status, (await call({ person: U })).body.error.code], [503, "page_unavailable"]);
+});
 
 test("HTTP calls check picker fields in the full build before running the method", async () => {
   const { state, call } = serving();

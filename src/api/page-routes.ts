@@ -4,6 +4,7 @@ import { pageLiveData, pageLiveMethods, pageBoundedArgs, pageNormalizedArgs, off
 import { createHash, randomUUID } from "node:crypto";
 import { z } from "zod";
 import { pageEvent } from "../app/page-calls.ts";
+import { PageBusyError } from "../discord/host.ts";
 import { limitHit } from "../ops/limit-hits.ts";
 import { refusalWords } from "../runtime/run.ts";
 import { PAGE_CALL_ID, PAGE_NAME, PAGE_LIMITS as CALL_LIMITS } from "../shared/bot-ui.ts";
@@ -600,7 +601,13 @@ export class PageRoutes {
     for (const id of ask) {
       let name: string | null;
       try { name = await member(id); }
-      catch { throw new ApiError(503, "page_unavailable", "Couldn't check that. Try again shortly."); }
+      catch (error) {
+        // Past the bot's share for pages or the viewer's slice of it: busy, as a call past it is, not a failure to check.
+        if (error instanceof PageBusyError) {
+          throw Object.assign(new ApiError(429, "page_calls_queued", "The bot is busy. Try again in a moment.", undefined, Math.ceil(error.retryAfterMs / 1000)), { retryAfterMs: error.retryAfterMs });
+        }
+        throw new ApiError(503, "page_unavailable", "Couldn't check that. Try again shortly.");
+      }
       if (name !== null) found.add(id);
       if (!names.has(id) && names.size < 100 && (!names.allowLookup || names.allowLookup())) names.set(id, name ? `@${name}` : id);
     }

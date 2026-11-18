@@ -45,6 +45,22 @@ class CamelRuleError extends HostError {
   constructor(rule: CamelRule) { super(camelRuleMessage[rule]); }
 }
 
+/** When a busy page call may ask again (ms): when what refused has room, held to 1 to 10 s (the share's window). */
+export const pageRetryAfterMs = (ms: number): number => Math.min(10_000, Math.max(1_000, Math.ceil(ms)));
+
+/**
+ * The refusal past a page's share, a viewer's slice or a cap's half (PAGE_BUSY's words), with when to ask again. A
+ * handler sees its words alone; a page lookup's (Dispatcher.pageMember) reaches the page routes as itself, which answer
+ * it busy (src/api/page-routes.ts `present`).
+ */
+export class PageBusyError extends HostError {
+  readonly retryAfterMs: number;
+  constructor(ms: number) {
+    super(PAGE_BUSY);
+    this.retryAfterMs = pageRetryAfterMs(ms);
+  }
+}
+
 export { HostError };
 
 /** How often a SendLimiter's wait asks again how long it may wait. */
@@ -811,7 +827,7 @@ export class DiscordBotHost implements DiscordHost {
   #refuseShare(name: string, most: number, ms: number): never {
     limitHit(name, this.#bot, null, most);
     this.#busyMs = Math.max(this.#busyMs ?? 0, ms);
-    throw new HostError(PAGE_BUSY);
+    throw new PageBusyError(ms);
   }
 
   /**
