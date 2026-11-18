@@ -95,7 +95,7 @@ flag, nickname; keyed by server and user), `roblox_binds`, `roblox_ranks` (every
 `page.tsx` is a bot's `ui/roblox.tsx`. Server managers open it (`access="guildAdmin"`, and every handler needs
 `manageServer`). From the top: four tiles (Linked members, Held back, Rank changes this week, Ranking), a Not set up
 notice, a Needs a fix notice (the key refused or paused, and the module's /settings problems in fixed words; a role
-the bot couldn't give names the bot's role and since when, with one Discord read while that problem stands), and five
+the bot couldn't give names the bot's role and since when, with two Discord reads while that problem stands), and five
 tabs. `help_line` (/… setup for the group and the binds) is in the data, not on the page: the Roles tab and Settings
 say it where it applies.
 
@@ -128,17 +128,30 @@ the rank moved or not, deletes it) and `key_paused` (camel's breaker paused rank
 rank change in `roblox_ranks` made by the bot (`by` not ""). A refused key or a pause at a page press is done words
 ("The rank didn't change. …"), not a refusal, so these rows are kept. The page never shows the key's value.
 
-**The Key name** must start with ROBLOX_ (and be a secret's name: capital letters, numbers and _). A server's manager
-sets it, so it can never name another of the owner's secrets: any other name is ignored everywhere (`validKeyName`),
+**The Key name** must start with ROBLOX_ (and be a secret's name: capital letters, numbers and _), and is never one of
+the platform's own names that holds no Open Cloud key (`ROBLOX_GAME_SECRET`, the game's webhook secret). A server's
+manager sets it, so it can never name another of the owner's secrets: any other name is ignored everywhere (`validKeyName`),
 the page says so, and /settings shows it as a problem (core has no per-setting check to refuse it as typed).
 
-**A server reached through the bot's public link** (`ctx.addedByPublicLink`) ranks nobody: /… rank, whois's Change
-rank, the rank card, the page's Change rank (hidden, with the reason), `roblox:set-rank` and Rank from accepted
-applications (skipped, said once in the rank log) all say "Ranking works only in servers the bot's owner added it to."
-Everything else works there.
+**A server the bot's owner didn't add the bot to** (`ctx.othersServer`: one reached through the bot's public link, or
+a stranger's server on its own app) ranks nobody, as the key is the owner's, unless its id is in `RANKING_SERVERS`
+(`config.ts`). /… rank, whois (no Change rank), the rank card, the page's Change rank (hidden, with the reason),
+`roblox:set-rank`, a pending application rank, and Rank from accepted applications (skipped, said once in the rank log)
+all say "Ranking works here only if the bot's owner allows this server. They can ask camel-builder." Before any Roblox
+read. The Ranking tile says Not allowed here, Settings and setup say the same line and nothing about the key, the hourly
+sweep doesn't look for the key there, and `ranksFromDiscord` answers false. Everything else works there.
 
-Rank changes a no-server event makes (a `custom` schedule's `roblox:set-rank`) go to the shared store under
-per-server storage, so the rank log doesn't show them.
+**A rank changes only from that server's own event** (`rankingBlocked` in `reads.ts`), as `ctx.othersServer` is that
+event's fact: a command, a button, a page press, a message or a join there, an accepted application, and with a
+database per server that server's timers, queue and sweep. With one database for every server, timers, the queue
+and the hourly trickle have no server, so they rank nobody: a pending application rank waits for a check from an event
+in that server (Verify, Update roles, a join). `roblox:set-rank` from a schedule or another server's event is refused
+("A rank changes only from something done in that server, like a command or a button there."). The event's server is
+core's word for it once core says (`core.eventGuild`), else what roblox's own handler saw (`eventIn`).
+
+**Change rank sends the rank the window showed** (`from`, from `rank_now`), and is refused when Roblox has another
+("Their rank changed since you opened this. Open it again."), so an old window never turns a promotion into a
+demotion. Within `READBACK_HOLD` of the bot's own change, the rank it set counts as shown.
 
 Data (read-only, `guild_id = ?` first; a field that doesn't apply is left out, never null):
 
@@ -147,17 +160,17 @@ Data (read-only, `guild_id = ?` first; a field that doesn't apply is left out, n
   (`done total`, while it runs), `everyone_line raid_line? can_everyone everyone_last?`, `game` (`can_post none_line?
   name? playing? visits? favorites? peak? shown_line? channel_id? message_id? post_line?`), `group_line help_line`,
   and `settings` (each setting's value the Settings tab starts from, `ranking`, `linked_role_used`). No Discord call,
-  except while a "role refused" problem stands: then the bot's role and the server's roles (two reads, on every
-  refresh of every tab, as the tiles read it), to name the roles above the bot.
+  except while a "role refused" problem stands: then the bot's role and the server's roles (two Discord reads, on
+  every refresh of every tab, as the tiles read it), to name the roles above the bot.
 - `roblox_members`: `page` (2,000 at most), `limit`, `q`, `show` (all, held, allowed, notin, kept). `rows` (`id
   user_id name roblox_name rank? status tone checked_at?`) and `total`. With `member`: `person` (`account rank_line
-  linked_at? checked_at? made_at? why_line? allowed_line? can_update can_let_in let_in_line? can_rank rank_now_line? rank_default?
+  linked_at? checked_at? made_at? why_line? allowed_line? can_update can_let_in let_in_line? can_rank rank_now? rank_now_line? rank_default?
   rank_choices? missing_line?`), for the Member window; someone this server has no linked row for is refused as not
   found. The list asks Discord nothing. The window asks, on each refresh while it is open: the server, both members
   and the roles for the role order (the roles twice for someone held back), the viewer's member for Change rank, and
   the bot's role and the roles again when a bind covers their rank (why no rank role): 4 to 7 reads. In a server
   reached by a public link that hasn't allowed roles, the role order reads fail: the window says so, and Update roles
-  and Let in anyway refuse in those words.
+  and Let in anyway refuse in those words. `rank_now` is the stored rank the window shows; Change rank sends it back.
 - `roblox_binds`: no args. `rows` (`id what role_id members problem? tone?`), `about_line empty_line problems?`
   (`below deleted unread fixed`), `linked_role?`, `unbound?` (`id rank members`, 30 at most) and `unbound_more?`. Two
   Discord reads (the roles and the bot's role); on its own tab, so a busy server's refreshes don't multiply them.
@@ -183,9 +196,9 @@ page's door). Each calls the card's own function, with the card's checks inside.
   `roblox_<setting key>`, and `sent`: the fields that Form holds which can be left empty (an empty picker or text
   sends nothing), which are then cleared. Any other field missing from a call stays as it is, so an older copy of the
   page never clears a setting it doesn't show. A save does what /settings does: the same value checks, `core.setSetting` for each changed
-  key, then the module's `settingsChanged` (changed.ts). Every channel and role comes from one of the page's pickers, each
-  with its setting's own `channelTypes`; camel checks those on every call (this server's, of those kinds), so the method
-  checks only their shape (`core.checkSetting`) and reads nothing from Discord for them. A Game that Roblox doesn't find, or ER:LC's own place, is
+  key, then the module's `settingsChanged` (changed.ts). Every channel and role is checked to be this server's
+  (`core.checkSettingIn`; ids the setting holds already cost no read), as a bot can have this method without the page,
+  where camel's picker check (each picker Field with its setting's own `channelTypes`) never sees the call. A Game that Roblox doesn't find, or ER:LC's own place, is
   refused before anything is saved. An empty Game clears it, here and in /settings (`clearGame`: the server forgets
   the game and its post stops updating, so a later channel change posts nothing). `post_game`: setup's Post it again
   (`postGame`), only while the post is gone.
@@ -223,6 +236,9 @@ uses starts with `roblox_` (one type per name across a bot's pages).
 9. **Don't touch roles we give by hand**: Take roles that no longer fit, off; or don't bind that role.
 10. **The panel's words or picture, or another language**: every text is `TEXT` in `config.ts`; the panel's look is
     `panelMessage` in `views.ts`.
+11. **Ranking in a server someone else added the bot to** (through its public link, or to their own server on the
+    bot's own app): add that server's id to `RANKING_SERVERS` in `config.ts`. Ranking there uses the owner's key, so
+    only the owner asks for it, through camel-builder. Everywhere else such a server ranks nobody (above).
 
-Numbers (cooldowns, the hold, how long rows are kept, `MAX_BINDS` 50, `MAX_GROUPS` 5) and switches (`RANKING`,
-`SYNC_ON_CHAT`, `REQUIREMENTS_ONGOING`) are at the top of `config.ts`.
+Numbers (cooldowns, the hold, how long rows are kept, `MAX_BINDS` 50, `MAX_GROUPS` 5), switches (`RANKING`,
+`SYNC_ON_CHAT`, `REQUIREMENTS_ONGOING`) and `RANKING_SERVERS` are at the top of `config.ts`.

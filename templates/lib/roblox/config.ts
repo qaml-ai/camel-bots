@@ -12,6 +12,12 @@ const MINUTE = 60_000, HOUR = 3_600_000, DAY = 86_400_000;
 export const NICKNAMES: boolean = false;
 /** Staff change group ranks from Discord (/… rank), with a Roblox Open Cloud key the bot's owner saves as a secret. */
 export const RANKING: boolean = true;
+/**
+ * Servers where ranking works although the bot's owner (or an editor) didn't add the bot there: their ids. Elsewhere
+ * such a server (ctx.othersServer: reached through the bot's public link, or a stranger's server on its own app)
+ * ranks nobody, since the key is the owner's. Only camel-builder changes this list, when the owner asks.
+ */
+export const RANKING_SERVERS: readonly string[] = [];
 /** Members are checked when they talk (at most once per "Check ranks every"). Off: no message handler at all. */
 export const SYNC_ON_CHAT: boolean = true;
 /** Requirements are checked when someone links. On: at every check, so leaving the group takes the linked role too. */
@@ -202,8 +208,10 @@ export const TEXT = {
   rankHeld: (cmd: string) => `Their Roblox roles wait on a requirement here, so their rank stays. Staff can let them in from /${cmd}.`,
   keyRefused: "Roblox didn't accept the key. The bot's owner makes a new one and saves it on the bot's page.",
   rankRefused: (group: string) => `Roblox refused this change. The key's account can only give ranks below its own, and it needs permission to change ranks in ${group}.`,
-  publicLinkRank: "Ranking works only in servers the bot's owner added it to.",
-  logAppPublicLink: (n: number, role: string, group: string) => `⚠️ Application #${n} gave ${role}, which follows ranks in ${group}. Ranking works only in servers the bot's owner added it to, so ${role} goes at their next check.`,
+  othersServerRank: "Ranking works here only if the bot's owner allows this server. They can ask camel-builder.",
+  logAppOthersServer: (n: number, role: string, group: string) => `⚠️ Application #${n} gave ${role}, which follows ranks in ${group}. Nobody's rank changes, and ${role} goes at their next check. Ranking works here only if the bot's owner allows this server. They can ask camel-builder.`,
+  /** roblox:set-rank asked from an event that isn't that server's own (a schedule, another server). */
+  rankNotHere: "A rank changes only from something done in that server, like a command or a button there.",
   rankPaused: "Rank changes are paused for 30 minutes because this bot changed many ranks, or removed many members, in a short time. The bot's owner can raise the limit under Safety limits on the bot's page.",
   noSuchRank: (rank: string, group: string) => `${group} has no rank “${rank}”.`,
 
@@ -247,7 +255,7 @@ export const TEXT = {
   problemRoles: (role: string) => `I couldn't give ${role}. In Server Settings > Roles, drag the bot's role above your rank roles.`,
   problemNick: "I can't change nicknames. The bot needs Manage Nicknames.",
   problemGroup: (id: number, cmd: string) => `Roblox has no group ${id} any more. Pick the group again in /${cmd}.`,
-  problemKeyName: "The Key name has to start with ROBLOX_ and use only capital letters, numbers and _, like ROBLOX_API_KEY. Until it does, ranking from Discord is off.",
+  problemKeyName: "The Key name has to start with ROBLOX_ and use only capital letters, numbers and _, like ROBLOX_API_KEY. It can't be ROBLOX_GAME_SECRET, the game's own secret. Until then, ranking from Discord is off.",
   problemKey: "Roblox didn't accept the ranking key. The bot's owner makes a new one and saves it on the bot's page.",
   problemBind: (role: string) => `${role} was deleted. Remove it on setup's Roles page.`,
   problemGame: "The game status post was deleted or can't be edited. Post it again on setup's Game page.",
@@ -289,6 +297,7 @@ export const TEXT = {
   stepNoPanel: "⬜ **Verify panel** Not posted yet.",
   stepPanelVerification: "⬜ **Verify panel** Verification's panel links Roblox. Set it up with /verify setup.",
   stepRankingOff: "⬜ **Ranking from Discord** Off in this bot.",
+  stepRankingNotAllowed: "⬜ **Ranking from Discord** Works here only if the bot's owner allows this server. They can ask camel-builder.",
   stepNoKey: "⬜ **Ranking from Discord** Needs a key. See Ranking.",
   stepKey: (name: string) => `✅ **Ranking from Discord** A key is saved as ${name}.`,
   stepGameOff: "⬜ **Game status** Off.",
@@ -384,9 +393,9 @@ export const PAGE = {
   notSetUp: (cmd: string) => `Roblox isn't set up in this server yet. Run /${cmd} in Discord to pick your group and roles.`,
   help: (cmd: string) => `Change the group and which ranks give which roles with /${cmd} in Discord.`,
   /** The Ranking tile: its value, and its small line. */
-  ranking: { off: "Off", noGroup: "No group", noKey: "No key", unknown: "Not checked", paused: "Paused", refused: "Key refused", ready: "Ready", working: "Working" },
+  ranking: { off: "Off", othersServer: "Not allowed here", noGroup: "No group", noKey: "No key", unknown: "Not checked", paused: "Paused", refused: "Key refused", ready: "Ready", working: "Working" },
   rankingHint: {
-    off: "Off in this bot", noGroup: "Needs the group", noKey: "See Settings", unknown: "Looks within the hour",
+    off: "Off in this bot", othersServer: "The bot's owner decides", noGroup: "Needs the group", noKey: "See Settings", unknown: "Looks within the hour",
     paused: "For 30 minutes", refused: "See Settings", ready: "Not used yet",
   },
   workedHint: (ago: string) => `Last rank change ${ago}`,
@@ -397,8 +406,9 @@ export const PAGE = {
   /** The ranking key on the Settings tab. Its name is shown only when it is a name a secret can have; never its value. */
   key: {
     off: "Ranking from Discord is off in this bot. The bot's owner can turn it on through camel-builder.",
+    othersServer: "Ranking works here only if the bot's owner allows this server. They can ask camel-builder.",
     noGroup: (cmd: string) => `Ranking needs the server's Roblox group. Pick it with /${cmd} in Discord.`,
-    badName: "The Key name setting has to start with ROBLOX_ and use only capital letters, numbers and underscores, like ROBLOX_API_KEY. Change it with /settings in Discord.",
+    badName: "The Key name setting has to start with ROBLOX_ and use only capital letters, numbers and underscores, like ROBLOX_API_KEY. It can't be ROBLOX_GAME_SECRET, the game's own secret. Change it with /settings in Discord.",
     missing: (name: string) => `Ranking needs a key, and none is saved yet. The bot's owner makes one with these steps and saves it on the bot's page as a secret named ${name}.`,
     unknown: "The bot looks for the key every hour and hasn't looked yet. If the bot's owner hasn't saved one, here's how.",
     /** Ready: what proves it works is the last rank change that went through. */
@@ -492,7 +502,7 @@ export const PAGE = {
     own: "You can't change your own rank.",
     noRanks: "No other ranks are known here yet. The ranks you can pick are the ones members here hold or held.",
     notRead: "Their rank hasn't been read yet. Press Update roles first.",
-    publicLink: "Ranking works only in servers the bot's owner added it to.",
+    othersServer: "Ranking works here only if the bot's owner allows this server. They can ask camel-builder.",
   },
 
   // Roles
@@ -607,7 +617,7 @@ export const PAGE = {
     noRank: (rank: number, group: string) => `${group} has no rank ${rank}. Reload the page and pick another.`,
     keyRefused: TEXT.keyRefused,
     paused: TEXT.rankPaused,
-    publicLink: "Ranking works only in servers the bot's owner added it to.",
+    othersServer: "Ranking works here only if the bot's owner allows this server. They can ask camel-builder.",
     refused: (group: string) => `Roblox refused this change. The key's account can only give ranks below its own, and it needs permission to change ranks in ${group}.`,
   },
   noGame: "No game is set. Add your game's link first.",
@@ -623,6 +633,7 @@ export const PAGE = {
   rolesNotAllowed: "This server hasn't let the bot read roles. Allow it on the bot's page, then try again.",
   /** The window showed another hold or Roblox account than the member has now. */
   changedSince: "Their account changed since you opened this. Open it again.",
+  rankChangedSince: "Their rank changed since you opened this. Open it again.",
   /** Post the game status didn't post because Roblox didn't answer about the game (busy, or the game is gone). */
   gameUnread: "The bot couldn't read the game from Roblox just now. Try again in a minute.",
   badSetting: (label: string) => `That value doesn't fit ${label}. Reload the page and try again.`,

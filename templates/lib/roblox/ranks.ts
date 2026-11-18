@@ -8,7 +8,7 @@ import { emitRoblox } from "./api.ts";
 import { TEXT } from "./config.ts";
 import type { RobloxCore, Values } from "./settings.ts";
 import { addRankRow, getPerson, savePerson } from "./store.ts";
-import { isRobloxBusy, logLine, markCounter, noteKey, rankingKey, viaPublicLink } from "./reads.ts";
+import { isRobloxBusy, logLine, markCounter, noteKey, rankingBlocked, rankingKey } from "./reads.ts";
 
 export interface RankChangeAsk {
   /** Whose rank: their Roblox id and name, and their Discord id when they're a member here. */
@@ -24,11 +24,13 @@ export interface RankChangeAsk {
   application?: number;
 }
 export type RankChangeResult = { ok: true; from: RobloxRole; to: RobloxRole; changed: boolean }
-  | { ok: false; text: string; code: "noKey" | "keyRefused" | "paused" | "theyNotIn" | "noRank" | "busy" | "refused" | "publicLink" };
+  | { ok: false; text: string; code: "noKey" | "keyRefused" | "paused" | "theyNotIn" | "noRank" | "busy" | "refused" | "othersServer" | "notHere" };
 
 /** Set a rank, record it and say so. Refusals come back as the sentence to show (5.6); a bug in the bot throws. */
 export async function changeRank(ctx: Ctx, core: RobloxCore, guild: string, settings: Values, ask: RankChangeAsk): Promise<RankChangeResult> {
-  if (viaPublicLink(ctx)) return { ok: false, code: "publicLink", text: TEXT.publicLinkRank };
+  // Only from this server's own event, and only where the owner's key may rank (rankingBlocked): before the key is read.
+  const blocked = rankingBlocked(ctx, core, guild);
+  if (blocked) return { ok: false, code: blocked, text: blocked === "othersServer" ? TEXT.othersServerRank : TEXT.rankNotHere };
   const secret = rankingKey(ctx, settings);
   if (!secret) {
     await noteKey(ctx, guild, settings);

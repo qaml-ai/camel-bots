@@ -8,7 +8,7 @@ import { JOIN_IN } from "./config.ts";
 import { BOT } from "./copy.ts";
 import { CHARACTER } from "./persona.ts";
 import type { CharacterCore } from "./settings.ts";
-import { HOUR, MINUTE, countServer, linesOf, utcDay, type Convo } from "./store.ts";
+import { HOUR, MINUTE, countServer, dailyCap, linesOf, utcDay, type Convo } from "./store.ts";
 import { nouls, restingUntil, sendTurn, turnRunning, type Place } from "./converse.ts";
 import { linesBefore } from "./turn.ts";
 
@@ -50,7 +50,7 @@ export async function joinIn(event: MessageEvent, ctx: Ctx, core: CharacterCore,
   if (await core.raid.get(guild)) return;
   // The day's join-ins, and Replies a day: a server that used its replies hears no join-ins either.
   const [today] = await ctx.sql.query<{ chimes: number; replies: number }>("select chimes, replies from character_servers where guild_id = ? and day = ?", guild, utcDay(now));
-  if ((today?.chimes ?? 0) >= rule.perDay || (today?.replies ?? 0) >= settings.dailyReplies || (await restingUntil(ctx, now))) return;
+  if ((today?.chimes ?? 0) >= rule.perDay || (today?.replies ?? 0) >= dailyCap(ctx, settings) || (await restingUntil(ctx, now))) return;
 
   const lines = linesOf(convo).filter(([, , , at]) => at > now - 15 * MINUTE).map(([, name, text]) => `${name}: ${text}`);
   const answers = await nouls(ctx, { character: CHARACTER.oneLine, lines }, QUESTIONS).catch(() => null);

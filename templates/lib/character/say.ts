@@ -5,7 +5,7 @@
 // there, in its words). A custom feature that wants it to speak (a daily good morning) calls this from a timer here.
 import type { Ctx } from "camel-bots";
 import type { CharacterCore } from "./settings.ts";
-import { countServer, giveReply, loadConvo, nextMidnight } from "./store.ts";
+import { countServer, dailyCap, giveReply, loadConvo, nextMidnight } from "./store.ts";
 import { answer, restingUntil, type Kind, type Place, type Sent } from "./converse.ts";
 
 export type Said = { result: Sent["result"] | "quiet"; text?: string; until?: number };
@@ -19,7 +19,7 @@ export async function say(ctx: Ctx, core: CharacterCore, input: { guild: string;
   if ((convo.quiet_until ?? 0) > now) return { result: "quiet" };
   if (await restingUntil(ctx, now)) return { result: "resting", until: nextMidnight(now) };
   const server = await countServer(ctx, guild, now, 1, 0);
-  if (server.replies > settings.dailyReplies) {
+  if (server.replies > dailyCap(ctx, settings)) {
     await giveReply(ctx, guild, now);
     return { result: "resting", until: nextMidnight(now) };
   }

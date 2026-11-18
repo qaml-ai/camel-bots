@@ -6,7 +6,7 @@ import type { Command, CommandEvent, Ctx, InteractionEvent, MessageEvent, Modal 
 import { defineModule, escapeMarkdown, idParts, privately, userMention } from "../core/index.ts";
 import { COOLDOWN_MS, LEFT_KEPT_MS, NICKNAMES, PENDING_DAYS, RANKING, RANKS_KEPT_MS, CARD_MS, SYNC_ON_CHAT, TEXT, UNLINKED_RECHECK } from "./config.ts";
 import { SETTINGS, type RobloxCore } from "./settings.ts";
-import { MIGRATIONS, claimDue, countLinked, expiredPending, getServer, listBinds, markLeft, setUpServers, tidy } from "./store.ts";
+import { MIGRATIONS, claimDue, countLinked, everyoneKept, expiredPending, getServer, listBinds, markLeft, setUpServers, tidy } from "./store.ts";
 import { checkMember, queueCheck } from "./sync.ts";
 import { beforeSetupCard, DONE, linkCard, ME, memberCard } from "./views.ts";
 import { WHO, letInPress, whoisCommand } from "./whois.ts";
@@ -16,7 +16,7 @@ import { setupClick, setupCommand } from "./setup.ts";
 import { BIND_DELETE, BIND_KIND, BIND_ROLE, SETUP, bindClick } from "./pages.ts";
 import { GAME_TIMER, gameCommand, gameTimer, postGame } from "./game.ts";
 import { LISTENERS, robloxApi } from "./seams.ts";
-import { groupName, logLine, noteKeys, staffPress } from "./reads.ts";
+import { eventIn, groupName, logLine, noteKeys, staffPress } from "./reads.ts";
 import { settingsChanged } from "./changed.ts";
 import { dashboardUi } from "./dashboard.ts";
 // The seam other modules read (core.module("roblox")): core's Apis gets this shape when its registry has roblox.
@@ -91,6 +91,7 @@ async function whoClick(event: InteractionEvent, ctx: Ctx, core: RobloxCore): Pr
  */
 async function onMessage(event: MessageEvent, ctx: Ctx, core: RobloxCore): Promise<void> {
   const guild = event.guild;
+  eventIn(guild);
   if (!guild || event.message.fromBot) return;
   const settings = await core.settings(guild);
   if (!settings.ready) return;
@@ -114,6 +115,7 @@ export default defineModule({
   message: SYNC_ON_CHAT ? onMessage : undefined,
 
   async member(event, ctx, core) {
+    eventIn(event.guild);
     if (event.member.bot) return;
     if (event.action === "leave") return markLeft(ctx, event.guild, event.user.id, Date.now());
     // The joiner is the event's person, so camel's link is free to read: someone linked for another camel bot has
@@ -122,6 +124,7 @@ export default defineModule({
   },
 
   async command(event, ctx, core) {
+    eventIn(event.guild);
     if (!event.guild) return ctx.reply(privately("Roblox roles are kept per server: use this in one."));
     if (event.name === "verify") return pressMe(event, ctx, core);
     if (event.name === "whois") return whoisCommand(event, ctx, core);
@@ -132,6 +135,7 @@ export default defineModule({
   },
 
   async interaction(event, ctx, core) {
+    eventIn(event.guild);
     if (!event.guild) return;
     const id = event.customId;
     if (id === ME || id === DONE) return pressMe(event, ctx, core);
@@ -142,17 +146,22 @@ export default defineModule({
     if (id.startsWith(`${ALL}:`)) return everyoneClick(event, ctx, core);
   },
 
+  // With a database per server, a job's, a timer's and a sweep's event is that server's own; with one database for every
+  // server they have none, so nothing they check ranks anyone (a pending application rank waits).
   async job(job, ctx, core) {
+    if (core.storage === "server") eventIn(job.guild);
     if (job.kind === "check") await checkJob(job, ctx, core);
   },
 
   async timer(timer, ctx, core) {
+    if (core.storage === "server") eventIn(timer.guild);
     if (timer.kind === GAME_TIMER.kind) await gameTimer(timer, ctx, core);
     if (timer.kind === "everyone") await scanTimer(timer, ctx, core);
   },
 
   async sweep(sweep, ctx, core) {
     const guilds = (await setUpServers(ctx)).map(row => row.guild_id);
+    if (core.storage === "server" && guilds.length === 1) eventIn(guilds[0]);
     if (sweep.daily) {
       await tidy(ctx, sweep.at, LEFT_KEPT_MS, RANKS_KEPT_MS, CARD_MS);
       // Ranks from applications nobody could take up: dropped, and their role goes at their next check.
@@ -160,7 +169,11 @@ export default defineModule({
         const settings = await core.settings(pending.guild_id);
         await logLine(core, pending.guild_id, settings.rankLog, TEXT.logAppDropped(userMention(pending.user_id), pending.application, escapeMarkdown(await groupName(ctx, pending.guild_id, pending.group_id))), "ranks");
       }
-      for (const guild of guilds) await finishIfDone(ctx, core, guild);
+      // Only servers with an Update everyone kept, and never past the calls the key look and the trickle after it need.
+      for (const guild of await everyoneKept(ctx)) {
+        if (core.callsLeft() < 300 || core.timeLeft() < 5_000) break;
+        await finishIfDone(ctx, core, guild);
+      }
     }
     await noteKeys(ctx, core, guilds);
     await trickle(sweep, ctx, core, guilds);

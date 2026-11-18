@@ -97,7 +97,9 @@ export interface Core<S extends Settings = Settings> {
    * (clean, ready for setSetting) or `{ ok: false, words }` (one sentence for the person: what it takes). An unknown
    * key is a no, never a throw. A string for a number, a time, a text or a time zone is read as /settings' form reads
    * what people type (empty is the default, "10m" is ten minutes). It asks Discord nothing, so it checks the shape
-   * only: a channel or a role is any id. A page's settings method saves with checkSettingIn.
+   * only: a channel or a role is any id. A page's settings method saves with checkSettingIn. It takes the server's
+   * General "staffRoles" for a module with `staff: true` and "timezone" with `timezone: true` (checked as core's own,
+   * for setGeneral), unless the module has its own setting of that name.
    */
   checkSetting<K extends string>(key: K, value: unknown): SettingCheck<K extends keyof S ? SettingValue<S[K]> : Json>;
   /**
@@ -105,7 +107,7 @@ export interface Core<S extends Settings = Settings> {
    * setting's channelTypes), as Discord's pickers in /settings only offer. Ids the setting holds already need no read;
    * new ones one listChannels or listRoles, and one it doesn't list (a thread) is read alone (getChannel, getRole),
    * stopping at the first miss. For a page's settings method, once per save (in a method with
-   * `needs: ["manageServer"]`), never in a data read.
+   * `needs: ["manageServer"]`), never in a data read. General's "staffRoles" and "timezone" as checkSetting takes them.
    */
   checkSettingIn<K extends string>(guild: string, key: K, value: unknown): Promise<SettingCheck<K extends keyof S ? SettingValue<S[K]> : Json>>;
   /** The server's time zone (General page; "UTC" until staff pick one). Set `timezone: true` on the module. */

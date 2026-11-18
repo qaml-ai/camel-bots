@@ -208,7 +208,8 @@ export default (
             <Text title>Let {row.name} in anyway?</Text>
             <Text>{bot.data("roblox_members", { member: row.user_id }).person.let_in_line}</Text>
           </Button>
-          <Button action={bot.method("roblox_rank")} args={{ member: row.user_id, roblox: bot.data("roblox_members", { member: row.user_id }).person.roblox }} label="Change rank"
+          <Button action={bot.method("roblox_rank")} args={{ member: row.user_id, roblox: bot.data("roblox_members", { member: row.user_id }).person.roblox,
+            from: bot.data("roblox_members", { member: row.user_id }).person.rank_now }} label="Change rank"
             when={bot.data("roblox_members", { member: row.user_id }).person.can_rank} confirm="This changes their rank in the Roblox group." submit="Change rank">
             <Text title>Change {row.name}'s rank?</Text>
             <Text>{bot.data("roblox_members", { member: row.user_id }).person.rank_now_line}</Text>

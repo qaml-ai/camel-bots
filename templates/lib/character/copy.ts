@@ -2,7 +2,7 @@
 // a Discord timestamp ("in 3 hours"); `{name}` someone's name. The words that are the character's own (greeting, rest
 // line, emoji) are in persona.ts; ⟦bot⟧ lines are the bot's notes to the character, which people never see. PAGE is
 // what the dashboard (page.tsx, dashboard.ts) says to staff.
-import { joinList, plural } from "../core/index.ts";
+import { formatNumber, joinList, plural } from "../core/index.ts";
 import { MEMORIES_OWNER_LINE } from "./config.ts";
 
 export const SAY = {
@@ -29,8 +29,9 @@ export const SAY = {
   memTitle: "What I remember about you",
   memTalked: "We've talked on {days} since {date}.",
   memFirstDay: "We first talked on {date}.",
-  memFooter: `Only you can see this list. I use it when I talk with you in this server. I forget our conversations after 30 days, but these notes stay until you clear them. ${MEMORIES_OWNER_LINE}`,
-  memDmFooter: `Only you can see this list. Here in our DMs I use all of it. In a server I use only what you told me there, never our DM notes. ${MEMORIES_OWNER_LINE}`,
+  // Footers are cut at 300 characters (card()): keep each under it.
+  memFooter: `Only you can see what this list says. This server's staff can see how many notes I keep about you and can clear them. I use it when I talk with you here. I forget our conversations after 30 days, but notes stay until they're cleared. ${MEMORIES_OWNER_LINE}`,
+  memDmFooter: `Only you can see what this list says. Here in our DMs I use all of it. In a server I use only what you told me there, never our DM notes. Each server's staff can see how many notes I keep about you there and can clear them. ${MEMORIES_OWNER_LINE}`,
   memDmScopedFooter: `Only you can see this list. Our DM notes and each server's notes stay separate. ${MEMORIES_OWNER_LINE}`,
   memNone: "Nothing yet. Tell me about yourself, and I'll remember the important things.",
   memServerOff: "This server has turned my memory off, so I don't keep notes here.",
@@ -47,7 +48,7 @@ export const SAY = {
   allDone: "Done. I've forgotten everything you told me here.",
   allDoneDmScoped: "Done. I've forgotten everything you told me in our DMs. Your server notes stay separate.",
   allDoneDm: "Done. I've forgotten everything you told me, here and in servers.",
-  memoryOff: "Okay. I won't save anything new about you here, and I won't use what I have. Your notes stay until you clear them.",
+  memoryOff: "Okay. I won't save anything new about you here, and I won't use what I have. Your notes stay until they're cleared.",
   memoryOn: "Okay. I'll remember you again.",
   dmStartedOver: "Started over. I've forgotten our conversation. I still remember what you told me about yourself.",
 
@@ -151,12 +152,15 @@ export const PAGE = {
 
   // Saying no
   reload: "That didn't work. Reload the page and try again.",
+  cantReadChannels: "The bot can't read this server's channels right now, so it can't save them. Try again later.",
   changed: "Something changed since you opened this. Open it again.",
   /** Forget everything when the count moved since the window opened (a note saved meanwhile): the new count, press again. */
   changedServer: (notes: number, people: number) =>
     `Something changed. It now keeps ${plural(notes, "note")} about ${plural(people, "person", "people")} here. Press Forget everything again to forget them all.`,
   noNotesHere: "It keeps no notes in this server.",
   noPictures: "This bot doesn't make pictures. The bot's owner can turn them on by asking camel-builder.",
+  /** Replies a day above the most allowed in a server someone else added the bot to. */
+  othersDailyReplies: (most: number) => `In this server the bot's owner allows up to ${formatNumber(most)} replies a day.`,
   // A value /settings wouldn't take is refused in core.checkSetting's own sentence ("Replies a day takes …").
 
   // Changes made on this page (its fold): one line each.

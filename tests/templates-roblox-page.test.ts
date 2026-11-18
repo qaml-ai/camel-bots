@@ -103,7 +103,7 @@ test("the member window: each hold, staff exception, kept unlink and ordinary me
     // Milo shares Cedar's Roblox account: changing it changes Cedar's rank too.
     const shared = p === seed.shared ? ` ${PAGE.sharedRank(seed.holder.name, `@${p.username}`)}` : "";
     if (p.flag === "unlinked") { /* nothing about ranks */ }
-    else if (p.rank) Object.assign(detail, { rank_choices: choices, rank_default: first, rank_now_line: `${PAGE.rankNow(p.name, rank)}${shared}` });
+    else if (p.rank) Object.assign(detail, { rank_now: p.rank, rank_choices: choices, rank_default: first, rank_now_line: `${PAGE.rankNow(p.name, rank)}${shared}` });
     else detail.missing_line = PAGE.cantRank.notIn(p.name, "Ace Military");
     if (isHeld(p)) {
       const from = new Date(p.madeAt + 30 * DAY).toLocaleDateString("en-US", { month: "long", day: "numeric", timeZone: "UTC" });
@@ -316,10 +316,10 @@ test("preview and pruning: owner and manager read every fetch and keep every met
   }
 });
 
-// roblox_settings checks a channel or role's shape only (core.checkSetting): each comes from one of the page's pickers,
-// and camel checks those on every call before the method runs (src/api/page-routes.ts, checkFields), with this server's
-// lists as Discord gives them (pickerChannels, pickerRoles: no @everyone, no managed role). The rig sends a call's args
-// straight to the method, without that check, so it is tried here on the compiled page, as camel runs it.
+// With the page, camel checks each picker value before roblox_settings runs (src/api/page-routes.ts, checkFields), with
+// this server's lists as Discord gives them (pickerChannels, pickerRoles: no @everyone, no managed role); the method
+// checks again itself (core.checkSettingIn, page-acts' refusals), for a bot without the page. The rig sends a call's
+// args straight to the method, without camel's check, so that one is tried here on the compiled page, as camel runs it.
 test("camel's picker check turns away another server's channel or role, and a channel of the wrong kind, before roblox_settings runs", options, async () => {
   const { page } = await compiled(), trees = [page], method = "roblox_settings";
   const fields = offeredFields(trees, trees, method);
@@ -388,7 +388,9 @@ test("Change rank is hidden, with the reason, when the viewer's own stored rank 
 
 test("clean leaves names their own characters and lets no markup or pasted id through, however it is built", options, async () => {
   const { rig, seed } = await seeded();
-  for (const [name, shown] of [["__Ace__", "__Ace__"], ["<<@x>t:1700000000:R>Bob", "Bob"], ["<</x>@123>Al", "Al"], ["Kit 12345678901234567_x", "Kit _x"], ["Z\u200bo\ufeffe\u061c", "Zoe"]]) {
+  for (const [name, shown] of [["__Ace__", "__Ace__"], ["<<@x>t:1700000000:R>Bob", "Bob"], ["<</x>@123>Al", "Al"], ["Kit 12345678901234567_x", "Kit _x"], ["Z\u200bo\ufeffe\u061c", "Zoe"],
+    // An id taken out can join what was around it into markup: they go together, again until nothing changes.
+    ["<123456789012345@&99>Ann", "Ann"], ["<123456789012345t:1700000000:R>Bo", "Bo"], ["x<1234567890123456/ban:1>", "x"]]) {
     rig.exec("update roblox_people set dname = ? where user_id = ?", name, seed.plain.id);
     const row = (await read(rig, "members", { q: seed.plain.username })).rows[0] as Answer;
     assert.equal(row.name, shown, name);
