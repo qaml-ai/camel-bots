@@ -8,7 +8,7 @@ import { memberPermissions } from "../src/discord/manage.ts";
 import { IDS, PAGE_PEOPLE, type Run, type TemplateRig } from "./template-harness.ts";
 import { PAGE } from "../templates/lib/roblox/config.ts";
 import { DAY, GROUP, held, ok, pool, robloxBot, ROLE, skip } from "./templates-roblox-rig.ts";
-import { GAME_CHANNEL, installPageDiscord, MODERATOR, seedRobloxServer, type RobloxSeed } from "./templates-roblox-page-seed.ts";
+import { GAME_LINK, GAME_CHANNEL, installPageDiscord, MODERATOR, seedRobloxServer, type RobloxSeed } from "./templates-roblox-page-seed.ts";
 
 const options = { skip, timeout: 300_000 };
 const restoreDiscord = installPageDiscord();
@@ -25,7 +25,7 @@ const methods = (seed: RobloxSeed): Call[] => [
   ["settings", { action: "roles", roblox_minAge: 30 * DAY, roblox_mustBeInGroup: true, roblox_oneAccount: true }],
   ["settings", { action: "checks", roblox_checkEvery: DAY, roblox_takeRoles: true, roblox_onUnlink: "keep" }],
   ["settings", { action: "logs" }], ["settings", { action: "ranking", roblox_rankRoles: [], roblox_rankFromApplications: false }],
-  ["settings", { action: "game", roblox_game: "1204", roblox_gameChannel: GAME_CHANNEL }], ["settings", { action: "post_game" }],
+  ["settings", { action: "game", roblox_game: GAME_LINK, roblox_gameChannel: GAME_CHANNEL }], ["settings", { action: "post_game" }],
 ];
 function refused(run: Run, words: string) {
   assert.deepEqual([run.outcome.ok, run.outcome.reason, run.outcome.error], [false, "refused", words]);

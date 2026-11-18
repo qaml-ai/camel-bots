@@ -9,12 +9,18 @@ import { bind, DAY, GROUP, HOUR, LOG, ok, RANKS, RANKS_IN_GROUP, ROLE, setCore, 
 export const MODERATOR = "100000000000000011";
 export const DELETED_ROLE = "400000000000000099";
 export const GAME_CHANNEL = "200000000000000043", GAME_MESSAGE = "900000000000000043";
+/** The Game setting as staff type it: the game's link from its Roblox page. */
+export const GAME_LINK = "https://www.roblox.com/games/5678/Fort-Hood-RP";
+/** A long reason, as staff write one, at the 300 characters the card keeps. */
+const LONG_REASON = ("Completed basic training with top marks, led two patrols this week without a single complaint, and helped " +
+  "three recruits through their first shifts. Recommended by Sgt. Rivera and Lt. Park after the weekend exercise. Keep an eye on " +
+  "radio discipline, which still needs work before the next promotion board.").slice(0, 300);
 export const SEED_AT = Date.now() - 2 * HOUR;
 export const SEED_SETTINGS = {
   ready: true, group: GROUP, linkedRole: ROLE.linked, logChannel: LOG, rankLog: RANKS, minAge: 30 * DAY,
   mustBeInGroup: true, oneAccount: true, checkEvery: 12 * HOUR, takeRoles: true, onUnlink: "keep",
   showRobloxChanges: true, rankRoles: [], rankFromApplications: false, nickname: "none",
-  game: "1204", gameChannel: GAME_CHANNEL,
+  game: GAME_LINK, gameChannel: GAME_CHANNEL,
 };
 export const ROLE_NAMES = { [ROLE.linked]: "Linked", [ROLE.recruit]: "Recruit", [ROLE.private]: "Private", [ROLE.sergeant]: "Sergeant", [ROLE.staffSergeant]: "Staff Sergeant" };
 const names = ["Maple", "Sgt. Rivera", "Juniper", "Ash", "Milo", "Cedar", "Nova", "Rowan", "Pvt. Ellis", "Wren", "Kai", "Finch", "Lt. Park", "Hazel", "Orion", "Scout", "Rae", "Sage", "Ivy", "Nico", "Sunny", "Quinn", "Tess", "Avery", "Kit", "Morgan", "Remy", "Jules"];
@@ -123,8 +129,8 @@ export async function seedRobloxServer(rig: TemplateRig, roblox: FakeRoblox, opt
     const p = people[2 + i % 28]!;
     return { id: i + 1, user: i === 38 ? left : i === 36 ? "" : p.id, roblox: i === 38 ? 9098 : p.roblox,
       group: i === 37 ? 777 : GROUP, from: LADDER[i % LADDER.length]![0], to: LADDER[i % LADDER.length]![1],
-      by: [IDS.ada, IDS.bo, "applications:12", "", "training"][i % 5]!,
-      reason: i === 39 ? "Completed training. ".padEnd(300, "x") : i % 5 === 3 ? "" : `Patrol review ${i + 1}`,
+      by: [IDS.ada, IDS.bo, `applications:${12 + i}`, "", "training"][i % 5]!,
+      reason: i === 39 ? LONG_REASON : i % 5 === 3 ? "" : `Patrol review ${i + 1}`,
       at: SEED_AT - (39 - i) * HOUR };
   });
   for (const r of ranks) rig.execIn(guild, `insert into roblox_ranks (guild_id, n, roblox_id, user_id, group_id, from_rank, from_name, to_rank, to_name, by, reason, at)

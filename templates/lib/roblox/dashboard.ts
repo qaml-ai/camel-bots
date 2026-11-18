@@ -3,7 +3,7 @@ import type { Ctx, JsonSchema } from "camel-bots";
 import { fitText, hasAnyRole, isBusy, joinList, type ModuleUi, type PageCaller } from "../core/index.ts";
 import { COOLDOWN_MS, PAGE, RANKING, agoWords } from "./config.ts";
 import { SETTINGS, type RobloxCore, type Values } from "./settings.ts";
-import { getPerson, getServer, listBinds, parseRanks, type Person, type RankRow, type Server } from "./store.ts";
+import { getPerson, getServer, linkedTo, listBinds, parseRanks, type Person, type RankRow, type Server } from "./store.ts";
 import { groupName, isRobloxBusy, keyState, liveLinkOf, type KeyState } from "./reads.ts";
 import { bindText, dangerousPowers } from "./binds.ts";
 import { progressOf, startEveryone } from "./everyone.ts";
@@ -90,14 +90,18 @@ async function letInLine(ctx: Ctx, core: RobloxCore, guild: string, person: Pers
   return PAGE.letIn.shared(name, await otherName(ctx, guild, person), `@${clean(person.roblox_name)}`);
 }
 
+/** What is left of camel's 30-minute pause on rank changes, in minutes ("25 minutes"; at least one). */
+const pauseLeft = (key: KeyState, now: number) => PAGE.minutes(Math.max(1, Math.ceil((key.pausedAt! + 30 * 60_000 - now) / 60_000)));
+
 function rankingOf(key: KeyState, core: RobloxCore, now: number): Row {
   const state = key.state === "badName" || key.state === "missing" ? "noKey" : key.state;
   const line = key.state === "off" ? PAGE.key.off : key.state === "noGroup" ? PAGE.key.noGroup(cmd(core, "setup"))
     : key.state === "badName" ? PAGE.key.badName : key.state === "missing" ? PAGE.key.missing(key.name!)
-    : key.state === "unknown" ? PAGE.key.unknown(key.name!) : key.state === "paused" ? PAGE.key.paused(agoWords(now - key.pausedAt!))
+    : key.state === "unknown" ? PAGE.key.unknown : key.state === "paused" ? PAGE.key.paused(pauseLeft(key, now))
     : key.state === "refused" ? PAGE.key.refused(agoWords(now - key.refusedAt!))
     : key.workedAt ? PAGE.key.ready(agoWords(now - key.workedAt)) : PAGE.key.readyUnused;
-  const hint = key.state === "ready" && key.workedAt ? PAGE.workedHint(agoWords(now - key.workedAt)) : PAGE.rankingHint[state];
+  const hint = key.state === "ready" && key.workedAt ? PAGE.workedHint(agoWords(now - key.workedAt))
+    : key.state === "paused" ? PAGE.pausedHint(pauseLeft(key, now)) : PAGE.rankingHint[state];
   return { state: key.state, text: PAGE.ranking[state], hint, line: clean(line, 500),
     ...(["missing", "unknown", "refused"].includes(key.state) && key.name ? { steps_line: PAGE.key.steps(key.name) } : {}) };
 }
@@ -143,8 +147,8 @@ async function overview(_args: Args, who: PageCaller, ctx: Ctx, core: RobloxCore
        count(case when status = 'linked' then 1 end) as everyone from roblox_people where guild_id = ?`, guild);
   const [ranked] = await ctx.sql.query<{ n: number }>("select count(*) as n from roblox_ranks where guild_id = ? and at >= ?", guild, now - 7 * DAY);
   const key = await keyState(ctx, guild, settings, now), problems: Problems = {};
-  if (key.state === "refused") problems.key = PAGE.key.refused(agoWords(now - key.refusedAt!));
-  if (key.state === "paused") problems.key = PAGE.key.paused(agoWords(now - key.pausedAt!));
+  if (key.state === "refused") problems.key = PAGE.problem.keyRefused(agoWords(now - key.refusedAt!));
+  if (key.state === "paused") problems.key = PAGE.problem.paused(pauseLeft(key, now));
   for (const { purpose, at } of await core.problems(guild)) {
     if (purpose === "roblox-roles") problems.roles = clean(PAGE.problem.roles(agoWords(now - at), await botRoleName(ctx, guild)), 500);
     else if (purpose.startsWith("roblox-bind:")) problems.bind = clean(PAGE.problem.bind(cmd(core, "setup")), 500);
@@ -160,7 +164,7 @@ async function overview(_args: Args, who: PageCaller, ctx: Ctx, core: RobloxCore
     ranking: rankingOf(key, core, now), game: gameOf(server, settings), settings: settingsOf(settings, core),
     ...(!server.setup_at ? { setup_line: clean(PAGE.notSetUp(cmd(core, "setup")), 500) } : {}),
     ...(Object.keys(problems).length ? { problems } : {}), ...(running ? { everyone: { done: running.done, total: running.total } } : {}),
-    everyone_line: clean(PAGE.everyoneLine(counts?.everyone ?? 0), 500), can_everyone: Boolean(server.setup_at && !running),
+    everyone_line: clean(PAGE.everyoneLine(counts?.linked ?? 0, (counts?.everyone ?? 0) - (counts?.linked ?? 0)), 500), can_everyone: Boolean(server.setup_at && !running),
     ...(await core.raid.get(guild) ? { raid_line: PAGE.everyoneRaid } : {}),
     ...(server.everyone_last ? { everyone_last: await everyoneLast(ctx, guild, server.everyone_last, now) } : {}),
     group_line: clean(settings.group > 0 ? PAGE.groupNow(group, cmd(core, "setup")) : PAGE.noGroupNow(cmd(core, "setup")), 500),
@@ -237,8 +241,11 @@ async function personDetail(person: Person, who: PageCaller, ctx: Ctx, core: Rob
     const staff = clean((await getPerson(ctx, guild, person.allowed_by))?.dname ?? "") || PAGE.aStaffMember;
     detail.allowed_line = clean(PAGE.allowed(PAGE.rule[person.flag], staff), 500);
   }
-  // Someone who unlinked has no account to rank (the press refuses them too).
-  if (RANKING && settings.group > 0 && person.flag !== "unlinked" && !["off", "noGroup", "badName", "missing"].includes((await keyState(ctx, guild, settings, now)).state)) {
+  // Someone who unlinked has no account to rank (the press refuses them too). With no key (or a Key name a secret
+  // can't have) Change rank is missing, and says so; ranking off or no group the page says elsewhere.
+  const keyNow = RANKING && settings.group > 0 ? (await keyState(ctx, guild, settings, now)).state : "off";
+  if (person.flag !== "unlinked" && (keyNow === "missing" || keyNow === "badName")) missing.push(PAGE.refuse.noKey);
+  if (person.flag !== "unlinked" && !["off", "noGroup", "badName", "missing"].includes(keyNow)) {
     const roles = (await core.member(guild, viewer))?.roles ?? [];
     let reason = "";
     if (!(await core.isStaff(guild, viewer, roles)) && !hasAnyRole(roles, settings.rankRoles)) reason = PAGE.cantRank.staff;
@@ -250,9 +257,13 @@ async function personDetail(person: Person, who: PageCaller, ctx: Ctx, core: Rob
       const mine = await getPerson(ctx, guild, viewer), known = mine?.status === "linked" && mine.main_rank >= 1 && mine.main_rank < 255 ? mine : null;
       const { choices, first } = await knownRanks(ctx, guild, settings.group, person.main_rank, known ? known.main_rank : 255);
       const yours = known ? ` ${PAGE.yourRank(rankOf(known, settings, group) ?? "")}` : "";
+      // The rank is the Roblox account's: another member here on the same account changes with it.
+      const other = (await linkedTo(ctx, guild, person.roblox_id)).find(holder => holder.user_id !== member);
+      const sharer = other ? clean((await getPerson(ctx, guild, other.user_id))?.dname ?? "") || PAGE.anotherMember : "";
+      const shared = sharer ? ` ${PAGE.sharedRank(sharer, `@${clean(person.roblox_name)}`)}` : "";
       if (!choices.length) reason = PAGE.cantRank.noRanks;
       else Object.assign(detail, { can_rank: true, rank_choices: choices, ...(first !== undefined ? { rank_default: first } : {}),
-        rank_now_line: clean(`${PAGE.rankNow(name, rank)}${yours}`, 500) });
+        rank_now_line: clean(`${PAGE.rankNow(name, rank)}${yours}${shared}`, 500) });
     }
     if (reason) missing.push(reason);
   }
@@ -298,7 +309,7 @@ async function binds(_args: Args, who: PageCaller, ctx: Ctx, core: RobloxCore): 
      from roblox_people, json_each(roblox_people.ranks) where guild_id = ? and status = 'linked' and (flag is null or allowed_by <> '') group by 1, 2`, guild);
   const [linked] = await ctx.sql.query<{ n: number }>("select count(*) as n from roblox_people where guild_id = ? and status = 'linked' and (flag is null or allowed_by <> '')", guild);
   let below = 0, deleted = 0;
-  const botName = clean(bot?.name ?? "");
+  const botName = clean(bot?.name ?? ""), above: string[] = [];
   const rows = binds.map((bind): Row => {
     const members = bind.kind === "linked" ? linked?.n ?? 0 : histogram.filter(row => Number(row.group_id) === bind.group_id &&
       (bind.kind === "guest" ? row.rank === 0 : row.rank >= 1 && (bind.kind === "group" || row.rank >= bind.min_rank && row.rank <= bind.max_rank)))
@@ -310,7 +321,11 @@ async function binds(_args: Args, who: PageCaller, ctx: Ctx, core: RobloxCore): 
     const row: Row = { id: bind.id, what: clean(what, 120), role_id: bind.role_id, members };
     const role = roles?.find(role => role.id === bind.role_id), powers = dangerousPowers(role);
     if (roles && !role) { deleted++; Object.assign(row, { problem: PAGE.roleTag.deleted, tone: "danger" }); }
-    else if (role && bot && role.position >= bot.position) { below++; Object.assign(row, { problem: PAGE.roleTag.above, tone: "warning" }); }
+    else if (role && bot && role.position >= bot.position) {
+      below++;
+      above.push(clean(role.name, 40));
+      Object.assign(row, { problem: PAGE.roleTag.above, tone: "warning" });
+    }
     else if (powers.length) Object.assign(row, { problem: PAGE.gives(joinList(powers)), tone: "warning" });
     return row;
   });
@@ -322,7 +337,7 @@ async function binds(_args: Args, who: PageCaller, ctx: Ctx, core: RobloxCore): 
   return {
     rows, about_line: clean(PAGE.bindsAbout(cmd(core, "setup")), 500), ...(!binds.length ? { empty_line: clean(PAGE.noBinds(cmd(core, "setup")), 500) } : {}),
     ...((below || deleted || !roles || fixed) ? { problems: {
-      ...(below ? { below: clean(PAGE.belowBot(below, botName), 500) } : {}), ...(deleted ? { deleted: clean(PAGE.deletedRoles(deleted, cmd(core, "setup")), 500) } : {}),
+      ...(below ? { below: clean(PAGE.belowBot(botName, joinList([...new Set(above)].slice(0, 5))), 500) } : {}), ...(deleted ? { deleted: clean(PAGE.deletedRoles(deleted, cmd(core, "setup")), 500) } : {}),
       ...(fixed ? { fixed: clean(PAGE.fixedNow(botName), 500) } : {}),
       ...(!roles ? { unread: PAGE.rolesUnread } : {}),
     } } : {}),

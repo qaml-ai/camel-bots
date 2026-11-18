@@ -6,7 +6,7 @@ import { IDS, type PagePerson, type Run, type TemplateRig } from "./template-har
 import { ERLC_PLACE, PAGE } from "../templates/lib/roblox/config.ts";
 import { ada, DAY, GROUP, held, HOUR, LOG, ok, pool, RANKS, robloxBot, ROLE, sent, server, setRoblox, skip, type FakeRoblox } from "./templates-roblox-rig.ts";
 import { formatDuration } from "../templates/lib/core/index.ts";
-import { GAME_CHANNEL, installPageDiscord, MODERATOR, seedRobloxServer, type RobloxSeed } from "./templates-roblox-page-seed.ts";
+import { GAME_LINK, GAME_CHANNEL, installPageDiscord, MODERATOR, seedRobloxServer, type RobloxSeed } from "./templates-roblox-page-seed.ts";
 
 const options = { skip, timeout: 300_000 };
 /** Ids of a channel and a role of another server: this one's lists (the rig's, and the seed's) hold neither. */
@@ -130,7 +130,7 @@ const SAVES: Array<{ action: string; fields: Args; clicks: SettingClick[] }> = [
   { action: "ranking", fields: { roblox_rankRoles: [ROLE.sergeant], roblox_rankFromApplications: true }, clicks: [
     { key: "rankRoles", action: "set", values: [ROLE.sergeant] }, { key: "rankFromApplications", action: "flip" }] },
   { action: "game", fields: { roblox_game: "6789", roblox_gameChannel: GAME_CHANNEL }, clicks: [{ key: "game", action: "ask", typed: "6789" }] },
-  { action: "game channel", fields: { roblox_game: "1204", roblox_gameChannel: IDS.general }, clicks: [{ key: "gameChannel", action: "set", values: [IDS.general] }] },
+  { action: "game channel", fields: { roblox_game: GAME_LINK, roblox_gameChannel: IDS.general }, clicks: [{ key: "gameChannel", action: "set", values: [IDS.general] }] },
 ];
 for (const save of SAVES) test(`Settings ${save.action} matches /settings clicks and settingsChanged`, options, async () => {
   await twins(w => { gameFound(w.roblox); }, async w => {
@@ -242,7 +242,7 @@ const refusals: Refusal[] = [
     words: "Role for linked members takes a role of this server, or none." },
   { name: "settings: another server's roles", method: "settings", args: () => ({ action: "ranking", roblox_rankRoles: [ROLE.sergeant, OTHER_ROLE], roblox_rankFromApplications: false }),
     words: "Can change ranks takes up to 25 roles of this server." },
-  { name: "settings: another server's game status channel", method: "settings", args: () => ({ action: "game", roblox_game: "1204", roblox_gameChannel: OTHER_CHANNEL }),
+  { name: "settings: another server's game status channel", method: "settings", args: () => ({ action: "game", roblox_game: GAME_LINK, roblox_gameChannel: OTHER_CHANNEL }),
     words: "Game status channel takes a channel of this server that the bot can see (text or announcement), or none." },
   { name: "settings: ERLC", method: "settings", args: () => ({ action: "game", roblox_game: String(ERLC_PLACE) }), words: PAGE.gameErlc },
   { name: "settings: game missing", method: "settings", args: () => ({ action: "game", roblox_game: "9999" }), words: PAGE.gameNotFound },

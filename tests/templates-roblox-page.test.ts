@@ -6,7 +6,7 @@ import { isPageNode, PAGE_LIMITS, prunePage, resolvePath, type PageNode, type Pa
 import { checkBotClean, components, IDS, pageBudgetProblems, TemplateRig, type PagePerson, type Run } from "./template-harness.ts";
 import { agoWords, PAGE, TEXT } from "../templates/lib/roblox/config.ts";
 import { ada, DAY, GROUP, LOG, ok, pool, RANKS, RANKS_IN_GROUP, ROLE, robloxBot, setRoblox, skip } from "./templates-roblox-rig.ts";
-import { DELETED_ROLE, GAME_CHANNEL, GAME_MESSAGE, installPageDiscord, seedRobloxServer, type RobloxSeed, type SeedPerson } from "./templates-roblox-page-seed.ts";
+import { GAME_LINK, DELETED_ROLE, GAME_CHANNEL, GAME_MESSAGE, installPageDiscord, seedRobloxServer, type RobloxSeed, type SeedPerson } from "./templates-roblox-page-seed.ts";
 
 const options = { skip, timeout: 300_000 };
 type Answer = Record<string, any>;
@@ -55,14 +55,14 @@ test("overview: the four tiles, game snapshot, settings, group, help and Update 
   const answer = await read(rig, "overview");
   assert.deepEqual(answer, {
     linked: 29, held: 4, ranked_week: 40,
-    ranking: { state: "unknown", text: PAGE.ranking.unknown, hint: PAGE.rankingHint.unknown, line: PAGE.key.unknown("ROBLOX_API_KEY"),
+    ranking: { state: "unknown", text: PAGE.ranking.unknown, hint: PAGE.rankingHint.unknown, line: PAGE.key.unknown,
       steps_line: PAGE.key.steps("ROBLOX_API_KEY") },
     game: { can_post: false, name: PAGE.gameName("Ace Military: Fort Hood RP"), playing: 1204, visits: 2318442, favorites: 18442, peak: 1530,
       shown_line: PAGE.shown, channel_id: GAME_CHANNEL, message_id: GAME_MESSAGE },
     settings: { ranking: true, linked_role_used: true, linked_role: ROLE.linked, min_age: 30 * DAY, must_be_in_group: true, one_account: true,
       check_every: 12 * 3_600_000, take_roles: true, on_unlink: "keep", log_channel: LOG, rank_log: RANKS, show_roblox_changes: true,
-      rank_roles: [], rank_from_applications: false, game: "1204", game_channel: GAME_CHANNEL },
-    everyone_line: PAGE.everyoneLine(30), can_everyone: true, everyone_last: PAGE.everyoneLast("30 checked, 4 changed, 0 left the group, 0 unlinked.", agoWords(2 * DAY)),
+      rank_roles: [], rank_from_applications: false, game: GAME_LINK, game_channel: GAME_CHANNEL },
+    everyone_line: PAGE.everyoneLine(29, 1), can_everyone: true, everyone_last: PAGE.everyoneLast("30 checked, 4 changed, 0 left the group, 0 unlinked.", agoWords(2 * DAY)),
     group_line: PAGE.groupNow("Ace Military", "roblox setup"), help_line: PAGE.help("roblox setup"),
   });
 });
@@ -98,8 +98,10 @@ test("the member window: each hold, staff exception, kept unlink and ordinary me
       can_update: true, can_let_in: Boolean(isHeld(p)), can_rank: p.rank > 0 && p.flag !== "unlinked",
       linked_at: p.linkedAt, checked_at: p.checkedAt, made_at: p.madeAt };
     // Someone who unlinked has no account to rank: no Change rank, and their why_line says they unlinked.
+    // Milo shares Cedar's Roblox account: changing it changes Cedar's rank too.
+    const shared = p === seed.shared ? ` ${PAGE.sharedRank(seed.holder.name, `@${p.username}`)}` : "";
     if (p.flag === "unlinked") { /* nothing about ranks */ }
-    else if (p.rank) Object.assign(detail, { rank_choices: choices, rank_default: first, rank_now_line: PAGE.rankNow(p.name, rank) });
+    else if (p.rank) Object.assign(detail, { rank_choices: choices, rank_default: first, rank_now_line: `${PAGE.rankNow(p.name, rank)}${shared}` });
     else detail.missing_line = PAGE.cantRank.notIn(p.name, "Ace Military");
     if (isHeld(p)) {
       const from = new Date(p.madeAt + 30 * DAY).toLocaleDateString("en-US", { month: "long", day: "numeric", timeZone: "UTC" });
@@ -134,7 +136,7 @@ function rankRows(seed: RobloxSeed) {
   return [...seed.ranks].reverse().map(r => {
     const p = seed.people.find(p => r.user ? p.id === r.user : p.roblox === r.roblox);
     const by = /^\d+$/.test(r.by) ? PAGE.byStaff(seed.people.find(p => p.id === r.by)?.name ?? PAGE.aStaffMember)
-      : r.by === "applications:12" ? PAGE.byApp("12") : r.by ? PAGE.byBot : PAGE.byRoblox;
+      : r.by.startsWith("applications:") ? PAGE.byApp(r.by.slice("applications:".length)) : r.by ? PAGE.byBot : PAGE.byRoblox;
     return { id: r.id, name: p?.name ?? PAGE.notHere, roblox_name: p ? `@${p.username}` : PAGE.robloxAccount(r.roblox),
       tag: r.to > r.from ? PAGE.up : PAGE.down, tone: r.to > r.from ? "success" : "warning", change: PAGE.change(rankName(r.from), rankName(r.to)), by, at: r.at,
       ...(r.group !== GROUP ? { group: PAGE.previousGroup } : {}), ...(r.reason ? { reason: r.reason } : {}) };
@@ -235,11 +237,12 @@ test("a refused rank card records Key refused, a pause lasts thirty minutes, and
   roblox.setRankFails = "Roblox refused the API key supplied for this group";
   ok(await pressRank());
   let answer = await read(rig, "overview");
-  assert.deepEqual([answer.ranking.text, answer.ranking.line, answer.problems.key], [PAGE.ranking.refused, PAGE.key.refused("just now"), PAGE.key.refused("just now")]);
+  assert.deepEqual([answer.ranking.text, answer.ranking.line, answer.problems.key], [PAGE.ranking.refused, PAGE.key.refused("just now"), PAGE.problem.keyRefused("just now")]);
   roblox.setRankFails = "Safety limits stopped this bot's rank changes";
   ok(await pressRank());
   answer = await read(rig, "overview");
-  assert.deepEqual([answer.ranking.text, answer.ranking.line, answer.problems.key], [PAGE.ranking.paused, PAGE.key.paused("just now"), PAGE.key.paused("just now")]);
+  assert.deepEqual([answer.ranking.text, answer.ranking.line, answer.problems.key], [PAGE.ranking.paused, PAGE.key.paused(PAGE.minutes(30)), PAGE.problem.paused(PAGE.minutes(30))]);
+  assert.equal(answer.ranking.hint, PAGE.pausedHint(PAGE.minutes(30)));
   rig.execIn(IDS.guildA, "update roblox_counters set n = ? where name = 'key_paused'", Date.now() - 31 * 60_000);
   assert.notEqual((await read(rig, "overview")).ranking.text, PAGE.ranking.paused);
   roblox.setRankFails = null;

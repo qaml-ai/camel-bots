@@ -48,9 +48,9 @@ export default (
         </Section>
         <Table of={bot.data("roblox_binds").rows} empty={bot.data("roblox_binds").empty_line}
           columns={[
-            { key: "what", label: "What gives it" },
             { key: "role_id", label: "Role", format: "role" },
             { key: "problem", label: "Problem", tag: "tone" },
+            { key: "what", label: "What gives it" },
             { key: "members", label: "Members now", format: "number", align: "end" },
           ]} />
         <Section title="Ranks with no role" when={bot.data("roblox_binds").unbound}>
@@ -81,9 +81,10 @@ export default (
           empty="No rank changes yet. Changes from Discord, from applications and seen on Roblox show here.">
           {(row) => (
             <Section>
-              <Person name={row.name} detail={row.roblox_name} time={row.at} />
+              <Person name={row.name} time={row.at} />
               <Tag text={row.tag} tone={row.tone} />
               <Text>{row.change}</Text>
+              <Text size="sm" tone="muted" when={row.roblox_name}>{row.roblox_name}</Text>
               <Text size="sm" tone="muted">{row.by}</Text>
               <Text size="sm" tone="muted" when={row.group}>{row.group}</Text>
               <Text quote when={row.reason}>{row.reason}</Text>
@@ -131,7 +132,7 @@ export default (
             <Field name="roblox_mustBeInGroup" label="Must be in our group" type="boolean" default={bot.data("roblox_overview").settings.must_be_in_group}
               hint="Turn it off if recruits join the Discord before the group." />
             <Field name="roblox_oneAccount" label="One Roblox account per member" type="boolean" default={bot.data("roblox_overview").settings.one_account}
-              hint="A second member linking the same account is held for staff. The strongest sign of an alt." />
+              hint="A second member linking the same account is held for staff. It's the surest sign of a second account." />
           </Form>
         </Section>
         <Section title="Keeping roles up to date">
@@ -141,7 +142,8 @@ export default (
             <Field name="roblox_takeRoles" label="Take roles that no longer fit" type="boolean" default={bot.data("roblox_overview").settings.take_roles}
               hint="Turn it off to only give roles, never take them, such as when moving from another bot or giving roles by hand." />
             <Field name="roblox_onUnlink" label="When someone unlinks" type="select" required default={bot.data("roblox_overview").settings.on_unlink}
-              choices={[{ label: "Take their Roblox roles", value: "take" }, { label: "Keep their roles until staff update them", value: "keep" }]} />
+              choices={[{ label: "Take their roles", value: "take" }, { label: "Keep their roles for now", value: "keep" }]}
+              hint="Kept roles go when staff press Update roles, or at Update everyone." />
           </Form>
         </Section>
         <Section title="Logs">
@@ -171,7 +173,7 @@ export default (
     <Window id="member" title="Member">
       {(row) => (
         <Section>
-          <Person name={row.name} detail={row.roblox_name} />
+          <Person name={row.name} />
           <Section tone="warning" when={bot.data("roblox_members", { member: row.user_id }).person.why_line}>
             <Text>{bot.data("roblox_members", { member: row.user_id }).person.why_line}</Text>
           </Section>
