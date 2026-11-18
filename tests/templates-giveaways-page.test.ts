@@ -128,7 +128,7 @@ test("Settings and Cancel use the same labels as their Discord controls", option
 
 test("giveaways composes with moderation and leveling, keeping its picker names and three handlers of each kind", options, async () => {
   const { page, checked } = await compile(["giveaways", "moderation", "leveling"]);
-  assert.deepEqual(checked.pages!.map(p => p.id).sort(), ["giveaways", "moderation"]);
+  assert.deepEqual(checked.pages!.map(p => p.id).sort(), ["giveaways", "leveling", "moderation"]);
   for (const field of parts(page.root, "Field")) {
     if (["channel", "role", "member", "duration"].includes(String(lit(field.p?.type))) || lit(field.p?.multiple)) {
       assert.match(String(lit(field.p?.name)), /^giveaways_/);

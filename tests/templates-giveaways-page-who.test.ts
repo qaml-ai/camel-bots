@@ -277,7 +277,7 @@ for (const storage of ["bot", "server"] as const) describe(`giveaway page permis
     assert.ok(shut);
     assert.deepEqual([shut.closed_line, Object.hasOwn(shut, "ends_at"), shut.can_join], ["It has ended. The winners are being drawn.", false, false]);
     const drawing = await entry(rig, "join", 17);
-    refused(drawing, "That giveaway has ended. The winners are being drawn.");
+    refused(drawing, gone);
     assert.deepEqual(methods(drawing), memberRead);
   });
 
