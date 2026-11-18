@@ -1,7 +1,7 @@
 import { createContext, useContext, type ReactNode } from "react";
 import { isPageNode, resolveValue, type PageDataFetch, type PageNode, type PagePath, type PageProp, type PageTree, type PageValue } from "@shared/pages";
 import type { PageError, PageMentions, PagePicture, PagePictureLinks, PagePictureList } from "@/api/pages";
-import type { ConfigChannel, ConfigRole, ServerEmoji, ServerMember } from "@/api/types";
+import type { ConfigChannel, ConfigRole, ConfigThread, ServerEmoji, ServerMember } from "@/api/types";
 
 export const isVersionChanged = (error: PageError) => error.code === "version_changed" || (error.status === 409 && error.code !== "config_conflict");
 
@@ -157,10 +157,11 @@ export interface PageHost {
   reportMissing?: (message: string) => void;
   /**
    * Kit 3: a hook, the server's lists for a picker field (a channel, a role, a person), the same on every render of a
-   * component. Live: the routes Settings' pickers use, and the member search. Preview: the test server's. Not there
-   * (an older host, a test): no list, and the field takes a pasted id or mention.
+   * component. Live: the routes Settings' pickers use, and the member search; with `threads` (a channel field whose
+   * `channelTypes` names "thread"), the server's active threads too. Preview: the test server's. Not there (an older
+   * host, a test): no list, and the field takes a pasted id or mention.
    */
-  usePickList?: (kind: PickKind, q: string, ids?: readonly string[]) => PickList;
+  usePickList?: (kind: PickKind, q: string, ids?: readonly string[], threads?: boolean) => PickList;
   /**
    * Kit 4: a hook, the server's own emojis for an emoji field's picker, asked for once `wanted` (the picker opened),
    * the same on every render of a component. Live: `GET /api/servers/:guild/bots/:bot/emojis` (managers); preview: the
@@ -195,6 +196,8 @@ export type PickKind = "channel" | "role" | "member";
  */
 export interface PickList {
   channels?: ConfigChannel[];
+  /** A channel field that takes threads: the server's active threads, each under its channel. */
+  threads?: ConfigThread[];
   roles?: ConfigRole[];
   members?: ServerMember[];
   loading: boolean;

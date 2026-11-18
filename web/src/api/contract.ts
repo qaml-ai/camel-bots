@@ -10,7 +10,7 @@ import type {
   ManagerBriefState, TemplateStart, TemplateStarted, StartTemplate, AppErrorReport,
   HelloAction, HelloDraft,
   OpsActiveDay, OpsBlockerDay, OpsBlockers, OpsBot, OpsBotCohort, OpsBotInsights, OpsCohort, OpsDay, OpsFinding, OpsHealth, OpsHour, OpsRange, OpsReport, OpsServer, OpsMoney, OpsSignup, OpsSpend, OpsTriage, OpsTriageProblem, OpsUser,
-  AppCheck, Dictation, BotChanges, BuilderFile, BotReach, NextSteps, SecretRequest, AppGuild, AppPatch, Bot, BuilderBudget, BuilderState, DiscordApp, BotFile, BotPatch, CheckResult, SafetyLimits, Channel, CommunityCardAction, EmailCodeSent, EventPage, Guild, HelpRequest, HelpSent, Idea, IdeaStarted, LiveMessage, LogLine, Me, NewBot, Page, PreviewFile, PreviewQueryResult, PreviewRequest, PreviewRun, PreviewRuns, PreviewSchedule, PreviewServer, VoiceTest, VoiceTestOptions, PreviewTables, ProfilePatch, ServerBots, ServerProfile, ConfigChannel, ConfigRole, ConfigTargets, ServerEmoji, ServerMember, BotSecret, BotSecrets, TokenRequest, TokenRequestAnswer, StartIdea, Version, WorkerToken, CamelBotProfile,
+  AppCheck, Dictation, BotChanges, BuilderFile, BotReach, NextSteps, SecretRequest, AppGuild, AppPatch, Bot, BuilderBudget, BuilderState, DiscordApp, BotFile, BotPatch, CheckResult, SafetyLimits, Channel, CommunityCardAction, EmailCodeSent, EventPage, Guild, HelpRequest, HelpSent, Idea, IdeaStarted, LiveMessage, LogLine, Me, NewBot, Page, PreviewFile, PreviewQueryResult, PreviewRequest, PreviewRun, PreviewRuns, PreviewSchedule, PreviewServer, VoiceTest, VoiceTestOptions, PreviewTables, ProfilePatch, ServerBots, ServerProfile, ConfigChannel, ConfigRole, ConfigTargets, ConfigThread, ServerEmoji, ServerMember, BotSecret, BotSecrets, TokenRequest, TokenRequestAnswer, StartIdea, Version, WorkerToken, CamelBotProfile,
 } from "./types";
 
 /** The chat's snapshot, and whether the conversation so far has been read: until then, no messages means not yet. */
@@ -251,6 +251,11 @@ export interface Api {
    * managers, and its owner while a member there (403 not_in_server: an id can still be pasted, checked on save).
    */
   serverBotChannels(guildId: string, botId: string): Promise<ConfigChannel[]>;
+  /**
+   * A page's channel field that takes threads: the server's active threads, each with its channel (`parent`), only under
+   * channels `serverBotChannels` lists. The same rights as `serverBotChannels`, and the same 403 not_in_server.
+   */
+  serverBotThreads(guildId: string, botId: string): Promise<ConfigThread[]>;
   serverBotRoles(guildId: string, botId: string): Promise<ConfigRole[]>;
   /** The test server's channels and roles, for the Preview settings' pickers, and (kit 3) its people for a page's member field. */
   previewConfigTargets(botId: string): Promise<ConfigTargets>;

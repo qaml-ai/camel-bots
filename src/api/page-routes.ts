@@ -7,12 +7,13 @@ import { createHash, randomUUID } from "node:crypto";
 import { z } from "zod";
 import { pageEvent } from "../app/page-calls.ts";
 import { PageBusyError } from "../discord/host.ts";
+import { DiscordHeldError } from "../discord/invalid-requests.ts";
 import { limitHit } from "../ops/limit-hits.ts";
 import { pageSpec, refusalWords } from "../runtime/run.ts";
 import { PAGE_CALL_ID, PAGE_NAME, PAGE_LIMITS as CALL_LIMITS } from "../shared/bot-ui.ts";
 import { mayAccess, prunePage, resolveValue, type PageNode, type PageTree } from "../shared/pages/tree.ts";
 import type { Session } from "./auth.ts";
-import { previewPagePeople, previewPageViewer, type Bots } from "./bots.ts";
+import { PICKER_THREAD_CHECKS, previewPagePeople, previewPageViewer, type Bots } from "./bots.ts";
 import type { GuildAccess } from "./guild-access.ts";
 import { ApiError, badRequest, notFound } from "./http.ts";
 import type { ListedGuild } from "./signup-context.ts";
@@ -501,9 +502,46 @@ export class PageRoutes {
       // The channels and roles the call names, all its fields' together (shapes checked above): one list each answers them.
       const named = (type: "channel" | "role") => fields.filter(({ field }) => field.type === type).flatMap(({ field, value }) => field.multiple ? value as string[] : [value as string]);
       const emojis = fields.flatMap(({ field, value }) => field.type === "emoji" && pageEmojiId(value) ? [pageEmojiId(value)!] : []);
+      const takesThreads = (field: (typeof fields)[number]["field"]) => !scope.preview && field.type === "channel" && !!field.channelTypes?.includes("thread");
+      let threadsPaid = false;
+      const paid = new Set<string>();
       for (const { field, value } of fields) {
         const empty = field.multiple && !(value as unknown[]).length;
-        if (field.type === "channel" && !empty) targets.channels ??= await serverList(() => this.bots.pickerChannels(event.guild, bot, named("channel"), spend, waiting));
+        if (field.type === "channel" && !empty) {
+          let channels: NonNullable<PagePickerTargets["channels"]> = targets.channels ??= await serverList(() => this.bots.pickerChannels(event.guild, bot, named("channel"), spend, waiting));
+          // The list has no threads. Where the field takes them, an id it lacks is read alone (`pickerThread`, under the
+          // list's reread limit), one at a time, stopping at the first that isn't a thread of this server: its refusal
+          // follows. A preview's channels are the test server's.
+          if (takesThreads(field) && !threadsPaid) {
+            // Once a call, before any is read: the ids its thread fields name that the list lacks, at most
+            // PICKER_THREAD_CHECKS (past it, that field's usual refusal). Each one the check's memory can't answer is
+            // paid for from the viewer's page budget; one it can is free, as people already known are (`present`).
+            threadsPaid = true;
+            const unlisted = new Set<string>();
+            for (const { field: other, value: held } of fields) if (takesThreads(other)) {
+              for (const id of other.multiple ? held as string[] : [held as string]) if (!channels.some(channel => channel.id === id)) unlisted.add(id);
+              if (unlisted.size > PICKER_THREAD_CHECKS) {
+                limitHit("page_thread_checks", bot, null, PICKER_THREAD_CHECKS);
+                refuse(pagePickerProblem(other, held, targets), other.name);
+              }
+            }
+            if (unlisted.size) {
+              const known = await serverList(() => this.bots.pickerThreadsKnown(event.guild, bot, [...unlisted]));
+              for (const id of unlisted) if (!known.has(id)) paid.add(id);
+              if (paid.size) this.guard.take(bot, session.user.id, paid.size);
+            }
+          }
+          if (takesThreads(field)) for (const id of field.multiple ? value as string[] : [value as string]) {
+            if (channels.some(channel => channel.id === id)) continue;
+            // A free one whose memory ended since is charged as its request goes out, as before. Held at the node's or
+            // the address's ceiling: busy, as a member check past the bot's share for pages is (`present`).
+            let thread: boolean;
+            try { thread = await serverList(() => this.bots.pickerThread(event.guild, bot, id, waiting, paid.has(id) ? undefined : spend)); }
+            catch (error) { throw error instanceof DiscordHeldError ? pageBusy(GUARD_BUSY_MS) : error; }
+            if (!thread) break;
+            targets.channels = channels = [...channels, { id, kind: "thread" }];
+          }
+        }
         if (field.type === "role" && !empty) targets.roles ??= await serverList(() => this.bots.pickerRoles(event.guild, bot, named("role"), spend, waiting));
         if (field.type === "member" && !scope.preview) targets.members ??= await this.present(bot, session.user.id, picked, names, member, waiting);
         if (field.type === "emoji" && pageEmojiId(value)) targets.emojis ??= scope.preview ? [] : await serverList(() => this.bots.pickerEmojis(event.guild, bot, emojis, spend, waiting));
@@ -623,9 +661,7 @@ export class PageRoutes {
       try { name = await member(id); }
       catch (error) {
         // Past the bot's share for pages or the viewer's slice of it: busy, as a call past it is, not a failure to check.
-        if (error instanceof PageBusyError) {
-          throw Object.assign(new ApiError(429, "page_calls_queued", "The bot is busy. Try again in a moment.", undefined, Math.ceil(error.retryAfterMs / 1000)), { retryAfterMs: error.retryAfterMs });
-        }
+        if (error instanceof PageBusyError) throw pageBusy(error.retryAfterMs);
         throw new ApiError(503, "page_unavailable", "Couldn't check that. Try again shortly.");
       }
       if (name !== null) found.add(id);
@@ -726,6 +762,11 @@ function turns(most: number) {
  * slow (past the check's short waits: PICKER_WAIT_MS, PICKER_READ_MS), is a failure to check, 503. Anything else (a
  * Discord error, 502) passes as it came.
  */
+/** The page's busy answer, as for a call past the bot's share for pages: 429 `page_calls_queued`, with when to ask again. */
+const pageBusy = (retryAfterMs: number) => Object.assign(new ApiError(429, "page_calls_queued", "The bot is busy. Try again in a moment.", undefined, Math.ceil(retryAfterMs / 1000)), { retryAfterMs });
+/** When a thread check held at the node's or the address's ceiling may ask again: the guard's count falls as refusals age out. */
+const GUARD_BUSY_MS = 5_000;
+
 async function serverList<T>(read: () => Promise<T>): Promise<T> {
   try { return await read(); }
   catch (error) {

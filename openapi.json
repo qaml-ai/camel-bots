@@ -1354,6 +1354,52 @@
         }
       }
     },
+    "/api/servers/{guildId}/bots/{botId}/threads": {
+      "get": {
+        "summary": "The server's active threads a page's channel field that takes threads may offer, each with its parent channel: only threads whose channel the channels list offers, no archived ones, a private one only when the bot's app is in it. Rights and failures as for channels",
+        "operationId": "getApiServersBy_guildIdBotsBy_botIdThreads",
+        "parameters": [
+          {
+            "name": "guildId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "botId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConfigThreads"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/servers/{guildId}/bots/{botId}/roles": {
       "get": {
         "summary": "The server's roles a role setting of the bot may offer, highest first: not @everyone, nor bots' or integrations' own roles. Rights and failures as for channels",
@@ -13387,6 +13433,42 @@
         },
         "required": [
           "channels"
+        ]
+      },
+      "ConfigThread": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^\\d{15,21}$"
+          },
+          "name": {
+            "type": "string"
+          },
+          "parent": {
+            "type": "string",
+            "pattern": "^\\d{15,21}$",
+            "description": "Its channel's id"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "parent"
+        ]
+      },
+      "ConfigThreads": {
+        "type": "object",
+        "properties": {
+          "threads": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ConfigThread"
+            }
+          }
+        },
+        "required": [
+          "threads"
         ]
       },
       "ConfigRoles": {

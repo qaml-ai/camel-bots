@@ -29,7 +29,7 @@ export const keys = {
   serverBots: (guildId: string) => ["servers", guildId, "bots"] as const,
   serverSettings: (guildId: string, botId: string) => ["servers", guildId, "bots", botId, "settings"] as const,
   /** A server's channels or roles for a bot's settings pickers (the test server's, for previews: `preview`). */
-  configTargets: (botId: string, guild: string, kind: "channels" | "roles" | "preview" | "emojis") => ["bots", botId, "config-targets", guild, kind] as const,
+  configTargets: (botId: string, guild: string, kind: "channels" | "threads" | "roles" | "preview" | "emojis") => ["bots", botId, "config-targets", guild, kind] as const,
   /** A page's member field (kit 3): the server's people whose names start with `q`. */
   serverMembers: (botId: string, guild: string, q: string) => ["bots", botId, "config-targets", guild, "members", q] as const,
   secrets: (id: string) => ["bots", id, "secrets"] as const,

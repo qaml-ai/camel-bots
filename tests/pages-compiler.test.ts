@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import { readFileSync, readdirSync } from "node:fs";
 import { compilePage as rawCompilePage, pageIdOf, type PageProblem, type PageCompileResult, type PageContext } from "../src/shared/pages/compile.ts";
 import { PAGE_ICONS, PAGE_LIMITS, type PageNode, type PageTree, type PageValue } from "../src/shared/pages/tree.ts";
+import { ConfigSchemaSchema } from "../src/runtime/config-schema.ts";
 /** All problems and warnings produced by this suite must be safe, structured refusal records. */
 const diagnostics: PageProblem[] = [];
 const compilePage: typeof rawCompilePage = (...args) => {
@@ -1656,6 +1657,18 @@ test("progress columns are bounded on the whole page, not only in one Table", ()
 test("an empty channelTypes is refused: the field could never be filled", () => {
   const found = problem(fieldPage("channel", "channelTypes={[]}"), { methods: { save: { access: "guildAdmin" } } });
   assert.equal(found.code, "channel_types");
+});
+
+test("a page Field's channelTypes may name threads; a config setting's kinds still may not", () => {
+  for (const kinds of ['["thread"]', '["text", "thread"]']) {
+    const result = compiled(fieldPage("channel", `channelTypes={${kinds}}`), { methods: { save: { access: "guildAdmin" } } });
+    assert.deepEqual(partsOf(result.tree.root).find(node => node.t === "Field")!.p!.channelTypes, { lit: JSON.parse(kinds) });
+  }
+  const refused = problem(fieldPage("channel", 'channelTypes={["threads"]}'), { methods: { save: { access: "guildAdmin" } } });
+  assert.equal(refused.code, "channel_types");
+  assert.match(refused.message, /"category", "thread"\./);
+  assert.equal(ConfigSchemaSchema.safeParse({ c: { type: "channel", label: "C", default: "", channelTypes: ["thread"] } }).success, false);
+  assert.equal(ConfigSchemaSchema.safeParse({ c: { type: "channels", label: "C", default: [], channelTypes: ["text", "thread"] } }).success, false);
 });
 
 test("new field types and props alone select kit 3, while old types and numeric bounds stay unchanged", () => {
