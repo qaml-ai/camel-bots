@@ -12,10 +12,11 @@ import type { AgentEvent, Attachment, AuditAction, BotEvent, BotManifest, BotMod
 import { COMMAND_PERMISSIONS } from "../types.ts";
 import {
   ALL_CHANNELS, AppError, AppUnavailable, BotChatBreaker, MoveIncomplete, bindBot, moveBot, releaseBot, removeBot, saveBotProfile, unbindBot, BindingConflict, DiscordApiError, ManifestError,
-  DiscordTimeoutError, RateLimitedError, ServerProfiles, THREAD_TYPES, TOKEN_IN_PUBLIC_TEXT, botPermissions, grantUrl, containsToken, discordMessage, knownNameRefusal, newNameRefusal, parseEmoji, parseImage, pictureUrl, sharedAppPermissions,
+  DiscordHeldError, DiscordTimeoutError, RateLimitedError, ServerProfiles, THREAD_TYPES, TOKEN_IN_PUBLIC_TEXT, botPermissions, grantUrl, containsToken, discordMessage, knownNameRefusal, newNameRefusal, parseEmoji, parseImage, pictureUrl, sharedAppPermissions,
   type AppProfileInput, type ProfileInput, type AppRecord, type DiscordAdmin, type DiscordRest, type MadeWithRemoval, type PgBotDirectory,
 } from "../discord/index.ts";
 import { bundleBot, BundleError, BUNDLE_LIMITS, loadScript, typecheck, type CodeExecutor } from "../runtime/index.ts";
+import { lookupChannel } from "../discord/channel-lookups.ts";
 import { AgentRefusedError, DefinitionLimitError, type PreviewTurn } from "../app/agents.ts";
 import { Feeds } from "../app/feeds.ts";
 import type { Dispatched, Dispatcher, PreviewQueryResult } from "../app/dispatcher.ts";
@@ -3390,15 +3391,20 @@ export class Bots {
    * per id, app and server in PICKER_REREAD_MS whoever asks, a read under way or one that ended in that time answering
    * the others, its failure too. Gone, not the app's to see, or not an id: false. Discord failing is channelsError's
    * answer. `spend` is told of each request this asker's read sends.
+   *
+   * Another server's channel is a 403, which counts against the node's address (invalid-requests.ts). So the read is the
+   * bot's page traffic (`<bot>:page`, as the host's page lookups are), and the guard holds that bot's checks long before
+   * the node's ceiling; a held read is false too. And it goes through `lookupChannel`, which remembers a 403 or 404 for
+   * a minute, whoever asks: an id refused once isn't asked again in that time.
    */
   async pickerThread(guild: string, bot: string, id: string, spend: () => void, waiting?: () => void): Promise<boolean> {
     const app = (await this.deps.admin.directory.bot(bot))?.app ?? null;
     return this.reread(`thread:${app ?? ""}:${guild}:${id}`, async () => {
-      const rest = pickerRest(await this.restOf(app), spend);
+      const rest = pickerRest(await this.restOf(app), spend).within({ who: () => `${bot}:page` });
       let channel: { type?: number; guild_id?: string };
-      try { channel = await rest.get(`/channels/${id}`); }
+      try { channel = await lookupChannel<{ type?: number; guild_id?: string }>(rest, bot, id); }
       catch (error) {
-        if (error instanceof DiscordApiError && [400, 403, 404].includes(error.status)) return false;
+        if (error instanceof DiscordHeldError || error instanceof DiscordApiError && [400, 403, 404].includes(error.status)) return false;
         throw channelsError(error, !!app);
       }
       return channel.type !== undefined && THREAD_TYPES.has(channel.type) && channel.guild_id === guild;

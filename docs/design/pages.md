@@ -954,6 +954,11 @@ every kind but threads, as before, and a bot config setting's kinds never includ
   ask, a read under way or one that ended in that time answering the others, its failure too; the same waits; each
   request costs the viewer one of their page budget. A call's ids are read one at a time, and the first that isn't a
   thread stops the check. A preview checks against the test server's channels only.
+- **Its refusals** (security review of threads, H1). Another server's channel is a 403, which counts against the node's
+  address (`src/discord/invalid-requests.ts`). The read is the bot's page traffic (`<bot>:page`, as the host's page
+  lookups are), so the guard holds that bot's checks (1,000 refused in 10 minutes, or 50 near the node's ceiling) long
+  before every bot on the node stops; a held check is the usual refusal. And it goes through `lookupChannel`, which
+  remembers a 403 or 404 for a minute whoever asks, so cycling refused ids asks Discord about each once a minute.
 - **The picker.** Its list adds the server's active threads, each under its channel, from
   `GET /api/servers/:guild/bots/:bot/threads` (the channel list's rights): only threads whose channel the channel list
   has, so none under a channel the bot can't see; no archived ones (one saved before still passes the check); a private
