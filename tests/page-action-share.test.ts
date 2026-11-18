@@ -104,7 +104,12 @@ async function setup() {
 }
 
 const ok = (outcome: EventOutcome) => outcome.ok;
-const isBusy = (outcome: EventOutcome) => !outcome.ok && outcome.reason === "page_calls_queued" && outcome.platform === undefined && outcome.error!.startsWith(`Error: ${PAGE_BUSY}`);
+/**
+ * The busy answer: its share's refusal, uncaught, and no fault of the platform's. It may ask again once what refused has
+ * room: here, with a 10-minute window, the most, 10 s (the host's own wait is checked in tests/page-discord-scope.test.ts).
+ */
+const isBusy = (outcome: EventOutcome) => !outcome.ok && outcome.reason === "page_calls_queued" && outcome.platform === undefined
+  && outcome.error!.startsWith(`Error: ${PAGE_BUSY}`) && outcome.retryAfterMs === 10_000;
 
 test("members looping a page read, or a button: each viewer at most a third of pages' share, all of them at most half of the bot's window; past either the call is busy, and the bot's own events keep the other half", { skip, timeout: 180_000 }, async t => {
   const { node, rest, limiter, share, slice, reads, call, lookup, rows } = await setup();

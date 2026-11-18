@@ -1128,8 +1128,11 @@ export class Dispatcher {
       throw error;
     }
     // A page call whose handler failed with its share's refusal is told the bot is busy, as when too many page calls
-    // wait (page_calls_queued: 429): its bot's own events came first, its code didn't fail.
-    if (event.kind === "page" && pageBusy(outcome, discord.pastShare)) outcome = { ...outcome, reason: "page_calls_queued" };
+    // wait (page_calls_queued: 429): its bot's own events came first, its code didn't fail. It may ask again once what
+    // refused has room (`busyMs`), held to 1 to 10 s: the share's and the slice's windows are 10 s.
+    if (event.kind === "page" && pageBusy(outcome, discord.pastShare)) {
+      outcome = { ...outcome, reason: "page_calls_queued", retryAfterMs: Math.min(10_000, Math.max(1_000, Math.ceil(discord.busyMs ?? 0))) };
+    }
     try { if (await stores.finish(outcome.ok)) worked = true; }
     catch (error) { outcome = { ...outcome, ok: false, reason: "code", error: (error as Error).message }; }
     if (pageRead(event)) database.abortEvent();

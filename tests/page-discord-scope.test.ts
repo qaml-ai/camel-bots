@@ -11,7 +11,7 @@ import assert from "node:assert/strict";
 import type { BotEvent, MessageEvent, PageEvent } from "../src/types.ts";
 import { ALL_CHANNELS, MemoryBotDirectory, type CreatedChannel } from "../src/discord/directory.ts";
 import {
-  DiscordBotHost, HostError, PAGE_CHANNEL_ELSEWHERE, PAGE_DM_ELSEWHERE, PAGE_DM_LINKED, PAGE_ELSEWHERE, PAGE_LOOKUP_SHARE, PAGE_UNCHECKED, SendLimiter, dmLimiter,
+  DiscordBotHost, HostError, PAGE_BUSY, PAGE_CHANNEL_ELSEWHERE, PAGE_DM_ELSEWHERE, PAGE_DM_LINKED, PAGE_ELSEWHERE, PAGE_LOOKUP_SHARE, PAGE_UNCHECKED, SendLimiter, dmLimiter,
   type DiscordHostOptions,
 } from "../src/discord/host.ts";
 import { TOOL_NAMES } from "../src/runtime/run.ts";
@@ -879,4 +879,36 @@ test("14. a page call takes the bot's other caps (DMs, moderation and roles) onl
       assert.deepEqual([dms.tryTake(b.bot), roles.tryTake(b.bot)], [false, false]);
     });
   }
+});
+
+test("15. a busy page call knows how long until there is room again (busyMs): its viewer's slice's oldest slot, or the share's, ageing out of the 10 s window", async () => {
+  await reset();
+  const realNow = Date.now;
+  let skew = 0;
+  Date.now = () => realNow() + skew;
+  // Its own client: the moved clock stays out of the shared one's rate windows.
+  const timed = new DiscordRest({ token: "t", baseUrl: fake.url, timeoutMs: 10_000, maxRetries: 0 });
+  try {
+    // A window of 12 per 10 s: pages' share 6, a viewer's slice 2.
+    const limiter = new SendLimiter({ limit: 12 });
+    const viewer = (id: string) => host(SHARED, page(SHARED.bot, "member", { user: { id, name: "Viewer" } }), { rest: timed, limiter, share: { most: 6, name: "page_actions" } });
+    const near = (got: number | null, want: number) => assert.ok(got !== null && Math.abs(got - want) < 500, `${got} ms, not about ${want}`);
+    // Pat at 0 s and 3 s: his slice. At 4 s his next waits for his first slot, taken at 0 s, to age out at 10 s.
+    await viewer(PAT).listRoles(GUILD);
+    skew = 3_000;
+    await viewer(PAT).listRoles(GUILD);
+    skew = 4_000;
+    const pat = viewer(PAT);
+    await assert.rejects(pat.listRoles(GUILD), { message: PAGE_BUSY });
+    near(pat.busyMs, 6_000);
+    // Ana and Cy fill the share at 5 s. At 6 s a new viewer's slice has room, the share none: Pat's 0 s slot again, in 4 s.
+    skew = 5_000;
+    for (const id of [ANA, ANA, "300000000000000004", "300000000000000004"]) await viewer(id).listRoles(GUILD);
+    skew = 6_000;
+    const late = viewer("300000000000000005");
+    await assert.rejects(late.listRoles(GUILD), { message: PAGE_BUSY });
+    near(late.busyMs, 4_000);
+    // A host that was never refused has none.
+    assert.equal(viewer(ANA).busyMs, null);
+  } finally { Date.now = realNow; }
 });

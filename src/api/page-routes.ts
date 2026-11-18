@@ -519,9 +519,13 @@ export class PageRoutes {
       if (words !== null) throw new ApiError(400, "refused", words);
       // "refused" is only ever said with words: without them it is a failure like any other.
       const reason = outcome.reason === "refused" ? "code" : outcome.reason;
-      throw new ApiError(reason === "outcome_unknown" || reason === "version_changed" ? 409 : reason === "page_forbidden" ? 403 : reason === "page_unavailable" ? 503 : reason === "page_calls_queued" ? 429 : 400, reason ?? "page_failed",
+      // Busy for the bot's share of its Discord actions: try again once it has room (the dispatcher's 1 to 10 s); a full
+      // page queue, in a second.
+      const busyMs = reason === "page_calls_queued" ? outcome.retryAfterMs ?? 1_000 : undefined;
+      const failed = new ApiError(reason === "outcome_unknown" || reason === "version_changed" ? 409 : reason === "page_forbidden" ? 403 : reason === "page_unavailable" ? 503 : reason === "page_calls_queued" ? 429 : 400, reason ?? "page_failed",
         event.call.rights === "owner" ? outcome.error ?? "Couldn't load this. Try again." : "Couldn't load this. Try again.", undefined,
-        reason === "page_unavailable" ? 5 : reason === "page_calls_queued" ? 1 : undefined);
+        reason === "page_unavailable" ? 5 : busyMs !== undefined ? Math.ceil(busyMs / 1000) : undefined);
+      throw busyMs !== undefined ? Object.assign(failed, { retryAfterMs: busyMs }) : failed;
     }
     if (op === "method") return { json: JSON.stringify(outcome.result ?? null) };
     const lookup = this.nameLookup(this.memberLookup(event, session.user), turn, naming.live, bot, session.user.id);

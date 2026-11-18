@@ -2834,7 +2834,7 @@
   "{value1}'s manager is on it…": "{value1} का मैनेजर इस पर काम कर रहा है…",
   "You no longer have access": "अब आपके पास पहुँच नहीं है",
   "This page was updated. Reload": "यह पेज अपडेट हो गया है। दोबारा लोड करें",
-  "Too many updates; trying again in {seconds} s": "बहुत ज़्यादा अपडेट; {seconds} सेकंड में फिर कोशिश होगी",
+  "Too many updates. Try again in {seconds} s.": "बहुत ज़्यादा अपडेट। {seconds} सेकंड बाद फिर कोशिश करें।",
   "The bot is busy. Try again in a moment.": "बॉट अभी व्यस्त है। थोड़ी देर बाद फिर कोशिश करें।",
   "Page": "पेज",
   "Test server": "टेस्ट सर्वर",

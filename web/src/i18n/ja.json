@@ -2834,7 +2834,7 @@
   "{value1}'s manager is on it…": "{value1} のマネージャーが対応中…",
   "You no longer have access": "アクセス権がなくなりました",
   "This page was updated. Reload": "このページは更新されました。再読み込みしてください",
-  "Too many updates; trying again in {seconds} s": "更新が多すぎます。{seconds} 秒後にもう一度試します",
+  "Too many updates. Try again in {seconds} s.": "更新が多すぎます。{seconds} 秒後にもう一度お試しください。",
   "The bot is busy. Try again in a moment.": "ボットが混み合っています。少ししてからもう一度お試しください。",
   "Page": "ページ",
   "Test server": "テストサーバー",

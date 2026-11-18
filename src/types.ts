@@ -1585,6 +1585,11 @@ export interface EventOutcome {
   platform?: true;
   /** A page method's call id seen before: `result` (or `error`) is what that call returned, and nothing ran now. */
   replayed?: true;
+  /**
+   * A page call told the bot is busy (reason "page_calls_queued") for its share of the bot's Discord actions: when it
+   * has room again (ms, 1,000 to 10,000), its answer's Retry-After. Unset for a full page queue: a second.
+   */
+  retryAfterMs?: number;
   logs: Array<{ level: "info" | "warn" | "error"; message: string; at: number }>;
 }
 
