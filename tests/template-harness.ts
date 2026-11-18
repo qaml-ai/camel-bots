@@ -236,6 +236,25 @@ export async function checkBot(files: Record<string, string>, options: { pool: C
 }
 
 /**
+ * Member methods (a page method with `needs: []`, which anyone in the server may call), acknowledged one by one: by
+ * module id and the method's own name, the test that proves it touches only the caller's rows and this server's
+ * ("tests/templates-events-page.test.ts: signup answers only for the caller"). The catalog check accepts uiWarnings'
+ * member-method warning for exactly these and no other.
+ */
+// Each batch adds its module's entries.
+export const MEMBER_METHODS: Readonly<Record<string, Readonly<Record<string, string>>>> = {};
+
+/** uiWarnings' own warning for a member method, by the name compose gives it (`<module>_<method>`). */
+export const memberMethodWarning = (module: string, method: string): string =>
+  uiWarnings({ methods: { [`${module.replace(/-/g, "_")}_${method}`]: { access: "member" } } } as unknown as Parameters<typeof uiWarnings>[0])[0]!;
+
+/** A check's warnings, less the member-method warning of each method `acknowledged` lists (MEMBER_METHODS). */
+export function unacknowledged(warnings: readonly string[], acknowledged: Readonly<Record<string, Readonly<Record<string, string>>>> = MEMBER_METHODS): string[] {
+  const allowed = new Set(Object.entries(acknowledged).flatMap(([module, methods]) => Object.keys(methods).map(method => memberMethodWarning(module, method))));
+  return warnings.filter(warning => !allowed.has(warning));
+}
+
+/**
  * The typecheck wall time a template must stay under, in a warm worker, at most: the real check stops at 15 s, on 2
  * workers a node shares. Both budgets keep close to 2x headroom under that stop: on a shared CI runner the same
  * template measured 4.2 s and 4.5 s in two runs against the old 4 s limit (2026-11-01), which is the runner, not the

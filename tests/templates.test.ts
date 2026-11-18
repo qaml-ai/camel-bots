@@ -6,7 +6,11 @@ import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
 import { V8Exec, v8ExecBinary } from "../src/runtime/index.ts";
 import { addModules, assembleTemplate, botTs, readCatalog, resolveModules, type CatalogEntry } from "../src/templates/assemble.ts";
-import { ALL_IN_ONE, BUNDLE_BUDGET, bundleSize, checkBot, checkBotClean, components, IDS, lastMessage, TemplateRig, textOf, TYPECHECK_COLD_MS, TYPECHECK_WARM_MS, type Run } from "./template-harness.ts";
+import {
+  ALL_IN_ONE, BUNDLE_BUDGET, bundleSize, checkBot, checkBotClean, components, IDS, lastMessage, MEMBER_METHODS, memberMethodWarning, TemplateRig, textOf,
+  TYPECHECK_COLD_MS, TYPECHECK_WARM_MS, unacknowledged, type Run,
+} from "./template-harness.ts";
+import { pagedBot } from "./templates-pages-rig.ts";
 
 const skip = !existsSync(v8ExecBinary()) && !process.env.CI && "v8-exec is not built (npm run build:v8-exec)";
 const pool = new V8Exec({ prespawn: skip ? 0 : 1 });
@@ -22,12 +26,35 @@ for (const [name, ids] of entryChecks) test(`catalog entry ${name} assembles to 
   assert.deepEqual(problems, [], name);
   const checked = await checkBotClean(files, { pool });
   assert.deepEqual(checked.problems, [], `${name}: problems`);
-  assert.deepEqual(checked.warnings, [], `${name}: warnings`);
+  // A member method's warning only for one MEMBER_METHODS lists, with the test that proves it; still there for each.
+  assert.deepEqual(unacknowledged(checked.warnings), [], `${name}: warnings`);
+  for (const method of Object.keys(MEMBER_METHODS[name] ?? {})) assert.ok(checked.warnings.includes(memberMethodWarning(name, method)), `${name}: MEMBER_METHODS lists ${method}, which isn't a member method`);
   const budget = checked.commands!;
   assert.ok(budget.total <= budget.limits.total && budget.top <= budget.limits.top && budget.characters <= budget.limits.characters, `${name}: ${JSON.stringify(budget)}`);
   for (const [group, count] of Object.entries(budget.groups)) assert.ok(count <= budget.limits.perGroup, `${name}: group ${group}`);
   assert.ok(checked.typecheckMs.warm <= TYPECHECK_WARM_MS && checked.typecheckMs.cold <= TYPECHECK_COLD_MS, `${name}: typecheck ${JSON.stringify(checked.typecheckMs)}`);
   console.log(JSON.stringify({ template: name, files: Object.keys(files).length, sourceBytes: checked.sourceBytes, bundleBytes: checked.bundleBytes, typecheckMs: checked.typecheckMs, commands: { total: budget.total, top: budget.top, characters: budget.characters }, handlers: checked.handlers }));
+});
+
+test("the catalog check takes a member method's warning only for one MEMBER_METHODS lists, each with the test that proves it", { skip, timeout: 180_000 }, async () => {
+  // Each entry names a test file that is there, and what it proves.
+  for (const [module, methods] of Object.entries(MEMBER_METHODS)) {
+    assert.ok(readCatalog().some(entry => entry.id === module && entry.kind === "module"), `${module} is a catalog module`);
+    for (const [method, proof] of Object.entries(methods)) {
+      const [, file] = /^(tests\/[\w.-]+\.test\.ts): \S/.exec(proof) ?? [];
+      assert.ok(file && existsSync(new URL(`../${file}`, import.meta.url)), `${module}.${method}: "${proof}" names a test file and what it proves`);
+    }
+  }
+  // pagedemo's jot (tests/templates-pages-rig.ts) is a member method nobody listed: its warning still fails the check.
+  const { warnings } = await checkBotClean(await pagedBot(), { pool });
+  const jot = memberMethodWarning("pagedemo", "jot");
+  assert.ok(warnings.includes(jot), JSON.stringify(warnings));
+  assert.ok(unacknowledged(warnings).includes(jot), "unlisted");
+  assert.ok(unacknowledged(warnings, { pagedemo: { add: "tests/templates-pages.test.ts: not a member method" } }).includes(jot), "another method of the module listed");
+  assert.ok(unacknowledged(warnings, { plain: { jot: "tests/templates-pages.test.ts: another module's" } }).includes(jot), "the same name in another module");
+  // Listed, exactly that warning goes, and every other stays.
+  assert.deepEqual(unacknowledged(warnings, { pagedemo: { jot: "tests/templates-pages.test.ts: jot writes only the caller's note" } }), warnings.filter(warning => warning !== jot));
+  assert.deepEqual(unacknowledged(["lint: something else", jot], { pagedemo: { jot: "tests/templates-pages.test.ts: jot" } }), ["lint: something else"]);
 });
 
 // The bundle budget (template-harness.ts): core whole, each module's own code (with every core helper kept on both sides,
