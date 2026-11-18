@@ -1,6 +1,6 @@
 {
   "module": "applications",
-  "recordedAt": 1795036576082,
+  "recordedAt": 1795037565095,
   "tree": {
     "v": 1,
     "kit": 4,
@@ -143,7 +143,7 @@
       "applications_reorder"
     ],
     "configKeys": [],
-    "sourceHash": "9e4b84feae57146a",
+    "sourceHash": "3028eda13def3829",
     "root": {
       "t": "Page",
       "p": {
@@ -584,6 +584,11 @@
                           },
                           "tone": {
                             "lit": "muted"
+                          },
+                          "when": {
+                            "row": [
+                              "votes_line"
+                            ]
                           }
                         },
                         "c": [
@@ -4419,15 +4424,21 @@
                             },
                             "when": {
                               "row": [
-                                "help_line"
+                                "help"
                               ]
                             }
                           },
                           "c": [
                             {
+                              "lit": "Members see the hint “"
+                            },
+                            {
                               "row": [
-                                "help_line"
+                                "help"
                               ]
+                            },
+                            {
+                              "lit": "”"
                             }
                           ]
                         },
@@ -4442,15 +4453,21 @@
                             },
                             "when": {
                               "row": [
-                                "good_line"
+                                "good"
                               ]
                             }
                           },
                           "c": [
                             {
+                              "lit": "Reviewers look for “"
+                            },
+                            {
                               "row": [
-                                "good_line"
+                                "good"
                               ]
+                            },
+                            {
+                              "lit": "”"
                             }
                           ]
                         },
@@ -5126,8 +5143,7 @@
           "kind_name": "Long answer",
           "choices": [],
           "required": true,
-          "help": "A few sentences in your own words.",
-          "help_line": "Members see the hint “A few sentences in your own words.”"
+          "help": "A few sentences in your own words."
         },
         {
           "id": "q2",
@@ -5137,8 +5153,7 @@
           "kind_name": "Long answer",
           "choices": [],
           "required": true,
-          "help": "No experience is fine. Say what you'd bring instead.",
-          "help_line": "Members see the hint “No experience is fine. Say what you'd bring instead.”"
+          "help": "No experience is fine. Say what you'd bring instead."
         },
         {
           "id": "q3",
@@ -5163,8 +5178,7 @@
           "kind_name": "Short answer",
           "choices": [],
           "required": true,
-          "help": "For example UTC+2, or New York time.",
-          "help_line": "Members see the hint “For example UTC+2, or New York time.”"
+          "help": "For example UTC+2, or New York time."
         },
         {
           "id": "q5",
@@ -5174,8 +5188,7 @@
           "kind_name": "Long answer",
           "choices": [],
           "required": true,
-          "good": "Stays calm, warns first, uses a timeout if it goes on, tells the other staff.",
-          "good_line": "Reviewers look for “Stays calm, warns first, uses a timeout if it goes on, tells the other staff.”"
+          "good": "Stays calm, warns first, uses a timeout if it goes on, tells the other staff."
         },
         {
           "id": "q6",
@@ -5185,8 +5198,7 @@
           "kind_name": "Long answer",
           "choices": [],
           "required": true,
-          "good": "Moves it to DMs or a ticket, stays neutral, doesn't punish both by reflex.",
-          "good_line": "Reviewers look for “Moves it to DMs or a ticket, stays neutral, doesn't punish both by reflex.”"
+          "good": "Moves it to DMs or a ticket, stays neutral, doesn't punish both by reflex."
         },
         {
           "id": "q7",
@@ -5369,8 +5381,7 @@
             "kind_name": "Long answer",
             "choices": [],
             "required": true,
-            "help": "A few sentences in your own words.",
-            "help_line": "Members see the hint “A few sentences in your own words.”"
+            "help": "A few sentences in your own words."
           },
           {
             "id": "q2",
@@ -5380,8 +5391,7 @@
             "kind_name": "Long answer",
             "choices": [],
             "required": true,
-            "help": "No experience is fine. Say what you'd bring instead.",
-            "help_line": "Members see the hint “No experience is fine. Say what you'd bring instead.”"
+            "help": "No experience is fine. Say what you'd bring instead."
           },
           {
             "id": "q3",
@@ -5406,8 +5416,7 @@
             "kind_name": "Short answer",
             "choices": [],
             "required": true,
-            "help": "For example UTC+2, or New York time.",
-            "help_line": "Members see the hint “For example UTC+2, or New York time.”"
+            "help": "For example UTC+2, or New York time."
           },
           {
             "id": "q5",
@@ -5417,8 +5426,7 @@
             "kind_name": "Long answer",
             "choices": [],
             "required": true,
-            "good": "Stays calm, warns first, uses a timeout if it goes on, tells the other staff.",
-            "good_line": "Reviewers look for “Stays calm, warns first, uses a timeout if it goes on, tells the other staff.”"
+            "good": "Stays calm, warns first, uses a timeout if it goes on, tells the other staff."
           },
           {
             "id": "q6",
@@ -5428,8 +5436,7 @@
             "kind_name": "Long answer",
             "choices": [],
             "required": true,
-            "good": "Moves it to DMs or a ticket, stays neutral, doesn't punish both by reflex.",
-            "good_line": "Reviewers look for “Moves it to DMs or a ticket, stays neutral, doesn't punish both by reflex.”"
+            "good": "Moves it to DMs or a ticket, stays neutral, doesn't punish both by reflex."
           },
           {
             "id": "q7",
@@ -5540,8 +5547,7 @@
             "kind_name": "Long answer",
             "choices": [],
             "required": true,
-            "help": "A few sentences in your own words.",
-            "help_line": "Members see the hint “A few sentences in your own words.”"
+            "help": "A few sentences in your own words."
           },
           {
             "id": "q2",
@@ -5551,8 +5557,7 @@
             "kind_name": "Long answer",
             "choices": [],
             "required": true,
-            "help": "No experience is fine. Say what you'd bring instead.",
-            "help_line": "Members see the hint “No experience is fine. Say what you'd bring instead.”"
+            "help": "No experience is fine. Say what you'd bring instead."
           },
           {
             "id": "q3",
@@ -5577,8 +5582,7 @@
             "kind_name": "Short answer",
             "choices": [],
             "required": true,
-            "help": "For example UTC+2, or New York time.",
-            "help_line": "Members see the hint “For example UTC+2, or New York time.”"
+            "help": "For example UTC+2, or New York time."
           },
           {
             "id": "q5",
@@ -5588,8 +5592,7 @@
             "kind_name": "Long answer",
             "choices": [],
             "required": true,
-            "good": "Stays calm, warns first, uses a timeout if it goes on, tells the other staff.",
-            "good_line": "Reviewers look for “Stays calm, warns first, uses a timeout if it goes on, tells the other staff.”"
+            "good": "Stays calm, warns first, uses a timeout if it goes on, tells the other staff."
           },
           {
             "id": "q6",
@@ -5599,8 +5602,7 @@
             "kind_name": "Long answer",
             "choices": [],
             "required": true,
-            "good": "Moves it to DMs or a ticket, stays neutral, doesn't punish both by reflex.",
-            "good_line": "Reviewers look for “Moves it to DMs or a ticket, stays neutral, doesn't punish both by reflex.”"
+            "good": "Moves it to DMs or a ticket, stays neutral, doesn't punish both by reflex."
           },
           {
             "id": "q7",
@@ -5711,8 +5713,7 @@
             "kind_name": "Long answer",
             "choices": [],
             "required": true,
-            "help": "A few sentences in your own words.",
-            "help_line": "Members see the hint “A few sentences in your own words.”"
+            "help": "A few sentences in your own words."
           },
           {
             "id": "q2",
@@ -5722,8 +5723,7 @@
             "kind_name": "Long answer",
             "choices": [],
             "required": true,
-            "help": "No experience is fine. Say what you'd bring instead.",
-            "help_line": "Members see the hint “No experience is fine. Say what you'd bring instead.”"
+            "help": "No experience is fine. Say what you'd bring instead."
           },
           {
             "id": "q3",
@@ -5748,8 +5748,7 @@
             "kind_name": "Short answer",
             "choices": [],
             "required": true,
-            "help": "For example UTC+2, or New York time.",
-            "help_line": "Members see the hint “For example UTC+2, or New York time.”"
+            "help": "For example UTC+2, or New York time."
           },
           {
             "id": "q5",
@@ -5759,8 +5758,7 @@
             "kind_name": "Long answer",
             "choices": [],
             "required": true,
-            "good": "Stays calm, warns first, uses a timeout if it goes on, tells the other staff.",
-            "good_line": "Reviewers look for “Stays calm, warns first, uses a timeout if it goes on, tells the other staff.”"
+            "good": "Stays calm, warns first, uses a timeout if it goes on, tells the other staff."
           },
           {
             "id": "q6",
@@ -5770,8 +5768,7 @@
             "kind_name": "Long answer",
             "choices": [],
             "required": true,
-            "good": "Moves it to DMs or a ticket, stays neutral, doesn't punish both by reflex.",
-            "good_line": "Reviewers look for “Moves it to DMs or a ticket, stays neutral, doesn't punish both by reflex.”"
+            "good": "Moves it to DMs or a ticket, stays neutral, doesn't punish both by reflex."
           },
           {
             "id": "q7",
@@ -6222,8 +6219,7 @@
             "kind_name": "Long answer",
             "choices": [],
             "required": true,
-            "help": "A few sentences in your own words.",
-            "help_line": "Members see the hint “A few sentences in your own words.”"
+            "help": "A few sentences in your own words."
           },
           {
             "id": "q2",
@@ -6233,8 +6229,7 @@
             "kind_name": "Long answer",
             "choices": [],
             "required": true,
-            "help": "No experience is fine. Say what you'd bring instead.",
-            "help_line": "Members see the hint “No experience is fine. Say what you'd bring instead.”"
+            "help": "No experience is fine. Say what you'd bring instead."
           },
           {
             "id": "q3",
@@ -6259,8 +6254,7 @@
             "kind_name": "Short answer",
             "choices": [],
             "required": true,
-            "help": "For example UTC+2, or New York time.",
-            "help_line": "Members see the hint “For example UTC+2, or New York time.”"
+            "help": "For example UTC+2, or New York time."
           },
           {
             "id": "q5",
@@ -6270,8 +6264,7 @@
             "kind_name": "Long answer",
             "choices": [],
             "required": true,
-            "good": "Stays calm, warns first, uses a timeout if it goes on, tells the other staff.",
-            "good_line": "Reviewers look for “Stays calm, warns first, uses a timeout if it goes on, tells the other staff.”"
+            "good": "Stays calm, warns first, uses a timeout if it goes on, tells the other staff."
           },
           {
             "id": "q6",
@@ -6281,8 +6274,7 @@
             "kind_name": "Long answer",
             "choices": [],
             "required": true,
-            "good": "Moves it to DMs or a ticket, stays neutral, doesn't punish both by reflex.",
-            "good_line": "Reviewers look for “Moves it to DMs or a ticket, stays neutral, doesn't punish both by reflex.”"
+            "good": "Moves it to DMs or a ticket, stays neutral, doesn't punish both by reflex."
           },
           {
             "id": "q7",
