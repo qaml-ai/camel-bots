@@ -973,7 +973,10 @@ every kind but threads, as before, and a bot config setting's kinds never includ
   managers, the owner while in it) sees those names, names only. One read of Discord's active threads per bot app and
   server, kept 30 seconds and shared while under way, as the channel list is, and at most once every 5 seconds however
   many ask, a refusal too (security review of threads, L1), as the picker check's lists are; the page asks for it only
-  for a Field that takes threads.
+  for a Field that takes threads. The page sets each thread in under its own channel, and offers it only when the
+  Field offers that channel too (its kind is in `channelTypes`), so a thread never sits under another channel: a
+  forum's posts need `"forum"`, an announcement channel's threads `"announcement"`, and `channelTypes={["thread"]}`
+  alone offers none (code review, M2). A thread saved before still passes the check.
 
 People cost a Discord lookup each, so a call names at most 25 people across all its member fields (more is
 `field_invalid` on the field that passed 25, "Pick at most 25 people.", and `limit_hit` `page_picked_people`), and

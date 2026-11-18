@@ -39,16 +39,17 @@ export function channelTargets(channels: ConfigChannel[] | undefined, kinds?: re
 /**
  * A server's channels as a page's channel field offers them (kit 3): of the given kinds, each with its kind (drawn as
  * its mark, never a word) and its category (a heading over its channels), in the server's order. Where the kinds name
- * "thread", the server's active `threads` follow their channel, under its category, and only a channel in `channels`
- * (one the bot can see) has them, whether its own kind is offered or not.
+ * "thread", the server's active `threads` follow their channel, set in under it: only under a channel the field offers
+ * (one in `channels`, of its kinds), so a thread never sits under another channel. A thread whose channel isn't offered
+ * (a forum's post when the field doesn't take forums) isn't either; one saved before still passes the server's check.
  */
 export function channelChoices(channels: ConfigChannel[] | undefined, kinds?: readonly string[], threads?: readonly ConfigThread[]): PickerTarget[] | undefined {
   const under = new Map<string, ConfigThread[]>();
   if (kinds?.includes("thread")) for (const thread of threads ?? []) under.set(thread.parent, [...(under.get(thread.parent) ?? []), thread]);
-  return channels?.flatMap(channel => [
-    ...(!kinds || kinds.includes(channel.kind) ? [{ id: channel.id, name: channel.name, detail: null, kind: channel.kind, group: channel.category }] : []),
+  return channels?.flatMap(channel => !kinds || kinds.includes(channel.kind) ? [
+    { id: channel.id, name: channel.name, detail: null, kind: channel.kind, group: channel.category },
     ...(under.get(channel.id) ?? []).map(thread => ({ id: thread.id, name: thread.name, detail: null, kind: "thread", group: channel.category })),
-  ]);
+  ] : []);
 }
 /** A server's roles as a picker offers them, each with its colour. */
 export const roleTargets = (roles: ConfigRole[] | undefined): PickerTarget[] | undefined => roles?.map(role => ({ id: role.id, name: `@${role.name}`, detail: null, color: role.color }));

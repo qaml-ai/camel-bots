@@ -2184,7 +2184,7 @@ declare module "@camel/ui" {
    * `member` a Discord id, checked by the server to be in this server. Channel, role and member pickers are for a
    * method with `access: "guildAdmin"` or "owner". `multiple` (text, select, channel, role, member) sends a list, at most `max`
    * (25, up to 500 for text chips). `channelTypes` narrows a channel picker; only with "thread" in it does the picker take
-   * threads (it offers the active ones under their channel; one saved before passes while it exists). `color` sends an integer from 0 to
+   * threads (it offers the active ones under their channel, when it takes that channel's kind too; one saved before passes while it exists). `color` sends an integer from 0 to
    * 16777215, `emoji` one emoji, `time` "HH:MM". `zone` reads an IANA name, a timezone setting, a Window row or a data
    * field from a fetch the Form already reads (such as a Field default). A non-IANA data value falls back to the
    * viewer's zone. `hint` reads fixed words, config or a Window row. `showIf` names an earlier sibling without showIf. Required applies while shown.
