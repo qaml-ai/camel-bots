@@ -384,9 +384,13 @@ function checked(core: TriviaCore, who: PageCaller, key: Shown, value: unknown) 
   return result.ok ? result.value : who.refuse(result.words);
 }
 
+/** The settings that hold channels: a new value is checked to be this server's (core.checkSettingIn, one read). */
+const CHANNEL_KEYS: readonly Shown[] = ["channels", "dailyChannel"];
+
 /**
  * Save settings as /settings does: each value checked as /settings checks it (core.checkSetting), only those that differ
- * from what is stored, then the module's own settingsChanged on them (the same function /settings calls).
+ * from what is stored, a new channel also checked to be this server's (core.checkSettingIn), then the module's own
+ * settingsChanged on them (the same function /settings calls).
  * `daily`: "off" clears the daily channel, "on" needs one (sent, or kept).
  */
 async function saveSettings(args: Args, who: PageCaller, ctx: Ctx, core: TriviaCore) {
@@ -409,6 +413,11 @@ async function saveSettings(args: Args, who: PageCaller, ctx: Ctx, core: TriviaC
     if (sent[key] === undefined) continue;
     const value = checked(core, who, key, sent[key]);
     if (JSON.stringify(value) === JSON.stringify(stored[key] ?? null)) continue;
+    // A channel the server didn't pick from its own is refused, as Discord's pickers in /settings only offer those.
+    if (CHANNEL_KEYS.includes(key)) {
+      const there = await core.checkSettingIn(guild, key, value);
+      if (!there.ok) who.refuse(there.words);
+    }
     await core.setSetting(guild, key, value as never);
     changed.push(key);
   }

@@ -61,9 +61,10 @@ read everything in servers the bot reached without a public link.
 
 What it asks Discord: nothing, except the Rounds tab for someone who doesn't manage the server (one read of their
 permissions, then one per channel for the first 10 channels the list would show, only while the tab is open; a manager
-asks nothing) and Give or take points (one read of the member). A read that fails hides that channel's round. Where
-every read fails, as in a server that added the bot by its public link without allowing roles, the tab lists nothing
-and says the bot can't check.
+asks nothing), Give or take points (one read of the member) and a settings save that picks a new channel (one read
+of the server's channels). On Rounds, a read that fails hides that channel's round. Where every read fails, as in a
+server that added the bot by its public link without allowing roles, the tab lists nothing and says the bot can't
+check.
 
 - **Leaderboard**: the board for this week, this month, all time or last week, paged with search; a manager's row
   button Change points; Points (managers): Give or take points, Reset everyone's points; How points work (a fold, built
@@ -100,8 +101,10 @@ Data (read-only, `guild_id = ?` first on every read; a field that doesn't apply 
 Methods (`{ done }`, the words to show after the press; a refusal is `who.refuse` with page words):
 
 - `trivia_settings` (Manage Server): any of the 12 shown keys (pickers as `trivia_questionTime`, `trivia_channels`,
-  `trivia_dailyChannel`), `daily` (on, off). What /settings does: each value through `core.checkSetting`, only the keys
-  that changed through `core.setSetting`, then the module's own `settingsChanged` (one function for both). A change of
+  `trivia_dailyChannel`), `daily` (on, off). What /settings does: each value through `core.checkSetting`, a channel that
+  changed also through `core.checkSettingIn` (it must be this server's, one the bot can see, as /settings' pickers only
+  offer those), only the keys that changed through `core.setSetting`, then the module's own `settingsChanged` (one
+  function for both). A change of
   where daily questions come from, or of the topic, writes a batch on the topic now and counts it as one of the day's
   AI rounds; with none left it saves and writes nothing now (the topic's questions come after the next question of the
   day posts), so saving the topic again and again can't spend the bot's AI.

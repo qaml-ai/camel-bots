@@ -10,7 +10,7 @@ import { localDate } from "../templates/lib/core/time.ts";
 import { planImport } from "../templates/lib/trivia/staff.ts";
 import { periodsAt } from "../templates/lib/trivia/store.ts";
 import { IDS, TemplateRig, components, lastMessage, textOf, type PagePerson, type Run } from "./template-harness.ts";
-import { ADA, BO, CY, DAY, GUILD, PLAYERS, ZONE, seed, seedOther } from "./templates-trivia-page-seed.ts";
+import { ADA, BO, CHANNELS, CY, DAY, GUILD, PLAYERS, ZONE, seed, seedOther } from "./templates-trivia-page-seed.ts";
 
 const skip = !existsSync(v8ExecBinary()) && !process.env.CI && "v8-exec is not built (npm run build:v8-exec)";
 const options = { skip, timeout: 180_000 };
@@ -367,10 +367,10 @@ test("All twelve page settings store the values their pickers, forms and switche
     ["questions", "questions", 7, typeValue("7", "core-value"), "Questions a round"],
     ["questionTime", "trivia_questionTime", 45000, typeValue("45s", "core-value"), "Time to answer"],
     ["difficulty", "difficulty", "hard", pick("hard"), "Difficulty"],
-    ["channels", "trivia_channels", [IDS.general, IDS.levels], pick(IDS.general, IDS.levels), "Trivia channels"],
+    ["channels", "trivia_channels", [IDS.general, CHANNELS.offTopic], pick(IDS.general, CHANNELS.offTopic), "Trivia channels"],
     ["language", "language", "Français", typeValue(" Français "), "Language for AI questions"],
     ["aiRounds", "aiRounds", 8, typeValue("8", "core-value"), "AI rounds a day"],
-    ["dailyChannel", "trivia_dailyChannel", IDS.levels, pick(IDS.levels), "Daily question channel"],
+    ["dailyChannel", "trivia_dailyChannel", CHANNELS.offTopic, pick(CHANNELS.offTopic), "Daily question channel"],
     ["dailyHour", "dailyHour", "20", pick("20"), "Daily question time"],
     ["dailySource", "dailySource", "own", pick("own"), "Daily questions from"],
     ["dailyTopic", "dailyTopic", "Volcanoes", typeValue("Volcanoes"), "Daily topic"],
@@ -409,8 +409,8 @@ test("An invalid setting refuses the entire form and turning the daily question 
   assert.equal(stored(page).dailyChannel, null);
   assert.equal(due(page, "daily"), undefined);
   await refused(page, "settings", { daily: "on" }, "Pick a channel for the question of the day.");
-  said(await method(page, "settings", { daily: "on", trivia_dailyChannel: IDS.levels }), "Saved.");
-  ok(await changePanel(card, panel, "dailyChannel", pick(IDS.levels)));
+  said(await method(page, "settings", { daily: "on", trivia_dailyChannel: CHANNELS.offTopic }), "Saved.");
+  ok(await changePanel(card, panel, "dailyChannel", pick(CHANNELS.offTopic)));
   assert.deepEqual(stored(page), stored(card));
   assert.equal(due(page, "daily"), due(card, "daily"));
   const kept = await method(page, "settings", { daily: "on" });
@@ -418,12 +418,26 @@ test("An invalid setting refuses the entire form and turning the daily question 
   noWrites(kept);
 });
 
+test("A new channel must be one of this server's that the bot can see (core.checkSettingIn, one read); a channel left as it is asks Discord nothing", options, async t => {
+  const page = await seeded(t);
+  const elsewhere = "200000000000000099";
+  await refused(page, "settings", { daily: "on", trivia_dailyChannel: elsewhere }, "Daily question channel: a channel of this server that the bot can see (text or announcement), or none.");
+  await refused(page, "settings", { trivia_channels: [CHANNELS.night, elsewhere] }, "Trivia channels: up to 25 channels of this server that the bot can see.");
+  const lists = (run: Run) => run.calls.filter(call => call.method === "listChannels").length;
+  const moved = await method(page, "settings", { trivia_channels: [CHANNELS.night, CHANNELS.movies] });
+  said(moved, "Saved.");
+  assert.equal(lists(moved), 1);
+  const kept = await method(page, "settings", { trivia_channels: [CHANNELS.night, CHANNELS.movies], trivia_dailyChannel: CHANNELS.daily });
+  said(kept, "Nothing changed.");
+  assert.equal(lists(kept), 0);
+});
+
 test("The daily timer mentions exactly the subscribed people in its channel post.", options, async t => {
   // Day 30 was posted yesterday so the next scheduled post has a new local date even just before the chosen hour.
   const rig = await seeded(t, Date.now() - DAY);
   said(await method(rig, "notify", { on: false }), notifyOff);
   said(await method(rig, "notify", { on: true }, "member"), notifyOn);
-  said(await method(rig, "settings", { trivia_dailyChannel: IDS.levels, dailyHour: "20", weekly: false }), "Saved.");
+  said(await method(rig, "settings", { trivia_dailyChannel: CHANNELS.offTopic, dailyHour: "20", weekly: false }), "Saved.");
   const expected = scores(rig).filter(row => row.notify === 1).map(row => row.user_id);
   assert.ok(expected.includes(CY.id) && !expected.includes(ADA.id));
   // Fire this daily timer, even if an earlier alarm was armed before the channel changed.
@@ -434,7 +448,7 @@ test("The daily timer mentions exactly the subscribed people in its channel post
   assert.ok(run);
   const posts = ok(run).actions.flatMap(action => action.type === "send" ? [action] : []);
   assert.equal(posts.length, 1);
-  assert.equal(posts[0]!.channel, IDS.levels);
+  assert.equal(posts[0]!.channel, CHANNELS.offTopic);
   const body = textOf(posts[0]!.message);
   assert.match(body, /Day 31 ·/);
   assert.deepEqual([...body.matchAll(/<@(\d+)>/g)].map(match => match[1]), expected);

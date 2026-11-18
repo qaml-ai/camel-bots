@@ -10,7 +10,7 @@ import { assembleTemplate } from "../src/templates/assemble.ts";
 import { DAILY_POINTS, POINTS, SPEED_SHARE, STREAK_BONUS, STREAK_FROM, STUCK_MS } from "../templates/lib/trivia/config.ts";
 import { localDate } from "../templates/lib/core/time.ts";
 import { dashboardUi } from "../templates/lib/trivia/dashboard.ts";
-import { checkBotClean, pageBudgetProblems, TemplateRig, type PagePerson } from "./template-harness.ts";
+import { checkBotClean, MEMBER_METHODS, pageBudgetProblems, TemplateRig, unacknowledged, type PagePerson } from "./template-harness.ts";
 import { ADA, BO, CHANNELS, DAY, GUILD, HOUR, OWN_QUESTIONS, PLAYERS, SNEAKY, ZONE, seed, seedOther } from "./templates-trivia-page-seed.ts";
 
 const skip = !existsSync(v8ExecBinary()) && !process.env.CI && "v8-exec is not built (npm run build:v8-exec)";
@@ -21,8 +21,11 @@ type Answer = Record<string, any>;
 const periods = ["week", "month", "all", "last"] as const;
 type Period = typeof periods[number];
 
-// The batch lead will clear this warning through MEMBER_METHODS in tests/template-harness.ts.
-const MEMBER_WARNING = "ui.methods.trivia_notify: members can call this: make sure it only touches the caller's rows (call.user.id) and this server's (call.guild.id)";
+/**
+ * trivia_notify is a member method, so the check warns about it, as about every one. MEMBER_METHODS
+ * (tests/template-harness.ts) will list it with its proof when the batch is integrated; until then this file names it.
+ */
+const ACKNOWLEDGED = { ...MEMBER_METHODS, trivia: { notify: "tests/templates-trivia-page-who.test.ts: trivia_notify, the one method members may call, changes only the presser's own notify flag in this server" } };
 
 async function start(t: TestContext) {
   const rig = await TemplateRig.start(["trivia"], pool);
@@ -63,7 +66,7 @@ async function compile() {
   const { files, problems } = await assembleTemplate(["trivia"]);
   assert.deepEqual(problems, []);
   const checked = await checkBotClean(files, { pool });
-  assert.deepEqual([checked.problems, checked.warnings.filter(warning => warning !== MEMBER_WARNING)], [[], []]);
+  assert.deepEqual([checked.problems, unacknowledged(checked.warnings, ACKNOWLEDGED)], [[], []]);
   const page = checked.pages?.find(page => page.id === "trivia");
   assert.ok(page);
   return { files, page, ui: checked.manifest!.ui! };
@@ -94,7 +97,7 @@ test("Trivia checks clean alone, with the other games, with economy and alongsid
     const { files, problems } = await assembleTemplate(ids);
     assert.deepEqual(problems, [], ids.join(", "));
     const checked = await checkBotClean(files, { pool });
-    assert.deepEqual([checked.problems, checked.warnings.filter(warning => warning !== MEMBER_WARNING)], [[], []], ids.join(", "));
+    assert.deepEqual([checked.problems, unacknowledged(checked.warnings, ACKNOWLEDGED)], [[], []], ids.join(", "));
     const pages = checked.pages?.map(page => page.id) ?? [];
     assert.ok(pages.includes("trivia"));
     if (ids.includes("moderation")) assert.deepEqual(pages.sort(), ["moderation", "trivia"]);

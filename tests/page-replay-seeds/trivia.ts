@@ -3,16 +3,12 @@
 // question of the day with today's open, 42 of the server's own questions, reported and benched ones of each kind, and
 // a week of AI use. Ada, the owner, looks.
 // The test server names no channels and calls everyone "user <id>", so this seed gives it the channels and members a
-// real one has (fetchMember, for Give or take points' done words).
+// real one has (the seed lists its channels; fetchMember here, for Give or take points' done words).
 import { RecordingDiscordHost } from "../../src/app/preview.ts";
 import type { ReplaySeed } from "../page-replay.ts";
 import type { TemplateRig } from "../template-harness.ts";
-import { ADA, BO, CHANNELS, CY, PLAYERS, seed as seedServer } from "../templates-trivia-page-seed.ts";
+import { ADA, BO, CHANNEL_NAMES, CY, PLAYERS, seed as seedServer } from "../templates-trivia-page-seed.ts";
 
-const NAMES: Record<string, string> = {
-  [CHANNELS.general]: "general", [CHANNELS.night]: "trivia-night", [CHANNELS.movies]: "movies", [CHANNELS.staff]: "staff-room",
-  [CHANNELS.offTopic]: "off-topic", [CHANNELS.old]: "game-room", [CHANNELS.daily]: "question-of-the-day",
-};
 const PEOPLE: Record<string, string> = Object.fromEntries([[ADA.id, ADA.name], [BO.id, BO.name], [CY.id, CY.name], ...PLAYERS]);
 
 let patched = false;
@@ -31,7 +27,7 @@ function serverOf() {
 
 const seed: ReplaySeed = {
   module: "trivia",
-  names: { users: PEOPLE, channels: NAMES },
+  names: { users: PEOPLE, channels: CHANNEL_NAMES },
   async seed(rig: TemplateRig) {
     serverOf();
     const { own } = await seedServer(rig);

@@ -5,6 +5,7 @@
 // yet. `seed(rig)` is the one function: the tests use it, and so does the scratch run that writes sample-data.json.
 // Settings and the own questions go through the page's own methods; the history is written as the module writes it.
 import assert from "node:assert/strict";
+import { RecordingDiscordHost } from "../src/app/preview.ts";
 import { IDS, type Run, type TemplateRig } from "./template-harness.ts";
 import { bank, toAsk } from "../templates/lib/trivia/questions.ts";
 import { periodsAt } from "../templates/lib/trivia/store.ts";
@@ -18,6 +19,31 @@ export const CHANNELS = {
   general: IDS.general, night: "200000000000000041", movies: "200000000000000042", staff: "200000000000000043", offTopic: "200000000000000044",
   old: "200000000000000045", daily: "200000000000000046",
 } as const;
+/** Their names, as a real server has them. */
+export const CHANNEL_NAMES: Record<string, string> = {
+  [CHANNELS.general]: "general", [CHANNELS.night]: "trivia-night", [CHANNELS.movies]: "movies", [CHANNELS.staff]: "staff-room",
+  [CHANNELS.offTopic]: "off-topic", [CHANNELS.old]: "game-room", [CHANNELS.daily]: "question-of-the-day",
+};
+
+let listed = false;
+/**
+ * The test server lists only its own few channels, so a settings save naming the seed's (core.checkSettingIn reads
+ * listChannels) would be refused as another server's: it lists the seed's text channels too, in every server the rig
+ * plays, as a server of the bot's would.
+ */
+export function serverChannels() {
+  if (listed) return;
+  listed = true;
+  const host = RecordingDiscordHost.prototype as unknown as Record<string, (...args: unknown[]) => Promise<unknown>>;
+  const listChannels = host.listChannels!;
+  host.listChannels = async function (this: unknown, ...args: unknown[]) {
+    const own = (await listChannels.apply(this, args)) as Array<{ id: string }>;
+    const more = Object.entries(CHANNEL_NAMES).filter(([id]) => !own.some(channel => channel.id === id)).map(([id, name], i) => ({
+      id, guild: String(args[0] ?? GUILD), name, type: "text", topic: null, category: null, slowmode: 0, nsfw: false, position: own.length + i, overwrites: [],
+    }));
+    return [...own, ...more];
+  };
+}
 /** The people: Ada (the owner, who views the page in the pictures), Bo (a manager), Cy (a member with nothing yet). */
 export const ADA = { id: IDS.ada, name: "Ada" }, BO = { id: IDS.bo, name: "Bo" }, CY = { id: IDS.cy, name: "Cy" };
 /** A name with a right-to-left override: the page shows it without the control. */
@@ -109,6 +135,7 @@ function round(rig: TemplateRig, channel: string, fields: { starter: string; sou
 
 /** The world, in guild A. `now` is when it is seeded; its answers are the page's at about that time. */
 export async function seed(rig: TemplateRig, now = Date.now()) {
+  serverChannels();
   // Settings through the page's own method (as a manager saves them), which brings the tables up first.
   ok(await rig.pageAs("owner", "method", "trivia_settings", { daily: "on", trivia_dailyChannel: CHANNELS.daily, dailyHour: "18", aiRounds: 20 }), "settings");
   rig.exec("insert into core_settings (guild, module, value) values (?, 'core', ?) on conflict (guild, module) do update set value = excluded.value", GUILD, JSON.stringify({ timezone: ZONE }));
