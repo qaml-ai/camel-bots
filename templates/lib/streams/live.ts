@@ -13,7 +13,7 @@ import { holdBack } from "./members.ts";
 import { leftServer } from "./youtube.ts";
 import { endedAlert, liveAlert, type AlertView } from "./views.ts";
 import { fillLine, safe } from "./links.ts";
-import { logEvent } from "./history.ts";
+import { logEvent, logStamp } from "./history.ts";
 
 export async function onTwitch(event: TwitchEvent, ctx: Ctx, core: StreamsCore): Promise<void> {
   const login = event.streamer.login.toLowerCase();
@@ -102,7 +102,9 @@ export async function goLive(ctx: Ctx, core: StreamsCore, row: Channel, payload:
     if (held && held !== "untitled") {
       Object.assign(row, { skipped: held, stream_id: stream.id });
       await saveRow(ctx, row);
-      return logEvent(ctx, guild, { kind: "held", platform: "twitch", key: row.key, name: row.name, why: held, member: true });
+      // The stream's title and game, so staff can judge the call, but never a title held as against the rules.
+      return logEvent(ctx, guild, { kind: "held", platform: "twitch", key: row.key, name: row.name, why: held, member: true,
+        ...(held === "unsafe" ? {} : { title: stream.title ?? undefined }), game: stream.game ?? undefined });
     }
     titled = held !== "untitled";
     row.skipped = null;
@@ -236,15 +238,14 @@ export async function dailyTwitch(ctx: Ctx, core: StreamsCore): Promise<void> {
   for (const heard of following) {
     if (core.callsLeft() < 300) return;
     if (heard.status === "not_found" || (heard.status === "listening" && gone.has(heard.login))) {
-      const missing = heard.status === "not_found", before = missing ? "on" : "gone";
-      const changed = await ctx.shared.sql.query<Pick<Channel, "guild_id" | "name" | "source">>(
-        "select guild_id, name, source from streams_channels where platform = ? and key = ? and state = ?", "twitch", heard.login, before);
+      const missing = heard.status === "not_found", before = missing ? "on" : "gone", kind = missing ? "gone" : "back", at = Date.now();
+      // Each server's history entry (logEvent's key and fields), all in one statement however many servers follow it.
+      await ctx.shared.sql.exec(`insert into kv (key, value)
+        select ? || guild_id || ':' || ? || ':' || ? || ':twitch:' || key, json_patch(json_object('at', ?, 'kind', ?, 'platform', 'twitch',
+          'key', key, 'name', substr(name, 1, 100)), case when source = 'member' then '{"member":true}' else '{}' end)
+        from streams_channels where platform = 'twitch' and key = ? and state = ?
+        on conflict (key) do update set value = excluded.value`, "streams:log:", logStamp(at), kind, at, kind, heard.login, before);
       await ctx.shared.sql.exec("update streams_channels set state = ? where platform = ? and key = ? and state = ?", missing ? "gone" : "on", "twitch", heard.login, before);
-      for (const row of changed) {
-        if (core.callsLeft() < 200) break;
-        await logEvent(ctx, row.guild_id, { kind: missing ? "gone" : "back", platform: "twitch", key: heard.login, name: row.name,
-          ...(row.source === "member" ? { member: true } : {}) });
-      }
     }
     if (heard.from === "follow" && !keys.has(heard.login)) await stopHearing(ctx, heard.login);
   }

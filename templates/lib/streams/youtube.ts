@@ -26,7 +26,8 @@ const DEFAULT_STATE: FeedState = { feed: "uploads", shorts: false, fails: 0 };
 const wantedFeeds = (state: FeedState): FeedKind[] => [state.feed, ...(state.shorts && state.feed === "uploads" ? ["shorts" as const] : [])];
 
 export async function feedState(ctx: Ctx, id: string): Promise<FeedState> {
-  return (await ctx.shared.kv.get<FeedState>(stateKey(id))) ?? DEFAULT_STATE;
+  // A copy: dailyFeeds changes the state it gets, and the default is every new channel's.
+  return (await ctx.shared.kv.get<FeedState>(stateKey(id))) ?? { ...DEFAULT_STATE };
 }
 
 /** A new item in one of our feeds (another module's are left alone): posted in every server that follows the channel. */
@@ -193,7 +194,9 @@ export async function dailyFeeds(ctx: Ctx, core: StreamsCore): Promise<void> {
       if (state.fails === 0) state.since = Date.now();
       state.fails++;
       if (state.fails >= 2) {
-        for (const row of rows) await core.problem(row.guild_id, `youtube ${id}`, `YouTube hasn't answered about **${name}** for a day. I'll keep trying.`);
+        // Said once, on the second day: saying it daily would date it newest and crowd out a server's other problems
+        // (core keeps a module's newest 10).
+        if (state.fails === 2) for (const row of rows) await core.problem(row.guild_id, `youtube ${id}`, `YouTube hasn't answered about **${name}** for a day. I'll keep trying.`);
         if (state.feed === "uploads" && await reads(ctx, feedUrl(id, "all"))) await switchFeed(ctx, id, state, "all");
       }
     }

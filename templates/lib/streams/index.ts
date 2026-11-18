@@ -3,7 +3,7 @@
 // channels from /stream setup; members may link their own Twitch channel. No message handler: chat costs it nothing.
 // README.md says what to change where.
 import type { Command, Modal } from "camel-bots";
-import { defineModule, idParts, privately } from "../core/index.ts";
+import { defineModule, errorText, idParts, privately } from "../core/index.ts";
 import { BLOCK_MS, FEATURED, LIMITS, NOTIFY_ME, PING_EVERYONE, TWITCH } from "./config.ts";
 import { MEMBER_KEYS, SETTINGS } from "./settings.ts";
 import { MIGRATIONS, channelPingRoles, counts, serverRows } from "./store.ts";
@@ -105,11 +105,14 @@ export default defineModule({
       if (core.callsLeft() < 300) break;
       if (Date.now() - (value.at ?? 0) > 86_400_000) await ctx.shared.kv.delete(key);
     }
-    // The history log is every server's, in the shared store: cut once a day, in the shared sweep (a one-database bot's
-    // only sweep), not again in each server's.
-    if (ctx.shared.sql === ctx.sql) await pruneLog(ctx, Date.now());
     if (TWITCH) await dailyTwitch(ctx, core);
     await dailyFeeds(ctx, core);
+    // The history log is every server's, in the shared store: cut once a day, in the shared sweep (a one-database bot's
+    // only sweep), not again in each server's. Last and on its own, so a failure here undoes only the cut.
+    if (ctx.shared.sql === ctx.sql) {
+      try { await ctx.shared.sql.transaction(() => pruneLog(ctx, Date.now())); }
+      catch (error) { core.log(`couldn't cut the history log: ${errorText(error)}`); }
+    }
   },
 
   // The four member settings hide while members can't link their own channels.

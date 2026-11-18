@@ -46,8 +46,8 @@ export const FAN_PER_EVENT = 10;
 /** A members' bio code: how long it lasts, and how many a server may start an hour. */
 export const CODE_MS = 30 * MINUTE;
 export const CODES_PER_HOUR = 20;
-/** Cooldowns: Check a code, Notify me, /stream list. */
-export const COOLDOWN = { check: MINUTE, notify: 3_000, list: 10_000 } as const;
+/** Cooldowns: Check a code, Notify me, /stream list, and a server's YouTube @name lookups in Add channels (the owner's quota). */
+export const COOLDOWN = { check: MINUTE, notify: 3_000, list: 10_000, handle: 10_000 } as const;
 /** The hourly safety net reads this many live channels at most; a channel staff removed stays blocked this long. */
 export const SWEEP_LOGINS = 30;
 export const BLOCK_MS = 90 * 24 * HOUR;

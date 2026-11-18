@@ -230,22 +230,48 @@ export function proofCard(code: string): LayoutMessage {
 // isn't the bot speaking, so it says "the bot". Names, titles and games are a stranger's words: dashboard.ts cleans and
 // cuts them before they go in.
 
-type Why = "not_added" | "no_permission" | "no_access" | "gone" | "stopped" | "no_channel" | "error" | "other";
-/** Why a post didn't go, after its first sentence: "it" for one channel's alert, "they" for a kind of alert. */
-function whyNot(why: string, it: "it" | "they"): string {
-  const where = it === "it" ? "the channel it posts in" : "the channel they post in";
+
+/** Where to pick another channel when one was deleted: the alerts channel, the members' one, or a channel's own. */
+export type ChannelPick = "alerts" | "members" | "own" | "any";
+const PICK: Record<ChannelPick, string> = {
+  alerts: "Pick another Alerts channel in Settings.",
+  members: "Pick another Members' alerts channel in Settings.",
+  own: "Open it in Channels and pick another channel.",
+  any: "Pick another one in Settings, or in the channel's window in Channels.",
+};
+type Why = "not_added" | "no_permission" | "no_access" | "gone" | "stopped" | "no_channel" | "invalid" | "error" | "other";
+/**
+ * Why a post didn't go and where to fix it, after its first sentence. `test`: a Test alert proves the fix (it posts in
+ * that channel), so the words end by saying to press it.
+ */
+function whyNot(why: string, { test, pick }: { test: boolean; pick: ChannelPick }): string {
+  const then = test ? " Then press Test alert." : "";
   const words: Record<Why, string> = {
-    not_added: `The bot isn't added to ${where}.`,
-    no_permission: `The bot needs Send Messages and Embed Links in ${where}.`,
-    no_access: `The bot needs View Channel in ${where}.`,
-    gone: `${it === "it" ? "Its" : "Their"} channel was deleted. Pick another one.`,
-    stopped: "The bot stopped trying there after 3 refusals in a row. Press Test alert once it's fixed.",
+    not_added: `The bot isn't added to that channel. In Discord, use /camel add in that channel.${then}`,
+    no_permission: `The bot can't post there. In Discord, open the channel's settings, then Permissions, and let the bot's role Send Messages and Embed Links.${then}`,
+    no_access: `The bot can't see that channel. In Discord, open the channel's settings, then Permissions, and let the bot's role View Channel.${then}`,
+    gone: `That channel was deleted. ${PICK[pick]}`,
+    // core.post's stop: STOP_AFTER refusals, then a try every RETRY_MS (lib/core/post.ts). A good test clears it.
+    stopped: `The bot stopped trying there after 3 refusals in a row. It tries again in 6 hours.${test ? " Once it's fixed, press Test alert to try now." : ""}`,
     no_channel: "There's no alerts channel. Pick one in Settings.",
+    invalid: "Discord refused the message as the bot wrote it. Its owner can see why in its logs.",
     error: "Something went wrong in the bot. Its owner can see why in its logs.",
-    other: "Discord refused it. Press Test alert to try again.",
+    other: `Discord refused it.${test ? " Press Test alert to try again." : " The bot tries again at the next alert."}`,
   };
   return words[why as Why] ?? words.other;
 }
+/** What happened, for History: past, with no fix (the notice box has the fix while it still needs one). */
+const CAUSE: Record<Why, string> = {
+  not_added: "The bot wasn't added to that channel.", no_permission: "The bot wasn't allowed to post there.",
+  no_access: "The bot couldn't see that channel.", gone: "That channel was deleted.", stopped: "The bot had stopped trying there after 3 refusals.",
+  no_channel: "There was no alerts channel.", invalid: "Something went wrong in the bot.", error: "Something went wrong in the bot.", other: "Discord refused it.",
+};
+const count = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+/** "Nova", "Nova and Ari", "Nova, Ari and 3 more". */
+const names = (list: readonly string[], more: number) => {
+  if (!more && list.length <= 2) return list.join(" and ");
+  return `${list.join(", ")} and ${more} more`;
+};
 
 export const PAGE = {
   /** A tile's small line under its count. */
@@ -255,18 +281,27 @@ export const PAGE = {
   memberDetail: "A member's channel",
   /** A channel's Status, and a member's. */
   status: { live: "Live", on: "Posting", trouble: "Needs a look", posting: "Posting", blocked: "Blocked" },
-  /** A held-back member's Status: why, in a word or two. */
-  heldTag: { unsafe: "Held: rules", topic: "Held: off topic", mature: "Held: 18+", role: "Held: no role" } as Readonly<Record<string, string>>,
+  /** A held-back member's Status: why, in plain words. */
+  heldTag: { unsafe: "Held back: rules", topic: "Held back: not about the topic", mature: "Held back: 18+", role: "Held back: no role" } as Readonly<Record<string, string>>,
+  /** A length in words: "45 minutes", "1 hour", "3 hours 12 minutes" (lengthText's "3 h 12 min" is the alert's). */
+  length: (ms: number) => {
+    const minutes = Math.max(1, Math.round(ms / 60_000)), hours = Math.floor(minutes / 60);
+    return [hours ? count(hours, "hour") : "", minutes % 60 ? count(minutes % 60, "minute") : ""].filter(Boolean).join(" ");
+  },
+  liveFor: (length: string) => `Live for ${length}`,
 
   /** One line per thing that needs a look: the notice box and the channel's window. */
   gone: (name: string) => `Twitch can't find ${name} any more. They may have changed their name. Add the new name, then remove this one.`,
   feedQuiet: (name: string, days: number) => `YouTube hasn't answered about ${name} for ${days <= 1 ? "a day" : `${days} days`}. The bot keeps trying.`,
-  failed: (name: string, why: string) => `The last alert for ${name} didn't post. ${whyNot(why, "it")}`,
-  /** A kind of post that isn't going out, as core keeps it (no one channel to name). */
-  postProblem: (purpose: string, kind: string) => `${({
+  /** The channels whose last alert didn't post in one channel for one reason: one line for them all. */
+  failed: (list: readonly string[], more: number, why: string, fix: { test: boolean; pick: ChannelPick }) =>
+    `${list.length + more === 1 ? "The last alert for" : "The last alerts for"} ${names(list, more)} didn't post. ${whyNot(why, fix)}`,
+  /** A kind of post that isn't going out, as core keeps it (no one channel to name). `said`: core.problem's own words. */
+  postProblem: (purpose: string, kind: string, said: string, fix: { test: boolean; pick: ChannelPick }) => `${({
     live: "Live alerts aren't posting.", "member-live": "Members' live alerts aren't posting.", video: "New videos aren't posting.",
     test: "The last test alert didn't post.", panel: "The members' panel didn't post.",
-  } as Readonly<Record<string, string>>)[purpose] ?? "Some alerts aren't posting."} ${whyNot(kind, "they")}`,
+  } as Readonly<Record<string, string>>)[purpose] ?? "Some alerts aren't posting."} ${kind === "other" && said
+    ? `${said}${fix.test ? " Then press Test alert." : ""}` : whyNot(kind, fix)}`,
   pingRole: "The ping role needs a look. Pick it again in Settings to see why.",
   notifyRole: "Notify me can't give out the ping role. Press Make a ping role for one members can join.",
   otherProblem: "Stream alerts had a problem. The bot keeps trying.",
@@ -281,33 +316,36 @@ export const PAGE = {
     role: "They don't have the role this server needs for it. Give them the role, or change Who may link their own in Settings.",
   } as Readonly<Record<string, string>>,
   heldLine: (why: string) => `Their last stream wasn't posted. ${PAGE.held[why] ?? ""}`.trim(),
-  blockedLine: "Staff removed it. To post it again, add it with Add channels. It becomes one of the server's channels.",
+  /** A member's channel staff removed: blocked from when they did, until the daily sweep deletes it (BLOCK_MS). */
+  blockedLine: (days: number) => `Staff removed it. They can link it again in ${count(days, "day")}. To post its alerts sooner, add it with Add channels. It becomes one of the server's channels.`,
 
   /** The channel window's Message hint, by platform: one line (the preview shows the rest). */
   messageHint: {
-    twitch: "Leave it empty for the server's message. {name} is the channel, {title} the stream's title.",
-    youtube: "Leave it empty for the server's message. {name} is the channel, {title} the video's title.",
+    twitch: "The line above its alerts. {ping} is the ping role, {name} the channel, {platform} Twitch, {title} the stream's title. Empty it for the server's message.",
+    youtube: "The line above its new videos. {ping} is the ping role, {name} the channel, {title} the video's title. Empty it for the server's message.",
   } as Readonly<Record<string, string>>,
   lastVideo: (title: string) => `Last video: ${title}`,
 
   /** History: a tag (a word or two, so a phone still shows the row's time) and a line for each kind of entry. */
   tag: {
-    live: "Live", ended: "Ended", video: "Video", short: "Short", held: "Held", failed: "Didn't post",
+    live: "Went live", ended: "Ended", video: "Video", short: "Short", held: "Held", failed: "Didn't post",
     gone: "Not found", back: "Found", renamed: "Renamed",
   } as Readonly<Record<string, string>>,
   wentLive: (game: string) => (game ? `Went live in ${game}.` : "Went live."),
   ended: (length: string) => `The stream ended after ${length}.`,
   video: (short: boolean) => (short ? "Posted a new Short." : "Posted a new video."),
-  heldEntry: (why: string) => `The stream was held back. ${PAGE.held[why] ?? ""}`.trim(),
-  failedEntry: (why: string) => `The alert didn't post. ${whyNot(why, "it")}`,
+  heldEntry: (why: string, game: string) => `${game ? `A stream in ${game}` : "The stream"} was held back. ${PAGE.held[why] ?? ""}`.trim(),
+  failedEntry: (why: string) => `The alert didn't post. ${CAUSE[why as Why] ?? CAUSE.other}`,
   goneEntry: "Twitch couldn't find this channel. They may have changed their name.",
   backEntry: "Twitch found this channel again.",
   renamed: (from: string) => `Changed their Twitch name from ${from}.`,
 
-  /** Settings: the ping role's line beside Make a ping role, and where the members' panel is posted from. */
-  noPing: "Alerts ping nobody. Pick a Ping role, or press Make a ping role.",
+  /** Settings: who gets pinged, the line beside Make a ping role, and where the members' panel is posted from. */
+  /** Under Who gets pinged's No role (its choices are the page's: fixed words, the same in every bot). */
+  noPing: (everyone: boolean, makeRole: boolean) => `${everyone ? "Alerts ping @everyone." : "Alerts ping nobody."}${makeRole
+    ? " Choose A role, or press Make a ping role for one members join with Notify me." : " Choose A role to ping one."}`,
   pickedRole: "Members can't add this ping role themselves. Press Make a ping role to give them one they can.",
-  madeRole: "Each alert has a Notify me button. Members press it to get pinged next time.",
+  ownPing: (n: number) => (n === 1 ? "1 channel has its own ping role, so this doesn't change it." : `${n} channels have their own ping role, so this doesn't change them.`),
   panel: (command: string) => `To post the members' panel, use /${command} in Discord, in the channel where it should go, and press Post the panel.`,
 
   /** Done words. */
@@ -315,28 +353,33 @@ export const PAGE = {
   savedChannel: (name: string) => `Saved. The next alert for ${name} uses it.`,
   /** Test alert's done words: short, since the page cuts them at 200 characters (the notice box has the details). */
   tested: (members: boolean) => `Posted a test in the alerts channel${members ? " and the members' one" : ""}.`,
+  fixed: (n: number) => `That clears ${n === 1 ? "a problem" : `${n} problems`} in Needs a look.`,
+  testFailed: (why: string) => `The test didn't post in the alerts channel. ${whyNot(why, { test: true, pick: "alerts" })}`,
+  membersTested: "Posted a test in the members' channel.",
+  membersTestFailed: (why: string) => `The members' test didn't post. ${whyNot(why, { test: true, pick: "members" })}`,
   testedRole: {
     ok: "The ping role can be pinged.", none: "There's no ping role, so nobody is pinged.",
     deleted: "The ping role was deleted. Pick another one in Settings.", unpingable: "The ping role can't be pinged yet. See Needs a look.",
   },
-  membersTestFailed: (why: string) => `The members' test didn't post. ${whyNot(why, "it")}`,
   roleMade: "Made @Stream pings and set it as the ping role. Members get it with Notify me on each alert.",
 
   /** Refusals: what to do next, in plain words. */
   reload: "That didn't work. Reload the page and try again.",
   notListed: "That channel isn't on the list any more.",
   memberRow: "A member's channel can't be changed here. Remove it, or pick the Members' alerts channel in Settings.",
-  pickRole: "Pick a role in this server. It can't be @everyone.",
+  pickRole: "Pick a role in this server. It can't be @everyone, or a role a bot or app manages.",
+  pickChannel: "Pick a text or announcement channel in this server that the bot can see.",
+  pickPingRole: "Pick a ping role, or choose No role.",
   noLinks: "Paste a Twitch or YouTube channel, one a line.",
   messageLong: "Keep the message to 300 characters.",
-  testFailed: (why: string) => `The test didn't post. ${whyNot(why, "it")}`,
   testWait: "You just sent a test. Try again in a few seconds.",
   roleThere: (name: string) => `The bot made @${name} already. Pick it as the Ping role in Settings.`,
   roleFailed: "The bot couldn't make the role. It needs Manage Roles.",
   noMakeRole: "Pick a Ping role in Settings.",
   settingBad: (label: string) => `${label} doesn't fit. Check it and try again.`,
-  /** Add channels, while the server follows as many as it can. */
+  /** Under Add channels: that the list is full, or how many more fit when that's fewer than one form takes. */
   full: "The list is full. Remove a channel to add another.",
+  room: (n: number) => `There's room for ${n} more.`,
   /** The line over the Members table: how members link theirs, or that they can't. */
   membersOn: "Members link their own Twitch channel from the panel in Discord.",
   membersOff: "Members can't link their own Twitch channels here. Turn it on in Settings.",

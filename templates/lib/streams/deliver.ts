@@ -7,7 +7,6 @@ import { errorText, fitText, isBusy } from "../core/index.ts";
 import { FAN_PER_EVENT, FEATURED } from "./config.ts";
 import type { StreamsCore } from "./settings.ts";
 import { anyFollow, getRow, newRow, rowsFor, saveRow, type Channel, type Platform } from "./store.ts";
-import { logEvent } from "./history.ts";
 
 /** A Twitch channel as an event names it. */
 export interface Streamer { id: string; login: string; name: string; url: string; avatar: string | null }
@@ -51,10 +50,9 @@ export async function inServer(ctx: Ctx, core: StreamsCore, guild: string, paylo
   } catch (error) {
     if (isBusy(error)) return later(core, guild, payload, 30_000);
     core.log(`${payload.action} in ${guild} failed: ${errorText(error)}`);
+    // No history entry: the throw may have come after the alert posted (an edit, a save), and its writes, a rename's
+    // included, are undone. The problem says it, on /settings and the page.
     await core.problem(guild, payload.action === "video" ? "video" : "live", `An alert failed: ${fitText(errorText(error), 200)}`);
-    await logEvent(ctx, guild, { kind: "failed", why: "error", ...(payload.action === "video"
-      ? { platform: "youtube", key: payload.channel, name: payload.video.author ?? payload.channel }
-      : { platform: "twitch", key: payload.streamer.login, name: payload.streamer.name }) });
   }
 }
 

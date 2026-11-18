@@ -11,6 +11,7 @@ import { stopHearing, systemChannel, twitchTrouble } from "./deliver.ts";
 import { checkPingRole, joinRole, namesOf, readRoles, saveJoinRole } from "./pings.ts";
 import { channelOfHandle, startWatching, syncWatch } from "./youtube.ts";
 import { readLink, safe } from "./links.ts";
+import { markTested } from "./history.ts";
 import { listCard, liveAlert, panelCard, roleHazard, roleText, setupCard, where, type AlertView } from "./views.ts";
 
 /** The setup card as it is now; opening it checks the ping role can be pinged. */
@@ -78,7 +79,11 @@ export async function setupClick(event: InteractionEvent, ctx: Ctx, core: Stream
 }
 
 type Added = { twitch: string } | { text: string; stop?: true };
-interface Form { guild: string; user: string; where: string | null; ping: string | null; settings: StreamsSettings; room: { left: number }; saved: number }
+interface Form {
+  guild: string; user: string; where: string | null; ping: string | null; settings: StreamsSettings; room: { left: number }; saved: number;
+  /** A YouTube @name was looked up (the owner's YOUTUBE_KEY quota), which starts the server's wait. */
+  looked: boolean;
+}
 
 export interface AddInput {
   guild: string; user: string; links: readonly string[]; where: string | null; ping: string | null; here: string | null;
@@ -93,11 +98,11 @@ async function addChannels(event: InteractionEvent, ctx: Ctx, core: StreamsCore,
 }
 
 /** The card and page add the same channels, and count every row saved. */
-export async function addMany(ctx: Ctx, core: StreamsCore, input: AddInput): Promise<{ text: string; saved: number }> {
+export async function addMany(ctx: Ctx, core: StreamsCore, input: AddInput): Promise<{ text: string; saved: number; looked: boolean }> {
   const { guild, links } = input, settings = await core.settings(guild);
   const form: Form = {
     guild, user: input.user, where: input.where, ping: input.ping, settings,
-    room: { left: LIMITS.server - (await counts(ctx, guild)).server }, saved: 0,
+    room: { left: LIMITS.server - (await counts(ctx, guild)).server }, saved: 0, looked: false,
   };
   const destination = where(form.where ?? settings.channel ?? input.here);
   const twitch: string[] = [], lines: string[] = [];
@@ -118,7 +123,7 @@ export async function addMany(ctx: Ctx, core: StreamsCore, input: AddInput): Pro
     lines.push("-# Alerts go to this channel. Change it here with Where alerts go.");
   }
   if (handled < links.length) lines.push(`-# I added the first ${handled}. Add the rest in another form.`);
-  return { text: lines.join("\n") || "Paste a Twitch or YouTube channel, one a line.", saved: form.saved };
+  return { text: lines.join("\n") || "Paste a Twitch or YouTube channel, one a line.", saved: form.saved, looked: form.looked };
 }
 
 async function addLink(ctx: Ctx, core: StreamsCore, form: Form, text: string, destination: string): Promise<Added> {
@@ -127,6 +132,11 @@ async function addLink(ctx: Ctx, core: StreamsCore, form: Form, text: string, de
   if (link.platform === "twitch" && !TWITCH) return { text: "Twitch alerts aren't available right now. YouTube channels work." };
   let key: string, name: string | null = null;
   if ("handle" in link) {
+    // Each lookup spends the owner's YouTube quota: one form's are one press, and a server's next press waits.
+    if (ctx.secrets.YOUTUBE_KEY && !form.looked) {
+      if (await core.cooldown(form.guild, form.guild, "youtube-handle", COOLDOWN.handle)) return { text: "Wait a few seconds before adding more channels by @name." };
+      form.looked = true;
+    }
     let found;
     try { found = await channelOfHandle(ctx, link.handle); } catch (error) {
       // A refused or spent key is the owner's to replace; anything else is YouTube, and waiting helps.
@@ -199,12 +209,14 @@ async function addTwitch(ctx: Ctx, form: Form, login: string, own: Partial<Chann
   return { twitch: safe(channel.name, 60) };
 }
 
+/** removeChannel's words for a channel that isn't listed (the page refuses with its own). */
+export const NOT_LISTED = "That channel isn't on the list any more.";
 /** Remove a channel… A member's stays blocked for that member and channel, until staff add it back. */
 export async function removeChannel(ctx: Ctx, core: StreamsCore, guild: string, value: string): Promise<string> {
   const [platform, ...rest] = value.split(":");
   const key = rest.join(":");
   const row = platform === "twitch" || platform === "youtube" ? await getRow(ctx, guild, platform, key) : null;
-  if (!row || row.state === "blocked") return "That channel isn't on the list any more.";
+  if (!row || row.state === "blocked") return NOT_LISTED;
   // A live alert of it is left as it is.
   await core.timers.cancel({ guild, kind: "refresh", key });
   let said: string;
@@ -242,7 +254,7 @@ export async function createPingRole(ctx: Ctx, core: StreamsCore, guild: string)
 }
 
 export interface TestPost { to: "alerts" | "members"; channel: string | null; ok: boolean; problem?: string; text?: string }
-export interface TestResult { posts: TestPost[]; role: { id: string; warning: string | null; name?: string } | null }
+export interface TestResult { posts: TestPost[]; role: { id: string; warning: string | null; deleted: boolean; name?: string } | null }
 
 /** Test alert: a sample in the alerts channel (and the members' one), pinging nobody, and what works, privately. */
 async function testAlert(event: InteractionEvent, ctx: Ctx, core: StreamsCore, guild: string): Promise<string> {
@@ -266,22 +278,35 @@ export async function runTest(ctx: Ctx, core: StreamsCore, guild: string): Promi
     avatar: first?.avatar ?? null, title: "This is a test alert", game: "Just Chatting", preview: null, startedAt: Date.now(), backAt: null,
     notifyRole: notify,
   };
-  const target = settings.channel ?? await systemChannel(ctx, guild);
-  const posts = [await testPost(ctx, core, guild, target, view, "live", "alerts")];
-  const members = settings.memberChannel;
-  if (TWITCH && settings.memberAdds && members && members !== target) posts.push(await testPost(ctx, core, guild, members, { ...view, notifyRole: null }, "member-live", "members"));
+  const { alerts, members } = await testChannels(ctx, guild, settings);
+  // Members' alerts post in the alerts channel when they have none of their own: one test there proves both.
+  const shared = TWITCH && settings.memberAdds && !members ? ["member-live"] : [];
+  const posts = [await testPost(ctx, core, guild, alerts, view, ["live", ...shared], "alerts")];
+  if (members) posts.push(await testPost(ctx, core, guild, members, { ...view, notifyRole: null }, ["member-live"], "members"));
+  const good = posts.flatMap(post => (post.ok && post.channel ? [post.channel] : []));
+  if (good.length) await markTested(ctx, guild, good, Date.now());
   const role = settings.pingRole;
   if (!role) return { posts, role: null };
-  const roles = await readRoles(ctx, guild), name = namesOf(roles).get(role);
-  return { posts, role: { id: role, warning: await checkPingRole(ctx, core, guild, role, roles), ...(name ? { name } : {}) } };
+  const roles = await readRoles(ctx, guild), name = namesOf(roles).get(role), warning = await checkPingRole(ctx, core, guild, role, roles);
+  return { posts, role: { id: role, warning, deleted: warning !== null && !roles.some(entry => entry.id === role), ...(name ? { name } : {}) } };
 }
 
-async function testPost(ctx: Ctx, core: StreamsCore, guild: string, channel: string | null, view: AlertView, purpose: string, to: TestPost["to"]): Promise<TestPost> {
+/** Where Test alert posts: the alerts channel (the system channel without one), and the members' own when they have one. */
+export async function testChannels(ctx: Ctx, guild: string, settings: StreamsSettings): Promise<{ alerts: string | null; members: string | null }> {
+  const alerts = settings.channel ?? await systemChannel(ctx, guild), members = settings.memberChannel;
+  return { alerts, members: TWITCH && settings.memberAdds && members && members !== alerts ? members : null };
+}
+async function testPost(ctx: Ctx, core: StreamsCore, guild: string, channel: string | null, view: AlertView, purposes: string[], to: TestPost["to"]): Promise<TestPost> {
   if (!channel) return { to, channel, ok: false, problem: "no_channel" };
   const posted = await core.post({ guild, channel, purpose: "test" }, liveAlert(view));
   if (!posted.ok) return { to, channel, ok: false, problem: posted.problem, text: posted.text };
-  // It works there now: an alert's old refusal is cleared.
-  await core.problem(guild, purpose, null);
+  // It works there now: an alert's old refusal in this channel is cleared. One about another channel (a channel's own)
+  // stays, as the test didn't post there.
+  const problems = await core.problems(guild);
+  for (const purpose of purposes) {
+    const old = problems.find(problem => problem.purpose === purpose);
+    if (old && (!old.channel || old.channel === channel)) await core.problem(guild, purpose, null);
+  }
   return { to, channel, ok: true };
 }
 
