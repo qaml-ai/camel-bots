@@ -65,8 +65,10 @@ FAQ channel, Remind staff after, Close quiet tickets after, Delete closed channe
 ## Dashboard (`page.tsx`, `dashboard.ts`, words in `PAGE` in `config.ts`)
 
 `page.tsx` is a bot's `ui/tickets.tsx`. Server managers open it (`access="guildAdmin"`, and every handler needs
-`manageServer`). From the top: four tiles (Waiting on staff, Unclaimed, Closed today, First answer: half got one
-within this, last 7 days), a line saying the ticket staff keep working in Discord, and four tabs.
+`manageServer`). From the top: four tiles (Waiting on staff, Unclaimed, Closed today, Waiting longest: how long the
+ticket waiting on staff the longest has waited, and its number), a line saying the ticket staff keep working in
+Discord, and four tabs. The Open tab's red count is every open ticket, as its list shows them by default (Show's
+closed state doesn't say what it's set to, so the list starts on All open). First-answer times are in Stats only.
 
 Who sees what: everyone with Manage Server in the server reads every ticket of every type, staff notes included (a
 manager can make themselves ticket staff under Settings anyway), except their own: on a ticket they opened or were
@@ -80,6 +82,7 @@ Server), never while Discord has them timed out. The opener may also close their
 can't act reads, and the ticket's window says why in one line (`missing_line`). Volunteer staff without Manage Server
 don't get the page: they keep the staff cards and `/ticket` commands.
 
+- Each list says its order in a line above it (or its window's line).
 - **Open**: the open tickets, waiting on staff first, then unclaimed, then by priority, then the longest waiting;
   Show (all, waiting on staff, unclaimed, mine, waiting on the member, closing soon) and Type filters; search by name,
   ID or number. **Closed**: the closed tickets, newest first, with When, Type and Rating filters. **Stats**: 7 days,
@@ -87,12 +90,16 @@ don't get the page: they keep the staff cards and `/ticket` commands.
   page counts a removed type's tickets too, the card only the types the viewer handles), tickets a day for 30 days in
   the server's time zone, open now by type (waiting on staff, unclaimed), and the staff for 30 days. **Settings**: what
   needs fixing (`core.problems`), Ping me, every Tickets setting from /settings, the types' teams, posting and updating
-  panels, and the FAQ. A ticket of a type taken out of `config.ts` shows with "(type removed)" and can still be closed.
+  panels, the FAQ, and Who's pinged (a fold: whom a new ticket of each type pings, read only while it's open, as it
+asks Discord about each person on a ping list). A ticket of a type taken out of `config.ts` shows with "(type removed)" and can still be closed.
 - **Ticket** window (a click on a row): where an open one stands, its priority, who has it, the first answer, how a
-  closed one ended (reason, outcome, rating, the AI's summary, the transcript), the form's answers, staff notes (the
-  newest 15, and Add a note), the newest 50 messages in a fold (read from Discord only while it is open), the people
-  in it (Add someone, Remove from ticket), their other tickets, and the staff card's actions in its own words: Join,
-  Claim, Take it over, Unclaim, Priority, Move, Close (now, or ask them first) and Reopen.
+  closed one ended (reason, outcome, rating, the member's comment, the AI's summary, the transcript), the form's
+  answers, staff notes (the newest 15, and Add a note), the newest 50 messages in a fold (read from Discord only while
+  it is open; the fold sits in an untitled Section so a tall window can't squeeze it shut, until the renderer's own fix
+  is on main), the people in it (Add someone, Remove from ticket), their other tickets (how many open and closed, each
+  with when it opened), and the staff card's actions in a footer that stays in view: Claim (which lets them in too, so
+  Join shows only beside someone else's claim, as "Join to help"), Take it over, Unclaim, Priority, Move, Close (now,
+  or ask them first) and Reopen.
 - **A new server** (before the module's tables exist): each read's `empty` is built from the code, so the page shows
   the ticket types, the panel to post, and every setting at its default, and the Open, Closed and Stats tabs say the
   next step (`start_line`, `stats_line`).
@@ -100,8 +107,9 @@ don't get the page: they keep the staff cards and `/ticket` commands.
 Data (read-only, `guild_id = ?` first; a field that doesn't apply is left out, never null):
 
 - `tickets_overview`: `part` (top, stats, setup).
-  - `top`: `waiting unclaimed closed_today first_answer` (the median first answer of the last 7 days' answered tickets,
-    in words), `start_line` (only while there's no ticket and no panel posted). No Discord call.
+  - `top`: `open waiting unclaimed closed_today`, `longest` (how long the ticket waiting on staff the longest has
+    waited, in words, as its queue row counts it, or "Nobody") and `longest_hint` (its number), `start_line` (only
+    while there's no ticket and no panel posted). No Discord call.
   - `stats`: `periods` (`id label opened closed first_half first_most close_half rating`), `days` (`id day opened
     closed`), `by_type` (`id type open waiting unclaimed`: every type, then a removed one with open tickets), `staff`
     (`id user_id helped closed rating`), `ai_line`, `cap_line`, `stats_line` (only before the first ticket). No
@@ -110,22 +118,23 @@ Data (read-only, `guild_id = ?` first; a field that doesn't apply is left out, n
     or the host's; core's own words only for a post the bot isn't added to, may not post in, can't see, or whose
     channel is gone; and the channel's id to show as a mention), each
     setting by its key (`staffRoles logChannel transcriptChannel where category maxOpen blockedRole pingRole ai
-    faqChannel remindStaff quietClose deleteAfter ratings transcripts`), `role_pings faq_here faq_text helpdesk_line`,
+    faqChannel remindStaff quietClose deleteAfter ratings transcripts`), `role_pings faq_here faq_text faq_empty_line helpdesk_line` (`faq_empty_line`
+    while the AI is set to answer and has no FAQ words or FAQ channel to answer from),
     the viewer's pings (`can_ping pinged ping_line no_ping_line`), `ping_role_line`, `types` (`id type form_line
-    handled_by pinged team`; `handled_by` and `pinged` are Discord markdown of role and user mentions, the only
-    fields that hold any; `pinged` is whom a new ticket of the type pings now, as the ping finds them: people on its
-    ping list or `PING_USERS` who are staff for the type right now, else the server's owner, or nobody with
-    `OWNER_FALLBACK` "no-staff-channel" and a staff channel), `panels` (`id title offers_line`), `posted` (`id
-    message_id channel_id panel_title posted_at stale`). One fetchMember for the viewer and one for each person on a
-    ping list (each read once), the panel poster's Manage Server while Ticket staff is empty, and a listRoles while
-    Ping a role is set.
+    handled_by team`; `handled_by` is Discord markdown of role mentions), `panels` (`id title offers_line`), `posted`
+    (`id message_id channel_id panel_title posted_at stale`). One fetchMember for the viewer, the panel poster's Manage
+    Server while Ticket staff is empty, and a listRoles while Ping a role is set.
+  - `pinged`: `pinged_types` (`id type pinged`; `pinged`, Discord markdown of user mentions, is whom a new ticket of
+    the type pings now, as the ping finds them: people on its ping list or `PING_USERS` who are staff for the type
+    right now, else the server's owner, or nobody with `OWNER_FALLBACK` "no-staff-channel" and a staff channel). One
+    fetchMember for each person on a ping list (each read once), so only Who's pinged's fold reads it, while open.
 - `tickets_tickets`: `view` (open, closed, member), `page` (1,000 at most), `limit` (25 at most), `q`, `show`, `type`,
   `when`, `rating`, `member`, `except`. `rows`, `total`, `type_choices`. Each row has `id number ref title type_name
   name avatar opener_id opened_at removed`; open rows `stands stands_tone priority priority_tone claimer_id?`; closed
-  rows `closed_at closed_by? took stars?`; member rows `stands`. No Discord call.
+  rows `closed_at closed_by? took stars?`; member rows `stands` (the queue's words for an open one) and `opened_line`. No Discord call.
 - `tickets_ticket`: `number`, `part` (messages). The window's facts and lists (`ticketOutput` in `dashboard.ts` is the
   whole list: `stands_line priority_tag has_line` only while open, `closed_at took_line` and the ending only once
-  closed), `move_choices close_choices`, the window lines (`close_line reopen_line take_line missing_line`) and
+  closed), `move_choices close_choices`, the window lines (`close_line reopen_line take_line missing_line others_line notes_line`) and
   `can_join can_claim can_take can_unclaim can_note can_priority can_move can_close can_reopen can_add` (each true
   only when the viewer may act and it applies; a flag only hides a button), and on one's own ticket
   `notes_hidden_line` in place of `notes` and `summary`. One fetchMember (the viewer's staff check). `part:
@@ -142,7 +151,8 @@ share of the all-in-one is 3 data and 3 methods, so one method is free.
   close.ts), which checks again who may (`ruleOf` names the rule) and that the ticket is open (or closed): `join`,
   `claim`, `take`, `unclaim`, `note` (`note`), `priority` (`priority` 0-3), `move` (`to`: a type id), `close` (`how`:
   now or ask, `reason`), `reopen`, `add` (`tickets_member`, a member picker: `/ticket add-member`), `remove` (`member`:
-  `/ticket remove-member`), and `pings` (`on`: the state wanted, never a toggle: the Ping me button's). The page also
+  `/ticket remove-member`), and `pings` (`on`: the state wanted, never a toggle: the Ping me button's; turning them off says when a type's new
+  tickets now ping the server's owner, counting only the people a ping would still reach, as Who's pinged does). The page also
   re-checks the state its window showed (it's yours already, nobody has it, a close request already out, it's that
   type already). A busy Discord before a claim or move changed anything in Discord is a refusal ("try again"), and the
   press again does it all once; after a step Discord can't take back (the cards say who has it, a rename), the claim

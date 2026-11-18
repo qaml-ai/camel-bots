@@ -471,8 +471,15 @@ export async function setMyPings(ctx: Ctx, core: TicketsCore, guild: string, use
   await setPings(ctx, guild, user, types, on);
   const names = (ids: readonly string[]) => joinList(ids.map(id => typeOf(id)?.name ?? id));
   if (on) return { ok: true, said: "pingOn", text: fill(TEXT.pingOn, { types: names(types) }), types };
-  const alone: string[] = [];
-  for (const type of types) if (!PING_USERS.length && !(await pingList(ctx, guild, type)).length) alone.push(type);
+  // The types whose new tickets now ping the server's owner: nobody left whom the ping would reach (pingedFor's people:
+  // on PING_USERS or the type's list, and staff for it now), as the ping and the page's Who's pinged count them. Read only.
+  const staffChannel = !!(await core.settings(guild)).logChannel, alone: string[] = [];
+  for (const type of types) {
+    if (OWNER_FALLBACK === "no-staff-channel" && staffChannel) continue;
+    let reached = false;
+    for (const id of await pingListed(ctx, guild, type)) if ((reached = await isTicketStaff(ctx, core, guild, id, type))) break;
+    if (!reached) alone.push(type);
+  }
   return alone.length ? { ok: true, said: "pingOffOwner", text: fill(TEXT.pingOffOwner, { types: names(alone) }), types: alone }
     : { ok: true, said: "pingOff", text: TEXT.pingOff, types };
 }

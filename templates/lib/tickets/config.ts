@@ -410,7 +410,9 @@ export const PAGE = {
   roleWord: "role",
   channelWord: "channel",
   // The top and the tabs on a new server
-  noAnswers: "None yet",
+  // The fourth tile: the ticket waiting on staff the longest
+  nobodyWaiting: "Nobody",
+  longestHint: (n: number) => `Ticket #${n}`,
   startLine: "No panel is posted yet. Post one under Settings so members can open tickets.",
   statsStart: "Stats start with the first ticket.",
 
@@ -431,7 +433,6 @@ export const PAGE = {
     closingNow: "They were asked if it can close. It closes by itself any moment now unless someone writes.",
     closed: (ago: string) => `Closed ${ago} ago.`,
   },
-  state: { staff: "Waiting on staff", ai: "AI answering", member: "Waiting on the member", closing: "Closing soon", closed: "Closed" },
   priority: ["Low", "Normal", "High", "Urgent"] as const,
   typeRemoved: (name: string) => `${name} (type removed)`,
   stars: (n: number) => `${"★".repeat(n)}${"☆".repeat(5 - n)}`,
@@ -446,14 +447,16 @@ export const PAGE = {
   files: (n: number) => n === 1 ? "1 file came with the form. It's on the ticket's first message." : `${n} files came with the form. They're on the ticket's first message.`,
   tooBig: (n: number) => n === 1 ? "1 file was too big to keep." : `${n} files were too big to keep.`,
   rating: (n: number) => `${"★".repeat(n)}${"☆".repeat(5 - n)}, ${n} of 5`,
-  notesMore: (shown: number, all: number) => `The newest ${shown} of its ${all} notes show here.`,
+  notesOrder: "Oldest first.",
+  notesMore: (shown: number, all: number) => `The newest ${shown} of its ${all} notes, oldest first.`,
   /** One's own ticket keeps its staff notes (and the AI's summary, made from them) from them, as the cards do. */
   notesHidden: { opener: "You opened this ticket, so its staff notes don't show to you.", added: "You were added to this ticket, so its staff notes don't show to you." },
   notAsked: "Not asked, because they left the server.",
   noTranscriptOff: "Transcripts are off, so none was kept.",
   noTranscriptPlace: "No transcript was kept, because there's no Transcripts or staff channel.",
   noTranscriptYet: "No transcript yet.",
-  messages: (n: number) => n ? `The newest ${n === 1 ? "message" : `${n} messages`}, oldest first.` : "No messages yet.",
+  /** `n` read of the newest 50: under 50 that's all of them. */
+  messages: (n: number) => !n ? "No messages yet." : n === 1 ? "1 message." : n < 50 ? `${n} messages, oldest first.` : `The newest ${n} messages, oldest first.`,
   messagesGone: "Its thread or channel is gone, so its messages can't be read here. The transcript has them, if one was kept.",
   messagesCant: "The bot can't read this ticket's messages. Check it can still see the thread or channel.",
   card: "(a card)",
@@ -461,7 +464,14 @@ export const PAGE = {
   staffWord: "Staff",
   botWord: "Bot",
   attached: (n: number) => n === 1 ? "Sent 1 file." : `Sent ${n} files.`,
-  role: { opener: "Opened it", added: "Added", claimer: "Has it", joined: "Staff, joined", helper: "Staff, wrote in it", pinged: "Pinged for it" },
+  role: { opener: "Opened it", added: "Added" },
+  /** A staff member's line in People: "Staff. Has it, joined and wrote in it." (`had it` once it's closed). */
+  staffRole: { has: "has it", had: "had it", joined: "joined", helper: "wrote in it" },
+  staffLine: (did: string) => `Staff. ${did}.`,
+  // Their other tickets: how many, and each one's line
+  othersLine: (open: number, closed: number) =>
+    `${[open ? `${open} open` : "", closed ? `${closed} closed` : ""].filter(Boolean).join(" and ")}${open + closed > 1 ? ", newest first" : ""}.`,
+  opened: (ago: string) => `Opened ${ago} ago`,
   closeNow: "Close it now",
   closeAsk: (wait: string) => `Ask them first. It closes by itself in ${wait} if nobody writes.`,
   closeLine: (window: string, rate: boolean) => `${rate ? "They can rate it, reopen it or get a copy" : "They can reopen it or get a copy"} for ${window} after.`,
@@ -481,7 +491,7 @@ export const PAGE = {
     joined: "You're in. Open the ticket in Discord to answer.",
     alreadyIn: "You're in this ticket already.",
     canSee: "You can see this ticket already.",
-    claimed: "Claimed. It's yours now.",
+    claimed: "Claimed. It's yours now. You're in the ticket, and the member is told.",
     yours: "Done. It's yours now.",
     unclaimed: "Unclaimed. It's back with the whole team.",
     noteSaved: "Note saved. Only staff see it.",
@@ -576,6 +586,7 @@ export const PAGE = {
   pingLine: (types: string) => `You handle ${types} tickets.`,
   noPing: "You aren't on the staff for any ticket type, so there's nothing to ping you for. Add one of your roles under Who handles tickets.",
   pingRoleOff: "This role can't be pinged yet. In Server Settings, open Roles, pick it, and turn on Allow anyone to @mention this role.",
+  faqEmpty: "Your FAQ is empty, so the AI only sorts tickets for now. Write it under Your FAQ.",
   helpdesk: (n: number) => `The AI answers from the help desk's notes (${n} now). Add more with the help desk.`,
   aiSolved: (n: string, all: string) => `The AI solved ${n} of ${all} tickets by itself in the last 30 days.`,
   capped: "Answer times and staff lines read the newest 5,000 tickets.",

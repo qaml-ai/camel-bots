@@ -284,6 +284,15 @@ const names = [
   "Lu\u202e\u0007na",
 ];
 const people = names.map((name, i) => ({ id: String(510000000000000000n + BigInt(i)), name }));
+/** Ticket #1's form answer: a long one, as a member writes it (the window shows answers whole). */
+export const LONG_NEED =
+  "My event badge disappeared after the role update on Tuesday. I had the Summer Quest badge and the Night Market badge, " +
+  "and both showed on my profile card until the update. Now my profile says I have no badges, and the badge list is empty. " +
+  "I didn't leave the server or change my name. I also lost #event-chat, which I think comes with the Summer Quest badge. " +
+  "A friend who did the quest with me still has hers. I have screenshots from last week showing both badges if that helps. " +
+  "Could someone check whether my roles were removed by mistake, and put them back if so? Thank you!";
+/** How long each closed ticket of the busy server took, by its number: a few minutes to a few days. */
+const tookFor = (n: number) => [25, 50, 95, 180, 410, 1500, 3200][n % 7]! * 60_000;
 export const numbers = {
   urgent: 1,
   high: 2,
@@ -339,20 +348,19 @@ export async function seedBusyServer(rig: TemplateRig, options: { now?: number }
       );
     }
     const type = TICKET_TYPES[(n - 1) % 3]!.id;
-    const ticket = await open(rig, posted.panelId, user, type, n === 1 ? needs[0]!.repeat(30).slice(0, 1000) : needs[n % needs.length]);
+    const ticket = await open(rig, posted.panelId, user, type, n === 1 ? LONG_NEED : needs[n % needs.length]);
     assert.equal(ticket.number, n);
     channels[ticket.channel_id] = type + "-" + n;
     if ([1, 2, 4].includes(n)) ok(await card(rig, ticket, "prio", { values: [String(n === 1 ? 3 : n === 2 ? 2 : 0)] }));
-    if (n === 1 || n === 10)
-      ok(
-        await card(rig, ticket, "note", {
-          modal: "tickets-note",
-          fields: {
-            note: n === 1 ? "Checked the role history. ".repeat(42).slice(0, 999) + "." : "Front desk confirmed pickup.",
-          },
-        }),
-      );
-    if (n === 5 || n === 10) ok(await card(rig, ticket, "claim"));
+    // Notes by Bo and Ada, so the window's notes aren't all the viewer's.
+    if (n === 1) {
+      ok(await card(rig, ticket, "note", { user: BO, modal: "tickets-note", fields: { note:
+        "Checked the role history. The cleanup bot took the badge roles from about 40 people on Tuesday, Mika included. Asked Jun to confirm before we put them back." } }));
+      ok(await card(rig, ticket, "note", { modal: "tickets-note", fields: { note: "Jun confirmed. Putting the roles back by hand until the cleanup bot is fixed." } }));
+    }
+    if (n === 10) ok(await card(rig, ticket, "note", { user: BO, modal: "tickets-note", fields: { note: "Front desk confirmed pickup." } }));
+    if (n === 5) ok(await card(rig, ticket, "claim"));
+    if (n === 10) ok(await card(rig, ticket, "claim", { user: BO }));
     if (n === 6 || n === 10 || n === 13 || n === 11) {
       const staff = n === 6 || n === 11 ? BO : ADA;
       const line = "I checked with the front desk. Can you try again?";
@@ -379,8 +387,10 @@ export async function seedBusyServer(rig: TemplateRig, options: { now?: number }
     } else if (n === 12) {
       ok(await rig.command("ticket close", { reason: "Found my badge." }, { user, channel: ticket.channel_id }));
     } else if (n === 8 || n === 10 || n === 11 || n === 16 || (n >= 23 && n <= 33)) {
+      // Closed by Bo or Ada, so "Closed by" isn't always the viewer.
       ok(
         await card(rig, ticket, "sclose", {
+          ...(n % 2 === 0 ? { user: BO } : {}),
           modal: "tickets-staff-close",
           fields: { when: "now", reason: "Confirmed with the front desk." },
         }),
@@ -429,8 +439,10 @@ export async function seedBusyServer(rig: TemplateRig, options: { now?: number }
   channels[bus.channel_id] = "delivery-help";
   // Age the event-created rows so the lists, waiting labels and calendar have reproducible relative times.
   for (const t of rig.query<Stored>("select * from tickets_tickets where guild_id=?", G)) {
-    // #10, rated and with its transcript, closed last, so it's the Closed tab's first row (the window pictured).
-    const age = t.status === "closed" && t.number >= 16 ? (t.number - 14) * 2 * DAY : t.number === 10 ? 20 * 60_000 : (42 - t.number) * 12 * 60_000;
+    // #10, rated and with its transcript, closed last, so it's the Closed tab's first row (the window pictured). A
+    // closed ticket took a few minutes to a few days (tookFor); an open one opened 12 minutes before the next.
+    const closedAgo = t.number >= 16 ? (t.number - 14) * 2 * DAY : t.number === 10 ? 20 * 60_000 : (42 - t.number) * 12 * 60_000;
+    const age = t.status === "closed" ? closedAgo + tookFor(t.number) : (42 - t.number) * 12 * 60_000;
     // 01:00 UTC belongs to the previous Chicago date, regardless of when the remote run starts.
     const at = t.number === 30 ? Math.floor(anchor / DAY) * DAY - 2 * DAY + HOUR : anchor - age;
     rig.exec(
@@ -442,7 +454,7 @@ export async function seedBusyServer(rig: TemplateRig, options: { now?: number }
       at + 3 * 60_000,
       at + 5 * 60_000,
       at + 5 * 60_000,
-      at + 8 * 60_000,
+      at + (t.number === 30 ? 8 * 60_000 : tookFor(t.number)),
       G,
       t.number,
     );
@@ -461,13 +473,18 @@ export async function seedBusyServer(rig: TemplateRig, options: { now?: number }
   ];
   await panel(rig, FAQ);
   rig.exec("update tickets_panels set version='old' where guild_id=? and channel_id=?", G, FAQ);
+  // The panels went up days ago: the help counter's 12 days, the old one in #field-guide a month ago.
+  rig.exec("update tickets_panels set posted_at=? where guild_id=? and channel_id=?", anchor - 12 * DAY, G, IDS.general);
+  rig.exec("update tickets_panels set posted_at=? where guild_id=? and channel_id=?", anchor - 31 * DAY, G, FAQ);
   return {
     people,
     numbers,
+    panelId: posted.panelId,
+    setupCard: posted.cardId,
     names: {
       users,
       channels,
-      roles: { [TEAM]: { name: "Ticket staff", color: 0x466996 }, [REPORT]: { name: "Report team", color: 0xb45e4a } },
+      roles: { [TEAM]: { name: "Ticket staff", color: 0x466996 }, [REPORT]: { name: "Report team", color: 0x2f9e8f } },
     },
     anchor,
   };
