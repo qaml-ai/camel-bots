@@ -105,7 +105,9 @@ export default defineModule({
       if (core.callsLeft() < 300) break;
       if (Date.now() - (value.at ?? 0) > 86_400_000) await ctx.shared.kv.delete(key);
     }
-    await pruneLog(ctx, Date.now());
+    // The history log is every server's, in the shared store: cut once a day, in the shared sweep (a one-database bot's
+    // only sweep), not again in each server's.
+    if (ctx.shared.sql === ctx.sql) await pruneLog(ctx, Date.now());
     if (TWITCH) await dailyTwitch(ctx, core);
     await dailyFeeds(ctx, core);
   },

@@ -1,7 +1,7 @@
 import { Page, Section, Text, Stat, Tabs, Tab, Table, List, Form, Field, Button, Person, Tag, DiscordLink, Message, Window, bot } from "@camel/ui";
 
 export default (
-  <Page title="Stream alerts" access="guildAdmin" refresh="live" order={30}>
+  <Page title="Stream alerts" access="guildAdmin" refresh="live" order={50}>
     <Section columns={4}>
       <Stat label="Following" value={bot.data("streams_overview").own} hint={bot.data("streams_overview").own_hint} format="number" />
       <Stat label="Live now" value={bot.data("streams_overview").live} format="number" />

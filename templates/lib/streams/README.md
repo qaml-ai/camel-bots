@@ -176,16 +176,20 @@ something needs a look (one line each, with Test alert), the channels live now, 
 Everything is read from the shared store (`ctx.shared`), filtered by the page's server: `streams_channels` holds every
 server's rows, so a handler never uses `rowsFor`, `anyFollow`, `followedKeys`, `staleLive` or `knownName`. A row id is
 `platform:key` (`twitch:sam_plays`, `youtube:UC…`); one that isn't this server's reads "That channel isn't on the list
-any more.", as one that never existed. Data handlers make no Discord call. Names, titles and games are Twitch's and
-YouTube's words: cleaned of control and bidi characters, Discord markup and long ids, and cut. Avatars aren't sent (a
-page shows only Discord's pictures).
+any more.", as one that never existed. Data handlers make no Discord call of their own (`core.problems` reads the
+channel list once, only while a problem names a channel). Names, titles and games are Twitch's and YouTube's words:
+cleaned of control and bidi characters, Discord markup and long ids, and cut. Avatars aren't sent (a page shows only
+Discord's pictures).
+
+Camel's app rules (`docs/operations/camel-app-rules.md`) don't touch this module: it sends no DM and kicks or bans
+nobody (alerts, the test and the panel are channel posts, and Notify me and Make a ping role are role changes).
 
 **The log** (`history.ts`): one shared kv entry per thing that happened in a server, `streams:log:<guild>:<inverted
 time>:<kind>:<platform>:<key>`, so a list by prefix is newest first. Kinds: `live` (the alert posted), `ended` (with its
 length), `video`, `held` (a member's stream, and why), `failed` (a post refused, with core.post's problem, or `error`
 when the server's part threw), `gone` and `back` (the daily Twitch check), `renamed`. Written beside the code that does
-each, inside that server's transaction. The daily sweep keeps each server's newest 500 and nothing older than 30 days
-(two SQL statements on the kv table). A failed post's entry is also how a channel's own trouble is known: core keeps one
+each, inside that server's transaction. The shared daily sweep (a one-database bot's only sweep; never each server's)
+keeps each server's newest 500 and nothing older than 30 days (two SQL statements on the kv table). A failed post's entry is also how a channel's own trouble is known: core keeps one
 problem per purpose, and a success anywhere clears it.
 
 Data (read-only; a field that doesn't apply is left out, never null):
@@ -224,6 +228,9 @@ Methods (all `needs` Manage Server; done words in `{ done }`, refusals in `PAGE`
   emptied channel or role none. The members' four stay as they are while Members link their own is off.
 
 Picker, duration and other checked field names start with `streams_` (one type per field name across a bot's pages).
+With `NOTIFY_ME` off the bot asks for no Manage Roles and the page still works (core 6 reads the presser's own
+permissions with no flag); the role checks against Discord are then skipped and the page's own picker check stands, and
+Make a ping role says to pick a Ping role instead.
 
 Safe to change: the page's layout and fixed words (keep each true for every row it shows on), which tabs show,
 page sizes, and the words in `PAGE`. Not safe to change, as bots keep old copies of the page: a released handler's name,

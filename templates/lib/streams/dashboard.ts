@@ -17,13 +17,6 @@ const DAY = 86_400_000;
 type Args = Record<string, unknown>;
 type Entry = LogEntry & { id: string };
 type SettingKey = keyof typeof SETTINGS;
-type Problem = { purpose: string; kind: string; text: string; at: number };
-type Checked = { ok: true; value: unknown } | { ok: false; words: string };
-type NewCore = { problems?: (guild: string) => Promise<Problem[]>; checkSetting?: (key: string, value: unknown) => Checked | Promise<Checked> };
-const problemsOf = async (core: StreamsCore, guild: string) => {
-  const more = core as StreamsCore & NewCore;
-  return typeof more.problems === "function" ? await more.problems(guild) : [];
-};
 const cleanText = (text: string) => text.replace(/\n/g, " ").replace(/[\u0000-\u001f\u007f\u200b-\u200f\u202a-\u202e\u2060\u2066-\u2069\ufeff]/g, "");
 function outside(text: string | null | undefined, max: number): string {
   return fitText(cleanText(text ?? "").replace(/<(?:@[!&]?\d+|#\d+|t:-?\d+(?::[a-zA-Z])?|\/[^>\s]{1,64}:\d+|a?:\w{1,32}:\d+)>/g, "")
@@ -110,7 +103,8 @@ async function stateOf(ctx: Ctx, core: StreamsCore, guild: string) {
 
 async function overview(_args: Args, who: PageCaller, ctx: Ctx, core: StreamsCore) {
   const guild = who.guild.id, state = await stateOf(ctx, core, guild), { settings, rows, log } = state;
-  const made = await joinRole(ctx, guild), problems = await problemsOf(core, guild), now = Date.now();
+  // core.problems reads Discord once, for channel names, only while a problem names a channel.
+  const made = await joinRole(ctx, guild), problems = await core.problems(guild), now = Date.now();
   const own = rows.filter(row => row.source !== "member" && row.state !== "blocked"), members = rows.filter(row => row.source === "member");
   const lines = [...own, ...members].map(state.trouble).filter((line): line is string => Boolean(line));
   for (const problem of problems) {
@@ -317,31 +311,19 @@ const settingFields: Record<SettingKey, string> = { channel: "streams_channel", 
 async function settings(args: Args, who: PageCaller, ctx: Ctx, core: StreamsCore) {
   const part = choice(args.part, ["alerts", "members"] as const, who), guild = who.guild.id;
   if (part === "members" && !TWITCH) who.refuse(PAGE.reload);
-  const current = await core.settings(guild), more = core as StreamsCore & NewCore;
+  const current = await core.settings(guild);
   if (args.memberAdds !== undefined && typeof args.memberAdds !== "boolean") who.refuse(PAGE.reload);
   const keys: SettingKey[] = part === "alerts" ? ["channel", "pingRole", "liveMessage", "videoMessage", "ended", "quietFor", "shorts"]
     : (args.memberAdds ?? current.memberAdds) ? ["memberAdds", "memberRole", "memberChannel", "memberTopic", "memberMature"] : ["memberAdds"];
   const values: Partial<Record<SettingKey, unknown>> = {}, changed: SettingKey[] = [];
   for (const key of keys) {
+    // The form leaves out an emptied field: a channel or role is then none and a text its default ("" reads so), while a
+    // switch, choice or time (never emptied) stays as it is. /settings' own checks decide the rest.
     const setting = SETTINGS[key], given = args[settingFields[key]];
-    let value: unknown = given;
-    if (setting.kind === "channel" || setting.kind === "role") value = snowflake(given, who) ?? null;
-    else if (setting.kind === "text") {
-      if (given !== undefined && typeof given !== "string") who.refuse(PAGE.reload);
-      value = (given as string | undefined)?.trim() || setting.default;
-      if ((value as string).length > setting.max) who.refuse(key === "memberTopic" ? PAGE.settingBad(setting.label) : PAGE.messageLong);
-    } else {
-      value = given === undefined ? current[key] : given;
-      if (setting.kind === "toggle" && typeof value !== "boolean") who.refuse(PAGE.reload);
-      if (setting.kind === "choice") value = choice(value, ["edit", "delete", "keep"], who);
-      if (setting.kind === "duration" && (typeof value !== "number" || !Number.isInteger(value) || value < 0 || value > DAY)) who.refuse(PAGE.reload);
-    }
-    if (typeof more.checkSetting === "function") {
-      const checked = await more.checkSetting(key, value);
-      if (!checked.ok) who.refuse(plain(checked.words) || PAGE.settingBad(setting.label));
-      value = checked.value;
-    }
-    if (JSON.stringify(value) !== JSON.stringify(current[key])) { values[key] = value; changed.push(key); }
+    const value = given !== undefined ? given : setting.kind === "channel" || setting.kind === "role" ? null : setting.kind === "text" ? "" : current[key];
+    const checked = core.checkSetting(key, value);
+    if (!checked.ok) who.refuse(plain(checked.words) || PAGE.settingBad(setting.label));
+    if (JSON.stringify(checked.value) !== JSON.stringify(current[key])) { values[key] = checked.value; changed.push(key); }
   }
   const ids = (kind: "channel" | "role") => changed.filter(key => SETTINGS[key].kind === kind && values[key] !== null)
     .map(key => snowflake(values[key], who) ?? who.refuse(PAGE.reload));
