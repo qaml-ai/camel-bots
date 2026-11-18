@@ -50,6 +50,8 @@ export async function inServer(ctx: Ctx, core: StreamsCore, guild: string, paylo
   } catch (error) {
     if (isBusy(error)) return later(core, guild, payload, 30_000);
     core.log(`${payload.action} in ${guild} failed: ${errorText(error)}`);
+    // No history entry: the throw may have come after the alert posted (an edit, a save), and its writes, a rename's
+    // included, are undone. The problem says it, on /settings and the page.
     await core.problem(guild, payload.action === "video" ? "video" : "live", `An alert failed: ${fitText(errorText(error), 200)}`);
   }
 }

@@ -7,6 +7,8 @@ import type { ReplaySeed } from "../page-replay.ts";
 export const SEEDS: Record<string, () => Promise<ReplaySeed>> = {
   moderation: async () => (await import("./moderation.ts")).default,
   "moderation-empty": async () => (await import("./moderation.ts")).empty,
+  streams: async () => (await import("./streams.ts")).default,
+  "streams-empty": async () => (await import("./streams.ts")).empty,
   character: async () => (await import("./character.ts")).default,
   "character-empty": async () => (await import("./character.ts")).empty,
   "character-resting": async () => (await import("./character.ts")).resting,

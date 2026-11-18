@@ -13,6 +13,7 @@ import { holdBack } from "./members.ts";
 import { leftServer } from "./youtube.ts";
 import { endedAlert, liveAlert, type AlertView } from "./views.ts";
 import { fillLine, safe } from "./links.ts";
+import { logEvent, logStamp } from "./history.ts";
 
 export async function onTwitch(event: TwitchEvent, ctx: Ctx, core: StreamsCore): Promise<void> {
   const login = event.streamer.login.toLowerCase();
@@ -57,7 +58,7 @@ async function lastBroadcast(ctx: Ctx, login: string): Promise<Broadcast | null>
 }
 
 /** A row's alert as it shows now (its first line as it was posted). */
-function viewOf(row: Channel, preview: string | null, role: string | null): AlertView {
+export function viewOf(row: Channel, preview: string | null, role: string | null): AlertView {
   return {
     line: row.alert_line ?? "", name: safe(row.name, 60), url: row.url, avatar: row.avatar, title: row.title ? safe(row.title) : null,
     game: row.game ? safe(row.game, 60) : null, preview, startedAt: row.started_at ?? Date.now(), backAt: row.back_at, notifyRole: role,
@@ -86,7 +87,9 @@ export async function goLive(ctx: Ctx, core: StreamsCore, row: Channel, payload:
     // Renamed on Twitch (matched by its id): the row takes the new login.
     await deleteRow(ctx, guild, "twitch", row.key);
     if (await getRow(ctx, guild, "twitch", streamer.login)) return;
+    const from = row.key;
     row.key = streamer.login;
+    await logEvent(ctx, guild, { kind: "renamed", platform: "twitch", key: row.key, name: streamer.name, from, ...(row.source === "member" ? { member: true } : {}) });
   }
   Object.assign(row, { ext_id: streamer.id, name: streamer.name, url: streamer.url, avatar: streamer.avatar ?? row.avatar, state: "on" });
   if (row.stream_id === stream.id && (row.live || row.skipped)) return;
@@ -98,7 +101,10 @@ export async function goLive(ctx: Ctx, core: StreamsCore, row: Channel, payload:
     if (held === "gone" || held === "off") return;
     if (held && held !== "untitled") {
       Object.assign(row, { skipped: held, stream_id: stream.id });
-      return saveRow(ctx, row);
+      await saveRow(ctx, row);
+      // The stream's title and game, so staff can judge the call, but never a title held as against the rules.
+      return logEvent(ctx, guild, { kind: "held", platform: "twitch", key: row.key, name: row.name, why: held, member: true,
+        ...(held === "unsafe" ? {} : { title: stream.title ?? undefined }), game: stream.game ?? undefined });
     }
     titled = held !== "untitled";
     row.skipped = null;
@@ -135,6 +141,10 @@ async function postAlert(ctx: Ctx, core: StreamsCore, row: Channel, settings: St
   Object.assign(row, { live: 1, stream_id: payload.stream.id, checked_at: now, alert_id: posted.ok ? posted.id : null, alert_channel: channel });
   if (posted.ok && mention) row.last_ping_at = now;
   await saveRow(ctx, row);
+  await logEvent(ctx, guild, { platform: "twitch", key: row.key, name: row.name, channel: channel ?? undefined,
+    ...(member ? { member: true } : {}), ...(posted.ok
+      ? { kind: "live", title: row.title ?? undefined, game: row.game ?? undefined, alert: posted.id }
+      : { kind: "failed", why: posted.problem }) });
   if (!posted.ok) return;
   await core.timers.set({ guild, kind: "refresh", key: row.key, when: REFRESH_AFTER });
   await core.emit("streams:live", {
@@ -161,6 +171,8 @@ export async function goOffline(ctx: Ctx, core: StreamsCore, row: Channel, at: n
     await editAlert(ctx, row, endedAlert(viewOf(row, null, notifyRole(row, settings, made)), at, own));
   }
   await saveRow(ctx, row);
+  await logEvent(ctx, guild, { kind: "ended", platform: "twitch", key: row.key, name: row.name, ms: at - (row.started_at ?? at),
+    title: row.title ?? undefined, game: row.game ?? undefined, ...(row.source === "member" ? { member: true } : {}) });
   await core.emit("streams:ended", {
     guild, platform: "twitch", streamer: { key: row.key, name: row.name, url: row.url }, member: row.source === "member" ? row.member_id : null,
     ms: at - (row.started_at ?? at),
@@ -225,8 +237,16 @@ export async function dailyTwitch(ctx: Ctx, core: StreamsCore): Promise<void> {
   // Up to 100 channels heard, an exec and maybe an unfollow each: past the room left, the rest wait for the next sweep.
   for (const heard of following) {
     if (core.callsLeft() < 300) return;
-    if (heard.status === "not_found") await ctx.shared.sql.exec("update streams_channels set state = 'gone' where platform = 'twitch' and key = ? and state = 'on'", heard.login);
-    if (heard.status === "listening" && gone.has(heard.login)) await ctx.shared.sql.exec("update streams_channels set state = 'on' where platform = 'twitch' and key = ? and state = 'gone'", heard.login);
+    if (heard.status === "not_found" || (heard.status === "listening" && gone.has(heard.login))) {
+      const missing = heard.status === "not_found", before = missing ? "on" : "gone", kind = missing ? "gone" : "back", at = Date.now();
+      // Each server's history entry (logEvent's key and fields), all in one statement however many servers follow it.
+      await ctx.shared.sql.exec(`insert into kv (key, value)
+        select ? || guild_id || ':' || ? || ':' || ? || ':twitch:' || key, json_patch(json_object('at', ?, 'kind', ?, 'platform', 'twitch',
+          'key', key, 'name', substr(name, 1, 100)), case when source = 'member' then '{"member":true}' else '{}' end)
+        from streams_channels where platform = 'twitch' and key = ? and state = ?
+        on conflict (key) do update set value = excluded.value`, "streams:log:", logStamp(at), kind, at, kind, heard.login, before);
+      await ctx.shared.sql.exec("update streams_channels set state = ? where platform = ? and key = ? and state = ?", missing ? "gone" : "on", "twitch", heard.login, before);
+    }
     if (heard.from === "follow" && !keys.has(heard.login)) await stopHearing(ctx, heard.login);
   }
   const heard = new Set(following.map(entry => entry.login));
