@@ -117,8 +117,8 @@ export const PAGE = {
   offForThem: "Off for them",
   noNotes: "It keeps no notes about them here.",
   theyTurnedOff: "They turned memory off for themselves, so it doesn't save or use notes about them here.",
-  forgetPersonLine: (notes: number) => `The ${plural(notes, "note")} it keeps about them here ${notes === 1 ? "is" : "are"} deleted. This can't be undone. They aren't told.`,
-  forgetServerLine: (notes: number, people: number) => `${plural(notes, "note")} about ${plural(people, "person", "people")}. This can't be undone. Members aren't told.`,
+  forgetPersonLine: (notes: number) => `The ${plural(notes, "note")} it keeps about them here ${notes === 1 ? "is" : "are"} deleted. They aren't told.`,
+  forgetServerLine: (notes: number, people: number) => `${plural(notes, "note")} about ${plural(people, "person", "people")} ${notes === 1 ? "is" : "are"} deleted. Members aren't told.`,
 
   // Done
   saved: "Saved.",

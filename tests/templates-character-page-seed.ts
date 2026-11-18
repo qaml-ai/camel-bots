@@ -44,7 +44,7 @@ const FACTS = [
 export const SEED_NAMES = [
   "maple.syrup", "Juniper", "kaito_", "bramble", "Noor", "pixelfox", "Rowan", "tess", "Odette", "ziggy", "Marisol", "Ezra",
   "lumen", "quill", "Sable", "wren.exe", "Dax", "Ivy", "rook", "Bea", "Juno", "Mika", "Tovah", "ash_", "Kato", "vexx",
-  "Orla", "Pip", "Selene", "Haru", "Cass", "Nova", "Arlo", "Fen", "Moss", "Zuri", "Lark", "Remy",
+  "Orla", "Pip", "Selene", "Haru", "Cass", "Nova", "Arlo", "Fen", "Moss", "Zuri", "Lark", "Remy", "Theo", "Gwen",
 ] as const;
 
 export type SeededPerson = { id: string; texts: string[]; noted: number; first_at?: number; last_at?: number; days?: number; memory_off: boolean };

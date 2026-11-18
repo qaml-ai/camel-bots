@@ -99,7 +99,7 @@ export default (
         <Text when={bot.data("character_overview").notes_kept}>Forget everything deletes every note it keeps about people in this server.</Text>
         <Button action={bot.method("character_forget")} args={{ scope: "server", count: bot.data("character_overview").notes_kept }}
           label="Forget everything in this server" tone="danger" when={bot.data("character_overview").notes_kept}
-          confirm="Every note it keeps in this server is deleted." submit="Forget everything">
+          confirm="This can't be undone." submit="Forget everything">
           <Text title>Forget everything in this server?</Text>
           <Text>{bot.data("character_overview").forget_line}</Text>
         </Button>
@@ -139,7 +139,7 @@ export default (
           <Text tone="muted" when={bot.data("character_person", { member: row.id }).none_line}>{bot.data("character_person", { member: row.id }).none_line}</Text>
           <Button action={bot.method("character_forget")} args={{ scope: "person", member: row.id, count: bot.data("character_person", { member: row.id }).notes }}
             label="Forget their notes" tone="danger" when={bot.data("character_person", { member: row.id }).notes}
-            confirm="Their notes in this server are deleted." submit="Forget their notes">
+            confirm="This can't be undone." submit="Forget their notes">
             <Text title>Forget their notes?</Text>
             <Text>{bot.data("character_person", { member: row.id }).forget_line}</Text>
           </Button>
