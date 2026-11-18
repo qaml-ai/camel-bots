@@ -203,9 +203,9 @@ Threads in the panel's channel (members need Send Messages in Threads too). Refu
 ## Size
 
 Measured the repo's way (`BUNDLE_BUDGET` in `tests/template-harness.ts`: core whole on both sides, so a core helper
-counts as core's), 2026-11-18: its own code bundles to 221,189 bytes, 147,243 of them before the dashboard. It is a
+counts as core's), 2026-11-18: its own code bundles to 221,482 bytes, 147,243 of them before the dashboard. It is a
 tier 1 module (`TIERS`): a 200 KB target (204,800) and a 300 KB ceiling (307,200). The dashboard (its reads, its
-actions and their words, about 74 KB) takes it 16,389 bytes past the target, well inside the ceiling.
+actions and their words, about 74 KB) takes it 16,682 bytes past the target, well inside the ceiling.
 
 The founder's decision (2026-11-02): ship it complete rather than cut votes and interview. The spec's own cut order
 (docs/templates/applications.md section 14), measured then by deleting each from a copy, is votes at 2,510 bytes and
