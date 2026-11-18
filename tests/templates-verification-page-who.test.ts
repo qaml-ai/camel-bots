@@ -1,8 +1,9 @@
 import { describe, test } from "node:test";
 import assert from "node:assert/strict";
-import { IDS, PAGE_PEOPLE, type PagePerson, type Run, type TemplateRig } from "./template-harness.ts";
-import { checkRunsAndClose, A, B, DAY, STAFF, TIMED_OUT, ada, answer, configure, denyCard, general, method, ok, options, putMember, read, setUp, shown, start, type Args } from "./templates-verification-rig.ts";
+import { IDS, PAGE_PEOPLE, type PagePerson, type Run } from "./template-harness.ts";
+import { checkRunsAndClose, A, B, DAY, STAFF, TIMED_OUT, answer, configure, denyCard, general, method, ok, options, putMember, read, setUp, start, verifiedRole, type Answer, type Args } from "./templates-verification-rig.ts";
 import { currentUi } from "../src/templates/released-ui.ts";
+import { PAGE, TEXT } from "../templates/lib/verification/config.ts";
 
 checkRunsAndClose();
 
@@ -24,8 +25,8 @@ function refused(run: Run, words: string, reason = "refused") {
 function flags(row: Args) { return Object.entries(row).filter(([key]) => key.startsWith("can_")).map(([, value]) => value); }
 
 for (const storage of ["bot", "server"] as const) describe(`verification in ${storage} storage`, () => {
-  async function prepare() {
-    const rig = await start({ storage });
+  async function prepare(kicks = false) {
+    const rig = await start({ storage, kicks });
     await setUp(rig);
     configure(rig, { staffChannel: STAFF });
     ok(await rig.command("help", {}, { guild: B }));
@@ -58,16 +59,55 @@ for (const storage of ["bot", "server"] as const) describe(`verification in ${st
       assert.equal(rig.query("select status from verification_members where guild_id = ? and user_id = ?", A, target.id)[0]?.status, "verified");
     });
   }
-  test("a manager's reads call no Discord method, including the panel preview, named decisions and member window", options, async () => {
-    const rig = await world();
-    putMember(rig, { id: absent, name: "Alma" }, { status: "denied", by: ada.id, at: Date.now() });
-    const calls = [];
-    for (const [name, args] of reads) {
+  for (const kicks of [false, true]) test(`a manager's reads with KICKS ${kicks ? "on" : "off"} only look up the panel, staff names, kick permission and eligible role order`, options, async () => {
+    const rig = await prepare(kicks), viewer = PAGE_PEOPLE.manager.user;
+    const fetch = (id: string) => ({ method: "fetchMember", args: [A, id] });
+    const server = { method: "getServer", args: [A] };
+    const permission = { method: "memberPermissions", args: [A, viewer.id, null] };
+    async function checked(name: string, args: Args, expected: Run["calls"]) {
       const run = await rig.pageAs("manager", "data", `verification_${name}`, args);
       ok(run);
-      if (run.calls.length) calls.push({ name, args, calls: run.calls });
+      assert.deepEqual(run.calls, expected, JSON.stringify({ name, args }));
+      return run.outcome.result as Answer;
     }
-    assert.deepEqual(calls, []);
+    await checked("overview", {}, []);
+    await checked("overview", { part: "panel" }, [server]);
+    for (const view of ["unfinished", "activity", "member"]) {
+      await checked("people", { view, ...(view === "member" ? { member: target.id } : {}) }, []);
+    }
+    putMember(rig, viewer, { status: "pending", at: Date.now() });
+    for (const holdsKick of [false, true]) {
+      rig.inServer.set(`${A}:${viewer.id}`, holdsKick ? ["manageServer", "kick"] : ["manageServer"]);
+      const waiting = await checked("people", { view: "waiting" }, kicks ? [permission] : []);
+      assert.deepEqual(waiting.rows.map((r: Answer) => [r.id, r.can_kick]).sort(), [[target.id, kicks && holdsKick], [viewer.id, false]].sort());
+      const person = await checked("person", { member: target.id }, kicks ? [fetch(target.id), permission] : [fetch(target.id)]);
+      assert.equal(person.can_kick, kicks && holdsKick);
+      assert.equal(person.missing_line, kicks && !holdsKick ? PAGE.missing.kick : undefined);
+    }
+    await checked("people", { view: "waiting", q: viewer.id }, []);
+
+    // More names than the page may look up, and one decision by the viewer.
+    const reviewers = Array.from({ length: 7 }, (_, i) => String(310000000000000000n + BigInt(i)));
+    for (const [i, by] of [viewer.id, ...reviewers].entries()) {
+      const id = i === 1 ? absent : String(320000000000000000n + BigInt(i));
+      putMember(rig, { id, name: `Applicant ${i}` }, { status: "denied", by, at: Date.now() - i });
+    }
+    const turned = await rig.pageAs("manager", "data", "verification_people", { view: "turned" });
+    ok(turned);
+    assert.equal((turned.outcome.result as Answer).total, reviewers.length + 1);
+    assert.ok(turned.calls.length <= 5);
+    for (const call of turned.calls) {
+      const id = String(call.args[1]);
+      assert.ok(reviewers.includes(id));
+      assert.deepEqual(call, fetch(id));
+    }
+    await checked("person", { member: absent }, [fetch(absent), fetch(reviewers[0]!)]);
+    rig.exec("update verification_members set status = 'verified', by = '' where guild_id = ? and user_id = ?", A, absent);
+    await checked("person", { member: absent }, [fetch(absent)]);
+    rig.roles.set(absent, new Set([verifiedRole(rig)!]));
+    await checked("person", { member: absent }, [fetch(absent), server, { method: "listRoles", args: [A] }, fetch(viewer.id)]);
+    rig.inServer.set(`${A}:${absent}`, null);
+    await checked("person", { member: absent }, [fetch(absent)]);
   });
 
   for (const who of ["member", "staff"] as const) test(`camel turns away the ${who} before any SQL or Discord call; core checks a lost Manage Server permission again`, options, async () => {
@@ -79,11 +119,10 @@ for (const storage of ["bot", "server"] as const) describe(`verification in ${st
       if (op === "method") refused(await rig.pageAs(who, op, `verification_${name}`, args, { rights: "manager" }), "You need Manage Server in this server to do that.");
     }
   });
-  test("an editor outside the server cannot access its data or methods", options, async () => {
+  test("an editor outside the server reads every data handler and core refuses both methods before SQL", options, async () => {
     const rig = await world();
-    const attempts = [];
-    for (const [op, name, args] of handlers) attempts.push(await rig.pageAs("editor", op, `verification_${name}`, args));
-    for (const run of attempts) refused(run, "Only people in Guild A can use this.");
+    for (const [name, args] of reads) ok(await rig.pageAs("editor", "data", `verification_${name}`, args));
+    for (const [name, args] of methods) refused(await method(rig, name, args, "editor"), "Only people in Guild A can use this.");
   });
   test("an editor in the server without Manage Server can read the records and sees why every staff button is absent", options, async () => {
     const rig = await world(), key = `${A}:${PAGE_PEOPLE.editor.user.id}`;
@@ -131,10 +170,8 @@ for (const storage of ["bot", "server"] as const) describe(`verification in ${st
     const rig = await prepare(), staff = PAGE_PEOPLE.staff.user, manager = PAGE_PEOPLE.manager.user;
     general(rig, { staffRoles: [IDS.roleA] });
     rig.roles.set(staff.id, new Set([IDS.roleA]));
-    const checklist = await rig.command("verify setup", {}, { user: staff, permissions: ["manageServer"] });
-    ok(checklist);
-    const messageId = shown(rig, checklist);
-    const words = "You're timed out in this server, so you can't do that until it ends.";
+    const words = TEXT.timedOut;
+    assert.equal(words, "You're timed out in this server, so you can't do that until it ends.");
     try {
       for (const person of [staff, manager]) {
         TIMED_OUT.set(person.id, Date.now() + DAY); rig.inServer.set(`${A}:${person.id}`, ["view", "history"]);
@@ -142,10 +179,9 @@ for (const storage of ["bot", "server"] as const) describe(`verification in ${st
       const snapshot = () => ["verification_members", "verification_servers", "verification_events", "core_settings", "core_queue"].map(table => rig.query(`select * from ${table}`));
       const before = snapshot();
       const ids = [`ok:${target.id}`, `more:${target.id}`, ...["v", "r", "x", "u"].map(k => `rec:${k}:${target.id}`),
-        ...["here", "post", "staff", "role", "done", "give", "how", "heads", "back"].map(k => `setup:${k}:${staff.id}`),
         "pend:all", "pend:pick", "pend:no", "pend:0", `pend:yes:${Date.now()}`, "raid:keep", "raid:end", "raid:deny"];
       const cards = [await denyCard(rig, target.id, "test", false, staff)];
-      for (const id of ids) cards.push(await rig.click(`verification:${id}`, { user: staff, channel: STAFF, permissions: ["view", "history"], ...(id.startsWith("setup:") ? { messageId } : {}) }));
+      for (const id of ids) cards.push(await rig.click(`verification:${id}`, { user: staff, channel: STAFF, permissions: ["view", "history"] }));
       for (const run of cards) {
         ok(run); assert.equal(answer(run), words);
         assert.deepEqual(run.calls.filter(c => ["send", "edit", "addRole", "removeRole", "kick"].includes(c.method)), []);

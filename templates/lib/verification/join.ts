@@ -74,7 +74,8 @@ async function kickOnce(ctx: Ctx, core: VerificationCore, guild: string, setting
     return used;
   }
   await addEvent(ctx, guild, "kick", user);
-  await log(core, guild, settings, TEXT.log.removed(userMention(user), `${reason}.`), false);
+  // The line ends the reason with its own period.
+  await log(core, guild, settings, TEXT.log.removed(userMention(user), reason.replace(/\.$/, "")), false);
   return null;
 }
 

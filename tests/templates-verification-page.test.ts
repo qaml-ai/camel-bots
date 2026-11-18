@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { assembleTemplate } from "../src/templates/assemble.ts";
 import { currentUi } from "../src/templates/released-ui.ts";
 import { jsonValueProblem } from "../src/shared/bot-ui.ts";
@@ -37,9 +37,13 @@ const partFor = (view: string, args: Args = {}) => ({ view, ...args });
 
 test("verification checks without problems or warnings and its compiled page and handler shapes match the replay fixtures byte for byte", options, async () => {
   const { files, page } = await compiled();
-  const fixture = (name: string) => readFileSync(new URL(`./fixtures/pages/template/${name}.json`, import.meta.url), "utf8");
-  assert.equal(JSON.stringify(page, null, 2) + "\n", fixture("verification"));
-  assert.equal(JSON.stringify((await currentUi()).verification, null, 2) + "\n", fixture("verification-ui"));
+  const ui = (await currentUi()).verification!;
+  for (const [name, value] of [["verification", page], ["verification-ui", ui]] as const) {
+    const path = new URL(`./fixtures/pages/template/${name}.json`, import.meta.url);
+    const compiledJson = JSON.stringify(value, null, 2) + "\n";
+    if (process.env.WRITE_FIXTURES === "1") writeFileSync(path, compiledJson);
+    assert.equal(readFileSync(path, "utf8"), compiledJson, name);
+  }
   const parts: Record<string, number> = {};
   for (const node of nodes(page.root)) parts[node.t] = (parts[node.t] ?? 0) + 1;
   assert.deepEqual(parts, { Page: 1, Section: 28, Text: 54, List: 4, Stat: 4, Button: 15, Progress: 1, Field: 34, Tabs: 1,
@@ -276,8 +280,9 @@ function plain(value: unknown, key = "") {
 test("every seeded person's record and history, every list page, the panel and both raid states contain plain display words", options, async () => {
   const { rig, people, visitor } = await board();
   async function sweep(args: Args) {
-    const first = await read(rig, "people", { ...args, limit: 50 }); plain(first);
-    for (let page = 2; page <= Math.ceil(first.total / 50); page++) plain(await read(rig, "people", { ...args, page, limit: 50 }));
+    const limit = 25;
+    const first = await read(rig, "people", { ...args, limit }); plain(first);
+    for (let page = 2; page <= Math.ceil(first.total / limit); page++) plain(await read(rig, "people", { ...args, page, limit }));
   }
   for (const args of [{ view: "waiting" }, { view: "unfinished", since: "quarter" }, { view: "turned" }, { view: "turned", show: "removed" }, { view: "activity", when: "month" }]) await sweep(args);
   for (const p of [...people, visitor]) { plain(await read(rig, "person", { member: p.id })); await sweep({ view: "member", member: p.id }); }

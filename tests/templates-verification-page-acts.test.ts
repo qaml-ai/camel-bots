@@ -1,12 +1,12 @@
 // Press a Discord card in one server and the corresponding dashboard button in an identical server.
-import { test } from "node:test";
+import { test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import { CAMEL_APP_RULES, camelRuleMessage } from "../src/discord/camel-app-rules.ts";
-import { PREVIEW_ROLES } from "../src/app/preview.ts";
-import { CAMEL_KICKS_PER_DAY, CAMEL_KICKS_PER_HOUR, TEXT } from "../templates/lib/verification/config.ts";
+import { PREVIEW_ROLES, RecordingDiscordHost } from "../src/app/preview.ts";
+import { PAGE, TEXT } from "../templates/lib/verification/config.ts";
 import { IDS, components, lastMessage, textOf, type PagePerson, type Person, type Run, type TemplateRig } from "./template-harness.ts";
 import { checkRunsAndClose, A, DAY, HOUR, MINUTE, JOINED, TIMED_OUT, LOGS, STAFF, VERIFY, account, ada, answer, bo, calls, configure, cy,
-  denyCard, drain, fire, general, member, method, ok, options, press, putMember, read, server, setUp, shown, start, tap, type Args } from "./templates-verification-rig.ts";
+  denyCard, drain, fire, general, member, method, ok, options, press, putMember, read, server, setUp, shown, start, type Args } from "./templates-verification-rig.ts";
 
 checkRunsAndClose();
 
@@ -29,6 +29,9 @@ function refused(run: Run, words: string) {
 const act = (rig: TemplateRig, action: string, args: Args = {}, who: PagePerson = "owner") => method(rig, "act", { action, ...args }, who);
 const settings = (rig: TemplateRig, part: string, args: Args = {}) => method(rig, "settings", { part, ...args });
 const jobs = (rig: TemplateRig) => rig.query<{ kind: string; data: string; tries: number }>("select kind,data,tries from core_queue order by id");
+const kickEvents = (rig: TemplateRig, id: string) => rig.query("select user_id from verification_events where guild_id = ? and kind = 'kick' and user_id = ?", A, id);
+const kickTimers = (rig: TemplateRig) => rig.query<{ key: string; data: string }>("select key,data from core_timers where guild = ? and module = 'verification' and kind = 'kick'", A);
+const posts = (run: Run, channel: string) => run.actions.flatMap(a => a.type === "send" && a.channel === channel ? [textOf(a.message)] : []);
 const state = (rig: TemplateRig) => ({
   members: rig.query("select * from verification_members order by user_id"), events: rig.query("select * from verification_events order by kind,user_id,at"),
   links: rig.query("select * from verification_links order by user_id"), jobs: jobs(rig), settings: rig.query("select * from core_settings order by module"),
@@ -83,11 +86,12 @@ function card(rig: TemplateRig, action: Action, target: Person, user: Person = a
 test("approve, deny, deny and remove, verify now, remove verification, reset and unlink agree with their cards down to roles, events, jobs, review edits, log lines and pings", options, async () => {
   const left = await ready({ kicks: true, game: true }), right = await ready({ kicks: true, game: true });
   for (const [i, [action, words, remove]] of ([
-    ["approve", approved, false], ["deny", denied, false], ["deny", "Turned away. They're being removed from the server too.", true],
+    ["approve", approved, false], ["deny", denied, false],
     ["verify", "Verified. They have the Verified role now.", false], ["remove", "Their verification is removed. They verify again from the start.", false],
     ["reset", "Reset. Their misses, breaks and any denial are cleared.", false], ["unlink", "Their Minecraft name is unlinked.", false],
+    ["deny", "Turned away and removed from the server.", true],
   ] as const).entries()) {
-    const p = account(90 + i, `Fern ${i}`), reason = "Please read the welcome post.";
+    const p = account(90 + i, `Fern ${i}`), reason = "Please read the welcome post";
     JOINED.set(p.id, Date.now() - 2 * HOUR);
     for (const rig of [left, right]) {
       if (remove) {
@@ -109,7 +113,7 @@ test("approve, deny, deny and remove, verify now, remove verification, reset and
     if (action === "approve" || action === "deny") {
       assert.equal(calls(byPage, "edit")[0]?.args[1], member(right, p.id)!.review_message);
       assert.deepEqual(components(calls(byPage, "edit")[0]!.args[2]), []);
-      assert.deepEqual(calls(byPage, "send").map(c => c.args[0]).sort(), [LOGS, VERIFY].sort());
+      assert.deepEqual(calls(byPage, "send").map(c => c.args[0]).sort(), (remove ? [LOGS, LOGS, VERIFY] : [LOGS, VERIFY]).sort());
       assert.ok(JSON.stringify(calls(byPage, "send").find(c => c.args[0] === VERIFY)).includes(`<@${p.id}>`));
       assert.equal(member(right, p.id)!.status, action === "approve" ? "verified" : "denied");
       if (action === "deny") assert.equal(member(right, p.id)!.deny_reason, reason);
@@ -119,14 +123,21 @@ test("approve, deny, deny and remove, verify now, remove verification, reset and
     if (action === "reset") assert.deepEqual([member(right, p.id)!.break_until, member(right, p.id)!.deny_reason, right.query("select at from verification_events where user_id = ? and kind = 'miss'", p.id)], [0, null, []]);
     if (action === "unlink") assert.deepEqual(right.query("select * from verification_links where user_id = ?", p.id), []);
     if (remove) {
-      assert.deepEqual(jobs(right).map(j => [j.kind, JSON.parse(j.data)]), [["kick", { user: p.id, reason }]]);
-      for (const rig of [left, right]) assert.deepEqual((await drain(rig)).flatMap(r => calls(r, "kick")).map(c => c.args[1]), [p.id]);
+      assert.equal(words, PAGE.done.deniedRemoved);
+      assert.deepEqual(byCard.actions.filter(a => a.type === "reply"), []);
+      for (const [rig, run] of [[left, byCard], [right, byPage]] as const) {
+        assert.deepEqual(calls(run, "kick").map(c => c.args), [[A, p.id, { reason }]]);
+        assert.deepEqual(kickEvents(rig, p.id), [{ user_id: p.id }]);
+        assert.deepEqual(jobs(rig), []);
+        assert.deepEqual(kickTimers(rig), []);
+        assert.deepEqual(posts(run, LOGS), [TEXT.log.denied(`<@${bo.id}>`, `<@${p.id}>`, reason), TEXT.log.removed(`<@${p.id}>`, reason)]);
+      }
     }
   }
 });
 
 test("Deny everyone waiting uses the confirmation's cutoff on both surfaces and queues only the older cards", options, async () => {
-  const left = await ready(), right = await ready();
+  const left = await ready({ kicks: true }), right = await ready({ kicks: true });
   const early = [account(35, "Sage"), account(40, "Tess")], late = account(50, "Rory");
   for (const rig of [left, right]) for (const user of early) await waitForStaff(rig, user);
   const list = await left.command("verify pending");
@@ -143,7 +154,11 @@ test("Deny everyone waiting uses the confirmation's cutoff on both surfaces and 
   assert.deepEqual(effects(left, card), effects(right, page));
   for (const rig of [left, right]) {
     assert.deepEqual(jobs(rig).map(j => [j.kind, JSON.parse(j.data).user]).sort(), early.map(p => ["card", p.id]).sort());
-    const edits = (await drain(rig)).flatMap(r => calls(r, "edit"));
+    const drained = await drain(rig);
+    const edits = drained.flatMap(r => calls(r, "edit"));
+    assert.deepEqual([rig === left ? card : page, ...drained].flatMap(r => calls(r, "kick")), []);
+    assert.deepEqual(kickTimers(rig), []);
+    assert.deepEqual(rig.query("select user_id from verification_events where guild_id = ? and kind = 'kick'", A), []);
     assert.deepEqual(edits.map(c => c.args[1]).sort(), early.map(p => member(rig, p.id)!.review_message).sort());
     assert.deepEqual((await read(rig, "people", { view: "waiting" })).rows.map((r: Args) => r.id), [late.id]);
     assert.match(answer(await rig.command("verify pending")), new RegExp(`Waiting for staff \\(1\\)[\\s\\S]*${late.id}`));
@@ -275,73 +290,111 @@ test("approval explains a member who left, a role queued and a role refused; ver
   done(await act(rig, "verify", { member: cy.id }), "The bot couldn't give the Verified role. In Server Settings > Roles, drag the bot's role above it.");
 });
 
-test("a kick refused by Camel's app holds each removal for an hour, expires after a day, and never exposes the host error", options, async () => {
-  assert.deepEqual([CAMEL_KICKS_PER_HOUR, CAMEL_KICKS_PER_DAY], [CAMEL_APP_RULES.kickBanPerHour, CAMEL_APP_RULES.kickBanPerDay]);
-  const rig = await ready({ kicks: true });
-  const first = account(80, "Mar"), late = account(90, "Moss"), missed = account(70, "Sal"), waiting = account(100, "Ash");
-  await waitForStaff(rig, first);
-  const cap = new Error(camelRuleMessage.camel_app_kick_ban);
-  rig.refusals.set("kick", cap);
-  const began = Date.now();
-  done(await act(rig, "deny", { member: first.id, remove: true }), "Turned away. They're being removed from the server too.");
-  const kicks = (runs: Run[]) => runs.flatMap(run => calls(run, "kick")).map(c => c.args[1]);
-  assert.deepEqual(kicks(await drain(rig)), [first.id]);
-  assert.deepEqual(jobs(rig), [], "the queue finished the job on its first try");
-  const timers = () => rig.query<{ key: string; due: number; data: string }>("select key,due,data from core_timers where module = 'verification' and kind = 'kick' order by key");
-  const timer = timers()[0]!;
-  assert.equal(timer.key, first.id);
-  assert.ok(timer.due >= began + HOUR && timer.due <= Date.now() + HOUR + 2_000);
-  assert.ok(JSON.parse(timer.data).held >= began);
-  const heldWords = "Removals are paused. Bots on Camel's app can remove 10 people an hour and 30 a day, counting every server and module, and this bot reached that. The bot tries each one again in an hour. A bot on its own app has no such limit. Ask camel-builder to move it.";
-  assert.equal(TEXT.kicksHeld, heldWords);
-  assert.deepEqual(rig.query("select detail from core_problems where guild = ? and module = 'verification' and purpose = 'kicks'", A), [{ detail: heldWords }]);
-  assert.deepEqual((await read(rig, "overview")).problems, [{ id: "kicks", text: heldWords }]);
-  // Move 16½ minutes into the hold, far from either minute boundary.
-  rig.exec("update core_problems set at = ? where module = 'verification' and purpose = 'kicks'", Date.now() - 16.5 * MINUTE);
-  await waitForStaff(rig, waiting);
-  const expected = "Nothing changed. This bot reached Camel's app's limit of 10 removals an hour and 30 a day. Try again in 43 minutes, or deny without removing. A bot on its own app has no such limit.";
-  assert.equal(TEXT.kickCapped("43 minutes"), expected);
-  assert.deepEqual((await read(rig, "people", { view: "waiting" })).rows.map((r: Args) => r.can_kick), [false]);
-  const record = await read(rig, "person", { member: waiting.id });
-  assert.equal(record.can_kick, false);
-  assert.equal(record.missing_line, "The bot can't remove anyone for 43 minutes. Bots on Camel's app can remove 10 people an hour and 30 a day, and this one reached that.");
-  const before = state(rig);
-  assert.equal(answer(await card(rig, "deny", waiting, ada, "", true)), expected);
-  refused(await act(rig, "deny", { member: waiting.id, remove: true }), expected);
-  assert.deepEqual(state(rig), before);
-  done(await act(rig, "deny", { member: waiting.id }), denied);
-  const another = account(98, "Nell");
-  await waitForStaff(rig, another);
-  ok(await card(rig, "deny", another, ada, "Please read the rules.", false));
-  assert.equal(member(rig, another.id)!.status, "denied");
-  assert.deepEqual(jobs(rig), []);
-
-  configure(rig, { challenge: "emoji", review: "never", removeAfter: HOUR, removeMisses: true });
-  ok(await rig.member("join", { user: late }));
-  const removal = await fire(rig, "verification", "remove", late.id);
-  assert.deepEqual(kicks([removal]), []);
-  assert.deepEqual((await drain(rig)).flatMap(run => run.calls), []);
-  for (let i = 1; i <= 5; i++) rig.exec("insert into verification_events (guild_id,user_id,kind,at) values (?,?,'miss',?)", A, missed.id, Date.now() - i * HOUR);
-  const miss = await tap(rig, missed, await press(rig, missed), { wrong: true });
-  ok(miss); assert.deepEqual(kicks([miss]), []);
-  assert.deepEqual((await drain(rig)).flatMap(run => run.calls), []);
-  assert.deepEqual(timers().map(t => t.key).sort(), [first.id, late.id, missed.id].sort());
-  assert.deepEqual(rig.query("select user_id from verification_events where kind = 'kick'"), []);
-
-  const stale = timers().find(t => t.key === missed.id)!;
-  rig.exec("update core_timers set data = ? where module = 'verification' and kind = 'kick' and key = ?", JSON.stringify({ ...JSON.parse(stale.data), held: Date.now() - DAY - MINUTE }), missed.id);
-  rig.exec("update core_problems set at = ? where module = 'verification' and purpose = 'kicks'", Date.now() - HOUR - MINUTE);
-  rig.refusals.delete("kick");
-  const expired = [await fire(rig, "verification", "kick", missed.id), ...await drain(rig)];
-  assert.deepEqual(kicks(expired), []); assert.ok(expired.flatMap(r => r.logs).some(l => l.includes("given up after a day")));
-  assert.equal(timers().some(t => t.key === missed.id), false);
-
-  assert.deepEqual(kicks([await fire(rig, "verification", "kick", late.id), ...await drain(rig)]), [late.id]);
-  assert.equal((await read(rig, "overview")).problems, undefined);
-  assert.deepEqual(rig.query("select user_id from verification_events where kind = 'kick'"), [{ user_id: late.id }]);
+test("Camel's app can stop removal on either surface after the denial stands", options, async () => {
+  const left = await ready({ kicks: true }), right = await ready({ kicks: true });
+  const target = account(80, "Mar"), mention = `<@${target.id}>`, reason = "Read the welcome post";
+  const { kickBanPerHour: hour, kickBanPerDay: day } = CAMEL_APP_RULES;
+  const used = `This bot has used its kicks and bans for now. Bots on Camel's app can do ${hour} an hour and ${day} a day. Try again later.`;
+  for (const rig of [left, right]) {
+    await waitForStaff(rig, target);
+    rig.refusals.set("kick", camelRuleMessage.camel_app_kick_ban);
+  }
+  const byCard = await card(left, "deny", target, ada, reason, true);
+  const byPage = await act(right, "deny", { member: target.id, reason, remove: true });
+  ok(byCard);
+  done(byPage, PAGE.done.deniedNotRemoved(used));
+  assert.deepEqual(byCard.actions.flatMap(a => a.type === "reply" ? [[textOf(a.message), a.message.ephemeral]] : []), [[TEXT.deniedNotRemoved(used), true]]);
+  assert.equal(answer(byCard), `Turned away, but not removed from the server. ${used}`);
+  assert.equal(answer(byCard), (byPage.outcome.result as { done: string }).done);
+  assert.deepEqual(effects(left, byCard), effects(right, byPage));
+  for (const [rig, run] of [[left, byCard], [right, byPage]] as const) {
+    const row = member(rig, target.id)!;
+    assert.deepEqual([row.status, row.by, row.deny_reason], ["denied", ada.id, reason]);
+    const edits = calls(run, "edit");
+    assert.deepEqual(edits.map(c => c.args.slice(0, 2)), [[STAFF, row.review_message]]);
+    assert.deepEqual(components(edits[0]!.args[2]), []);
+    assert.ok(textOf(edits[0]!.args[2]).includes(TEXT.saidNo(`<@${ada.id}>`, `<t:${Math.floor(row.at / 1000)}:R>`, reason)));
+    assert.deepEqual(posts(run, VERIFY), [TEXT.pingLooked(mention)]);
+    assert.deepEqual(posts(run, LOGS), [TEXT.log.denied(`<@${ada.id}>`, mention, reason), TEXT.log.notRemoved(mention, used)]);
+    assert.deepEqual(calls(run, "kick").map(c => c.args), [[A, target.id, { reason }]]);
+    assert.deepEqual(run.actions.filter(a => a.type === "discord" && a.note.startsWith("Kicked ")), []);
+    assert.deepEqual(kickEvents(rig, target.id), []);
+    assert.deepEqual(jobs(rig), []);
+    assert.deepEqual(kickTimers(rig), []);
+  }
 });
 
-test("each Settings part saves as /settings saves it; replaying its shown fields changes nothing; General notifies the other module and verification once", options, async () => {
+for (const cause of ["20 kicks in ten minutes", "a Discord error"] as const) {
+  test(`Deny queues the removal after ${cause} and the page says it is queued`, options, async () => {
+    const rig = await ready({ kicks: true }), target = account(90, "Moss"), reason = "Read the welcome post";
+    await waitForStaff(rig, target);
+    const full = cause === "20 kicks in ten minutes";
+    if (full) {
+      for (let i = 0; i < 20; i++) {
+        rig.exec("insert into verification_events (guild_id,user_id,kind,at) values (?,?,'kick',?)",
+          A, String(310000000000000000n + BigInt(i)), Date.now() - MINUTE - i);
+      }
+    } else rig.refusals.set("kick", "Missing Permissions");
+    const press = await act(rig, "deny", { member: target.id, reason, remove: true });
+    done(press, "Turned away. They're being removed from the server too.");
+    assert.equal((press.outcome.result as { done: string }).done, PAGE.done.deniedQueued);
+    assert.equal(member(rig, target.id)!.status, "denied");
+    assert.deepEqual(calls(press, "kick").map(c => c.args), full ? [] : [[A, target.id, { reason }]]);
+    assert.deepEqual(kickEvents(rig, target.id), []);
+    if (full) {
+      assert.deepEqual(jobs(rig), []);
+      assert.deepEqual(kickTimers(rig).map(t => [t.key, JSON.parse(t.data)]), [[target.id, { reason }]]);
+      rig.exec("update verification_events set at = at - ? where guild_id = ? and kind = 'kick'", 10 * MINUTE, A);
+      await fire(rig, "verification", "kick", target.id);
+    } else {
+      assert.deepEqual(kickTimers(rig), []);
+      rig.refusals.delete("kick");
+    }
+    assert.deepEqual(jobs(rig).map(j => [j.kind, JSON.parse(j.data)]), [["kick", { user: target.id, reason }]]);
+    assert.deepEqual((await drain(rig)).flatMap(r => calls(r, "kick")).map(c => c.args), [[A, target.id, { reason }]]);
+    assert.deepEqual(kickEvents(rig, target.id), [{ user_id: target.id }]);
+  });
+}
+
+test("Deny skips removal when the person left, gained Verified or became staff since review", options, async () => {
+  const rig = await ready({ kicks: true });
+  general(rig, { staffRoles: [moderator] });
+  for (const change of ["left", "verified", "staff"]) {
+    const target = account(95, "Ash");
+    await waitForStaff(rig, target);
+    if (change === "left") rig.inServer.set(`${A}:${target.id}`, null);
+    else rig.roles.set(target.id, new Set([change === "verified" ? role : moderator]));
+    const press = await act(rig, "deny", { member: target.id, remove: true });
+    done(press, PAGE.done.denied);
+    assert.equal(member(rig, target.id)!.status, "denied");
+    assert.deepEqual(calls(press, "kick"), []);
+    assert.deepEqual(kickEvents(rig, target.id), []);
+    assert.deepEqual(jobs(rig), []);
+    assert.deepEqual(kickTimers(rig), []);
+  }
+});
+
+// The pickers offer real roles and channels from this server. checkSettingIn reads the same lists on save.
+function settingsPickers(t: TestContext) {
+  const host = RecordingDiscordHost.prototype, { listRoles, listChannels } = host;
+  t.mock.method(host, "listRoles", async function (this: RecordingDiscordHost, guild: string) {
+    const roles = await listRoles.call(this, guild);
+    if (guild !== A) return roles;
+    const memberRole = roles.find(r => r.id === role)!;
+    return [...roles, { ...memberRole, id: IDS.roleB, name: "Workshop" }, { ...memberRole, id: IDS.roleC, name: "New arrival" }];
+  });
+  t.mock.method(host, "listChannels", async function (this: RecordingDiscordHost, guild: string | null) {
+    const channels = await listChannels.call(this, guild);
+    if (guild !== A) return channels;
+    const picked = [[STAFF, "verification-staff"], [LOGS, "verification-log"]] as const;
+    return [...channels, ...picked.filter(([id]) => !channels.some(c => c.id === id)).map(([id, name]) => ({
+      id, guild, name, type: "text" as const, category: null, topic: null, slowmode: 0, nsfw: false, position: 0, overwrites: [],
+    }))];
+  });
+}
+
+test("each Settings part saves as /settings saves it; replaying its shown fields changes nothing; General notifies the other module and verification once", options, async t => {
+  settingsPickers(t);
   const build = { game: true, channels: true, kicks: true, modules: ["roblox"],
     edit(files: Record<string, string>, modules: string[]) {
       modules.push("observer");
@@ -412,7 +465,8 @@ test("each Settings part saves as /settings saves it; replaying its shown fields
   done(await settings(right, "raid", { raidAt: 11, raidMode: "pause" }), "Saved Raid mode at and When raid mode is on.");
 });
 
-test("invalid settings, hidden parts, and unsafe Verified and Also give roles are refused in full before saving anything", options, async () => {
+test("invalid settings, hidden parts, and unsafe Verified and Also give roles are refused in full before saving anything", options, async t => {
+  settingsPickers(t);
   const rig = await ready();
   async function no(r: TemplateRig, part: string, args: Args, words: string) {
     const before = state(r); refused(await settings(r, part, args), words); assert.deepEqual(state(r), before);

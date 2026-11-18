@@ -6,6 +6,7 @@ import { checkRunsAndClose, A, B, DAY, HOUR, STAFF, configure, method, ok, skip,
 checkRunsAndClose();
 
 const options = { skip, timeout: 600_000 };
+const limit = 25, maxPage = 1_000;
 const id = (i: number) => String(410000000000000000n + BigInt(i));
 const labels = ["join", "start", "pass", "miss", "staff"];
 const periods: Record<string, number> = { day: 1, week: 7, month: 30, quarter: 90 };
@@ -20,7 +21,7 @@ function makeMembers(guild: string, count: number, now: number): Member[] {
     const status = a ? i < 1_000 ? "pending" : i < 4_000 ? "started" : i < 4_800 ? "denied" : "verified"
       : ["pending", "started", "denied", "removed", "verified"][i % 5]!;
     // Make the oldest page entirely quotes and backslashes, so escaping JSON costs as much as it can.
-    const value = i < 50 || i % 3 === 0 ? escaped : i % 3 === 1 ? emoji : (`${prefix} workshop notes. `.repeat(40)).slice(0, 500);
+    const value = i < limit || i % 3 === 0 ? escaped : i % 3 === 1 ? emoji : (`${prefix} workshop notes. `.repeat(40)).slice(0, 500);
     const age = [0.5, 3.5, 12.5, 150.5, 800.5][i % 5]!;
     const at = status === "pending" ? now - 2 * HOUR + i : now - (i % 75 + 0.5) * DAY + i;
     const step = status === "started" ? stepNames[Math.floor(i / (a ? 1 : 5)) % 5]! : "none";
@@ -66,15 +67,17 @@ const world = () => seeded ??= prepare();
 type World = Awaited<ReturnType<typeof prepare>>;
 type Measure = { maxMs: number; maxChars: number; count: number };
 const times = new Map<string, Measure>();
-const discord: Array<{ name: string; methods: string[] }> = [];
 async function timed(w: World, name: string, args: Args, guild: string = A): Promise<Answer> {
   const who: PagePerson = guild === A ? "manager" : "otherServer";
   const start = performance.now();
   const run = await w.rig.pageAs(who, "data", `verification_${name}`, args);
   const ms = performance.now() - start;
   ok(run);
-  if (run.calls.length) discord.push({ name: String(args.view ?? name), methods: run.calls.map(c => c.method) });
-  const label = String(args.view ?? name), result = run.outcome.result as Answer, json = JSON.stringify(result);
+  // These rows have no named reviewers, verified role, KICKS or Roblox module.
+  const expectedCalls = name === "person" ? [{ method: "fetchMember", args: [guild, args.member] }]
+    : args.part === "panel" ? [{ method: "getServer", args: [guild] }] : [];
+  assert.deepEqual(run.calls, expectedCalls, JSON.stringify({ name, args, guild }));
+  const label = String(args.view ?? args.part ?? name), result = run.outcome.result as Answer, json = JSON.stringify(result);
   const stat = times.get(label) ?? { maxMs: 0, maxChars: 0, count: 0 };
   stat.maxMs = Math.max(stat.maxMs, ms); stat.maxChars = Math.max(stat.maxChars, json.length); stat.count++;
   times.set(label, stat);
@@ -104,11 +107,12 @@ function expected(w: World, guild: string, args: Args) {
   }).sort((a, b) => args.view === "waiting" ? a.at - b.at : b.at - a.at).map(m => m.user_id);
 }
 async function pages(w: World, guild: string, args: Args, all = false) {
-  const ids = expected(w, guild, args), last = Math.ceil(ids.length / 50);
-  const pages = all ? Array.from({ length: last + 1 }, (_, i) => i + 1) : [1, Math.max(1, Math.ceil(last / 2)), Math.max(1, last), Math.min(1_000, last + 1)];
+  const ids = expected(w, guild, args), last = Math.min(maxPage, Math.ceil(ids.length / limit));
+  const after = Math.min(maxPage, last + 1);
+  const pages = all ? Array.from({ length: after }, (_, i) => i + 1) : [1, Math.max(1, Math.ceil(last / 2)), Math.max(1, last), after];
   for (const page of new Set(pages)) {
-    const answer = await timed(w, "people", { ...args, page, limit: 50 }, guild);
-    assert.deepEqual([answer.total, answer.rows.map((r: Answer) => r.id)], [ids.length, ids.slice((page - 1) * 50, page * 50)], JSON.stringify({ args, page }));
+    const answer = await timed(w, "people", { ...args, page, limit }, guild);
+    assert.deepEqual([answer.total, answer.rows.map((r: Answer) => r.id)], [ids.length, ids.slice((page - 1) * limit, page * limit)], JSON.stringify({ args, page }));
   }
 }
 
@@ -141,16 +145,22 @@ test("20,000 members during a raid, fifty thousand events, and 300 overlapping i
 });
 test("Activity's Everything for 30 days counts all 50,000 events within five seconds", options, async () => {
   const w = await world(), before = performance.now();
-  const page = await timed(w, "people", { view: "activity", what: "all", when: "month", page: 1, limit: 50 });
+  const page = await timed(w, "people", { view: "activity", what: "all", when: "month", page: 1, limit });
   const ms = performance.now() - before;
-  assert.equal(page.total, 50_000); assert.equal(page.rows.length, 50);
+  assert.equal(page.total, 50_000); assert.equal(page.rows.length, limit);
   console.log(`Activity, Everything for 30 days: ${ms.toFixed(1)} ms`);
 });
-test("the slowest overview, person window and each list finish in five seconds; a manager's reads make no Discord calls", options, async () => {
-  for (const label of ["overview", "person", "waiting", "unfinished", "turned", "activity", "member"]) {
-    const s = times.get(label)!;
+test("the overview, panel, person window and each full-size list finish in five seconds with bounded Discord reads", options, async () => {
+  const w = await world();
+  await timed(w, "overview", {});
+  await timed(w, "overview", { part: "panel" });
+  await timed(w, "person", { member: id(0) });
+  for (const view of ["waiting", "unfinished", "turned", "activity", "member"]) {
+    await timed(w, "people", { view, limit, ...(view === "member" ? { member: id(0) } : {}) });
+  }
+  for (const label of ["overview", "panel", "person", "waiting", "unfinished", "turned", "activity", "member"]) {
+    const s = times.get(label);
     assert.ok(s?.count, label);
     console.log(`Verification ${label}: slowest ${s.maxMs.toFixed(1)} ms in ${s.count} reads; largest answer ${s.maxChars} characters`);
   }
-  assert.deepEqual(discord, []);
 });

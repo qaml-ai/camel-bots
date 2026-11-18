@@ -272,11 +272,16 @@ export async function seedBusy(rig: TemplateRig) {
     }
   }
   const visitor = account(400, "Robin Ash", 105, now);
+  // Two weeks of a busy server, a different day each day: joins, presses, passes, staff waits and misses.
   for (let day = 0; day < 14; day++) {
     const at = midnight - (13 - day) * DAY + Math.min(12 * HOUR, Math.max(0, now - midnight - MINUTE));
-    for (const [k, kind] of ["join", "start", "pass", "miss", "staff"].entries()) {
-      const user = kind === "join" && day === 13 ? visitor : kind === "miss" ? unfinished[day]! : verified[1 + day]!;
-      rig.exec("insert into verification_events (guild_id,kind,at,user_id,account_at) values (?,?,?,?,?)", A, kind, at + k, user.id, made(user));
+    const passes = Array.from({ length: 3 + (day * 5) % 7 }, (_, n) => verified[1 + (day * 3 + n) % (verified.length - 1)]!);
+    const waits = Array.from({ length: 1 + day % 3 }, (_, n) => verified[1 + (day * 5 + n + 20) % (verified.length - 1)]!);
+    const misses = Array.from({ length: (day * 2) % 5 }, (_, n) => unfinished[(day + n * 7) % unfinished.length]!);
+    const joins = [...passes, ...waits, ...(day === 13 ? [visitor] : [])];
+    const kinds: Array<[string, User[]]> = [["join", joins], ["start", [...passes, ...waits, ...misses]], ["pass", passes], ["staff", waits], ["miss", misses]];
+    for (const [k, [kind, users]] of kinds.entries()) {
+      for (const [n, user] of users.entries()) rig.exec("insert into verification_events (guild_id,kind,at,user_id,account_at) values (?,?,?,?,?)", A, kind, at + k * 100 + n, user.id, made(user));
     }
   }
   return { now, people, visitor, waiting, unfinished, denied, removed, verified,
