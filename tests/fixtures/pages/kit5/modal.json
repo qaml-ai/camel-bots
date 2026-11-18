@@ -1,0 +1,103 @@
+{
+  "v": 1,
+  "kit": 5,
+  "id": "modal",
+  "title": {
+    "lit": "Kit 5"
+  },
+  "access": "owner",
+  "refresh": "live",
+  "data": [
+    {
+      "name": "dialog",
+      "args": {}
+    },
+    {
+      "name": "rows",
+      "args": {}
+    }
+  ],
+  "methods": [],
+  "configKeys": [],
+  "root": {
+    "t": "Page",
+    "p": {
+      "title": {
+        "lit": "Kit 5"
+      }
+    },
+    "c": [
+      {
+        "t": "Modal",
+        "p": {
+          "of": {
+            "data": 0,
+            "path": []
+          }
+        }
+      },
+      {
+        "t": "Text",
+        "p": {},
+        "c": [
+          {
+            "data": 0,
+            "path": [
+              "title"
+            ]
+          }
+        ]
+      },
+      {
+        "t": "List",
+        "p": {
+          "of": {
+            "data": 1,
+            "path": []
+          },
+          "opens": {
+            "lit": "edit"
+          }
+        },
+        "row": {
+          "t": "Text",
+          "p": {},
+          "c": [
+            {
+              "row": [
+                "name"
+              ]
+            }
+          ]
+        }
+      },
+      {
+        "t": "Window",
+        "p": {
+          "id": {
+            "lit": "edit"
+          },
+          "title": {
+            "lit": "Edit"
+          }
+        },
+        "row": {
+          "t": "Section",
+          "p": {},
+          "c": [
+            {
+              "t": "Modal",
+              "p": {
+                "of": {
+                  "row": [
+                    "dialog"
+                  ]
+                }
+              }
+            }
+          ]
+        }
+      }
+    ]
+  }
+}

@@ -350,3 +350,18 @@ test("lookalike literal and row field names keep independent checks, offerings a
   assert.deepEqual(pageVisibleArgs([rows, literal], "save", args), { "questions[].channel": C, questions: [{ action: "none" }] });
   assert.equal(pageFieldValues(pagePickerFields([rows, literal], "save"), args).length, 3);
 });
+
+test("a Submit offers the Form's checked fields and hidden-field rules, regardless of child order", () => {
+  const submit: PageNode = { t: "Submit", p: { action: { lit: "post" }, label: { lit: "Post" } } };
+  const channel = field("channel", "channel", { showIf: { lit: { key: "on", equals: true } } });
+  const list: PageNode = { t: "FieldList", p: { name: { lit: "questions" } }, c: [field("on", "boolean"), channel, field("color", "color")] };
+  for (const before of [false, true]) {
+    const children = [field("on", "boolean"), channel, field("color", "color"), list];
+    const pages = [tree([form("save", before ? [submit, ...children] : [...children, submit])])];
+    assert.deepEqual(pagePickerFields(pages, "post"), pagePickerFields(pages, "save"));
+    const args = { on: false, channel: C, color: 1, questions: [{ on: false, channel: C, color: 2 }] };
+    assert.deepEqual(pageVisibleArgs(pages, "post", args), { on: false, color: 1, questions: [{ on: false, color: 2 }] });
+    const unavailable = [tree([form("save", children)])];
+    assert.ok(offeredFields(pages, unavailable, "post").every(field => field.offered === false));
+  }
+});

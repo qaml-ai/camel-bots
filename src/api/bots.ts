@@ -1,3 +1,4 @@
+import { PreviewServerCommands, previewServerManifest } from "../app/preview-server-commands.ts";
 import { otherServerSql } from "./other-servers.ts";
 import { BotConfig, configGuilds, liveConfigDeclaration, previewConfigScope } from "../app/bot-config.ts";
 import { CONFIG_CHANNEL_KINDS, configValueProblem, isPickerField, pickedIds, type ConfigChannelKind, type ConfigOverrides, type ConfigPatch, type ConfigSchema } from "../shared/bot-config.ts";
@@ -36,6 +37,7 @@ import { ApiError, badRequest, notFound, tooMany } from "./http.ts";
 import { camelLookingName, PUBLIC_RESERVED_NAMES, PUBLIC_NAME_RESERVED } from "./public-links.ts";
 import { OWN_APP_PUBLIC_NAME_RESERVED } from "../shared/known-names.ts";
 import { publicStorageProblem } from "../discord/public-consent.ts";
+import type { CommandWorkLane } from "../discord/command-work.ts";
 import { botAccess, ownerOnly, workedBy, type BotRole } from "./sharing.ts";
 import { MadeWithCreditsShort, MadeWithPriceChanged, type MadeWithOff, type MadeWithPrice, type MadeWithView } from "../app/made-with-off.ts";
 import { labelProblem } from "../shared/version-label.ts";
@@ -48,7 +50,7 @@ import { BOT_ID_SHAPE, isNameFrom, nameFromApp, nameFromWords, uniqueName } from
 import { ExportTooLarge, exportBotData } from "../app/export.ts";
 import { AUDIT_ACTIONS, COMMAND_PERMISSION_BITS, notAddedChannel } from "../discord/manage.ts";
 import { DM_CHATS_SQL } from "../discord/pg-directory.ts";
-import { commandPath, fileTypeFits, findCommand, missingPermissions } from "../discord/commands.ts";
+import { commandPath, fileTypeFits, findCommand, mergeServerCommands, missingPermissions } from "../discord/commands.ts";
 import { commandModal, type ModalValues } from "../discord/modals.ts";
 import { channelPermissions, missingIn, voiceMissing, type RawOverwrite, type RawRole } from "../discord/reach.ts";
 import { Permissions, avatarUrl as discordAvatar, isObfuscated } from "../discord/api.ts";
@@ -1120,6 +1122,12 @@ export class Bots {
     return { guilds: [{ id: copied?.copy?.guild ?? PREVIEW_GUILD, name: copied?.copy?.server.name ?? "Test server" }], selection };
   }
 
+  /** Pictures use the page preview's test server, including a copied server, without compiling the draft. */
+  async pagePictureGuild(user: string, bot: string): Promise<string> {
+    await this.worked(user, bot);
+    return (await this.configGuildChoices(user, bot, true)).guilds[0].id;
+  }
+
   private async previewConfigDeclaration(bot: string, generation: number) {
     // camelRun failing is reach's 503; Drafts.read keeps its own 413 as problems, which is the 400 below.
     const draft = await reach(() => this.deps.drafts.read(bot));
@@ -2064,6 +2072,7 @@ export class Bots {
     const where = { ...(person ? { as: person.name } : pip ? { as: PREVIEW_BOT.name } : {}), ...(channel === PREVIEW_CHANNELS.general ? { channel: "general" as const } : {}) };
     // The event as asked, with the ids it gets: checked before anything is recorded.
     let event: (bundled: { manifest: BotManifest }) => BotEvent;
+    let pageCommandNames = new Set<string>();
     let taken: PreviewSchedule | null = null;
     let preparedBundle: Awaited<ReturnType<Bots["bundle"]>> | undefined;
     let request: PreviewRunRequest;
@@ -2110,6 +2119,8 @@ export class Bots {
       // An ephemeral command's replies are private, as the live edge defers it.
       event = bundled => {
         const spec = previewCommand(bundled.manifest, command);
+        // Page commands have no options, as in the live edge's event, even when the preview supplies stale values.
+        const values: NonNullable<PreviewInput["options"]> = spec && !spec.group && pageCommandNames.has(spec.name) ? {} : input.options ?? {};
         // As live: whoever may not use it is refused before its form opens.
         if (spec) refuse(spec, command);
         restricted = spec ? missingPermissions(spec, { permissions: everyoneBits }) : [];
@@ -2340,7 +2351,7 @@ export class Bots {
           const given = previewForm(form, { fields, selected, checked }, uploads, base.user, made);
           return {
             // A select's form carries what was chosen, as live; a command's, the command's name and group.
-            ...base, kind: "interaction", customId: spec?.name ?? customId, permissions, ...(spec?.group ? { group: spec.group } : {}), ...(modal ? { modal } : {}), ...(modal && values?.length ? { values } : {}), ...given, ...(modal ? { message: { id: messageId } } : {}),
+            ...base, kind: "interaction", customId: spec && !spec.group && pageCommandNames.has(spec.name) ? `/${spec.name}` : spec?.name ?? customId, permissions, ...(spec?.group ? { group: spec.group } : {}), ...(modal ? { modal } : typeof spec?.modal === "string" ? { modal: spec.modal } : {}), ...(modal && values?.length ? { values } : {}), ...given, ...(modal ? { message: { id: messageId } } : {}),
             interaction: { id: id(), token: "preview", ...(spec?.ephemeral ? { ephemeral: true } : {}) },
           };
         };
@@ -2363,7 +2374,7 @@ export class Bots {
           if (form) {
             refuse(spec!, customId);
             const given = previewForm(form, {}, [], base.user, made);
-            return { ...base, kind: "interaction", customId: spec!.name, permissions, ...(spec!.group ? { group: spec!.group } : {}), ...given, interaction: { id: id(), token: "preview", ...(spec!.ephemeral ? { ephemeral: true } : {}) } };
+            return { ...base, kind: "interaction", customId: !spec!.group && pageCommandNames.has(spec!.name) ? `/${spec!.name}` : spec!.name, permissions, ...(spec!.group ? { group: spec!.group } : {}), ...(typeof spec!.modal === "string" ? { modal: spec!.modal } : {}), ...given, interaction: { id: id(), token: "preview", ...(spec!.ephemeral ? { ephemeral: true } : {}) } };
           }
           return {
             ...base, kind: "interaction", customId, permissions, ...(values ? { values: picks?.values ?? values } : {}), ...(picks?.resolved ? { resolved: picks.resolved } : {}),
@@ -2392,8 +2403,10 @@ export class Bots {
       if (!bundled.ok) {
         return await runs.finish(bot, seq, { ok: false, reason: "build", error: `The ${draft ? "draft" : "saved code"} does not build: ${bundled.problems.map(problem => problem.message).join("; ")}`, wallMs: 0, logs: [] }, []);
       }
+      const pageSet = base.guild ? await new PreviewServerCommands(this.deps.db).read(bot, previewGeneration, base.guild) : { commands: [], forms: {} };
+      pageCommandNames = new Set(mergeServerCommands(bundled.manifest, pageSet.commands).commands.map(command => command.name));
       const result = await this.deps.dispatcher.preview({
-        bot, owner: user.id, store: previewStore(bot, previewGeneration), script: bundled.script, manifest: bundled.manifest, event: event(bundled),
+        bot, owner: user.id, store: previewStore(bot, previewGeneration), script: bundled.script, manifest: bundled.manifest, event: event({ ...bundled, manifest: previewServerManifest(bundled.manifest, pageSet) }),
         ...(copied ? { copied } : {}),
         preview: { generation: previewGeneration, code: draft ? "draft" : "saved", actor },
       });
@@ -2516,7 +2529,9 @@ export class Bots {
       const { previewGeneration } = await this.worked(user, bot);
       const bundled = draft?.problems.length ? null : await this.bundle(bot, draft?.files);
       if (!bundled?.ok) return undefined;
-      const { manifest } = bundled;
+      const copied = await this.deps.copies?.read(user, bot).catch(() => null);
+      const pageSet = await new PreviewServerCommands(this.deps.db).read(bot, previewGeneration, copied?.copy?.guild ?? PREVIEW_GUILD);
+      const manifest = previewServerManifest(bundled.manifest, pageSet);
       const [set, { rows }] = await Promise.all([
         this.schedules.list(bot, previewGeneration),
         this.deps.db.query<{ actions: PreviewAction[] }>("select actions from preview_runs where bot = $1 and kind = 'run' and actions is not null order by seq desc limit 20", [bot]),
@@ -3175,8 +3190,8 @@ export class Bots {
     };
   }
 
-  async syncServer(bot: string, guild: string): Promise<void> {
-    await this.deps.admin.registrar.syncGuild(guild, bot);
+  async syncServer(bot: string, guild: string, lane: CommandWorkLane = "interactive"): Promise<void> {
+    await this.deps.admin.registrar.syncGuild(guild, bot, lane);
   }
 
   async unbindServer(bot: string, guild: string): Promise<void> {

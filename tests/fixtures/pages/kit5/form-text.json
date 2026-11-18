@@ -1,0 +1,73 @@
+{
+  "v": 1,
+  "kit": 5,
+  "id": "form-text",
+  "title": {
+    "lit": "Kit 5"
+  },
+  "access": "owner",
+  "refresh": "live",
+  "data": [],
+  "methods": [
+    "save"
+  ],
+  "configKeys": [
+    "help"
+  ],
+  "root": {
+    "t": "Page",
+    "p": {
+      "title": {
+        "lit": "Kit 5"
+      }
+    },
+    "c": [
+      {
+        "t": "Form",
+        "p": {
+          "action": {
+            "lit": "save"
+          }
+        },
+        "c": [
+          {
+            "t": "Field",
+            "p": {
+              "name": {
+                "lit": "on"
+              },
+              "label": {
+                "lit": "On"
+              },
+              "type": {
+                "lit": "boolean"
+              },
+              "default": {
+                "lit": true
+              }
+            }
+          },
+          {
+            "t": "Text",
+            "p": {
+              "showIf": {
+                "lit": {
+                  "key": "on",
+                  "equals": true
+                }
+              }
+            },
+            "c": [
+              {
+                "lit": "Choose carefully. "
+              },
+              {
+                "config": "help"
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}

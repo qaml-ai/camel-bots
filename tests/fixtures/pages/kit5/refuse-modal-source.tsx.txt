@@ -1,0 +1,2 @@
+import { Page, List, Modal, bot } from "@camel/ui";
+export default <Page title="Dialogs"><List of={bot.data("dialogs")}>{(row) => <Modal of={row.dialog} />}</List></Page>;

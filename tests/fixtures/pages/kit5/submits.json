@@ -1,0 +1,156 @@
+{
+  "v": 1,
+  "kit": 5,
+  "id": "submits",
+  "title": {
+    "lit": "Kit 5"
+  },
+  "access": "owner",
+  "refresh": "live",
+  "data": [
+    {
+      "name": "preview",
+      "args": {
+        "color": {
+          "lit": 1
+        }
+      }
+    }
+  ],
+  "methods": [
+    "save",
+    "post",
+    "test"
+  ],
+  "configKeys": [
+    "id"
+  ],
+  "root": {
+    "t": "Page",
+    "p": {
+      "title": {
+        "lit": "Kit 5"
+      }
+    },
+    "c": [
+      {
+        "t": "Form",
+        "p": {
+          "action": {
+            "lit": "save"
+          },
+          "args": {
+            "args": {
+              "id": {
+                "config": "id"
+              },
+              "color": {
+                "lit": 1
+              }
+            }
+          },
+          "submit": {
+            "lit": "Save"
+          }
+        },
+        "c": [
+          {
+            "t": "Field",
+            "p": {
+              "name": {
+                "lit": "channel"
+              },
+              "label": {
+                "lit": "Channel"
+              },
+              "type": {
+                "lit": "channel"
+              }
+            }
+          },
+          {
+            "t": "Field",
+            "p": {
+              "name": {
+                "lit": "color"
+              },
+              "label": {
+                "lit": "Colour"
+              },
+              "type": {
+                "lit": "color"
+              }
+            }
+          },
+          {
+            "t": "FieldList",
+            "p": {
+              "name": {
+                "lit": "roles"
+              },
+              "label": {
+                "lit": "Roles"
+              }
+            },
+            "c": [
+              {
+                "t": "Field",
+                "p": {
+                  "name": {
+                    "lit": "role"
+                  },
+                  "label": {
+                    "lit": "Role"
+                  },
+                  "type": {
+                    "lit": "role"
+                  }
+                }
+              }
+            ]
+          },
+          {
+            "t": "Submit",
+            "p": {
+              "action": {
+                "lit": "post"
+              },
+              "label": {
+                "lit": "Save and post"
+              },
+              "confirm": {
+                "lit": "Save and post these changes?"
+              }
+            }
+          },
+          {
+            "t": "Submit",
+            "p": {
+              "action": {
+                "lit": "test"
+              },
+              "label": {
+                "lit": "Send me a test"
+              },
+              "keep": {
+                "lit": true
+              }
+            }
+          },
+          {
+            "t": "Message",
+            "p": {
+              "of": {
+                "data": 0,
+                "path": []
+              },
+              "live": {
+                "lit": true
+              }
+            }
+          }
+        ]
+      }
+    ]
+  }
+}

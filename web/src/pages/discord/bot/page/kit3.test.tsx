@@ -363,10 +363,10 @@ describe("done words (docs/design/pages.md, Done words)", () => {
     let checks = 0;
     const said: string[] = [];
     pressEnded({ outcome: "ok", done: "Banned. Told them by DM." }, true, host, words => said.push(words), () => checks++);
-    expect(toastSuccess).toHaveBeenCalledWith("mochi says", { description: "Banned. Told them by DM.", position: "bottom-center", classNames: { icon: "text-dc-green-text" } });
+    expect(toastSuccess).toHaveBeenCalledWith("mochi says", expect.objectContaining({ description: "Banned. Told them by DM.", position: "bottom-center", classNames: { icon: "text-dc-green-text" } }));
     // Whoever pressed is told even when the button has gone (its row left the list); only the check needs the button.
     pressEnded({ outcome: "ok", done: "Gone." }, false, host, words => said.push(words), () => checks++);
-    expect(toastSuccess).toHaveBeenLastCalledWith("mochi says", { description: "Gone.", position: "bottom-center", classNames: { icon: "text-dc-green-text" } });
+    expect(toastSuccess).toHaveBeenLastCalledWith("mochi says", expect.objectContaining({ description: "Gone.", position: "bottom-center", classNames: { icon: "text-dc-green-text" } }));
     // A method that says nothing: no toast and no check, as before kit 3.
     pressEnded({ outcome: "ok" }, true, host, words => said.push(words), () => checks++);
     expect(toastSuccess).toHaveBeenCalledTimes(2);
@@ -376,10 +376,10 @@ describe("done words (docs/design/pages.md, Done words)", () => {
     expect(said).toEqual(["You need Ban Members."]);
     expect(toastError).not.toHaveBeenCalled();
   });
-  it("leave the button its size: its check takes the words' place, and the words stay its name", () => {
+  it("show a check before the words, which stay (round 5, critic 2: never a bare green box)", () => {
     const shown = renderToStaticMarkup(<Words busy={false} done>Save</Words>);
-    expect(shown).toContain('<span class="opacity-0">Save</span>');
-    expect(shown).toContain("dash-btn-done");
+    expect(shown).toMatch(/^<svg[^>]*dash-btn-done[^>]*>.*<\/svg><span>Save<\/span>$/);
+    expect(shown).not.toContain("opacity-0");
     expect(renderToStaticMarkup(<Words busy={false}>Save</Words>)).toBe("<span>Save</span>");
     // While a call runs, the dots, not the check.
     expect(renderToStaticMarkup(<Words busy done>Save</Words>)).not.toContain("dash-btn-done");

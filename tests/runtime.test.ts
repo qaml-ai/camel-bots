@@ -121,6 +121,8 @@ function fakeHost(overrides: { discord?: Partial<BotHost["discord"]>; ai?: BotHo
       listChannels: async guild => (record("listChannels", guild), [{ id: "c1", guild: guild ?? "g1", name: "general", type: "text", topic: null, category: null, slowmode: 0, nsfw: false, position: 0, overwrites: [] }]),
       moveMember: async (guild, user, channel, options) => record("moveMember", guild, user, channel, options),
       leaveServer: async guild => (record("leaveServer", guild), { left: true }),
+      setServerCommands: async commands => (record("setServerCommands", commands), commands.map(command => `/mochi ${command.name}`)),
+      setServerForms: async forms => record("setServerForms", forms),
       getServer: async guild => (record("getServer", guild), { id: guild ?? "g1", name: "Cafe", icon: null, owner: "u1", members: 42, online: 7, boosts: 3, level: 1, systemChannel: "c1", createdAt: 1 }),
       listMembers: async (guild, options) => (record("listMembers", guild, options), [{ id: "u1", name: "ada", avatar: "https://cdn.discordapp.com/embed/avatars/0.png", bot: false, roles: [], joinedAt: 5 }]),
       getPresence: async (user, guild) => (record("getPresence", user, guild), { status: "online", customStatus: "discord.gg/camel", activities: [{ type: "custom", name: "Custom Status", state: "discord.gg/camel" }] }),
@@ -180,6 +182,40 @@ async function version(source: string, files: Record<string, string> = {}): Prom
   return { bot: "b1", version: 1, script, manifest, createdAt: 0 };
 }
 const run = (bot: BotVersion, event: BotEvent, host: BotHost, limits?: Parameters<typeof runEvent>[0]["limits"]) => runEvent({ version: bot, event, host, pool, ...(limits ? { limits } : {}) });
+
+test("server commands and forms cross the prelude and bridge only for a dashboard manager's method", { skip, timeout: 30_000 }, async () => {
+  const bot = await version(`
+    const commands = { access: "member", async run(_args, ctx) { return ctx.discord.setServerCommands([{ name: "rules", description: "Read rules" }]); } };
+    const forms = { access: "member", async run(_args, ctx) { await ctx.discord.setServerForms({ ticket: { title: "Ticket", fields: [{ id: "question", label: "Question" }] } }); } };
+    const direct = { access: "member", async run() { return tools.discord_set_server_commands({ commands: [], guild: "another-server" }); } };
+    export const ui = { methods: { commands, forms }, data: { commands, forms, direct } };
+    export default { async message(_event, ctx) { await ctx.discord.setServerCommands([]); } };
+  `);
+  for (const rights of ["owner", "manager", "member"] as const) for (const op of ["method", "data"] as const) {
+    for (const name of ["commands", "forms"]) {
+      const event = { ...events.page, at: Date.now(), op, name, call: { ...events.page.call, rights } };
+      const { host, calls } = fakeHost();
+      const outcome = await run(bot, event, host);
+      const method = name === "commands" ? "setServerCommands" : "setServerForms";
+      if (op === "method" && rights !== "member") {
+        assert.equal(outcome.ok, true, outcome.error);
+        assert.equal(calls[0]?.[0], method);
+        if (name === "commands") assert.deepEqual(outcome.result, ["/mochi rules"]);
+      } else {
+        assert.equal(outcome.ok, false);
+        assert.equal(outcome.error?.split("\n")[0], `Error: ${method} works only in a dashboard action a server manager runs (ui.methods).`);
+        assert.deepEqual(calls, []);
+      }
+    }
+  }
+  for (const event of [events.message, { ...events.page, name: "direct", at: Date.now() }]) {
+    const { host, calls } = fakeHost();
+    const outcome = await run(bot, event, host);
+    assert.equal(outcome.ok, false);
+    assert.equal(outcome.error?.split("\n")[0], "Error: setServerCommands works only in a dashboard action a server manager runs (ui.methods).");
+    assert.deepEqual(calls, []);
+  }
+});
 
 test("number-heavy work compiles: a card image's worth of pixels takes a fraction of the CPU limit", { skip, timeout: 30_000 }, async () => {
   // V8 runs with its compiler (AGENT_V8_JITLESS off): interpreted, this took about 1.4 s of CPU on a laptop, compiled

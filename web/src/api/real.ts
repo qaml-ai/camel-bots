@@ -1,6 +1,6 @@
 import { managerBriefStateSchema } from "./types";
 import { botConfigSchema, configChannelsSchema, configRolesSchema, configTargetsSchema, serverBotsSchema, serverEmojisSchema, serverMembersSchema } from "./types";
-import { botPageSummarySchema, botPageViewSchema, PAGE_KIT_QUERY, pageCallResponseSchema, pageDataResultSchema, viewedAs, type PageScope } from "./pages";
+import { botPageSummarySchema, botPageViewSchema, PAGE_KIT_QUERY, pageCallResponseSchema, pageDataResultSchema, pagePictureListSchema, pagePictureSchema, viewedAs, type PagePicture, type PageScope } from "./pages";
 import { waitForLanguageSave } from "@/i18n/preference-save";
 import { creatorMeSchema, creatorCodeCheckSchema, opsCreatorsSchema } from "./types";
 import { creditLedgerSchema, creditsTodaySchema, redeemedCodeSchema, rewardsSchema, referralsSchema, referralInviteSchema } from "./types";
@@ -45,6 +45,38 @@ async function request(method: string, path: string, body?: unknown, signal?: Ab
   }
   return response;
 }
+
+/**
+ * Kit 5: a page picture's raw bytes, sent with how far along it is (`fetch` can't say), as the server's other calls
+ * fail: an ApiError with the server's code and words.
+ */
+function uploadPicture(path: string, picture: Blob, onProgress?: (fraction: number) => void): Promise<PagePicture> {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open("POST", path);
+    xhr.withCredentials = true;
+    xhr.setRequestHeader("X-Requested-With", "fetch");
+    xhr.setRequestHeader("Content-Type", picture.type || "application/octet-stream");
+    xhr.upload.onprogress = event => { if (event.lengthComputable && event.total > 0) onProgress?.(event.loaded / event.total); };
+    xhr.onerror = () => reject(new ApiError(0, "network", "The picture didn't upload. Try again."));
+    xhr.onload = () => {
+      let value: unknown = null;
+      try { value = JSON.parse(xhr.responseText); } catch { /* not JSON: said by its status */ }
+      if (xhr.status >= 200 && xhr.status < 300) {
+        const parsed = pagePictureSchema.safeParse(value);
+        if (parsed.success) resolve(parsed.data);
+        else reject(new ApiError(500, "bad_answer", "The picture didn't upload. Try again."));
+        return;
+      }
+      const error = value && typeof value === "object" && "error" in value ? (value as { error?: unknown }).error : undefined;
+      const said = error && typeof error === "object" ? error as { code?: unknown; message?: unknown; retryAfter?: unknown } : { message: error };
+      const retryAfter = typeof said.retryAfter === "number" ? said.retryAfter : Number(xhr.getResponseHeader("retry-after")) || undefined;
+      reject(new ApiError(xhr.status, typeof said.code === "string" ? said.code : `http_${xhr.status}`, typeof said.message === "string" && said.message ? said.message : "The picture didn't upload. Try again.", retryAfter));
+    };
+    xhr.send(picture);
+  });
+}
+const picturesAt = (guildId: string, botId: string) => `/api/servers/${enc(guildId)}/bots/${enc(botId)}/pictures`;
 
 async function json<T extends z.ZodType>(schema: T, method: string, path: string, body?: unknown): Promise<z.infer<T>> {
   const response = await request(method, path, body);
@@ -339,6 +371,11 @@ export const realApi: Api = {
   previewConfigTargets: (botId) => json(configTargetsSchema, "GET", `/api/bots/${enc(botId)}/config/preview-targets`),
   serverBotMembers: async (guildId, botId, q) => (await json(serverMembersSchema, "GET", `/api/servers/${enc(guildId)}/bots/${enc(botId)}/members?q=${enc(q)}`)).members,
   serverBotEmojis: async (guildId, botId) => (await json(serverEmojisSchema, "GET", `/api/servers/${enc(guildId)}/bots/${enc(botId)}/emojis`)).emojis,
+  serverBotPictures: (guildId, botId, preview) => json(pagePictureListSchema, "GET", `${picturesAt(guildId, botId)}?preview=${preview}`),
+  uploadServerBotPicture: (guildId, botId, picture, { preview, onProgress }) => uploadPicture(`${picturesAt(guildId, botId)}?preview=${preview}`, picture, onProgress),
+  async removeServerBotPicture(guildId, botId, id, preview) {
+    await request("DELETE", `${picturesAt(guildId, botId)}/${enc(id)}?preview=${preview}`);
+  },
   setBotConfig: (id, patch, preview = false, guild) => json(botConfigSchema, "PATCH", `/api/bots/${enc(id)}/config?preview=${preview}${guild ? `&guild=${enc(guild)}` : ""}`, patch),
   botSecrets: (id) => json(botSecretsSchema, "GET", `/api/bots/${enc(id)}/secrets`),
   setBotSecret: (id, name, value, hosts, inBody) => json(botSecretSchema, "PUT", `/api/bots/${enc(id)}/secrets/${enc(name)}`, { value, hosts, inBody }),

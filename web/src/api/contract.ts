@@ -1,5 +1,5 @@
 import type { BotConfigView, ConfigPatch } from "@shared/bot-config";
-import type { BotPageSummary, BotPageView, PageCallRequest, PageCallResponse, PageDataRequest, PageDataResult, PageScope } from "./pages";
+import type { BotPageSummary, BotPageView, PageCallRequest, PageCallResponse, PageDataRequest, PageDataResult, PagePicture, PagePictureList, PageScope } from "./pages";
 import type { CreditProduct, PaywallAction, PaywallTrigger } from "@shared/paywall";
 import type { ChatInput, ChatSnapshot, InputAnswer, InputValue } from "@camelai/run/chat";
 import type { CreateFlowStep } from "@shared/create-flow-steps";
@@ -264,6 +264,20 @@ export interface Api {
    * `serverBotRoles` (its managers), and the same 403 not_in_server.
    */
   serverBotEmojis(guildId: string, botId: string): Promise<ServerEmoji[]>;
+  /**
+   * Kit 5, a page's picture field (spec-pictures.md, "The route"): the server's pictures for this bot, newest first,
+   * with fresh signed links, and how many of its 50 are used (`preview`: the owner's test server's). The server's
+   * managers, the bot's owner and editors; 503 pictures_off while uploads are off.
+   */
+  serverBotPictures(guildId: string, botId: string, preview: boolean): Promise<PagePictureList>;
+  /**
+   * Upload one picture (a PNG, JPEG, WebP or GIF of 10 MB at most, the raw bytes): the server redraws and checks it, and
+   * answers with its id and a signed link, or says why not (400 with words, 429, 503). `onProgress`: how much of it
+   * has gone, from 0 to 1.
+   */
+  uploadServerBotPicture(guildId: string, botId: string, picture: Blob, options: { preview: boolean; onProgress?: (fraction: number) => void }): Promise<PagePicture>;
+  /** Remove one of the server's pictures: its file is deleted at once; messages already posted keep it. */
+  removeServerBotPicture(guildId: string, botId: string, id: string, preview: boolean): Promise<void>;
   /** Its secrets (ctx.secrets): names only. */
   botSecrets(id: string): Promise<BotSecrets>;
   /** Add a secret, or give it a new value (400 invalid_name or invalid_value; 409 too_many). */

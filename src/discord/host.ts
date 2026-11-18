@@ -5,6 +5,8 @@
  * the directory's ledger tells them apart), and every action counts against a per-event cap and a per-bot rate.
  */
 
+import { attachPictures, pictureIds, PictureReads } from "./pictures.ts";
+import type { PagePictures } from "../api/page-pictures.ts";
 import { camelRuleMessage, choseForDm, hasDmInvite, type CamelRule } from "./camel-app-rules.ts";
 import { AppDmsStopped } from "./dm-stops.ts";
 import { lookupChannel, serverChannelIds } from "./channel-lookups.ts";
@@ -40,9 +42,27 @@ import { CANT_READ, withNameLine, withNameLineEdit } from "./dm-line.ts";
 import type { DmChat, DmSender } from "./dm-chat.ts";
 import { EPHEMERAL_ONLY, ValidationError, editBody, ephemeralOf, isLayout, parseEmoji, splitContent, toDiscordMessage, type DiscordMessagePayload } from "./validate.ts";
 import { limitHit } from "../ops/limit-hits.ts";
+import { serverCommandCaller, serverCommandPaths, type ServerCommands } from "./server-commands.ts";
+import type { BotModal, ServerCommand } from "../types.ts";
 
 class CamelRuleError extends HostError {
   constructor(rule: CamelRule) { super(camelRuleMessage[rule]); }
+}
+
+/** When a busy page call may ask again (ms): when what refused has room, held to 1 to 10 s (the share's window). */
+export const pageRetryAfterMs = (ms: number): number => Math.min(10_000, Math.max(1_000, Math.ceil(ms)));
+
+/**
+ * The refusal past a page's share, a viewer's slice or a cap's half (PAGE_BUSY's words), with when to ask again. A
+ * handler sees its words alone; a page lookup's (Dispatcher.pageMember) reaches the page routes as itself, which answer
+ * it busy (src/api/page-routes.ts `present`).
+ */
+export class PageBusyError extends HostError {
+  readonly retryAfterMs: number;
+  constructor(ms: number) {
+    super(PAGE_BUSY);
+    this.retryAfterMs = pageRetryAfterMs(ms);
+  }
 }
 
 export { HostError };
@@ -76,13 +96,18 @@ export class SendLimiter {
     const until = typeof maxWaitMs === "number" ? Date.now() + maxWaitMs : 0;
     const allowed = typeof maxWaitMs === "number" ? () => until - Date.now() : maxWaitMs;
     for (;;) {
-      const now = Date.now();
-      const recent = (this.#recent.get(bot) ?? []).filter((t) => t > now - this.#windowMs);
-      if (recent.length < limit || limit < 1) return this.take(bot, limit, more);
-      const ready = recent[recent.length - limit]! + this.#windowMs + 1;
-      if (ready - now > allowed()) return this.take(bot, limit, more);
-      await sleep(Math.min(ready - now, WAIT_TICK_MS));
+      const room = this.msUntilRoom(bot, limit);
+      if (room === 0 || room > allowed()) return this.take(bot, limit, more);
+      await sleep(Math.min(room, WAIT_TICK_MS));
     }
+  }
+
+  /** How long until `bot` has room under `limit` (ms; 0: now, or never with no limit): the oldest in the way ageing out. */
+  msUntilRoom(bot: string, limit = this.#limit): number {
+    const now = Date.now();
+    const recent = (this.#recent.get(bot) ?? []).filter((t) => t > now - this.#windowMs);
+    if (recent.length < limit || limit < 1) return 0;
+    return recent[recent.length - limit]! + this.#windowMs + 1 - now;
   }
 
   /** The limiter's limit: a bot's unless its owner has its own. */
@@ -133,6 +158,9 @@ export class SendLimiter {
 }
 
 export interface DiscordHostOptions {
+  /** The live server-command store. Each call checks its trusted page event afresh. */
+  serverCommands?: ServerCommands;
+  pictures?: Pick<PagePictures, "read">;
   rest: DiscordRest;
   applicationId: Snowflake;
   /** The bot is on its own app (`applicationId` is its app's): its Chat in DMs buttons are plain ones (validate.ts). */
@@ -141,8 +169,9 @@ export interface DiscordHostOptions {
   limiter: SendLimiter;
   /**
    * This host's actions may fill the bot's action window (`limiter`) only up to `most`; past it they are refused, as
-   * the limit `name` (limitHit). A page's member lookups (Dispatcher.pageMember) get half of the window, so whatever
-   * pages ask, the bot's own events keep the other half. Unset: the whole window.
+   * the limit `name` (limitHit), and `pastShare` says so. A page call's actions and a page's member lookups
+   * (src/app/dispatcher.ts) get half of the window, so whatever pages ask, the bot's own events keep the other half.
+   * Unset: the whole window.
    */
   share?: { most: number; name: string };
   /** The event being handled: `reply` answers it, and its channel is open to the bot. */
@@ -164,6 +193,8 @@ export interface DiscordHostOptions {
   publicLinkOn?: boolean;
   /** The names of the running version's modals, which its buttons may open (unknown: not checked before Discord). */
   modals?: string[];
+  /** Stored names from this event's server only. */
+  serverModalNames?: string[];
   /** The node's cap on the threads, channels and roles a bot makes (MANAGE_LIMITS.createsPerWindow by default). */
   createLimiter?: SendLimiter;
   /**
@@ -269,8 +300,22 @@ export const PAGE_CHANNEL_ELSEWHERE = "A page call made with a server admin's or
 export const PAGE_DM_ELSEWHERE = "A page call made with a server admin's or member's rights (call.rights) DMs only members of its own server (call.guild.id).";
 export const PAGE_DM_LINKED = "In a server that added the bot through its link, a page call DMs only the person who opened the page.";
 export const PAGE_UNCHECKED = "Couldn't check which server that channel is in. Try again shortly.";
-/** The part of a bot's action window (SendLimiter, 200 per 10 s) a page's lookups may fill: half (docs/design/pages.md §10). */
+/**
+ * The part of a bot's action window (SendLimiter, 200 per 10 s) pages may fill: half, for a page's lookups and its
+ * calls' own actions together (docs/design/pages.md §10).
+ */
 export const PAGE_LOOKUP_SHARE = 0.5;
+/**
+ * The part of that share one viewer may fill, lookups and calls together (`#shareRoom`): a third, 33 of its 100 per
+ * 10 s. Measured on moderation's dashboard (2026-11-18): a load, a member's window, a timeout and the refetch after it
+ * take an owner about 22 actions; clearing open cases at one every 3 s about 30. A quarter (25) runs out at that pace.
+ */
+export const PAGE_VIEWER_SLICE = 1 / 3;
+/**
+ * What an action past a page's share is told (`#refuseShare`), in these words only: a page call whose
+ * handler fails with them, uncaught, is the page's busy answer (src/app/dispatcher.ts `pageBusy`).
+ */
+export const PAGE_BUSY = "slow down: the bot's own Discord actions come first. Try again in a few seconds";
 
 /** A role in Discord's REST API, as far as this reads it. */
 export interface RawRole { id: Snowflake; name: string; color?: number; position?: number; hoist?: boolean; mentionable?: boolean; managed?: boolean; permissions?: string }
@@ -381,12 +426,15 @@ export function answeringOnly<T extends object>(host: T, also: readonly string[]
 }
 
 export class DiscordBotHost implements DiscordHost {
+  readonly #serverCommands: ServerCommands | undefined;
   readonly #rest: DiscordRest;
   readonly #app: Snowflake;
   readonly #ownApp: boolean;
   readonly #directory: BotDirectory;
   readonly #limiter: SendLimiter;
   readonly #share: { most: number; name: string } | null;
+  readonly #pictures: DiscordHostOptions["pictures"];
+  readonly #pictureReads = new PictureReads();
   readonly #event: BotEvent;
   readonly #bot: string;
   readonly #maxActions: number;
@@ -395,6 +443,8 @@ export class DiscordBotHost implements DiscordHost {
   readonly #publicLinkOn: boolean;
   readonly #capabilities: Partial<Record<Capability, boolean>>;
   readonly #modals: ReadonlySet<string> | undefined;
+  #serverModals: ReadonlySet<string>;
+  #serverModalLoad?: Promise<void>;
   readonly #createLimiter: SendLimiter;
   #saidSplit = false;
   readonly #reportedRules = new Set<CamelRule>();
@@ -436,6 +486,8 @@ export class DiscordBotHost implements DiscordHost {
   #answered = false;
   /** See `acted`. */
   #acted = false;
+  /** See `busyMs`. */
+  #busyMs: number | null = null;
   /** See `spent`. */
   readonly #spent: DiscordBotHost["spent"] = { calls: 0, ms: 0, sentMs: 0, slowestRoute: null, slowestMs: 0, limiterMs: 0 };
   /**
@@ -458,6 +510,7 @@ export class DiscordBotHost implements DiscordHost {
   };
 
   constructor(options: DiscordHostOptions) {
+    this.#serverCommands = options.serverCommands;
     // A wait on Discord's rate limits ends in time for the handler to answer: past that, the call fails, not the event.
     const deadline = options.deadline;
     const eventEnd = deadline === undefined ? null : typeof deadline === "function" ? deadline : () => deadline;
@@ -469,6 +522,7 @@ export class DiscordBotHost implements DiscordHost {
     this.#limiter = options.limiter;
     this.#share = options.share ?? null;
     this.#event = options.event;
+    this.#pictures = options.pictures;
     this.#bot = options.event.bot;
     this.#maxActions = options.maxActionsPerEvent ?? 200;
     this.#threads = options.threads ?? null;
@@ -476,6 +530,7 @@ export class DiscordBotHost implements DiscordHost {
     this.#publicConsent = options.publicConsent;
     this.#publicLinkOn = options.publicLinkOn === true;
     this.#modals = options.modals && new Set(options.modals);
+    this.#serverModals = new Set(options.serverModalNames);
     this.#createLimiter = options.createLimiter ?? createLimiter();
     this.#deadline = eventEnd;
     this.#rateWaitMs = options.rateWaitMs ?? (() => Infinity);
@@ -623,10 +678,7 @@ export class DiscordBotHost implements DiscordHost {
    */
   async #pageLookupRoom(): Promise<void> {
     this.#take();
-    const most = Math.floor(this.#limiter.limit * PAGE_LOOKUP_SHARE);
-    if (this.#limiter.tryTake(await this.#rateKey(), most)) return;
-    limitHit("page_lookups", this.#bot, null, most);
-    throw new HostError("slow down: the bot's own Discord actions come first. Try again in a few seconds");
+    this.#shareRoom(await this.#rateKey(), this.#share?.most ?? Math.floor(this.#limiter.limit * PAGE_LOOKUP_SHARE), "page_lookups");
   }
   async #permissionBits(guild: Snowflake, bits: bigint, refuse = false): Promise<bigint> {
     const granted = await publicPermissions(this.#publicConsent, guild);
@@ -679,6 +731,23 @@ export class DiscordBotHost implements DiscordHost {
    */
   get acted(): boolean {
     return this.#acted;
+  }
+
+  /**
+   * Whether one of the event's Discord actions or lookups was refused for its share of the bot's action window
+   * (`share`, or a page lookup's PAGE_LOOKUP_SHARE): a page call that then failed is answered "busy", not as the
+   * bot's failure (src/app/dispatcher.ts).
+   */
+  get pastShare(): boolean {
+    return this.#busyMs !== null;
+  }
+
+  /**
+   * After `pastShare`: how long until what refused has room again (ms), the oldest entry in its window ageing out; the
+   * longest, when several did. A busy page call's Retry-After (src/app/dispatcher.ts). Null before any refusal.
+   */
+  get busyMs(): number | null {
+    return this.#busyMs;
   }
 
   /** Where the event's Discord time went so far, for the dispatcher's log line (no ids of people, no content). */
@@ -736,15 +805,60 @@ export class DiscordBotHost implements DiscordHost {
   }
 
   async #actionRoom(): Promise<void> {
-    const key = await this.#rateKey();
-    if (!this.#limiter.tryTake(key, this.#share?.most)) this.#noRoom(key);
+    this.#room(await this.#rateKey());
   }
 
-  /** The window's refusal: the limiter's, or this host's share's. */
-  #noRoom(key: string): never {
-    if (!this.#share) return this.#limiter.refuse(key);
-    limitHit(this.#share.name, this.#bot, null, this.#share.most);
-    throw new HostError("slow down: the bot's own Discord actions come first. Try again in a few seconds");
+  /**
+   * A slot in the bot's window, within this host's share when it has one (`#shareRoom`), and its release. Past it, the
+   * limiter's refusal or the share's.
+   */
+  #room(key: string): () => void {
+    if (this.#share) return this.#shareRoom(key, this.#share.most, this.#share.name);
+    return this.#limiter.reserve(key) ?? this.#limiter.refuse(key);
+  }
+
+  /**
+   * A slot of pages' share of the bot's window (`most` of key `key`), taken first from its viewer's slice of it
+   * (PAGE_VIEWER_SLICE, keyed `<key>:viewer:<call.user.id>`: the call's own viewer, never what the page sent), so no one
+   * viewer fills the share for everyone else. The viewer's slot goes back when the share is full. The release gives
+   * both back. Past the share, refused as `name` at `most`; past the slice, as `page_viewer_slice` at the slice's own
+   * number, so ops tell one person at their slice from all of a bot's pages filling the share (`#refuseShare`).
+   */
+  #shareRoom(key: string, most: number, name: string): () => void {
+    const event = this.#event;
+    const viewerKey = event.kind === "page" ? `${key}:viewer:${event.call.user.id}` : null, slice = Math.floor(most * PAGE_VIEWER_SLICE);
+    const viewer = viewerKey === null ? () => {} : this.#limiter.reserve(viewerKey, slice);
+    if (!viewer) return this.#refuseShare("page_viewer_slice", slice, this.#limiter.msUntilRoom(viewerKey!, slice));
+    const shared = this.#limiter.reserve(key, most);
+    if (!shared) {
+      viewer();
+      return this.#refuseShare(name, most, this.#limiter.msUntilRoom(key, most));
+    }
+    return () => { shared(); viewer(); };
+  }
+
+  /**
+   * The refusal past a page's share, a viewer's slice of it, or a cap's half (`#pageRoom`): the limit `name` at `most`
+   * (limitHit), and PAGE_BUSY's words. `ms`: until what refused has room again, for `busyMs`.
+   */
+  #refuseShare(name: string, most: number, ms: number): never {
+    limitHit(name, this.#bot, null, most);
+    this.#busyMs = Math.max(this.#busyMs ?? 0, ms);
+    throw new PageBusyError(ms);
+  }
+
+  /**
+   * A page call's room in one of the bot's other caps (creates, moderation and roles, deletes, DMs, people added), when
+   * this host has a share (every page call): taken only while the cap's window, the bot's own uses included, holds fewer
+   * than PAGE_LOOKUP_SHARE of `limit`, else refused as the action window's share is (`#refuseShare`). Never waited for,
+   * so a page call doesn't hold the bot's turn for room its own events need. False, with nothing taken, for any other host.
+   */
+  async #pageRoom(limiter: SendLimiter, limit = limiter.limit): Promise<boolean> {
+    if (!this.#share) return false;
+    const key = await this.#rateKey();
+    const most = Math.floor(limit * PAGE_LOOKUP_SHARE);
+    if (!limiter.tryTake(key, most)) this.#refuseShare(this.#share.name, most, limiter.msUntilRoom(key, most));
+    return true;
   }
 
   /** Channel lookups out now (`#lookupRoom`), counted against the event's actions while they are. */
@@ -763,12 +877,11 @@ export class DiscordBotHost implements DiscordHost {
     if (paid) return refusal => {
       if (!refusal) return;
       this.#take();
-      if (!this.#limiter.tryTake(key, this.#share?.most)) this.#noRoom(key);
+      this.#room(key);
     };
     // Checked and taken with no await between: lookups made at once each see the others.
     if (this.#actions + this.#lookupsOut >= this.#maxActions) throw new HostError(`a handler can make at most ${this.#maxActions} Discord actions per event`);
-    const release = this.#limiter.reserve(key, this.#share?.most);
-    if (!release) return this.#noRoom(key);
+    const release = this.#room(key);
     this.#lookupsOut++;
     return refusal => {
       this.#lookupsOut--;
@@ -784,9 +897,10 @@ export class DiscordBotHost implements DiscordHost {
 
   /**
    * Room for one more create: at once, or once the bot's creates' window lets it while the handler has time (5 s kept
-   * for the rest), and as long as `rateWaitMs` lets it wait.
+   * for the rest), and as long as `rateWaitMs` lets it wait. A page call's never waits (`#pageRoom`).
    */
   async #roomToCreate(): Promise<void> {
+    if (await this.#pageRoom(this.#createLimiter)) return;
     const deadline = this.#deadline;
     const started = performance.now();
     try { await this.#createLimiter.wait(await this.#rateKey(), () => (deadline === null ? 0 : Math.min(deadline() - Date.now() - 5_000, this.#rateWaitMs()))); }
@@ -871,17 +985,68 @@ export class DiscordBotHost implements DiscordHost {
     }
   }
 
+  /** Only messages naming a form absent from the manifest need this server's stored form names, read once an event. */
+  async #serverModalsFor(message: OutgoingMessage | string) {
+    const needsStoredForm = (value: unknown): boolean => {
+      if (Array.isArray(value)) return value.some(needsStoredForm);
+      if (!value || typeof value !== "object") return false;
+      const item = value as Record<string, unknown>;
+      return (typeof item.modal === "string" && !this.#modals?.has(item.modal) && !this.#serverModals.has(item.modal))
+        || [item.components, item.layout, item.accessory].some(needsStoredForm);
+    };
+    if (this.#event.guild && this.#serverCommands && needsStoredForm(message)) {
+      this.#serverModalLoad ??= this.#serverCommands.read(this.#bot, this.#event.guild).then(row => {
+        this.#serverModals = new Set(Object.keys(row.forms));
+      }).catch(error => { this.#serverModalLoad = undefined; throw error; });
+      await this.#serverModalLoad;
+    }
+  }
+
   /** A bot's message checked and built; `line`: the name line it will start with (a DM's), whose room is kept. */
-  #message(message: OutgoingMessage | string, allowEphemeral: boolean, line: string | null = null, edit = false) {
+  async #message(message: OutgoingMessage | string, allowEphemeral: boolean, line: string | null = null, edit = false) {
+    await this.#serverModalsFor(message);
     try {
       return toDiscordMessage(message, {
-        bot: this.#bot, allowEphemeral, edit, warn: (warning) => this.#log(warning, "warn"), ...(this.#modals ? { modals: this.#modals } : {}), ...(line ? { line } : {}),
+        bot: this.#bot, allowEphemeral, edit, warn: (warning) => this.#log(warning, "warn"), ...(this.#modals ? { modals: this.#modals } : {}), serverModals: this.#serverModals, ...(line ? { line } : {}),
         ...(this.#ownApp ? { ownApp: true } : {}),
       });
     } catch (error) {
       if (error instanceof ValidationError) throw new HostError(`invalid message: ${error.message}`);
       throw error;
     }
+  }
+
+  /** No new Discord lookup just to attach a picture. The channel checks have already resolved what they need. */
+  async #pictureGuild(channel: Snowflake | null): Promise<Snowflake | null> {
+    if (channel === null || channel === this.#event.channel) return this.#event.guild;
+    const known = await this.#directory.channelGuild(this.#bot, channel);
+    if (known) return known;
+    const raw = await this.#channels.get(channel);
+    if (raw?.guild_id) return raw.guild_id;
+    const parent = await this.#threads?.parentOf(channel, null);
+    return parent ? this.#directory.channelGuild(this.#bot, parent) : null;
+  }
+
+  async #pictureMessage(message: OutgoingMessage | string, allowEphemeral: boolean, line: string | null = null,
+    edit = false, channel: Snowflake | null = null) {
+    try {
+      return await this.#message(await attachPictures(message, this.#pictures,
+        { bot: this.#bot, guild: this.#event.guild ?? "", preview: false }, warning => this.#log(warning, "warn"),
+        { targetGuild: () => this.#pictureGuild(channel), reads: this.#pictureReads }), allowEphemeral, line, edit);
+    } catch (error) {
+      if (error instanceof ValidationError) throw new HostError(`invalid message: ${error.message}`);
+      throw error;
+    }
+  }
+
+  /** Reserve the action and capture its nonce before any picture read can yield. */
+  async #postMessage(message: OutgoingMessage | string, allowEphemeral: boolean, line: string | null,
+    edit: boolean, channel: Snowflake) {
+    // Preserve ordinary messages' validation and error order. Only pictures need storage after taking room.
+    const plain = pictureIds(message).size ? null : await this.#message(message, allowEphemeral, line, edit);
+    await this.#actionRoom(); this.#take();
+    const nonce = this.#nonce();
+    return { built: plain ?? await this.#pictureMessage(message, allowEphemeral, line, edit, channel), nonce };
   }
 
   /**
@@ -1094,12 +1259,11 @@ export class DiscordBotHost implements DiscordHost {
     if (asked.ephemeral) this.#log("ctx.reply: ephemeral was left out, as this conversation is a DM, which only that person sees", "warn");
     // In a DM (no server): it starts with the bot's name line, and has its button (dm-chat.ts).
     const line = await this.#lineIn(e.channel);
-    const { files, ...built } = this.#message(asked.message, interactive, line);
+    const prepared = await this.#postMessage(asked.message, interactive, line, false, e.channel);
+    const { files, ...built } = prepared.built;
     let payload = line ? withNameLine(built, line) : built;
     const dmUser = this.#inDm(e.channel) ? this.#dmUser() : null;
-    await this.#actionRoom(); this.#take();
-
-    const nonce = this.#nonce();
+    const { nonce } = prepared;
     await this.#checkDmChannelInvite(e.channel, built, splitInvite);
     // A message's reply, a reaction's (to the message reacted to), an edit's (to the message edited) and a boost's (to its message).
     if (e.kind === "message" || e.kind === "reaction" || e.kind === "messageEdited" || e.kind === "boost") {
@@ -1168,10 +1332,10 @@ export class DiscordBotHost implements DiscordHost {
       message = asked.message;
     }
     const line = await this.#lineIn(target);
-    const { files, ...built } = this.#message(message, false, line);
+    const prepared = await this.#postMessage(message, false, line, false, target);
+    const { files, ...built } = prepared.built;
     const payload = line ? withNameLine(built, line) : built;
-    await this.#actionRoom(); this.#take();
-    const nonce = this.#nonce();
+    const { nonce } = prepared;
     await this.#checkDmChannelInvite(target, built, splitInvite);
     const persona = await this.#persona(target);
     if (persona) {
@@ -1196,10 +1360,9 @@ export class DiscordBotHost implements DiscordHost {
     if (!componentMessage && (await this.#directory.sentBy(target, messageId)) !== this.#bot) throw new HostError("a bot can only edit its own messages");
     // With files, the payload's `attachments` lists only them: they replace the message's.
     const line = await this.#lineIn(target);
-    const { files, ...payload } = this.#message(message, false, line, true);
+    const { built: { files, ...payload } } = await this.#postMessage(message, false, line, true, target);
     // In a DM, the name line again where the edit replaces the content or layout that had it.
     const body = line ? withNameLineEdit(editBody(payload), line) : editBody(payload);
-    await this.#actionRoom(); this.#take();
     await this.#checkDmChannelInvite(target, payload);
     // A persona's message is its webhook's to change (personas.ts).
     const webhook = componentMessage ? null : await this.#personas?.webhookOf(target, messageId);
@@ -1376,7 +1539,7 @@ export class DiscordBotHost implements DiscordHost {
     if (consentGuild && this.#capabilities.messages) await this.requirePublicCapability("messages", consentGuild);
     if (consentGuild && ownerGuild && await publicPermissions(this.#publicConsent, consentGuild) !== undefined) requireCapability(this.#capabilities, "messages", "dm");
     const line = await this.#line();
-    const { files, ...payload } = this.#message(message, false, line);
+    const { files, ...payload } = await this.#pictureMessage(message, false, line);
     const rules = await this.#dmRules(user, requested, payload);
     rules.ownerGuild ??= ownerGuild;
     const member = await this.#user(user, "DM");
@@ -1423,12 +1586,13 @@ export class DiscordBotHost implements DiscordHost {
     const user = "user" in e && e.user ? e.user.id : null;
     // A message the bot got wrong fails as it always did: that is its code's to fix, not this.
     const line = await this.#line();
-    const { files, ...payload } = this.#message(message, false, line);
+    const plain = pictureIds(message).size ? null : await this.#message(message, false, line);
     try {
       if (!user || !e.guild) throw new HostError("the event has no person to send it to");
       await this.#rest.checkDm();
       await this.#actionRoom(); this.#take();
       const nonce = this.#nonce();
+      const { files, ...payload } = plain ?? await this.#pictureMessage(message, false, line);
       const rules = await this.#dmRules(user, e.guild, payload, splitInvite);
       const id = await this.#sendDm(e.guild, user, payload, files, "bot_ephemeral", line, rules, nonce);
       this.#log(`${call}: ${EPHEMERAL_ONLY}, so this message went to user ${user} as a DM instead of the channel`, "warn");
@@ -1632,9 +1796,10 @@ export class DiscordBotHost implements DiscordHost {
     if (forum && opts.message) throw new HostError("a forum post starts with its own first message (`post`), not from a message");
     if (forum && (options as { private?: unknown }).private === true) throw new HostError("a forum post is public: leave private out");
     if (!forum && opts.post !== undefined) throw new HostError("`post` is for a forum or media channel's post: in a text channel, send to the thread once it is made");
-    const post = forum ? this.#message(opts.post ?? opts.name, false) : null;
+    const plain = forum && !pictureIds(opts.post ?? opts.name).size ? await this.#message(opts.post ?? opts.name, false) : null;
     if (opts.private && !forum && raw.type === 5) throw new HostError("an announcement channel has no private threads: pass private: false");
     await this.#actionRoom(); this.#take();
+    const post = plain ?? (forum ? await this.#pictureMessage(opts.post ?? opts.name, false, null, false, parent) : null);
     const reason = await this.#reason();
     const needs = forum ? "Send Messages" : opts.private ? "Create Private Threads" : "Create Public Threads";
     const id = await this.#create(
@@ -2019,9 +2184,11 @@ export class DiscordBotHost implements DiscordHost {
 
   /**
    * A DM takes its place in the bot's DM rate, once the minute lets it while the handler has time (5 s kept for the rest)
-   * and `rateWaitMs` lets it wait, as a create does: the rate holds, and a batch goes on at its pace rather than failing.
+   * and `rateWaitMs` lets it wait, as a create does: the rate holds, and a batch goes on at its pace rather than failing. A
+   * page call's never waits (`#pageRoom`).
    */
   async #dmRoom(): Promise<void> {
+    if (await this.#pageRoom(this.#dmLimiter)) return;
     const left = this.#deadline === null ? 0 : this.#deadline() - Date.now() - 5_000;
     const started = performance.now();
     try { await this.#dmLimiter.wait(await this.#rateKey(), Math.max(0, Math.min(left, this.#rateWaitMs()))); }
@@ -2032,7 +2199,7 @@ export class DiscordBotHost implements DiscordHost {
    * Room for one more moderation or role action, at the bot's rate (its owner's, when raised, held to its app's ceiling;
    * never below the node's): at once, or with "wait" on (the default) once the minute lets it while the handler has time
    * (5 s kept for the rest) and `moderationWaitMs` lets it wait, both asked again as it waits: it holds its bot's turn,
-   * and every event behind it. Past that, the limiter's refusal.
+   * and every event behind it. Past that, the limiter's refusal. A page call's never waits (`#pageRoom`).
    */
   async #moderationRoom(guild: string | null): Promise<void> {
     const own = await this.#ownLimits(guild);
@@ -2041,6 +2208,7 @@ export class DiscordBotHost implements DiscordHost {
     const rate = other ? SAFETY_DEFAULTS.moderationPerMinute
       : moderationRate(own?.moderationPerMinute ?? 0, this.#ownApp, this.#moderationLimiter.limit);
     const more = other ? ". Other servers use the default limits. Try again in a later event." : moderationRefusal(rate, queue, this.#ownApp);
+    if (await this.#pageRoom(this.#moderationLimiter, rate)) return;
     if (!queue) return this.#moderationLimiter.take(await this.#rateKey(), rate, more);
     const deadline = this.#deadline;
     const started = performance.now();
@@ -2061,7 +2229,7 @@ export class DiscordBotHost implements DiscordHost {
     // Its key from its place among the handler's calls, before any wait for room can reorder them.
     const key = this.#actionKey();
     if (options.limiter === this.#dmLimiter) await this.#dmRoom();
-    else if (options.limiter) options.limiter.take(await this.#rateKey());
+    else if (options.limiter) { if (!await this.#pageRoom(options.limiter)) options.limiter.take(await this.#rateKey()); }
     else await this.#moderationRoom(entry.guild);
     const other = await publicPermissions(this.#publicConsent, entry.guild) !== undefined;
     const prior = await this.#directory.startAction(this.#bot, key, { ...entry, publicServer: other, camelLimited: entry.camelLimited ?? (!this.#ownApp && (entry.action === "kick" || entry.action === "ban")) });
@@ -2623,6 +2791,24 @@ export class DiscordBotHost implements DiscordHost {
       if (error instanceof AuthorizationError) throw new HostError(`authorizeLink: ${error.message}`);
       throw error;
     }
+  }
+
+  /** A page's trusted caller selects the server; the store validates and queues the replacement. */
+  async setServerCommands(commands: ServerCommand[]): Promise<string[]> {
+    this.#take();
+    const { guild, user } = serverCommandCaller(this.#event, "setServerCommands");
+    if (!this.#serverCommands) throw new HostError("Server commands aren't available on this node. Try again later.");
+    const row = await this.#serverCommands.replace(this.#bot, guild, user, "commands", commands);
+    const profile = await this.#directory.bot(this.#bot);
+    return serverCommandPaths(row.commands, profile?.app ? "" : profile?.name ?? "");
+  }
+
+  async setServerForms(forms: Record<string, BotModal>): Promise<void> {
+    this.#take();
+    const { guild, user } = serverCommandCaller(this.#event, "setServerForms");
+    if (!this.#serverCommands) throw new HostError("Server forms aren't available on this node. Try again later.");
+    const row = await this.#serverCommands.replace(this.#bot, guild, user, "forms", forms);
+    this.#serverModals = new Set(Object.keys(row.forms));
   }
 
   /**

@@ -1,6 +1,6 @@
 import { createContext, useContext, type ReactNode } from "react";
 import { isPageNode, resolveValue, type PageDataFetch, type PageNode, type PagePath, type PageProp, type PageTree, type PageValue } from "@shared/pages";
-import type { PageError, PageMentions } from "@/api/pages";
+import type { PageError, PageMentions, PagePicture, PagePictureLinks, PagePictureList } from "@/api/pages";
 import type { ConfigChannel, ConfigRole, ServerEmoji, ServerMember } from "@/api/types";
 
 export const isVersionChanged = (error: PageError) => error.code === "version_changed" || (error.status === 409 && error.code !== "config_conflict");
@@ -18,7 +18,9 @@ export function errorHeadline(error: PageError, t: PageHost["t"], failed: "load"
   if (refused !== null) return refused;
   if (error.status === 403) return t("You no longer have access");
   if (isVersionChanged(error)) return t("This page was updated. Reload");
-  if (error.status === 429) return t("Too many updates; trying again in {seconds} s", { seconds: Math.max(1, Math.ceil((error.retryAfterMs ?? 1000) / 1000)) });
+  // A fetch shows this only after its one more try by itself failed too (use-page.ts pageDataRetry), and a method never
+  // tries again by itself: neither promises another. A fetch says when the person may try again.
+  if (error.status === 429) return failed === "do" ? t("The bot is busy. Try again in a moment.") : t("Too many updates. Try again in {seconds} s.", { seconds: Math.max(1, Math.ceil((error.retryAfterMs ?? 1000) / 1000)) });
   // A form's live preview says its own words above its own "Try again" button (form-preview.tsx).
   if (failed === "preview") return t("Couldn't show the preview.");
   return failed === "load" ? t("Couldn't load this. Try again.") : t("Couldn't do that. Try again.");
@@ -49,7 +51,7 @@ export type DataState =
    * `stale`: an earlier answer, kept on screen while a newer one loads (a list with a search, filters or pages).
    * `mentions` (kit 3): the names the server sent for the ids in it, for a Message's mentions (mentions.tsx).
    */
-  | { status: "ready"; value: unknown; stale?: boolean; mentions?: PageMentions };
+  | { status: "ready"; value: unknown; stale?: boolean; mentions?: PageMentions; pictures?: PagePictureLinks };
 
 /** How a set of fetches is asked for, besides their compiled args. */
 export interface FetchOptions {
@@ -103,6 +105,13 @@ export function listStore(): ListStore {
 
 export interface PageHost {
   imageHost?: string;
+  /** Kit 5: the host a picture's signed link loads from (pictures.tsx), and the only one. */
+  pictureHost?: string;
+  /**
+   * Kit 5: the server's pictures, for a picture field (field-picture.tsx). Not there (a public dashboard, a test):
+   * the field says upload isn't on.
+   */
+  pictures?: PictureSource;
   tree: PageTree;
   /** The settings the tree reads (`config.KEY`). */
   config: Readonly<Record<string, unknown>>;
@@ -160,6 +169,20 @@ export interface PageHost {
   useServerEmojis?: (wanted: boolean) => ServerEmojiList;
 }
 
+/**
+ * Kit 5 (spec-pictures.md, "The route"): a page's pictures, in its server or the owner's test server. `on` false:
+ * the server keeps uploads off (`pictures: false`), and a picture field has no button.
+ */
+export interface PictureSource {
+  on: boolean;
+  /** A hook: the server's pictures, asked for once `wanted` (a list opens, or a field holds one it has no link for). */
+  useList: (wanted: boolean) => PictureList;
+  /** Sends one picture (already shrunk), saying how much has gone; the server's answer, or its refusal thrown. */
+  upload: (picture: Blob, onProgress: (fraction: number) => void) => Promise<PagePicture>;
+  remove: (id: string) => Promise<void>;
+}
+export interface PictureList { list?: PagePictureList; loading: boolean; error: unknown; retry: () => void }
+
 /** Kit 4: a server's emojis as an emoji field lists them, or why there are none yet. */
 export interface ServerEmojiList { emojis?: ServerEmoji[]; loading: boolean; error: unknown }
 
@@ -192,6 +215,11 @@ export interface PickList {
  * own template another row. null outside a Window.
  */
 export const WindowRowContext = createContext<{ row: unknown } | null>(null);
+/**
+ * Whether what is drawn sits in a row's window (window.tsx): a confirm opened from there is stacked over it, a button
+ * there is sized for a window, and a Discord form shown there has no cross of its own (modal.tsx).
+ */
+export const InWindowContext = createContext(false);
 /** The fetch options of a part: in a Window, its row. */
 export function useFetchRow(): FetchOptions {
   const at = useContext(WindowRowContext);

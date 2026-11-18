@@ -34,6 +34,7 @@ import { aboutMeFits, aboutMeTooLong, ownAboutMe } from "@shared/made-with";
 import { BOT_VOICES, VOICE_LIST, botVoice } from "@shared/voices";
 import { safetyLimitsChanged, safetyLimitsProblem } from "@shared/safety-limits";
 import { kitPages, mockPages } from "./pages";
+import { kit5Pictures } from "./pages-kit5";
 import { replayServer, searchReplayPeople, type ReplayServer } from "./pages-replay";
 import { KIT3_PEOPLE, kit3Channels, kit3Roles, searchKit3People, setKit3Lists } from "./pages-kit3-forms";
 import { kit4Emojis, kit4Roles, setKit4Roles } from "./pages-kit4-forms";
@@ -1125,6 +1126,21 @@ export const mockApi: Api = {
     pickerAccess(guildId, botId);
     if (recorded(botId)) return recorded(botId)!.emojis;
     return kit4Emojis();
+  },
+  // Kit 5: a page's picture field (pages-kit5.ts imitates the server's list, upload and removal).
+  async serverBotPictures(guildId, botId) {
+    await latency();
+    pickerAccess(guildId, botId);
+    return kit5Pictures.list();
+  },
+  async uploadServerBotPicture(guildId, botId, picture, { onProgress }) {
+    pickerAccess(guildId, botId);
+    return kit5Pictures.upload(picture, onProgress);
+  },
+  async removeServerBotPicture(guildId, botId, id) {
+    await latency();
+    pickerAccess(guildId, botId);
+    kit5Pictures.remove(id);
   },
   async botSecrets(id) {
     await latency();

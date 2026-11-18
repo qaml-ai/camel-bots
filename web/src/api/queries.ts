@@ -50,6 +50,8 @@ export const keys = {
   page: (id: string, page: string, guild: string | null, preview: boolean, as?: PageAs) => ["bots", id, "pages", guild, preview, page, ...asKey(as)] as const,
   /** Every data result of a bot's pages (a method call refetches them all). */
   pageData: (id: string) => ["bots", id, "page-data"] as const,
+  /** Kit 5: a server's (or the test server's) pictures for a bot's page picture fields. */
+  pagePictures: (id: string, guild: string, preview: boolean) => ["bots", id, "page-pictures", guild, preview] as const,
   previewServer: (id: string) => ["bots", id, "preview", "server"] as const,
 };
 
