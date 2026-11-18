@@ -5,7 +5,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { z } from "zod";
 import { pageEvent } from "../app/page-calls.ts";
 import { limitHit } from "../ops/limit-hits.ts";
-import { refusalWords } from "../runtime/run.ts";
+import { pageSpec, refusalWords } from "../runtime/run.ts";
 import { PAGE_CALL_ID, PAGE_NAME, PAGE_LIMITS as CALL_LIMITS } from "../shared/bot-ui.ts";
 import { mayAccess, prunePage, resolveValue, type PageNode, type PageTree } from "../shared/pages/tree.ts";
 import type { Session } from "./auth.ts";
@@ -381,8 +381,12 @@ export class PageRoutes {
     const loaded = { ...await (request ? request.load() : this.load(session, bot, scope)) };
     if (loaded.closed) throw new ApiError(403, "page_forbidden", "You no longer have access");
     if (version !== loaded.build.version) throw new ApiError(409, "version_changed", "This page was updated. Reload");
-    const spec = (op === "data" ? loaded.build.manifest.ui?.data : loaded.build.manifest.ui?.methods)?.[name];
-    if (!spec || !mayAccess(loaded.level, spec.access ?? "owner")) throw new ApiError(403, "page_forbidden", "You no longer have access");
+    const spec = pageSpec(loaded.build.manifest, op, name);
+    // A method runs only as one of the bot's pages offers it (a Button, Form, Switch or reorder in any of its trees,
+    // whoever may see that page): the Field checks below come from those pages, so one no page offers (a module's
+    // method whose page the bot never got, or whose page was deleted) is missing. Rights are the access check's.
+    const offered = op === "data" || loaded.all.some(tree => tree.methods.includes(name));
+    if (!spec || !offered || !mayAccess(loaded.level, spec.access ?? "owner")) throw new ApiError(403, "page_forbidden", "You no longer have access");
     if (!scope.preview) {
       const current = await this.rights(session, bot, loaded.guild.id, judgedServers(loaded.servers));
       if (current.closed || !mayAccess(current.rights === "manager" ? "guildAdmin" : current.rights, spec.access ?? "owner")) throw new ApiError(403, "page_forbidden", "You no longer have access");
