@@ -268,3 +268,25 @@ test("Modal fetches and outlines follow Message, including live Form defaults an
   assert.doesNotMatch(result.outline, /300000000000000001/);
   assert.deepEqual(result.dataErrors, []);
 });
+
+test("a live preview in a Window Form keeps its own row arg when the Form uses the same name", async () => {
+  const source = `import { Page, Text, List, Window, Form, Field, Message, bot } from "@camel/ui";
+export default <Page title="Panels">
+  <List of={bot.data("panels")} opens="panel">{(row) => <Text>{row.name}</Text>}</List>
+  <Window id="panel" title="Panel">{(row) => (
+    <Form action={bot.method("save")} args={{ id: row.id }}>
+      <Field name="text" label="Text" type="text" default="Hello" />
+      <Message live of={bot.data("preview", { id: row.id })} />
+    </Form>
+  )}</Window>
+</Page>;`;
+  const manifest: BotManifest = { ui: { data: { panels: { access: "owner", input: { type: "object" } }, preview: { access: "owner", input: { type: "object" } } }, methods: { save: { access: "owner", input: { type: "object" } } } } };
+  const compiled = compilePages({ "ui/index.tsx": source }, manifest);
+  assert.deepEqual(compiled.problems, []);
+  const events: Array<{ name: string; args: unknown }> = [];
+  await previewPage({}, { ...compiled, manifest, config: {}, guild: { id: "100000000000000001", name: "Preview" } }, "bot", { id: "200000000000000001", name: "Owner" }, async event => {
+    events.push({ name: event.name, args: event.args });
+    return { ok: true, result: event.name === "panels" ? [{ id: "p1", name: "Help" }] : { content: "Hi" }, wallMs: 0, logs: [] };
+  });
+  assert.deepEqual(events.find(event => event.name === "preview")?.args, { id: "p1", text: "Hello" });
+});
