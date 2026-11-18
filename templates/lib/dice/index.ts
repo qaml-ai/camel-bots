@@ -9,8 +9,8 @@ import { dashboardUi } from "./dashboard.ts";
 import { isName, logRoll, NOTATION_MAX, readSaved, type Roller, type SavedRoll } from "./store.ts";
 
 const COMMANDS: Command[] = [
-  { name: "roll", group: "fun", description: "Roll dice", options: [{ name: "dice", description: "Like d20, 2d6 or a saved roll (d20 if empty)", type: "string" }] },
-  { name: "rolls", group: "fun", description: "See the saved rolls", ephemeral: true },
+  { name: "roll", group: "fun", description: "Roll dice", options: [{ name: "dice", description: "d20, 2d6 or a saved roll", type: "string" }] },
+  { name: "rolls", group: "fun", description: "Saved rolls", ephemeral: true },
   { name: "coinflip", group: "fun", description: "Flip a coin" },
   { name: "pick", group: "fun", description: "Pick one at random", options: [{ name: "options", description: "Split them with commas", type: "string", required: true }] },
 ];

@@ -710,7 +710,7 @@ test("use_template, and create_bot's templates: modules written into the open bo
   assert.equal(made.error, false, made.value);
   const roller = made.value.bot.id;
   assert.deepEqual([made.value.opened, made.value.template.modules, made.value.template.botTs], [true, ["dice"], "bot.ts composes dice"]);
-  assert.deepEqual(made.value.template.added[0].commands, ["fun roll", "fun coinflip", "fun pick"]);
+  assert.deepEqual(made.value.template.added[0].commands, ["fun roll", "fun rolls", "fun coinflip", "fun pick"]);
   assert.ok(made.value.files.includes("lib/core/index.ts") && made.value.files.includes("lib/dice/README.md"), made.value.files.join());
   assert.match(made.value.notes, /^# Notes\n\n## Modules\n/);
   assert.equal(await text(roller, "bot.ts"), DICE_BOT);
