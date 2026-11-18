@@ -1,6 +1,6 @@
 {
   "module": "character",
-  "recordedAt": 1795034667717,
+  "recordedAt": 1795037016177,
   "tree": {
     "v": 1,
     "kit": 4,
@@ -46,7 +46,7 @@
       "character_forget"
     ],
     "configKeys": [],
-    "sourceHash": "f7fbe1b61c91bb37",
+    "sourceHash": "9778f3d7171a8f2b",
     "root": {
       "t": "Page",
       "p": {
@@ -220,6 +220,12 @@
                   "data": 0,
                   "path": [
                     "replies_tone"
+                  ]
+                },
+                "hint": {
+                  "data": 0,
+                  "path": [
+                    "replies_hint"
                   ]
                 },
                 "format": {
@@ -553,7 +559,7 @@
                           "lit": "character_set"
                         },
                         "hint": {
-                          "lit": "It makes a picture when someone asks for one. A few a day per person."
+                          "lit": "It makes a picture when someone asks for one. A few a day per person. Pictures follow the Content setting too."
                         },
                         "when": {
                           "data": 0,
@@ -659,7 +665,7 @@
                           "lit": "character_set"
                         },
                         "submit": {
-                          "lit": "Save channels"
+                          "lit": "Save chat channels"
                         }
                       },
                       "c": [
@@ -681,6 +687,12 @@
                             "max": {
                               "lit": 10
                             },
+                            "channelTypes": {
+                              "lit": [
+                                "text",
+                                "voice"
+                              ]
+                            },
                             "default": {
                               "data": 0,
                               "path": [
@@ -688,10 +700,23 @@
                               ]
                             },
                             "hint": {
-                              "lit": "Here it answers every message, not only the ones for it. Pick a channel made for talking with it."
+                              "lit": "It answers every message in these. Pick a channel made for talking with it. Threads are added and removed only in Discord, with the bot's settings command."
                             }
                           }
+                        }
+                      ]
+                    },
+                    {
+                      "t": "Form",
+                      "p": {
+                        "action": {
+                          "lit": "character_set"
                         },
+                        "submit": {
+                          "lit": "Save quiet channels"
+                        }
+                      },
+                      "c": [
                         {
                           "t": "Field",
                           "p": {
@@ -717,7 +742,7 @@
                               ]
                             },
                             "hint": {
-                              "lit": "It never talks here, even when someone talks to it."
+                              "lit": "It never speaks in these, even when someone talks to it."
                             }
                           }
                         }
@@ -769,7 +794,7 @@
                               ]
                             },
                             "hint": {
-                              "lit": "When it may join a conversation by itself. Only in channels where someone talked to it today. Anyone can tell it to stop. Rarely is a few times a day, at most once an hour in a channel. Sometimes is up to 20 times a day."
+                              "lit": "How often it joins in without being asked, only in channels where someone talked to it today. Anyone can tell it to stop."
                             }
                           }
                         },
@@ -798,7 +823,7 @@
                               ]
                             },
                             "hint": {
-                              "lit": "What it may talk about here. Kid-friendly means no swearing, romance or scary stories. Teen allows mild swearing, spooky stories and romance only in stories, never anything sexual."
+                              "lit": "What it may talk about and draw here. Kid-friendly means no swearing, romance or scary stories. Teen allows mild swearing and spooky stories, never anything sexual."
                             }
                           }
                         },
@@ -851,6 +876,13 @@
                         },
                         "submit": {
                           "lit": "Save what it knows"
+                        },
+                        "args": {
+                          "args": {
+                            "serverNotes": {
+                              "lit": ""
+                            }
+                          }
                         }
                       },
                       "c": [
@@ -998,7 +1030,7 @@
                       "p": {},
                       "c": [
                         {
-                          "lit": "Everything it noted about them in this server is deleted. They aren't told."
+                          "lit": "Everything it noted about them in this server is deleted. Nobody is told."
                         }
                       ]
                     },
@@ -1105,7 +1137,7 @@
                       "p": {},
                       "c": [
                         {
-                          "lit": "Deletes every note it keeps about people in this server. Members aren't told."
+                          "lit": "Deletes every note it keeps about people in this server. Nobody is told."
                         }
                       ]
                     },
@@ -1586,25 +1618,25 @@
       "server_notes": "",
       "join_choices": [
         {
-          "label": "Never",
+          "label": "Never (only when someone talks to it)",
           "value": "off"
         },
         {
-          "label": "Rarely",
+          "label": "Rarely (a few times a day)",
           "value": "rarely"
         },
         {
-          "label": "Sometimes",
+          "label": "Sometimes (up to 20 times a day)",
           "value": "sometimes"
         }
       ],
       "content_choices": [
         {
-          "label": "Kid-friendly",
+          "label": "Kid-friendly (for younger servers)",
           "value": "kids"
         },
         {
-          "label": "Teen",
+          "label": "Teen (mild swearing, spooky stories)",
           "value": "teen"
         }
       ],
@@ -1651,25 +1683,25 @@
         "server_notes": "",
         "join_choices": [
           {
-            "label": "Never",
+            "label": "Never (only when someone talks to it)",
             "value": "off"
           },
           {
-            "label": "Rarely",
+            "label": "Rarely (a few times a day)",
             "value": "rarely"
           },
           {
-            "label": "Sometimes",
+            "label": "Sometimes (up to 20 times a day)",
             "value": "sometimes"
           }
         ],
         "content_choices": [
           {
-            "label": "Kid-friendly",
+            "label": "Kid-friendly (for younger servers)",
             "value": "kids"
           },
           {
-            "label": "Teen",
+            "label": "Teen (mild swearing, spooky stories)",
             "value": "teen"
           }
         ],
@@ -1682,7 +1714,7 @@
         "state": "Ready",
         "state_tone": "success",
         "starter_line": "It can't start conversations until you pick a chat channel in Where it talks.",
-        "memories_line": "You see who it remembers and how many notes it keeps, never what they say. Each member sees and clears their own with /memories."
+        "memories_line": "You see who it remembers and how many notes it keeps, never what they say. Wrong note? Forget that person's notes here. They can also see and clear their own with /memories."
       }
     },
     {

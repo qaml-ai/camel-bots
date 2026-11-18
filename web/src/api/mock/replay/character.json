@@ -1,6 +1,6 @@
 {
   "module": "character",
-  "recordedAt": 1795034662924,
+  "recordedAt": 1795037011507,
   "tree": {
     "v": 1,
     "kit": 4,
@@ -46,7 +46,7 @@
       "character_forget"
     ],
     "configKeys": [],
-    "sourceHash": "f7fbe1b61c91bb37",
+    "sourceHash": "9778f3d7171a8f2b",
     "root": {
       "t": "Page",
       "p": {
@@ -220,6 +220,12 @@
                   "data": 0,
                   "path": [
                     "replies_tone"
+                  ]
+                },
+                "hint": {
+                  "data": 0,
+                  "path": [
+                    "replies_hint"
                   ]
                 },
                 "format": {
@@ -553,7 +559,7 @@
                           "lit": "character_set"
                         },
                         "hint": {
-                          "lit": "It makes a picture when someone asks for one. A few a day per person."
+                          "lit": "It makes a picture when someone asks for one. A few a day per person. Pictures follow the Content setting too."
                         },
                         "when": {
                           "data": 0,
@@ -659,7 +665,7 @@
                           "lit": "character_set"
                         },
                         "submit": {
-                          "lit": "Save channels"
+                          "lit": "Save chat channels"
                         }
                       },
                       "c": [
@@ -681,6 +687,12 @@
                             "max": {
                               "lit": 10
                             },
+                            "channelTypes": {
+                              "lit": [
+                                "text",
+                                "voice"
+                              ]
+                            },
                             "default": {
                               "data": 0,
                               "path": [
@@ -688,10 +700,23 @@
                               ]
                             },
                             "hint": {
-                              "lit": "Here it answers every message, not only the ones for it. Pick a channel made for talking with it."
+                              "lit": "It answers every message in these. Pick a channel made for talking with it. Threads are added and removed only in Discord, with the bot's settings command."
                             }
                           }
+                        }
+                      ]
+                    },
+                    {
+                      "t": "Form",
+                      "p": {
+                        "action": {
+                          "lit": "character_set"
                         },
+                        "submit": {
+                          "lit": "Save quiet channels"
+                        }
+                      },
+                      "c": [
                         {
                           "t": "Field",
                           "p": {
@@ -717,7 +742,7 @@
                               ]
                             },
                             "hint": {
-                              "lit": "It never talks here, even when someone talks to it."
+                              "lit": "It never speaks in these, even when someone talks to it."
                             }
                           }
                         }
@@ -769,7 +794,7 @@
                               ]
                             },
                             "hint": {
-                              "lit": "When it may join a conversation by itself. Only in channels where someone talked to it today. Anyone can tell it to stop. Rarely is a few times a day, at most once an hour in a channel. Sometimes is up to 20 times a day."
+                              "lit": "How often it joins in without being asked, only in channels where someone talked to it today. Anyone can tell it to stop."
                             }
                           }
                         },
@@ -798,7 +823,7 @@
                               ]
                             },
                             "hint": {
-                              "lit": "What it may talk about here. Kid-friendly means no swearing, romance or scary stories. Teen allows mild swearing, spooky stories and romance only in stories, never anything sexual."
+                              "lit": "What it may talk about and draw here. Kid-friendly means no swearing, romance or scary stories. Teen allows mild swearing and spooky stories, never anything sexual."
                             }
                           }
                         },
@@ -851,6 +876,13 @@
                         },
                         "submit": {
                           "lit": "Save what it knows"
+                        },
+                        "args": {
+                          "args": {
+                            "serverNotes": {
+                              "lit": ""
+                            }
+                          }
                         }
                       },
                       "c": [
@@ -998,7 +1030,7 @@
                       "p": {},
                       "c": [
                         {
-                          "lit": "Everything it noted about them in this server is deleted. They aren't told."
+                          "lit": "Everything it noted about them in this server is deleted. Nobody is told."
                         }
                       ]
                     },
@@ -1105,7 +1137,7 @@
                       "p": {},
                       "c": [
                         {
-                          "lit": "Deletes every note it keeps about people in this server. Members aren't told."
+                          "lit": "Deletes every note it keeps about people in this server. Nobody is told."
                         }
                       ]
                     },
@@ -1586,25 +1618,25 @@
       "server_notes": "",
       "join_choices": [
         {
-          "label": "Never",
+          "label": "Never (only when someone talks to it)",
           "value": "off"
         },
         {
-          "label": "Rarely",
+          "label": "Rarely (a few times a day)",
           "value": "rarely"
         },
         {
-          "label": "Sometimes",
+          "label": "Sometimes (up to 20 times a day)",
           "value": "sometimes"
         }
       ],
       "content_choices": [
         {
-          "label": "Kid-friendly",
+          "label": "Kid-friendly (for younger servers)",
           "value": "kids"
         },
         {
-          "label": "Teen",
+          "label": "Teen (mild swearing, spooky stories)",
           "value": "teen"
         }
       ],
@@ -1655,25 +1687,25 @@
         "server_notes": "We're a cozy art and games server. Friday is game night in #voice-hangout, and the monthly drawing challenge starts on the 1st. Our mascot is a sleepy fox called Biscuit. Be extra kind to new members.",
         "join_choices": [
           {
-            "label": "Never",
+            "label": "Never (only when someone talks to it)",
             "value": "off"
           },
           {
-            "label": "Rarely",
+            "label": "Rarely (a few times a day)",
             "value": "rarely"
           },
           {
-            "label": "Sometimes",
+            "label": "Sometimes (up to 20 times a day)",
             "value": "sometimes"
           }
         ],
         "content_choices": [
           {
-            "label": "Kid-friendly",
+            "label": "Kid-friendly (for younger servers)",
             "value": "kids"
           },
           {
-            "label": "Teen",
+            "label": "Teen (mild swearing, spooky stories)",
             "value": "teen"
           }
         ],
@@ -1685,34 +1717,34 @@
         "changes": [
           {
             "id": 4,
-            "at": 1795034662922,
+            "at": 1795037011505,
             "by": "Ada",
             "what": "Forgot 2 notes about a member.",
             "member": "@Juno"
           },
           {
             "id": 3,
-            "at": 1795034662890,
+            "at": 1795037011476,
             "by": "Ada",
             "what": "Changed What it should know."
           },
           {
             "id": 2,
-            "at": 1795034662857,
+            "at": 1795037011446,
             "by": "Ada",
             "what": "Changed Joining in."
           },
           {
             "id": 1,
-            "at": 1795034662823,
+            "at": 1795037011414,
             "by": "Ada",
             "what": "Changed Chat channels and Quiet channels."
           }
         ],
         "state": "Ready",
         "state_tone": "success",
-        "memories_line": "You see who it remembers and how many notes it keeps, never what they say. Each member sees and clears their own with /memories.",
-        "forget_line": "293 notes about 38 people are deleted. Members aren't told. It starts new notes as people talk to it. To stop that, turn off Memory on the In this server tab."
+        "memories_line": "You see who it remembers and how many notes it keeps, never what they say. Wrong note? Forget that person's notes here. They can also see and clear their own with /memories.",
+        "forget_line": "293 notes about 38 people are deleted. Nobody is told. It starts new notes as people talk to it. To stop that, turn off Memory on the In this server tab."
       }
     },
     {
@@ -1729,56 +1761,56 @@
             "member": "@maple.syrup",
             "notes": 25,
             "days": 140,
-            "last_at": 1795034362703
+            "last_at": 1795036711306
           },
           {
             "id": "320000000000000039",
             "member": "@Theo",
             "notes": 4,
             "days": 1,
-            "last_at": 1795033462706
+            "last_at": 1795035811309
           },
           {
             "id": "320000000000000002",
             "member": "@Juniper",
             "notes": 8,
             "days": 60,
-            "last_at": 1795032262703
+            "last_at": 1795034611306
           },
           {
             "id": "320000000000000003",
             "member": "@kaito_",
             "notes": 4,
             "days": 24,
-            "last_at": 1795027462703
+            "last_at": 1795029811306
           },
           {
             "id": "320000000000000012",
             "member": "@Ezra",
             "notes": 4,
             "days": 140,
-            "last_at": 1794991162703
+            "last_at": 1794993511306
           },
           {
             "id": "320000000000000013",
             "member": "@lumen",
             "notes": 25,
             "days": 60,
-            "last_at": 1794989062703
+            "last_at": 1794991411306
           },
           {
             "id": "320000000000000014",
             "member": "@quill",
             "notes": 8,
             "days": 24,
-            "last_at": 1794984262703
+            "last_at": 1794986611306
           },
           {
             "id": "320000000000000004",
             "member": "@bramble",
             "notes": 12,
             "days": 38,
-            "last_at": 1794948262703,
+            "last_at": 1794950611306,
             "memory": "Off for them",
             "memory_tone": "warning"
           },
@@ -1787,119 +1819,119 @@
             "member": "@Tovah",
             "notes": 7,
             "days": 140,
-            "last_at": 1794947962703
+            "last_at": 1794950311306
           },
           {
             "id": "320000000000000024",
             "member": "@ash_",
             "notes": 4,
             "days": 60,
-            "last_at": 1794945862703
+            "last_at": 1794948211306
           },
           {
             "id": "320000000000000025",
             "member": "@Kato",
             "notes": 25,
             "days": 24,
-            "last_at": 1794941062703
+            "last_at": 1794943411306
           },
           {
             "id": "320000000000000015",
             "member": "@Sable",
             "notes": 4,
             "days": 38,
-            "last_at": 1794905062703
+            "last_at": 1794907411306
           },
           {
             "id": "320000000000000034",
             "member": "@Fen",
             "notes": 5,
             "days": 140,
-            "last_at": 1794904762703
+            "last_at": 1794907111306
           },
           {
             "id": "320000000000000035",
             "member": "@Moss",
             "notes": 7,
             "days": 60,
-            "last_at": 1794902662703
+            "last_at": 1794905011306
           },
           {
             "id": "320000000000000036",
             "member": "@Zuri",
             "notes": 4,
             "days": 24,
-            "last_at": 1794897862703
+            "last_at": 1794900211306
           },
           {
             "id": "320000000000000005",
             "member": "@Noor",
             "notes": 1,
             "days": 1,
-            "last_at": 1794861862703
+            "last_at": 1794864211306
           },
           {
             "id": "320000000000000026",
             "member": "@vexx",
             "notes": 8,
             "days": 38,
-            "last_at": 1794861862703
+            "last_at": 1794864211306
           },
           {
             "id": "320000000000000016",
             "member": "@wren.exe",
             "notes": 12,
             "days": 1,
-            "last_at": 1794818662703
+            "last_at": 1794821011306
           },
           {
             "id": "320000000000000037",
             "member": "@Lark",
             "notes": 25,
             "days": 38,
-            "last_at": 1794818662703
+            "last_at": 1794821011306
           },
           {
             "id": "320000000000000006",
             "member": "@pixelfox",
             "notes": 6,
             "days": 15,
-            "last_at": 1794775462703
+            "last_at": 1794777811306
           },
           {
             "id": "320000000000000027",
             "member": "@Orla",
             "notes": 4,
             "days": 1,
-            "last_at": 1794775462703
+            "last_at": 1794777811306
           },
           {
             "id": "320000000000000017",
             "member": "@Dax",
             "notes": 1,
             "days": 15,
-            "last_at": 1794732262703
+            "last_at": 1794734611306
           },
           {
             "id": "320000000000000038",
             "member": "@Remy",
             "notes": 8,
             "days": 1,
-            "last_at": 1794732262703
+            "last_at": 1794734611306
           },
           {
             "id": "320000000000000028",
             "member": "@Pip",
             "notes": 12,
             "days": 15,
-            "last_at": 1794689062703
+            "last_at": 1794691411306
           },
           {
             "id": "320000000000000007",
             "member": "@Rowan",
             "notes": 3,
             "days": 12,
-            "last_at": 1794602662703
+            "last_at": 1794605011306
           }
         ],
         "total": 38
@@ -1919,91 +1951,91 @@
             "member": "@Ivy",
             "notes": 6,
             "days": 12,
-            "last_at": 1794559462703
+            "last_at": 1794561811306
           },
           {
             "id": "320000000000000029",
             "member": "@Selene",
             "notes": 1,
             "days": 12,
-            "last_at": 1794516262703
+            "last_at": 1794518611306
           },
           {
             "id": "320000000000000008",
             "member": "@tess",
             "notes": 9,
             "days": 8,
-            "last_at": 1794343462703
+            "last_at": 1794345811306
           },
           {
             "id": "320000000000000019",
             "member": "@rook",
             "notes": 3,
             "days": 8,
-            "last_at": 1794300262703
+            "last_at": 1794302611306
           },
           {
             "id": "320000000000000030",
             "member": "@Haru",
             "notes": 6,
             "days": 8,
-            "last_at": 1794257062703
+            "last_at": 1794259411306
           },
           {
             "id": "320000000000000009",
             "member": "@Odette",
             "notes": 2,
             "days": 21,
-            "last_at": 1793825062703
+            "last_at": 1793827411306
           },
           {
             "id": "320000000000000020",
             "member": "@Bea",
             "notes": 9,
             "days": 21,
-            "last_at": 1793781862703
+            "last_at": 1793784211306
           },
           {
             "id": "320000000000000031",
             "member": "@Cass",
             "notes": 3,
             "days": 21,
-            "last_at": 1793738662703
+            "last_at": 1793741011306
           },
           {
             "id": "320000000000000010",
             "member": "@ziggy",
             "notes": 5,
             "days": 4,
-            "last_at": 1793220262703
+            "last_at": 1793222611306
           },
           {
             "id": "320000000000000032",
             "member": "@Nova",
             "notes": 9,
             "days": 4,
-            "last_at": 1793133862703
+            "last_at": 1793136211306
           },
           {
             "id": "320000000000000011",
             "member": "@Marisol",
             "notes": 7,
             "days": 2,
-            "last_at": 1792615462703
+            "last_at": 1792617811306
           },
           {
             "id": "320000000000000022",
             "member": "@Mika",
             "notes": 5,
             "days": 2,
-            "last_at": 1792572262703
+            "last_at": 1792574611306
           },
           {
             "id": "320000000000000033",
             "member": "@Arlo",
             "notes": 2,
             "days": 2,
-            "last_at": 1792529062703
+            "last_at": 1792531411306
           }
         ],
         "total": 38
@@ -2023,7 +2055,7 @@
             "member": "@bramble",
             "notes": 12,
             "days": 38,
-            "last_at": 1794948262703,
+            "last_at": 1794950611306,
             "memory": "Off for them",
             "memory_tone": "warning"
           }
@@ -2039,10 +2071,10 @@
       "value": {
         "notes": 25,
         "memory_off": false,
-        "first_at": 1780346662703,
-        "last_at": 1795034362703,
+        "first_at": 1780349011306,
+        "last_at": 1795036711306,
         "days": 140,
-        "forget_line": "The 25 notes it keeps about them here are deleted. They aren't told. It starts new notes the next time they talk to it, unless they turn memory off with /memories."
+        "forget_line": "The 25 notes it keeps about them here are deleted. Nobody is told. It starts new notes the next time they talk to it, unless they turn memory off with /memories."
       }
     },
     {
@@ -2053,9 +2085,9 @@
       "value": {
         "notes": 4,
         "memory_off": false,
-        "last_at": 1795033462706,
+        "last_at": 1795035811309,
         "days": 1,
-        "forget_line": "The 4 notes it keeps about them here are deleted. They aren't told. It starts new notes the next time they talk to it, unless they turn memory off with /memories."
+        "forget_line": "The 4 notes it keeps about them here are deleted. Nobody is told. It starts new notes the next time they talk to it, unless they turn memory off with /memories."
       }
     },
     {
@@ -2066,10 +2098,10 @@
       "value": {
         "notes": 8,
         "memory_off": false,
-        "first_at": 1787258662703,
-        "last_at": 1795032262703,
+        "first_at": 1787261011306,
+        "last_at": 1795034611306,
         "days": 60,
-        "forget_line": "The 8 notes it keeps about them here are deleted. They aren't told. It starts new notes the next time they talk to it, unless they turn memory off with /memories."
+        "forget_line": "The 8 notes it keeps about them here are deleted. Nobody is told. It starts new notes the next time they talk to it, unless they turn memory off with /memories."
       }
     },
     {
@@ -2080,10 +2112,10 @@
       "value": {
         "notes": 4,
         "memory_off": false,
-        "first_at": 1790369062703,
-        "last_at": 1795027462703,
+        "first_at": 1790371411306,
+        "last_at": 1795029811306,
         "days": 24,
-        "forget_line": "The 4 notes it keeps about them here are deleted. They aren't told. It starts new notes the next time they talk to it, unless they turn memory off with /memories."
+        "forget_line": "The 4 notes it keeps about them here are deleted. Nobody is told. It starts new notes the next time they talk to it, unless they turn memory off with /memories."
       }
     },
     {
@@ -2094,10 +2126,10 @@
       "value": {
         "notes": 4,
         "memory_off": false,
-        "first_at": 1780346662703,
-        "last_at": 1794991162703,
+        "first_at": 1780349011306,
+        "last_at": 1794993511306,
         "days": 140,
-        "forget_line": "The 4 notes it keeps about them here are deleted. They aren't told. It starts new notes the next time they talk to it, unless they turn memory off with /memories."
+        "forget_line": "The 4 notes it keeps about them here are deleted. Nobody is told. It starts new notes the next time they talk to it, unless they turn memory off with /memories."
       }
     },
     {
@@ -2108,10 +2140,10 @@
       "value": {
         "notes": 25,
         "memory_off": false,
-        "first_at": 1787258662703,
-        "last_at": 1794989062703,
+        "first_at": 1787261011306,
+        "last_at": 1794991411306,
         "days": 60,
-        "forget_line": "The 25 notes it keeps about them here are deleted. They aren't told. It starts new notes the next time they talk to it, unless they turn memory off with /memories."
+        "forget_line": "The 25 notes it keeps about them here are deleted. Nobody is told. It starts new notes the next time they talk to it, unless they turn memory off with /memories."
       }
     },
     {
@@ -2122,10 +2154,10 @@
       "value": {
         "notes": 8,
         "memory_off": false,
-        "first_at": 1790369062703,
-        "last_at": 1794984262703,
+        "first_at": 1790371411306,
+        "last_at": 1794986611306,
         "days": 24,
-        "forget_line": "The 8 notes it keeps about them here are deleted. They aren't told. It starts new notes the next time they talk to it, unless they turn memory off with /memories."
+        "forget_line": "The 8 notes it keeps about them here are deleted. Nobody is told. It starts new notes the next time they talk to it, unless they turn memory off with /memories."
       }
     },
     {
@@ -2136,11 +2168,11 @@
       "value": {
         "notes": 12,
         "memory_off": true,
-        "first_at": 1789159462703,
-        "last_at": 1794948262703,
+        "first_at": 1789161811306,
+        "last_at": 1794950611306,
         "days": 38,
         "off_line": "They turned memory off for themselves, so it doesn't save or use notes about them here.",
-        "forget_line": "The 12 notes it keeps about them here are deleted. They aren't told. Memory stays off for them."
+        "forget_line": "The 12 notes it keeps about them here are deleted. Nobody is told. Memory stays off for them."
       }
     },
     {
@@ -2151,10 +2183,10 @@
       "value": {
         "notes": 7,
         "memory_off": false,
-        "first_at": 1780346662703,
-        "last_at": 1794947962703,
+        "first_at": 1780349011306,
+        "last_at": 1794950311306,
         "days": 140,
-        "forget_line": "The 7 notes it keeps about them here are deleted. They aren't told. It starts new notes the next time they talk to it, unless they turn memory off with /memories."
+        "forget_line": "The 7 notes it keeps about them here are deleted. Nobody is told. It starts new notes the next time they talk to it, unless they turn memory off with /memories."
       }
     },
     {
@@ -2165,10 +2197,10 @@
       "value": {
         "notes": 4,
         "memory_off": false,
-        "first_at": 1787258662703,
-        "last_at": 1794945862703,
+        "first_at": 1787261011306,
+        "last_at": 1794948211306,
         "days": 60,
-        "forget_line": "The 4 notes it keeps about them here are deleted. They aren't told. It starts new notes the next time they talk to it, unless they turn memory off with /memories."
+        "forget_line": "The 4 notes it keeps about them here are deleted. Nobody is told. It starts new notes the next time they talk to it, unless they turn memory off with /memories."
       }
     },
     {
@@ -2179,10 +2211,10 @@
       "value": {
         "notes": 25,
         "memory_off": false,
-        "first_at": 1790369062703,
-        "last_at": 1794941062703,
+        "first_at": 1790371411306,
+        "last_at": 1794943411306,
         "days": 24,
-        "forget_line": "The 25 notes it keeps about them here are deleted. They aren't told. It starts new notes the next time they talk to it, unless they turn memory off with /memories."
+        "forget_line": "The 25 notes it keeps about them here are deleted. Nobody is told. It starts new notes the next time they talk to it, unless they turn memory off with /memories."
       }
     },
     {
@@ -2193,10 +2225,10 @@
       "value": {
         "notes": 4,
         "memory_off": false,
-        "first_at": 1789159462703,
-        "last_at": 1794905062703,
+        "first_at": 1789161811306,
+        "last_at": 1794907411306,
         "days": 38,
-        "forget_line": "The 4 notes it keeps about them here are deleted. They aren't told. It starts new notes the next time they talk to it, unless they turn memory off with /memories."
+        "forget_line": "The 4 notes it keeps about them here are deleted. Nobody is told. It starts new notes the next time they talk to it, unless they turn memory off with /memories."
       }
     },
     {
@@ -2207,10 +2239,10 @@
       "value": {
         "notes": 5,
         "memory_off": false,
-        "first_at": 1780346662703,
-        "last_at": 1794904762703,
+        "first_at": 1780349011306,
+        "last_at": 1794907111306,
         "days": 140,
-        "forget_line": "The 5 notes it keeps about them here are deleted. They aren't told. It starts new notes the next time they talk to it, unless they turn memory off with /memories."
+        "forget_line": "The 5 notes it keeps about them here are deleted. Nobody is told. It starts new notes the next time they talk to it, unless they turn memory off with /memories."
       }
     },
     {
@@ -2221,10 +2253,10 @@
       "value": {
         "notes": 7,
         "memory_off": false,
-        "first_at": 1787258662703,
-        "last_at": 1794902662703,
+        "first_at": 1787261011306,
+        "last_at": 1794905011306,
         "days": 60,
-        "forget_line": "The 7 notes it keeps about them here are deleted. They aren't told. It starts new notes the next time they talk to it, unless they turn memory off with /memories."
+        "forget_line": "The 7 notes it keeps about them here are deleted. Nobody is told. It starts new notes the next time they talk to it, unless they turn memory off with /memories."
       }
     },
     {
@@ -2235,10 +2267,10 @@
       "value": {
         "notes": 4,
         "memory_off": false,
-        "first_at": 1790369062703,
-        "last_at": 1794897862703,
+        "first_at": 1790371411306,
+        "last_at": 1794900211306,
         "days": 24,
-        "forget_line": "The 4 notes it keeps about them here are deleted. They aren't told. It starts new notes the next time they talk to it, unless they turn memory off with /memories."
+        "forget_line": "The 4 notes it keeps about them here are deleted. Nobody is told. It starts new notes the next time they talk to it, unless they turn memory off with /memories."
       }
     },
     {
@@ -2249,10 +2281,10 @@
       "value": {
         "notes": 1,
         "memory_off": false,
-        "first_at": 1792356262703,
-        "last_at": 1794861862703,
+        "first_at": 1792358611306,
+        "last_at": 1794864211306,
         "days": 1,
-        "forget_line": "The 1 note it keeps about them here is deleted. They aren't told. It starts new notes the next time they talk to it, unless they turn memory off with /memories."
+        "forget_line": "The 1 note it keeps about them here is deleted. Nobody is told. It starts new notes the next time they talk to it, unless they turn memory off with /memories."
       }
     },
     {
@@ -2263,10 +2295,10 @@
       "value": {
         "notes": 8,
         "memory_off": false,
-        "first_at": 1789159462703,
-        "last_at": 1794861862703,
+        "first_at": 1789161811306,
+        "last_at": 1794864211306,
         "days": 38,
-        "forget_line": "The 8 notes it keeps about them here are deleted. They aren't told. It starts new notes the next time they talk to it, unless they turn memory off with /memories."
+        "forget_line": "The 8 notes it keeps about them here are deleted. Nobody is told. It starts new notes the next time they talk to it, unless they turn memory off with /memories."
       }
     },
     {
@@ -2277,10 +2309,10 @@
       "value": {
         "notes": 12,
         "memory_off": false,
-        "first_at": 1792356262703,
-        "last_at": 1794818662703,
+        "first_at": 1792358611306,
+        "last_at": 1794821011306,
         "days": 1,
-        "forget_line": "The 12 notes it keeps about them here are deleted. They aren't told. It starts new notes the next time they talk to it, unless they turn memory off with /memories."
+        "forget_line": "The 12 notes it keeps about them here are deleted. Nobody is told. It starts new notes the next time they talk to it, unless they turn memory off with /memories."
       }
     },
     {
@@ -2291,10 +2323,10 @@
       "value": {
         "notes": 25,
         "memory_off": false,
-        "first_at": 1789159462703,
-        "last_at": 1794818662703,
+        "first_at": 1789161811306,
+        "last_at": 1794821011306,
         "days": 38,
-        "forget_line": "The 25 notes it keeps about them here are deleted. They aren't told. It starts new notes the next time they talk to it, unless they turn memory off with /memories."
+        "forget_line": "The 25 notes it keeps about them here are deleted. Nobody is told. It starts new notes the next time they talk to it, unless they turn memory off with /memories."
       }
     },
     {
@@ -2305,10 +2337,10 @@
       "value": {
         "notes": 6,
         "memory_off": false,
-        "first_at": 1791146662703,
-        "last_at": 1794775462703,
+        "first_at": 1791149011306,
+        "last_at": 1794777811306,
         "days": 15,
-        "forget_line": "The 6 notes it keeps about them here are deleted. They aren't told. It starts new notes the next time they talk to it, unless they turn memory off with /memories."
+        "forget_line": "The 6 notes it keeps about them here are deleted. Nobody is told. It starts new notes the next time they talk to it, unless they turn memory off with /memories."
       }
     },
     {
@@ -2319,10 +2351,10 @@
       "value": {
         "notes": 4,
         "memory_off": false,
-        "first_at": 1792356262703,
-        "last_at": 1794775462703,
+        "first_at": 1792358611306,
+        "last_at": 1794777811306,
         "days": 1,
-        "forget_line": "The 4 notes it keeps about them here are deleted. They aren't told. It starts new notes the next time they talk to it, unless they turn memory off with /memories."
+        "forget_line": "The 4 notes it keeps about them here are deleted. Nobody is told. It starts new notes the next time they talk to it, unless they turn memory off with /memories."
       }
     },
     {
@@ -2333,10 +2365,10 @@
       "value": {
         "notes": 1,
         "memory_off": false,
-        "first_at": 1791146662703,
-        "last_at": 1794732262703,
+        "first_at": 1791149011306,
+        "last_at": 1794734611306,
         "days": 15,
-        "forget_line": "The 1 note it keeps about them here is deleted. They aren't told. It starts new notes the next time they talk to it, unless they turn memory off with /memories."
+        "forget_line": "The 1 note it keeps about them here is deleted. Nobody is told. It starts new notes the next time they talk to it, unless they turn memory off with /memories."
       }
     },
     {
@@ -2347,10 +2379,10 @@
       "value": {
         "notes": 8,
         "memory_off": false,
-        "first_at": 1792356262703,
-        "last_at": 1794732262703,
+        "first_at": 1792358611306,
+        "last_at": 1794734611306,
         "days": 1,
-        "forget_line": "The 8 notes it keeps about them here are deleted. They aren't told. It starts new notes the next time they talk to it, unless they turn memory off with /memories."
+        "forget_line": "The 8 notes it keeps about them here are deleted. Nobody is told. It starts new notes the next time they talk to it, unless they turn memory off with /memories."
       }
     },
     {
@@ -2361,10 +2393,10 @@
       "value": {
         "notes": 12,
         "memory_off": false,
-        "first_at": 1791146662703,
-        "last_at": 1794689062703,
+        "first_at": 1791149011306,
+        "last_at": 1794691411306,
         "days": 15,
-        "forget_line": "The 12 notes it keeps about them here are deleted. They aren't told. It starts new notes the next time they talk to it, unless they turn memory off with /memories."
+        "forget_line": "The 12 notes it keeps about them here are deleted. Nobody is told. It starts new notes the next time they talk to it, unless they turn memory off with /memories."
       }
     },
     {
@@ -2375,10 +2407,10 @@
       "value": {
         "notes": 3,
         "memory_off": false,
-        "first_at": 1791405862703,
-        "last_at": 1794602662703,
+        "first_at": 1791408211306,
+        "last_at": 1794605011306,
         "days": 12,
-        "forget_line": "The 3 notes it keeps about them here are deleted. They aren't told. It starts new notes the next time they talk to it, unless they turn memory off with /memories."
+        "forget_line": "The 3 notes it keeps about them here are deleted. Nobody is told. It starts new notes the next time they talk to it, unless they turn memory off with /memories."
       }
     },
     {
@@ -2389,10 +2421,10 @@
       "value": {
         "notes": 6,
         "memory_off": false,
-        "first_at": 1791405862703,
-        "last_at": 1794559462703,
+        "first_at": 1791408211306,
+        "last_at": 1794561811306,
         "days": 12,
-        "forget_line": "The 6 notes it keeps about them here are deleted. They aren't told. It starts new notes the next time they talk to it, unless they turn memory off with /memories."
+        "forget_line": "The 6 notes it keeps about them here are deleted. Nobody is told. It starts new notes the next time they talk to it, unless they turn memory off with /memories."
       }
     },
     {
@@ -2403,10 +2435,10 @@
       "value": {
         "notes": 1,
         "memory_off": false,
-        "first_at": 1791405862703,
-        "last_at": 1794516262703,
+        "first_at": 1791408211306,
+        "last_at": 1794518611306,
         "days": 12,
-        "forget_line": "The 1 note it keeps about them here is deleted. They aren't told. It starts new notes the next time they talk to it, unless they turn memory off with /memories."
+        "forget_line": "The 1 note it keeps about them here is deleted. Nobody is told. It starts new notes the next time they talk to it, unless they turn memory off with /memories."
       }
     },
     {
@@ -2417,10 +2449,10 @@
       "value": {
         "notes": 9,
         "memory_off": false,
-        "first_at": 1791751462703,
-        "last_at": 1794343462703,
+        "first_at": 1791753811306,
+        "last_at": 1794345811306,
         "days": 8,
-        "forget_line": "The 9 notes it keeps about them here are deleted. They aren't told. It starts new notes the next time they talk to it, unless they turn memory off with /memories."
+        "forget_line": "The 9 notes it keeps about them here are deleted. Nobody is told. It starts new notes the next time they talk to it, unless they turn memory off with /memories."
       }
     },
     {
@@ -2431,10 +2463,10 @@
       "value": {
         "notes": 3,
         "memory_off": false,
-        "first_at": 1791751462703,
-        "last_at": 1794300262703,
+        "first_at": 1791753811306,
+        "last_at": 1794302611306,
         "days": 8,
-        "forget_line": "The 3 notes it keeps about them here are deleted. They aren't told. It starts new notes the next time they talk to it, unless they turn memory off with /memories."
+        "forget_line": "The 3 notes it keeps about them here are deleted. Nobody is told. It starts new notes the next time they talk to it, unless they turn memory off with /memories."
       }
     },
     {
@@ -2445,10 +2477,10 @@
       "value": {
         "notes": 6,
         "memory_off": false,
-        "first_at": 1791751462703,
-        "last_at": 1794257062703,
+        "first_at": 1791753811306,
+        "last_at": 1794259411306,
         "days": 8,
-        "forget_line": "The 6 notes it keeps about them here are deleted. They aren't told. It starts new notes the next time they talk to it, unless they turn memory off with /memories."
+        "forget_line": "The 6 notes it keeps about them here are deleted. Nobody is told. It starts new notes the next time they talk to it, unless they turn memory off with /memories."
       }
     },
     {
@@ -2459,10 +2491,10 @@
       "value": {
         "notes": 2,
         "memory_off": false,
-        "first_at": 1790628262703,
-        "last_at": 1793825062703,
+        "first_at": 1790630611306,
+        "last_at": 1793827411306,
         "days": 21,
-        "forget_line": "The 2 notes it keeps about them here are deleted. They aren't told. It starts new notes the next time they talk to it, unless they turn memory off with /memories."
+        "forget_line": "The 2 notes it keeps about them here are deleted. Nobody is told. It starts new notes the next time they talk to it, unless they turn memory off with /memories."
       }
     },
     {
@@ -2473,10 +2505,10 @@
       "value": {
         "notes": 9,
         "memory_off": false,
-        "first_at": 1790628262703,
-        "last_at": 1793781862703,
+        "first_at": 1790630611306,
+        "last_at": 1793784211306,
         "days": 21,
-        "forget_line": "The 9 notes it keeps about them here are deleted. They aren't told. It starts new notes the next time they talk to it, unless they turn memory off with /memories."
+        "forget_line": "The 9 notes it keeps about them here are deleted. Nobody is told. It starts new notes the next time they talk to it, unless they turn memory off with /memories."
       }
     },
     {
@@ -2487,10 +2519,10 @@
       "value": {
         "notes": 3,
         "memory_off": false,
-        "first_at": 1790628262703,
-        "last_at": 1793738662703,
+        "first_at": 1790630611306,
+        "last_at": 1793741011306,
         "days": 21,
-        "forget_line": "The 3 notes it keeps about them here are deleted. They aren't told. It starts new notes the next time they talk to it, unless they turn memory off with /memories."
+        "forget_line": "The 3 notes it keeps about them here are deleted. Nobody is told. It starts new notes the next time they talk to it, unless they turn memory off with /memories."
       }
     },
     {
@@ -2501,10 +2533,10 @@
       "value": {
         "notes": 5,
         "memory_off": false,
-        "first_at": 1792097062703,
-        "last_at": 1793220262703,
+        "first_at": 1792099411306,
+        "last_at": 1793222611306,
         "days": 4,
-        "forget_line": "The 5 notes it keeps about them here are deleted. They aren't told. It starts new notes the next time they talk to it, unless they turn memory off with /memories."
+        "forget_line": "The 5 notes it keeps about them here are deleted. Nobody is told. It starts new notes the next time they talk to it, unless they turn memory off with /memories."
       }
     },
     {
@@ -2515,10 +2547,10 @@
       "value": {
         "notes": 9,
         "memory_off": false,
-        "first_at": 1792097062703,
-        "last_at": 1793133862703,
+        "first_at": 1792099411306,
+        "last_at": 1793136211306,
         "days": 4,
-        "forget_line": "The 9 notes it keeps about them here are deleted. They aren't told. It starts new notes the next time they talk to it, unless they turn memory off with /memories."
+        "forget_line": "The 9 notes it keeps about them here are deleted. Nobody is told. It starts new notes the next time they talk to it, unless they turn memory off with /memories."
       }
     },
     {
@@ -2529,10 +2561,10 @@
       "value": {
         "notes": 7,
         "memory_off": false,
-        "first_at": 1792269862703,
-        "last_at": 1792615462703,
+        "first_at": 1792272211306,
+        "last_at": 1792617811306,
         "days": 2,
-        "forget_line": "The 7 notes it keeps about them here are deleted. They aren't told. It starts new notes the next time they talk to it, unless they turn memory off with /memories."
+        "forget_line": "The 7 notes it keeps about them here are deleted. Nobody is told. It starts new notes the next time they talk to it, unless they turn memory off with /memories."
       }
     },
     {
@@ -2543,10 +2575,10 @@
       "value": {
         "notes": 5,
         "memory_off": false,
-        "first_at": 1792269862703,
-        "last_at": 1792572262703,
+        "first_at": 1792272211306,
+        "last_at": 1792574611306,
         "days": 2,
-        "forget_line": "The 5 notes it keeps about them here are deleted. They aren't told. It starts new notes the next time they talk to it, unless they turn memory off with /memories."
+        "forget_line": "The 5 notes it keeps about them here are deleted. Nobody is told. It starts new notes the next time they talk to it, unless they turn memory off with /memories."
       }
     },
     {
@@ -2557,10 +2589,10 @@
       "value": {
         "notes": 2,
         "memory_off": false,
-        "first_at": 1792269862703,
-        "last_at": 1792529062703,
+        "first_at": 1792272211306,
+        "last_at": 1792531411306,
         "days": 2,
-        "forget_line": "The 2 notes it keeps about them here are deleted. They aren't told. It starts new notes the next time they talk to it, unless they turn memory off with /memories."
+        "forget_line": "The 2 notes it keeps about them here are deleted. Nobody is told. It starts new notes the next time they talk to it, unless they turn memory off with /memories."
       }
     }
   ],
@@ -2572,7 +2604,7 @@
         "member": "320000000000000001",
         "scope": "person"
       },
-      "done": "Forgot 25 notes about them. They aren't told."
+      "done": "Forgot 25 notes about them. Nobody is told."
     },
     {
       "method": "character_forget",
@@ -2580,7 +2612,7 @@
         "character_member": "320000000000000002",
         "scope": "person"
       },
-      "done": "Forgot 8 notes about them. They aren't told."
+      "done": "Forgot 8 notes about them. Nobody is told."
     },
     {
       "method": "character_set",
