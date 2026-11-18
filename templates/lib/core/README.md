@@ -125,7 +125,9 @@ ui: {
   `await who.can("ban")` asks about more inside `run` (Discord is asked once per call, and nothing is kept for the
   next). In a read, `who.can("manageServer")` for someone camel calls a manager asks nothing, as the gate doesn't.
   `needs` takes no manifest flag: camel lets a page call read its own caller's permissions in its own server, so a
-  page-only module never asks for Manage Roles. Reading anyone else's (`core.mayActOn`, `memberPermissions` of a
+  page-only module never asks for Manage Roles (`who.can` reads no channel). Read in one of the server's channels,
+  it still needs a server reached by a public link to have allowed roles or moderation: a module that filters by
+  channel hides there what it can't check. Reading anyone else's (`core.mayActOn`, `memberPermissions` of a
   member) still takes `roles: true` or `moderation: true`. In the builder's preview there is no Discord to ask: the
   owner and a manager pass, a member passes only `needs: []`.
 - **Data only reads.** It runs no migration and can't write, send or change settings. While the module's tables aren't

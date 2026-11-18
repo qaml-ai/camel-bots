@@ -24,7 +24,7 @@ import {
   HIDE_BITS, HostError, LOCK_BITS, MANAGE_LIMITS, MEMBER_ALLOW, NEW_CHANNEL_TYPES, SELF_ALLOW, VOICE_TYPES, auditEntry, channelInfo, channelName, checkAuditLog, checkBan, checkMemberList, invite, keptName, serverInfo,
   type RawAuditEntry, type RawGuild, type RawInvite, checkChannelEdit, checkChannelOptions, checkClone, checkFetch, checkMessageIds, checkModeration,
   checkNickname, checkPermissions, checkRoleEdit, checkRoleOptions, checkTarget, checkThreadEdit, checkThreadOptions, checkTimeout, fetchedMessage, guildMember, guildRole,
-  notAddedMessage, pageCaller, requireCapability, snowflake, type Capability, channelListing, memberPermissions, checkPinList,
+  notAddedMessage, pageCallChannel, pageCaller, requireCapability, snowflake, type Capability, channelListing, memberPermissions, checkPinList,
 } from "./manage.ts";
 import { checkEmojiOptions, checkStickerOptions, emojiId, serverEmoji, serverSticker, type RawEmoji, type RawSticker } from "./expressions.ts";
 import { EVENT_LIMITS, EntityType, STATUS_CODES, checkScheduledEvent, scheduledEvent, type CheckedEvent, type RawScheduledEvent } from "./scheduled-events.ts";
@@ -2392,10 +2392,11 @@ export class DiscordBotHost implements DiscordHost {
    * Anyone else, another server, and every other event keep both checks.
    */
   async memberPermissions(guild: Snowflake, user: Snowflake, channel: Snowflake | null): Promise<CommandPermission[] | null> {
-    if (!pageCaller(this.#event, guild, user)) {
-      requireCapability(this.#capabilities, ["roles", "moderation"], "memberPermissions");
-      await this.requirePublicCapability(["roles", "moderation"], guild);
-    }
+    // A page call's own caller in its own server needs no flag. With another channel than the call's, the read goes
+    // past what an interaction gives (the presser's permissions in its channel), so a public link's consent still holds.
+    const own = pageCaller(this.#event, guild, user);
+    if (!own) requireCapability(this.#capabilities, ["roles", "moderation"], "memberPermissions");
+    if (!own || !pageCallChannel(this.#event, channel)) await this.requirePublicCapability(["roles", "moderation"], guild);
     const where = await this.#guild(guild);
     const member = snowflake(user, "user");
     const target = channel === null || channel === undefined ? null : snowflake(channel, "channel");

@@ -98,6 +98,18 @@ test("memberPermissions in a preview's page call: its own caller in its own serv
   await assert.rejects(new RecordingDiscordHost({ ...event, user: { id: ALEX, name: "Alex" } }, { labels, people }).memberPermissions(GUILD, ALEX, null), flag, "a message from the same person");
 });
 
+test("memberPermissions, a preview page call's own caller with a channel: none, the call's own (an Activity's) or another, with no flag, as live in a server with no public link", async () => {
+  const page = (channel: string | null) => pageEvent(
+    { bot: "b1", op: "data", name: "probe_list", args: {}, callId: "preview-page-call-2" },
+    { user: { id: ALEX, name: "Alex" }, rights: "member", guild: { id: GUILD, name: "Test server" }, surface: channel ? "activity" : "web", channel, instance: channel ? "activity-1" : null, preview: true },
+  );
+  for (const call of [null, GENERAL]) {
+    const alex = new RecordingDiscordHost(page(call), { labels, people, owner: ANA });
+    for (const channel of [null, GENERAL, TRY]) assert.deepEqual(await alex.memberPermissions(GUILD, ALEX, channel), [...PREVIEW_EVERYONE], `call in ${call}, read in ${channel}`);
+    await assert.rejects(alex.memberPermissions(GUILD, ANA, GENERAL), refused(/memberPermissions needs `roles: true` or `moderation: true`/), "someone else, in a channel");
+  }
+});
+
 test("memberPermissions in Alex's and Sam's events: the person still owns the server, Alex and Sam are ordinary members", async () => {
   // As the dispatcher builds a preview host for a request `as: "alex"` (request.owner: the person; people: Alex and Sam), the
   // event's user is Alex, so the people's first is Alex: a bot that skips staff (moderation's scam check) must not find him an admin.

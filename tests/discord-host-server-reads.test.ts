@@ -246,6 +246,28 @@ test("memberPermissions in a page call: its own caller in its own server with no
   await assert.rejects(host({ moderation: true }, messageEvent(), { publicConsent: consent }).memberPermissions(GUILD, ANA, null), refused(/This server hasn't allowed guard/));
 });
 
+test("memberPermissions, the caller's own read in a page call with a channel: the call's own channel as with none; any other channel still passes a public link's consent, with no flag needed", async () => {
+  const page = (channel: string | null = null) => pageEvent(
+    { bot: "guard1", op: "data", name: "probe_list", args: {}, callId: "host-page-call-2" },
+    { user: { id: ANA, name: "Ana" }, rights: "member", guild: { id: GUILD, name: "Cafe" }, surface: channel ? "activity" : "web", channel, instance: channel ? "activity-1" : null, preview: false },
+  );
+  const allowedNone = { name: "guard", url: null, servers: new Map([[GUILD, 0n]]), capabilities: new Map([[GUILD, new Set<string>()]]) };
+  const asAna = ["view", "send", "history", "kick", "ban", "timeout"];
+  // A server reached by a public link that allowed neither: none, or the Activity's own channel, as an interaction gives.
+  assert.deepEqual(await host({}, page(), { publicConsent: allowedNone }).memberPermissions(GUILD, ANA, null), asAna);
+  assert.deepEqual(await host({}, page(BOUND), { publicConsent: allowedNone }).memberPermissions(GUILD, ANA, BOUND), asAna, "the call's own channel");
+  // Another channel: refused there, before Discord is asked, with or without a flag.
+  fake.requests.length = 0;
+  await assert.rejects(host({}, page(), { publicConsent: allowedNone }).memberPermissions(GUILD, ANA, SECRET), refused(/This server hasn't allowed guard/));
+  await assert.rejects(host({}, page(BOUND), { publicConsent: allowedNone }).memberPermissions(GUILD, ANA, SECRET), refused(/This server hasn't allowed guard/), "a channel but the Activity's");
+  await assert.rejects(host({ moderation: true }, page(), { publicConsent: allowedNone }).memberPermissions(GUILD, ANA, SECRET), refused(/This server hasn't allowed guard to ban, kick and time out members/));
+  assert.equal(fake.requests.length, 0, "refused before Discord is asked");
+  // Where the server allowed moderation, or in a server of the owner's own: it passes, and no flag is needed.
+  const allowedModeration = { ...allowedNone, capabilities: new Map([[GUILD, new Set(["moderation"])]]) };
+  assert.ok((await host({ moderation: true }, page(), { publicConsent: allowedModeration }).memberPermissions(GUILD, ANA, SECRET))?.includes("view"));
+  assert.ok((await host({}, page()).memberPermissions(GUILD, ANA, SECRET))?.includes("view"), "no public link");
+});
+
 test("leaveServer: one of the bot's servers, through the node's leave (its app leaves, or the bot alone is removed); left false where it isn't", async () => {
   const left: string[][] = [];
   const logs: string[] = [];
