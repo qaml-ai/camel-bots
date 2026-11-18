@@ -397,5 +397,29 @@ test("the settings forms check the money and ranges, save a toggle and clear an 
   assert.equal(wallet.casino, undefined);
 });
 
-// A picked channel of another server, or of the wrong kind, never reaches the method: camel's page plumbing refuses
-// it first (templates-economy-page.test.ts, "the web picker …"), and core.checkSettingIn will check it again here.
+// A picked channel is this server's and of the setting's kind (core.checkSettingIn), even sent without the web picker
+// (templates-economy-page.test.ts, "the web picker …", checks it there first).
+const LOG_TAKES = "Log channel: a channel of this server that the bot can see (text), or none.";
+const NO_COINS_TAKES = "No-coin channels: up to 25 channels of this server that the bot can see.";
+for (const [where, args, words] of [
+  ["the log channel refuses a channel of guild B", { economy_logChannel: IDS.otherGeneral }, LOG_TAKES],
+  ["the log channel refuses a voice channel", { economy_logChannel: IDS.lounge }, LOG_TAKES],
+  ["the channels form refuses guild B's channel beside one of this server's", { form: "channels", economy_logChannel: IDS.levels, economy_requestChannel: IDS.otherGeneral },
+    "Request channel: a channel of this server that the bot can see (text), or none."],
+  ["the no-coin channels refuse a channel of guild B among this server's", { economy_noCoinChannels: [IDS.general, IDS.otherGeneral] }, NO_COINS_TAKES],
+] as const) test(`${where}, and nothing is saved`, options, async () => {
+  const { rig } = await start();
+  const run = await refuses(rig, "settings", args, words);
+  assert.ok(run.calls.filter(c => c.method === "listChannels").length <= 2, run.calls.map(c => c.method).join(", "));
+});
+
+test("a channel of this server saves after one read of the server's channels, and one left empty is cleared with no read of its own", options, async () => {
+  const { rig } = await start();
+  // After camel's own read of the presser's permissions (memberPermissions, the gate's).
+  const saved = await method(rig, "settings", { economy_logChannel: IDS.general });
+  assert.deepEqual(saved.calls.map(c => c.method), ["memberPermissions", "listChannels"]);
+  const cleared = await method(rig, "settings", { form: "channels", economy_requestChannel: IDS.spam });
+  assert.deepEqual(cleared.calls.map(c => c.method), ["memberPermissions", "listChannels"]);
+  const stored = rig.query<{ value: string }>("select value from core_settings where guild = ? and module = 'economy'", A)[0]!;
+  assert.deepEqual([JSON.parse(stored.value).logChannel, JSON.parse(stored.value).requestChannel], [null, IDS.spam]);
+});

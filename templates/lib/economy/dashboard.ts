@@ -635,8 +635,8 @@ const FORMS: Readonly<Record<string, readonly Shown[]>> = { channels: ["logChann
 
 /**
  * What /settings does with the values the page sent: each checked by /settings' own checks (core.checkSetting, and the
- * money's name and emoji as /coins manage checks them), then core.setSetting for each. A picked channel is this
- * server's, of the kind its Field takes: camel checks a picker's value before the method runs. Economy has no
+ * money's name and emoji as /coins manage checks them; a channel with core.checkSettingIn, which also reads that it is
+ * this server's and of the setting's kind, as Discord's picker offers), then core.setSetting for each. Economy has no
  * settingsChanged, so nothing is called after. A value that doesn't fit refuses the whole save, in /settings' words.
  */
 async function settings(args: Args, who: PageCaller, ctx: Ctx, core: EconomyCore) {
@@ -652,7 +652,9 @@ async function settings(args: Args, who: PageCaller, ctx: Ctx, core: EconomyCore
     }
     if (key === "currencyEmoji" && (typeof sent !== "string" || !EMOJI.test(sent.trim()))) who.refuse(PAGE.notEmoji);
     if (key === "currencyEmoji") value = (sent as string).trim();
-    const checked = core.checkSetting(key, value);
+    // A channel is also checked to be this server's, of the kind the setting takes (one read of its channels).
+    const picked = SETTINGS_KINDS[key] === "channel" || SETTINGS_KINDS[key] === "channels";
+    const checked = picked ? await core.checkSettingIn(guild, key, value) : core.checkSetting(key, value);
     if (!checked.ok) who.refuse(pageWords(checked.words));
     changes.push([key, checked.value]);
   }
