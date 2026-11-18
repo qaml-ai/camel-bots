@@ -110,16 +110,16 @@ export function compareGroups(who: Who, kind: KindInfo): Group[] {
     {
       label: "Safety limits",
       icon: <ShieldAlert aria-hidden className="size-3.5 text-warning" />,
-      note: translateText("Every bot on Camel's app shares {camelBot}, so one spammy bot could get them all blocked by Discord. These limits stop that. If Discord ever blocks {camelBot}'s DMs, DMs pause for every Camel bot until we fix it. Your own app has none of this.", { camelBot }),
+      note: translateText("Every bot on Camel's app shares {camelBot}, so one spammy bot could get them all blocked by Discord. These limits stop that. If Discord ever blocks {camelBot}'s DMs, DMs pause for every Camel bot until we fix it. Your own app has none of these limits.", { camelBot }),
       rows: [
         {
           label: "Who it can DM",
-          camel: [null, translateText("You, the server's owner, and people who used it in the last {days} days. No welcome DMs. Using it means a command, a button, a reply to it or a DM to it. Starting a message with its name doesn't count.", { days: rules.dmUsedWithinDays })],
+          camel: [null, translateText("You, the server's owner, and people who used it in the last {days} days. No welcome DMs. Using it means a command, a button or form, an @mention, a reply, a reaction or a DM to it. Starting a message with its name doesn't count.", { days: rules.dmUsedWithinDays })],
           own: [null, "Anyone in its servers"],
         },
         {
           label: "How many DMs",
-          camel: [null, translateText("{perHour} an hour, {perDay} a day. All your bots together: {ownerHour} an hour, {ownerDay} a day. DMs to you, and replies in DMs people start, don't count.", { perHour: rules.dmPerHour, perDay: rules.dmPerDay, ownerHour: rules.ownerDmPerHour, ownerDay: rules.ownerDmPerDay })],
+          camel: [null, translateText("{perHour} an hour, {perDay} a day. All your bots together: {ownerHour} an hour, {ownerDay} a day. All Camel bots together: {allHour} an hour. DMs to you, and replies in DMs people start, don't count.", { perHour: rules.dmPerHour, perDay: rules.dmPerDay, ownerHour: rules.ownerDmPerHour, ownerDay: rules.ownerDmPerDay, allHour: rules.allDmsPerHour })],
           own: [null, "No extra limit"],
         },
         { label: "Server invites in DMs", camel: [null, "Only in DMs to you. Post them in a channel instead."], own: [null, "Allowed"], short: true },
@@ -136,7 +136,7 @@ export function compareGroups(who: Who, kind: KindInfo): Group[] {
       rows: [
         {
           label: "Name and picture",
-          camel: [<MiniAuthor own={false} who={who} />, "Its own in your servers. If another Camel bot with its own name and picture got to a server first, Camel bots there show that one's instead."],
+          camel: [<MiniAuthor own={false} who={who} />, "Its own in your servers. Where another Camel bot with its own name and picture got there first, its profile and command replies show that bot's. Its messages still show its own."],
           own: [<MiniAuthor own who={who} />, "Its own, everywhere."],
         },
         {

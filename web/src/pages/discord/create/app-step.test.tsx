@@ -34,7 +34,7 @@ it("each card shows its headline, then picture, command and DM facts, then its l
       "Its own name and picture in your servers",
       "Commands look like", "/brainy trivia",
       "Shows as Camel Test in DMs",
-      "Safety limits", "No welcome DMs. Only DMs you and people who use it.", `Up to ${rules.kickBanPerHour} kicks or bans an hour`,
+      "Safety limits", "No welcome DMs. Only DMs you, server owners and people who use it.", `Up to ${rules.kickBanPerHour} kicks or bans an hour`,
     ],
     [
       "Your own app", "Fully yours, with no extra limits.",
@@ -79,8 +79,8 @@ it("the four safety rows explain the rules using the same limits as the server",
   const [, safety] = compareGroups(who, KINDS.trivia);
   expect(safety.note).toContain("If Discord ever blocks camelBot's DMs, DMs pause for every Camel bot until we fix it.");
   expect(safety.rows.map(row => [row.camel, row.own])).toEqual([
-    [[null, `You, the server's owner, and people who used it in the last ${rules.dmUsedWithinDays} days. No welcome DMs. Using it means a command, a button, a reply to it or a DM to it. Starting a message with its name doesn't count.`], [null, "Anyone in its servers"]],
-    [[null, `${rules.dmPerHour} an hour, ${rules.dmPerDay} a day. All your bots together: ${rules.ownerDmPerHour} an hour, ${rules.ownerDmPerDay} a day. DMs to you, and replies in DMs people start, don't count.`], [null, "No extra limit"]],
+    [[null, `You, the server's owner, and people who used it in the last ${rules.dmUsedWithinDays} days. No welcome DMs. Using it means a command, a button or form, an @mention, a reply, a reaction or a DM to it. Starting a message with its name doesn't count.`], [null, "Anyone in its servers"]],
+    [[null, `${rules.dmPerHour} an hour, ${rules.dmPerDay} a day. All your bots together: ${rules.ownerDmPerHour} an hour, ${rules.ownerDmPerDay} a day. All Camel bots together: ${rules.allDmsPerHour} an hour. DMs to you, and replies in DMs people start, don't count.`], [null, "No extra limit"]],
     [[null, "Only in DMs to you. Post them in a channel instead."], [null, "Allowed"]],
     [[null, `Up to ${rules.kickBanPerHour} an hour and ${rules.kickBanPerDay} a day, across all its servers`], [null, "No extra limit"]],
   ]);

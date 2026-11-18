@@ -177,7 +177,7 @@ test("Camel's card shows an amber safety box below its facts and the own-app car
   await expect(box.getByText("Safety limits", { exact: true })).toBeVisible();
   await expect(box.locator("svg")).toHaveClass(/\btext-warning\b/);
   await expect(box.getByRole("listitem")).toHaveText([
-    "No welcome DMs. Only DMs you and people who use it.",
+    "No welcome DMs. Only DMs you, server owners and people who use it.",
     "Up to 10 kicks or bans an hour",
   ]);
   const lastFact = (await camel.getByText("Shows as camelBot in DMs").boundingBox())!;
@@ -207,11 +207,11 @@ test("See every difference shows setup and safety first, keeps the headers in vi
   await expect(safety).toContainText("If Discord ever blocks camelBot's DMs, DMs pause for every Camel bot until we fix it.");
   const cells = (name: string) => safety.getByRole("group", { name, exact: true }).locator("p");
   await expect(cells("Who it can DM")).toHaveText([
-    "You, the server's owner, and people who used it in the last 7 days. No welcome DMs. Using it means a command, a button, a reply to it or a DM to it. Starting a message with its name doesn't count.",
+    "You, the server's owner, and people who used it in the last 7 days. No welcome DMs. Using it means a command, a button or form, an @mention, a reply, a reaction or a DM to it. Starting a message with its name doesn't count.",
     "Anyone in its servers",
   ]);
   await expect(cells("How many DMs")).toHaveText([
-    "20 an hour, 100 a day. All your bots together: 40 an hour, 200 a day. DMs to you, and replies in DMs people start, don't count.",
+    "20 an hour, 100 a day. All your bots together: 40 an hour, 200 a day. All Camel bots together: 200 an hour. DMs to you, and replies in DMs people start, don't count.",
     "No extra limit",
   ]);
   await expect(cells("Server invites in DMs")).toHaveText(["Only in DMs to you. Post them in a channel instead.", "Allowed"]);
@@ -227,7 +227,7 @@ test("See every difference shows setup and safety first, keeps the headers in vi
   ]);
   const appearance = dialog.getByRole("region", { name: "How it shows up" });
   await expect(appearance.getByRole("group", { name: "Name and picture" })).toContainText(
-    "If another Camel bot with its own name and picture got to a server first, Camel bots there show that one's instead.",
+    "Where another Camel bot with its own name and picture got there first, its profile and command replies show that bot's. Its messages still show its own.",
   );
   await expect(appearance.getByRole("group", { name: "In DMs" })).toContainText("DMs show camelBot, with your bot's name on each message.");
   const usage = dialog.getByRole("region", { name: "How people use it" });

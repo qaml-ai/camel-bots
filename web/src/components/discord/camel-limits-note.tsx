@@ -12,7 +12,7 @@ export function CamelLimitsNote({ className }: { className?: string }) {
   return (
     <span data-slot="camel-limits" className={cn("flex items-start gap-1.5 text-[12px] leading-[1.3] text-muted-foreground/85", className)}>
       <Info aria-hidden className="mt-px size-3.5 flex-none" />
-      <span>{t("No welcome DMs. Only DMs you and people who use it. Up to {perHour} kicks or bans an hour.", { perHour: CAMEL_APP_RULES.kickBanPerHour })}</span>
+      <span>{t("No welcome DMs. Only DMs you, server owners and people who use it. Up to {perHour} kicks or bans an hour.", { perHour: CAMEL_APP_RULES.kickBanPerHour })}</span>
     </span>
   );
 }

@@ -123,7 +123,7 @@ export function AppCards({ app, onApp, name, appName, camelName, command, connec
       catch: (
         <Catch icon={ShieldAlert} title={<T source={"Safety limits"} />} tone="limit">
           <ul data-slot="camel-limits" className="grid list-disc pl-3.5 text-[13px] leading-[1.45] text-muted-foreground marker:text-warning">
-            <li><T source={"No welcome DMs. Only DMs you and people who use it."} /></li>
+            <li><T source={"No welcome DMs. Only DMs you, server owners and people who use it."} /></li>
             <li>{t("Up to {kicks} kicks or bans an hour", { kicks: CAMEL_APP_RULES.kickBanPerHour })}</li>
           </ul>
         </Catch>

@@ -1034,7 +1034,7 @@ test("Switch app back to Camel's app: it keeps its name, and its old app is free
   await expect(dialog.getByRole("radio", { name: /^Juniper/ })).toBeFocused();
   await expect(dialog.getByRole("radio", { name: /^Camel's app/ })).toContainText("Custom name and picture in your servers. Commands like /juniper welcome.");
   // Only Camel's row has the quiet limits note.
-  await expect(dialog.getByRole("radio", { name: /^Camel's app/ }).locator("[data-slot=camel-limits]")).toHaveText("No welcome DMs. Only DMs you and people who use it. Up to 10 kicks or bans an hour.");
+  await expect(dialog.getByRole("radio", { name: /^Camel's app/ }).locator("[data-slot=camel-limits]")).toHaveText("No welcome DMs. Only DMs you, server owners and people who use it. Up to 10 kicks or bans an hour.");
   await expect(dialog.locator("[data-slot=camel-limits]")).toHaveCount(1);
   await dialog.getByRole("radio", { name: /^Camel's app/ }).click();
   await dialog.getByRole("button", { name: "Continue" }).click();
