@@ -48,6 +48,15 @@ export const PAGE = {
   someone: "Member",
   /** The Saved rolls tab's first line, with the commands as this bot has them. */
   help: (roll: string, list: string) => `Players roll a saved roll by typing its name, like ${roll} fireball, or by picking it from ${list}.`,
+  /** Under the natural 20s tile, while it counts any: who rolled the last one, and how long ago (`ago`). */
+  lastTwenty: (name: string, ago: string) => `${name} rolled the last one ${ago}.`,
+  ago: (ms: number) => {
+    const unit = (count: number, word: string) => `${count} ${word}${count === 1 ? "" : "s"} ago`;
+    if (ms < 60_000) return "just now";
+    if (ms < 3_600_000) return unit(Math.floor(ms / 60_000), "minute");
+    if (ms < 86_400_000) return unit(Math.floor(ms / 3_600_000), "hour");
+    return unit(Math.floor(ms / 86_400_000), "day");
+  },
   /** The chart's days, under its "this month" title: "12" (a month's name too was cut short past the 9th). */
   day: (day: number) => String(day),
 

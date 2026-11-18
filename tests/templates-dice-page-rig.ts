@@ -18,7 +18,7 @@ export const NOTHING = { ...EMPTY, saved_rows: [], help_line: HELP };
 /** Each list with nothing in it. */
 export const NO_ROLLS = { rows: [], total: 0 };
 export const NO_PLAYERS = { rows: [], total: 0 };
-export type Overview = { week: number; n20: number; n1: number; saved_count: number; help_line?: string;
+export type Overview = { week: number; n20: number; n1: number; saved_count: number; help_line?: string; history?: number; n20_line?: string;
   saved: Array<{ name: string; dice: string; note?: string }>; days: Array<{ id: string; day: string; other: number; n20: number; n1: number }> };
 export type RollRow = { id: string; name: string; avatar: string; at: number; what: string; tag?: string; tone?: string };
 export type PersonRow = { id: string; name: string; avatar: string; rolls: number; n20: number; n1: number; last: number };

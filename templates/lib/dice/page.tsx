@@ -4,7 +4,7 @@ export default (
   <Page title="Dice" access="guildAdmin" refresh="live" order={32}>
     <Section columns={4}>
       <Stat label="Rolls in the last 7 days" value={bot.data("dice_overview").week} format="number" />
-      <Stat label="Natural 20s in the last 7 days" value={bot.data("dice_overview").n20} format="number" />
+      <Stat label="Natural 20s in the last 7 days" value={bot.data("dice_overview").n20} format="number" hint={bot.data("dice_overview").n20_line} />
       <Stat label="Natural 1s in the last 7 days" value={bot.data("dice_overview").n1} format="number" />
       <Stat label="Saved rolls" value={bot.data("dice_overview").saved_count} format="number" unit="of 25" />
     </Section>

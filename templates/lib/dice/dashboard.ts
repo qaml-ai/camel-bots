@@ -55,6 +55,8 @@ async function overview(_args: Args, who: PageCaller, ctx: Ctx, core: Core) {
   // `history`: how many rolls and coin flips were kept since the last clear (shows Clear roll history), left out at 0.
   return { week, n20, n1, saved_count: saved.length, saved: rows, saved_rows: rows.map(row => ({ id: row.name, ...row })), days,
     ...(stats.n ? { history: stats.n } : {}),
+    // While the tile counts a natural 20, the last one was in its 7 days: who and when, under it.
+    ...(n20 > 0 && stats.l20 ? { n20_line: PAGE.lastTwenty(stats.l20.n || PAGE.someone, PAGE.ago(Math.max(0, now - stats.l20.at))) } : {}),
     help_line: PAGE.help(`/${core.command("roll", "fun")}`, `/${core.command("rolls", "fun")}`) };
 }
 
@@ -137,7 +139,7 @@ export const dashboardUi: ModuleUi = {
     overview: { needs, run: overview, empty: { week: 0, n20: 0, n1: 0, saved_count: 0, saved: [], days: [] },
       output: object({ ...fields(integer, "week n20 n1 saved_count history"), saved: list(object(fields(string, "name dice note"), ["name", "dice"])),
         saved_rows: list(object(fields(string, "id name dice note"), ["id", "name", "dice"])),
-        days: list(object({ ...fields(string, "id day"), ...fields(integer, "other n20 n1") })), help_line: string }, ["week", "n20", "n1", "saved_count", "saved", "days"]) },
+        days: list(object({ ...fields(string, "id day"), ...fields(integer, "other n20 n1") })), ...fields(string, "help_line n20_line") }, ["week", "n20", "n1", "saved_count", "saved", "days"]) },
     rolls: { needs, run: rolls, empty: emptyList, input: object({ ...paging, show: oneOf("all", "n20", "n1", "coin") }, []),
       output: listOutput(object({ ...fields(string, "id name avatar what tag"), at: number, tone: oneOf("success", "warning") }, ["id", "name", "avatar", "at", "what"])) },
     people: { needs, run: people, empty: emptyList, input: object(paging, []),

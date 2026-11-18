@@ -26,8 +26,8 @@ servers apart. Each value is small, because every event's changed rows go to the
 - `dice:log:<guild>:<0..8>`: the history, 9 keys of 25 entries (225 kept, the page shows the newest 200):
   `{ i, u, n, at }` (sequence, user id, display name, time) and either `{ x, t, s?, f? }` (notation, total, saved name,
   natural 20 or 1) or `{ c: "h" | "t" }` for a coin flip. Picks are never kept (they hold typed text).
-- `dice:stats:<guild>`: `{ n, month, days }`: how many were logged, the month of the last, and per local day (40 days)
-  `{ r, n20, n1, c }`.
+- `dice:stats:<guild>`: `{ n, month, days, l20? }`: how many were logged, the month of the last, per local day (40
+  days) `{ r, n20, n1, c }`, and who rolled the last natural 20 and when (`{ n, at }`).
 - `dice:people:<guild>:<YYYY-MM>:<0..15>`: this month's players, 16 keys of 20 (`{ n, a?, r, n20, n1, last }` by user
   id). Past 20 in a key the least recent is dropped, so a server with more than about 320 players this month shows the
   most recent ones. A new month's first roll deletes the old month's keys.
@@ -62,7 +62,8 @@ Data (read only; a field that doesn't apply is left out, never null):
 - `dice_overview`: no args. `week n20 n1` (the last 7 local days), `saved_count`, `saved` (`[{ name, dice, note? }]`,
   the Form's default), `saved_rows` (the same with `id`, the Table's), `days` (`[{ id, day, other, n20, n1 }]` for this
   month's days so far, `day` the day's number, `[]` when none had a roll), `help_line`, `history` (rolls and coin flips
-  kept since the last clear; left out at 0, which hides Clear roll history).
+  kept since the last clear; left out at 0, which hides Clear roll history), `n20_line` (who rolled the last natural 20
+  and how long ago, under the natural 20s tile while it counts any; from the stats key's `l20`).
 - `dice_rolls`: `q` (a name, a saved roll's name or a notation), `show` (all, n20, n1, coin), `page`, `limit` (25, 50
   at most). `rows` (`id name avatar at what tag? tone?`; `what` is Discord markdown, a saved name escaped) and `total`.
 - `dice_people`: `q` (a name), `page`, `limit`. `rows` (`id name avatar rolls n20 n1 last`) and `total`.

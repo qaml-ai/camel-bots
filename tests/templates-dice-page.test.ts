@@ -86,7 +86,13 @@ test("the seeded server: exact week and month counts, saved order, history pages
     const sum = (key: "r" | "n20" | "n1") => [...dates].reduce((n, date) => n + (seed.days[date]?.[key] ?? 0), 0);
     assert.deepEqual([overview.week, overview.n20, overview.n1], [sum("r"), sum("n20"), sum("n1")]);
     // What Clear roll history would delete: every entry kept since the last clear (it shows the button).
-    assert.equal((overview as Overview & { history?: number }).history, seed.entries.length);
+    assert.equal(overview.history, seed.entries.length);
+    // Under the natural 20s tile while it counts any: the seed's last natural 20, by whom and how long ago.
+    const lastTwenty = seed.entries.filter(entry => "x" in entry && entry.f === 20).at(-1);
+    if (overview.n20 > 0) {
+      assert.ok(lastTwenty);
+      assert.match(overview.n20_line ?? "", new RegExp(`^${lastTwenty.n} rolled the last one (just now|\\d+ (minute|hour|day)s? ago)\\.$`));
+    } else assert.equal(overview.n20_line, undefined);
     assert.equal(overview.saved_count, 25);
     assert.deepEqual(overview.saved, seed.saved.map(({ name, dice, note }) => ({ name, dice, ...(note ? { note } : {}) })));
     // The Table's rows: the same rolls in the same order, each with its name as id.
@@ -151,7 +157,10 @@ test("live rolls and coin flips have the same totals and natural faces on Discor
       }
       assert.deepEqual([row.tag, row.tone], text.endsWith(COPY.natural20) ? ["Natural 20", "success"] : text.endsWith(COPY.natural1) ? ["Natural 1", "warning"] : [undefined, undefined]);
     }
-    assert.equal((await read<Overview>(rig, "overview")).week, 21);
+    const overview = await read<Overview>(rig, "overview");
+    assert.equal(overview.week, 21);
+    // A natural 20 among them: the tile says Ada rolled the last one, a moment ago.
+    assert.equal(overview.n20_line, replies.some(text => text.endsWith(COPY.natural20)) ? "Ada rolled the last one just now." : undefined);
   } finally { rig.close(); }
 });
 
@@ -167,6 +176,19 @@ test("every compiled fetch previews for owner and manager; camel turns a member 
     }
     assert.deepEqual(page.data.map(fetch => fetch.name), DATA.map(name => `dice_${name}`));
   } finally { rig.close(); }
+});
+
+test("the help line names the commands as the bot has them: /roll and /rolls alone, /fun roll and /fun rolls in the games combo", options, async () => {
+  const alone = await diceRig(undefined, undefined, pool), games = await diceRig(["games"], undefined, pool);
+  try {
+    for (const rig of [alone, games]) ok(await rig.command("fun pick", { options: "tea, coffee" }));
+    assert.equal((await read<Overview>(alone, "overview")).help_line, HELP);
+    assert.equal((await read<Overview>(games, "overview")).help_line,
+      "Players roll a saved roll by typing its name, like /fun roll fireball, or by picking it from /fun rolls.");
+    // Each is a command the bot has.
+    assert.ok((alone.version.manifest.commands ?? []).some(command => command.name === "rolls" && !command.group));
+    assert.ok((games.version.manifest.commands ?? []).some(command => command.name === "rolls" && command.group === "fun"));
+  } finally { alone.close(); games.close(); }
 });
 
 test("the page's natural tags and big-roll refusal use the cards' words", () => {

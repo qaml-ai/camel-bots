@@ -332,6 +332,20 @@ test("readers tolerate malformed values, memory values are copied, and names, no
   assert.equal(entry.x.length, 60);
 });
 
+test("the last natural 20 is kept in the stats by keepRoll, left out when damaged, and said in plain words", async () => {
+  const kv = memoryKv(), guild = IDS.guildA, at = Date.UTC(2026, 10, 12, 12);
+  await keepRoll(kv, guild, "UTC", { id: IDS.bo, name: "Bo" }, { x: "d20", t: 20, f: 20 }, at);
+  await keepRoll(kv, guild, "UTC", { id: IDS.cy, name: "Cy" }, { x: "d20", t: 7 }, at + 1_000);
+  await keepRoll(kv, guild, "UTC", { id: IDS.cy, name: "Cy" }, { c: "h" }, at + 2_000);
+  assert.deepEqual((await readStats(kv, guild)).l20, { n: "Bo", at });
+  await kv.set(`dice:stats:${guild}`, { ...(await kv.get(`dice:stats:${guild}`) as object), l20: { n: 3 } });
+  const damaged = await readStats(kv, guild);
+  assert.deepEqual([damaged.l20, damaged.n], [undefined, 3]);
+  assert.deepEqual([0, 59_999, 60_000, 7_200_000, 86_400_000, 3 * 86_400_000].map(PAGE.ago),
+    ["just now", "just now", "1 minute ago", "2 hours ago", "1 day ago", "3 days ago"]);
+  assert.equal(PAGE.lastTwenty("Bram", "2 hours ago"), "Bram rolled the last one 2 hours ago.");
+});
+
 test("saved validation gives the first row's problem and preserves metadata only for an unchanged roll", () => {
   const old: SavedRoll[] = [{ name: "fireball", dice: "8d6", note: "Fire", by: IDS.ada, at: 1 }];
   assert.deepEqual(checkSaved([{ name: "FireBall", dice: "8D6", note: " Fire " }], old, IDS.bo, 2), { rolls: old });

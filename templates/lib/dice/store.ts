@@ -15,7 +15,8 @@ const DAY = 86_400_000;
 
 export type SavedRoll = { name: string; dice: string; note?: string; by: string; at: number };
 export type Day = { r: number; n20: number; n1: number; c: number };
-export type Stats = { n: number; month: string; days: Record<string, Day> };
+/** `l20`: who rolled the last natural 20 and when (the page's natural 20s tile says it). */
+export type Stats = { n: number; month: string; days: Record<string, Day>; l20?: { n: string; at: number } };
 export type Player = { n: string; a?: string; r: number; n20: number; n1: number; last: number };
 export type RollEntry = { x: string; t: number; s?: string; f?: 20 | 1 };
 export type CoinEntry = { c: "h" | "t" };
@@ -97,7 +98,9 @@ function statsOf(value: unknown): Stats | undefined {
     if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !object(day) || !whole(day.r) || !whole(day.n20) || !whole(day.n1) || !whole(day.c) || day.n20 + day.n1 > day.r) return;
     days[date] = { r: day.r, n20: day.n20, n1: day.n1, c: day.c };
   }
-  return { n: value.n, month: value.month, days };
+  // A damaged last natural 20 is only left out: the counts stand without it.
+  const l20 = object(value.l20) && typeof value.l20.n === "string" && whole(value.l20.at) ? { n: cleanName(value.l20.n), at: value.l20.at } : undefined;
+  return { n: value.n, month: value.month, days, ...(l20 ? { l20 } : {}) };
 }
 
 export async function readStats(kv: Kv, guild: string): Promise<Stats> {
@@ -189,6 +192,7 @@ export async function keepRoll(kv: Kv, guild: string, zone: string, roller: Roll
   for (const date of Object.keys(stats.days)) if (date < since) delete stats.days[date];
   stats.n++;
   stats.month = month;
+  if (!("c" in entry) && entry.f === 20) stats.l20 = { n: name, at: now };
   await kv.set(key, { rolls: rolls.slice(-CHUNK) });
   await kv.set(`dice:stats:${guild}`, stats);
   if (!("c" in entry)) {
