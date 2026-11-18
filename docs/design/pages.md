@@ -1202,3 +1202,145 @@ bot's own agent keys). The guide still says to check `args`. Each server's own S
 before.
 
 **Rolling back** needs no migration. A rolled-back API lets page handlers reach other servers again.
+
+## 12. Kit 5
+
+Status: built (2026-11-18). The fifth set: a second button on a form, windows opened from windows, live test answers,
+times in a server's zone, a highlighted row, a Discord form preview, picture upload, and slash commands and Discord
+forms a page sets. Section 9's rule for the tree holds unchanged: `v` is 1, every new thing is a new node type or a new
+optional prop holding a value shape that exists, and a page that uses nothing new compiles to the same bytes as before.
+`PAGE_KIT` is 5; the compiler writes `kit: 5` only when a page uses something below, and a kit 4 page still says
+`kit: 4`. Fixtures are in `tests/fixtures/pages/kit5/`.
+
+What led here: kit 4's probe (the same eight editing dashboards) scored 6.25 out of 10. Its critic ranked what was
+missing: a second action on a form ("Save and post", "Send a test"), picture upload (Discord's copied links stop
+working in about a day), a window opened from a window (a ticket panel, its categories, their questions), and commands
+and forms the page defines (`/rules` made on the page; ticket questions as a Discord form). The founder asked for those
+four (2026-11-12). The lead added six small parts and a renderer fault list.
+
+### The new parts
+
+| Part | Props | What it is, and what an old tab does |
+| --- | --- | --- |
+| `Submit` | `action`, `label` (fixed words, 1 to 40), `confirm?` (a sentence), `keep` (bare) | A Form's second button, directly in the Form, at most 2. Its method gets exactly what the Form's own action gets. After it works the form resets as after Save, unless `keep` (a test). The buttons sit at the form's end: Submits in grey in source order, the Form's own button last in blurple. One call at a time per Form; Enter and the unsaved bar's "Save changes" send the Form's own action. Old tab: nothing; the Form's own button works. |
+| `Modal` | `of: V`, `live` (bare) | A `Modal` (the manifest's form shape) drawn as Discord draws a form: title, labelled fields, text in Discord markdown (mentions as pills with no names), Cancel and Submit that do nothing. Inside a Form with `live` it follows the typing, as `<Message live>`. Outside a Form its `of` reads a Window's row or a fetch another part already reads, so an old tab never fetches for it (`modal_source`, `modal_fetch`). Old tab: nothing. |
+
+### The new props
+
+| On | Prop | What it does, and what an old tab does |
+| --- | --- | --- |
+| List, Table inside a Window | `opens` | Opens another Window over this one. Written `opens`, stored as `opensOver` (an old tab honours `opens` in a Window and would replace the window, losing its edits; it ignores `opensOver`, so its rows don't open). The inner Window is still a Page child and counts in the 8. A Window opened from a Window can't open a third (`inner_window_opens`), which also rules out cycles. The inner Window's `row` is the inner list's row; the outer row is out of scope, so what it needs comes through the inner list's rows. Its window has a back arrow ("Back to Panel"); Escape, the cross, an outside press and a phone's back close only the top window, and the outer keeps its edits. |
+| `Field` | `type="picture"` | A picture this server uploaded (see "Pictures"). The method gets `pic_…`. Refused on member methods (`picker_access`). Old tab: a text box; the server refuses what it sends. |
+| `Field` | `zone` from data or the row | As kit 4's `zone`, from a fetch the Form already reads or a Window's row (`zone_fetch`). An unknown name falls back to the viewer's zone. |
+| `Text`, `Stat`, Table column | `zone` | Shows a `date`, `datetime` or `relative` time in that zone; a column names the zone after its label. A column's zone is stored on the Table as `columnZones: {args: {<index>: V}}`, so column literals keep their old bytes. Old tab: the viewer's zone. |
+| `Text`, `Tag` in a Form | `live` | Re-reads its own words with the form's values, as a live Message (a test answer: "This message matches Rule 2"). A Form's live parts read at most 2 fetches between them, with one live Message and one live Modal at most (`live_fetches`). Only a part's own words are live: a live Message's `time` and `when` are not. Old tab: nothing. |
+| `Text` in a Form | | A Form may hold Text (fixed words or `config`). Old tab: not drawn. |
+| `Text` and live parts in a Form | `showIf` | As a Field's: shows only while an earlier Field matches. Display only. |
+| `Button`, `Switch` | `disabled={!row.x}` | Stored as `disabledUnless`. Old tab: not disabled; the method checks. |
+| `List`, `Table` | `highlight="isMe"` | Names a field of the row; rows where it is true are tinted (the viewer's own row on a leaderboard). Old tab: no tint. |
+
+### Rules the server keeps
+
+- **A Form offers its fields to every action in it.** `methodFields` takes a Form's actions (its `action` and its
+  Submits') and records every Field and FieldList cell under each, so a Submit's method gets the same picker, colour,
+  emoji, picture, chip and row checks, hidden-field dropping and member refusals as the Form's own. The one-kind-of-
+  caller rule passes a Submit in a Form that holds the list and still refuses a Button. A live fetch is checked with its
+  Form's own action only, so a viewer who can't call a Submit still gets previews.
+- **Name paths stay linear.** An opener inside a Window counts once, not once per opener of its Window: a List's `of`
+  is always `bot.data(…)`, so the inner prefix doesn't depend on the outer row. The 64-field cap holds. preview_ui runs a
+  third pass for windows opened from windows, with the first row of the inner list.
+- **FieldList stays at 25 rows.** Kit 5 first allowed 50; an old tab keeps the first 25 and saves them, so the rest
+  would be deleted without a word.
+
+### Pictures
+
+Approved by the founder ("Yes, as recommended", 2026-11-12), then simplified ("a little complicated": no PhotoDNA, no
+block list, no daily cap, no node cache). The design and its reasons: the kit 5 notes, `upload-design.md`.
+
+- **No public address.** A picture the bot posts goes to Discord as a file (`attachment://`), so Discord keeps its own
+  copy and scans it as any attachment. On a dashboard it shows through a 10-minute presigned link on the bucket's own
+  Amazon host, made only for the bot's owner, its editors and that server's managers (`pictureHost` in the page view;
+  the renderer loads links from that host only). Our copies are private.
+- **Storage.** A private, unversioned bucket (`PAGES_PICTURE_BUCKET`, `camel-bots-pictures-<account>`, Terraform in
+  `infra/terraform/s3.tf`, applied by the operator), so a removed picture is gone at once. Rows in `page_pictures`
+  (bot, server, uploader, size, sha256, the moderation answer).
+- **Redrawn, always.** The browser shrinks a picture to 2,048 px first. The server takes at most 10 MB, sniffs PNG,
+  JPEG, WebP or GIF, and redraws it with sharp in a separate worker process (one at a time per node, a queue of 4, 10 s,
+  restarted on a crash), from pixels only: a GIF's first frame, rotated by EXIF, every bit of metadata dropped, at most
+  2,048 px and 2 MB, as JPEG, or PNG when it has see-through parts.
+- **Checked.** camelRun's image moderation (qaml-ai/run#867) with a 5-second deadline. Refused when `sexual` is flagged
+  or scores 0.2 or more (`PICTURE_SEXUAL_MAX`), well under OpenAI's own line: OpenAI's `sexual/minors` is a text-only
+  category and isn't run on pictures, so it is never read as checked. This is content moderation, not matching against
+  known abuse images. Any error, timeout, 404, 429 or unexpected answer refuses the upload ("Couldn't check this
+  picture. Try again in a few minutes."). Until camelRun's endpoint is live, every upload is refused this way.
+- **Who.** Managers of that server (including servers that added a public bot by link), the owner and editors who are
+  in it; in a preview, the owner and editors into the test server. Never members.
+- **Limits.** 50 pictures and 100 MB per bot per server (a list to reuse or remove them, "12 of 50"); 30 uploads an
+  hour per person; a bot's pictures in a server go 30 days after it leaves. Each logs `limitHit`.
+- **Posting.** A `pic_…` id where an image URL goes in `send`, `edit`, `reply` or `dm` is attached when it is this bot's
+  and this server's. Another server's, a removed or an unknown one is left out; the message still goes and the activity
+  says why.
+- **Off until ready.** With no bucket, the route answers 503 `pictures_off` and the field says "Picture upload isn't on
+  yet." A Form holding it still saves its other fields.
+- **Takedown.** `scripts/ops.ts pictures <bot|server|user>` lists rows; `scripts/ops.ts picture remove <id> [reason]`
+  deletes the file. Uploads and removals are lines in the bot's change log.
+
+### Commands and forms a page sets
+
+A dashboard action (a `ui.methods` handler whose `call.rights` is owner or manager) can call
+`ctx.discord.setServerCommands([{ name, description, form?, ephemeral? }])` and `ctx.discord.setServerForms({ name:
+Modal })`, always for `call.guild.id`. They replace that server's set: at most 10 of each, no command options, names as
+manifest commands' and never one of them. Elsewhere both throw with words. Miguel reviewed the design (2026-11-12) and
+his five requirements are built in.
+
+- **Stored** per bot and server in `bot_server_commands`, with a revision number from a sequence. Each change is a line
+  in the bot's change log. The row goes when the bot leaves the server.
+- **Registered** through a durable queue (`server_command_syncs`): on Camel's app as subcommands of the bot's own
+  command in that server (`/mochi rules`, an edit, no new command slot), on an own app as that server's guild commands
+  (`/rules`). Every guild-command write takes one Postgres advisory lock per app and server on a pinned connection,
+  released in `finally`; the desired state is read after the lock; a job never overwrites a newer revision.
+  `canonical()`'s comparison applies, so an unchanged set sends nothing.
+- **Lifecycle operations never wait on it.** Release, rollback, move, token change, bind, unbind, delete, join and the
+  own-app audit only queue a sync, and only for servers with page commands. A failure is kept on the row and retried;
+  an app that isn't in the server any more counts as done. One server's page commands can't fail a publish.
+- **The manifest always wins.** A page command with a manifest command's or group's name, or one past Discord's room
+  (25 at the top, 100 in all, 8,000 characters, on the merged list per server), is left out in that server, last ones
+  first, and the row says why. A sync Discord refuses is tried once more without that bot's page commands.
+- **Limits.** 20 changes an hour per bot and server (an unchanged set costs nothing); on own apps 50 new names a day
+  per server; on Camel's app at most 5 creations of `/<bot>` a day per server. Invisible characters are stripped before
+  the checks, and control characters are refused.
+- **Routing.** Forms are read stored-first (`stored[guild][name] ?? manifest.modals[name]`) through a 10-second
+  per-node cache of commands and forms only; rights are never cached. A stored form's custom id carries the revision,
+  so a form replaced while it was open is refused ("This form changed while it was open. Open it again."). A form a
+  command opens can't be removed until the command changes.
+- **Camel's app's rules (#819) apply unchanged.** A page command or form used by someone counts as using the bot
+  (`bot_choosers`, written at dispatch); a stale-form refusal doesn't. A handler run from a page command gets the same
+  DM, invite and kick refusals as any.
+
+### Renderer fixes
+
+No tree change, every kit's pages: a window's footer holds its single Form's buttons (right, primary last; other
+Buttons on the left); the actions column stays pinned at 390 while it takes a third of the table or less; short tables
+on phones wrap; FieldList cells are sized by their Fields' `max`, so short fields share a line; a closed filter shows
+its choice; facts in a window line up as a label column and a value column.
+
+### Teaching camel-builder
+
+No new guide topic and no characters in the always-loaded prompts: the lean worker prompt was at 5,991 of 6,000. The
+Pages guide gained Submit, Modal, windows over windows, `highlight`, `zone` and `disabled={!row.x}`; `pages-forms`
+gained Submit, picture fields, live Text and Tag, and a line pointing to the `channels` topic, whose new section
+"Commands and forms a page sets" holds the SDK calls and a ticket example. The `channels` index line names page
+commands (13 characters).
+
+### Versions and rolling back
+
+As in section 9, nothing is migrated and rolling the web back is the old tab. An API rolled back to kit 4 after bots
+saved kit 5 pages serves their trees, but:
+- a Submit's method and a live Text or Tag fetch get no field checks, so a kit 5 bot's methods must check their own
+  fields;
+- page commands stay registered on Discord until the next sync of that server, which drops them from `/mochi`; an own
+  app's guild page commands stay registered and are refused as foreign;
+- a bot's `send` naming a `pic_…` id fails, since the old API only knows image URLs.
+
+Rolling back is safe before bots save kit 5 pages or picture ids (none can be saved while camelRun's image check isn't
+live); after that, roll forward.
