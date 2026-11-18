@@ -14,6 +14,7 @@ import { pageUserName, preparePageUsers, resolvePageUsers, type PageUserNames } 
 import { PREVIEW_ROLES } from "../src/app/preview.ts";
 import { V8Exec } from "../src/runtime/index.ts";
 import { jsonValueProblem, type JsonSchema } from "../src/shared/bot-ui.ts";
+import { CONFIG_CHANNEL_KINDS } from "../src/shared/bot-config.ts";
 import { isPageNode, PAGE_LIMITS, prunePage, resolvePath, resolveValue, type PageAccess, type PageDataFetch, type PageNode, type PageProp, type PageTree } from "../src/shared/pages/tree.ts";
 import { assembleTemplate, TEMPLATES } from "../src/templates/assemble.ts";
 import type { ReleasedHandler, ReleasedUi } from "../src/templates/released-ui.ts";
@@ -28,12 +29,26 @@ export interface ReplayPress { method: string; args: Args }
  * Names the server adds for ids in answers (`format="user"` fields, and mentions in messages, markdown, roles and
  * channels), beyond the rig's own: its people (PAGE_PEOPLE) and the test server's roles (PREVIEW_ROLES). The rig's
  * server names no channels, so a channel the seed doesn't name is one the viewer can't see (null), as live.
+ * The rest is the server's own lists, which the web mock's pickers answer with (`Replay.server`): `channels` (all of
+ * them, in order; `kinds` says which aren't text), `roles`, `members` (everyone still in the server, by id; the rig's
+ * own people when a seed names none; their names stay out of the answers, which keep the ids a page sends back) and `emojis`.
  */
-export interface ReplayNames { users?: Record<string, string>; roles?: Record<string, { name: string; color: number }>; channels?: Record<string, string> }
+export type ReplayChannelKind = (typeof CONFIG_CHANNEL_KINDS)[number];
+export interface ReplayNames {
+  users?: Record<string, string>; roles?: Record<string, { name: string; color: number }>; channels?: Record<string, string>;
+  kinds?: Record<string, ReplayChannelKind>; members?: Record<string, string>; emojis?: Array<{ id: string; name: string; animated?: boolean }>;
+}
+/** The recorded server's lists, as the mock's channel, role, member and emoji pickers answer (web/src/api/types.ts ConfigTargets). */
+export interface ReplayServer {
+  channels: Array<{ id: string; name: string; kind: ReplayChannelKind; category: string | null }>;
+  roles: Array<{ id: string; name: string; color: number }>;
+  members: Array<{ id: string; name: string; username: string; avatar: string | null }>;
+  emojis: Array<{ id: string; name: string; animated: boolean }>;
+}
 /** What a seed gives beside its server, once it knows the ids it made. */
 export interface SeedResult { extra?: ReplayFetch[]; press?: ReplayPress[]; names?: ReplayNames }
 
-/** A module's seed (tests/page-replay-seeds/<module>.ts, default export). */
+/** A module's seed (tests/page-replay-seeds/<module>.ts: default export, and another recording of it by name, `<module>-<variant>`). */
 export interface ReplaySeed {
   /** The catalog module whose page is pictured: the page's id is the same. */
   module: string;
@@ -45,6 +60,8 @@ export interface ReplaySeed {
   extra?: ReplayFetch[];
   /** Presses, run after every read; their `{ done }` words are kept. */
   press?: ReplayPress[];
+  /** Words typed into every searchable list's search box: each list's fetch with that `q` is recorded, and the pictures show the result ("no match" included). */
+  search?: string[];
   names?: ReplayNames;
 }
 
@@ -58,6 +75,10 @@ export interface Replay {
   /** When the reads were made (epoch ms): the mock moves every time in the answers by how long ago that was. */
   recordedAt: number;
   tree: PageTree;
+  /** The words searched (ReplaySeed.search): the pictures type each into every list with a search box. */
+  search?: string[];
+  /** The test server's channels, roles, people and emojis, for the mock's pickers: a Form's channel and role Fields name what they hold. */
+  server: ReplayServer;
   /** Who may call each handler the page uses, as the bot's manifest says (core's compose: guildAdmin with Manage Server). */
   access: { data: Record<string, PageAccess>; methods: Record<string, PageAccess> };
   /** Each data handler's answer before the module's tables exist: what the mock gives a fetch it has no recording for. */
@@ -68,9 +89,12 @@ export interface Replay {
 
 export const REPLAY_DIR = fileURLToPath(new URL("../web/src/api/mock/replay/", import.meta.url));
 export const replayFile = (module: string) => posix.join(REPLAY_DIR, `${module}.json`);
-/** The one command that records a module again, on the pool, and brings its file back (all of them without a module). */
+/**
+ * The one command that records a module again (every recording of it, variants too), on the pool, and brings its files
+ * back (all of them without a module). `<module>-<variant>` records that one.
+ */
 export const recordCommand = (module = "") =>
-  `scripts/sprite-test --dirty --artifacts=web/src/api/mock/replay --output=/tmp/replay HEAD npm run replay:record${module ? ` -- ${module}` : ""} && cp /tmp/replay/shard-1/${module || "*"}.json web/src/api/mock/replay/`;
+  `scripts/sprite-test --dirty --artifacts=web/src/api/mock/replay --output=/tmp/replay HEAD npm run replay:record${module ? ` -- ${module}` : ""} && cp /tmp/replay/shard-1/${module ? `${module}*` : "*"}.json web/src/api/mock/replay/`;
 /** As the recordings are kept: two spaces, one newline at the end. */
 export const replayJson = (replay: Replay) => `${JSON.stringify(replay, null, 2)}\n`;
 export const readReplay = (module: string): Replay => JSON.parse(readFileSync(replayFile(module), "utf8")) as Replay;
@@ -102,7 +126,7 @@ export function fetchArgsOf(fetch: PageDataFetch, row?: unknown): Args | null {
   return args;
 }
 
-interface Controls { paged: boolean; limit: number; filters: Array<{ name: string; values: unknown[]; from?: string }> }
+interface Controls { searchable: boolean; paged: boolean; limit: number; filters: Array<{ name: string; values: unknown[]; from?: string }> }
 /** A List's or Table's search, filters and pages (controls.tsx controlsOf), or null: it fetches as compiled. */
 function controlsOf(node: PageNode): Controls | null {
   const props: Record<string, unknown> = {};
@@ -119,7 +143,7 @@ function controlsOf(node: PageNode): Controls | null {
   });
   if (!paged && !search && !filters.length) return null;
   const given = typeof props.limit === "number" && Number.isFinite(props.limit) ? Math.floor(props.limit) : paged ? PAGE_LIMITS.pageRows : PAGE_LIMITS.rowsDefault;
-  return { paged, limit: Math.min(PAGE_LIMITS.rows, Math.max(1, given)), filters };
+  return { searchable: search, paged, limit: Math.min(PAGE_LIMITS.rows, Math.max(1, given)), filters };
 }
 /** What a list's controls write over its fetch's args (controls.tsx listArgs): each filter's pick (its first choice), and the page. */
 function listArgs(controls: Controls, picks: Args = {}, page = 1): Args {
@@ -186,7 +210,7 @@ export interface PageStore {
  * its filters' other choices at page one and two; `extra`; then, for each row of every answer held for a list that
  * opens a Window, that Window's fetches with the row (its lists at their first state).
  */
-export async function walkPage(tree: PageTree, store: PageStore, options: { variants?: boolean; extra?: readonly ReplayFetch[] } = {}): Promise<void> {
+export async function walkPage(tree: PageTree, store: PageStore, options: { variants?: boolean; extra?: readonly ReplayFetch[]; search?: readonly string[] } = {}): Promise<void> {
   const lists = listsIn(tree.root), windows = windowsIn(tree.root);
   const show = (fetch: ReplayFetch) => `${fetch.name} ${JSON.stringify(sorted(fetch.args))}`;
   for (const fetch of tree.data) {
@@ -217,6 +241,11 @@ export async function walkPage(tree: PageTree, store: PageStore, options: { vari
         if (more(one)) await get({ [filter.name]: value }, 2, variant);
       }
     }
+  }
+  for (const list of lists) {
+    const found = at(list);
+    if (!found?.controls?.searchable) continue;
+    for (const q of options.search ?? []) await store.get({ name: found.fetch.name, args: { ...found.base, ...listArgs(found.controls), q } }, { required: false, why: "a seed's search word" });
   }
   for (const fetch of options.extra ?? []) await store.get(fetch, { required: false, why: "a seed's extra fetch" });
   for (const list of lists) {
@@ -289,12 +318,24 @@ async function moduleUi(id: string): Promise<ModuleUi> {
 const RIG_PEOPLE: Record<string, string> = Object.fromEntries(Object.values(PAGE_PEOPLE).filter(person => person.guild === IDS.guildA && person.holds !== null).map(person => [person.user.id, person.user.name]));
 const RIG_ROLES: Record<string, { name: string; color: number }> = Object.fromEntries(PREVIEW_ROLES.map(role => [role.id, { name: role.name, color: role.color }]));
 
+type Names = Required<Pick<ReplayNames, "users" | "roles" | "channels">>;
+
+/** The server's lists for the mock's pickers: its channels and roles as `names` has them, and the people in it. */
+export function serverOf(names: ReplayNames & Names): ReplayServer {
+  return {
+    channels: Object.entries(names.channels).map(([id, name]) => ({ id, name, kind: names.kinds?.[id] ?? "text", category: null })),
+    roles: Object.entries(names.roles).map(([id, role]) => ({ id, name: role.name, color: role.color })),
+    members: Object.entries(names.members ?? RIG_PEOPLE).map(([id, name]) => ({ id, name, username: name.toLowerCase().replace(/\s+/g, "_"), avatar: null })),
+    emojis: (names.emojis ?? []).map(emoji => ({ id: emoji.id, name: emoji.name, animated: emoji.animated ?? false })),
+  };
+}
+
 /**
  * An answer as the server sends it to the page (src/api/page-routes.ts nameData and finishNames, through its own pure
  * functions): ids in `format="user"` fields become "@name", and the ids mentioned in messages, markdown, roles and
  * channels are named beside it (`mentions`). Someone the server can't name keeps their id, as live.
  */
-async function named(tree: PageTree, name: string, raw: unknown, names: Required<ReplayNames>): Promise<{ value: unknown; mentions?: PageMentions }> {
+async function named(tree: PageTree, name: string, raw: unknown, names: Names): Promise<{ value: unknown; mentions?: PageMentions }> {
   const fields = pageNames([tree]), budget = pageNameBudget(), cache: PageUserNames = new Map();
   const lookup = async (id: string) => names.users[id] ?? null;
   const prepared = preparePageUsers(fields, name, raw, cache, lookup, budget);
@@ -317,8 +358,8 @@ class Recording implements PageStore {
   readonly held = new Map<string, ReplayAnswer>();
   private readonly rig: TemplateRig;
   private readonly tree: PageTree;
-  private readonly names: Required<ReplayNames>;
-  constructor(rig: TemplateRig, tree: PageTree, names: Required<ReplayNames>) {
+  private readonly names: Names;
+  constructor(rig: TemplateRig, tree: PageTree, names: Names) {
     this.rig = rig;
     this.tree = tree;
     this.names = names;
@@ -347,14 +388,17 @@ export async function recordPage(spec: ReplaySeed, options: { pool?: V8Exec } = 
     const rig = await TemplateRig.start(files, pool);
     try {
       const made = (await spec.seed(rig)) ?? {};
-      const names: Required<ReplayNames> = {
+      const names: ReplayNames & Names = {
         users: { ...RIG_PEOPLE, ...spec.names?.users, ...made.names?.users },
         roles: { ...RIG_ROLES, ...spec.names?.roles, ...made.names?.roles },
         channels: { ...spec.names?.channels, ...made.names?.channels },
+        kinds: { ...spec.names?.kinds, ...made.names?.kinds },
+        members: made.names?.members ?? spec.names?.members,
+        emojis: made.names?.emojis ?? spec.names?.emojis,
       };
       const recordedAt = Date.now();
       const store = new Recording(rig, prunePage(tree, "owner", access) ?? tree, names);
-      await walkPage(tree, store, { variants: true, extra: [...spec.extra ?? [], ...made.extra ?? []] });
+      await walkPage(tree, store, { variants: true, extra: [...spec.extra ?? [], ...made.extra ?? []], search: spec.search });
       const done: ReplayDone[] = [];
       for (const press of [...spec.press ?? [], ...made.press ?? []]) {
         const run = await rig.pageAs("owner", "method", press.method, press.args);
@@ -362,7 +406,7 @@ export async function recordPage(spec: ReplaySeed, options: { pool?: V8Exec } = 
         if (!run.outcome.ok || typeof words !== "string") throw new Error(`press ${keyOf(press.method, press.args)}: ${run.outcome.ok ? `answered ${JSON.stringify(run.outcome.result)}, not { done }` : `${run.outcome.reason}: ${run.outcome.error}`}`);
         done.push({ method: press.method, args: sorted(press.args) as Args, done: words });
       }
-      return { module: spec.module, ...(modules.length ? { modules: [...modules] } : {}), recordedAt, tree, access, empty, answers: store.answers(), done };
+      return { module: spec.module, ...(modules.length ? { modules: [...modules] } : {}), recordedAt, tree, ...(spec.search?.length ? { search: spec.search } : {}), server: serverOf(names), access, empty, answers: store.answers(), done };
     } finally {
       rig.close();
     }
@@ -397,6 +441,29 @@ function handlerOf(ui: ReleasedUi, modules: readonly string[], op: "data" | "met
   return id ? ui[id]?.[op]?.[own] : undefined;
 }
 
+/** What is wrong with a recording's server lists: none, a kind that isn't one, a repeated id, or a name in an answer's mentions that the lists don't hold. */
+export function serverProblems(replay: Replay): string[] {
+  const server = replay.server, problems: string[] = [];
+  if (!server) return ["the recording has no server lists (channels, roles, people) for the pickers"];
+  const kinds: readonly string[] = CONFIG_CHANNEL_KINDS;
+  for (const [what, list] of Object.entries({ channels: server.channels, roles: server.roles, members: server.members, emojis: server.emojis })) {
+    if (!Array.isArray(list)) { problems.push(`the server's ${what} aren't a list`); continue; }
+    if (what !== "emojis" && !list.length) problems.push(`the server has no ${what}`);
+    if (new Set(list.map(one => one.id)).size !== list.length) problems.push(`the server's ${what} repeat an id`);
+  }
+  for (const channel of server.channels ?? []) if (!kinds.includes(channel.kind)) problems.push(`channel ${channel.id} has the kind ${JSON.stringify(channel.kind)}`);
+  for (const answer of replay.answers) {
+    const at = keyOf(answer.name, answer.args);
+    for (const [id, name] of Object.entries(answer.mentions?.channels ?? {})) {
+      if (name !== null && !server.channels?.some(channel => channel.id === id && channel.name === name)) problems.push(`${at} names channel ${id} ${name}, which the server's channels don't hold`);
+    }
+    for (const [id, role] of Object.entries(answer.mentions?.roles ?? {})) {
+      if (!server.roles?.some(one => one.id === id && one.name === role.name && one.color === role.color)) problems.push(`${at} names role ${id} ${role.name}, which the server's roles don't hold`);
+    }
+  }
+  return problems;
+}
+
 /**
  * What no longer fits in a recording, against its module now (`current`: compiledPage's answer, and currentUi()):
  * the page's compiled tree, the handlers' access and empty answers, each recorded answer against its handler's output
@@ -410,6 +477,7 @@ export async function replayProblems(replay: Replay, current: { tree: PageTree; 
   if (!same(replay.tree, current.tree)) problems.push(`the page's compiled tree changed (templates/lib/${replay.module}/page.tsx)`);
   if (!same(replay.access, current.access)) problems.push(`who may call the page's handlers changed: ${JSON.stringify(current.access)}`);
   if (!same(replay.empty, current.empty)) problems.push(`a data handler's empty answer changed: ${JSON.stringify(current.empty)}`);
+  problems.push(...serverProblems(replay));
   for (const answer of replay.answers) {
     const handler = handlerOf(ui, modules, "data", answer.name), at = keyOf(answer.name, answer.args);
     if (!handler) { problems.push(`${at}: there is no data handler ${answer.name} now`); continue; }
