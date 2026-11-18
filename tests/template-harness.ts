@@ -288,7 +288,10 @@ export const PICKER_FIELDS: Readonly<Record<string, Readonly<Record<string, stri
     verification_verifiedRole: "verifiedRole", verification_alsoGive: "alsoGive", verification_unverifiedRole: "unverifiedRole",
     verification_sendTo: "sendTo",
   },
-  helpdesk: { helpdesk_channel: null, helpdesk_helpChannels: "helpChannels", helpdesk_staffChannel: "staffChannel", helpdesk_pingRole: "pingRole" },
+  helpdesk: {
+    helpdesk_channel: null, helpdesk_helpChannels: "helpChannels", helpdesk_staffChannel: "staffChannel", helpdesk_pingRole: "pingRole",
+    helpdesk_staffRoles: "core.staffRoles",
+  },
 };
 
 /** A setting as pickerFieldProblems compares it: templates/lib/core/module.ts's Setting, its kinds as plain strings. */
