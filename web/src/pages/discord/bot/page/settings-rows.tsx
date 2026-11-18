@@ -261,6 +261,6 @@ export function SettingsView({ formId, idBase, data, draft, saving, failure, ask
     </div></div>}
     {dirty ? <UnsavedBar form={formId} saving={saving} alert={alert} again={failure?.kind === "conflict" ? { label: t("Load again"), run: onLoadAgain } : undefined} onReset={onResetEdits} /> : null}
     {asking ? <ConfirmWindow title={t("Use bot defaults for all settings")} text={t("Every setting here goes back to the bot's default. This can't be undone.")}
-      action={t("Use bot defaults")} cancel={t("Cancel")} close={t("Close window")} tone="danger" busy={saving} onConfirm={onResetAll} onCancel={() => onAskResetAll(false)} /> : null}
+      action={t("Use bot defaults")} cancel={t("Go back")} close={t("Close window")} tone="danger" busy={saving} onConfirm={onResetAll} onCancel={() => onAskResetAll(false)} /> : null}
   </form>;
 }

@@ -129,7 +129,7 @@ describe("a Button's window (kit 2)", () => {
     const clash = fieldsOf({ t: "Button", c: [field({ name: "member", label: "M", type: "text", default: "typed" })] }, {});
     expect(windowArgs(clash, {}, { member: "row-id" })).toEqual({ member: "row-id" });
   });
-  it("opens on its first field with a mouse, and on Cancel on a touch screen, whose keyboard would come up over it", () => {
+  it("opens on its first field with a mouse, and on Go back on a touch screen, whose keyboard would come up over it", () => {
     const asked: string[] = [];
     const screen = (fine: boolean) => (query: string) => { asked.push(query); return { matches: query === "(pointer: fine)" ? fine : !fine }; };
     expect(fieldFirst(screen(true))).toBe(true);
