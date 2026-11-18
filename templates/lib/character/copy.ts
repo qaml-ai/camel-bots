@@ -17,8 +17,11 @@ export const SAY = {
   // DMs
   dmAi: "-# I'm an AI character. Ask me what I remember about you any time.",
   dmOwnApp: "Send me a direct message any time. I answer there.",
-  /** Chat in DMs, when the DM couldn't be sent (Camel's app paused DMs, say). */
+  /** Chat in DMs, when the DM couldn't be sent: for now (Camel's app paused DMs), or for good (a rule it breaks). */
   dmCantOpen: "I can't send you a DM right now. Try again later.",
+  dmCantSend: "I can't send you a DM from here.",
+  /** An old Chat in DMs button, after DM_CHAT was turned off. */
+  dmOff: "I don't chat in DMs.",
   rememberButton: "What do you remember about me?",
   chatInDms: "Chat in DMs",
 
@@ -149,20 +152,12 @@ export const PAGE = {
   // Saying no
   reload: "That didn't work. Reload the page and try again.",
   changed: "Something changed since you opened this. Open it again.",
+  /** Forget everything when the count moved since the window opened (a note saved meanwhile): the new count, press again. */
+  changedServer: (notes: number, people: number) =>
+    `Something changed. It now keeps ${plural(notes, "note")} about ${plural(people, "person", "people")} here. Press Forget everything again to forget them all.`,
   noNotesHere: "It keeps no notes in this server.",
   noPictures: "This bot doesn't make pictures. The bot's owner can turn them on by asking camel-builder.",
-  /** A value /settings wouldn't take, by setting (an old tab's text box can send one); any other is `reload`. */
-  /** A channel that isn't this server's, or one the bot can't see. */
-  notHere: {
-    chatChannels: "Pick chat channels from this server that the bot can see.",
-    quietChannels: "Pick quiet channels from this server that the bot can see.",
-  },
-  notTaken: {
-    chatChannels: "Pick at most 10 chat channels.",
-    quietChannels: "Pick at most 25 quiet channels.",
-    dailyReplies: "Replies a day is a whole number from 20 to 20,000.",
-    serverNotes: "What it should know can be at most 1,000 characters.",
-  } as Readonly<Record<string, string>>,
+  // A value /settings wouldn't take is refused in core.checkSetting's own sentence ("Replies a day takes …").
 
   // Changes made on this page (its fold): one line each.
   log: {

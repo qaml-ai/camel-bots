@@ -1,33 +1,9 @@
 // The character page's seeded server, with no test runner or pool of its own, so the page tests
 // (templates-character-page-rig.ts re-exports it) and the replay mock's seed (page-replay-seeds/character.ts) share
 // it. Notes and people are written as the character writes them; one command makes the module's tables first.
-import { RecordingDiscordHost } from "../src/app/preview.ts";
-import type { BotEvent, ChannelInfo } from "../src/types.ts";
+import type { BotEvent } from "../src/types.ts";
 import { BOT, IDS, type Run, type TemplateRig } from "./template-harness.ts";
 import { DAY, utcDay } from "../templates/lib/character/store.ts";
-
-/** The test servers' channels as a real server lists them: what core.checkSettingIn reads to save channel settings. */
-const CHANNELS: Record<string, ReadonlyArray<readonly [string, string, ChannelInfo["type"]]>> = {
-  [IDS.guildA]: [[IDS.general, "general", "text"], [IDS.levels, "mochi-chat", "text"], [IDS.spam, "announcements", "text"], [IDS.lounge, "lounge", "voice"]],
-  [IDS.guildB]: [[IDS.otherGeneral, "general", "text"]],
-};
-let listing = false;
-/**
- * The preview host lists only the channels it was told of (none, in the rig), so the test servers list theirs, added to
- * whatever it (or another seed's patch, as moderation's) lists already.
- */
-export function listServerChannels(): void {
-  if (listing) return;
-  listing = true;
-  const before = RecordingDiscordHost.prototype.listChannels;
-  RecordingDiscordHost.prototype.listChannels = async function (this: RecordingDiscordHost, guild: string | null) {
-    const listed = await before.call(this, guild);
-    const ours = (CHANNELS[String(guild)] ?? []).filter(([id]) => !listed.some(channel => channel.id === id));
-    return [...listed, ...ours.map(([id, name, type], n) => ({
-      id, guild: String(guild), name, type, topic: null, category: null, slowmode: 0, nsfw: false, position: listed.length + n, overwrites: [],
-    }))];
-  };
-}
 
 /** DMs live in the shared store on server-storage bots, in the one database on legacy bots. */
 export const place = (rig: TemplateRig, guild: string | null) => guild || (rig.version.manifest.storage === "server" ? null : IDS.guildA);
@@ -46,7 +22,6 @@ export function person(rig: TemplateRig, guild: string | null, user: string, fie
 
 /** The module's tables in that server, made by a cheap event (/memories there). */
 export async function ready(rig: TemplateRig, guild: string = IDS.guildA): Promise<void> {
-  listServerChannels();
   const run = await rig.command("memories", {}, { guild, channel: guild === IDS.guildB ? IDS.otherGeneral : IDS.general });
   if (!run.outcome.ok) throw new Error(`/memories in ${guild}: ${run.outcome.error}`);
 }

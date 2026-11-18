@@ -47,7 +47,7 @@ test("the compiled parts, exactly three fetches, two methods and the page's byte
   const parts: Record<string, number> = {};
   for (const node of nodes(page.root)) parts[node.t] = (parts[node.t] ?? 0) + 1;
   assert.deepEqual(parts, { Page: 1, Section: 26, Person: 3, Tag: 1, Text: 26, Progress: 1, Stat: 3,
-    Tabs: 1, Tab: 3, Switch: 3, Form: 3, Field: 7, Table: 2, Button: 3, Window: 1 });
+    Tabs: 1, Tab: 3, Switch: 3, Form: 4, Field: 7, Table: 2, Button: 3, Window: 1 });
   const fetches = page.data.map(fetch => [fetch.name, Object.fromEntries(Object.entries(fetch.args).map(([key, value]) => [key, valueOf(value)]))]);
   const treeBytes = Buffer.byteLength(JSON.stringify(page)), sourceBytes = Buffer.byteLength(files["ui/character.tsx"]!);
   console.log(JSON.stringify({ characterPage: { parts, fetches, treeBytes, sourceBytes } }));
@@ -62,7 +62,7 @@ test("every setting's Switch or Field holds its label and bounds exactly once, w
   const pageHelp: Record<string, string> = {
     starter: "It starts a conversation in its first chat channel when that channel has been quiet for hours in the daytime and people are around. Once a day at most.",
     pictures: "It makes a picture when someone asks for one. A few a day per person. Pictures follow the Content setting too.",
-    chatChannels: "It answers every message in these. Pick a channel made for talking with it.",
+    chatChannels: "It answers every message in these. Pick a channel made for talking with it. Threads are added and removed only in Discord, with the bot's settings command.",
     quietChannels: "It never speaks in these, even when someone talks to it.",
     dailyReplies: "The most it answers in this server each day. After that it rests until its day starts over. The top of this page says when it's back. This saves the bot's AI budget.",
     joinIn: "How often it joins in without being asked, only in channels where someone talked to it today. Anyone can tell it to stop.",
@@ -78,12 +78,16 @@ test("every setting's Switch or Field holds its label and bounds exactly once, w
     assert.equal(lit(control.p?.hint), pageHelp[name] ?? setting.help, name);
     if (setting.kind === "channels") {
       assert.equal(lit(control.p?.max), setting.max, name);
-      // /settings can keep threads; the page picker cannot list them, so it must not restrict channel types.
-      assert.equal(control.p?.channelTypes, undefined, name);
+      // Discord's channel list has no threads, so only /settings can offer those.
+      if (name === "chatChannels") assert.deepEqual(lit(control.p?.channelTypes), SETTINGS.chatChannels.channelTypes.filter(type => type !== "thread"), name);
+      else assert.equal(control.p?.channelTypes, undefined, name);
     } else if (setting.kind === "number") assert.deepEqual([lit(control.p?.min), lit(control.p?.max)], [setting.min, setting.max]);
     else if (setting.kind === "text") assert.equal(lit(control.p?.max), setting.max);
   }
   assert.deepEqual(names.sort(), Object.keys(SETTINGS).sort());
+  const about = [...nodes(page.root)].find(node => node.t === "Form" && lit(node.p?.submit) === "Save what it knows");
+  assert.ok(about);
+  assert.deepEqual(about.p?.args, { args: { serverNotes: { lit: "" } } });
 });
 
 test("the all-in-one's pages compile together, including character", options, async () => {
@@ -295,12 +299,12 @@ test("persona and log text lose Discord markup and invisible controls; malformed
   const original = 'name: "Mochi",';
   assert.ok(files["lib/character/persona.ts"]!.includes(original));
   files["lib/character/persona.ts"] = files["lib/character/persona.ts"]!.replace(original,
-    `name: ${JSON.stringify("\u202e Mo\u0001chi <@123><@!123><@&123><#123><t:123><t:123:R></chat:123>  Cat ")},`);
+    `name: ${JSON.stringify("\u202e Mo\u0001chi <@\u202e123><@!\u0001123><@&123><#\u200e123><t:123><t:123:R></chat:123>  Cat ")},`);
   const rig = await TemplateRig.start(files, pool);
   try {
     await ready(rig);
     const rows = [null, [], "bad", { n: "1", at: 10 }, { n: 2, at: "10" },
-      { n: 3, at: 10, by: "<@123>\u202e\u0001", what: "Changed  \t a <#123>setting.<t:123:R>", member: IDS.bo, by_id: IDS.ada, extra: "never returned" },
+      { n: 3, at: 10, by: "<@\u202e123>\u0001", what: "Changed  \t a <#\u0001123>setting.<t:\u2066123:R>", member: IDS.bo, by_id: IDS.ada, extra: "never returned" },
       { n: 4, at: 11, by: "Bo", what: "x".repeat(250), member: "abc" },
     ];
     rig.exec("create table if not exists kv (key text primary key not null, value text not null)");

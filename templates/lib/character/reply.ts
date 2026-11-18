@@ -2,15 +2,15 @@
 // fail the event. Channel replies keep their usual behaviour. The AI's streamed answers are sent by camel itself.
 import { errorText } from "../core/index.ts";
 
-/** False means a DM line was refused. Callers opening a DM can answer the click privately instead. */
-export async function sendLine(guild: string, send: () => Promise<unknown>): Promise<boolean> {
+/** A refused DM's words let callers opening a DM explain the refusal in a private answer to the click. */
+export async function sendLine(guild: string, send: () => Promise<unknown>): Promise<{ ok: true } | { ok: false; words: string }> {
   try {
     await send();
-    return true;
+    return { ok: true };
   } catch (error) {
     const words = errorText(error);
     if (guild !== "" || !words.startsWith("Not sent: ")) throw error;
     console.log("[character] a DM line wasn't sent: " + words);
-    return false;
+    return { ok: false, words };
   }
 }

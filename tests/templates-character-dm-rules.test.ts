@@ -124,7 +124,7 @@ test("Chat in DMs answers privately when Camel refuses the DM, but other errors 
     const click = () => send(rig, { kind: "interaction", guild: IDS.guildA, channel: IDS.general, user: { id: IDS.bo, name: "Bo" },
       customId: "character:dm", dmOpened: true, interaction: { id: String(++next), token: "rig" },
     });
-    for (const words of [camelRuleMessage.camel_app_dm_invite, PAUSED]) {
+    for (const [words, expected] of [[camelRuleMessage.camel_app_dm_invite, SAY.dmCantSend], [PAUSED, SAY.dmCantOpen]] as const) {
       rig.refusals.set("dm", words);
       const run = await click(); ok(run);
       assert.ok(run.calls.some(call => call.method === "dm" && call.args[0] === IDS.bo));
@@ -132,11 +132,32 @@ test("Chat in DMs answers privately when Camel refuses the DM, but other errors 
       const reply = run.actions[0]!;
       assert.ok(reply.type === "reply");
       assert.equal(reply.message.ephemeral, true);
-      assert.equal(textOf(reply.message), SAY.dmCantOpen);
+      assert.equal(textOf(reply.message), expected);
       assert.ok(run.logs.some(line => line.includes(LOG + words)));
     }
     rig.refusals.set("dm", FAILED);
     failed(await click(), FAILED);
+  } finally { rig.close(); }
+});
+
+test("DM_CHAT off answers old Chat in DMs clicks privately without sending a DM", options, async () => {
+  const rig = await characterRig("server", [["export const DM_CHAT: boolean = true;", "export const DM_CHAT: boolean = false;"]]);
+  try {
+    await ready(rig);
+    let next = 780000000000000000n;
+    for (const dmOpened of [false, true]) {
+      const run = await send(rig, { kind: "interaction", guild: IDS.guildA, channel: IDS.general, user: { id: IDS.bo, name: "Bo" },
+        customId: "character:dm", ...(dmOpened ? { dmOpened: true } : {}), interaction: { id: String(++next), token: "rig" },
+      });
+      ok(run);
+      assert.deepEqual(run.agentSends, []);
+      assert.ok(!run.calls.some(call => call.method === "dm"));
+      assert.equal(run.actions.length, 1);
+      const reply = run.actions[0]!;
+      assert.ok(reply.type === "reply");
+      assert.equal(reply.message.ephemeral, true);
+      assert.equal(textOf(reply.message), SAY.dmOff);
+    }
   } finally { rig.close(); }
 });
 
@@ -158,6 +179,7 @@ test("the intro card and every PAGE and SAY line contain no DM invite link", () 
     forgetPersonLine: counts.flatMap(n => after.map(next => PAGE.forgetPersonLine(n, next))), forgotPerson: counts.map(PAGE.forgotPerson),
     forgetServerLine: counts.flatMap(n => [false, true].map(memoryOn => PAGE.forgetServerLine(n, n, memoryOn))),
     forgotServer: counts.map(n => PAGE.forgotServer(n, n)),
+    changedServer: counts.map(n => PAGE.changedServer(n, n)),
     log: { ...PAGE.log,
       turned: [PAGE.log.turned("Memory", true), PAGE.log.turned("Memory", false)],
       changed: PAGE.log.changed(Object.values(SETTINGS).map(setting => setting.label)),

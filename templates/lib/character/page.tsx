@@ -65,10 +65,12 @@ export default (
           <Text>{bot.data("character_overview").memory_line}</Text>
         </Section>
         <Section title="Where it talks">
-          <Form action={bot.method("character_set")} submit="Save channels">
-            <Field name="character_chatChannels" label="Chat channels" type="channel" multiple max={10}
+          <Form action={bot.method("character_set")} submit="Save chat channels">
+            <Field name="character_chatChannels" label="Chat channels" type="channel" multiple max={10} channelTypes={["text", "voice"]}
               default={bot.data("character_overview").chat_channels}
-              hint="It answers every message in these. Pick a channel made for talking with it. A thread can be added only in Discord, with the bot's settings command." />
+              hint="It answers every message in these. Pick a channel made for talking with it. Threads are added and removed only in Discord, with the bot's settings command." />
+          </Form>
+          <Form action={bot.method("character_set")} submit="Save quiet channels">
             <Field name="character_quietChannels" label="Quiet channels" type="channel" multiple max={25}
               default={bot.data("character_overview").quiet_channels} hint="It never speaks in these, even when someone talks to it." />
           </Form>
@@ -87,7 +89,7 @@ export default (
           </Form>
         </Section>
         <Section title="About this server">
-          <Form action={bot.method("character_set")} submit="Save what it knows">
+          <Form action={bot.method("character_set")} submit="Save what it knows" args={{ serverNotes: "" }}>
             <Field name="serverNotes" label="What it should know" type="text" multiline max={1000}
               default={bot.data("character_overview").server_notes}
               hint="Facts about this server it can use, like its theme, inside jokes and events. Anyone may hear them." />

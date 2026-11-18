@@ -93,8 +93,12 @@ it remembers, Notes kept), three tabs, and a fold, Changes made on this page.
   past) and whether people can chat with it in DMs (`DM_CHAT`, one switch for the whole bot). Nothing here is changed
   on the page: "This is the same in every server. The bot's owner changes it by asking camel-builder."
 - **In this server**: Memory, Pictures and Starts conversations switches (with a warning while Starts conversations
-  is on and no chat channel is picked: the starter needs one); chat and quiet channels; Joining in, Content and
-  Replies a day; What it should know. Each saves through `character_set`, which does what /settings does.
+  is on and no chat channel is picked: the starter needs one); chat channels and quiet channels, each with its own
+  Save; Joining in, Content and Replies a day; What it should know. Each saves through `character_set`, which does
+  what /settings does. A thread is added or removed as a chat channel only in Discord, with the bot's settings
+  command: a page's channel picker lists no threads, and today the platform's check of a picked channel refuses a
+  thread the setting already holds, so Save chat channels fails while one is there (the kit owner is fixing it;
+  Quiet channels saves on its own).
 - **Memory**: who it keeps notes about here, 25 a page, newest talk first, with how many notes, days talked and last
   talked; the "Memory off for them" filter lists those who turned it off themselves. No search box: an owner knows
   names, not IDs, and a page can't search the server's members by name (no SDK call; `listMembers` needs the Server
@@ -127,21 +131,26 @@ Data (read-only, `guild_id = ?` first; a field that doesn't apply is left out, n
 Methods (both `needs: ["manageServer"]`):
 
 - `character_set`: any of the settings, by their keys (the channel pickers as `character_chatChannels` and
-  `character_quietChannels`, since a picker's name is held to one type across a bot's pages). Each that changed is
-  checked as /settings checks it (`core.checkSetting`; channels with `core.checkSettingIn`, so they are this server's
-  and ones the bot can see) and stored with `core.setSetting`. A value sent unchanged isn't checked again, so a thread
-  picked in /settings stays though Discord's channel list has no threads. Then `settingsChanged` in `settings.ts` runs
-  for the keys that changed, the same function /settings calls (Memory off notes the day for the sweep and tells DMs
-  again; chat channels or Starts conversations arm the starter). Pictures is refused while `PICTURES` is off. Matches
-  /settings.
+  `character_quietChannels`, since a picker's name is held to one type across a bot's pages). Each is checked as
+  /settings checks it (`core.checkSetting`; the page API already checks a picker's channels on every call, so they are
+  this server's and of the Field's `channelTypes`) and stored with `core.setSetting`; a refusal is core's own sentence
+  ("Replies a day takes …"). An emptied What it should know arrives as "" (the Form's `args`; the web leaves an empty
+  text field out). Then `settingsChanged` in `settings.ts` runs for the keys that changed, the same function /settings
+  calls (Memory off notes the day for the sweep and tells DMs again; chat channels or Starts conversations arm the
+  starter). As from /settings, a failure there is logged and the save stays. Pictures is refused while `PICTURES` is
+  off.
 - `character_forget`: `scope` person or server.
   - Person, from a row's window: `member` and `count`, what the window showed. From Forget someone's notes:
     `character_member`, the picked member, with no count (a picker's field name starts with the module's id). Either
     way `forgetNotes(ctx, <this server>, member)`, what the memories card's Forget everything does in a server, and "It
     keeps no notes about them here." when there are none.
   - Server: `count`, then `forgetServer` in `memory.ts`.
-  - With a count, "Something changed since you opened this. Open it again." when it differs at the press. Never DM
+  - With a count that differs at the press: the row's window, "Something changed since you opened this. Open it
+    again."; Forget everything, today's numbers and "Press Forget everything again to forget them all." Never DM
     notes, other servers' notes or anyone's own Stop remembering me.
+
+Replies a day counts replies sent: a message past it is given back (`giveReply` in listen.ts), as a person's own limit
+is, so raising Replies a day lets it answer at once.
 
 Changes made on this page are a list of the last 30 in the server's kv (`character:log:<server>`: when, who, what,
 and the member for a forget). /settings' own changes aren't in it.
@@ -229,7 +238,8 @@ still start fresh after `FRESH_DAYS` (30) days or `FRESH_START_TURNS` (300) turn
 - **A DM isn't a stream target from another event**, so DMs never wait for room; they're asked to send again.
 - **Camel's app rules** (docs/operations/camel-app-rules.md): a DM the bot isn't allowed to send there (DMs paused,
   or an invite link) fails quietly: its own short lines in a DM are skipped and logged, and Chat in DMs answers "I
-  can't send you a DM right now. Try again later."
+  can't send you a DM right now. Try again later." (or "I can't send you a DM from here." when a rule blocks it for
+  good). With `DM_CHAT` off, an old Chat in DMs button answers "I don't chat in DMs."
 - **`stream: true` into a camel-app DM from the DM's own agent event** is untested live (scenario 30).
 - **No help channels in the help desk's api**: a channel picked as both a help channel and a chat channel is answered
   as a chat channel for what the help desk doesn't STOP. The Chat channels help says to keep them apart.

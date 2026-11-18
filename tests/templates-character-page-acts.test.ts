@@ -72,11 +72,46 @@ for (const storage of ["bot", "server"] as const) describe(`character page actio
       assert.deepEqual(a.map(({ due, ...row }) => row), b.map(({ due, ...row }) => row));
       for (const { due } of [...a, ...b]) assert.ok(due >= now + 3 * 3_600_000 && due <= Date.now() + 3 * 3_600_000);
       assert.equal(storedSettings(page).serverNotes, "Board games on Fridays.\nBring a friend.");
-      done(await act(page, "set", { serverNotes: "   " }), PAGE.saved);
-      ok(await card.click("core:s:ask:character:serverNotes", { messageId, modal: "core-text", fields: { value: "   " } }));
+      const logBefore = (await read(page, "overview")).changes;
+      // The web omits an empty text field; this Form's args supply the empty value underneath it.
+      done(await act(page, "set", { serverNotes: "" }), PAGE.saved);
+      ok(await card.click("core:s:ask:character:serverNotes", { messageId, modal: "core-text", fields: { value: "" } }));
       assert.deepEqual(storedSettings(page), storedSettings(card));
       assert.equal(storedSettings(page).serverNotes, "");
+      const logAfter = (await read(page, "overview")).changes;
+      assert.equal(logAfter.length, logBefore.length + 1);
+      assert.equal(logAfter[0].what, PAGE.log.changed([SETTINGS.serverNotes.label]));
     } finally { page.close(); card.close(); }
+  });
+
+  test("saving untouched What it should know preserves stored control characters without a write or log", options, async () => {
+    const rig = await characterRig(storage);
+    try {
+      await ready(rig);
+      setStored(rig, { serverNotes: "Friday\u0001 game night." });
+      const before = storedSettings(rig), overview = await read(rig, "overview");
+      assert.equal(overview.server_notes, "Friday game night.");
+      const saved = await act(rig, "set", { serverNotes: overview.server_notes });
+      done(saved, PAGE.saved);
+      assert.deepEqual(storedSettings(rig), before);
+      assert.ok(!saved.sql.some(sql => /^(insert|update|delete)\b/i.test(sql.trim())), saved.sql.join("\n"));
+      assert.deepEqual((await read(rig, "overview")).changes, []);
+    } finally { rig.close(); }
+  });
+
+  test("a failing settingsChanged hook keeps the page save, its log and done words", options, async () => {
+    const rig = await characterRig(storage);
+    try {
+      await ready(rig);
+      rig.exec("drop table character_servers");
+      const saved = await act(rig, "set", { memory: false });
+      done(saved, PAGE.toggled.memory.off);
+      assert.equal(storedSettings(rig).memory, false);
+      assert.ok(saved.logs.some(line => line.startsWith("error: [character] settingsChanged after a page save failed: ") && line.includes("character_servers")), saved.logs.join("\n"));
+      const log = rig.query<{ value: string }>("select value from kv where key = ?", `character:log:${IDS.guildA}`);
+      assert.equal(log.length, 1);
+      assert.deepEqual(JSON.parse(log[0]!.value).map((row: { what: string }) => row.what), [PAGE.log.turned(SETTINGS.memory.label, false)]);
+    } finally { rig.close(); }
   });
 
   test("toggle words, saved forms, and a repeated toggle with no log or hook", options, async () => {
@@ -97,13 +132,28 @@ for (const storage of ["bot", "server"] as const) describe(`character page actio
     } finally { rig.close(); }
   });
 
-  test("a thread picked as a chat channel in /settings stays when the page saves its channels unchanged; a quiet channel added beside it is checked", options, async () => {
+  test("a picker's channels are checked by the page API on every call, so the handler checks their shape only: another server's id gets past it (lead's ruling A)", options, async () => {
     const rig = await characterRig(storage);
     try {
       await ready(rig);
-      // A thread: /settings' picker offers threads (channelTypes), Discord's channel list (checkSettingIn's) has none.
+      const run = await act(rig, "set", { character_chatChannels: [IDS.otherGeneral] });
+      done(run, PAGE.saved);
+      assert.ok(!run.calls.some(call => call.method === "listChannels" || call.method === "getChannel"), "no Discord read");
+      assert.deepEqual(storedSettings(rig).chatChannels, [IDS.otherGeneral]);
+    } finally { rig.close(); }
+  });
+
+  test("a thread picked as a chat channel in /settings stays when the page saves its channels unchanged; a quiet channel saves beside it", options, async () => {
+    const rig = await characterRig(storage);
+    try {
+      await ready(rig);
+      // A thread: /settings' picker offers threads (channelTypes); a page's picker can't list them yet.
       const THREAD = "200000000000000099";
       setStored(rig, { chatChannels: [THREAD] });
+      const untouched = await act(rig, "set", { character_chatChannels: [THREAD] });
+      done(untouched, PAGE.saved);
+      assert.ok(!untouched.calls.some(call => call.method === "listChannels" || call.method === "getChannel"));
+      assert.deepEqual((await read(rig, "overview")).changes, []);
       const saved = await act(rig, "set", { character_chatChannels: [THREAD], character_quietChannels: [IDS.spam] });
       ok(saved);
       assert.deepEqual(saved.outcome.result, { done: PAGE.saved });
@@ -117,30 +167,26 @@ for (const storage of ["bot", "server"] as const) describe(`character page actio
     try {
       await seed(rig, Date.now());
       const before = snapshot(rig), settings = storedSettings(rig);
-      const cases: Array<[Record<string, unknown>, string]> = [
-        [{ dailyReplies: 5 }, PAGE.notTaken.dailyReplies!], [{ serverNotes: "x".repeat(1001) }, PAGE.notTaken.serverNotes!],
-        [{ character_chatChannels: ["abc"] }, PAGE.reload], [{}, PAGE.reload],
-        // Another server's channel (core.checkSettingIn reads this server's channels).
-        [{ character_chatChannels: [IDS.otherGeneral] }, PAGE.notHere.chatChannels],
-        [{ character_quietChannels: [IDS.general, IDS.otherGeneral] }, PAGE.notHere.quietChannels],
+      const cases: Array<[Record<string, unknown>, keyof typeof SETTINGS | null]> = [
+        [{ dailyReplies: 5 }, "dailyReplies"], [{ serverNotes: "x".repeat(1001) }, "serverNotes"],
+        [{ character_chatChannels: ["abc"] }, "chatChannels"], [{}, null],
+        [{ character_chatChannels: Array.from({ length: 11 }, (_, n) => String(400000000000000001n + BigInt(n))) }, "chatChannels"],
+        [{ character_quietChannels: Array.from({ length: 26 }, (_, n) => String(400000000000000001n + BigInt(n))) }, "quietChannels"],
         // Memory is written first. The later refusal must roll that write back too.
-        [{ memory: false, dailyReplies: 5 }, PAGE.notTaken.dailyReplies!],
+        [{ memory: false, dailyReplies: 5 }, "dailyReplies"],
       ];
-      for (const [args, words] of cases) {
-        said(await act(rig, "set", args), words);
+      for (const [args, key] of cases) {
+        const run = await act(rig, "set", args), words = run.outcome.error;
+        assert.ok(words);
+        if (key) {
+          assert.ok(words.startsWith(`${SETTINGS[key].label} takes `), words);
+          assert.ok(words.endsWith("."), words);
+        } else assert.equal(words, PAGE.reload);
+        said(run, words);
         assert.deepEqual(storedSettings(rig), settings);
         assert.deepEqual(snapshot(rig), before);
         assert.deepEqual((await read(rig, "overview")).changes, []);
       }
-      const tooMany = await act(rig, "set", { character_chatChannels: Array.from({ length: 11 }, (_, n) => String(400000000000000001n + BigInt(n))) });
-      assert.equal(tooMany.outcome.ok, false);
-      assert.ok(tooMany.outcome.reason === "request" || tooMany.outcome.reason === "refused");
-      assert.ok(tooMany.outcome.error);
-      assert.deepEqual(tooMany.actions, []);
-      if (tooMany.outcome.reason === "refused") said(tooMany, PAGE.notTaken.chatChannels!);
-      assert.deepEqual(storedSettings(rig), settings);
-      assert.deepEqual(snapshot(rig), before);
-      assert.deepEqual((await read(rig, "overview")).changes, []);
       // The requested integer input rejects 2.5 at camel's door, before the handler's PAGE wording can run.
       const fraction = await act(rig, "set", { dailyReplies: 2.5 });
       assert.deepEqual([fraction.outcome.ok, fraction.outcome.reason, fraction.sql, fraction.calls], [false, "request", [], []]);
@@ -236,7 +282,9 @@ for (const storage of ["bot", "server"] as const) describe(`character page actio
     try {
       await seed(rig, Date.now());
       const before = snapshot(rig);
-      said(await act(rig, "forget", { scope: "server", count: 2 }), PAGE.changed);
+      said(await act(rig, "forget", { scope: "server", count: 2 }), PAGE.changedServer(3, 2));
+      assert.deepEqual(snapshot(rig), before);
+      assert.deepEqual((await read(rig, "overview")).changes, []);
       said(await act(rig, "forget", { scope: "server", member: IDS.bo, count: 3 }), PAGE.reload);
       assert.deepEqual(snapshot(rig), before);
       done(await act(rig, "forget", { scope: "server", count: 3 }), PAGE.forgotServer(3, 2));
@@ -246,6 +294,8 @@ for (const storage of ["bot", "server"] as const) describe(`character page actio
       assert.deepEqual(revisions(rig, IDS.guildB), before[1]!.people);
       assert.deepEqual(revisions(rig, null), before[2]!.people.map(row => ({ ...row, notes_rev: storage === "bot" && row.user_id !== UNKNOWN ? 1 : 0 })));
       const after = snapshot(rig);
+      // Nothing left: that, not a changed count.
+      said(await act(rig, "forget", { scope: "server", count: 3 }), PAGE.noNotesHere);
       said(await act(rig, "forget", { scope: "server", count: 0 }), PAGE.noNotesHere);
       assert.deepEqual(snapshot(rig), after);
       assert.deepEqual((await read(rig, "overview")).changes.map((row: { what: string; member?: string }) => [row.what, row.member]), [[PAGE.log.forgotServer(3, 2), undefined]]);
@@ -270,17 +320,17 @@ for (const storage of ["bot", "server"] as const) describe(`character page actio
   });
 });
 
-test("the core checker uses PAGE's setting refusals and only passes safe words for other settings", async () => {
+test.todo("the pages platform's picker check (src/api/page-routes.ts:494) refuses a stored thread before character_set runs, so Save chat channels fails while a thread is in Chat channels; the kit owner is fixing it");
+
+test("every setting refusal uses the core checker's safe sentence, falling back to Reload for unsafe words", async () => {
   const handler = dashboardUi.methods!.set!.run;
   const who = { guild: { id: IDS.guildA, name: "Guild A" }, user: PAGE_PEOPLE.owner.user, refuse(words: string): never { throw new Error(words); } } as PageCaller;
   // Call the handler directly for 2.5: its integer schema normally stops that value earlier.
   assert.equal(cleanValue(SETTINGS.dailyReplies, 2.5), undefined);
   const refused = async (key: keyof typeof SETTINGS, value: unknown, words: string | undefined, expected: string) => {
     const checked: unknown[][] = [];
-    const core = { settings: async () => ({}), setSetting: async () => { assert.fail("a refused setting cannot be stored"); },
+    const core = { settings: async () => ({ serverNotes: "" }), setSetting: async () => { assert.fail("a refused setting cannot be stored"); },
       checkSetting: (key: string, value: unknown) => { checked.push([key, value]); return { ok: false, words }; },
-      // Channels are checked against the server (core 6's checkSettingIn); the rest by shape.
-      checkSettingIn: async (_guild: string, key: string, value: unknown) => { checked.push([key, value]); return { ok: false, words }; },
     } as unknown as CharacterCore;
     const input = key === "chatChannels" || key === "quietChannels" ? `character_${key}` : key;
     await assert.rejects(async () => handler({ [input]: value }, who, {} as Ctx, core), error => error instanceof Error && error.message === expected);
@@ -288,17 +338,17 @@ test("the core checker uses PAGE's setting refusals and only passes safe words f
     refusals.push(expected);
   };
   for (const words of [undefined, "", "x".repeat(201), "Missing period", "Bad <@123>.", "Bad <#123>.", "Bad <t:123:R>.", "Bad </settings:123>.", "Bad 123456789012345."]) {
-    await refused("dailyReplies", 2.5, words, PAGE.notTaken.dailyReplies!);
-    await refused("joinIn", "bad", words, PAGE.reload);
+    for (const key of Object.keys(SETTINGS) as Array<keyof typeof SETTINGS>) await refused(key, "bad", words, PAGE.reload);
   }
-  await refused("dailyReplies", 2.5, "Please choose fewer replies.", PAGE.notTaken.dailyReplies!);
+  await refused("dailyReplies", 2.5, "Replies a day takes a whole number from 20 to 20,000.", "Replies a day takes a whole number from 20 to 20,000.");
+  await refused("serverNotes", "x".repeat(1001), "What it should know takes text, 1000 characters at most.", "What it should know takes text, 1000 characters at most.");
   await refused("joinIn", "bad", "Please choose when to join in.", "Please choose when to join in.");
   for (const key of ["chatChannels", "quietChannels"] as const) {
     const ids = Array.from({ length: SETTINGS[key].max + 1 }, (_, n) => String(400000000000000001n + BigInt(n)));
-    await refused(key, ids, "Please choose fewer channels.", PAGE.notTaken[key]!);
-    await refused(key, ["abc"], "Please choose a channel.", PAGE.reload);
+    await refused(key, ids, "Please choose fewer channels.", "Please choose fewer channels.");
+    await refused(key, ["abc"], "Please choose a channel.", "Please choose a channel.");
     // Good ids core refused: not this server's (or not ones the bot can see).
-    await refused(key, ids.map(() => IDS.general), "Please choose a channel.", PAGE.notHere[key]);
+    await refused(key, ids.map(() => IDS.general), "Please choose a channel.", "Please choose a channel.");
   }
 });
 

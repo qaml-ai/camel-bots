@@ -125,8 +125,8 @@ async function reply(event: MessageEvent, ctx: Ctx, core: CharacterCore, place: 
   const person = capped ? null : await countPerson(ctx, guild, event.user.id, now);
   const stop =!person ? "server" : person.hour_count > PER_PERSON.hour ? "hour" : person.day_count > PER_PERSON.day ? "day" : null;
   if (stop) {
-    // A person's own limit doesn't use up the server's Replies a day: their count goes back.
-    if (person) await giveReply(ctx, guild, now);
+    // A reply stopped by either limit doesn't use up the server's Replies a day.
+    await giveReply(ctx, guild, now);
     // Each limit's line goes out once: the server's once per channel a day (then 💤), a person's as they pass it.
     const name = escapeMarkdown(event.user.name);
     if (!person) await limitLine(ctx, place, "cap", fillTemplate(SAY.serverBreak, { time: timestamp(nextMidnight(now)) }), addressed, now);

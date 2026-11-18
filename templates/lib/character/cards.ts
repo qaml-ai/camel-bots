@@ -113,6 +113,10 @@ export async function startOver(ctx: Ctx, guild: string, key: string, channel: s
 
 /** The Chat in DMs click: the greeting in their DM (camel app), or where to find it (an own app's plain button). */
 export async function dmClick(event: InteractionEvent, ctx: Ctx): Promise<void> {
+  if (!DM_CHAT) {
+    await sendLine(event.guild ?? "", () => ctx.reply({ content: SAY.dmOff, ephemeral: true }));
+    return;
+  }
   if (!event.dmOpened) {
     await sendLine(event.guild ?? "", () => ctx.reply({ content: SAY.dmOwnApp, ephemeral: true }));
     return;
@@ -121,7 +125,7 @@ export async function dmClick(event: InteractionEvent, ctx: Ctx): Promise<void> 
     content: `${fillTemplate(CHARACTER.dmGreeting, { name: event.user.name })}\n${SAY.dmAi}`,
     components: [{ type: "row", components: [rememberButton()] }],
   }));
-  if (!sent) await sendLine(event.guild ?? "", () => ctx.reply({ content: SAY.dmCantOpen, ephemeral: true }));
+  if (!sent.ok) await sendLine(event.guild ?? "", () => ctx.reply({ content: /invite links/i.test(sent.words) ? SAY.dmCantSend : SAY.dmCantOpen, ephemeral: true }));
 }
 
 /** The intro card staff post in a channel: how to talk to it, and its buttons. */

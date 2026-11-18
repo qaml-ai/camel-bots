@@ -2,7 +2,7 @@
 // plain functions as /settings and the memories card. Notes are never read here: only who has them and how many.
 // copy.ts keeps the page's words (PAGE).
 import type { Ctx, JsonSchema } from "camel-bots";
-import { fitText, joinList, type ModuleUi, type PageCaller } from "../core/index.ts";
+import { errorText, fitText, joinList, type ModuleUi, type PageCaller } from "../core/index.ts";
 import { PAGE } from "./copy.ts";
 import { CHARACTER } from "./persona.ts";
 import { DM_CHAT, PICTURES } from "./config.ts";
@@ -19,7 +19,7 @@ const keys = Object.keys(SETTINGS) as Key[];
 const cleanText = (text: string) => text.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, "");
 const bare = (text: string) => text.replace(/[\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, "");
 const unmark = (text: string) => text.replace(/<@(?:!|&)?\d+>|<#\d+>|<t:\d+(?::[a-zA-Z])?>|<\/[^<>:]+:\d+>/g, "");
-const shown = (text: string, max: number) => fitText(bare(cleanText(unmark(text))).replace(/[ \t]+/g, " ").trim(), max);
+const shown = (text: string, max: number) => fitText(unmark(bare(cleanText(text))).replace(/[ \t]+/g, " ").trim(), max);
 const sentence = (text: string) => text ? text[0]!.toUpperCase() + text.slice(1) + (/[.!?]$/.test(text) ? "" : ".") : "";
 
 function here(who: PageCaller): string {
@@ -171,26 +171,22 @@ async function set(args: Args, who: PageCaller, ctx: Ctx, core: CharacterCore): 
   const before = JSON.parse(JSON.stringify(await core.settings(guild))) as Row;
   for (const key of given) {
     const value = args[inputName(key)];
-    // A form sends all its fields: one that didn't change isn't checked or saved again (a thread picked in /settings
-    // stays, though Discord's channel list, which checkSettingIn reads, has no threads).
-    if (JSON.stringify(value) === JSON.stringify(before[key])) continue;
-    // Channels are also checked to be this server's (one listChannels read).
-    const checked = SETTINGS[key].kind === "channels" ? await core.checkSettingIn(guild, key, value) : core.checkSetting(key, value);
-    if (!checked.ok) {
-      if (key === "chatChannels" || key === "quietChannels") {
-        const many = Array.isArray(value) && new Set(value).size > SETTINGS[key].max;
-        const ids = Array.isArray(value) && value.every(id => typeof id === "string" && /^\d{17,20}$/.test(id));
-        who.refuse(many ? PAGE.notTaken[key]! : ids ? PAGE.notHere[key] : PAGE.reload);
-      }
-      who.refuse(PAGE.notTaken[key] ?? safeWords(checked.words, PAGE.reload));
-    }
+    // The page shows cleaned text, so saving it untouched must keep the original setting.
+    if (key === "serverNotes" && value === cleanText(before.serverNotes as string)) continue;
+    // Picker values (Chat and Quiet channels) are already checked by the page API on every call: shape only here.
+    const checked = core.checkSetting(key, value);
+    if (!checked.ok) who.refuse(safeWords(checked.words, PAGE.reload));
     await core.setSetting(guild, key, checked.value);
   }
   // Core updates its settings cache on each setSetting, so this includes this event's writes.
   const after = await core.settings(guild);
   const changed = given.filter(key => JSON.stringify(before[key]) !== JSON.stringify(after[key]));
   if (changed.length) {
-    await settingsChanged(guild, changed, ctx, core);
+    try {
+      await ctx.sql.transaction(() => settingsChanged(guild, changed, ctx, core));
+    } catch (error) {
+      console.error("[character] settingsChanged after a page save failed: " + errorText(error));
+    }
     const key = changed[0]!;
     await addLog(ctx, guild, who, changed.length === 1 && SETTINGS[key].kind === "toggle"
       ? PAGE.log.turned(SETTINGS[key].label, after[key] as boolean) : PAGE.log.changed(changed.map(key => SETTINGS[key].label)));
@@ -217,8 +213,9 @@ async function forget(args: Args, who: PageCaller, ctx: Ctx, _core: CharacterCor
   }
   if (args.scope !== "server" || args.member !== undefined) who.refuse(PAGE.reload);
   const [row] = await ctx.sql.query<{ notes: number; people: number }>("select count(*) as notes, count(distinct user_id) as people from character_notes where guild_id = ?", guild);
-  if (!row?.notes) who.refuse(PAGE.noNotesHere);
-  if (row.notes !== args.count) who.refuse(PAGE.changed);
+  const notes = row?.notes ?? 0, people = row?.people ?? 0;
+  if (!notes) who.refuse(PAGE.noNotesHere);
+  if (notes !== args.count) who.refuse(PAGE.changedServer(notes, people));
   const gone = await forgetServer(ctx, guild);
   await addLog(ctx, guild, who, PAGE.log.forgotServer(gone.notes, gone.people));
   return { done: PAGE.forgotServer(gone.notes, gone.people) };
