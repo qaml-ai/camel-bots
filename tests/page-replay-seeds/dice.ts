@@ -9,14 +9,20 @@ import { ok, savedRolls, seedRig } from "../templates-dice-page-rig.ts";
 
 /** One word that finds rolls and players (Rowan, Rook, Bramble…), one that finds nothing. */
 const SEARCH = ["ro", "zzzz"];
+/** A tabletop server's channels (dice picks none; the recording's server lists hold them). */
+const CHANNELS: Record<string, string> = {
+  [IDS.general]: "general", "200000000000000101": "dice-rolls", "200000000000000102": "tavern", "200000000000000103": "session-notes",
+};
 
 const seed: ReplaySeed = {
   module: "dice",
   search: SEARCH,
   async seed(rig) {
     const now = Date.now();
-    await seedRig(rig, IDS.guildA, now, { players: 40, entries: 320 });
+    const summary = await seedRig(rig, IDS.guildA, now, { players: 40, entries: 320 });
+    const members = Object.fromEntries(summary.entries.map(entry => [entry.u, entry.n]));
     return {
+      names: { channels: CHANNELS, members },
       press: [
         { method: "dice_save", args: { dice_rolls: savedRolls(now).map(({ name, dice, note }) => ({ name, dice, ...(note ? { note } : {}) })) } },
         { method: "dice_try", args: { dice_roll: "4d6kh3" } },
@@ -33,5 +39,6 @@ export const empty: ReplaySeed = {
   search: SEARCH,
   async seed(rig) {
     ok(await rig.command("fun pick", { options: "tea, coffee" }));
+    return { names: { channels: CHANNELS } };
   },
 };

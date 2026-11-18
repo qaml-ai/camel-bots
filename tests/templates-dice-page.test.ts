@@ -40,7 +40,7 @@ test("dice alone and the games combo check cleanly and both have the dice page",
   assert.ok(checked.pages?.some(page => page.id === "dice"));
 });
 
-test("the compiled dice page: 34 parts, three fetches in order, three methods and its byte budgets", options, async () => {
+test("the compiled dice page: 35 parts, three fetches in order, three methods and its byte budgets", options, async () => {
   const { files, checked, page } = await compiled();
   assert.deepEqual([lit(page.title), page.access, page.order], ["Dice", "guildAdmin", 32]);
   assert.deepEqual(page.data.map(fetch => [fetch.name, Object.fromEntries(Object.entries(fetch.args).map(([key, value]) => [key, "lit" in value ? value.lit : value]))]), [
@@ -49,9 +49,9 @@ test("the compiled dice page: 34 parts, three fetches in order, three methods an
   assert.deepEqual([...page.methods].sort(), ["dice_clear", "dice_save", "dice_try"]);
   const parts: Record<string, number> = {};
   for (const node of nodes(page.root)) parts[node.t] = (parts[node.t] ?? 0) + 1;
-  assert.deepEqual(parts, { Page: 1, Section: 5, Stat: 4, Tabs: 1, Tab: 3, Text: 6, Form: 2, FieldList: 1, Field: 4, List: 1, Person: 1, Tag: 1, Button: 1, Chart: 1, Table: 2 });
+  assert.deepEqual(parts, { Page: 1, Section: 5, Stat: 4, Tabs: 1, Tab: 3, Text: 7, Form: 2, FieldList: 1, Field: 4, List: 1, Person: 1, Tag: 1, Button: 1, Chart: 1, Table: 2 });
   const count = Object.values(parts).reduce((sum, n) => sum + n, 0);
-  assert.equal(count, 34);
+  assert.equal(count, 35);
   const treeBytes = Buffer.byteLength(JSON.stringify(page)), sourceBytes = Buffer.byteLength(files["ui/dice.tsx"]!);
   assert.ok(treeBytes < PAGE_LIMITS.treeBytes && sourceBytes < PAGE_LIMITS.sourceBytes);
   console.log(JSON.stringify({ dicePage: { parts: count, fetches: page.data.length, methods: page.methods.length, treeBytes, sourceBytes } }));
@@ -87,11 +87,11 @@ test("the seeded server: exact week and month counts, saved order, history pages
     assert.deepEqual([overview.week, overview.n20, overview.n1], [sum("r"), sum("n20"), sum("n1")]);
     // What Clear roll history would delete: every entry kept since the last clear (it shows the button).
     assert.equal(overview.history, seed.entries.length);
-    // Under the natural 20s tile while it counts any: the seed's last natural 20, by whom and how long ago.
+    // Under the tiles while the natural 20s one counts any: the seed's last natural 20, by whom and how long ago.
     const lastTwenty = seed.entries.filter(entry => "x" in entry && entry.f === 20).at(-1);
     if (overview.n20 > 0) {
       assert.ok(lastTwenty);
-      assert.match(overview.n20_line ?? "", new RegExp(`^${lastTwenty.n} rolled the last one (just now|\\d+ (minute|hour|day)s? ago)\\.$`));
+      assert.match(overview.n20_line ?? "", new RegExp(`^${lastTwenty.n} rolled the last natural 20, (just now|\\d+ (minute|hour|day)s? ago)\\.$`));
     } else assert.equal(overview.n20_line, undefined);
     assert.equal(overview.saved_count, 25);
     assert.deepEqual(overview.saved, seed.saved.map(({ name, dice, note }) => ({ name, dice, ...(note ? { note } : {}) })));
@@ -159,8 +159,8 @@ test("live rolls and coin flips have the same totals and natural faces on Discor
     }
     const overview = await read<Overview>(rig, "overview");
     assert.equal(overview.week, 21);
-    // A natural 20 among them: the tile says Ada rolled the last one, a moment ago.
-    assert.equal(overview.n20_line, replies.some(text => text.endsWith(COPY.natural20)) ? "Ada rolled the last one just now." : undefined);
+    // A natural 20 among them: the line under the tiles says Ada rolled it, a moment ago.
+    assert.equal(overview.n20_line, replies.some(text => text.endsWith(COPY.natural20)) ? "Ada rolled the last natural 20, just now." : undefined);
   } finally { rig.close(); }
 });
 

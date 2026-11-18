@@ -45,8 +45,9 @@ Dice sends no DMs and kicks or bans no one, so Camel's app rules (docs/operation
 
 `page.tsx` is a bot's `ui/dice.tsx`, titled Dice, `order={32}` (after trivia and counting in the games combo). Server
 managers open it (`access="guildAdmin"`; every handler needs `manageServer`, asked of Discord fresh on each press). No
-handler calls Discord. Four tiles (Rolls, Natural 20s and Natural 1s in the last 7 days, Saved rolls of 25), then
-three tabs:
+handler calls Discord. Four tiles (Rolls, Natural 20s and Natural 1s in the last 7 days, Saved rolls of 25), a line
+under them while there's a natural 20 in those days ("Dorian rolled the last natural 20, 3 days ago."; a tile's hint
+was cut short on a phone), then three tabs:
 
 - **Saved rolls**: a line saying how players use them (`help_line`, with the commands as this bot names them), a Table
   of the saved rolls (Name, Roll, Note), a closed fold right under it, Add or change saved rolls, holding the one Form
@@ -63,7 +64,7 @@ Data (read only; a field that doesn't apply is left out, never null):
   the Form's default), `saved_rows` (the same with `id`, the Table's), `days` (`[{ id, day, other, n20, n1 }]` for this
   month's days so far, `day` the day's number, `[]` when none had a roll), `help_line`, `history` (rolls and coin flips
   kept since the last clear; left out at 0, which hides Clear roll history), `n20_line` (who rolled the last natural 20
-  and how long ago, under the natural 20s tile while it counts any; from the stats key's `l20`).
+  and how long ago, while the natural 20s tile counts any; from the stats key's `l20`).
 - `dice_rolls`: `q` (a name, a saved roll's name or a notation), `show` (all, n20, n1, coin), `page`, `limit` (25, 50
   at most). `rows` (`id name avatar at what tag? tone?`; `what` is Discord markdown, a saved name escaped) and `total`.
 - `dice_people`: `q` (a name), `page`, `limit`. `rows` (`id name avatar rolls n20 n1 last`) and `total`.

@@ -343,7 +343,7 @@ test("the last natural 20 is kept in the stats by keepRoll, left out when damage
   assert.deepEqual([damaged.l20, damaged.n], [undefined, 3]);
   assert.deepEqual([0, 59_999, 60_000, 7_200_000, 86_400_000, 3 * 86_400_000].map(PAGE.ago),
     ["just now", "just now", "1 minute ago", "2 hours ago", "1 day ago", "3 days ago"]);
-  assert.equal(PAGE.lastTwenty("Bram", "2 hours ago"), "Bram rolled the last one 2 hours ago.");
+  assert.equal(PAGE.lastTwenty("Bram", "2 hours ago"), "Bram rolled the last natural 20, 2 hours ago.");
 });
 
 test("saved validation gives the first row's problem and preserves metadata only for an unchanged roll", () => {

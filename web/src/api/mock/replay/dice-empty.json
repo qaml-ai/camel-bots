@@ -1,0 +1,935 @@
+{
+  "module": "dice",
+  "recordedAt": 1795033643193,
+  "tree": {
+    "v": 1,
+    "kit": 4,
+    "id": "dice",
+    "title": {
+      "lit": "Dice"
+    },
+    "order": 32,
+    "access": "guildAdmin",
+    "refresh": "live",
+    "data": [
+      {
+        "name": "dice_overview",
+        "args": {}
+      },
+      {
+        "name": "dice_rolls",
+        "args": {
+          "show": {
+            "lit": "all"
+          },
+          "page": {
+            "lit": 1
+          },
+          "limit": {
+            "lit": 25
+          }
+        }
+      },
+      {
+        "name": "dice_people",
+        "args": {
+          "page": {
+            "lit": 1
+          },
+          "limit": {
+            "lit": 25
+          }
+        }
+      }
+    ],
+    "methods": [
+      "dice_save",
+      "dice_try",
+      "dice_clear"
+    ],
+    "configKeys": [],
+    "sourceHash": "59ad8e38f3bb10ac",
+    "root": {
+      "t": "Page",
+      "p": {
+        "title": {
+          "lit": "Dice"
+        },
+        "access": {
+          "lit": "guildAdmin"
+        },
+        "refresh": {
+          "lit": "live"
+        },
+        "order": {
+          "lit": 32
+        }
+      },
+      "c": [
+        {
+          "t": "Section",
+          "p": {
+            "columns": {
+              "lit": 4
+            }
+          },
+          "c": [
+            {
+              "t": "Stat",
+              "p": {
+                "label": {
+                  "lit": "Rolls in the last 7 days"
+                },
+                "value": {
+                  "data": 0,
+                  "path": [
+                    "week"
+                  ]
+                },
+                "format": {
+                  "lit": "number"
+                }
+              }
+            },
+            {
+              "t": "Stat",
+              "p": {
+                "label": {
+                  "lit": "Natural 20s in the last 7 days"
+                },
+                "value": {
+                  "data": 0,
+                  "path": [
+                    "n20"
+                  ]
+                },
+                "format": {
+                  "lit": "number"
+                }
+              }
+            },
+            {
+              "t": "Stat",
+              "p": {
+                "label": {
+                  "lit": "Natural 1s in the last 7 days"
+                },
+                "value": {
+                  "data": 0,
+                  "path": [
+                    "n1"
+                  ]
+                },
+                "format": {
+                  "lit": "number"
+                }
+              }
+            },
+            {
+              "t": "Stat",
+              "p": {
+                "label": {
+                  "lit": "Saved rolls"
+                },
+                "value": {
+                  "data": 0,
+                  "path": [
+                    "saved_count"
+                  ]
+                },
+                "format": {
+                  "lit": "number"
+                },
+                "unit": {
+                  "lit": "of 25"
+                }
+              }
+            }
+          ]
+        },
+        {
+          "t": "Text",
+          "p": {
+            "tone": {
+              "lit": "muted"
+            },
+            "when": {
+              "data": 0,
+              "path": [
+                "n20_line"
+              ]
+            }
+          },
+          "c": [
+            {
+              "data": 0,
+              "path": [
+                "n20_line"
+              ]
+            }
+          ]
+        },
+        {
+          "t": "Tabs",
+          "p": {},
+          "c": [
+            {
+              "t": "Tab",
+              "p": {
+                "title": {
+                  "lit": "Saved rolls"
+                }
+              },
+              "c": [
+                {
+                  "t": "Text",
+                  "p": {
+                    "tone": {
+                      "lit": "muted"
+                    },
+                    "when": {
+                      "data": 0,
+                      "path": [
+                        "help_line"
+                      ]
+                    }
+                  },
+                  "c": [
+                    {
+                      "data": 0,
+                      "path": [
+                        "help_line"
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "t": "Table",
+                  "p": {
+                    "of": {
+                      "data": 0,
+                      "path": [
+                        "saved_rows"
+                      ]
+                    },
+                    "columns": {
+                      "lit": [
+                        {
+                          "key": "name",
+                          "label": "Name"
+                        },
+                        {
+                          "key": "dice",
+                          "label": "Roll"
+                        },
+                        {
+                          "key": "note",
+                          "label": "Note"
+                        }
+                      ]
+                    },
+                    "empty": {
+                      "lit": "No saved rolls yet. Add the server's usual rolls just below, like fireball for 8d6."
+                    }
+                  }
+                },
+                {
+                  "t": "Section",
+                  "p": {
+                    "title": {
+                      "lit": "Add or change saved rolls"
+                    },
+                    "fold": {
+                      "lit": true
+                    }
+                  },
+                  "c": [
+                    {
+                      "t": "Form",
+                      "p": {
+                        "action": {
+                          "lit": "dice_save"
+                        },
+                        "submit": {
+                          "lit": "Save rolls"
+                        }
+                      },
+                      "c": [
+                        {
+                          "t": "FieldList",
+                          "p": {
+                            "name": {
+                              "lit": "dice_rolls"
+                            },
+                            "label": {
+                              "lit": "Rolls"
+                            },
+                            "add": {
+                              "lit": "Add a roll"
+                            },
+                            "max": {
+                              "lit": 25
+                            },
+                            "default": {
+                              "data": 0,
+                              "path": [
+                                "saved"
+                              ]
+                            },
+                            "hint": {
+                              "lit": "A name is one word, like fireball or sneak-attack. A roll is like 8d6, 2d6+3, 4d6kh3 (keep the best 3) or adv (the better of two d20s)."
+                            }
+                          },
+                          "c": [
+                            {
+                              "t": "Field",
+                              "p": {
+                                "name": {
+                                  "lit": "name"
+                                },
+                                "label": {
+                                  "lit": "Name"
+                                },
+                                "type": {
+                                  "lit": "text"
+                                },
+                                "required": {
+                                  "lit": true
+                                },
+                                "max": {
+                                  "lit": 24
+                                }
+                              }
+                            },
+                            {
+                              "t": "Field",
+                              "p": {
+                                "name": {
+                                  "lit": "dice"
+                                },
+                                "label": {
+                                  "lit": "Roll"
+                                },
+                                "type": {
+                                  "lit": "text"
+                                },
+                                "required": {
+                                  "lit": true
+                                },
+                                "max": {
+                                  "lit": 40
+                                }
+                              }
+                            },
+                            {
+                              "t": "Field",
+                              "p": {
+                                "name": {
+                                  "lit": "note"
+                                },
+                                "label": {
+                                  "lit": "Note"
+                                },
+                                "type": {
+                                  "lit": "text"
+                                },
+                                "max": {
+                                  "lit": 100
+                                }
+                              }
+                            }
+                          ]
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "t": "Section",
+                  "p": {
+                    "title": {
+                      "lit": "Try a roll"
+                    }
+                  },
+                  "c": [
+                    {
+                      "t": "Text",
+                      "p": {
+                        "tone": {
+                          "lit": "muted"
+                        }
+                      },
+                      "c": [
+                        {
+                          "lit": "Only you see what comes up. Nothing is posted or kept."
+                        }
+                      ]
+                    },
+                    {
+                      "t": "Form",
+                      "p": {
+                        "action": {
+                          "lit": "dice_try"
+                        },
+                        "submit": {
+                          "lit": "Try the roll"
+                        }
+                      },
+                      "c": [
+                        {
+                          "t": "Field",
+                          "p": {
+                            "name": {
+                              "lit": "dice_roll"
+                            },
+                            "label": {
+                              "lit": "Roll"
+                            },
+                            "type": {
+                              "lit": "text"
+                            },
+                            "required": {
+                              "lit": true
+                            },
+                            "max": {
+                              "lit": 200
+                            },
+                            "hint": {
+                              "lit": "Like 8d6, 2d6+3, or a saved roll like fireball"
+                            }
+                          }
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "t": "Tab",
+              "p": {
+                "title": {
+                  "lit": "Recent rolls"
+                }
+              },
+              "c": [
+                {
+                  "t": "List",
+                  "p": {
+                    "of": {
+                      "data": 1,
+                      "path": [
+                        "rows"
+                      ]
+                    },
+                    "paged": {
+                      "lit": true
+                    },
+                    "limit": {
+                      "lit": 25
+                    },
+                    "search": {
+                      "lit": "Search by name or roll"
+                    },
+                    "filters": {
+                      "lit": [
+                        {
+                          "name": "show",
+                          "label": "Show",
+                          "choices": [
+                            {
+                              "label": "Everything",
+                              "value": "all"
+                            },
+                            {
+                              "label": "Natural 20s",
+                              "value": "n20"
+                            },
+                            {
+                              "label": "Natural 1s",
+                              "value": "n1"
+                            },
+                            {
+                              "label": "Coin flips",
+                              "value": "coin"
+                            }
+                          ]
+                        }
+                      ]
+                    },
+                    "empty": {
+                      "lit": "No rolls yet. Rolls and coin flips from Discord show up here."
+                    }
+                  },
+                  "row": {
+                    "t": "Section",
+                    "p": {},
+                    "c": [
+                      {
+                        "t": "Person",
+                        "p": {
+                          "name": {
+                            "row": [
+                              "name"
+                            ]
+                          },
+                          "avatar": {
+                            "row": [
+                              "avatar"
+                            ]
+                          },
+                          "time": {
+                            "row": [
+                              "at"
+                            ]
+                          }
+                        }
+                      },
+                      {
+                        "t": "Text",
+                        "p": {
+                          "format": {
+                            "lit": "markdown"
+                          }
+                        },
+                        "c": [
+                          {
+                            "row": [
+                              "what"
+                            ]
+                          }
+                        ]
+                      },
+                      {
+                        "t": "Tag",
+                        "p": {
+                          "text": {
+                            "row": [
+                              "tag"
+                            ]
+                          },
+                          "tone": {
+                            "row": [
+                              "tone"
+                            ]
+                          },
+                          "when": {
+                            "row": [
+                              "tag"
+                            ]
+                          }
+                        }
+                      }
+                    ]
+                  }
+                },
+                {
+                  "t": "Text",
+                  "p": {
+                    "tone": {
+                      "lit": "muted"
+                    }
+                  },
+                  "c": [
+                    {
+                      "lit": "The bot keeps the last 200 rolls and coin flips."
+                    }
+                  ]
+                },
+                {
+                  "t": "Button",
+                  "p": {
+                    "action": {
+                      "lit": "dice_clear"
+                    },
+                    "label": {
+                      "lit": "Clear roll history"
+                    },
+                    "tone": {
+                      "lit": "danger"
+                    },
+                    "when": {
+                      "data": 0,
+                      "path": [
+                        "history"
+                      ]
+                    },
+                    "confirm": {
+                      "lit": "This deletes the rolls listed here, the counts for the last 7 days, and this month's chart and players, for good."
+                    },
+                    "submit": {
+                      "lit": "Clear roll history"
+                    }
+                  },
+                  "c": [
+                    {
+                      "t": "Text",
+                      "p": {
+                        "title": {
+                          "lit": true
+                        }
+                      },
+                      "c": [
+                        {
+                          "lit": "Clear roll history?"
+                        }
+                      ]
+                    },
+                    {
+                      "t": "Text",
+                      "p": {},
+                      "c": [
+                        {
+                          "lit": "Saved rolls stay."
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "t": "Tab",
+              "p": {
+                "title": {
+                  "lit": "This month"
+                }
+              },
+              "c": [
+                {
+                  "t": "Chart",
+                  "p": {
+                    "of": {
+                      "data": 0,
+                      "path": [
+                        "days"
+                      ]
+                    },
+                    "kind": {
+                      "lit": "bar"
+                    },
+                    "stacked": {
+                      "lit": true
+                    },
+                    "x": {
+                      "lit": "day"
+                    },
+                    "y": {
+                      "lit": [
+                        "other",
+                        "n1",
+                        "n20"
+                      ]
+                    },
+                    "names": {
+                      "lit": {
+                        "other": "Other rolls",
+                        "n1": "Natural 1s",
+                        "n20": "Natural 20s"
+                      }
+                    },
+                    "label": {
+                      "lit": "Rolls a day this month"
+                    }
+                  }
+                },
+                {
+                  "t": "Section",
+                  "p": {
+                    "title": {
+                      "lit": "Players this month"
+                    },
+                    "description": {
+                      "lit": "Most natural 20s first. Counts start again on the 1st."
+                    }
+                  },
+                  "c": [
+                    {
+                      "t": "Table",
+                      "p": {
+                        "of": {
+                          "data": 2,
+                          "path": [
+                            "rows"
+                          ]
+                        },
+                        "paged": {
+                          "lit": true
+                        },
+                        "limit": {
+                          "lit": 25
+                        },
+                        "search": {
+                          "lit": "Search by name"
+                        },
+                        "columns": {
+                          "lit": [
+                            {
+                              "key": "name",
+                              "label": "Player",
+                              "avatar": "avatar"
+                            },
+                            {
+                              "key": "rolls",
+                              "label": "Rolls",
+                              "format": "number"
+                            },
+                            {
+                              "key": "n20",
+                              "label": "Natural 20s",
+                              "format": "number"
+                            },
+                            {
+                              "key": "n1",
+                              "label": "Natural 1s",
+                              "format": "number"
+                            },
+                            {
+                              "key": "last",
+                              "label": "Last roll",
+                              "format": "relative"
+                            }
+                          ]
+                        },
+                        "empty": {
+                          "lit": "No one has rolled dice this month. Anyone who rolls shows up here."
+                        }
+                      }
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  },
+  "search": [
+    "ro",
+    "zzzz"
+  ],
+  "server": {
+    "channels": [
+      {
+        "id": "200000000000000001",
+        "name": "general",
+        "kind": "text",
+        "category": null
+      },
+      {
+        "id": "200000000000000101",
+        "name": "dice-rolls",
+        "kind": "text",
+        "category": null
+      },
+      {
+        "id": "200000000000000102",
+        "name": "tavern",
+        "kind": "text",
+        "category": null
+      },
+      {
+        "id": "200000000000000103",
+        "name": "session-notes",
+        "kind": "text",
+        "category": null
+      }
+    ],
+    "roles": [
+      {
+        "id": "100000000000000011",
+        "name": "Moderator",
+        "color": 3447003
+      },
+      {
+        "id": "100000000000000012",
+        "name": "Member",
+        "color": 0
+      }
+    ],
+    "members": [
+      {
+        "id": "300000000000000001",
+        "name": "Ada",
+        "username": "ada",
+        "avatar": null
+      },
+      {
+        "id": "300000000000000002",
+        "name": "Bo",
+        "username": "bo",
+        "avatar": null
+      },
+      {
+        "id": "300000000000000004",
+        "name": "Dee",
+        "username": "dee",
+        "avatar": null
+      },
+      {
+        "id": "300000000000000003",
+        "name": "Cy",
+        "username": "cy",
+        "avatar": null
+      }
+    ],
+    "emojis": []
+  },
+  "access": {
+    "data": {
+      "dice_overview": "guildAdmin",
+      "dice_people": "guildAdmin",
+      "dice_rolls": "guildAdmin"
+    },
+    "methods": {
+      "dice_clear": "guildAdmin",
+      "dice_save": "guildAdmin",
+      "dice_try": "guildAdmin"
+    }
+  },
+  "empty": {
+    "dice_overview": {
+      "week": 0,
+      "n20": 0,
+      "n1": 0,
+      "saved_count": 0,
+      "saved": [],
+      "days": []
+    },
+    "dice_people": {
+      "rows": [],
+      "total": 0
+    },
+    "dice_rolls": {
+      "rows": [],
+      "total": 0
+    }
+  },
+  "answers": [
+    {
+      "name": "dice_overview",
+      "args": {},
+      "value": {
+        "week": 0,
+        "n20": 0,
+        "n1": 0,
+        "saved_count": 0,
+        "saved": [],
+        "saved_rows": [],
+        "days": [],
+        "help_line": "Players roll a saved roll by typing its name, like /roll fireball, or by picking it from /rolls."
+      }
+    },
+    {
+      "name": "dice_rolls",
+      "args": {
+        "limit": 25,
+        "page": 1,
+        "show": "all"
+      },
+      "value": {
+        "rows": [],
+        "total": 0
+      }
+    },
+    {
+      "name": "dice_people",
+      "args": {
+        "limit": 25,
+        "page": 1
+      },
+      "value": {
+        "rows": [],
+        "total": 0
+      }
+    },
+    {
+      "name": "dice_rolls",
+      "args": {
+        "limit": 25,
+        "page": 1,
+        "show": "n20"
+      },
+      "value": {
+        "rows": [],
+        "total": 0
+      }
+    },
+    {
+      "name": "dice_rolls",
+      "args": {
+        "limit": 25,
+        "page": 1,
+        "show": "n1"
+      },
+      "value": {
+        "rows": [],
+        "total": 0
+      }
+    },
+    {
+      "name": "dice_rolls",
+      "args": {
+        "limit": 25,
+        "page": 1,
+        "show": "coin"
+      },
+      "value": {
+        "rows": [],
+        "total": 0
+      }
+    },
+    {
+      "name": "dice_rolls",
+      "args": {
+        "limit": 25,
+        "page": 1,
+        "q": "ro",
+        "show": "all"
+      },
+      "value": {
+        "rows": [],
+        "total": 0
+      }
+    },
+    {
+      "name": "dice_rolls",
+      "args": {
+        "limit": 25,
+        "page": 1,
+        "q": "zzzz",
+        "show": "all"
+      },
+      "value": {
+        "rows": [],
+        "total": 0
+      }
+    },
+    {
+      "name": "dice_people",
+      "args": {
+        "limit": 25,
+        "page": 1,
+        "q": "ro"
+      },
+      "value": {
+        "rows": [],
+        "total": 0
+      }
+    },
+    {
+      "name": "dice_people",
+      "args": {
+        "limit": 25,
+        "page": 1,
+        "q": "zzzz"
+      },
+      "value": {
+        "rows": [],
+        "total": 0
+      }
+    }
+  ],
+  "done": []
+}

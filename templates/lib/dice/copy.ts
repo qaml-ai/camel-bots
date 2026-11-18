@@ -48,8 +48,8 @@ export const PAGE = {
   someone: "Member",
   /** The Saved rolls tab's first line, with the commands as this bot has them. */
   help: (roll: string, list: string) => `Players roll a saved roll by typing its name, like ${roll} fireball, or by picking it from ${list}.`,
-  /** Under the natural 20s tile, while it counts any: who rolled the last one, and how long ago (`ago`). */
-  lastTwenty: (name: string, ago: string) => `${name} rolled the last one ${ago}.`,
+  /** Under the tiles while the natural 20s one counts any: who rolled the last one, and how long ago (`ago`). */
+  lastTwenty: (name: string, ago: string) => `${name} rolled the last natural 20, ${ago}.`,
   ago: (ms: number) => {
     const unit = (count: number, word: string) => `${count} ${word}${count === 1 ? "" : "s"} ago`;
     if (ms < 60_000) return "just now";
