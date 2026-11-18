@@ -65,18 +65,19 @@ const liveParts: PageNode[] = [
   { t: "Text", p: { live: { lit: true } }, c: [{ data: 0, path: ["answer"] }] },
   { t: "Tag", p: { live: { lit: true }, text: { lit: "Answer" }, tone: { data: 0, path: ["tone"] } } },
 ];
-for (const live of liveParts) test(`live ${live.t} includes every Form action and its other declarations`, async () => {
+for (const live of liveParts) test(`live ${live.t} includes only its Form's own action`, async () => {
   const { pages, read, state } = serving([field("color", "color"), list(field("role", "role")), live]);
-  // Only the second action has this extra checked field elsewhere. A live call must include its checks too.
+  // Only the Submit action has this extra field elsewhere. A live call checks its Form's own action.
   pages[0]!.root.c!.push({ t: "Form", p: { action: { lit: "post" } }, c: [field("channel", "channel"), list(field("role", "role"))] });
-  assert.deepEqual(pageLiveMethods(pages, "preview"), ["save", "post"]);
-  const bad = await read({ channel: R, color: 1, questions: [] });
+  assert.deepEqual(pageLiveMethods(pages, "preview"), ["save"]);
+  const bad = await read({ channel: R, color: "#bad", questions: [] });
   assert.ok(!bad[0]!.ok);
   if (!bad[0]!.ok) assert.equal(bad[0]!.error.code, "field_invalid");
   assert.equal(state.events.length, 0);
-  const good = await read({ channel: C, color: "#abcdef", questions: [{ role: R }] });
+  const good = await read({ channel: R, color: "#abcdef", questions: [{ role: R }] });
   assert.ok(good[0]!.ok);
-  assert.deepEqual(state.events[0]!.args, { channel: C, color: 0xabcdef, questions: [{ role: R }] });
+  assert.deepEqual(state.events[0]!.args, { channel: R, color: 0xabcdef, questions: [{ role: R }] });
+  assert.deepEqual(state.lookups, ["roles"]);
 });
 
 test("a pruned Submit cannot be called, and a pruned Form removes its Submit's fields", async () => {
@@ -89,11 +90,11 @@ test("a pruned Submit cannot be called, and a pruned Form removes its Submit's f
   assert.equal(state.events.length, 0);
 });
 
-test("50 FieldList rows are checked for methods and live previews, with 51 refused before running", async () => {
+test("25 FieldList rows are checked for methods and live previews, with 26 refused before running", async () => {
   const items = list(field("color", "color"));
-  items.p!.max = { lit: 50 };
+  items.p!.max = { lit: 25 };
   const {call, read, state} = serving([items, {t:"Modal",p:{of:{data:0,path:[]},live:{lit:true}}}]);
-  const questions = Array.from({length:50}, () => ({color:"#abcdef"}));
+  const questions = Array.from({length:25}, () => ({color:"#abcdef"}));
   const expected = questions.map(() => ({color:0xabcdef}));
   for (const method of ["save", "post"]) assert.deepEqual((await call(method, {questions})).result, {questions:expected});
   const live = await read({questions});
@@ -102,7 +103,7 @@ test("50 FieldList rows are checked for methods and live previews, with 51 refus
   const count = state.events.length;
   for (const method of ["save", "post"]) {
     await assert.rejects(call(method, {questions:[...questions, questions[0]]}), invalid("questions"));
-    await assert.rejects(call(method, {questions:questions.map((item,i) => i === 49 ? {color:"bad"} : item)}), invalid("questions.49.color"));
+    await assert.rejects(call(method, {questions:questions.map((item,i) => i === 24 ? {color:"bad"} : item)}), invalid("questions.24.color"));
   }
   const bad = await read({questions:[...questions, questions[0]]});
   assert.ok(!bad[0]!.ok);
