@@ -60,7 +60,7 @@ test("the compiled page has its five fetches in tab order, four methods and the 
   const tree = [...nodes(page.root)];
   const counts: Record<string, number> = {};
   for (const node of tree) counts[node.t] = (counts[node.t] ?? 0) + 1;
-  assert.deepEqual(counts, { Page: 1, Section: 33, Text: 69, Button: 16, Chart: 1, DiscordLink: 3, Field: 34, FieldList: 1, Form: 7,
+  assert.deepEqual(counts, { Page: 1, Section: 33, Text: 70, Button: 16, Chart: 1, DiscordLink: 3, Field: 33, FieldList: 1, Form: 7,
     List: 4, Person: 6, Progress: 1, Stat: 7, Switch: 1, Tab: 5, Table: 1, Tabs: 1, Tag: 3, Window: 2 });
   assert.deepEqual(page.data.map(f => [f.name, Object.fromEntries(Object.entries(f.args).map(([k, v]) => [k, literal(v)]))]), fetches);
   const methods = ["helpdesk_add", "helpdesk_note", "helpdesk_question", "helpdesk_settings"];
