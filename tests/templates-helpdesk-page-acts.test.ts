@@ -1,7 +1,7 @@
 // Press a real staff card and the same dashboard action in twin servers. Compare what the member and staff
 // see, then exercise stale cards, failed posts, notes, imports and settings through the page's methods.
 import assert from "node:assert/strict";
-import { test } from "node:test";
+import { test, type TestContext } from "node:test";
 import { RecordingDiscordHost } from "../src/app/preview.ts";
 import { COPY, LIMITS, PAGE } from "../templates/lib/helpdesk/config.ts";
 import type { Question } from "../templates/lib/helpdesk/store.ts";
@@ -24,11 +24,13 @@ const done = async (rig: TemplateRig, name: string, args: Args, words: string) =
   assert.equal(doneOf(run), words);
   return run;
 };
+const writes = (run: Run) => run.sql.filter(s => /^\s*(insert|update|replace|delete)\b/i.test(s));
 async function no(rig: TemplateRig, name: string, args: Args, words: string) {
   const before = snapshot(rig);
   const run = await press(rig, name, args);
   assert.equal(refusalOf(run), words);
   assert.equal(snapshot(rig), before);
+  if (name === "settings" && args.action === "save") assert.deepEqual(writes(run), []);
   assert.deepEqual(run.actions, []);
   return run;
 }
@@ -232,13 +234,18 @@ test("Add validates every note, saves one or three, and only saves the rows that
   await no(rig, "add", { helpdesk_new: [row(7)] }, PAGE.refusal.cap(LIMITS.notes));
 });
 
+function listChannels(t: TestContext, ids: string[]) {
+  const listed = ids.map((id, position) => ({ id, guild, type: "text" as const, name: `channel-${position}`, topic: null, category: null, slowmode: 0, nsfw: false, position, overwrites: [] }));
+  t.mock.method(RecordingDiscordHost.prototype, "listChannels", async () => listed);
+}
+
 test("each settings form validates its own fields, persists changes and recognizes a repeat save", options, async t => {
   const rig = await start(); t.after(() => rig.close());
   ok(await rig.command("faq notes"));
   setSettings(rig, { staffChannel: STAFF });
   // The server's channels, as Discord lists them: a picked channel must be one of them (core.checkSettingIn).
-  const listed = [HELP, FAQ, STAFF, RULES].map((id, position) => ({ id, guild, type: "text" as const, name: `channel-${position}`, topic: null, category: null, slowmode: 0, nsfw: false, position, overwrites: [] }));
-  t.mock.method(RecordingDiscordHost.prototype, "listChannels", async () => listed);
+  listChannels(t, [HELP, FAQ, STAFF, RULES]);
+  inChannel(t, () => ["view", "history"]);
   requestProblem(rig);
   const down = () => rig.query("select staff_down from helpdesk_state where guild_id = ?", guild)[0]!.staff_down;
   const save = (part: string, fields: Args) => ({ action: "save", part, ...fields });
@@ -271,10 +278,6 @@ test("each settings form validates its own fields, persists changes and recogniz
   assert.equal(new Date(timer()).toLocaleTimeString("en-GB", { timeZone: "Europe/London", hour: "2-digit", minute: "2-digit" }), "10:00");
   assert.equal(savedSettings(rig, "core").timezone, "Europe/London");
   await no(rig, "settings", save("staff", { timezone: "Somewhere/Moon" }), PAGE.refusal.zone);
-  // Staff roles are General's and shared: a hand-made call with any value (another server's role, @everyone, a managed role) is refused.
-  for (const bad of [[IDS.roleB], ["400000000000000099"], [guild], []]) {
-    await no(rig, "settings", save("staff", { helpdesk_staffRoles: bad, timezone: "london" }), PAGE.refusal.staffRoles);
-  }
   await no(rig, "settings", save("how", { ...parts[1]![1], dailyAnswers: -1 }), "AI answers a day takes a whole number from 0 to 2,000.");
   await no(rig, "settings", save("requests", { ...parts[2]![1], helpdesk_pingRole: IDS.roleA }), PAGE.refusal.reload);
   await no(rig, "settings", save("how", { ...parts[1]![1], helpdesk_staffChannel: RULES }), PAGE.refusal.reload);
@@ -287,6 +290,33 @@ test("each settings form validates its own fields, persists changes and recogniz
   await done(rig, "settings", { action: "recheck" }, PAGE.done.rechecked);
   assert.equal(down(), "");
   assert.deepEqual(rig.query("select purpose from core_problems where guild = ? and module = 'helpdesk'", guild), []);
+});
+
+test("staff roles save to General once, and every value is checked before the roles or time zone change", options, async t => {
+  const rig = await start(); t.after(() => rig.close());
+  const host = RecordingDiscordHost.prototype;
+  const roles = [IDS.roleA, IDS.roleB, IDS.roleC].map((id, i) => ({
+    id, name: ["Hosts", "Guides", "Integration"][i]!, managed: id === IDS.roleC,
+    color: 0, position: i + 1, permissions: [], hoist: false, mentionable: false,
+  }));
+  const otherRole = "400000000000000099";
+  t.mock.method(host, "listRoles", async (server: string) => server === guild ? roles : [{ ...roles[0]!, id: otherRole }]);
+  const save = (ids: string[], timezone = "UTC") => ({ action: "save", part: "staff", helpdesk_staffRoles: ids, timezone });
+  const both = [IDS.roleA, IDS.roleB];
+  await done(rig, "settings", save(both), PAGE.done.saved);
+  assert.deepEqual(savedSettings(rig, "core").staffRoles, both);
+  const again = await done(rig, "settings", save(both), PAGE.done.unchanged);
+  assert.deepEqual(writes(again), []);
+  await done(rig, "settings", save([IDS.roleA, IDS.roleA]), PAGE.done.saved);
+  assert.deepEqual(savedSettings(rig, "core").staffRoles, [IDS.roleA]);
+
+  for (const bad of [otherRole, guild, IDS.roleC]) {
+    await no(rig, "settings", save([bad], "Asia/Tokyo"), "Staff roles takes up to 25 roles of this server.");
+  }
+  await no(rig, "settings", save(both, "Somewhere/Moon"), PAGE.refusal.zone);
+  await done(rig, "settings", { action: "save", part: "staff", timezone: "Asia/Tokyo" }, PAGE.done.saved);
+  const saved = savedSettings(rig, "core");
+  assert.deepEqual([saved.staffRoles, saved.timezone], [[IDS.roleA], "Asia/Tokyo"]);
 });
 
 test("import follows a listed channel, rereads its edited message and keeps its notes when following stops", options, async t => {
@@ -316,12 +346,48 @@ test("import follows a listed channel, rereads its edited message and keeps its 
 });
 
 /** What Discord says the caller holds in a channel; the gate's own read of the server (no channel) is the host's. */
-function inChannel(t: { mock: { method: Function } }, held: () => string[] | null) {
+function inChannel(t: TestContext, held: (channel: string) => string[] | null) {
   const host = RecordingDiscordHost.prototype, real = host.memberPermissions;
   t.mock.method(host, "memberPermissions", async function (this: RecordingDiscordHost, guild: string, user: string, channel?: string | null) {
-    return channel ? held() : real.call(this, guild, user, channel ?? null);
+    return channel ? held(channel) : real.call(this, guild, user, channel ?? null);
   });
 }
+
+test("saving help channels checks the caller's read access to every new channel before saving anything", options, async t => {
+  const rig = await start(); t.after(() => rig.close());
+  listChannels(t, [HELP, FAQ]);
+  let held: string[] | null | Error = [];
+  inChannel(t, channel => {
+    if (channel === FAQ) return [];
+    if (held instanceof Error) throw held;
+    return held;
+  });
+  const save = (ids: string[], answerAddressed = false) =>
+    ({ action: "save", part: "where", helpdesk_helpChannels: ids, answerAddressed, whenUnknown: "say" });
+  const reads = (run: Run) => run.calls.filter(c => c.method === "memberPermissions" && c.args[2]).map(c => c.args);
+  const cases: Array<[string[] | null | Error, string]> = [
+    [[], PAGE.refusal.cantSeeHelpChannel], [["view"], PAGE.refusal.cantSeeHelpChannel], [["history"], PAGE.refusal.cantSeeHelpChannel],
+    [null, PAGE.refusal.cantSeeHelpChannel], [new Error("Missing Access (50001)"), PAGE.refusal.cantCheckChannel],
+    [new Error("Discord rate limited this request (try it again later)"), PAGE.refusal.busy],
+  ];
+  for (const [permissions, words] of cases) {
+    held = permissions;
+    const run = await no(rig, "settings", save([HELP]), words);
+    assert.deepEqual(reads(run), [[guild, ADA.id, HELP]]);
+  }
+  held = ["view", "history"];
+  const two = await no(rig, "settings", save([HELP, FAQ]), PAGE.refusal.cantSeeHelpChannel);
+  assert.deepEqual(reads(two), [[guild, ADA.id, HELP], [guild, ADA.id, FAQ]]);
+  const first = await done(rig, "settings", save([HELP]), PAGE.done.saved);
+  assert.deepEqual(reads(first), [[guild, ADA.id, HELP]]);
+  assert.deepEqual(savedSettings(rig, "helpdesk").helpChannels, [HELP]);
+  held = [];
+  const existing = await done(rig, "settings", save([HELP], true), PAGE.done.saved);
+  assert.deepEqual(reads(existing), []);
+  assert.equal(savedSettings(rig, "helpdesk").answerAddressed, true);
+  const mixed = await no(rig, "settings", save([HELP, FAQ]), PAGE.refusal.cantSeeHelpChannel);
+  assert.deepEqual(reads(mixed), [[guild, ADA.id, FAQ]]);
+});
 
 test("import and import again read a channel only for someone who may read it in Discord themselves", options, async t => {
   const rig = await start(); t.after(() => rig.close());
@@ -361,7 +427,7 @@ test("Teach on the page keeps a private question's words out of the note, starts
   const rig = await start(); t.after(() => rig.close());
   const { row } = await liveQuestion(rig, "unanswered", { privateText: secret });
   const [listed] = (await read(rig, "questions", { view: "unanswered" })).rows;
-  assert.deepEqual([listed.id, listed.save_default, listed.title_default, listed.tell_ok, listed.tell_line], [row.id, false, undefined, false, PAGE.tellPrivate]);
+  assert.deepEqual([listed.id, listed.save_default, listed.title_default, listed.tell_ok, listed.tell_why], [row.id, false, undefined, false, PAGE.tellPrivate]);
   const teach = { action: "teach", question: row.id, answer: lateOrders };
   await no(rig, "question", teach, PAGE.refusal.privateUnsaved);
   await no(rig, "question", { ...teach, save: false, tell: true }, PAGE.refusal.privateUnsaved);

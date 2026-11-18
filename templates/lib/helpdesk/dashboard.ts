@@ -34,9 +34,12 @@ function timeWords(seconds: number, style: string | undefined, zone: string | un
 const plainOf = (text: string, zone?: string) => tidy(text)
   .replace(/<@!?\d+>/g, "someone").replace(/<@&\d+>/g, "a role").replace(/<#\d+>/g, "a channel")
   .replace(/<t:(-?\d+)(?::([tTdDfFR]))?>/g, (_, at: string, style?: string) => timeWords(Number(at), style, zone)).replace(/<a?:([^:>]+):\d+>/g, ":$1:")
-  .replace(/<\/([^:>]+):\d+>/g, "/$1").replace(/\b\d{15,21}\b/g, "an ID");
-/** A member's question as Discord's quote, for a markdown Text: its mentions and times drawn by the page with names. */
-const quoteOf = (text: string) => fitText(tidy(text).trim(), 1_000).split("\n").map(line => `> ${line}`).join("\n");
+  .replace(/<\/([^:>]+):\d+>/g, "/$1").replace(/\d{15,}/g, "an ID");
+/**
+ * Each row's longest texts, cut (security round 2): ten rows of a member's longest words, quotes and line breaks (each
+ * two characters in JSON) and full answers stay under the 64,000-character answer. The question is sent once.
+ */
+const ROW_TEXT = 500;
 const nameOf = (text: string) => fitText(plainOf(text).trim(), 32);
 const titleOf = (text: string) => fitText(plainOf(text).trim(), 60);
 const waiting = (q: Question) => q.handed_at > 0 && q.handoff_at === 0 && q.card_done === 0;
@@ -45,6 +48,8 @@ const open = (q: Question) => q.status === "unknown" || q.status === "unsure";
 const canAnswer = (q: Question) => !askedPrivately(q) && q.channel_id !== "" && q.user_id !== "";
 const tellOk = (q: Question, now: number) => now - q.asked_at < LIMITS.tellMs && canAnswer(q);
 const WAITING = "handed_at > 0 and handoff_at = 0 and card_done = 0";
+/** Not asked privately (askedPrivately in store.ts, by its mode or its shape), in SQL. */
+const NOT_PRIVATE = "mode != 'private' and not (message_id = '' and mode != 'agent' and channel_id != '')";
 const OPEN = "status in ('unknown', 'unsure')";
 
 function pageOf(args: Args, most: number) {
@@ -156,21 +161,18 @@ function standsLine(q: Question): string {
 function questionRowOf(q: Question, core: HelpdeskCore, now: number, times: number, titles: Map<number, string>, zone: string): Row {
   const isPrivate = askedPrivately(q), voice = q.channel_id === "", waits = waiting(q), unanswered = open(q);
   const tell = tellOk(q, now), ask = `/${core.command("ask")}`;
-  const text = fitText(plainOf(q.text, zone), 1_000), stands = standsLine(q);
+  const text = fitText(plainOf(q.text, zone), ROW_TEXT), stands = standsLine(q);
   const tag = q.status === "waiting" || q.status === "answering" ? "answering"
     : q.status === "answered" && q.mode !== "notes" && q.mode !== "general" ? "staffAnswered" : q.status;
   const tone = tag === "answered" || tag === "staffAnswered" ? "success" : tag === "unknown" || tag === "unsure" ? "warning"
     : tag === "removed" ? "danger" : ["answering", "staff", "limited", "dismissed"].includes(tag) ? "muted" : "default";
   const row: Row = {
     id: q.id, at: q.asked_at, name: voice ? PAGE.someoneInVoice : nameOf(q.user_name) || PAGE.someone,
-    said: fitText(tidy(q.answer || (q.quiet ? PAGE.quiet : COPY.iDidntKnow)), 1_000), tag: PAGE.tag[tag]!, tone,
+    said: fitText(tidy(q.answer || (q.quiet ? PAGE.quiet : COPY.iDidntKnow)), ROW_TEXT), tag: PAGE.tag[tag]!, tone,
     tell_ok: tell, can_take: waits && !q.claimed_by, can_answer: waits && canAnswer(q), can_done: waits,
     can_teach: unanswered, can_dismiss: unanswered, save_default: !isPrivate,
   };
-  if (text) {
-    row[q.text.includes("||") ? "spoiler_text" : "text"] = text;
-    row.question_md = quoteOf(q.text);
-  }
+  if (text) row[q.text.includes("||") ? "spoiler_text" : "text"] = text;
   if (q.rating) {
     row.rating_tag = q.rating === 1 ? PAGE.rating.helped : PAGE.rating.unhelped;
     row.rating_tone = q.rating === 1 ? "success" : "danger";
@@ -181,10 +183,10 @@ function questionRowOf(q: Question, core: HelpdeskCore, now: number, times: numb
   else if (voice) row.where_line = PAGE.inVoice;
   if (q.mode === "notes" || q.mode === "quote") {
     const sources = idList(q.notes).map(id => titles.get(id)).filter(Boolean).join(" · ");
-    if (sources) row.sources_line = sources;
+    if (sources) row.sources_line = fitText(sources, 300);
   }
   if (stands || waits) row.stands_line = stands || PAGE.nobody;
-  const answer = fitText(tidy(q.staff_answer), 1_500);
+  const answer = fitText(tidy(q.staff_answer), ROW_TEXT);
   if (answer) row.staff_answer = answer;
   if (times > 1) Object.assign(row, { times, times_line: PAGE.timesLine(times) });
   if (waits && !canAnswer(q)) row.missing_line = isPrivate ? PAGE.answerPrivate(ask) : PAGE.answerVoice;
@@ -196,25 +198,41 @@ function questionRowOf(q: Question, core: HelpdeskCore, now: number, times: numb
     const teach = PAGE.teachLine(times, asker);
     if (teach) row.teach_line = teach;
     if (times > 1) row.dismiss_line = PAGE.dismissLine(times);
-    // Teach tells this row's asker only (the group's newest), as a card's Teach tells its own question's.
-    if (!tell) row.tell_line = isPrivate ? PAGE.tellPrivate : now - q.asked_at >= LIMITS.tellMs ? PAGE.tellOld : PAGE.tellNowhere;
-    else if (times > 1) row.tell_line = PAGE.tellOne(asker || PAGE.them, times - 1);
+    // Teach tells this row's asker only, as a card's Teach tells its own question's (the switch's hint says so); with
+    // no switch, why nobody can be told.
+    if (!tell) row.tell_why = isPrivate ? PAGE.tellPrivate : now - q.asked_at >= LIMITS.tellMs ? PAGE.tellOld : PAGE.tellNowhere;
   }
   return row;
 }
 
-/** The first thing a new server is missing, else "": notes, then the help requests channel, then a help channel. */
-function setupLine(notes: number, settings: Pick<HelpdeskSettings, "staffChannel" | "helpChannels">): string {
-  return !notes ? PAGE.setupNotes : !settings.staffChannel ? PAGE.setupRequests : !ADDRESSED_ONLY && !settings.helpChannels.length ? PAGE.setupHelp : "";
+/**
+ * What a server hasn't set up yet, in order (notes, help channels, the help requests channel): the notice's first line
+ * and its steps as a numbered markdown list. Nothing when all is done.
+ */
+function setupOf(notes: number, settings: Pick<HelpdeskSettings, "staffChannel" | "helpChannels">): { setup_line?: string; setup_steps?: string } {
+  const steps: string[] = [];
+  if (!notes) steps.push(PAGE.setupNotes);
+  if (!ADDRESSED_ONLY && !settings.helpChannels.length) steps.push(PAGE.setupHelp);
+  if (!settings.staffChannel) steps.push(PAGE.setupRequests);
+  if (!steps.length) return {};
+  return { setup_line: notes ? PAGE.setupLeft : PAGE.setupNone, setup_steps: steps.map((step, index) => `${index + 1}. ${step}`).join("\n") };
+}
+
+/** When AI answers start again (midnight UTC), in the server's time zone. */
+function pausedUntil(now: number, zone: string): string {
+  const midnight = Date.UTC(new Date(now).getUTCFullYear(), new Date(now).getUTCMonth(), new Date(now).getUTCDate() + 1);
+  return PAGE.pausedUntil(timeWords(midnight / 1000, "t", zone), zone);
 }
 
 // ── Reads ──
 async function overview(_args: Args, who: PageCaller, ctx: Ctx, core: HelpdeskCore) {
   return guarded(who, async (who: PageCaller) => {
     const guild = who.guild.id, now = Date.now(), settings = await core.settings(guild), state = await readState(ctx, guild);
-    const [counts] = await ctx.sql.query<{ waiting: number; unanswered: number }>(
+    const [counts] = await ctx.sql.query<{ waiting: number; unanswered: number; unanswered_times: number }>(
       `select coalesce(sum(handed_at > 0 and handoff_at = 0 and card_done = 0), 0) as waiting,
-       count(distinct case when status in ('unknown', 'unsure') and asked_at >= ? then norm end) as unanswered from helpdesk_questions where guild_id = ?`, now - LIMITS.keepMs, guild);
+       count(distinct case when status in ('unknown', 'unsure') and asked_at >= ? then norm end) as unanswered,
+       coalesce(sum(status in ('unknown', 'unsure') and asked_at >= ?), 0) as unanswered_times from helpdesk_questions where guild_id = ?`,
+      now - LIMITS.keepMs, now - LIMITS.keepMs, guild);
     const week = await weekCounts(ctx, guild);
     const [notes] = await ctx.sql.query<{ notes: number; flagged: number }>(
       "select count(*) as notes, coalesce(sum(unhelpful >= helpful + 3), 0) as flagged from helpdesk_notes where guild_id = ?", guild);
@@ -237,31 +255,34 @@ async function overview(_args: Args, who: PageCaller, ctx: Ctx, core: HelpdeskCo
     const down = settings.staffChannel !== null && state?.staff_down === settings.staffChannel;
     // Before the bot's first event here its starter notes aren't written yet: they count as they will be.
     const noteCount = notes!.notes + (state?.seeded ? 0 : STARTER_NOTES.length);
-    const setup = setupLine(noteCount, settings);
+    const zone = await core.timezone(guild), staffRoles = await core.staffRoles(guild);
     const chart = Array.from({ length: 30 }, (_, index) => {
       const at = new Date(now - (29 - index) * DAY), id = utcDay(at.getTime()), row = perDay.get(id);
       return { id, label: `${months[at.getUTCMonth()]} ${at.getUTCDate()}`, written: row?.written ?? 0, quoted: row?.quoted ?? 0, unknown: row?.unknown ?? 0, handed: row?.handed ?? 0 };
     });
     return {
-      waiting: counts!.waiting, unanswered: counts!.unanswered, asked: week.asked, answered: week.answered, helped: week.helpful, unhelped: week.unhelpful,
-      ...(week.asked > 0 ? { asked_hint: PAGE.askedOf(week.asked) } : {}), ...(week.unhelpful > 0 ? { unhelped_hint: PAGE.saidNot(week.unhelpful) } : {}),
+      waiting: counts!.waiting, unanswered: counts!.unanswered, unanswered_hint: PAGE.unansweredTimes(counts!.unanswered_times),
+      asked: week.asked, answered: week.answered, helped: week.helpful, unhelped: week.unhelpful, helped_hint: PAGE.helpedHint(week.unhelpful),
+      ...(week.asked > 0 ? { asked_hint: PAGE.askedOf(week.asked) } : {}),
+      // The bar says the truth: while the bot's AI allowance is used up, it's paused (amber) until midnight UTC.
       written: state?.written ?? 0, daily_answers: settings.dailyAnswers, ...(settings.dailyAnswers === 0 ? { written_off_line: PAGE.writtenOff } : {}),
-      ...(down ? { down_line: PAGE.down } : problems.length ? { down_line: answersOnly ? PAGE.answerProblem : PAGE.problem } : {}),
+      ...(aiPaused(state) ? { written_hint: PAGE.paused(pausedUntil(now, zone)), written_tone: "warning" } : { written_hint: PAGE.written }),
+      // The notice's first line says what's broken; each problem's line says how to fix it.
+      ...(down ? { down_line: problems.length ? PAGE.down : PAGE.downUnknown } : problems.length ? { down_line: answersOnly ? PAGE.answerProblem : PAGE.problem } : {}),
       ...(problems.length ? { problems_line: fitText([...new Set(problems)].join(" "), 600) } : {}),
       ...(problemChannel ? { problem_channel: problemChannel } : {}),
-      ...(aiPaused(state) ? { paused_line: PAGE.paused } : {}), ...(setup ? { setup_line: setup } : {}),
+      ...setupOf(noteCount, settings),
       ...(TICKETS_TYPE !== null && core.module("tickets") !== null ? { tickets_line: PAGE.tickets } : {}),
       ping_on: ping.length > 0, notes: noteCount, notes_unit: PAGE.notesUnit(LIMITS.notes), flagged: notes!.flagged, used_week: used!.total,
-      ...(noteCount ? { used_unit: PAGE.notesUnit(noteCount) } : {}),
+      ...(noteCount ? { used_unit: PAGE.usedUnit(noteCount) } : {}),
       synced: settings.syncChannels.map(id => ({ id, channel_id: id, notes_line: PAGE.syncedNotes(perChannel.get(id) ?? 0) })),
       files_line: PAGE.files(core.command("import-notes"), core.command("export-notes")),
-      staff_roles_line: PAGE.staffRoles(await core.staffRoles(guild)),
       days: chart, ...(chart.some(day => day.written + day.quoted + day.unknown + day.handed > 0) ? { days_any: true } : {}),
       settings: {
         helpChannels: settings.helpChannels, answerAddressed: settings.answerAddressed,
         ...(settings.staffChannel ? { staffChannel: settings.staffChannel } : {}), ...(settings.pingRole ? { pingRole: settings.pingRole } : {}),
         topic: settings.topic, confidence: settings.confidence, whenUnknown: settings.whenUnknown, unknownToStaff: settings.unknownToStaff,
-        dailyAnswers: settings.dailyAnswers, perPerson: settings.perPerson, staffRoles: await core.staffRoles(guild), timezone: await core.timezone(guild),
+        dailyAnswers: settings.dailyAnswers, perPerson: settings.perPerson, staffRoles, timezone: zone,
       },
       show_help_channels: !ADDRESSED_ONLY, show_ping_role: ROLE_PINGS,
     };
@@ -270,14 +291,21 @@ async function overview(_args: Args, who: PageCaller, ctx: Ctx, core: HelpdeskCo
 
 async function questions(args: Args, who: PageCaller, ctx: Ctx, core: HelpdeskCore) {
   return guarded(who, async (who: PageCaller) => {
-    const guild = who.guild.id, now = Date.now(), q = searchArg(args, who), { limit, offset } = pageOf(args, 10);
-    const view = choice(args.view, ["waiting", "unanswered", "all"], who);
+    const guild = who.guild.id, now = Date.now(), q = searchArg(args, who);
+    const view = choice(args.view, ["waiting", "unanswered", "all", "rated"], who);
+    // A note's window: the newest questions members rated down after it answered them, a few at most.
+    const { limit, offset } = view === "rated" ? { limit: 3, offset: 0 } : pageOf(args, 10);
     const what = choice(args.what, ["all", "answered", "quoted", "unknown", "handed", "removed"], who);
     const rating = choice(args.rating, ["all", "helped", "unhelped", "none"], who);
     const params: Array<string | number> = [guild];
     let from: string;
     if (view === "waiting") from = `from helpdesk_questions where guild_id = ? and ${WAITING}`;
-    else {
+    else if (view === "rated") {
+      // Never a question asked privately: answered ones are counted, never listed.
+      from = `from helpdesk_questions where guild_id = ? and asked_at >= ? and rating = -1 and ${NOT_PRIVATE}
+        and exists (select 1 from json_each(notes) where value = ?)`;
+      params.push(now - LIMITS.keepMs, numberArg(args.note, who));
+    } else {
       params.push(now - LIMITS.keepMs);
       if (view === "unanswered") {
         from = `from (select *, count(*) over (partition by norm) as times,
@@ -285,12 +313,12 @@ async function questions(args: Args, who: PageCaller, ctx: Ctx, core: HelpdeskCo
           from helpdesk_questions where guild_id = ? and asked_at >= ? and ${OPEN}) where place = 1`;
       } else {
         from = `from helpdesk_questions where guild_id = ? and asked_at >= ?
-          and (not (message_id = '' and mode != 'agent' and channel_id != '') or ${OPEN} or handed_at > 0)`;
+          and (${NOT_PRIVATE} or ${OPEN} or handed_at > 0)`;
         if (what !== "all") from += ` and ${({ answered: "status = 'answered' and mode in ('notes', 'general')", quoted: "status = 'quoted'", unknown: OPEN, handed: "handed_at > 0", removed: "status = 'removed'" })[what]}`;
         if (rating !== "all") { from += " and rating = ?"; params.push({ helped: 1, unhelped: -1, none: 0 }[rating]); }
       }
     }
-    if (q) {
+    if (q && view !== "rated") {
       from += ` and (text like ? escape '\\' collate nocase or user_name like ? escape '\\' collate nocase${view === "all" ? " or user_id = ?" : ""})`;
       params.push(like(q), like(q));
       if (view === "all") params.push(q);
@@ -492,11 +520,11 @@ function importDone(who: PageCaller, result: Imported) {
  * The bot reads a channel's messages for the person on the page only when they may read them in Discord themselves
  * (View Channel and Read Message History there, asked fresh): Manage Server alone doesn't let them see every channel.
  */
-async function mayRead(who: PageCaller, ctx: Ctx, channel: string): Promise<void> {
+async function mayRead(who: PageCaller, ctx: Ctx, channel: string, refusal: string = PAGE.refusal.cantSeeChannel): Promise<void> {
   let held: readonly string[] | null;
   try { held = await ctx.discord.memberPermissions(who.guild.id, who.user.id, channel); }
   catch (error) { if (isBusy(error)) throw error; return who.refuse(PAGE.refusal.cantCheckChannel); }
-  if (!held?.includes("view") || !held.includes("history")) who.refuse(PAGE.refusal.cantSeeChannel);
+  if (!held?.includes("view") || !held.includes("history")) who.refuse(refusal);
 }
 
 /** A General setting saved, or the person told why not in the page's words (core's check throws on a value that doesn't fit). */
@@ -534,13 +562,11 @@ async function settings(args: Args, who: PageCaller, ctx: Ctx, core: HelpdeskCor
     if (args.action === undefined) who.refuse(PAGE.refusal.reload);
     // Only the fields this action or form can send are accepted, including fields hidden by code defaults.
     const part = choice(args.part, ["where", "how", "requests", "staff"], who);
-    // The staff roles are shared by every part of the bot: the page only shows them, and /settings changes them.
-    if (args.helpdesk_staffRoles !== undefined) who.refuse(PAGE.refusal.staffRoles);
     const parts: Record<string, string[]> = {
       where: ADDRESSED_ONLY ? ["answerAddressed"] : ["helpChannels", "answerAddressed", "whenUnknown"],
       how: ["topic", "confidence", "dailyAnswers", "perPerson"],
       requests: ROLE_PINGS ? ["staffChannel", "pingRole", "unknownToStaff"] : ["staffChannel", "unknownToStaff"],
-      staff: ["timezone"],
+      staff: ["staffRoles", "timezone"],
     };
     if (action === "save" && args.part === undefined) who.refuse(PAGE.refusal.reload);
     const keys = parts[part]!;
@@ -574,20 +600,39 @@ async function settings(args: Args, who: PageCaller, ctx: Ctx, core: HelpdeskCor
       if (!check.ok) who.refuse(check.words);
       if (JSON.stringify(check.value) !== JSON.stringify(current[key])) changes.push([key, check.value as HelpdeskSettings[keyof HelpdeskSettings]]);
     }
+    // A help channel's questions show on this page: one the person adds must be one they may read in Discord themselves
+    // (View Channel and Read Message History, asked fresh), as for an import. Ones already saved need no check.
+    for (const [key, value] of changes) {
+      if (key !== "helpChannels") continue;
+      for (const channel of (value as string[]).filter(id => !current.helpChannels.includes(id))) await mayRead(who, ctx, channel, PAGE.refusal.cantSeeHelpChannel);
+    }
+    // The server's staff roles and time zone are General's, shared by every module: checked here, saved only through
+    // core.setGeneral. A role must be this server's, never @everyone or a bot's or integration's own (checkSettingIn).
+    let roles: string[] | null = null, zone: string | null = null;
+    if (part === "staff") {
+      if (args.helpdesk_staffRoles !== undefined) {
+        const check = await core.checkSettingIn(guild, "staffRoles", [...new Set(idsArg(args.helpdesk_staffRoles, who))]);
+        if (!check.ok) who.refuse(check.words);
+        roles = check.value as string[];
+        if (JSON.stringify(roles) === JSON.stringify(await core.staffRoles(guild))) roles = null;
+      }
+      // Read as /settings reads a typed zone ("london" is Europe/London); empty is UTC.
+      zone = canonicalZone(textArg(args.timezone, who).trim() || "UTC");
+      if (zone === null) who.refuse(PAGE.refusal.zone);
+      if (zone === (await core.timezone(guild))) zone = null;
+    }
     const changed: string[] = [];
     for (const [key, value] of changes) {
       await core.setSetting(guild, key, value as never);
       changed.push(key);
     }
-    // The server's time zone is General's, shared by every module: only through core.setGeneral.
-    if (part === "staff") {
-      // Read as /settings reads a typed zone ("london" is Europe/London); empty is UTC.
-      const zone = canonicalZone(textArg(args.timezone, who).trim() || "UTC");
-      if (zone === null) who.refuse(PAGE.refusal.zone);
-      if (zone !== (await core.timezone(guild))) {
-        await general(who, () => core.setGeneral(guild, "timezone", zone), PAGE.refusal.zone);
-        changed.push("core.timezone");
-      }
+    if (roles) {
+      await general(who, () => core.setGeneral(guild, "staffRoles", roles!), PAGE.refusal.roles);
+      changed.push("core.staffRoles");
+    }
+    if (zone) {
+      await general(who, () => core.setGeneral(guild, "timezone", zone!), PAGE.refusal.zone);
+      changed.push("core.timezone");
     }
     if (changed.length) await settingsChanged(guild, changed, ctx, core);
     return pageWords(changed.length ? PAGE.done.saved : PAGE.done.unchanged);
@@ -625,36 +670,37 @@ const defaultSettings = {
 
 const overviewOutput = object({
   ...fields(integer, "waiting unanswered asked answered helped unhelped written daily_answers notes used_week flagged"),
-  ...fields(string, "asked_hint unhelped_hint written_off_line down_line problems_line paused_line setup_line tickets_line notes_unit used_unit files_line staff_roles_line"),
-  ...fields(boolean, "ping_on show_help_channels show_ping_role days_any"), problem_channel: id,
+  ...fields(string, "unanswered_hint asked_hint helped_hint written_hint written_off_line down_line problems_line setup_line setup_steps tickets_line notes_unit used_unit files_line"),
+  ...fields(boolean, "ping_on show_help_channels show_ping_role days_any"), problem_channel: id, written_tone: oneOf("warning"),
   days: listOf(object({ id: string, label: string, ...fields(integer, "written quoted unknown handed") }), 31),
   synced: listOf(object({ id: string, channel_id: id, notes_line: string }), 10),
   settings: settingValues,
 }, [
-  "waiting", "unanswered", "asked", "answered", "helped", "unhelped", "written", "daily_answers", "notes", "used_week", "flagged",
-  "notes_unit", "ping_on", "show_help_channels", "show_ping_role", "days", "synced", "settings",
+  "waiting", "unanswered", "unanswered_hint", "asked", "answered", "helped", "unhelped", "helped_hint", "written", "written_hint",
+  "daily_answers", "notes", "used_week", "flagged", "notes_unit", "ping_on", "show_help_channels", "show_ping_role", "days", "synced", "settings",
 ]);
 /**
  * A new server's page, before the bot's first event there: the code's defaults (its starter notes, the settings'
  * defaults) and the first setup step. The file commands can't be named yet: their names depend on the bot.
  */
 const overviewEmpty = {
-  waiting: 0, unanswered: 0, asked: 0, answered: 0, helped: 0, unhelped: 0, written: 0, daily_answers: DAILY_ANSWERS,
+  waiting: 0, unanswered: 0, unanswered_hint: PAGE.unansweredTimes(0), asked: 0, answered: 0, helped: 0, unhelped: 0, helped_hint: PAGE.helpedHint(0),
+  written: 0, written_hint: PAGE.written, daily_answers: DAILY_ANSWERS,
   ...((DAILY_ANSWERS as number) === 0 ? { written_off_line: PAGE.writtenOff } : {}), notes: STARTER_NOTES.length, used_week: 0,
-  ...(STARTER_NOTES.length ? { used_unit: PAGE.notesUnit(STARTER_NOTES.length) } : {}),
+  ...(STARTER_NOTES.length ? { used_unit: PAGE.usedUnit(STARTER_NOTES.length) } : {}),
   flagged: 0, notes_unit: PAGE.notesUnit(LIMITS.notes), ping_on: false, show_help_channels: !ADDRESSED_ONLY, show_ping_role: ROLE_PINGS,
-  setup_line: setupLine(STARTER_NOTES.length, { staffChannel: null, helpChannels: [] }), files_line: PAGE.filesUnnamed, staff_roles_line: PAGE.staffRoles([]),
+  ...setupOf(STARTER_NOTES.length, { staffChannel: null, helpChannels: [] }), files_line: PAGE.filesUnnamed,
   days: [], synced: [], settings: defaultSettings,
 };
 
 /** A question's row: every view's, and its window's. The `can_*` flags only hide buttons; the methods check again. */
 const questionRow = object({
   id: integer, at: number, times: integer,
-  ...fields(string, "name text spoiler_text question_md said tag tone rating_tag rating_tone channel_id message_id where_line sources_line stands_line staff_answer times_line missing_line teach_line dismiss_line title_default tell_line"),
+  ...fields(string, "name text spoiler_text said tag tone rating_tag rating_tone channel_id message_id where_line sources_line stands_line staff_answer times_line missing_line teach_line dismiss_line title_default tell_why"),
   ...fields(boolean, "tell_ok can_take can_answer can_done can_teach can_dismiss save_default"),
 }, ["id", "at", "name", "said", "tag", "tone", "tell_ok", "can_take", "can_answer", "can_done", "can_teach", "can_dismiss", "save_default"]);
 const questionsInput = object({
-  ...paging, view: oneOf("waiting", "unanswered", "all"),
+  ...paging, view: oneOf("waiting", "unanswered", "all", "rated"), note: { type: "integer", minimum: 1 },
   what: oneOf("all", "answered", "quoted", "unknown", "handed", "removed"), rating: oneOf("all", "helped", "unhelped", "none"),
 }, ["view"]);
 

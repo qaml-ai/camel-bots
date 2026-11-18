@@ -1,6 +1,6 @@
 {
   "module": "helpdesk",
-  "recordedAt": 1795039083686,
+  "recordedAt": 1795045338912,
   "tree": {
     "v": 1,
     "kit": 4,
@@ -82,6 +82,19 @@
             "lit": 10
           }
         }
+      },
+      {
+        "name": "helpdesk_questions",
+        "args": {
+          "view": {
+            "lit": "rated"
+          },
+          "note": {
+            "row": [
+              "id"
+            ]
+          }
+        }
       }
     ],
     "methods": [
@@ -91,7 +104,7 @@
       "helpdesk_note"
     ],
     "configKeys": [],
-    "sourceHash": "e7b681e283e38842",
+    "sourceHash": "de0a9a2428cf7a0a",
     "root": {
       "t": "Page",
       "p": {
@@ -160,7 +173,10 @@
                   "lit": "number"
                 },
                 "hint": {
-                  "lit": "In the last 30 days"
+                  "data": 0,
+                  "path": [
+                    "unanswered_hint"
+                  ]
                 }
               }
             },
@@ -205,7 +221,7 @@
                 "hint": {
                   "data": 0,
                   "path": [
-                    "unhelped_hint"
+                    "helped_hint"
                   ]
                 }
               }
@@ -231,7 +247,16 @@
               ]
             },
             "hint": {
-              "lit": "After this, I reply with the closest note, word for word."
+              "data": 0,
+              "path": [
+                "written_hint"
+              ]
+            },
+            "tone": {
+              "data": 0,
+              "path": [
+                "written_tone"
+              ]
             },
             "when": {
               "data": 0,
@@ -350,37 +375,9 @@
                   }
                 },
                 "label": {
-                  "lit": "Check the channel again"
+                  "lit": "Check again"
                 }
               }
-            }
-          ]
-        },
-        {
-          "t": "Section",
-          "p": {
-            "tone": {
-              "lit": "warning"
-            },
-            "when": {
-              "data": 0,
-              "path": [
-                "paused_line"
-              ]
-            }
-          },
-          "c": [
-            {
-              "t": "Text",
-              "p": {},
-              "c": [
-                {
-                  "data": 0,
-                  "path": [
-                    "paused_line"
-                  ]
-                }
-              ]
             }
           ]
         },
@@ -409,6 +406,22 @@
                   ]
                 }
               ]
+            },
+            {
+              "t": "Text",
+              "p": {
+                "format": {
+                  "lit": "markdown"
+                }
+              },
+              "c": [
+                {
+                  "data": 0,
+                  "path": [
+                    "setup_steps"
+                  ]
+                }
+              ]
             }
           ]
         },
@@ -430,6 +443,19 @@
                 }
               },
               "c": [
+                {
+                  "t": "Text",
+                  "p": {
+                    "tone": {
+                      "lit": "muted"
+                    }
+                  },
+                  "c": [
+                    {
+                      "lit": "Oldest first. I'll take it tells the other staff you're on it."
+                    }
+                  ]
+                },
                 {
                   "t": "Text",
                   "p": {
@@ -705,6 +731,55 @@
                             ]
                           },
                           {
+                            "t": "Text",
+                            "p": {
+                              "when": {
+                                "row": [
+                                  "text"
+                                ]
+                              }
+                            },
+                            "c": [
+                              {
+                                "lit": "“"
+                              },
+                              {
+                                "row": [
+                                  "text"
+                                ]
+                              },
+                              {
+                                "lit": "”"
+                              }
+                            ]
+                          },
+                          {
+                            "t": "Text",
+                            "p": {
+                              "spoiler": {
+                                "lit": true
+                              },
+                              "when": {
+                                "row": [
+                                  "spoiler_text"
+                                ]
+                              }
+                            },
+                            "c": [
+                              {
+                                "lit": "“"
+                              },
+                              {
+                                "row": [
+                                  "spoiler_text"
+                                ]
+                              },
+                              {
+                                "lit": "”"
+                              }
+                            ]
+                          },
+                          {
                             "t": "Person",
                             "p": {
                               "name": {
@@ -718,49 +793,6 @@
                                 ]
                               }
                             }
-                          },
-                          {
-                            "t": "Text",
-                            "p": {
-                              "quote": {
-                                "lit": true
-                              },
-                              "when": {
-                                "row": [
-                                  "text"
-                                ]
-                              }
-                            },
-                            "c": [
-                              {
-                                "row": [
-                                  "text"
-                                ]
-                              }
-                            ]
-                          },
-                          {
-                            "t": "Text",
-                            "p": {
-                              "quote": {
-                                "lit": true
-                              },
-                              "spoiler": {
-                                "lit": true
-                              },
-                              "when": {
-                                "row": [
-                                  "spoiler_text"
-                                ]
-                              }
-                            },
-                            "c": [
-                              {
-                                "row": [
-                                  "spoiler_text"
-                                ]
-                              }
-                            ]
                           },
                           {
                             "t": "Field",
@@ -890,7 +922,7 @@
                   },
                   "c": [
                     {
-                      "lit": "Questions I couldn't answer in the last 30 days, one row for each wording. Teach me the answer, and I'll use it from now on."
+                      "lit": "Questions I couldn't answer in the last 30 days, one row for each wording, newest first. Teach me the answer, and I'll use it from now on."
                     }
                   ]
                 },
@@ -1118,9 +1150,6 @@
                           {
                             "t": "Text",
                             "p": {
-                              "quote": {
-                                "lit": true
-                              },
                               "when": {
                                 "row": [
                                   "text"
@@ -1129,18 +1158,21 @@
                             },
                             "c": [
                               {
+                                "lit": "“"
+                              },
+                              {
                                 "row": [
                                   "text"
                                 ]
+                              },
+                              {
+                                "lit": "”"
                               }
                             ]
                           },
                           {
                             "t": "Text",
                             "p": {
-                              "quote": {
-                                "lit": true
-                              },
                               "spoiler": {
                                 "lit": true
                               },
@@ -1152,9 +1184,15 @@
                             },
                             "c": [
                               {
+                                "lit": "“"
+                              },
+                              {
                                 "row": [
                                   "spoiler_text"
                                 ]
+                              },
+                              {
+                                "lit": "”"
                               }
                             ]
                           },
@@ -1171,6 +1209,23 @@
                               {
                                 "row": [
                                   "teach_line"
+                                ]
+                              }
+                            ]
+                          },
+                          {
+                            "t": "Text",
+                            "p": {
+                              "when": {
+                                "row": [
+                                  "tell_why"
+                                ]
+                              }
+                            },
+                            "c": [
+                              {
+                                "row": [
+                                  "tell_why"
                                 ]
                               }
                             ]
@@ -1270,31 +1325,11 @@
                                 "row": [
                                   "tell_ok"
                                 ]
+                              },
+                              "hint": {
+                                "lit": "I'll mention them where they asked, and nobody else."
                               }
                             }
-                          },
-                          {
-                            "t": "Text",
-                            "p": {
-                              "size": {
-                                "lit": "sm"
-                              },
-                              "tone": {
-                                "lit": "muted"
-                              },
-                              "when": {
-                                "row": [
-                                  "tell_line"
-                                ]
-                              }
-                            },
-                            "c": [
-                              {
-                                "row": [
-                                  "tell_line"
-                                ]
-                              }
-                            ]
                           }
                         ]
                       },
@@ -1447,7 +1482,7 @@
                           "lit": "number"
                         },
                         "hint": {
-                          "lit": "Rated down at least 3 more times than up"
+                          "lit": "At least 3 more Didn't help than Helped"
                         }
                       }
                     }
@@ -1625,6 +1660,15 @@
                           "c": [
                             {
                               "lit": "Import a channel"
+                            }
+                          ]
+                        },
+                        {
+                          "t": "Text",
+                          "p": {},
+                          "c": [
+                            {
+                              "lit": "Everyone can get the answers I make, so pick a channel anyone may read."
                             }
                           ]
                         },
@@ -1938,7 +1982,7 @@
                   },
                   "c": [
                     {
-                      "lit": "Questions from the last 30 days, and how each went. A private question shows here only when I couldn't answer it or it went to the staff."
+                      "lit": "Questions from the last 30 days, newest first, and how each went. A private question shows here only when I couldn't answer it or it went to the staff."
                     }
                   ]
                 },
@@ -1962,9 +2006,9 @@
                     },
                     "y": {
                       "lit": [
-                        "written",
-                        "quoted",
                         "handed",
+                        "quoted",
+                        "written",
                         "unknown"
                       ]
                     },
@@ -2344,11 +2388,11 @@
                             "choices": {
                               "lit": [
                                 {
-                                  "label": "Stay quiet. The staff still see the question.",
+                                  "label": "Stay quiet, and save it for the staff",
                                   "value": "quiet"
                                 },
                                 {
-                                  "label": "Say so and offer the staff",
+                                  "label": "Say so, and offer the staff",
                                   "value": "say"
                                 }
                               ]
@@ -2828,25 +2872,6 @@
                   },
                   "c": [
                     {
-                      "t": "Text",
-                      "p": {
-                        "format": {
-                          "lit": "markdown"
-                        },
-                        "tone": {
-                          "lit": "muted"
-                        }
-                      },
-                      "c": [
-                        {
-                          "data": 0,
-                          "path": [
-                            "staff_roles_line"
-                          ]
-                        }
-                      ]
-                    },
-                    {
                       "t": "Form",
                       "p": {
                         "action": {
@@ -2867,6 +2892,36 @@
                         }
                       },
                       "c": [
+                        {
+                          "t": "Field",
+                          "p": {
+                            "name": {
+                              "lit": "helpdesk_staffRoles"
+                            },
+                            "label": {
+                              "lit": "Staff roles"
+                            },
+                            "type": {
+                              "lit": "role"
+                            },
+                            "multiple": {
+                              "lit": true
+                            },
+                            "max": {
+                              "lit": 25
+                            },
+                            "default": {
+                              "data": 0,
+                              "path": [
+                                "settings",
+                                "staffRoles"
+                              ]
+                            },
+                            "hint": {
+                              "lit": "Who may press the buttons in the help requests channel. The owner and anyone with Manage Server always may. Other parts of the bot use these roles too."
+                            }
+                          }
+                        },
                         {
                           "t": "Field",
                           "p": {
@@ -2934,19 +2989,42 @@
               {
                 "t": "Text",
                 "p": {
-                  "format": {
-                    "lit": "markdown"
+                  "quote": {
+                    "lit": true
                   },
                   "when": {
                     "row": [
-                      "question_md"
+                      "text"
                     ]
                   }
                 },
                 "c": [
                   {
                     "row": [
-                      "question_md"
+                      "text"
+                    ]
+                  }
+                ]
+              },
+              {
+                "t": "Text",
+                "p": {
+                  "quote": {
+                    "lit": true
+                  },
+                  "spoiler": {
+                    "lit": true
+                  },
+                  "when": {
+                    "row": [
+                      "spoiler_text"
+                    ]
+                  }
+                },
+                "c": [
+                  {
+                    "row": [
+                      "spoiler_text"
                     ]
                   }
                 ]
@@ -3294,6 +3372,55 @@
                     ]
                   },
                   {
+                    "t": "Text",
+                    "p": {
+                      "when": {
+                        "row": [
+                          "text"
+                        ]
+                      }
+                    },
+                    "c": [
+                      {
+                        "lit": "“"
+                      },
+                      {
+                        "row": [
+                          "text"
+                        ]
+                      },
+                      {
+                        "lit": "”"
+                      }
+                    ]
+                  },
+                  {
+                    "t": "Text",
+                    "p": {
+                      "spoiler": {
+                        "lit": true
+                      },
+                      "when": {
+                        "row": [
+                          "spoiler_text"
+                        ]
+                      }
+                    },
+                    "c": [
+                      {
+                        "lit": "“"
+                      },
+                      {
+                        "row": [
+                          "spoiler_text"
+                        ]
+                      },
+                      {
+                        "lit": "”"
+                      }
+                    ]
+                  },
+                  {
                     "t": "Person",
                     "p": {
                       "name": {
@@ -3307,49 +3434,6 @@
                         ]
                       }
                     }
-                  },
-                  {
-                    "t": "Text",
-                    "p": {
-                      "quote": {
-                        "lit": true
-                      },
-                      "when": {
-                        "row": [
-                          "text"
-                        ]
-                      }
-                    },
-                    "c": [
-                      {
-                        "row": [
-                          "text"
-                        ]
-                      }
-                    ]
-                  },
-                  {
-                    "t": "Text",
-                    "p": {
-                      "quote": {
-                        "lit": true
-                      },
-                      "spoiler": {
-                        "lit": true
-                      },
-                      "when": {
-                        "row": [
-                          "spoiler_text"
-                        ]
-                      }
-                    },
-                    "c": [
-                      {
-                        "row": [
-                          "spoiler_text"
-                        ]
-                      }
-                    ]
                   },
                   {
                     "t": "Field",
@@ -3474,9 +3558,6 @@
                   {
                     "t": "Text",
                     "p": {
-                      "quote": {
-                        "lit": true
-                      },
                       "when": {
                         "row": [
                           "text"
@@ -3485,18 +3566,21 @@
                     },
                     "c": [
                       {
+                        "lit": "“"
+                      },
+                      {
                         "row": [
                           "text"
                         ]
+                      },
+                      {
+                        "lit": "”"
                       }
                     ]
                   },
                   {
                     "t": "Text",
                     "p": {
-                      "quote": {
-                        "lit": true
-                      },
                       "spoiler": {
                         "lit": true
                       },
@@ -3508,9 +3592,15 @@
                     },
                     "c": [
                       {
+                        "lit": "“"
+                      },
+                      {
                         "row": [
                           "spoiler_text"
                         ]
+                      },
+                      {
+                        "lit": "”"
                       }
                     ]
                   },
@@ -3527,6 +3617,23 @@
                       {
                         "row": [
                           "teach_line"
+                        ]
+                      }
+                    ]
+                  },
+                  {
+                    "t": "Text",
+                    "p": {
+                      "when": {
+                        "row": [
+                          "tell_why"
+                        ]
+                      }
+                    },
+                    "c": [
+                      {
+                        "row": [
+                          "tell_why"
                         ]
                       }
                     ]
@@ -3626,31 +3733,11 @@
                         "row": [
                           "tell_ok"
                         ]
+                      },
+                      "hint": {
+                        "lit": "I'll mention them where they asked, and nobody else."
                       }
                     }
-                  },
-                  {
-                    "t": "Text",
-                    "p": {
-                      "size": {
-                        "lit": "sm"
-                      },
-                      "tone": {
-                        "lit": "muted"
-                      },
-                      "when": {
-                        "row": [
-                          "tell_line"
-                        ]
-                      }
-                    },
-                    "c": [
-                      {
-                        "row": [
-                          "tell_line"
-                        ]
-                      }
-                    ]
                   }
                 ]
               },
@@ -3748,6 +3835,30 @@
                   {
                     "row": [
                       "title"
+                    ]
+                  }
+                ]
+              },
+              {
+                "t": "Section",
+                "p": {
+                  "tone": {
+                    "lit": "warning"
+                  },
+                  "when": {
+                    "row": [
+                      "flag"
+                    ]
+                  }
+                },
+                "c": [
+                  {
+                    "t": "Text",
+                    "p": {},
+                    "c": [
+                      {
+                        "lit": "Members said this note didn't help more often than it helped. Check that it's still right, then press Edit note."
+                      }
                     ]
                   }
                 ]
@@ -3917,6 +4028,148 @@
                         ]
                       }
                     ]
+                  }
+                ]
+              },
+              {
+                "t": "Section",
+                "p": {
+                  "title": {
+                    "lit": "Questions it didn't help with"
+                  },
+                  "when": {
+                    "row": [
+                      "unhelpful"
+                    ]
+                  }
+                },
+                "c": [
+                  {
+                    "t": "List",
+                    "p": {
+                      "of": {
+                        "data": 5,
+                        "path": [
+                          "rows"
+                        ]
+                      },
+                      "empty": {
+                        "lit": "None in the last 30 days, and I don't keep older questions."
+                      }
+                    },
+                    "row": {
+                      "t": "Section",
+                      "p": {},
+                      "c": [
+                        {
+                          "t": "Person",
+                          "p": {
+                            "name": {
+                              "row": [
+                                "name"
+                              ]
+                            },
+                            "time": {
+                              "row": [
+                                "at"
+                              ]
+                            }
+                          }
+                        },
+                        {
+                          "t": "Text",
+                          "p": {
+                            "quote": {
+                              "lit": true
+                            },
+                            "when": {
+                              "row": [
+                                "text"
+                              ]
+                            }
+                          },
+                          "c": [
+                            {
+                              "row": [
+                                "text"
+                              ]
+                            }
+                          ]
+                        },
+                        {
+                          "t": "Text",
+                          "p": {
+                            "quote": {
+                              "lit": true
+                            },
+                            "spoiler": {
+                              "lit": true
+                            },
+                            "when": {
+                              "row": [
+                                "spoiler_text"
+                              ]
+                            }
+                          },
+                          "c": [
+                            {
+                              "row": [
+                                "spoiler_text"
+                              ]
+                            }
+                          ]
+                        },
+                        {
+                          "t": "Text",
+                          "p": {
+                            "size": {
+                              "lit": "sm"
+                            },
+                            "tone": {
+                              "lit": "muted"
+                            },
+                            "format": {
+                              "lit": "channel"
+                            },
+                            "when": {
+                              "row": [
+                                "channel_id"
+                              ]
+                            }
+                          },
+                          "c": [
+                            {
+                              "row": [
+                                "channel_id"
+                              ]
+                            }
+                          ]
+                        },
+                        {
+                          "t": "Text",
+                          "p": {
+                            "size": {
+                              "lit": "sm"
+                            },
+                            "tone": {
+                              "lit": "muted"
+                            },
+                            "when": {
+                              "row": [
+                                "where_line"
+                              ]
+                            }
+                          },
+                          "c": [
+                            {
+                              "row": [
+                                "where_line"
+                              ]
+                            }
+                          ]
+                        }
+                      ]
+                    }
                   }
                 ]
               },
@@ -4226,11 +4479,14 @@
     "helpdesk_overview": {
       "waiting": 0,
       "unanswered": 0,
+      "unanswered_hint": "In the last 30 days",
       "asked": 0,
       "answered": 0,
       "helped": 0,
       "unhelped": 0,
+      "helped_hint": "This week",
       "written": 0,
+      "written_hint": "After this, I reply with the closest note, word for word.",
       "daily_answers": 300,
       "notes": 0,
       "used_week": 0,
@@ -4239,9 +4495,9 @@
       "ping_on": false,
       "show_help_channels": true,
       "show_ping_role": false,
-      "setup_line": "I have no notes yet, so I can't answer anything. Add some in the Notes tab, or import a channel like #rules there.",
+      "setup_line": "I have no notes yet, so I can't answer anything.",
+      "setup_steps": "1. Add notes in the Notes tab, or import a channel like #rules there.\n2. Pick help channels in Settings, then run </camel add> in each one so I can hear it.\n3. Pick a help requests channel in Settings, so members can reach the staff from my answers.",
       "files_line": "To import a .txt or .md file, or download every note, use the help desk's import and export commands in Discord.",
-      "staff_roles_line": "Staff roles: none set. They are shared by every part of the bot. Change them in /settings in Discord.",
       "days": [],
       "synced": [],
       "settings": {
@@ -4269,11 +4525,14 @@
       "value": {
         "waiting": 0,
         "unanswered": 0,
+        "unanswered_hint": "In the last 30 days",
         "asked": 0,
         "answered": 0,
         "helped": 0,
         "unhelped": 0,
+        "helped_hint": "This week",
         "written": 0,
+        "written_hint": "After this, I reply with the closest note, word for word.",
         "daily_answers": 300,
         "notes": 0,
         "used_week": 0,
@@ -4282,9 +4541,9 @@
         "ping_on": false,
         "show_help_channels": true,
         "show_ping_role": false,
-        "setup_line": "I have no notes yet, so I can't answer anything. Add some in the Notes tab, or import a channel like #rules there.",
+        "setup_line": "I have no notes yet, so I can't answer anything.",
+        "setup_steps": "1. Add notes in the Notes tab, or import a channel like #rules there.\n2. Pick help channels in Settings, then run </camel add> in each one so I can hear it.\n3. Pick a help requests channel in Settings, so members can reach the staff from my answers.",
         "files_line": "To import a .txt or .md file, or download every note, use the help desk's import and export commands in Discord.",
-        "staff_roles_line": "Staff roles: none set. They are shared by every part of the bot. Change them in /settings in Discord.",
         "days": [],
         "synced": [],
         "settings": {

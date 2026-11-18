@@ -5,29 +5,28 @@ export default (
     <Text tone="muted">Your staff can keep using the help requests cards and commands in Discord.</Text>
     <Section columns={4}>
       <Stat label="Waiting for staff" value={bot.data("helpdesk_overview").waiting} format="number" />
-      <Stat label="Couldn't answer" value={bot.data("helpdesk_overview").unanswered} format="number" hint="In the last 30 days" />
+      <Stat label="Couldn't answer" value={bot.data("helpdesk_overview").unanswered} format="number" hint={bot.data("helpdesk_overview").unanswered_hint} />
       <Stat label="Answered this week" value={bot.data("helpdesk_overview").answered} format="number" hint={bot.data("helpdesk_overview").asked_hint} />
-      <Stat label="Said it helped" value={bot.data("helpdesk_overview").helped} format="number" hint={bot.data("helpdesk_overview").unhelped_hint} />
+      <Stat label="Said it helped" value={bot.data("helpdesk_overview").helped} format="number" hint={bot.data("helpdesk_overview").helped_hint} />
     </Section>
     <Progress label="AI answers today" value={bot.data("helpdesk_overview").written} max={bot.data("helpdesk_overview").daily_answers}
-      hint="After this, I reply with the closest note, word for word." when={bot.data("helpdesk_overview").daily_answers} />
+      hint={bot.data("helpdesk_overview").written_hint} tone={bot.data("helpdesk_overview").written_tone} when={bot.data("helpdesk_overview").daily_answers} />
     <Text tone="muted" when={bot.data("helpdesk_overview").written_off_line}>{bot.data("helpdesk_overview").written_off_line}</Text>
 
     <Section tone="danger" when={bot.data("helpdesk_overview").down_line}>
       <Text>{bot.data("helpdesk_overview").down_line}</Text>
       <Text size="sm" when={bot.data("helpdesk_overview").problems_line}>{bot.data("helpdesk_overview").problems_line}</Text>
       <Text size="sm" format="channel" when={bot.data("helpdesk_overview").problem_channel}>{bot.data("helpdesk_overview").problem_channel}</Text>
-      <Button action={bot.method("helpdesk_settings")} args={{ action: "recheck" }} label="Check the channel again" />
-    </Section>
-    <Section tone="warning" when={bot.data("helpdesk_overview").paused_line}>
-      <Text>{bot.data("helpdesk_overview").paused_line}</Text>
+      <Button action={bot.method("helpdesk_settings")} args={{ action: "recheck" }} label="Check again" />
     </Section>
     <Section tone="warning" when={bot.data("helpdesk_overview").setup_line}>
       <Text>{bot.data("helpdesk_overview").setup_line}</Text>
+      <Text format="markdown">{bot.data("helpdesk_overview").setup_steps}</Text>
     </Section>
 
     <Tabs>
       <Tab title="Waiting" count={bot.data("helpdesk_overview").waiting}>
+        <Text tone="muted">Oldest first. I'll take it tells the other staff you're on it.</Text>
         <Text tone="muted" when={bot.data("helpdesk_overview").tickets_line}>{bot.data("helpdesk_overview").tickets_line}</Text>
         <List of={bot.data("helpdesk_questions", { view: "waiting" }).rows} paged limit={10} opens="question" search="Search the requests"
           empty="Nobody is waiting. When someone presses Ask the staff, they show up here.">
@@ -44,9 +43,9 @@ export default (
               <Button action={bot.method("helpdesk_question")} args={{ action: "answer", question: row.id }} label="Answer" when={row.can_answer}
                 confirm="I'll post it where they asked, and mention them." submit="Post the answer">
                 <Text title>Answer their question</Text>
+                <Text when={row.text}>“{row.text}”</Text>
+                <Text spoiler when={row.spoiler_text}>“{row.spoiler_text}”</Text>
                 <Person name={row.name} time={row.at} />
-                <Text quote when={row.text}>{row.text}</Text>
-                <Text quote spoiler when={row.spoiler_text}>{row.spoiler_text}</Text>
                 <Field name="answer" label="Your answer" type="text" multiline max={1500} required />
                 <Field name="save" label="Save it as a note for everyone" type="boolean" default={false}
                   hint="Everyone can get a note's answer, so leave out anything private." />
@@ -60,7 +59,7 @@ export default (
       </Tab>
 
       <Tab title="Couldn't answer" count={bot.data("helpdesk_overview").unanswered}>
-        <Text tone="muted">Questions I couldn't answer in the last 30 days, one row for each wording. Teach me the answer, and I'll use it from now on.</Text>
+        <Text tone="muted">Questions I couldn't answer in the last 30 days, one row for each wording, newest first. Teach me the answer, and I'll use it from now on.</Text>
         <List of={bot.data("helpdesk_questions", { view: "unanswered" }).rows} paged limit={10} opens="question" search="Search the questions"
           empty="Nothing to teach me. When I can't answer a question, it shows up here.">
           {(row) => (
@@ -75,16 +74,17 @@ export default (
               <Button action={bot.method("helpdesk_question")} args={{ action: "teach", question: row.id }} label="Teach me the answer" when={row.can_teach}
                 confirm="Write the answer they needed." submit="Save the answer">
                 <Text title>Teach me the answer</Text>
-                <Text quote when={row.text}>{row.text}</Text>
-                <Text quote spoiler when={row.spoiler_text}>{row.spoiler_text}</Text>
+                <Text when={row.text}>“{row.text}”</Text>
+                <Text spoiler when={row.spoiler_text}>“{row.spoiler_text}”</Text>
                 <Text when={row.teach_line}>{row.teach_line}</Text>
+                <Text when={row.tell_why}>{row.tell_why}</Text>
                 <Field name="answer" label="The answer" type="text" multiline max={1500} required />
                 <Field name="save" label="Save it as a note for everyone" type="boolean" default={row.save_default}
                   hint="Everyone can get a note's answer, so leave out anything private." />
                 <Field name="title" label="Note title" type="text" max={100} default={row.title_default} showIf={{ key: "save", equals: true }}
                   hint="What the note answers, in a few words." />
-                <Field name="tell" label="Tell the person who asked" type="boolean" default={true} when={row.tell_ok} />
-                <Text size="sm" tone="muted" when={row.tell_line}>{row.tell_line}</Text>
+                <Field name="tell" label="Tell the person who asked" type="boolean" default={true} when={row.tell_ok}
+                  hint="I'll mention them where they asked, and nobody else." />
               </Button>
               <Button action={bot.method("helpdesk_question")} args={{ action: "dismiss", question: row.id }} label="Dismiss" when={row.can_dismiss}
                 confirm="It leaves the list, and nobody is told." submit="Dismiss">
@@ -100,7 +100,7 @@ export default (
         <Section columns={3}>
           <Stat label="Notes" value={bot.data("helpdesk_overview").notes} format="number" unit={bot.data("helpdesk_overview").notes_unit} />
           <Stat label="Used this week" value={bot.data("helpdesk_overview").used_week} format="number" unit={bot.data("helpdesk_overview").used_unit} />
-          <Stat label="Rated down" value={bot.data("helpdesk_overview").flagged} format="number" hint="Rated down at least 3 more times than up" />
+          <Stat label="Rated down" value={bot.data("helpdesk_overview").flagged} format="number" hint="At least 3 more Didn't help than Helped" />
         </Section>
         <Section title="Add notes" fold>
           <Form action={bot.method("helpdesk_add")} submit="Save notes">
@@ -117,6 +117,7 @@ export default (
           <Button action={bot.method("helpdesk_settings")} args={{ action: "import" }} label="Import a channel"
             confirm="I read its newest messages, and make notes from the ones by you, the staff and bots." submit="Import">
             <Text title>Import a channel</Text>
+            <Text>Everyone can get the answers I make, so pick a channel anyone may read.</Text>
             <Field name="helpdesk_channel" label="Channel" type="channel" channelTypes={["text", "announcement"]} required />
           </Button>
           <List of={bot.data("helpdesk_overview").synced} empty="No channels imported yet. Press Import a channel to add one.">
@@ -156,8 +157,8 @@ export default (
       </Tab>
 
       <Tab title="Questions">
-        <Text tone="muted">Questions from the last 30 days, and how each went. A private question shows here only when I couldn't answer it or it went to the staff.</Text>
-        <Chart of={bot.data("helpdesk_overview").days} kind="bar" stacked x="label" y={["written", "quoted", "handed", "unknown"]}
+        <Text tone="muted">Questions from the last 30 days, newest first, and how each went. A private question shows here only when I couldn't answer it or it went to the staff.</Text>
+        <Chart of={bot.data("helpdesk_overview").days} kind="bar" stacked x="label" y={["handed", "quoted", "written", "unknown"]}
           names={{ written: "AI answers", quoted: "Note word for word", handed: "Passed to staff", unknown: "Couldn't answer" }} label="Questions each day"
           when={bot.data("helpdesk_overview").days_any} />
         <List of={bot.data("helpdesk_questions", { view: "all" }).rows} paged limit={10} opens="question" search="Search by words, name or user ID"
@@ -192,7 +193,7 @@ export default (
             <Field name="answerAddressed" label="Answer when mentioned" type="boolean" default={bot.data("helpdesk_overview").settings.answerAddressed}
               hint="Outside help channels, I answer people who mention me, say my name or reply to me." />
             <Field name="whenUnknown" label="When I don't know, in help channels" type="select" default={bot.data("helpdesk_overview").settings.whenUnknown}
-              choices={[{ label: "Stay quiet. The staff still see the question.", value: "quiet" }, { label: "Say so and offer the staff", value: "say" }]} />
+              choices={[{ label: "Stay quiet, and save it for the staff", value: "quiet" }, { label: "Say so, and offer the staff", value: "say" }]} />
           </Form>
         </Section>
         <Section title="Where I answer" when={!bot.data("helpdesk_overview").show_help_channels}>
@@ -233,8 +234,9 @@ export default (
           </Form>
         </Section>
         <Section title="Staff and time zone">
-          <Text format="markdown" tone="muted">{bot.data("helpdesk_overview").staff_roles_line}</Text>
           <Form action={bot.method("helpdesk_settings")} args={{ action: "save", part: "staff" }} submit="Save">
+            <Field name="helpdesk_staffRoles" label="Staff roles" type="role" multiple max={25} default={bot.data("helpdesk_overview").settings.staffRoles}
+              hint="Who may press the buttons in the help requests channel. The owner and anyone with Manage Server always may. Other parts of the bot use these roles too." />
             <Field name="timezone" label="Time zone" type="text" max={64} default={bot.data("helpdesk_overview").settings.timezone}
               hint="The weekly summary goes out on Mondays at 10:00 here. Write a city or a zone, like Europe/London. Other parts of the bot use it too." />
           </Form>
@@ -246,7 +248,8 @@ export default (
       {(row) => (
         <Section>
           <Person name={row.name} time={row.at} />
-          <Text format="markdown" when={row.question_md}>{row.question_md}</Text>
+          <Text quote when={row.text}>{row.text}</Text>
+          <Text quote spoiler when={row.spoiler_text}>{row.spoiler_text}</Text>
           <Section columns={1}>
             <Section title="I said" fact>
               <Text format="markdown">{row.said}</Text>
@@ -276,9 +279,9 @@ export default (
           <Button action={bot.method("helpdesk_question")} args={{ action: "answer", question: row.id }} label="Answer" when={row.can_answer}
             confirm="I'll post it where they asked, and mention them." submit="Post the answer">
             <Text title>Answer their question</Text>
+            <Text when={row.text}>“{row.text}”</Text>
+            <Text spoiler when={row.spoiler_text}>“{row.spoiler_text}”</Text>
             <Person name={row.name} time={row.at} />
-            <Text quote when={row.text}>{row.text}</Text>
-            <Text quote spoiler when={row.spoiler_text}>{row.spoiler_text}</Text>
             <Field name="answer" label="Your answer" type="text" multiline max={1500} required />
             <Field name="save" label="Save it as a note for everyone" type="boolean" default={false}
               hint="Everyone can get a note's answer, so leave out anything private." />
@@ -287,16 +290,17 @@ export default (
           <Button action={bot.method("helpdesk_question")} args={{ action: "teach", question: row.id }} label="Teach me the answer" when={row.can_teach}
             confirm="Write the answer they needed." submit="Save the answer">
             <Text title>Teach me the answer</Text>
-            <Text quote when={row.text}>{row.text}</Text>
-            <Text quote spoiler when={row.spoiler_text}>{row.spoiler_text}</Text>
+            <Text when={row.text}>“{row.text}”</Text>
+            <Text spoiler when={row.spoiler_text}>“{row.spoiler_text}”</Text>
             <Text when={row.teach_line}>{row.teach_line}</Text>
+            <Text when={row.tell_why}>{row.tell_why}</Text>
             <Field name="answer" label="The answer" type="text" multiline max={1500} required />
             <Field name="save" label="Save it as a note for everyone" type="boolean" default={row.save_default}
               hint="Everyone can get a note's answer, so leave out anything private." />
             <Field name="title" label="Note title" type="text" max={100} default={row.title_default} showIf={{ key: "save", equals: true }}
               hint="What the note answers, in a few words." />
-            <Field name="tell" label="Tell the person who asked" type="boolean" default={true} when={row.tell_ok} />
-            <Text size="sm" tone="muted" when={row.tell_line}>{row.tell_line}</Text>
+            <Field name="tell" label="Tell the person who asked" type="boolean" default={true} when={row.tell_ok}
+              hint="I'll mention them where they asked, and nobody else." />
           </Button>
           <Button action={bot.method("helpdesk_question")} args={{ action: "dismiss", question: row.id }} label="Dismiss" when={row.can_dismiss}
             confirm="It leaves the list, and nobody is told." submit="Dismiss">
@@ -311,6 +315,9 @@ export default (
       {(row) => (
         <Section>
           <Text title>{row.title}</Text>
+          <Section tone="warning" when={row.flag}>
+            <Text>Members said this note didn't help more often than it helped. Check that it's still right, then press Edit note.</Text>
+          </Section>
           <Text format="markdown">{row.body}</Text>
           <Section columns={1}>
             <Section title="Other ways people ask" fact when={row.also_line}>
@@ -328,6 +335,20 @@ export default (
             <Section title="Used" fact>
               <Text>{row.uses_line}</Text>
             </Section>
+          </Section>
+          <Section title="Questions it didn't help with" when={row.unhelpful}>
+            <List of={bot.data("helpdesk_questions", { view: "rated", note: row.id }).rows}
+              empty="None in the last 30 days, and I don't keep older questions.">
+              {(row) => (
+                <Section>
+                  <Person name={row.name} time={row.at} />
+                  <Text quote when={row.text}>{row.text}</Text>
+                  <Text quote spoiler when={row.spoiler_text}>{row.spoiler_text}</Text>
+                  <Text size="sm" tone="muted" format="channel" when={row.channel_id}>{row.channel_id}</Text>
+                  <Text size="sm" tone="muted" when={row.where_line}>{row.where_line}</Text>
+                </Section>
+              )}
+            </List>
           </Section>
           <Button action={bot.method("helpdesk_note")} args={{ action: "edit", note: row.id }} label="Edit note"
             confirm="Members get this answer as you save it." submit="Save note">

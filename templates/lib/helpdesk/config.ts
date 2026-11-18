@@ -270,39 +270,55 @@ const hash = (name: string) => (name ? `#${name}` : "that channel");
 
 /**
  * The dashboard page's words (page.tsx shows its fixed labels; these come from dashboard.ts). Plain sentences for the
- * web: no mentions, no markdown, except `files` (a markdown line with the commands as pills). English, like COPY.
+ * web: no mentions, no markdown, except `files` and the setup steps (markdown with the commands as pills). English, like COPY.
  */
 export const PAGE = {
   // The tiles and the notices above the tabs.
   askedOf: (count: number) => `Of ${count} asked`,
-  saidNot: (count: number) => `${count} said it didn't`,
+  /** Couldn't answer's tile: how many questions are behind its wordings (short: a phone's tile cuts at about 22). */
+  unansweredTimes: (count: number) => (count ? `${times(count)} in 30 days` : "In the last 30 days"),
+  /** Said it helped's tile: the week it counts, and the ones who said it didn't (as short). */
+  helpedHint: (unhelped: number) => (unhelped ? `${unhelped} didn't, this week` : "This week"),
   writtenOff: "AI answers are off, so I reply with the closest note, word for word.",
-  down: "I can't post in the help requests channel, so my answers don't offer Ask the staff. Check that I'm added there and can send messages, then check it again.",
-  problem: "Something stopped my posts in the help requests channel. Fix what it says here, then check the channel again.",
-  answerProblem: "Something stopped my answers in a channel. Fix what it says here, then check the channel again.",
-  /** A problem's line, by its kind (core.problems): the help desk's own words, never Discord's. The channel shows beside it. */
+  /** Under the AI answers bar while some are left today. */
+  written: "After this, I reply with the closest note, word for word.",
+  /** The same bar while the bot's AI allowance is used up (its warning tone): `until` in the server's time. */
+  paused: (until: string) => `Paused until ${until}, because the bot's AI allowance for today is used. Until then I reply with the closest note, word for word.`,
+  /** When a pause ends (midnight UTC) in the server's time zone: "midnight, London time", "7:00 PM, New York time". */
+  pausedUntil: (time: string, zone: string) => {
+    const at = time === "12:00 AM" ? "midnight" : time;
+    return zone === "UTC" || zone === "Etc/UTC" ? `${at} UTC` : `${at}, ${(zone.split("/").pop() ?? zone).replace(/_/g, " ")} time`;
+  },
+  down: "I can't post in the help requests channel, so my answers don't offer Ask the staff.",
+  /** The same, when no problem says why. */
+  downUnknown: "I can't post in the help requests channel, so my answers don't offer Ask the staff. Check that I'm added there and can send messages, then press Check again.",
+  problem: "Something stopped my posts in the help requests channel.",
+  answerProblem: "Something stopped my answers in a channel.",
+  /** A problem's line by its kind (core.problems), with its fix: the help desk's own words, never Discord's. The channel shows beside it. */
   problemWhy: (kind: string, purpose: string) => {
     switch (kind) {
-      case "not_added": return "I'm not added to the channel. Run /camel add there.";
-      case "no_permission": return "My role can't send messages in the channel.";
-      case "no_access": return "My role can't see the channel.";
+      case "not_added": return "I'm not added to the channel. Run /camel add there, then press Check again.";
+      case "no_permission": return "My role can't send messages in the channel. Give it Send Messages there, in Edit Channel, then Permissions.";
+      case "no_access": return "My role can't see the channel. Give it View Channel there, in Edit Channel, then Permissions.";
       case "gone": return purpose === "answer" ? "The channel was deleted." : "The channel was deleted. Pick another help requests channel in Settings.";
-      default: return purpose === "answer" ? "Discord turned down one of my answers in the channel." : "Discord turned down my post in the channel.";
+      default: return `${purpose === "answer" ? "Discord turned down one of my answers in the channel." : "Discord turned down my post in the channel."} Check my role's permissions there, in Edit Channel, then Permissions.`;
     }
   },
-  paused: "AI answers are paused until midnight UTC, because the bot's AI allowance for today is used. Until then I reply with the closest note, word for word.",
-  setupNotes: "I have no notes yet, so I can't answer anything. Add some in the Notes tab, or import a channel like #rules there.",
+  /** The setup notice: its first line, then the steps not done yet as a numbered markdown list. */
+  setupNone: "I have no notes yet, so I can't answer anything.",
+  setupLeft: "A few things are left to set up.",
+  setupNotes: "Add notes in the Notes tab, or import a channel like #rules there.",
+  /** Markdown: `/camel add` as Discord's command pill. */
+  setupHelp: "Pick help channels in Settings, then run </camel add> in each one so I can hear it.",
   setupRequests: "Pick a help requests channel in Settings, so members can reach the staff from my answers.",
-  setupHelp: "Pick a help channel in Settings, and I'll answer the questions asked there that my notes cover.",
   tickets: "Ask the staff opens a ticket here, so most requests are in your tickets. This list has the ones posted in the help requests channel.",
 
   // The Notes tab.
   notesUnit: (most: number) => `of ${most}`,
+  /** Used this week's unit. */
+  usedUnit: (notes: number) => `of ${n(notes, "note")}`,
   /** A markdown line: the commands as pills (`</faq import-notes>`). */
   files: (importNotes: string, exportNotes: string) => `To import a .txt or .md file, or download every note, use </${importNotes}> or </${exportNotes}> in Discord.`,
-  /** The staff roles, read only: a markdown line of role mentions (this page doesn't save them). */
-  staffRoles: (roles: readonly string[]) => (roles.length ? `Staff roles: ${roles.map(role => `<@&${role}>`).join(" ")}.` : "Staff roles: none set.")
-    + " They are shared by every part of the bot. Change them in /settings in Discord.",
   /** The same, before the bot has run here (a new server's page can't name the commands, which depend on the bot). */
   filesUnnamed: "To import a .txt or .md file, or download every note, use the help desk's import and export commands in Discord.",
   syncedNotes: (count: number) => n(count, "note"),
@@ -338,12 +354,13 @@ export const PAGE = {
   /** What it said, when it posted nothing: a help channel's question it didn't know stays quiet. */
   quiet: "Nothing. It was asked in a help channel, and I stay quiet there when I don't know.",
   nobody: "Nobody has taken it yet.",
-  /** Teach's window: who asked (none in a voice call) and, when the wording was asked more than once, how often. */
+  /**
+   * Teach's window: who asked this one (none in a voice call) and, when the wording was asked more than once, how often.
+   * Its Tell switch tells this one's asker only, as a card's Teach tells its own question's (the switch's hint says so).
+   */
   teachLine: (count: number, name: string) => count > 1
-    ? `It was asked ${times(count)} like this${name ? `, most recently by ${name}` : ""}. Your answer covers all ${count}.`
+    ? `Asked ${times(count)} like this.${name ? ` This one is ${name}'s, and your` : " Your"} answer covers all ${count}.`
     : name ? `${name} asked this.` : "",
-  /** Under Teach's Tell switch, when the wording was asked more than once: only the newest asker hears, as on the card. */
-  tellOne: (name: string, others: number) => `I'll mention ${name} where they asked. Nobody is told about the other ${others}.`,
   /** Dismiss's window, when the wording was asked more than once (its confirm says the rest). */
   dismissLine: (count: number) => `The ${count - 1} other ${count - 1 === 1 ? "question" : "questions"} worded like this ${count - 1 === 1 ? "leaves" : "leave"} it too.`,
   tellOld: "It's over 7 days old, so I won't tell them.",
@@ -412,6 +429,8 @@ export const PAGE = {
     busy: COPY.busy,
     number: (label: string) => `Write a number for ${label}.`,
     zone: "I don't know that time zone. Write one like Europe/London or America/New_York.",
-    staffRoles: "Staff roles are shared by every part of the bot. Change them in /settings in Discord.",
+    roles: "Those staff roles didn't save. Pick them again, then save.",
+    /** A help channel the person can't read in Discord: the help desk would show them what people ask there. */
+    cantSeeHelpChannel: "You can't read one of those channels in Discord, so you can't make it a help channel. Ask someone who can read it.",
   },
 } as const;

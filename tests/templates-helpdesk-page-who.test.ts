@@ -11,6 +11,7 @@ import {
 
 const options = { skip, timeout: 240_000 };
 const A = IDS.guildA, B = IDS.guildB;
+const staffSave = { action: "save", part: "staff", helpdesk_staffRoles: [IDS.roleB], timezone: "Asia/Tokyo" };
 const reads: Array<[string, Args]> = [["overview", {}], ["questions", { view: "all" }], ["notes", {}]];
 const methods = (note: number, who: string): Array<[string, Args, string]> => [
   ["question", { action: "ping", on: true }, PAGE.done.pingOn],
@@ -72,6 +73,7 @@ for (const storage of ["bot", "server"] as const) {
           assert.deepEqual([run.sql, run.actions], [[], []]);
         } else assert.equal(doneOf(run), words);
       }
+      if (!canRead) atDoor(await act(rig, "settings", staffSave, who), /server managers only/);
       if (who === "owner" || who === "manager" || outside) {
         const guild = outside ? B : A;
         assert.equal(savedSettings(rig, "helpdesk", guild).topic, who + " server");
@@ -107,7 +109,7 @@ for (const storage of ["bot", "server"] as const) {
     TIMED_OUT.set(BO.id, Date.now() + DAY);
     TIMED_OUT.set(CY.id, Date.now() + DAY);
     const before = snapshot(rig);
-    for (const [name, args] of methods(1, "manager")) {
+    for (const [name, args] of [...methods(1, "manager"), ["settings", staffSave] as const]) {
       const run = await act(rig, name, args, "manager");
       assert.equal(refusalOf(run), PAGE.refusal.timedOut);
       assert.ok(run.calls.some(c => c.method === "fetchMember" && c.args[1] === BO.id));

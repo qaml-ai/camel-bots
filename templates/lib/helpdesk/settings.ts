@@ -34,7 +34,7 @@ export const SETTINGS = {
   },
   whenUnknown: {
     kind: "choice", label: "When I don't know, in help channels", default: "quiet",
-    choices: { quiet: "Stay quiet. The staff still see the question.", say: "Say so and offer the staff" },
+    choices: { quiet: "Stay quiet, and save it for the staff", say: "Say so, and offer the staff" },
   },
   unknownToStaff: {
     kind: "choice", label: "Tell staff about questions I couldn't answer", default: "weekly",
