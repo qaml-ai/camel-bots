@@ -1,5 +1,5 @@
 import { canonicalTimeZone, formatDuration, parseDuration, SNOWFLAKE, type ConfigOption, type ConfigValue } from "@shared/bot-config";
-import type { ConfigChannel, ConfigRole } from "@/api/types";
+import type { ConfigChannel, ConfigRole, ConfigThread } from "@/api/types";
 
 /** What a settings form holds while someone edits a field: text as typed (numbers, durations, zones), a switch, ids. */
 export type ConfigEdit = string | boolean | string[];
@@ -38,11 +38,17 @@ export function channelTargets(channels: ConfigChannel[] | undefined, kinds?: re
 }
 /**
  * A server's channels as a page's channel field offers them (kit 3): of the given kinds, each with its kind (drawn as
- * its mark, never a word) and its category (a heading over its channels), in the server's order.
+ * its mark, never a word) and its category (a heading over its channels), in the server's order. Where the kinds name
+ * "thread", the server's active `threads` follow their channel, under its category, and only a channel in `channels`
+ * (one the bot can see) has them, whether its own kind is offered or not.
  */
-export function channelChoices(channels: ConfigChannel[] | undefined, kinds?: readonly string[]): PickerTarget[] | undefined {
-  return channels?.filter(channel => !kinds || kinds.includes(channel.kind))
-    .map(channel => ({ id: channel.id, name: channel.name, detail: null, kind: channel.kind, group: channel.category }));
+export function channelChoices(channels: ConfigChannel[] | undefined, kinds?: readonly string[], threads?: readonly ConfigThread[]): PickerTarget[] | undefined {
+  const under = new Map<string, ConfigThread[]>();
+  if (kinds?.includes("thread")) for (const thread of threads ?? []) under.set(thread.parent, [...(under.get(thread.parent) ?? []), thread]);
+  return channels?.flatMap(channel => [
+    ...(!kinds || kinds.includes(channel.kind) ? [{ id: channel.id, name: channel.name, detail: null, kind: channel.kind, group: channel.category }] : []),
+    ...(under.get(channel.id) ?? []).map(thread => ({ id: thread.id, name: thread.name, detail: null, kind: "thread", group: channel.category })),
+  ]);
 }
 /** A server's roles as a picker offers them, each with its colour. */
 export const roleTargets = (roles: ConfigRole[] | undefined): PickerTarget[] | undefined => roles?.map(role => ({ id: role.id, name: `@${role.name}`, detail: null, color: role.color }));

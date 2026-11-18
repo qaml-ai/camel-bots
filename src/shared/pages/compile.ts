@@ -449,9 +449,11 @@ const OPENS_RULE: PropRule = {
 const ICON_RULE: PropRule = { form: "literal", kit: 3, check: oneOf("icon", PAGE_ICONS),
   fixed: 'icon is a fixed name. Write icon="users".' };
 const UNIT_RULE: PropRule = { form: "value", kit: 3, check: UNIT };
+/** A page Field's channel kinds: a setting's, and threads (a setting's own kinds stay without them). */
+const PAGE_CHANNEL_KINDS: readonly string[] = [...CONFIG_CHANNEL_KINDS, "thread"];
 const CHANNEL_TYPES: Check = value => Array.isArray(value) && value.length > 0 && value.every(kind =>
-  typeof kind === "string" && (CONFIG_CHANNEL_KINDS as readonly string[]).includes(kind)) ? null
-  : refusal("channel_types", `channelTypes is a list of ${list(CONFIG_CHANNEL_KINDS)}. Write channelTypes={["text", "announcement"]}.`);
+  typeof kind === "string" && PAGE_CHANNEL_KINDS.includes(kind)) ? null
+  : refusal("channel_types", `channelTypes is a list of ${list(PAGE_CHANNEL_KINDS)}. Write channelTypes={["text", "announcement"]}.`);
 const PICKER_TYPES: readonly string[] = ["channel", "role", "member"];
 const KIT3_FIELD_TYPES: readonly string[] = [...PICKER_TYPES, "date", "datetime", "duration"];
 const ADMIN_FIELD_TYPES: readonly string[] = [...PICKER_TYPES, "picture"];

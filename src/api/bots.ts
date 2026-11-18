@@ -12,7 +12,7 @@ import type { AgentEvent, Attachment, AuditAction, BotEvent, BotManifest, BotMod
 import { COMMAND_PERMISSIONS } from "../types.ts";
 import {
   ALL_CHANNELS, AppError, AppUnavailable, BotChatBreaker, MoveIncomplete, bindBot, moveBot, releaseBot, removeBot, saveBotProfile, unbindBot, BindingConflict, DiscordApiError, ManifestError,
-  DiscordTimeoutError, RateLimitedError, ServerProfiles, TOKEN_IN_PUBLIC_TEXT, botPermissions, grantUrl, containsToken, discordMessage, knownNameRefusal, newNameRefusal, parseEmoji, parseImage, pictureUrl, sharedAppPermissions,
+  DiscordTimeoutError, RateLimitedError, ServerProfiles, THREAD_TYPES, TOKEN_IN_PUBLIC_TEXT, botPermissions, grantUrl, containsToken, discordMessage, knownNameRefusal, newNameRefusal, parseEmoji, parseImage, pictureUrl, sharedAppPermissions,
   type AppProfileInput, type ProfileInput, type AppRecord, type DiscordAdmin, type DiscordRest, type MadeWithRemoval, type PgBotDirectory,
 } from "../discord/index.ts";
 import { bundleBot, BundleError, BUNDLE_LIMITS, loadScript, typecheck, type CodeExecutor } from "../runtime/index.ts";
@@ -769,8 +769,13 @@ export class Bots {
   private readonly listings = new Map<string, ReturnType<Bots["listGuildChannels"]>>();
   /** Channel and role names for settings' pickers, by kind, app and server, for CONFIG_LABELS_MS (`labels`): names, never who may see them. */
   private readonly configLabels = new Map<string, { at: number; value: unknown[] }>();
-  /** A page call's picker check's last read of a server's channels or roles, by kind, app and server, for PICKER_REREAD_MS (`pickerList`), failed ones too. */
-  private readonly pickerReads = new Map<string, { at: number; value: Promise<unknown[]>; pending: boolean }>();
+  /**
+   * A page call's picker check's last read of a server's channels or roles, by kind, app and server, or of one thread,
+   * by id, app and server, for PICKER_REREAD_MS (`reread`), failed ones too.
+   */
+  private readonly pickerReads = new Map<string, { at: number; value: Promise<unknown>; pending: boolean }>();
+  /** Each server's active-threads read under way, by app (`configThreads`): calls at the same time share it. */
+  private readonly threadListings = new Map<string, Promise<ConfigThread[]>>();
   /** Member search answers by app, server and words, for MEMBER_SEARCH_MS (`configMembers`). */
   private readonly memberSearches = new Map<string, { at: number; value: Promise<ConfigMember[]> }>();
   /** Each bot's channel change under way (`bind`): the next waits for it, so none undoes another's. */
@@ -3316,6 +3321,35 @@ export class Bots {
   }
 
   /**
+   * A server's active threads, for a page's channel field that takes threads (docs/design/pages.md §10, "Pickers"):
+   * through the bot's app, as `configChannels` reads, and only those whose parent `configChannels` offers. A private
+   * thread only when Discord says the app is in it: else whether the app can see it isn't known, and it is left out, as a
+   * channel whose view check couldn't be made is. Archived threads aren't offered. One read of Discord's active threads
+   * per app and server: kept CONFIG_LABELS_MS (`labels`), and a read under way answers the others.
+   */
+  async configThreads(guild: string, bot: string): Promise<ConfigThread[]> {
+    const app = (await this.deps.admin.directory.bot(bot))?.app ?? null;
+    const key = `${app ?? ""}:${guild}`;
+    const pending = this.threadListings.get(key);
+    if (pending) return pending;
+    const listing = this.labels("threads", guild, bot, false, async () => {
+      const [channels, active] = await Promise.all([this.configChannels(guild, bot), this.restOf(app).then(async rest => {
+        try { return await rest.get<{ threads?: RawThread[]; members?: Array<{ id?: string }> }>(`/guilds/${guild}/threads/active`); }
+        catch (error) { throw channelsError(error, !!app); }
+      })]);
+      const offered = new Set(channels.map(channel => channel.id));
+      const joined = new Set((active.members ?? []).map(member => member.id));
+      const value = (active.threads ?? []).filter(thread => THREAD_TYPES.has(thread.type) && !thread.thread_metadata?.archived
+        && !!thread.parent_id && offered.has(thread.parent_id) && (thread.type !== PRIVATE_THREAD || joined.has(thread.id)))
+        .map(thread => ({ id: thread.id, name: thread.name, parent: thread.parent_id! }));
+      return { value, keep: true };
+    });
+    this.threadListings.set(key, listing);
+    try { return await listing; }
+    finally { if (this.threadListings.get(key) === listing) this.threadListings.delete(key); }
+  }
+
+  /**
    * A server's roles a role setting may offer, highest first: never @everyone, nor a bot's or integration's own (managed).
    * As `configChannels`, read through the bot's app alone (`appRest`), without listing the server's channels.
    */
@@ -3350,33 +3384,64 @@ export class Bots {
   }
 
   /**
+   * A page call's picker check of a channel id its list lacks, for a field that takes threads (docs/design/pages.md §10,
+   * "Pickers"): whether Discord says it is a thread of `guild` (a thread type, and that server's `guild_id`). One read
+   * of the channel, through the bot's app as `listGuildChannels` reads, under the lists' rule (`reread`): at most once
+   * per id, app and server in PICKER_REREAD_MS whoever asks, a read under way or one that ended in that time answering
+   * the others, its failure too. Gone, not the app's to see, or not an id: false. Discord failing is channelsError's
+   * answer. `spend` is told of each request this asker's read sends.
+   */
+  async pickerThread(guild: string, bot: string, id: string, spend: () => void, waiting?: () => void): Promise<boolean> {
+    const app = (await this.deps.admin.directory.bot(bot))?.app ?? null;
+    return this.reread(`thread:${app ?? ""}:${guild}:${id}`, async () => {
+      const rest = pickerRest(await this.restOf(app), spend);
+      let channel: { type?: number; guild_id?: string };
+      try { channel = await rest.get(`/channels/${id}`); }
+      catch (error) {
+        if (error instanceof DiscordApiError && [400, 403, 404].includes(error.status)) return false;
+        throw channelsError(error, !!app);
+      }
+      return channel.type !== undefined && THREAD_TYPES.has(channel.type) && channel.guild_id === guild;
+    }, waiting);
+  }
+
+  /**
    * What a page call's picker check reads: the pickers' copy (`labels`, CONFIG_LABELS_MS) when it has every one of `ids`
    * or is under PICKER_REREAD_MS old. Else Discord is asked again, at most once per kind, app and server in
-   * PICKER_REREAD_MS whoever asks: a read under way, or one that ended in that time, answers the others, its failure too.
-   * So ids that aren't there (made up, or another server's) can't make each call read the server. A read that is kept
-   * fills the pickers' copy.
+   * PICKER_REREAD_MS whoever asks (`reread`). So ids that aren't there (made up, or another server's) can't make each
+   * call read the server. A read that is kept fills the pickers' copy.
    */
   private async pickerList<T extends { id: string }>(kind: "channels" | "roles" | "emojis" | "displayRoles", guild: string, bot: string, ids: readonly string[], read: (app: string | null) => Promise<{ value: T[]; keep: boolean }>, waiting?: () => void): Promise<T[]> {
     const app = (await this.deps.admin.directory.bot(bot))?.app ?? null;
     const key = `${kind}:${app ?? ""}:${guild}`, now = Date.now();
     const kept = this.configLabels.get(key) as { at: number; value: T[] } | undefined;
     if (kept && kept.at > now - CONFIG_LABELS_MS && (kept.at > now - PICKER_REREAD_MS || ids.every(id => kept.value.some(entry => entry.id === id)))) return kept.value;
-    const recent = this.pickerReads.get(key);
-    if (recent && recent.at > now - PICKER_REREAD_MS) {
-      if (recent.pending) waiting?.();
-      return recent.value as Promise<T[]>;
-    }
-    // Bounded by the reads of the last PICKER_REREAD_MS: one per kind, app and server.
-    for (const [old, entry] of this.pickerReads) if (entry.at <= now - PICKER_REREAD_MS) this.pickerReads.delete(old);
-    waiting?.();
-    const value = read(app).then(({ value, keep }) => {
+    return this.reread(key, () => read(app).then(({ value, keep }) => {
       if (!keep) this.configLabels.delete(key);
       else {
         this.configLabels.set(key, { at: Date.now(), value });
         for (const [old, entry] of this.configLabels) if (entry.at <= Date.now() - CONFIG_LABELS_MS) this.configLabels.delete(old);
       }
       return value;
-    });
+    }), waiting);
+  }
+
+  /**
+   * A picker check's read of Discord, at most once per `key` in PICKER_REREAD_MS whoever asks: a read under way, or one
+   * that ended in that time, answers the others, its failure too. `waiting` runs before a read starts, or while the one
+   * that answers is still under way.
+   */
+  private reread<T>(key: string, read: () => Promise<T>, waiting?: () => void): Promise<T> {
+    const now = Date.now();
+    const recent = this.pickerReads.get(key);
+    if (recent && recent.at > now - PICKER_REREAD_MS) {
+      if (recent.pending) waiting?.();
+      return recent.value as Promise<T>;
+    }
+    // Bounded by the reads of the last PICKER_REREAD_MS: one per key.
+    for (const [old, entry] of this.pickerReads) if (entry.at <= now - PICKER_REREAD_MS) this.pickerReads.delete(old);
+    waiting?.();
+    const value = read();
     const entry = { at: now, value, pending: true };
     this.pickerReads.set(key, entry);
     // Each asker is told the failure; kept, it answers the next ones in PICKER_REREAD_MS without an unhandled rejection.
@@ -3417,7 +3482,7 @@ export class Bots {
       username: member.user.username, avatar: member.avatar || member.user.avatar ? discordAvatar(member.user, member, guild) : null }));
   }
 
-  private async labels<T>(kind: "channels" | "roles", guild: string, bot: string, fresh: boolean, read: () => Promise<{ value: T[]; keep: boolean }>): Promise<T[]> {
+  private async labels<T>(kind: "channels" | "roles" | "threads", guild: string, bot: string, fresh: boolean, read: () => Promise<{ value: T[]; keep: boolean }>): Promise<T[]> {
     const app = (await this.deps.admin.directory.bot(bot))?.app ?? "";
     const key = `${kind}:${app}:${guild}`;
     const kept = this.configLabels.get(key);
@@ -3705,6 +3770,11 @@ async function offeredEmojis(guild: string, rest: DiscordRest, own: boolean): Pr
   return emojis.flatMap(emoji => emoji.name === null ? [] : [{ id: emoji.id, name: emoji.name, animated: emoji.animated === true }]);
 }
 export interface ConfigEmoji { id: string; name: string; animated: boolean }
+/** An active thread a page's channel field may offer (`configThreads`), under its parent channel. */
+export interface ConfigThread { id: string; name: string; parent: string }
+/** Discord's private thread type, among THREAD_TYPES. */
+const PRIVATE_THREAD = 12;
+interface RawThread { id: string; name: string; type: number; parent_id?: string | null; thread_metadata?: { archived?: boolean } }
 export interface ConfigChannel {
   id: string; name: string; kind: ConfigChannelKind; category: string | null;
   /** Internal only: everyone in the server sees it (everyoneSees). Missing when that can't be told: no one does. */

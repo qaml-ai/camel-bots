@@ -503,7 +503,17 @@ export class PageRoutes {
       const emojis = fields.flatMap(({ field, value }) => field.type === "emoji" && pageEmojiId(value) ? [pageEmojiId(value)!] : []);
       for (const { field, value } of fields) {
         const empty = field.multiple && !(value as unknown[]).length;
-        if (field.type === "channel" && !empty) targets.channels ??= await serverList(() => this.bots.pickerChannels(event.guild, bot, named("channel"), spend, waiting));
+        if (field.type === "channel" && !empty) {
+          let channels: NonNullable<PagePickerTargets["channels"]> = targets.channels ??= await serverList(() => this.bots.pickerChannels(event.guild, bot, named("channel"), spend, waiting));
+          // The list has no threads. Where the field takes them, an id it lacks is read alone (`pickerThread`, under the
+          // list's reread limit), one at a time, stopping at the first that isn't a thread of this server: its refusal
+          // follows. A preview's channels are the test server's.
+          if (!scope.preview && field.channelTypes?.includes("thread")) for (const id of field.multiple ? value as string[] : [value as string]) {
+            if (channels.some(channel => channel.id === id)) continue;
+            if (!await serverList(() => this.bots.pickerThread(event.guild, bot, id, spend, waiting))) break;
+            targets.channels = channels = [...channels, { id, kind: "thread" }];
+          }
+        }
         if (field.type === "role" && !empty) targets.roles ??= await serverList(() => this.bots.pickerRoles(event.guild, bot, named("role"), spend, waiting));
         if (field.type === "member" && !scope.preview) targets.members ??= await this.present(bot, session.user.id, picked, names, member, waiting);
         if (field.type === "emoji" && pageEmojiId(value)) targets.emojis ??= scope.preview ? [] : await serverList(() => this.bots.pickerEmojis(event.guild, bot, emojis, spend, waiting));

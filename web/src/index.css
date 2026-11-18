@@ -2198,6 +2198,8 @@
   .dash-pick-user { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--muted-foreground); font-size: 14px; line-height: 18px; }
   .dash-pick .dash-pick-user { font-size: 14px; }
   .dash-pick-line.is-person { min-height: 40px; padding-block: 8px; }
+  /* A thread, set in under the channel it is in. */
+  .dash-pick-line.is-thread { padding-left: 32px; }
   .dash-pick-line.is-person .dash-pick-name { flex: 0 1 auto; color: var(--dc-strong); font-weight: 500; }
   /* Several picks: a check box at each line's end, Discord's multi-pick menu. Ticked, a blurple box with a white tick. */
   .dash-pick-box {

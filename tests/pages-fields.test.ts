@@ -94,6 +94,19 @@ test("picker values require ids from the supplied server and the offered channel
   assert.equal(pagePickerProblem(picker("channel", { channelTypes: ["text"] }), C, targets), null);
 });
 
+test("a thread the check found passes only a channel field whose channelTypes names threads", () => {
+  const T = "200000000000000009", wrong = "That channel isn't in this server. Pick another.";
+  const targets = { channels: [{ id: C, kind: "text" }, { id: T, kind: "thread" }] };
+  assert.equal(pagePickerProblem(picker("channel", { channelTypes: ["text", "thread"] }), T, targets), null);
+  assert.equal(pagePickerProblem(picker("channel", { channelTypes: ["thread"] }), T, targets), null);
+  assert.equal(pagePickerProblem(picker("channel", { channelTypes: ["thread"], multiple: true }), [T], targets), null);
+  // No channelTypes: every kind but threads, as before threads were offered.
+  assert.equal(pagePickerProblem(picker("channel"), T, targets), wrong);
+  assert.equal(pagePickerProblem(picker("channel"), C, targets), null);
+  assert.equal(pagePickerProblem(picker("channel", { channelTypes: ["text"] }), T, targets), wrong);
+  assert.equal(pagePickerProblem(picker("channel", { channelTypes: ["thread"] }), C, targets), wrong);
+});
+
 test("multiple picks check shape, size, repeats and every choice, including empty lists", () => {
   const selected = picker("select", { multiple: true, max: 2, choices: ["a", "b", "c"] });
   for (const value of [[], ["a"], ["b", "a"]]) assert.equal(pagePickerProblem(selected, value), null);

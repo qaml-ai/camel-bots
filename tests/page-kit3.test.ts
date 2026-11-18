@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createApi } from "../src/api/api.ts";
-import { Bots, MEMBER_SEARCH_MS, PICKER_READ_MS, PICKER_REREAD_MS, PICKER_WAIT_MS, PREVIEW_PEOPLE, previewPagePeople } from "../src/api/bots.ts";
+import { Bots, CONFIG_LABELS_MS, MEMBER_SEARCH_MS, PICKER_READ_MS, PICKER_REREAD_MS, PICKER_WAIT_MS, PREVIEW_PEOPLE, previewPagePeople } from "../src/api/bots.ts";
 import { ApiError } from "../src/api/http.ts";
 import { PAGE_MENTION_LOOKUPS, PageRoutes } from "../src/api/page-routes.ts";
 import { Dispatcher } from "../src/app/dispatcher.ts";
@@ -632,4 +632,148 @@ test("one call's or fetch's page lookups read the bot's other servers once betwe
     assert.equal(await dispatcher.pageMember(event("kit3-consent-2"), {} as any, M), "Alex");
     assert.deepEqual([releases, servers], [2, 2], "another call reads them again: never kept across events");
   } finally { await fake.stop(); }
+});
+
+// Threads (docs/design/pages.md §10, "Pickers", Threads): the server's channel list has none, and Discord's /settings
+// offers them, so a setting can hold one.
+const THREAD_IDS = Array.from({ length: 8 }, (_, i) => String(200000000000000100n + BigInt(i)));
+const OTHER_G = "100000000000000009";
+/** A Discord whose channels are `threads` (id: [type, guild]); any other id is Unknown Channel. The ids read, in order. */
+function threadDiscord(fake: FakeRest, threads: Record<string, [number, string]>) {
+  fake.handler = req => {
+    const id = /^\/channels\/(\d+)$/.exec(req.path)?.[1];
+    const found = id ? threads[id] : undefined;
+    if (found) return { body: { id, type: found[0], guild_id: found[1], parent_id: C, ...(found[0] === 12 ? { thread_metadata: { archived: true } } : {}) } };
+    return { status: 404, body: { code: 10003, message: "Unknown Channel" } };
+  };
+  return () => fake.requests.filter(req => req.path.startsWith("/channels/")).map(req => req.path.slice("/channels/".length));
+}
+
+test("a saved thread passes a page call where the Field takes threads, and the method runs; anything else keeps today's refusal", async t => {
+  const fake = await new FakeRest().start();
+  t.after(() => fake.stop());
+  const [THREAD, ARCHIVED, ELSEWHERE, TEXT, FRESH, FIRST, SECOND, AFTER] = THREAD_IDS as [string, string, string, string, string, string, string, string];
+  const MADE_UP = "200000000000000199", MISSING = "200000000000000198";
+  // ARCHIVED is a private thread that was archived: Discord still answers for it, so it still passes.
+  const reads = threadDiscord(fake, { [THREAD]: [11, G], [ARCHIVED]: [12, G], [ELSEWHERE]: [11, OTHER_G], [TEXT]: [0, G], [FRESH]: [11, G], [FIRST]: [11, G], [SECOND]: [10, G], [AFTER]: [11, G] });
+  const real = new Bots({ db: {}, rest: new DiscordRest({ token: "t", baseUrl: fake.url, maxRetries: 0 }), admin: { directory: { bot: async () => ({}) } } } as any);
+  const { state, bots, call } = serving();
+  Object.assign(bots, { pickerThread: real.pickerThread.bind(real) });
+  const takes = { channelTypes: { lit: ["text", "thread"] } };
+  state.pages = [tree({ t: "Page", c: [form(field("chat", "channel", takes), field("many", "channel", { ...takes, multiple: { lit: true } }),
+    field("only", "channel", { channelTypes: { lit: ["thread"] } }), field("plain", "channel"), field("texts", "channel", { channelTypes: { lit: ["text"] } }),
+    field("note", "text"))] })];
+  state.rights = "manager";
+  const wrong = "That channel isn't in this server. Pick another.";
+  // A setting that holds a thread saves, also when only another field changed.
+  for (const args of [{ chat: THREAD, note: "changed" }, { chat: ARCHIVED }, { only: THREAD }, { many: [C, THREAD] }]) {
+    assert.deepEqual(await call(args), { status: 200, body: { ok: true, result: args } }, JSON.stringify(args));
+  }
+  assert.deepEqual(new Set(reads()), new Set([THREAD, ARCHIVED]), "only ids the list lacks are read");
+  // Another server's thread, a channel of another kind the list lacks, an id Discord doesn't know: today's refusal.
+  for (const args of [{ chat: ELSEWHERE }, { chat: TEXT }, { chat: MADE_UP }, { many: [ELSEWHERE] }]) {
+    const before = state.events.length, answer = await call(args);
+    assert.deepEqual([answer.status, answer.body.error.code, answer.body.error.message, answer.body.error.field], [400, "field_invalid", wrong, Object.keys(args)[0]], JSON.stringify(args));
+    assert.equal(state.events.length, before, "a refused pick never reaches the method");
+  }
+  // A Field that doesn't name "thread" refuses a thread, and never asks Discord about it.
+  const asked = reads().length;
+  for (const args of [{ plain: FRESH }, { texts: FRESH }, { plain: THREAD }]) {
+    const answer = await call(args);
+    assert.deepEqual([answer.status, answer.body.error.message, answer.body.error.field], [400, wrong, Object.keys(args)[0]], JSON.stringify(args));
+  }
+  assert.equal(reads().length, asked);
+  // A thread found for one field is still refused to another that doesn't take threads.
+  assert.equal((await call({ chat: FRESH, plain: FRESH })).body.error?.field, "plain");
+  // One id at a time, stopping at the first that isn't a thread of this server.
+  const from = reads().length;
+  assert.equal((await call({ many: [FIRST, MISSING, AFTER] })).body.error.message, wrong);
+  assert.deepEqual(reads().slice(from), [FIRST, MISSING]);
+  assert.equal((await call({ many: [SECOND, AFTER] })).status, 200, "an announcement thread is a thread too");
+  // Discord not answering (here a rate limit) fails the call, never passes it.
+  fake.handler = () => ({ status: 429, body: { message: "You are being rate limited.", retry_after: 10, global: false } });
+  const down = await call({ chat: "200000000000000197" });
+  assert.deepEqual([down.status, down.body.error.code], [503, "page_unavailable"]);
+});
+
+test("a thread check reads one id at most once every few seconds per app and server, whoever asks, its failure too", async t => {
+  const fake = await new FakeRest().start();
+  t.after(() => fake.stop());
+  const [THREAD, FAILING] = THREAD_IDS as [string, string];
+  const MADE_UP = "200000000000000199";
+  const reads = threadDiscord(fake, { [THREAD]: [11, G] });
+  const realNow = Date.now;
+  let offset = 0;
+  t.mock.method(Date, "now", () => realNow() + offset);
+  const own = new DiscordRest({ token: "own-token", baseUrl: fake.url, maxRetries: 0 });
+  const bots = new Bots({ db: {}, rest: new DiscordRest({ token: "t", baseUrl: fake.url, maxRetries: 0 }),
+    admin: { directory: { bot: async (id: string) => ({ app: id === "own" ? "own-app" : null }) }, apps: { client: async () => ({ rest: own }) } } } as any);
+  let spent = 0, waited = 0;
+  const spend = () => { spent++; }, waiting = () => { waited++; };
+  const check = (id: string, guild = G, bot = "bot") => bots.pickerThread(guild, bot, id, spend, waiting);
+  // The same made-up id, from many calls at once and one after another: Discord is asked once, and charged once.
+  assert.deepEqual(await Promise.all(Array.from({ length: 10 }, () => check(MADE_UP))), Array(10).fill(false));
+  for (let i = 0; i < 5; i++) assert.equal(await check(MADE_UP), false);
+  assert.deepEqual([reads(), spent], [[MADE_UP], 1]);
+  assert.ok(waited >= 1, "an asker is told before it waits on Discord");
+  offset += PICKER_REREAD_MS / 2;
+  assert.equal(await check(MADE_UP), false);
+  assert.equal(reads().length, 1, "still within the few seconds");
+  offset += PICKER_REREAD_MS;
+  assert.equal(await check(MADE_UP), false);
+  assert.deepEqual([reads(), spent], [[MADE_UP, MADE_UP], 2], "then once more");
+  // A thread is this server's only: the answer is per server, and another server's check reads for itself.
+  assert.equal(await check(THREAD), true);
+  assert.equal(await check(THREAD, OTHER_G), false);
+  assert.deepEqual(reads().slice(2), [THREAD, THREAD]);
+  // Through the bot's own app, as its channel list is read.
+  assert.equal(await check(THREAD, G, "own"), true);
+  assert.equal(fake.requests.at(-1)!.headers.authorization, "Bot own-token");
+  assert.equal(fake.requests.at(-2)!.headers.authorization, "Bot t");
+  // A failure answers the others in that time without asking again, and is a failure, never a pass.
+  fake.handler = () => ({ status: 503, body: { message: "Service Unavailable" } });
+  const before = fake.requests.length;
+  await assert.rejects(check(FAILING), (error: any) => error.status === 502 && error.code === "discord_error");
+  await assert.rejects(check(FAILING), (error: any) => error.code === "discord_error");
+  assert.equal(fake.requests.length, before + 1);
+});
+
+test("the picker's active threads: under a channel the list offers, none archived, a private one only when the app is in it, one kept read per app and server", async t => {
+  const fake = await new FakeRest().start();
+  t.after(() => fake.stop());
+  const FORUM = "200000000000000020", HIDDEN = "200000000000000021", GONE = "200000000000000022";
+  const [PLANS, OLD, STAFF, MODS, POST, SECRET, LOST] = THREAD_IDS as [string, string, string, string, string, string, string];
+  fake.handler = req => {
+    if (req.path === `/guilds/${G}/channels`) return { body: [{ id: C, name: "general", type: 0, permission_overwrites: [] }, { id: FORUM, name: "ideas", type: 15, permission_overwrites: [] },
+      { id: HIDDEN, name: "___hidden___", type: 0, flags: 1 << 17 }] };
+    if (req.path === `/guilds/${G}/roles`) return { body: [{ id: G, name: "@everyone", permissions: String(Permissions.VIEW_CHANNEL) }] };
+    if (req.path === `/guilds/${G}/threads/active`) return { body: { threads: [
+      { id: PLANS, name: "plans", type: 11, parent_id: C }, { id: OLD, name: "old", type: 11, parent_id: C, thread_metadata: { archived: true } },
+      { id: STAFF, name: "staff", type: 12, parent_id: C }, { id: MODS, name: "mods", type: 12, parent_id: C }, { id: POST, name: "a post", type: 11, parent_id: FORUM },
+      { id: SECRET, name: "secret", type: 11, parent_id: HIDDEN }, { id: LOST, name: "lost", type: 11, parent_id: GONE },
+    ], members: [{ id: MODS, user_id: "700000000000000001" }] } };
+    return { status: 404, body: { code: 10003, message: "Unknown Channel" } };
+  };
+  const realNow = Date.now;
+  let offset = 0;
+  t.mock.method(Date, "now", () => realNow() + offset);
+  const bots = new Bots({ db: {}, rest: new DiscordRest({ token: "t", baseUrl: fake.url, maxRetries: 0 }),
+    admin: { directory: { bot: async () => ({}), guildRemoved: async () => {} } } } as any);
+  const active = () => fake.find("GET", `/guilds/${G}/threads/active`).length;
+  const expected = [{ id: PLANS, name: "plans", parent: C }, { id: MODS, name: "mods", parent: C }, { id: POST, name: "a post", parent: FORUM }];
+  // Many at once share one read; the next ones are answered from the copy for its 30 seconds.
+  for (const threads of await Promise.all(Array.from({ length: 5 }, () => bots.configThreads(G, "bot")))) assert.deepEqual(threads, expected);
+  assert.equal(active(), 1);
+  offset += CONFIG_LABELS_MS / 2;
+  await bots.configThreads(G, "bot");
+  assert.equal(active(), 1);
+  offset += CONFIG_LABELS_MS;
+  assert.deepEqual(await bots.configThreads(G, "bot"), expected);
+  assert.equal(active(), 2);
+  assert.ok(!(await bots.configChannels(G, "bot")).some(channel => [PLANS, MODS, POST].includes(channel.id)), "a setting's channel list still has no threads");
+  // Discord failing is a failure, as for the channel list.
+  offset += CONFIG_LABELS_MS * 2;
+  t.mock.method(console, "error", () => {});
+  fake.handler = () => ({ status: 403, body: { code: 50001, message: "Missing Access" } });
+  await assert.rejects(bots.configThreads(G, "bot"), (error: any) => error.status === 409 && error.code === "app_not_installed");
 });

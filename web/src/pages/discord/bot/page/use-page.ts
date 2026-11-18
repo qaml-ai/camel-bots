@@ -141,7 +141,7 @@ export function usePageSource(botId: string, view: BotPageView, scope: PageScope
 
   // Who the page's member pickers have chosen, named through one queue for the whole page load.
   const naming = useMemo(() => new MemberNaming(), []);
-  const pickSource = useCallback((kind: PickKind, q: string, ids: readonly string[] = []) => usePickSource(botId, guild, preview, kind, q, ids, naming), [botId, guild, preview, naming]);
+  const pickSource = useCallback((kind: PickKind, q: string, ids: readonly string[] = [], threads = false) => usePickSource(botId, guild, preview, kind, q, ids, naming, threads), [botId, guild, preview, naming]);
   // A public dashboard knows the bot only by its code (`botId` is "public:<code>"): no list route takes that, so its
   // pickers take a pasted id or mention and ask for nothing (docs/design/pages.md, Pickers).
   const usePickList = code ? undefined : pickSource;
@@ -244,15 +244,17 @@ export class MemberNaming {
 
 /**
  * A picker field's list (kit 3), through the routes Settings' pickers use: live, the server's channels and roles (one
- * fetch each for the whole page, shared with Settings) and the member search for what is typed; in the preview, the
- * test server's, people included, all in one. Kept 30 seconds; not asked again on its own. `naming`: the page's.
+ * fetch each for the whole page, shared with Settings) and the member search for what is typed; with `threads`, the
+ * server's active threads too (one fetch for the page's channel fields that take them); in the preview, the test
+ * server's, people included, all in one. Kept 30 seconds; not asked again on its own. `naming`: the page's.
  */
-function usePickSource(botId: string, guild: string | null, preview: boolean, kind: PickKind, q: string, ids: readonly string[], naming: MemberNaming): PickList {
+function usePickSource(botId: string, guild: string | null, preview: boolean, kind: PickKind, q: string, ids: readonly string[], naming: MemberNaming, threads: boolean): PickList {
   const options = { refetchOnWindowFocus: false, retry: false, staleTime: 30_000 } as const;
   const typed = q.trim().slice(0, 100);
   const live = !preview && guild !== null;
   const previewed = useQuery({ queryKey: keys.configTargets(botId, "", "preview"), queryFn: () => api.previewConfigTargets(botId), enabled: preview, ...options });
   const channels = useQuery({ queryKey: keys.configTargets(botId, guild ?? "", "channels"), queryFn: () => api.serverBotChannels(guild!, botId), enabled: live && kind === "channel", ...options });
+  const active = useQuery({ queryKey: keys.configTargets(botId, guild ?? "", "threads"), queryFn: () => api.serverBotThreads(guild!, botId), enabled: live && kind === "channel" && threads, ...options });
   const roles = useQuery({ queryKey: keys.configTargets(botId, guild ?? "", "roles"), queryFn: () => api.serverBotRoles(guild!, botId), enabled: live && kind === "role", ...options });
   const members = useQuery({ queryKey: keys.serverMembers(botId, guild ?? "", typed), queryFn: () => api.serverBotMembers(guild!, botId, typed), enabled: live && kind === "member" && typed !== "", placeholderData: keepPreviousData, ...options });
   // Who the chosen people are: the search takes an id and answers that one person, or nobody. Asked once per id, and
@@ -268,7 +270,12 @@ function usePickSource(botId: string, guild: string | null, preview: boolean, ki
     return { members: typed ? members.data : [], loading: typed !== "" && members.isFetching, error: members.error, search: true,
       named: looked.flatMap(result => result.data ?? []), naming: looked.some(result => result.isPending), retry: () => void members.refetch() };
   }
-  return { channels: channels.data, roles: roles.data, loading: query.isPending && query.fetchStatus !== "idle", error: guild === null ? new Error("no server") : query.error, retry: () => void query.refetch() };
+  // Threads come with the channels, so a chosen thread is never "Unknown" while they are on their way. When Discord
+  // didn't say which there are, the channels still show.
+  const threadsWait = threads && active.isPending && active.fetchStatus !== "idle";
+  return { channels: threadsWait ? undefined : channels.data, ...(threads && active.data ? { threads: active.data } : {}), roles: roles.data,
+    loading: (query.isPending && query.fetchStatus !== "idle") || threadsWait, error: guild === null ? new Error("no server") : query.error,
+    retry: () => { void query.refetch(); if (threads && active.error) void active.refetch(); } };
 }
 
 /**

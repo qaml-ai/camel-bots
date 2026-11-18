@@ -4,7 +4,7 @@ import type { PageNode } from "@shared/pages";
 import { pageErrorOf } from "@/api/pages";
 import { ApiError } from "@/api/types";
 import { GIVEAWAYS_TREE, kit3Book, kit3Call, kit3Data, searchKit3People, setKit3Lists, KIT3_PEOPLE } from "@/api/mock/pages-kit3-forms";
-import { pastedId, pastedOf } from "../config-pickers";
+import { channelChoices, pastedId, pastedOf } from "../config-pickers";
 import { fieldProblem, fieldsOf, formArgs, MOST_PICKS, pressEnded, problemOf, windowArgs, Words } from "./actions";
 import {
   addMonths, clockLabel, dayFrom, durationAmount, durationMs, durationOf, monthGrid, nextHalfHour, parseDay, parseTypedClock, readDuration, splitWall, unitWord, utcIso, wallFrom, weekStart,
@@ -297,6 +297,30 @@ describe("picker fields on the page", () => {
     expect(out).not.toContain("dash-role-name");
     expect(out).not.toContain("dash-pick-more");
     expect(out).toContain('<label class="dash-label" id=');
+  });
+  it("offers the server's active threads under their channel only where the field's channelTypes name threads", () => {
+    const T1 = "910000000000000101", T2 = "910000000000000102", ELSEWHERE = "910000000000000199";
+    // The server sends only active threads (none archived), and only under channels its list has: T2's isn't here.
+    const threads = [{ id: T1, name: "plans", parent: C1 }, { id: T2, name: "lost", parent: ELSEWHERE }];
+    const plans = { id: T1, name: "plans", detail: null, kind: "thread", group: "Events" };
+    expect(channelChoices(LISTS.channels, ["text", "thread"], threads)).toEqual([{ id: C1, name: "giveaways", detail: null, kind: "text", group: "Events" }, plans]);
+    // Threads alone: still under their channel's category, though the channel itself isn't offered.
+    expect(channelChoices(LISTS.channels, ["thread"], threads)).toEqual([plans]);
+    for (const kinds of [undefined, ["text"], ["text", "voice"]]) expect(channelChoices(LISTS.channels, kinds, threads)!.map(choice => choice.id)).not.toContain(T1);
+    // A field asks for threads only when it takes them, and names a chosen one with the thread's mark.
+    const drawn = (p: Record<string, unknown>) => {
+      const asked: Array<boolean | undefined> = [];
+      const out = html({ tree: treeOf([form(field({ name: "c", label: "Chat in", type: "channel", default: T1, ...p }))]), pick: (_kind, _q, _ids, wanted) => { asked.push(wanted); return { ...LISTS, threads }; } });
+      return { out, asked: [...new Set(asked)] };
+    };
+    const taking = drawn({ channelTypes: ["text", "thread"] });
+    expect(taking.asked).toEqual([true]);
+    expect(taking.out).toMatch(/lucide-message-square dash-pick-hash"[^>]*>(?:(?!<\/svg>).)*<\/svg><span class="dash-pick-name">plans<\/span>/s);
+    for (const p of [{}, { channelTypes: ["text"] }]) {
+      const plain = drawn(p);
+      expect(plain.asked).toEqual([false]);
+      expect(plain.out).toContain('<span class="dash-pick-gone">Unknown channel</span>');
+    }
   });
   it("says what to pick with nothing chosen, and never shows a bare id: one nobody can name is unknown", () => {
     const out = draw([field({ name: "c", label: "Post it in", type: "channel" }), field({ name: "m", label: "Host", type: "member" }), field({ name: "r", label: "Roles", type: "role", multiple: true })]);

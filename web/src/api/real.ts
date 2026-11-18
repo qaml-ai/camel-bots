@@ -1,5 +1,5 @@
 import { managerBriefStateSchema } from "./types";
-import { botConfigSchema, configChannelsSchema, configRolesSchema, configTargetsSchema, serverBotsSchema, serverEmojisSchema, serverMembersSchema } from "./types";
+import { botConfigSchema, configChannelsSchema, configRolesSchema, configTargetsSchema, configThreadsSchema, serverBotsSchema, serverEmojisSchema, serverMembersSchema } from "./types";
 import { botPageSummarySchema, botPageViewSchema, PAGE_KIT_QUERY, pageCallResponseSchema, pageDataResultSchema, pagePictureListSchema, pagePictureSchema, viewedAs, type PagePicture, type PageScope } from "./pages";
 import { waitForLanguageSave } from "@/i18n/preference-save";
 import { creatorMeSchema, creatorCodeCheckSchema, opsCreatorsSchema } from "./types";
@@ -367,6 +367,7 @@ export const realApi: Api = {
   serverBotSettings: (guildId, botId) => json(botConfigSchema, "GET", `/api/servers/${enc(guildId)}/bots/${enc(botId)}/settings`),
   setServerBotSettings: (guildId, botId, patch) => json(botConfigSchema, "PATCH", `/api/servers/${enc(guildId)}/bots/${enc(botId)}/settings`, patch),
   serverBotChannels: async (guildId, botId) => (await json(configChannelsSchema, "GET", `/api/servers/${enc(guildId)}/bots/${enc(botId)}/channels`)).channels,
+  serverBotThreads: async (guildId, botId) => (await json(configThreadsSchema, "GET", `/api/servers/${enc(guildId)}/bots/${enc(botId)}/threads`)).threads,
   serverBotRoles: async (guildId, botId) => (await json(configRolesSchema, "GET", `/api/servers/${enc(guildId)}/bots/${enc(botId)}/roles`)).roles,
   previewConfigTargets: (botId) => json(configTargetsSchema, "GET", `/api/bots/${enc(botId)}/config/preview-targets`),
   serverBotMembers: async (guildId, botId, q) => (await json(serverMembersSchema, "GET", `/api/servers/${enc(guildId)}/bots/${enc(botId)}/members?q=${enc(q)}`)).members,
