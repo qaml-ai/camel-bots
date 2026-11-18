@@ -256,9 +256,12 @@ export const TEXT = {
   auditPassed: "Verification: passed the check", auditSetup: "Verification: setup", auditTurnedAway: "Verification: turned away by staff",
   kickNoVerify: (after: string) => `Verification: didn't verify within ${after}`,
   kickMisses: "Verification: missed the check 6 times in a day",
-  /** Past Camel's app's limit on kicks and bans (kicks.ts, kickLimitWords), with camel's numbers when its refusal gave them. */
+  /**
+   * Past Camel's app's limit on kicks and bans (kicks.ts, kickLimitWords), with camel's numbers when its refusal gave
+   * them. The removal isn't tried again, so the log says what staff can do instead.
+   */
   kickLimit: (numbers: { hour: string; day: string } | null) =>
-    `This bot has used its kicks and bans for now.${numbers ? ` Bots on Camel's app can do ${numbers.hour} an hour and ${numbers.day} a day.` : ""} Try again later.`,
+    `This bot has used its kicks and bans for now.${numbers ? ` Bots on Camel's app can do ${numbers.hour} an hour and ${numbers.day} a day.` : ""} Staff can kick them by hand, or move the bot to its own app.`,
 
   raidTitle: "🚨 Raid mode is on",
   raidWaiting: (count: number) => `${count} ${they(count)} waiting for staff.`,

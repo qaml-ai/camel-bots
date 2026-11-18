@@ -735,7 +735,7 @@ test("47-48: with KICKS a member who never verified is kicked after the wait and
   } finally { rig.close(); }
 });
 
-test("KICKS past Camel's app's limit on kicks and bans: the member stays, the log says so in core's words, and the kick isn't tried again", { skip, timeout: 120_000 }, async () => {
+test("KICKS past Camel's app's limit on kicks and bans: the member stays, the log says so and what staff can do instead, and the kick isn't tried again", { skip, timeout: 120_000 }, async () => {
   const rig = await start({ config: KICKS_ON });
   try {
     await setUp(rig);
@@ -751,8 +751,8 @@ test("KICKS past Camel's app's limit on kicks and bans: the member stays, the lo
     const runs = await drain(rig);
     assert.deepEqual(runs.flatMap(run => calls(run, "kick")).map(call => call.args[1]), [never.id], "asked once");
     const { kickBanPerHour: hour, kickBanPerDay: day } = CAMEL_APP_RULES;
-    assert.match(allPosts(rig, LOGS), new RegExp(`⚠️ <@${never.id}> wasn't removed from the server\\. This bot has used its kicks and bans for now\\. Bots on Camel's app can do ${hour} an hour and ${day} a day\\. Try again later\\.`));
-    assert.doesNotMatch(allPosts(rig, LOGS), /was removed from the server/);
+    assert.match(allPosts(rig, LOGS), new RegExp(`⚠️ <@${never.id}> wasn't removed from the server\\. This bot has used its kicks and bans for now\\. Bots on Camel's app can do ${hour} an hour and ${day} a day\\. Staff can kick them by hand, or move the bot to its own app\\.`));
+    assert.doesNotMatch(allPosts(rig, LOGS), /was removed from the server|Try again later/, "nothing tries again");
     assert.equal(rig.query<{ n: number }>("select count(*) as n from core_queue where module = 'verification'")[0]!.n, 0, "not queued again");
     assert.deepEqual(rig.query("select what from core_failures where module = 'verification'"), [], "no failure counted");
   } finally { rig.close(); }
