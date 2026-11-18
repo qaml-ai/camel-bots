@@ -762,7 +762,9 @@ export interface BotHost {
     /**
      * A member's permissions by name, in the server or (`channel`) in one of its channels, its overwrites applied: all of
      * them for its owner or an Administrator, none in a channel they can't view, only `view` and `history` while they are
-     * timed out (as Discord leaves a timed-out member). null when they aren't in the server. With `moderation` or `roles`.
+     * timed out (as Discord leaves a timed-out member). null when they aren't in the server. With `moderation` or `roles`,
+     * or with neither in a page call for its own caller in its own server (pageCaller): in another channel than the
+     * call's own (pageCallChannel), a public link's server must still have allowed one of them.
      */
     memberPermissions(guild: Snowflake, user: Snowflake, channel: Snowflake | null): Promise<CommandPermission[] | null>;
     /**

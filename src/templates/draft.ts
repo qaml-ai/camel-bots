@@ -4,7 +4,7 @@
  * gets them added (addModules): new files only, never over one that differs (a conflict, left as it is), and bot.ts
  * rewritten only while it is as generated, else the lines to add. NOTES.md's `## Modules` section is made again for every
  * module the bot then has; the rest of NOTES.md stays. Two plans are refused before anything is written: one that would
- * bundle past BUNDLE_LIMITS, and a module with a dashboard page for a bot whose lib/core is from before pages
+ * bundle past BUNDLE_LIMITS, and a module with a dashboard page for a bot whose lib/core is older than PAGES_CORE
  * (pagesProblem: the bot updates its template parts first). Otherwise pure: the caller reads and writes the draft.
  */
 import { BundleError, BUNDLE_LIMITS, builds } from "../runtime/build.ts";

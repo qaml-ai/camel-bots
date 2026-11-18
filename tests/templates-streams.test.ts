@@ -985,9 +985,9 @@ test("Settings round-trip: the alerts channel, the live message and the ping rol
     assert.match(posted, new RegExp(`🔴 <@&${PING}> \\*\\*Sam\\*\\* just went live on Twitch! Speedruns`));
     // Values that don't fit are refused with what it takes, and the setting stays.
     const tooLong = await rig.click("core:s:ask:streams:liveMessage", { messageId: id, modal: "core-text", fields: { value: "x".repeat(301) } });
-    assert.match(said(tooLong), /Live message: 300 characters at most\./);
+    assert.match(said(tooLong), /Live message takes text, 300 characters at most\./);
     const badTime = await rig.click("core:s:ask:streams:quietFor", { messageId: id, modal: "core-value", fields: { value: "soon" } });
-    assert.match(said(badTime), /Ping again only after: type a time like 30s, 5m, 2h or 1d/);
+    assert.match(said(badTime), /Ping again only after takes a time like 30s, 5m, 2h or 1d/);
     assert.equal(streamsSettings(rig).liveMessage, "🔴 {ping} **{name}** just went live on {platform}! {title}");
     assert.equal(streamsSettings(rig).quietFor, undefined);
     // Members switched on: their four settings show, and the panel says so.

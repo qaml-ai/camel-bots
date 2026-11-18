@@ -10,7 +10,7 @@ import { ApiError } from "../src/api/http.ts";
 import { Versions } from "../src/app/versions.ts";
 import { V8Exec, v8ExecBinary } from "../src/runtime/index.ts";
 import { builds, BUNDLE_LIMITS } from "../src/runtime/build.ts";
-import { assembleTemplate, TEMPLATES, templateFiles } from "../src/templates/assemble.ts";
+import { assembleTemplate, botTs, TEMPLATES, templateFiles } from "../src/templates/assemble.ts";
 import { readChangelog, templatesVersion, type Changelog } from "../src/templates/changelog.ts";
 import { latestOf, readReleased, type Released } from "../src/templates/released.ts";
 import { fileHash, readCopies, recordCopies } from "../src/templates/record.ts";
@@ -19,6 +19,8 @@ import { opsHandler } from "../src/ops/api.ts";
 import { fakeCamelRun } from "./camelrun.ts";
 import { tempDir, testDatabase } from "./storage-helpers.ts";
 import { IDS, lastMessage, TemplateRig, textOf } from "./template-harness.ts";
+import { PLAIN } from "./templates-pages-rig.ts";
+import { currentRelease } from "../scripts/templates-released.ts";
 
 const skip = !existsSync(v8ExecBinary()) && !process.env.CI && "v8-exec is not built";
 const pool = new V8Exec({ prespawn: 0 });
@@ -103,6 +105,21 @@ function synthetic(changes: Record<string, string>, kind: "safety" | "normal" = 
   const changelog: Changelog = { baseline: 1, entries: [{ version: 2, kind, data, files: Object.keys(changes), summary: "Update these template files." }] };
   const released: Released = { versions: { 1: before, 2: target } };
   return { dir, changelog, released };
+}
+
+/**
+ * A copy of the real tree with a test-only module of its own (`plain`, tests/templates-pages-rig.ts) and its catalog
+ * entry: a module no release of the real templates has, so no catalog module is named here.
+ */
+function treeWithPlain(files: Record<string, string> = { "lib/plain/index.ts": PLAIN }): string {
+  const dir = tempDir();
+  cpSync(TEMPLATES, dir, { recursive: true });
+  for (const [path, content] of Object.entries(files)) {
+    mkdirSync(dirname(join(dir, path)), { recursive: true });
+    writeFileSync(join(dir, path), content);
+  }
+  writeFileSync(join(dir, "catalog", "plain.json"), `${JSON.stringify({ id: "plain", title: "Plain", summary: "Says hello.", needs: [], kind: "module", order: 10, offered: false }, null, 2)}\n`);
+  return dir;
 }
 
 for (const recorded of [true, false]) test(`automatic safety update uses ${recorded ? "recorded originals" : "released hashes for a legacy bot"}`, options, async t => {
@@ -402,17 +419,47 @@ test("data fixes cannot be applied automatically or on request", options, async 
 });
 
 test("a mixed bot moves its old core and newer module together", options, async t => {
-  const files = await v1(["dice"]);
-  Object.assign(files, templateFiles("dice"));
-  const w = await rig(t, { files });
+  // Version 1's core and a module whose files are current: a test-only module, released with the newest real release.
+  const dir = treeWithPlain();
+  const real = readReleased();
+  const newest = Math.max(...Object.keys(real.versions).map(Number));
+  const released: Released = { versions: { ...real.versions, [newest]: { ...real.versions[newest]!, "lib/plain/index.ts": fileHash(PLAIN) } } };
+  const files = { ...await v1(), "lib/plain/index.ts": PLAIN, "bot.ts": botTs(["plain"], false, "bot") };
+  const w = await rig(t, { files, config: { dir, released } });
   // What the test is for: the old core and the newer module move in one go. Which changelog entries are pending is the
   // product's arithmetic, and a new module's entry (one that adds a core event for its own bus, as streams does) need not
   // be pending for a bot that has neither the module nor an older copy of that file.
   const plan = await w.service.plan(BOT);
   assert.ok(plan.files.some(file => file.path.startsWith("lib/core/")), "the core moves");
-  assert.ok(!plan.files.some(file => file.path.startsWith("lib/dice/")), "the dice files are current already");
+  assert.ok(!plan.files.some(file => file.path.startsWith("lib/plain/")), "the module's files are current already");
   assert.equal((await w.service.apply(BOT, { mode: "auto" })).status, "applied");
-  assert.deepEqual(await w.liveFiles(), { ...(await assembleTemplate(["dice"])).files, "bot.ts": files["bot.ts"] });
+  assert.deepEqual(await w.liveFiles(), { ...(await assembleTemplate([])).files, "lib/plain/index.ts": PLAIN, "bot.ts": files["bot.ts"] });
+});
+
+test("a bot of a module that gets a page later: an automatic update moves the module's code and adds no page", options, async t => {
+  // Release 1: today's tree with a test-only module that has no page. Release 2 changes its code (page handlers, which
+  // its bot.ts doesn't export) and gives it a page, as a release gives a module its dashboard.
+  const dir = treeWithPlain();
+  const one = currentRelease(dir);
+  const LATER = PLAIN.replace("  async command(event, ctx) {", '  ui: { data: { hello: { needs: ["manageServer"], empty: { said: "" }, run() { return { said: "Hello." }; } } } },\n  async command(event, ctx) {');
+  const PAGE = 'import { Page, Section, Text, bot } from "@camel/ui";\n\nexport default (\n  <Page title="Plain" access="guildAdmin">\n    <Section title="Hello">\n      <Text>{bot.data("plain_hello").said}</Text>\n    </Section>\n  </Page>\n);\n';
+  writeFileSync(join(dir, "lib", "plain", "index.ts"), LATER);
+  writeFileSync(join(dir, "lib", "plain", "page.tsx"), PAGE);
+  const two = currentRelease(dir);
+  assert.deepEqual(Object.keys(two).filter(path => !Object.hasOwn(one, path)), ["ui/plain.tsx"]);
+  const changelog: Changelog = { baseline: 1, entries: [{ version: 2, kind: "safety", data: false, files: ["lib/plain/index.ts", "ui/plain.tsx"], summary: "Plain gets a dashboard." }] };
+  const files = { ...(await assembleTemplate([])).files, "lib/plain/index.ts": PLAIN, "bot.ts": botTs(["plain"]) };
+  const w = await rig(t, { files, config: { dir, changelog, released: { versions: { 1: one, 2: two } } } });
+
+  const plan = await w.service.plan(BOT);
+  assert.deepEqual(plan.files.map(file => [file.path, file.action]), [["lib/plain/index.ts", "update"]], "the page isn't in the move");
+  assert.deepEqual(plan.pending.map(entry => entry.version), [2]);
+  assert.equal((await w.service.apply(BOT, { mode: "auto" })).status, "applied");
+  assert.equal(await w.live(), 2);
+  const live = await w.liveFiles();
+  assert.equal(live["lib/plain/index.ts"], LATER);
+  assert.equal(live["ui/plain.tsx"], undefined, "no page: bot.ts would need the ui export, and an update doesn't change bot.ts");
+  assert.deepEqual(live, { ...files, "lib/plain/index.ts": LATER });
 });
 
 test("two concurrent sweeps make one release", options, async t => {

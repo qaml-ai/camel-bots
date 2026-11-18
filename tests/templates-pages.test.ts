@@ -619,14 +619,6 @@ test("compose refuses a module's page handlers it can't stand behind, as the bot
   await assert.rejects(loads({ lax: probe("lax", '{ methods: { c: { needs: "manageServer", run() { return {}; } } } }') }), /\[lax\] ui\.methods\.c: say who may run it/);
   // A data handler with no answer for a bot whose tables aren't there yet.
   await assert.rejects(loads({ lax: probe("lax", '{ data: { c: { needs: ["manageServer"], run() { return { rows: [] }; } } } }') }), /\[lax\] ui\.data\.c: needs `empty`/);
-  // A permission check takes the flag that lets a bot read permissions, in the module's own manifest (another
-  // module's flag doesn't count: a module must work in a bot without it).
-  const unflagged = probe("lax", `{ data: { c: ${data()} } }`, "{}");
-  await assert.rejects(loads({ lax: unflagged }), /\[lax\] ui\.data\.c: reading someone's Discord permissions takes roles: true or moderation: true/);
-  await assert.rejects(
-    loads({ flagged: probe("flagged", `{ data: { c: ${data()} } }`), lax: unflagged }),
-    /\[lax\] ui\.data\.c: reading someone's Discord permissions takes roles: true or moderation: true/,
-  );
   // A name camel-bots wouldn't take.
   await assert.rejects(loads({ lax: probe("lax", `{ data: { "my-list": ${data()} } }`) }), /\[lax\] ui\.data\.my-list: a name is letters, digits and _/);
   await assert.rejects(loads({ lax: probe("lax", `{ data: { ${"x".repeat(61)}: ${data()} } }`) }), /is longer than 64 characters: shorten the name/);
@@ -639,4 +631,62 @@ test("compose refuses a module's page handlers it can't stand behind, as the bot
     assert.deepEqual(discord(ping), ["fetchMember"]);
     refused(await open.pageAs("editor", "method", "open_ping"), NOT_IN_SERVER);
   } finally { open.close(); }
+});
+
+// A page-only module: handlers with `needs` and no roles or moderation in its manifest. `peek` reads someone else's
+// permissions, or the caller's in another server, from a page call: that still takes the flag.
+const LEAN = probe("lean", `{
+  data: { list: { needs: ["manageServer"], empty: { rows: [] }, run() { return { rows: [] }; } } },
+  methods: {
+    save: { needs: ["manageServer"], async run(args, who) { return { saved: true, ban: await who.can("ban") }; } },
+    flag: { needs: ["ban"], async run(args, who) { return { flagged: true, kick: await who.can("kick") }; } },
+    peek: {
+      needs: [],
+      input: { type: "object", properties: { member: { type: "string" }, elsewhere: { type: "boolean" } }, additionalProperties: false },
+      async run(args, who, ctx) {
+        return { held: await ctx.discord.memberPermissions(args.elsewhere ? "${IDS.guildB}" : who.guild.id, args.member ?? who.user.id) };
+      },
+    },
+  },
+}`, "{}");
+
+test("a module with needs and no roles or moderation loads, and its page works: the gate and who.can read the caller; naming anyone else still takes the flag", options, async () => {
+  const rig = await TemplateRig.start(await probeBot({ lean: LEAN }), pool);
+  try {
+    assert.equal(rig.version.manifest.roles, undefined);
+    assert.equal(rig.version.manifest.moderation, undefined);
+    // Reads: camel's word for the owner and a manager, no Discord call; anyone else is turned away by camel itself.
+    for (const who of ["owner", "manager"] as const) {
+      const read = await rig.pageAs(who, "data", "lean_list");
+      assert.deepEqual(ok(read), { rows: [] }, who);
+      assert.deepEqual(discord(read), [], who);
+    }
+    turnedAway(await rig.pageAs("staff", "data", "lean_list"), /server managers only/);
+    // Actions: asked of Discord for the person, every time, the owner too; who.can asks no more.
+    const owner = await rig.pageAs("owner", "method", "lean_save");
+    assert.deepEqual(ok(owner), { saved: true, ban: true });
+    assert.deepEqual(asked(owner), [[IDS.guildA, IDS.ada]]);
+    const manager = await rig.pageAs("manager", "method", "lean_save");
+    assert.deepEqual(ok(manager), { saved: true, ban: false });
+    assert.deepEqual(asked(manager), [[IDS.guildA, IDS.bo]]);
+    for (const who of ["staff", "member"] as const) turnedAway(await rig.pageAs(who, "method", "lean_save"), /server managers only/);
+    refused(await rig.pageAs("editor", "method", "lean_save"), NOT_IN_SERVER);
+    // Past camel's own door (a method for members), the gate asks Discord about the person, with no flag either.
+    const staff = await rig.pageAs("staff", "method", "lean_flag");
+    assert.deepEqual(ok(staff), { flagged: true, kick: true });
+    assert.deepEqual(asked(staff), [[IDS.guildA, DEE]]);
+    const member = await rig.pageAs("member", "method", "lean_flag");
+    refused(member, DO_BAN);
+    assert.deepEqual(asked(member), [[IDS.guildA, IDS.cy]]);
+
+    // The bot's own code in a page call: the caller's own permissions with no flag, nobody else's and nowhere else.
+    const mine = await rig.pageAs("staff", "method", "lean_peek");
+    assert.deepEqual(ok(mine), { held: ["kick", "ban", "timeout", "manageMessages"] });
+    const flag = /memberPermissions needs `roles: true` or `moderation: true`/;
+    for (const args of [{ member: IDS.bo }, { member: IDS.ada }, { elsewhere: true }]) {
+      const run = await rig.pageAs("staff", "method", "lean_peek", args);
+      assert.equal(run.outcome.ok, false, JSON.stringify(args));
+      assert.match(run.outcome.error ?? "", flag, JSON.stringify(args));
+    }
+  } finally { rig.close(); }
 });

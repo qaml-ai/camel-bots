@@ -12,7 +12,7 @@ import { addEvent, countEvents, getMember, saveMember } from "./store.ts";
 import { madeAt, span } from "./views.ts";
 import { countJoin } from "./raid.ts";
 import { leftWhileWaiting } from "./review.ts";
-import { queueKick } from "./kicks.ts";
+import { kickLimitWords, queueKick } from "./kicks.ts";
 
 /** One insert, one count for raid mode, the Unverified role (now or queued), and a removal timer with KICKS. */
 export async function memberEvent(event: MemberEvent, ctx: Ctx, core: VerificationCore): Promise<void> {
@@ -48,7 +48,10 @@ export async function removeTimer(timer: Timer, ctx: Ctx, core: VerificationCore
   await queueKick(ctx, core, timer.guild, timer.key, TEXT.kickNoVerify(span(settings.removeAfter)));
 }
 
-/** A queued removal (KICKS), checked again first: someone who verified meanwhile stays, and camel's kick line holds. */
+/**
+ * A queued removal (KICKS), checked again first: someone who verified meanwhile stays, and camel's kick line holds.
+ * One that Camel's app's limit stopped stays in the server: the log says so in core's words, and it isn't tried again.
+ */
 export async function kickJob(job: Job, ctx: Ctx, core: VerificationCore): Promise<void> {
   const { user, reason } = job.data as { user: string; reason: string };
   const settings = await core.settings(job.guild);
@@ -56,7 +59,13 @@ export async function kickJob(job: Job, ctx: Ctx, core: VerificationCore): Promi
   if (!KICKS || !member || isVerified(member, settings) || (await core.isStaff(job.guild, user, member.roles))) return;
   // Past camel's line (20 kicks in 10 minutes) it stops the bot's kicks and bans for 30 minutes: this one waits.
   if ((await countEvents(ctx, job.guild, "kick", Date.now() - KICK_WINDOW_MS)).people >= KICKS_PER_WINDOW) return queueKick(ctx, core, job.guild, user, reason);
-  await ctx.discord.kick(job.guild, user, { reason });
+  try {
+    await ctx.discord.kick(job.guild, user, { reason });
+  } catch (error) {
+    const used = kickLimitWords(error);
+    if (!used) throw error;
+    return log(core, job.guild, settings, TEXT.log.notRemoved(userMention(user), used), false);
+  }
   await addEvent(ctx, job.guild, "kick", user);
   await log(core, job.guild, settings, TEXT.log.removed(userMention(user), `${reason}.`), false);
 }
