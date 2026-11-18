@@ -1,6 +1,6 @@
 {
   "module": "logs",
-  "recordedAt": 1795033138596,
+  "recordedAt": 1795033409524,
   "tree": {
     "v": 1,
     "kit": 4,
@@ -1399,7 +1399,32 @@
     }
   },
   "server": {
-    "channels": [],
+    "channels": [
+      {
+        "id": "200000000000000001",
+        "name": "general",
+        "kind": "text",
+        "category": null
+      },
+      {
+        "id": "200000000000000031",
+        "name": "rules",
+        "kind": "text",
+        "category": null
+      },
+      {
+        "id": "200000000000000032",
+        "name": "memes",
+        "kind": "text",
+        "category": null
+      },
+      {
+        "id": "200000000000000033",
+        "name": "mod-chat",
+        "kind": "text",
+        "category": null
+      }
+    ],
     "roles": [
       {
         "id": "100000000000000011",

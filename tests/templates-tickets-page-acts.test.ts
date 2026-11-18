@@ -729,7 +729,7 @@ test("the page refuses a channel or role from outside this server for every pick
     assert.equal(page.outcome.reason, "refused", c.key);
     const explanation = page.outcome.error!;
     plain(explanation);
-    assert.ok(explanation.startsWith(descriptors[c.key]!.label + ": ") && explanation.endsWith("."), explanation);
+    assert.ok(explanation.startsWith(descriptors[c.key]!.label + " takes ") && explanation.endsWith("."), explanation);
     assert.deepEqual(snapshot(rig), before);
   }
 });
