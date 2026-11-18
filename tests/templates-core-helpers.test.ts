@@ -44,43 +44,43 @@ test("checkSetting: each kind of setting, clean and refused, as /settings checks
   assert.deepEqual(check("alerts", A), yes(A));
   assert.deepEqual(check("alerts", null), yes(null));
   assert.deepEqual(check("alerts", ""), yes(null), "empty is the default, as the form has it");
-  for (const bad of ["general", `<#${A}>`, 5, [A]]) assert.deepEqual(check("alerts", bad), no("Alerts channel: a channel, or none."), String(bad));
+  for (const bad of ["general", `<#${A}>`, 5, [A]]) assert.deepEqual(check("alerts", bad), no("Alerts channel takes a channel, or none."), String(bad));
   assert.deepEqual(check("rooms", [A, B, A]), yes([A, B]));
   assert.deepEqual(check("rooms", []), yes([]));
-  assert.deepEqual(check("rooms", [A, B, C, D]), no("Rooms: up to 3 channels."));
-  assert.deepEqual(check("rooms", ["general"]), no("Rooms: up to 3 channels."));
-  assert.deepEqual(check("rooms", A), no("Rooms: up to 3 channels."));
+  assert.deepEqual(check("rooms", [A, B, C, D]), no("Rooms takes up to 3 channels."));
+  assert.deepEqual(check("rooms", ["general"]), no("Rooms takes up to 3 channels."));
+  assert.deepEqual(check("rooms", A), no("Rooms takes up to 3 channels."));
   assert.deepEqual(check("helper", B), yes(B));
-  assert.deepEqual(check("helper", "Mods"), no("Helper role: a role, or none."));
+  assert.deepEqual(check("helper", "Mods"), no("Helper role takes a role, or none."));
   assert.deepEqual(check("helpers", [A, B]), yes([A, B]));
-  assert.deepEqual(check("helpers", Array.from({ length: 26 }, (_, i) => `2000000000000001${String(i).padStart(2, "0")}`)), no("Helper roles: up to 25 roles."));
+  assert.deepEqual(check("helpers", Array.from({ length: 26 }, (_, i) => `2000000000000001${String(i).padStart(2, "0")}`)), no("Helper roles takes up to 25 roles."));
   // A switch.
   assert.deepEqual(check("on", false), yes(false));
-  assert.deepEqual(check("on", "yes"), no("Switched on: on or off."));
+  assert.deepEqual(check("on", "yes"), no("Switched on takes on or off."));
   assert.deepEqual(check("on", ""), yes(true));
   // Typed kinds: a value as it is, or a string as the form reads it.
   assert.deepEqual(check("limit", 7), yes(7));
   assert.deepEqual(check("limit", "7"), yes(7));
   assert.deepEqual(check("limit", ""), yes(5));
-  assert.deepEqual(check("limit", 11), no("Daily limit: a whole number from 1 to 10."));
-  assert.deepEqual(check("limit", 2.5), no("Daily limit: a whole number from 1 to 10."));
-  assert.deepEqual(check("limit", "lots"), no("Daily limit: type a whole number from 1 to 10."));
-  assert.deepEqual(check("limit", true), no("Daily limit: a whole number from 1 to 10."));
+  assert.deepEqual(check("limit", 11), no("Daily limit takes a whole number from 1 to 10."));
+  assert.deepEqual(check("limit", 2.5), no("Daily limit takes a whole number from 1 to 10."));
+  assert.deepEqual(check("limit", "lots"), no("Daily limit takes a whole number from 1 to 10."));
+  assert.deepEqual(check("limit", true), no("Daily limit takes a whole number from 1 to 10."));
   assert.deepEqual(check("greeting", "  Hello there  "), yes("Hello there"));
   assert.deepEqual(check("greeting", ""), yes("Hi!"));
-  assert.deepEqual(check("greeting", "x".repeat(21)), no("Greeting: 20 characters at most."));
-  assert.deepEqual(check("greeting", 5), no("Greeting: text, 20 characters at most."));
+  assert.deepEqual(check("greeting", "x".repeat(21)), no("Greeting takes text, 20 characters at most."));
+  assert.deepEqual(check("greeting", 5), no("Greeting takes text, 20 characters at most."));
   assert.deepEqual(check("speed", "fast"), yes("fast"));
-  assert.deepEqual(check("speed", "Fast"), no("Speed: one of slow, fast."));
+  assert.deepEqual(check("speed", "Fast"), no("Speed takes one of slow, fast."));
   assert.deepEqual(check("speed", ""), yes("slow"));
   assert.deepEqual(check("wait", 120_000), yes(120_000));
   assert.deepEqual(check("wait", "10m"), yes(600_000));
-  assert.deepEqual(check("wait", 1_000), no("Wait: a time like 30s, 5m, 2h or 1d (1m to 1d)."));
-  assert.deepEqual(check("wait", "soon"), no("Wait: type a time like 30s, 5m, 2h or 1d (1m to 1d)."));
+  assert.deepEqual(check("wait", 1_000), no("Wait takes a time like 30s, 5m, 2h or 1d (1m to 1d)."));
+  assert.deepEqual(check("wait", "soon"), no("Wait takes a time like 30s, 5m, 2h or 1d (1m to 1d)."));
   assert.deepEqual(check("zone", "london"), yes("Europe/London"));
   assert.deepEqual(check("zone", "America/New_York"), yes("America/New_York"));
-  assert.deepEqual(check("zone", "Atlantis"), no('Time zone: I don\'t know "Atlantis". Type a time zone like Europe/London or America/New_York, or a big city near you.'));
-  assert.deepEqual(check("zone", 5), no("Time zone: a time zone like Europe/London or America/New_York, or a big city near you."));
+  assert.deepEqual(check("zone", "Atlantis"), no("Time zone takes a time zone like Europe/London or America/New_York, or a big city near you."));
+  assert.deepEqual(check("zone", 5), no("Time zone takes a time zone like Europe/London or America/New_York, or a big city near you."));
   // A key the module doesn't have: a no, never a throw, whatever the key.
   for (const key of ["nope", "toString", "__proto__", ""]) assert.deepEqual(check(key, 1), no("That setting is gone."), key);
   assert.deepEqual(checkSetting({ id: "bare", title: "Bare" }, "alerts", A), no("That setting is gone."));
@@ -308,7 +308,7 @@ test("core.checkSetting on a page: the module's method takes a typed value as /s
   const rig = await TemplateRig.start(files, pool);
   try {
     assert.deepEqual(ok(await rig.pageAs("manager", "method", "probs_limit", { value: "7" })), { limit: 7 });
-    for (const [value, words] of [["11", "Daily limit: type a whole number from 1 to 10."], ["many", "Daily limit: type a whole number from 1 to 10."]] as const) {
+    for (const [value, words] of [["11", "Daily limit takes a whole number from 1 to 10."], ["many", "Daily limit takes a whole number from 1 to 10."]] as const) {
       const run = await rig.pageAs("manager", "method", "probs_limit", { value });
       assert.equal(run.outcome.ok, false);
       assert.equal(run.outcome.reason, "refused", run.outcome.error);
@@ -350,23 +350,23 @@ test("core.checkSettingIn on a page: a channel or role is saved only when it is 
           assert.equal(run.outcome.error, words);
           if (calls) assert.deepEqual(reads(run), calls, `${key}: its reads`);
         };
-        const channel = "Alerts channel: a channel of this server that the bot can see (text or announcement), or none.";
+        const channel = "Alerts channel takes a channel of this server that the bot can see (text or announcement), or none.";
         await yes("alerts", { id: IDS.general }, IDS.general, ["listChannels"]);
         await yes("alerts", { id: IDS.levels }, IDS.levels, ["listChannels"]);
         await no("alerts", { id: VOICE }, channel, ["listChannels"]);
         await no("alerts", { id: FOREIGN }, channel, ["listChannels"]);
-        await no("alerts", { id: "general" }, "Alerts channel: a channel, or none.", []);
+        await no("alerts", { id: "general" }, "Alerts channel takes a channel, or none.", []);
         await yes("alerts", {}, null, []);
         await yes("rooms", { ids: [IDS.general, VOICE] }, [IDS.general, VOICE], ["listChannels"]);
-        await no("rooms", { ids: [IDS.general, FOREIGN] }, "Rooms: up to 3 channels of this server that the bot can see.");
+        await no("rooms", { ids: [IDS.general, FOREIGN] }, "Rooms takes up to 3 channels of this server that the bot can see.");
         await yes("rooms", { ids: [] }, [], []);
         // Roles: one listRoles read; without roles or moderation in the bot, one getRole each.
         const roleReads = (n: number) => roles ? ["listRoles"] : Array.from({ length: n }, () => "getRole");
         await yes("helper", { id: MODERATOR }, MODERATOR, roleReads(1));
-        await no("helper", { id: "400000000000000099" }, "Helper role: a role of this server, or none.", roleReads(1));
+        await no("helper", { id: "400000000000000099" }, "Helper role takes a role of this server, or none.", roleReads(1));
         await yes("helpers", { ids: [MODERATOR, MEMBER] }, [MODERATOR, MEMBER], roleReads(2));
-        await no("helpers", { ids: [MEMBER, "400000000000000099"] }, "Helper roles: up to 2 roles of this server.", roleReads(2));
-        await no("helpers", { ids: [MODERATOR, MEMBER, IDS.guildA] }, "Helper roles: up to 2 roles.", []);
+        await no("helpers", { ids: [MEMBER, "400000000000000099"] }, "Helper roles takes up to 2 roles of this server.", roleReads(2));
+        await no("helpers", { ids: [MODERATOR, MEMBER, IDS.guildA] }, "Helper roles takes up to 2 roles.", []);
         assert.deepEqual(rig.queryIn<{ value: string }>(IDS.guildA, "select value from core_settings where guild = ? and module = 'probs'", IDS.guildA).map(row => JSON.parse(row.value)),
           [{ alerts: null, rooms: [], helper: MODERATOR, helpers: [MODERATOR, MEMBER] }], "only what passed was saved");
       } finally { rig.close(); }
