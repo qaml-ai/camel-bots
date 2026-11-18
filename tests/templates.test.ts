@@ -153,7 +153,7 @@ test("/settings: a private panel per module; pickers start on their values; a to
     const typed = await rig.click("core:s:ask:leveling:cooldown", { messageId: id, modal: "core-value", fields: { value: "2m 30s" } });
     assert.match(textOf(lastMessage(typed)), /XP cooldown\*\*: 2m 30s/);
     const bad = await rig.click("core:s:ask:leveling:xpMax", { messageId: id, modal: "core-value", fields: { value: "lots" } });
-    assert.match(textOf(lastMessage(bad)), /Most XP a message: type a whole number from 1 to 1,000/);
+    assert.match(textOf(lastMessage(bad)), /Most XP a message takes a whole number from 1 to 1,000\./);
     const chosen = await rig.click("core:s:set:leveling:rewardMode", { messageId: id, values: ["replace"] });
     assert.match(textOf(lastMessage(chosen)), /Reward roles kept\*\*: Only the highest reward role/);
     assert.deepEqual(JSON.parse(rig.query<{ value: string }>("select value from core_settings where guild = ? and module = 'leveling'", IDS.guildA)[0]!.value),

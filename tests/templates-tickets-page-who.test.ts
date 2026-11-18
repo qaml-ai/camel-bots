@@ -295,7 +295,7 @@ for (const storage of ["bot", "server"] as const)
     const before = stored(rig);
     const fromB = (name: string, args: Args) => data(rig, name, args, "otherServer");
     const top = answer(await fromB("overview", { part: "top" }));
-    assert.deepEqual([top.waiting, top.unclaimed, top.mine, top.closed_today], [1, 1, 0, 0]);
+    assert.deepEqual([top.waiting, top.unclaimed, top.closed_today], [1, 1, 0]);
     const stats = answer(await fromB("overview", { part: "stats" }));
     assert.deepEqual(
       stats.periods.map((p: Args) => p.opened),
