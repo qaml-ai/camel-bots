@@ -393,7 +393,7 @@ export const PAGE = {
     badName: "The Key name setting isn't a name a secret can have. Use capital letters, digits and _, like ROBLOX_API_KEY, in /settings in Discord.",
     missing: (name: string) => `No key is saved as ${name}. The bot's owner adds it on the bot's page at bots.camelai.com, under Secrets.`,
     unknown: (name: string) => `The bot hasn't looked for the key yet. It looks every hour. The bot's owner saves it on the bot's page as ${name}.`,
-    seen: (name: string, ago: string) => `A key is saved as ${name}. The bot last saw it ${ago}.`,
+    seen: (name: string, ago: string) => `A key is saved as ${name}. The bot found it ${ago}, and looks again every hour.`,
     refused: (ago: string) => `Roblox refused the key ${ago}. The bot's owner makes a new one and saves it on the bot's page.`,
     worked: (ago: string) => `The last rank change that worked was ${ago}.`,
     paused: (ago: string) => `Rank changes were paused ${ago} for 30 minutes, because this bot changed many ranks or removed many members in a short time. The bot's owner can raise the limit under Safety limits on the bot's page.`,
@@ -534,7 +534,6 @@ export const PAGE = {
   postFailed: "The bot couldn't post there. Check it can see the channel and send messages in it.",
   gameNotFound: TEXT.gameNotFound,
   gameErlc: "That's ER:LC itself, which thousands play at once, so it can't be this server's game.",
-  writeGame: "Type your game's link or id.",
   notUsed: "That setting isn't used in this bot. Reload the page.",
   badSetting: (label: string) => `${label}: that value doesn't fit. Reload the page and try again.`,
 } as const;

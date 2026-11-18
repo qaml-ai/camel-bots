@@ -115,8 +115,8 @@ tabs, and a foot line (`help_line`, which names /… setup for the group and the
 
 No data handler calls Roblox (a page read can't: `ctx.roblox` is refused there) or reads `ctx.secrets` (a page read
 has none). So the key's state comes from the module's own rows: `roblox_counters` `key_seen:<NAME>` and
-`key_missing:<NAME>` (when an event last saw the secret saved or not: the hourly sweep, a rank change, a Key name
-change), `key_refused` and `key_paused` (when Roblox refused the key, or camel's breaker paused rank changes), and the
+`key_missing:<NAME>` (when an event found the secret saved, or not, written only when that changes: the hourly sweep,
+a rank change, a Key name change), `key_refused` and `key_paused` (when Roblox refused the key, or camel's breaker paused rank changes), and the
 newest rank change in `roblox_ranks` made by the bot (`by` not ""). The page shows the key's name only when it is a
 valid secret name, and never its value. A refusal on the page undoes that call's rows, so a key refused at a page
 press is recorded only by the card's presses and the next sweep. Rank changes a no-server event makes (a `custom`
@@ -157,7 +157,11 @@ page's door). Each calls the card's own function, with the card's checks inside.
 - `roblox_settings`: `action` (linked, roles, checks, logs, ranking, game, post_game) and that part's fields, named
   `roblox_<setting key>`. A save does what /settings does: the same value checks, `core.setSetting` for each changed
   key, then the module's `settingsChanged` (changed.ts). A Game that Roblox doesn't find, or ER:LC's own place, is
-  refused before anything is saved. `post_game`: setup's Post it again (`postGame`), only while the post is gone.
+  refused before anything is saved. An empty Game clears it, here and in /settings (`clearGame`: the server forgets
+  the game and its post stops updating, so a later channel change posts nothing). `post_game`: setup's Post it again
+  (`postGame`), only while the post is gone.
+
+The module sends no DMs and never kicks or bans, so Camel's app's DM and moderation limits (#819) don't reach it.
 
 Safe to change: the page's layout and fixed words (keep each true for every case it shows on), which tabs show and
 their order, page sizes (`pageOf`'s most, so a result stays under 64,000 characters), and the words in `PAGE`.

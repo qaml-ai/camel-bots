@@ -150,8 +150,10 @@ test("rank log: every field, each filter, name/reason/id searches, a missing mem
 });
 
 /** Check all leaves, even nested settings. Only the five explicitly named ID fields may hold a Discord id. */
+/** Fields that hold a Discord id by design: rows' keys, links, role pills and the Settings tab's picker defaults. */
+const ID_FIELDS = /^(id|user_id|role_id|channel_id|message_id|linked_role|log_channel|rank_log|game_channel|rank_roles)$/;
 function plainProblems(value: unknown, path = "", field = ""): string[] {
-  if (typeof value === "string") return /<@|<#|<t:|<\/|\*\*/.test(value) || (!/^(id|user_id|role_id|channel_id|message_id)$/.test(field) && /\b\d{15,}\b/.test(value)) ? [path] : [];
+  if (typeof value === "string") return /<@|<#|<t:|<\/|\*\*/.test(value) || (!ID_FIELDS.test(field) && /\b\d{15,}\b/.test(value)) ? [path] : [];
   if (Array.isArray(value)) return value.flatMap((v, i) => plainProblems(v, `${path}[${i}]`, field));
   if (value && typeof value === "object") return Object.entries(value).flatMap(([k, v]) => plainProblems(v, `${path}.${k}`, k));
   return [];
@@ -194,6 +196,12 @@ test("Ranking observes no check, a present or missing key, and a bad key name wi
   let answer = await read(rig, "overview");
   assert.equal(answer.ranking.text, PAGE.ranking.ready);
   assert.equal(answer.ranking.line, PAGE.key.seen("ROBLOX_API_KEY", "just now"));
+  // The key's state is written only when it changes: a second sweep that finds it again writes nothing.
+  const seenAt = () => rig.query<{ n: number }>("select n from roblox_counters where name = 'key_seen:ROBLOX_API_KEY'")[0]?.n;
+  const first = seenAt();
+  rig.execIn(IDS.guildA, "update roblox_counters set n = n - 5000 where name = 'key_seen:ROBLOX_API_KEY'");
+  ok(await rig.schedule("core:sweep"));
+  assert.equal(seenAt(), first! - 5000, "the same state found again is not written");
   assert.doesNotMatch(JSON.stringify(answer), /value of|camel-secret-|__CAMEL_SECRET/i);
   // Avoid a tied millisecond when the two observations are made on a fast pool worker.
   rig.execIn(IDS.guildA, "update roblox_counters set n = n - 1000 where name = 'key_seen:ROBLOX_API_KEY'");

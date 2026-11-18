@@ -1,7 +1,7 @@
 import { Page, Section, Text, Stat, Progress, Tabs, Tab, Table, List, Form, Field, Button, Person, Tag, DiscordLink, Window, bot } from "@camel/ui";
 
 export default (
-  <Page title="Roblox" access="guildAdmin" refresh="live" order={20}>
+  <Page title="Roblox" access="guildAdmin" refresh="live" order={51}>
     <Section columns={4}>
       <Stat label="Linked members" value={bot.data("roblox_overview").linked} format="number" />
       <Stat label="Held back" value={bot.data("roblox_overview").held} format="number" />
@@ -111,8 +111,8 @@ export default (
         <Button action={bot.method("roblox_settings")} args={{ action: "post_game" }} label="Post the game status"
           when={bot.data("roblox_overview").game.can_post} />
         <Form action={bot.method("roblox_settings")} args={{ action: "game" }} submit="Save game">
-          <Field name="roblox_game" label="Game" type="text" max={120} required default={bot.data("roblox_overview").settings.game}
-            hint="A game link or id, from the game's page on Roblox." />
+          <Field name="roblox_game" label="Game" type="text" max={120} default={bot.data("roblox_overview").settings.game}
+            hint="A game link or id, from the game's page on Roblox. Leave it empty for no status post." />
           <Field name="roblox_gameChannel" label="Game status channel" type="channel" channelTypes={["text", "announcement"]}
             default={bot.data("roblox_overview").settings.game_channel} hint="Where the status post lives." />
         </Form>

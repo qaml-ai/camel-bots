@@ -22,8 +22,6 @@ type Done = { done: string };
 type RankChoice = { label: string; value: number };
 type PersonView = Record<string, string | number | boolean | RankChoice[]>;
 type Problems = Partial<Record<"key" | "roles" | "bind" | "group" | "game" | "nick" | "log" | "rank_log", string>>;
-type CoreProblem = { purpose: string; kind: string; text: string; at: number };
-type SettingCheck = { ok: true; value: unknown } | { ok: false; words: string };
 
 const cleanText = (text: string) => text.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, "");
 const bare = (text: string) => text.replace(/[\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, "");
@@ -68,17 +66,6 @@ function pageOf(args: Args): { limit: number; offset: number } {
   return { limit, offset: (page - 1) * limit };
 }
 
-async function problemsOf(core: RobloxCore, guild: string): Promise<CoreProblem[]> {
-  // until core 6 is on main
-  const read = (core as unknown as { problems?: (guild: string) => Promise<CoreProblem[]> }).problems;
-  return typeof read === "function" ? await read.call(core, guild) : [];
-}
-
-async function checkSetting(core: RobloxCore, key: keyof Values, value: unknown): Promise<SettingCheck> {
-  // until core 6 is on main
-  const check = (core as unknown as { checkSetting?: (key: string, value: unknown) => SettingCheck | Promise<SettingCheck> }).checkSetting;
-  return typeof check === "function" ? await check.call(core, key, value) : { ok: true, value };
-}
 
 function rankingOf(key: KeyState, core: RobloxCore, now: number): Row {
   const state = key.state === "badName" || key.state === "missing" ? "noKey" : key.state;
@@ -134,7 +121,7 @@ async function overview(_args: Args, who: PageCaller, ctx: Ctx, core: RobloxCore
   const key = await keyState(ctx, guild, settings, now), problems: Problems = {};
   if (key.state === "refused") problems.key = PAGE.key.refused(agoWords(now - key.refusedAt!));
   if (key.state === "paused") problems.key = PAGE.key.paused(agoWords(now - key.pausedAt!));
-  for (const { purpose } of await problemsOf(core, guild)) {
+  for (const { purpose } of await core.problems(guild)) {
     if (purpose === "roblox-roles") problems.roles = PAGE.problem.roles;
     else if (purpose.startsWith("roblox-bind:")) problems.bind = clean(PAGE.problem.bind(cmd(core, "setup")), 500);
     else if (purpose === "roblox-group") problems.group = clean(PAGE.problem.group(cmd(core, "setup")), 500);
@@ -466,16 +453,16 @@ async function settings(args: Args, who: PageCaller, ctx: Ctx, core: RobloxCore)
   const values: Array<{ key: keyof Values; value: Values[keyof Values] }> = [];
   for (const key of settingKeys[action]) {
     let value = args[`roblox_${key}`];
-    if (key === "game") {
-      value = textArg(value, who).trim();
-      if (!value) who.refuse(PAGE.writeGame);
-    } else if (value === undefined) {
+    // An empty Game (an empty text field sends nothing) clears it: settingsChanged stops the status post.
+    if (key === "game") value = textArg(value, who).trim();
+    else if (value === undefined) {
       if (SETTINGS[key].kind === "channel" || SETTINGS[key].kind === "role") value = null;
       else if (key === "minAge") value = 0;
       else if (key === "rankRoles") value = [];
       else continue;
     }
-    const check = await checkSetting(core, key, value);
+    // /settings' own checks (core 6): its words are one plain sentence naming the setting.
+    const check = core.checkSetting(key, value);
     if (!check.ok) who.refuse(check.words.length <= 200 && !check.words.includes("<") ? clean(check.words, 200) : PAGE.badSetting(SETTINGS[key].label));
     values.push({ key, value: check.value as Values[keyof Values] });
   }
@@ -485,10 +472,8 @@ async function settings(args: Args, who: PageCaller, ctx: Ctx, core: RobloxCore)
     const problem = await gameProblem(ctx, game.value);
     if (problem) who.refuse(problem === "erlc" ? PAGE.gameErlc : problem === "notFound" ? PAGE.gameNotFound : PAGE.busy);
   }
-  // All validation precedes the game post. With older core, a refused setSetting rolls back earlier settings writes.
-  for (const { key, value } of changed) {
-    try { await core.setSetting(guild, key, value); } catch { who.refuse(PAGE.badSetting(SETTINGS[key].label)); }
-  }
+  // Every value was checked first, so nothing is saved when one doesn't fit.
+  for (const { key, value } of changed) await core.setSetting(guild, key, value);
   if (changed.length) await settingsChanged(guild, changed.map(({ key }) => key), ctx, core);
   return { done: PAGE.saved };
 }

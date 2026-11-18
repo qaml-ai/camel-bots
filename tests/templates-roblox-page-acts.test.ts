@@ -4,7 +4,8 @@ import assert from "node:assert/strict";
 import type { RobloxGame } from "../src/app/roblox.ts";
 import { IDS, type PagePerson, type Run, type TemplateRig } from "./template-harness.ts";
 import { ERLC_PLACE, PAGE } from "../templates/lib/roblox/config.ts";
-import { ada, DAY, GROUP, held, LOG, ok, pool, RANKS, robloxBot, ROLE, sent, server, setRoblox, skip, type FakeRoblox } from "./templates-roblox-rig.ts";
+import { ada, DAY, GROUP, held, HOUR, LOG, ok, pool, RANKS, robloxBot, ROLE, sent, server, setRoblox, skip, type FakeRoblox } from "./templates-roblox-rig.ts";
+import { formatDuration } from "../templates/lib/core/index.ts";
 import { GAME_CHANNEL, installPageDiscord, MODERATOR, seedRobloxServer, type RobloxSeed } from "./templates-roblox-page-seed.ts";
 
 const options = { skip, timeout: 300_000 };
@@ -158,6 +159,25 @@ test("Post the game status matches setup's Post it again when its old message is
     });
 });
 
+// The fix of version 25: emptying Game used to keep the old game, and the next channel change posted it again.
+test("an emptied Game is forgotten in /settings and on the page: a later channel change posts nothing", options, async () => {
+  const forgotten = (w: World, runs: Run[]) => {
+    assert.deepEqual([server(w.rig)!.game_universe, server(w.rig)!.game_name, server(w.rig)!.game_message], [0, "", ""]);
+    assert.deepEqual(runs.flatMap(run => run.actions.filter(action => action.type === "send" && action.channel === IDS.general)), [], "no status post in the new channel");
+    assert.deepEqual(w.rig.query("select key from core_timers where module = 'roblox' and kind = 'game'"), []);
+  };
+  await twins(w => { gameFound(w.roblox); }, async w => {
+    const runs = [ok(await w.rig.click("core:s:ask:roblox:game", { user: ada, modal: "core-text", fields: { value: "" } })),
+      ok(await w.rig.click("core:s:set:roblox:gameChannel", { user: ada, values: [IDS.general] }))];
+    forgotten(w, runs); return runs;
+  }, async w => {
+    const run = await method(w, "settings", { action: "game", roblox_gameChannel: IDS.general });
+    done(run, PAGE.saved); forgotten(w, [run]);
+    assert.equal(((await w.rig.pageAs("owner", "data", "roblox_overview")).outcome.result as { game?: { none_line?: string } }).game?.none_line, PAGE.gameNone);
+    return run;
+  });
+});
+
 interface Refusal {
   name: string; method: string; args: (w: World) => Args; words: string | ((w: World) => string);
   prepare?: (w: World) => void | Promise<void>; who?: PagePerson; verification?: boolean; attemptedRank?: boolean;
@@ -209,9 +229,10 @@ const refusals: Refusal[] = [
   { name: "everyone: setup first", method: "update_everyone", args: () => ({}), words: PAGE.setUpFirst("roblox setup"), prepare: w => { setRoblox(w.rig, { ready: false }); } },
   { name: "everyone: Discord busy", method: "update_everyone", args: () => ({}), words: PAGE.busy, prepare: w => { w.rig.refusals.set("listMembers", "Discord rate limited this request (try it again later)"); } },
   { name: "settings: linked role is verification's", method: "settings", args: () => ({ action: "linked", roblox_linkedRole: ROLE.linked }), words: PAGE.notUsed, verification: true },
-  { name: "settings: older core validation fallback", method: "settings", args: () => ({ action: "checks", roblox_checkEvery: 1 }), words: PAGE.badSetting("Check ranks every") },
-  { name: "settings: a later invalid value rolls back an earlier valid value", method: "settings", args: () => ({ action: "logs", roblox_logChannel: IDS.general, roblox_rankLog: "bad" }), words: PAGE.badSetting("Rank log channel") },
-  { name: "settings: type a game", method: "settings", args: () => ({ action: "game", roblox_game: "  " }), words: PAGE.writeGame },
+  // core.checkSetting's own sentences (/settings' checks), passed through as they are plain.
+  { name: "settings: /settings' own check on a duration", method: "settings", args: () => ({ action: "checks", roblox_checkEvery: 1 }),
+    words: `Check ranks every: a time like 30s, 5m, 2h or 1d (${formatDuration(HOUR)} to ${formatDuration(7 * DAY)}).` },
+  { name: "settings: an invalid value after a valid one saves neither", method: "settings", args: () => ({ action: "logs", roblox_logChannel: IDS.general, roblox_rankLog: "bad" }), words: "Rank log channel: a channel, or none." },
   { name: "settings: ERLC", method: "settings", args: () => ({ action: "game", roblox_game: String(ERLC_PLACE) }), words: PAGE.gameErlc },
   { name: "settings: game missing", method: "settings", args: () => ({ action: "game", roblox_game: "9999" }), words: PAGE.gameNotFound },
   { name: "settings: game busy", method: "settings", args: () => ({ action: "game", roblox_game: "9999" }), words: PAGE.busy, prepare: w => { w.roblox.game = async () => { throw new Error("Roblox didn't answer"); }; } },
@@ -294,7 +315,7 @@ test("every refusal and done sentence is short plain text with a final period", 
     PAGE.refuse.below("Owner", 255), PAGE.refuse.linkFirst("roblox verify"), PAGE.refuse.noGroup("roblox setup"), PAGE.refuse.groupGone("roblox setup"),
     PAGE.refuse.youNotIn("Ace Military"), PAGE.refuse.theyNotIn("Maple", "Ace Military"), PAGE.refuse.noRank(7, "Ace Military"), PAGE.refuse.refused("Ace Military"),
     PAGE.notHeld("Maple"), PAGE.alreadyIn("Maple"), PAGE.notLinked("Maple"), PAGE.setUpFirst("roblox setup"), PAGE.running(3, 30),
-    PAGE.notUsed, PAGE.badSetting("Rank log channel"), PAGE.writeGame, PAGE.gameErlc, PAGE.gameNotFound, PAGE.noGame, PAGE.noGameChannel, PAGE.postUp, PAGE.postFailed,
+    PAGE.notUsed, PAGE.badSetting("Rank log channel"), PAGE.gameErlc, PAGE.gameNotFound, PAGE.noGame, PAGE.noGameChannel, PAGE.postUp, PAGE.postFailed,
     PAGE.saved, PAGE.updated("Maple", `${PAGE.theyGot("Sergeant")} ${PAGE.wasTaken("Private", false)}`), PAGE.nothingFor("Maple"),
     PAGE.updatedHeld("Maple", PAGE.staffWhy.banned), PAGE.updatedGated("Maple"), PAGE.hasntLinked("Maple"), PAGE.left("Maple"), PAGE.letInDone("Maple"), PAGE.letInBusy("Maple"),
     PAGE.rankDone("Maple", "Sergeant", true), PAGE.rankSame("Maple", "Sergeant"), PAGE.everyoneStarted(30, true), PAGE.gamePosted];

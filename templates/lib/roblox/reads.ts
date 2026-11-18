@@ -41,9 +41,19 @@ export async function markCounter(ctx: Ctx, guild: string, name: string): Promis
   await ctx.sql.exec("insert into roblox_counters (guild_id, name, n) values (?, ?, ?) on conflict (guild_id, name) do update set n = excluded.n", guild, name, Date.now());
 }
 
+/**
+ * Whether the ranking key is saved under the Key name, recorded when that changes (one read, and a write only then):
+ * `key_seen:<NAME>` or `key_missing:<NAME>` holds when the bot found it so. The value is never read or kept.
+ */
 export async function noteKey(ctx: Ctx, guild: string, settings: Values): Promise<void> {
   const name = settings.keyName.trim();
-  if (RANKING && SECRET_NAME.test(name)) await markCounter(ctx, guild, `${ctx.secrets[name] !== undefined ? "key_seen" : "key_missing"}:${name}`);
+  if (!RANKING || !SECRET_NAME.test(name)) return;
+  const now = ctx.secrets[name] !== undefined ? "key_seen" : "key_missing";
+  const rows = await ctx.sql.query<{ name: string; n: number }>(
+    "select name, n from roblox_counters where guild_id = ? and name in (?, ?)", guild, `key_seen:${name}`, `key_missing:${name}`);
+  const seen = rows.find(row => row.name === `key_seen:${name}`)?.n ?? 0, missing = rows.find(row => row.name === `key_missing:${name}`)?.n ?? 0;
+  const was = seen > missing ? "key_seen" : missing > seen ? "key_missing" : null;
+  if (was !== now) await markCounter(ctx, guild, `${now}:${name}`);
 }
 
 export interface KeyState {
