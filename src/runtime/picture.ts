@@ -17,7 +17,7 @@ export const PICTURE_WORDS = Object.freeze({
 export type PictureFailure = keyof typeof PICTURE_WORDS;
 export class PictureError extends Error {
   readonly code: PictureFailure;
-  constructor(code: PictureFailure) { super(PICTURE_WORDS[code]); this.code = code; }
+  constructor(code: PictureFailure, options?: ErrorOptions) { super(PICTURE_WORDS[code], options); this.code = code; }
 }
 export type RedrawnPicture = { bytes: Uint8Array; width: number; height: number; format: "jpg" | "png" };
 export type PictureResponse = { result: RedrawnPicture } | { error: PictureFailure };

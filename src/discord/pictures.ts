@@ -13,6 +13,8 @@ export async function attachPictures(message: OutgoingMessage | string, pictures
     if (typeof url === "string" && url.startsWith("pic_")) ids.add(url);
     return url;
   });
+  // Ordinary messages must reach validation unchanged, including its warnings and their order.
+  if (!ids.size) return message;
   const files = message.files === undefined ? [] : checkFiles(message.files);
   let bytes = files.reduce((total, file) => total + file.data.byteLength, 0);
   const urls = new Map<string, string>();

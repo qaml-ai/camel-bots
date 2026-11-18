@@ -17,8 +17,8 @@ const G = "100000000000000001", H = "100000000000000002";
 const U = "300000000000000001", E = "300000000000000002", M = "300000000000000003", MEMBER = "300000000000000004";
 const scope: PictureScope = { bot: "pictures", guild: G, preview: false };
 
-async function fixture(configured = true) {
-  const { pool } = await testDatabase(), db = pool();
+async function fixture(configured = true, now?: Date) {
+  const { pool } = await testDatabase({ now }), db = pool();
   await db.query("insert into users (id, name) select u, u from unnest($1::text[]) u", [[U, E, M, MEMBER]]);
   await db.query("insert into discord_bots (bot, name) values ('pictures', 'Welcome Bot'), ('other', 'Other Bot')");
   await db.query("insert into app_bots (bot, owner) values ('pictures',$1), ('other',$1)", [U]);
@@ -328,10 +328,11 @@ test("foreign, missing and removed ids are never valid, signed or read; removal 
 });
 
 test("cleanup uses exact departure, rejoin, bot deletion and preview age; failed deletes retry", async () => {
-  const w = await fixture();
+  // Match SQL and JS precision: a real now() has microseconds that pg's Date truncates.
+  const now = new Date(), w = await fixture(true, now);
   const [live] = await w.seed(1), [other] = await w.seed(1, { scope: { ...scope, bot: "other" } }),
     [preview] = await w.seed(1, { scope: { ...scope, guild: PREVIEW_GUILD, preview: true }, ago: "30 days" });
-  assert.equal(await w.pictures.cleanup(), 1);
+  assert.equal(await w.pictures.cleanup(now), 1);
   assert.equal((await w.db.query("select 1 from page_pictures where id = $1", [preview])).rowCount, 0);
   await w.db.query("delete from discord_bindings where bot = 'pictures' and guild = $1", [G]);
   let row = (await w.db.query<PictureRow>("select * from page_pictures where id = $1", [live])).rows[0];

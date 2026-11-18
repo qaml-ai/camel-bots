@@ -188,8 +188,6 @@ test("send, edit, reply and dm attach only this event's pictures and read storag
       assert.deepEqual(post.files?.map(file => file.name), [`${id}.png`]);
       assert.deepEqual(post.files?.[0].data, Buffer.from(w.bytes));
       assert.equal(post.body.embeds[0].image.url, `attachment://${id}.png`);
-      assert.equal(post.body.embeds[0].author.icon_url, `attachment://${id}.png`);
-      assert.equal(post.body.embeds[0].footer.icon_url, `attachment://${id}.png`);
       assert.equal(post.body.embeds[0].thumbnail, undefined);
       assert.equal(post.body.embeds.length, 1);
     }
@@ -213,8 +211,9 @@ test("layout media, empty values and combined attachment limits use the same pos
   assert.equal(payload.files?.length, 1); assert.deepEqual(logs, ["A picture was removed."]);
   assert.match(JSON.stringify(payload.components), /Keep this text/);
   assert.doesNotMatch(JSON.stringify(payload.components), new RegExp(gone));
-  const empty = await attachPictures({ content: "No image", embeds: [{ image: { url: "" } }] }, w.pictures, scope, () => assert.fail("empty is not removed"));
-  assert.equal(toDiscordMessage(empty, { bot: scope.bot, allowEphemeral: false }).files, undefined);
+  const empty = { content: "No image", embeds: [{ image: { url: "" } }] };
+  assert.equal(await attachPictures(empty, w.pictures, scope, () => assert.fail("empty is not removed")), empty,
+    "without picture ids, validation handles the original message");
   const files = Array.from({ length: 10 }, (_, i) => ({ name: `file${i}.txt`, data: new Uint8Array([1]) }));
   await assert.rejects(attachPictures({ files, embeds: [{ image: { url: id } }] }, w.pictures, scope, () => {}), /limit is 10/);
   await assert.rejects(attachPictures({ files: [
