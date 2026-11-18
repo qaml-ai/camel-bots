@@ -82,15 +82,15 @@ test("the streams bot and page check with no problems or warnings", options, asy
   assert.deepEqual([checked.problems, checked.warnings], [[], []]);
 });
 
-test("the compiled page has 107 parts, seven fetches in order, five methods and order 50, within the page byte limits", options, async () => {
+test("the compiled page has 108 parts, seven fetches in order, five methods and order 50, within the page byte limits", options, async () => {
   const { page, files } = await compiled();
   const parts: Record<string, number> = {};
   for (const node of nodes(page.root)) parts[node.t] = (parts[node.t] ?? 0) + 1;
   const fetches = page.data.map(fetch => [fetch.name, Object.fromEntries(Object.entries(fetch.args).map(([key, value]) => [key, shown(value)]))]);
   const treeBytes = Buffer.byteLength(JSON.stringify(page)), sourceBytes = Buffer.byteLength(files["ui/streams.tsx"]!);
   console.log(JSON.stringify({ streamsPage: { parts, fetches, treeBytes, sourceBytes } }));
-  assert.deepEqual(parts, { Page: 1, Section: 19, Stat: 4, List: 3, Text: 29, Button: 6, Person: 4, Tag: 4, DiscordLink: 4, Tabs: 1, Tab: 4, Field: 18, Table: 2, Form: 3, Message: 3, Window: 2 });
-  assert.equal(Object.values(parts).reduce((sum, n) => sum + n, 0), 107);
+  assert.deepEqual(parts, { Page: 1, Section: 19, Stat: 4, List: 3, Text: 30, Button: 6, Person: 4, Tag: 4, DiscordLink: 4, Tabs: 1, Tab: 4, Field: 18, Table: 2, Form: 3, Message: 3, Window: 2 });
+  assert.equal(Object.values(parts).reduce((sum, n) => sum + n, 0), 108);
   assert.deepEqual([page.access, lit(page.title), page.order], ["guildAdmin", "Stream alerts", 50]);
   assert.deepEqual(fetches, [
     ["streams_overview", {}], ["streams_channels", { scope: "server", show: "all", page: 1, limit: 25 }],

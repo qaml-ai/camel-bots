@@ -203,7 +203,7 @@ export default (
             <Tag text={row.status} tone={row.status_tone} />
           </Section>
           <Section title="Member" fact>
-            <DiscordLink user={row.member_id} name={row.member} />
+            <Text>{row.member}</Text>
           </Section>
           <Section title="Posts in" fact when={row.post_channel}>
             <Text format="channel">{row.post_channel}</Text>
@@ -211,6 +211,7 @@ export default (
           <Section title="Last alert" fact when={row.last_at}>
             <Text format="relative">{row.last_at}</Text>
           </Section>
+          <DiscordLink user={row.member_id} label="Open their profile" />
           <Button action={bot.method("streams_remove")} args={{ id: row.id }} label="Remove and block" tone="danger"
             when={!row.blocked} confirm="Their alerts stop, and they can't link it again here.">
             <Text title>Remove {row.name}?</Text>
