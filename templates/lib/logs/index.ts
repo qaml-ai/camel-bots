@@ -17,10 +17,9 @@ const MIGRATIONS = [
 ];
 
 // `edits`: edited and deleted messages; `members`: joins and leaves (where Discord allows it); `audit`: role, staff and
-// server changes; `history` and `channels` are moderation's, not needed here.
-// TEMPORARY (drop at the merge of thread A's core PR, template version 23): compose still asks a module with page
-// handlers for `roles`. The core PR lets a page read its caller's permissions without it, and logs takes no new flag.
-const MANIFEST: Manifest = { edits: true, members: true, audit: true, roles: true };
+// server changes; `history` and `channels` are moderation's, not needed here. The dashboard asks for no flag: a page
+// call reads its own caller's permissions without one (core 6).
+const MANIFEST: Manifest = { edits: true, members: true, audit: true };
 
 type Kept = { message_id: string; user_id: string; user_name: string; text: string; at: number };
 
