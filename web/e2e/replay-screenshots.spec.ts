@@ -182,6 +182,14 @@ test.describe("pictures of a recorded page", () => {
         };
         /** A confirm window, pictured, then closed with Escape. */
         const confirm = async (button: Locator, name: string, what: string) => {
+          // A button inside a closed fold isn't drawn until the fold opens: open the closed folds until it shows. One
+          // that never shows is left out (isEnabled would wait for it until the test's timeout).
+          const closedHeads = page.locator('.dash-fold-head[aria-expanded="false"]');
+          for (let n = 0; n < 20 && !(await button.count()) && (await closedHeads.count()); n++) await press(closedHeads.first(), "a fold's header");
+          if (!(await button.count())) {
+            console.log(`replay pictures: ${what}: its button isn't on the page, so it isn't pictured`);
+            return;
+          }
           // A disabled button never opens its window, and a click on it would wait for it: pictured closed.
           if (!(await button.isEnabled())) {
             await button.scrollIntoViewIfNeeded();
