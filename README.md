@@ -151,6 +151,11 @@ routes return 503 `pictures_off`. `PAGES_ENABLED=false` disables them too. Even 
 closed: `checkPicture` answers `unavailable` until a real content check is connected. The decoder runs in its own
 process. Pictures get private S3 GET links lasting 10 minutes; removal deletes the object immediately. Daily cleanup
 deletes previews older than 30 days and live pictures 30 days after their bot leaves the server or is deleted.
+Live uploads, listings and removal use the same rights as `/roles`: the bot's owner or editors must be in that
+server, or the person must manage it. Previews belong to the owner/editor's selected test server. Each bot keeps
+50 pictures (100 MB) per server, with live and preview pictures counted and listed separately; a different test
+server's previews use none of the selected server's quota. A person can upload 30 pictures in a rolling hour,
+including removed uploads across their bots. There is no daily cap or picture block list.
 
 Page reads use the released version, or only the current draft and preview generation when `preview=true`.
 Choose an installed server with `guild`; a preview can omit it to select the test server. A preview version is a

@@ -9,7 +9,7 @@ import { recordChange } from "./bot-changes.ts";
 import { ApiError, notFound } from "./http.ts";
 
 export const PICTURE_ID = /^pic_[a-z2-7]{26}$/;
-export const PICTURE_QUOTAS = Object.freeze({ count: 50, bytes: 100 * 1024 * 1024, hour: 30, day: 200 });
+export const PICTURE_QUOTAS = Object.freeze({ count: 50, bytes: 100 * 1024 * 1024, hour: 30 });
 export const PICTURE_RETENTION_MS = 30 * 24 * 3600_000;
 export const PICTURE_URL_SECONDS = 600;
 export type PictureScope = { bot: string; guild: string; preview: boolean };
@@ -81,20 +81,13 @@ export class PagePictures {
   private readonly options: PictureOptions;
   constructor(options: PictureOptions) { this.options = options; this.host = options.host; }
 
-  private async blocked(sql: Pick<Sql, "query">, user: string, sha256?: string) {
-    if ((await sql.query("select 1 from picture_blocks where user_id = $1 or sha256 = $2", [user, sha256 ?? null])).rowCount) {
-      throw new ApiError(400, "picture_refused", PICTURE_WORDS.refused);
-    }
-  }
-
   private async quota(sql: Pick<Sql, "query">, scope: PictureScope, user: string, bytes: number) {
-    const { rows: [counts] } = await sql.query<{ count: number; bytes: number; hour: number; day: number; name: string }>(`
+    const { rows: [counts] } = await sql.query<{ count: number; bytes: number; hour: number; name: string }>(`
       select (select count(*)::int from page_pictures where bot_id = $1 and preview = $3
-        and ($3 or guild_id = $2) and removed_at is null) as count,
+        and guild_id = $2 and removed_at is null) as count,
         (select coalesce(sum(bytes), 0)::bigint from page_pictures where bot_id = $1 and preview = $3
-        and ($3 or guild_id = $2) and removed_at is null) as bytes,
+        and guild_id = $2 and removed_at is null) as bytes,
         (select count(*)::int from page_pictures where uploader = $4 and created_at > now() - interval '1 hour') as hour,
-        (select count(*)::int from page_pictures where uploader = $4 and created_at > now() - interval '1 day') as day,
         coalesce((select name from discord_bots where bot = $1), $1) as name`, [scope.bot, scope.guild, scope.preview, user]);
     if (counts.count >= PICTURE_QUOTAS.count || Number(counts.bytes) + bytes > PICTURE_QUOTAS.bytes) {
       const count = counts.count >= PICTURE_QUOTAS.count;
@@ -102,10 +95,9 @@ export class PagePictures {
         count ? PICTURE_QUOTAS.count : PICTURE_QUOTAS.bytes);
       throw new ApiError(429, "pictures_server_limit", `This server has 50 pictures for ${counts.name}. Remove one first.`);
     }
-    for (const period of ["hour", "day"] as const) {
-      if (counts[period] < PICTURE_QUOTAS[period]) continue;
-      limitHit(`pictures_person_${period}`, null, user, PICTURE_QUOTAS[period]);
-      throw new ApiError(429, `pictures_${period}_limit`, "You've uploaded a lot of pictures. Try again in an hour.", undefined, 3600);
+    if (counts.hour >= PICTURE_QUOTAS.hour) {
+      limitHit("pictures_person_hour", null, user, PICTURE_QUOTAS.hour);
+      throw new ApiError(429, "pictures_hour_limit", "You've uploaded a lot of pictures. Try again in an hour.", undefined, 3600);
     }
   }
 
@@ -113,12 +105,10 @@ export class PagePictures {
   async upload(scope: PictureScope, user: string, input: Uint8Array, authorize: () => Promise<void>): Promise<{ id: string; width: number; height: number; url: string }> {
     const { db, objects } = this.options;
     try { checkPictureInput(input); } catch (error) { pictureFailure(error, scope.bot, user); }
-    await this.blocked(db, user);
     await this.quota(db, scope, user, 0);
     let picture: RedrawnPicture;
     try { picture = await this.options.redraw(input); } catch (error) { pictureFailure(error, scope.bot, user); }
     const sha256 = createHash("sha256").update(picture.bytes).digest("hex");
-    await this.blocked(db, user, sha256);
     await scanPicture(picture.bytes, this.options.check, this.options.scanTimeoutMs);
     await authorize();
     const id = newPictureId();
@@ -129,9 +119,9 @@ export class PagePictures {
     let put = false;
     try {
       await transaction(db, async sql => {
-        // All nodes take these in the same order. Removed rows still count against the person's rolling budgets.
+        // All nodes take these in the same order. Removed rows still count against the person's rolling hour.
         await sql.query("select pg_advisory_xact_lock(hashtext($1))", [`pictures:user:${user}`]);
-        await sql.query("select pg_advisory_xact_lock(hashtext($1))", [`pictures:scope:${scope.bot}:${scope.preview ? "preview" : scope.guild}`]);
+        await sql.query("select pg_advisory_xact_lock(hashtext($1))", [`pictures:scope:${scope.bot}:${scope.preview}:${scope.guild}`]);
         if (!(await sql.query("select 1 from app_bots where bot = $1 for key share", [scope.bot])).rowCount) throw notFound("No such bot");
         if (!scope.preview) {
           // Keep app/installation changes behind this upload, so their departure triggers see its new row.
@@ -142,9 +132,6 @@ export class PagePictures {
             where a.guild = $2 for share of a`, [scope.bot, scope.guild]);
           if (!(await configGuilds(sql, scope.bot, true)).some(guild => guild.id === scope.guild)) throw notFound("No such bot in that server");
         }
-        // A concurrent takedown/block waits for accepted writes to finish; after it commits every upload sees it.
-        await sql.query("lock table picture_blocks in share mode");
-        await this.blocked(sql, user, sha256);
         await this.quota(sql, scope, user, picture.bytes.byteLength);
         put = true;
         await objects.put(key, picture.bytes);
@@ -167,10 +154,7 @@ export class PagePictures {
       and guild_id = $2 and preview = $3 and removed_at is null order by created_at desc, id desc`, [scope.bot, scope.guild, scope.preview]);
     const pictures = await Promise.all(rows.map(async row => ({ id: row.id, width: row.width, height: row.height,
       bytes: row.bytes, at: row.created_at.toISOString(), url: await this.sign(row) })));
-    // Previews have one quota across copied test servers, while listings reveal only the selected server's pictures.
-    const used = scope.preview ? Number((await this.options.db.query(`select count(*) from page_pictures
-      where bot_id = $1 and preview and removed_at is null`, [scope.bot])).rows[0].count) : pictures.length;
-    return { pictures, used, max: PICTURE_QUOTAS.count };
+    return { pictures, used: pictures.length, max: PICTURE_QUOTAS.count };
   }
 
   private sign(row: PictureRow) {
@@ -205,7 +189,7 @@ export class PagePictures {
     await this.removeById(row.id, user);
   }
 
-  async removeById(id: string, user: string, reason: string | null = null, block = false): Promise<void> {
+  async removeById(id: string, user: string, reason: string | null = null): Promise<void> {
     const { db, objects } = this.options;
     const row = await transaction(db, async sql => {
       const { rows: [row] } = await sql.query<PictureRow>("select * from page_pictures where id = $1 for update", [id]);
@@ -214,8 +198,6 @@ export class PagePictures {
       await objects.delete(pictureKey(row));
       await sql.query(`update page_pictures set removed_at = coalesce(removed_at, now()), removed_by = $2,
         removed_reason = $3 where id = $1`, [id, user, reason]);
-      if (block) await sql.query(`insert into picture_blocks (sha256, reason, "by") values ($1,$2,$3)
-        on conflict (sha256) do nothing`, [row.sha256, reason ?? "Removed by the team", user]);
       return row;
     });
     if (!row.removed_at) await recordChange(db, row.bot_id, user, "picture_removed", { id, guild: row.guild_id, preview: row.preview });

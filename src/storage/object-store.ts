@@ -98,7 +98,10 @@ export class S3ObjectStore implements ObjectStore {
     return `${this.bucket}.s3.${region}.amazonaws.com${region.startsWith("cn-") ? ".cn" : ""}`;
   }
 
-  /** Use the S3 client's SigV4 presigner and credential provider; no request or object bytes leave this process. */
+  /**
+   * Use the S3 client's SigV4 presigner and credential provider; no request or object bytes leave this process.
+   * PreviewFiles' HMAC links are verified by our app; S3 needs SigV4 to serve pictures on the bucket's own host.
+   */
   async signedGet(key: string, contentType: string, expiresIn = 600): Promise<string> {
     const hostname = await this.host();
     const path = "/" + (this.prefix + key).split("/").map(encodeURIComponent).join("/");
