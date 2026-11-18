@@ -451,7 +451,7 @@ test("preview sets persist across runs only in their generation and server, then
     assert.deepEqual(await previews.read(bot, generation, guild), { commands: [], forms: {}, revision: 0 });
   }
   assert.equal(await store.get(BOT, GUILD), null);
-  assert.equal((await db.query("select 1 from bot_server_command_changes")).rowCount, 0);
+  assert.equal((await db.query("select 1 from bot_server_command_changes where guild_id not like 'preview:%'")).rowCount, 0, "previews charge only their own preview: keys");
   await new PreviewServer(db).drop(BOT, 1);
   assert.equal((await previews.read(BOT, 1, GUILD)).revision, 0);
 });
