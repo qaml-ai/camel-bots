@@ -94,7 +94,7 @@ test("the compiled page has 117 parts, seven fetches in order, five methods and 
   assert.deepEqual(fetches, [
     ["streams_overview", {}], ["streams_channels", { scope: "server", show: "all", page: 1, limit: 25 }],
     ["streams_channels", { scope: "members", show: "all", page: 1, limit: 25 }], ["streams_history", { show: "all", page: 1, limit: 25 }],
-    ["streams_preview", { part: "alerts" }], ["streams_preview", { id: "row.id" }], ["streams_preview", { id: "row.id", form: true }],
+    ["streams_preview", { part: "alerts" }], ["streams_preview", { id: "row.id" }], ["streams_preview", { id: "row.id" }],
   ]);
   assert.deepEqual([...page.methods].sort(), ["streams_add", "streams_edit", "streams_remove", "streams_run", "streams_settings"]);
   assert.ok(treeBytes <= PAGE_LIMITS.treeBytes && sourceBytes <= PAGE_LIMITS.sourceBytes, `${treeBytes} / ${sourceBytes}`);
@@ -115,10 +115,11 @@ test("the notice and channel windows put actions beside their rows", options, as
   assert.ok(live.some(value => "row" in value && Array.isArray(value.row) && value.row[0] === "live_line"));
   const window = parts.find(node => node.t === "Window" && lit(node.p?.id) === "channel")!;
   const form = [...nodes(window)].find(node => node.t === "Form");
-  assert.deepEqual(form?.p?.args, { args: { id: { row: ["id"] }, form: { lit: true } } });
-  const fold = [...nodes(window)].find(node => node.t === "Section" && lit(node.p?.title) === "Remove channel")!;
-  assert.equal(lit(fold.p?.fold), true);
-  assert.ok((fold.c ?? []).filter(isPageNode).some(node => node.t === "Button" && lit(node.p?.label) === "Remove channel"));
+  assert.deepEqual(form?.p?.args, { args: { id: { row: ["id"] } } });
+  // Remove sits in a titled Section, so the window pins no Button of its own (window.tsx's footer rule).
+  const remove = [...nodes(window)].find(node => node.t === "Section" && lit(node.p?.title) === "Remove channel")!;
+  assert.equal(remove.p?.fold, undefined);
+  assert.ok((remove.c ?? []).filter(isPageNode).some(node => node.t === "Button" && lit(node.p?.label) === "Remove"));
   const table = parts.find(node => node.t === "Table" && lit(node.p?.opens) === "member");
   const columns = lit(table?.p?.columns) as Array<{ key: string }>;
   assert.deepEqual(columns.map(col => col.key), ["member", "status", "name", "last_at"]);

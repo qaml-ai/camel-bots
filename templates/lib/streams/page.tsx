@@ -178,7 +178,7 @@ export default (
           <Section title="Last alert" fact when={row.last_at}>
             <Text format="relative">{row.last_at}</Text>
           </Section>
-          <Form action={bot.method("streams_edit")} args={{ id: row.id, form: true }} submit="Save">
+          <Form action={bot.method("streams_edit")} args={{ id: row.id }} submit="Save">
             <Field name="streams_where" label="Its own channel" type="channel" channelTypes={["text", "announcement"]}
               default={bot.data("streams_preview", { id: row.id }).post_channel} hint="Leave it empty for the alerts channel." />
             <Field name="streams_ping" label="Its own ping role" type="role" default={bot.data("streams_preview", { id: row.id }).ping_role}
@@ -192,8 +192,8 @@ export default (
             <DiscordLink channel={row.alert_channel} message={row.alert_id} label="Open the alert" when={row.alert_id} />
           </Section>
           <Text size="sm" tone="muted" when={bot.data("streams_preview", { id: row.id }).last_line}>{bot.data("streams_preview", { id: row.id }).last_line}</Text>
-          <Section title="Remove channel" fold>
-            <Button action={bot.method("streams_remove")} args={{ id: row.id }} label="Remove channel" tone="danger"
+          <Section title="Remove channel">
+            <Button action={bot.method("streams_remove")} args={{ id: row.id }} label="Remove" tone="danger"
               confirm="Its alerts stop in this server.">
               <Text title>Remove {row.name}?</Text>
               <Text>Alerts already posted stay up.</Text>

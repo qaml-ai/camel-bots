@@ -316,8 +316,8 @@ async function preview(args: Args, who: PageCaller, ctx: Ctx, core: StreamsCore)
   const row = state.rows.find(found => found.platform === id.platform && found.key === id.key);
   if (!row || row.state === "blocked" || row.source === "member") return { found: false };
   const made = await joinRole(ctx, guild);
-  // The window's form sends `form` (its live preview gets it too): an emptied field there is the server's choice, not
-  // the saved one.
+  // The window's live preview sends the form's fields: an emptied one there is the server's choice, not the saved one.
+  // With all three emptied it can't tell (the Message field starts filled, so that's rare); `form: true` says so.
   const form = args.form === true || ["streams_where", "streams_ping", "message"].some(key => key in args);
   const post_channel = form ? snowflake(args.streams_where, who) ?? null : row.post_channel;
   const ping_role = form ? snowflake(args.streams_ping, who) ?? null : row.ping_role;

@@ -179,9 +179,10 @@ one's success never clears the other's refusals.
   first, then who is live, then by name (Twitch and YouTube together); paged, searched and filtered. A row opens its
   window: what needs a look, where it posts and whom it pings, its own channel, own ping role and message (the field
   starts with the line its alerts use, the server's when it has none; saved unchanged, it keeps following the server's)
-  with a live preview of the next alert, the last alert as Discord shows it, and Remove channel in a fold at the end.
+  with a live preview of the next alert, the last alert as Discord shows it, and a Remove channel section at the end.
   The kit pins a window's trailing Buttons as its footer (window.tsx) and never a Form's Save, so Remove sits in a
-  titled fold: pinned, it would be the window's one fixed action.
+  titled Section: pinned, it would be the window's one fixed action. (Not a fold: the screenshot spec can't press a
+  Button inside one.)
 - **Members**: how members link theirs (or that they can't, while Members link their own is off), and their linked
   channels (posting, held back and why: "Held back: not about the topic", blocked), held ones first. No Posts in: a
   member's always post in the Members' alerts channel. A row opens its window: why it was held back and what to change
@@ -242,8 +243,9 @@ Data (read-only; a field that doesn't apply is left out, never null):
   detail line title? channel_id? alert_channel? alert_id?`.
 - `streams_preview`: `id`, and the forms' fields. With `id`: `found`, the row's own `post_channel ping_role` and
   `message` (its own, else the server's line: the window form's defaults), `message_hint trouble_line`, `preview` (the
-  next alert, built by `liveAlert` or `videoPost` with the form's values: the window's Form sends `form: true`, so with
-  it a field the form left out is cleared), `last` (a Twitch row's alert as it stands) and `last_line`. Without `id`:
+  next alert, built by `liveAlert` or `videoPost` with the form's values: with any of them, or `form: true`, a field
+  the form left out is cleared; the page's live preview sends no `form`, as the replay mock can't answer a Form arg
+  its own fetch lacks), `last` (a Twitch row's alert as it stands) and `last_line`. Without `id`:
   the Settings form's sample live alert (`pingMode` none pings nobody). A foreign id is `{ found: false }`.
 
 Methods (all `needs` Manage Server; done words in `{ done }`, refusals in `PAGE`'s words):

@@ -1,6 +1,6 @@
 {
   "module": "streams",
-  "recordedAt": 1795040111782,
+  "recordedAt": 1795043581545,
   "tree": {
     "v": 1,
     "kit": 4,
@@ -89,9 +89,6 @@
             "row": [
               "id"
             ]
-          },
-          "form": {
-            "lit": true
           }
         }
       }
@@ -104,7 +101,7 @@
       "streams_remove"
     ],
     "configKeys": [],
-    "sourceHash": "b7a2aa3da038d33d",
+    "sourceHash": "dd8b588f034bbe6b",
     "root": {
       "t": "Page",
       "p": {
@@ -1872,9 +1869,6 @@
                         "row": [
                           "id"
                         ]
-                      },
-                      "form": {
-                        "lit": true
                       }
                     }
                   },
@@ -2059,9 +2053,6 @@
                 "p": {
                   "title": {
                     "lit": "Remove channel"
-                  },
-                  "fold": {
-                    "lit": true
                   }
                 },
                 "c": [
@@ -2081,7 +2072,7 @@
                         }
                       },
                       "label": {
-                        "lit": "Remove channel"
+                        "lit": "Remove"
                       },
                       "tone": {
                         "lit": "danger"
@@ -2661,7 +2652,7 @@
                 },
                 {
                   "type": "text",
-                  "content": "-# Started <t:1795040111:R>"
+                  "content": "-# Started <t:1795043581:R>"
                 }
               ]
             }
@@ -2903,7 +2894,7 @@
                 },
                 {
                   "type": "text",
-                  "content": "-# Started <t:1795040112:R>"
+                  "content": "-# Started <t:1795043582:R>"
                 }
               ]
             }

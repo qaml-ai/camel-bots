@@ -37,10 +37,18 @@ const seed: ReplaySeed = {
     rig.twitchApi = twitch;
     rig.feedsApi = new FakeFeeds();
     twitch.know("tess_tinkers", { name: "Tess Tinkers" });
-    const { ids } = await seedServer(rig);
+    const { ids, own } = await seedServer(rig);
     // 24 of 25, so Add channels opens (the screenshot spec waits for a window a greyed button never opens).
     rig.execIn(null, "delete from streams_channels where guild_id = ? and key = 'sage_stories'", IDS.guildA);
+    // What each channel window's live preview asks with as it opens: its Form's defaults, the row's own channel and
+    // ping role, and its message or the server's line (the Message field starts with it).
+    const windows = own.filter(row => row.key !== "sage_stories").map(row => ({ name: "streams_preview", args: {
+      id: `${row.platform}:${row.key}`, ...(row.post_channel ? { streams_where: row.post_channel } : {}),
+      ...(row.ping_role ? { streams_ping: row.ping_role } : {}),
+      message: row.message ?? (row.platform === "twitch" ? SETTINGS.liveMessage.default : SETTINGS.videoMessage.default),
+    } }));
     return {
+      extra: windows,
       press: [
         { method: "streams_run", args: { action: "test" } },
         { method: "streams_edit", args: { id: ids.kim, form: true, streams_where: MEMBERS, streams_ping: QUIET, message: "{ping} {name} is cooking again! {title}" } },
