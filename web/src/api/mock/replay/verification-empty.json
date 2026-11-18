@@ -1,6 +1,6 @@
 {
   "module": "verification",
-  "recordedAt": 1795039083558,
+  "recordedAt": 1795044635115,
   "tree": {
     "v": 1,
     "kit": 4,
@@ -88,14 +88,6 @@
         "name": "verification_overview",
         "args": {
           "part": {
-            "lit": "staff"
-          }
-        }
-      },
-      {
-        "name": "verification_overview",
-        "args": {
-          "part": {
             "lit": "panel"
           }
         }
@@ -135,7 +127,7 @@
       "verification_settings"
     ],
     "configKeys": [],
-    "sourceHash": "85d26bebae62ae7e",
+    "sourceHash": "d3533736260baafe",
     "root": {
       "t": "Page",
       "p": {
@@ -177,185 +169,6 @@
                     "setup_line"
                   ]
                 }
-              ]
-            }
-          ]
-        },
-        {
-          "t": "Section",
-          "p": {
-            "title": {
-              "lit": "Needs fixing"
-            },
-            "when": {
-              "data": 0,
-              "path": [
-                "problems"
-              ]
-            }
-          },
-          "c": [
-            {
-              "t": "List",
-              "p": {
-                "of": {
-                  "data": 0,
-                  "path": [
-                    "problems"
-                  ]
-                }
-              },
-              "row": {
-                "t": "Section",
-                "p": {},
-                "c": [
-                  {
-                    "t": "Text",
-                    "p": {},
-                    "c": [
-                      {
-                        "row": [
-                          "text"
-                        ]
-                      }
-                    ]
-                  },
-                  {
-                    "t": "Text",
-                    "p": {
-                      "size": {
-                        "lit": "sm"
-                      },
-                      "tone": {
-                        "lit": "muted"
-                      },
-                      "format": {
-                        "lit": "channel"
-                      },
-                      "when": {
-                        "row": [
-                          "channel"
-                        ]
-                      }
-                    },
-                    "c": [
-                      {
-                        "row": [
-                          "channel"
-                        ]
-                      }
-                    ]
-                  }
-                ]
-              }
-            }
-          ]
-        },
-        {
-          "t": "Section",
-          "p": {
-            "columns": {
-              "lit": 4
-            }
-          },
-          "c": [
-            {
-              "t": "Stat",
-              "p": {
-                "label": {
-                  "lit": "Waiting for staff"
-                },
-                "value": {
-                  "data": 0,
-                  "path": [
-                    "waiting"
-                  ]
-                },
-                "format": {
-                  "lit": "number"
-                },
-                "hint": {
-                  "data": 0,
-                  "path": [
-                    "oldest_line"
-                  ]
-                }
-              }
-            },
-            {
-              "t": "Stat",
-              "p": {
-                "label": {
-                  "lit": "Got in, 24 hours"
-                },
-                "value": {
-                  "data": 0,
-                  "path": [
-                    "passed"
-                  ]
-                },
-                "format": {
-                  "lit": "number"
-                }
-              }
-            },
-            {
-              "t": "Stat",
-              "p": {
-                "label": {
-                  "lit": "Didn't finish, 24 hours"
-                },
-                "value": {
-                  "data": 0,
-                  "path": [
-                    "unfinished"
-                  ]
-                },
-                "format": {
-                  "lit": "number"
-                }
-              }
-            },
-            {
-              "t": "Stat",
-              "p": {
-                "label": {
-                  "lit": "Missed the check, 24 hours"
-                },
-                "value": {
-                  "data": 0,
-                  "path": [
-                    "missed"
-                  ]
-                },
-                "format": {
-                  "lit": "number"
-                }
-              }
-            }
-          ]
-        },
-        {
-          "t": "Text",
-          "p": {
-            "size": {
-              "lit": "sm"
-            },
-            "tone": {
-              "lit": "muted"
-            },
-            "when": {
-              "data": 0,
-              "path": [
-                "help_line"
-              ]
-            }
-          },
-          "c": [
-            {
-              "data": 0,
-              "path": [
-                "help_line"
               ]
             }
           ]
@@ -428,7 +241,7 @@
               },
               "c": [
                 {
-                  "lit": "If this was a rush of real people, end it and raise Raid mode at in Settings."
+                  "lit": "If these are real people, end it and set a higher Raid mode at, in Settings."
                 }
               ]
             },
@@ -533,7 +346,11 @@
                   }
                 },
                 "label": {
-                  "lit": "Deny everyone waiting"
+                  "data": 0,
+                  "path": [
+                    "raid",
+                    "deny_all_label"
+                  ]
                 },
                 "tone": {
                   "lit": "danger"
@@ -542,11 +359,14 @@
                   "data": 0,
                   "path": [
                     "raid",
-                    "can_deny_all"
+                    "deny_all_label"
                   ]
                 },
                 "confirm": {
-                  "lit": "Staff can let any of them try again with Reset, in Turned away."
+                  "lit": "This turns away everyone waiting."
+                },
+                "submit": {
+                  "lit": "Turn them away"
                 }
               },
               "c": [
@@ -577,8 +397,200 @@
                       ]
                     }
                   ]
+                },
+                {
+                  "t": "Text",
+                  "p": {
+                    "size": {
+                      "lit": "sm"
+                    },
+                    "tone": {
+                      "lit": "muted"
+                    }
+                  },
+                  "c": [
+                    {
+                      "lit": "Nobody is removed from the server. Staff can let any of them try again with Reset, in Turned away."
+                    }
+                  ]
                 }
               ]
+            }
+          ]
+        },
+        {
+          "t": "Section",
+          "p": {
+            "title": {
+              "lit": "Needs fixing"
+            },
+            "when": {
+              "data": 0,
+              "path": [
+                "problems"
+              ]
+            }
+          },
+          "c": [
+            {
+              "t": "List",
+              "p": {
+                "of": {
+                  "data": 0,
+                  "path": [
+                    "problems"
+                  ]
+                }
+              },
+              "row": {
+                "t": "Section",
+                "p": {},
+                "c": [
+                  {
+                    "t": "Text",
+                    "p": {
+                      "tone": {
+                        "lit": "warning"
+                      }
+                    },
+                    "c": [
+                      {
+                        "row": [
+                          "text"
+                        ]
+                      }
+                    ]
+                  },
+                  {
+                    "t": "Text",
+                    "p": {
+                      "size": {
+                        "lit": "sm"
+                      },
+                      "format": {
+                        "lit": "channel"
+                      },
+                      "when": {
+                        "row": [
+                          "channel"
+                        ]
+                      }
+                    },
+                    "c": [
+                      {
+                        "row": [
+                          "channel"
+                        ]
+                      }
+                    ]
+                  },
+                  {
+                    "t": "Text",
+                    "p": {
+                      "size": {
+                        "lit": "sm"
+                      },
+                      "tone": {
+                        "lit": "muted"
+                      },
+                      "format": {
+                        "lit": "relative"
+                      }
+                    },
+                    "c": [
+                      {
+                        "row": [
+                          "at"
+                        ]
+                      }
+                    ]
+                  }
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "t": "Section",
+          "p": {
+            "columns": {
+              "lit": 4
+            }
+          },
+          "c": [
+            {
+              "t": "Stat",
+              "p": {
+                "label": {
+                  "lit": "Waiting for staff"
+                },
+                "value": {
+                  "data": 0,
+                  "path": [
+                    "waiting"
+                  ]
+                },
+                "format": {
+                  "lit": "number"
+                },
+                "hint": {
+                  "data": 0,
+                  "path": [
+                    "oldest_line"
+                  ]
+                }
+              }
+            },
+            {
+              "t": "Stat",
+              "p": {
+                "label": {
+                  "lit": "Got in, 24 hours"
+                },
+                "value": {
+                  "data": 0,
+                  "path": [
+                    "passed"
+                  ]
+                },
+                "format": {
+                  "lit": "number"
+                }
+              }
+            },
+            {
+              "t": "Stat",
+              "p": {
+                "label": {
+                  "lit": "Didn't finish, 24 hours"
+                },
+                "value": {
+                  "data": 0,
+                  "path": [
+                    "unfinished"
+                  ]
+                },
+                "format": {
+                  "lit": "number"
+                }
+              }
+            },
+            {
+              "t": "Stat",
+              "p": {
+                "label": {
+                  "lit": "Missed the check, 24 hours"
+                },
+                "value": {
+                  "data": 0,
+                  "path": [
+                    "missed"
+                  ]
+                },
+                "format": {
+                  "lit": "number"
+                }
+              }
             }
           ]
         },
@@ -810,7 +822,10 @@
                       ]
                     },
                     "confirm": {
-                      "lit": "Staff can let any of them try again with Reset, in Turned away."
+                      "lit": "This turns away everyone waiting, not only the ones your search or Account age shows."
+                    },
+                    "submit": {
+                      "lit": "Turn them away"
                     }
                   },
                   "c": [
@@ -835,19 +850,26 @@
                       "p": {},
                       "c": [
                         {
-                          "lit": "This turns away everyone waiting, not only the ones your search or Account age shows."
+                          "data": 0,
+                          "path": [
+                            "deny_all_line"
+                          ]
                         }
                       ]
                     },
                     {
                       "t": "Text",
-                      "p": {},
+                      "p": {
+                        "size": {
+                          "lit": "sm"
+                        },
+                        "tone": {
+                          "lit": "muted"
+                        }
+                      },
                       "c": [
                         {
-                          "data": 0,
-                          "path": [
-                            "deny_all_line"
-                          ]
+                          "lit": "Nobody is removed from the server. Staff can let any of them try again with Reset, in Turned away."
                         }
                       ]
                     }
@@ -905,7 +927,7 @@
                       ]
                     },
                     "empty": {
-                      "lit": "Nobody is waiting for staff. People the checks send to staff show up here."
+                      "lit": "Nobody waiting here. People the checks send to staff show up here, and staff without Manage Server see them in Discord."
                     }
                   },
                   "row": {
@@ -1209,6 +1231,29 @@
                                 "lit": "Someone removed gets no ping."
                               }
                             }
+                          },
+                          {
+                            "t": "Text",
+                            "p": {
+                              "size": {
+                                "lit": "sm"
+                              },
+                              "tone": {
+                                "lit": "muted"
+                              },
+                              "when": {
+                                "row": [
+                                  "remove_line"
+                                ]
+                              }
+                            },
+                            "c": [
+                              {
+                                "row": [
+                                  "remove_line"
+                                ]
+                              }
+                            ]
                           }
                         ]
                       }
@@ -1318,7 +1363,7 @@
                       ]
                     },
                     "empty": {
-                      "lit": "Nobody stopped part-way in this time. Pick a longer time to see more."
+                      "lit": "Nobody stopped part-way in this time."
                     }
                   }
                 },
@@ -1366,7 +1411,7 @@
                   },
                   "c": [
                     {
-                      "lit": "Who staff turned away, or took verification from. Reset lets them try again."
+                      "lit": "Who staff turned away, or took verification from. They see the quoted reason when they press Verify. Reset lets them try again."
                     }
                   ]
                 },
@@ -1847,7 +1892,7 @@
                               "lit": "verification_newAccounts"
                             },
                             "label": {
-                              "lit": "New accounts"
+                              "lit": "Ask the question to accounts under"
                             },
                             "type": {
                               "lit": "duration"
@@ -1869,7 +1914,7 @@
                               ]
                             },
                             "hint": {
-                              "lit": "Accounts younger than this also answer the question. 0 means never."
+                              "lit": "They answer the question as well as the check. 0 means never."
                             }
                           }
                         },
@@ -2088,7 +2133,7 @@
                               "lit": "verification_staffYounger"
                             },
                             "label": {
-                              "lit": "Staff check accounts younger than"
+                              "lit": "Staff let in accounts under"
                             },
                             "type": {
                               "lit": "duration"
@@ -2110,7 +2155,7 @@
                               ]
                             },
                             "hint": {
-                              "lit": "Holds brand-new accounts for staff. 0 means off."
+                              "lit": "They wait until staff let them in, or with Staff review on Never, until they're old enough. 0 means off."
                             }
                           }
                         },
@@ -2147,6 +2192,36 @@
                           "t": "Field",
                           "p": {
                             "name": {
+                              "lit": "verification_staffRoles"
+                            },
+                            "label": {
+                              "lit": "Staff roles"
+                            },
+                            "type": {
+                              "lit": "role"
+                            },
+                            "multiple": {
+                              "lit": true
+                            },
+                            "max": {
+                              "lit": 25
+                            },
+                            "default": {
+                              "data": 0,
+                              "path": [
+                                "settings",
+                                "verification_staffRoles"
+                              ]
+                            },
+                            "hint": {
+                              "lit": "Who may let people in from the cards, besides anyone with a moderator permission. Shared by the whole bot."
+                            }
+                          }
+                        },
+                        {
+                          "t": "Field",
+                          "p": {
+                            "name": {
                               "lit": "verification_logChannel"
                             },
                             "label": {
@@ -2175,39 +2250,20 @@
                       ]
                     },
                     {
-                      "t": "Section",
+                      "t": "Text",
                       "p": {
-                        "title": {
-                          "lit": "Staff roles"
+                        "size": {
+                          "lit": "sm"
+                        },
+                        "tone": {
+                          "lit": "muted"
                         }
                       },
                       "c": [
                         {
-                          "t": "Text",
-                          "p": {},
-                          "c": [
-                            {
-                              "data": 5,
-                              "path": [
-                                "staff_line"
-                              ]
-                            }
-                          ]
-                        },
-                        {
-                          "t": "Text",
-                          "p": {
-                            "size": {
-                              "lit": "sm"
-                            },
-                            "tone": {
-                              "lit": "muted"
-                            }
-                          },
-                          "c": [
-                            {
-                              "lit": "They let people in from the cards, as does anyone with a moderator permission. Staff roles are shared by every part of the bot. Change them in Discord, in /settings under General."
-                            }
+                          "data": 0,
+                          "path": [
+                            "help_line"
                           ]
                         }
                       ]
@@ -2374,7 +2430,7 @@
                               ]
                             },
                             "hint": {
-                              "lit": "{server} is the server's name. The panel in Discord changes when you save."
+                              "lit": "{server} is the server's name. ## makes a big line, -# a small one. The posted panel changes when you save."
                             }
                           }
                         },
@@ -2382,7 +2438,7 @@
                           "t": "Message",
                           "p": {
                             "of": {
-                              "data": 6,
+                              "data": 5,
                               "path": [
                                 "panel"
                               ]
@@ -2432,7 +2488,7 @@
                               ]
                             },
                             "hint": {
-                              "lit": "Named in the You're in message."
+                              "lit": "Named in the “You're in” message."
                             }
                           }
                         },
@@ -2463,6 +2519,41 @@
                       ]
                     },
                     {
+                      "t": "Section",
+                      "p": {
+                        "title": {
+                          "lit": "Posted in"
+                        },
+                        "fact": {
+                          "lit": true
+                        },
+                        "when": {
+                          "data": 0,
+                          "path": [
+                            "set_up"
+                          ]
+                        }
+                      },
+                      "c": [
+                        {
+                          "t": "Text",
+                          "p": {
+                            "format": {
+                              "lit": "channel"
+                            }
+                          },
+                          "c": [
+                            {
+                              "data": 0,
+                              "path": [
+                                "panel_channel"
+                              ]
+                            }
+                          ]
+                        }
+                      ]
+                    },
+                    {
                       "t": "Button",
                       "p": {
                         "action": {
@@ -2485,7 +2576,10 @@
                           ]
                         },
                         "confirm": {
-                          "lit": "A new panel goes in the verify channel. The old one stays until you delete it."
+                          "lit": "A new panel goes in the same channel. The old one stays until you delete it."
+                        },
+                        "submit": {
+                          "lit": "Post it"
                         }
                       },
                       "c": [
@@ -2499,28 +2593,6 @@
                           "c": [
                             {
                               "lit": "Post the Verify button again?"
-                            }
-                          ]
-                        },
-                        {
-                          "t": "Text",
-                          "p": {
-                            "size": {
-                              "lit": "sm"
-                            },
-                            "tone": {
-                              "lit": "muted"
-                            },
-                            "format": {
-                              "lit": "channel"
-                            }
-                          },
-                          "c": [
-                            {
-                              "data": 0,
-                              "path": [
-                                "panel_channel"
-                              ]
                             }
                           ]
                         }
@@ -2623,7 +2695,7 @@
                               ]
                             },
                             "hint": {
-                              "lit": "Stricter keeps real people coming in."
+                              "lit": "Stricter means everyone answers the question and accounts under 7 days wait for staff, so real people keep coming in."
                             }
                           }
                         },
@@ -3031,7 +3103,7 @@
                 "t": "Text",
                 "p": {
                   "when": {
-                    "data": 7,
+                    "data": 6,
                     "path": [
                       "status_line"
                     ]
@@ -3039,7 +3111,7 @@
                 },
                 "c": [
                   {
-                    "data": 7,
+                    "data": 6,
                     "path": [
                       "status_line"
                     ]
@@ -3056,7 +3128,7 @@
                     "lit": true
                   },
                   "when": {
-                    "data": 7,
+                    "data": 6,
                     "path": [
                       "account_at"
                     ]
@@ -3072,7 +3144,7 @@
                     },
                     "c": [
                       {
-                        "data": 7,
+                        "data": 6,
                         "path": [
                           "account_at"
                         ]
@@ -3091,7 +3163,7 @@
                     "lit": true
                   },
                   "when": {
-                    "data": 7,
+                    "data": 6,
                     "path": [
                       "joined_at"
                     ]
@@ -3107,7 +3179,7 @@
                     },
                     "c": [
                       {
-                        "data": 7,
+                        "data": 6,
                         "path": [
                           "joined_at"
                         ]
@@ -3150,7 +3222,7 @@
                     "lit": true
                   },
                   "when": {
-                    "data": 7,
+                    "data": 6,
                     "path": [
                       "rules_at"
                     ]
@@ -3166,7 +3238,7 @@
                     },
                     "c": [
                       {
-                        "data": 7,
+                        "data": 6,
                         "path": [
                           "rules_at"
                         ]
@@ -3185,7 +3257,7 @@
                     "lit": true
                   },
                   "when": {
-                    "data": 7,
+                    "data": 6,
                     "path": [
                       "roblox_line"
                     ]
@@ -3197,7 +3269,7 @@
                     "p": {},
                     "c": [
                       {
-                        "data": 7,
+                        "data": 6,
                         "path": [
                           "roblox_line"
                         ]
@@ -3216,7 +3288,7 @@
                     "lit": true
                   },
                   "when": {
-                    "data": 7,
+                    "data": 6,
                     "path": [
                       "minecraft_line"
                     ]
@@ -3228,7 +3300,7 @@
                     "p": {},
                     "c": [
                       {
-                        "data": 7,
+                        "data": 6,
                         "path": [
                           "minecraft_line"
                         ]
@@ -3244,7 +3316,7 @@
                     "lit": "Reason they see"
                   },
                   "when": {
-                    "data": 7,
+                    "data": 6,
                     "path": [
                       "deny_reason"
                     ]
@@ -3260,7 +3332,7 @@
                     },
                     "c": [
                       {
-                        "data": 7,
+                        "data": 6,
                         "path": [
                           "deny_reason"
                         ]
@@ -3276,7 +3348,7 @@
                     "lit": "Their answer"
                   },
                   "when": {
-                    "data": 7,
+                    "data": 6,
                     "path": [
                       "answer"
                     ]
@@ -3293,7 +3365,7 @@
                         "lit": "muted"
                       },
                       "when": {
-                        "data": 7,
+                        "data": 6,
                         "path": [
                           "question_line"
                         ]
@@ -3301,7 +3373,7 @@
                     },
                     "c": [
                       {
-                        "data": 7,
+                        "data": 6,
                         "path": [
                           "question_line"
                         ]
@@ -3317,7 +3389,7 @@
                     },
                     "c": [
                       {
-                        "data": 7,
+                        "data": 6,
                         "path": [
                           "answer"
                         ]
@@ -3330,7 +3402,7 @@
                 "t": "Text",
                 "p": {
                   "when": {
-                    "data": 7,
+                    "data": 6,
                     "path": [
                       "why_line"
                     ]
@@ -3338,7 +3410,7 @@
                 },
                 "c": [
                   {
-                    "data": 7,
+                    "data": 6,
                     "path": [
                       "why_line"
                     ]
@@ -3355,7 +3427,7 @@
                     "lit": "muted"
                   },
                   "when": {
-                    "data": 7,
+                    "data": 6,
                     "path": [
                       "signals_line"
                     ]
@@ -3363,7 +3435,7 @@
                 },
                 "c": [
                   {
-                    "data": 7,
+                    "data": 6,
                     "path": [
                       "signals_line"
                     ]
@@ -3380,7 +3452,7 @@
                     "lit": "muted"
                   },
                   "when": {
-                    "data": 7,
+                    "data": 6,
                     "path": [
                       "misses_line"
                     ]
@@ -3388,7 +3460,7 @@
                 },
                 "c": [
                   {
-                    "data": 7,
+                    "data": 6,
                     "path": [
                       "misses_line"
                     ]
@@ -3405,7 +3477,7 @@
                     "lit": "muted"
                   },
                   "when": {
-                    "data": 7,
+                    "data": 6,
                     "path": [
                       "break_line"
                     ]
@@ -3413,7 +3485,7 @@
                 },
                 "c": [
                   {
-                    "data": 7,
+                    "data": 6,
                     "path": [
                       "break_line"
                     ]
@@ -3427,7 +3499,7 @@
                     "lit": "muted"
                   },
                   "when": {
-                    "data": 7,
+                    "data": 6,
                     "path": [
                       "missing_line"
                     ]
@@ -3435,7 +3507,7 @@
                 },
                 "c": [
                   {
-                    "data": 7,
+                    "data": 6,
                     "path": [
                       "missing_line"
                     ]
@@ -3464,7 +3536,7 @@
                     "lit": "Approve"
                   },
                   "when": {
-                    "data": 7,
+                    "data": 6,
                     "path": [
                       "can_approve"
                     ]
@@ -3496,7 +3568,7 @@
                     "lit": "danger"
                   },
                   "when": {
-                    "data": 7,
+                    "data": 6,
                     "path": [
                       "can_deny"
                     ]
@@ -3571,6 +3643,31 @@
                         "lit": "Someone removed gets no ping."
                       }
                     }
+                  },
+                  {
+                    "t": "Text",
+                    "p": {
+                      "size": {
+                        "lit": "sm"
+                      },
+                      "tone": {
+                        "lit": "muted"
+                      },
+                      "when": {
+                        "data": 6,
+                        "path": [
+                          "remove_line"
+                        ]
+                      }
+                    },
+                    "c": [
+                      {
+                        "data": 6,
+                        "path": [
+                          "remove_line"
+                        ]
+                      }
+                    ]
                   }
                 ]
               },
@@ -3596,7 +3693,7 @@
                     "lit": "Verify now"
                   },
                   "when": {
-                    "data": 7,
+                    "data": 6,
                     "path": [
                       "can_verify"
                     ]
@@ -3628,7 +3725,7 @@
                     "lit": "danger"
                   },
                   "when": {
-                    "data": 7,
+                    "data": 6,
                     "path": [
                       "can_remove"
                     ]
@@ -3692,7 +3789,7 @@
                     "lit": "Reset"
                   },
                   "when": {
-                    "data": 7,
+                    "data": 6,
                     "path": [
                       "can_reset"
                     ]
@@ -3747,7 +3844,7 @@
                     "lit": "Unlink Minecraft"
                   },
                   "when": {
-                    "data": 7,
+                    "data": 6,
                     "path": [
                       "can_unlink"
                     ]
@@ -3792,7 +3889,7 @@
                     "t": "List",
                     "p": {
                       "of": {
-                        "data": 8,
+                        "data": 7,
                         "path": [
                           "rows"
                         ]
@@ -3965,7 +4062,7 @@
       "quiet": {
         "raid_at": 10,
         "young": 0,
-        "hint_line": "Raid mode turns on at 10.",
+        "hint_line": "Raid mode turns on by itself at 10.",
         "start_line": "Until it ends, everyone answers the question, and accounts under 7 days old wait for staff.",
         "can_start": false
       },
@@ -3981,6 +4078,7 @@
         "rules": "Be kind. No spam, ads or scams. Keep it safe for work. Listen to staff. Follow Discord's rules.",
         "review": "unsure",
         "verification_staffYounger": 0,
+        "verification_staffRoles": [],
         "verification_alsoGive": [],
         "panelMessage": "## Welcome to {server}\nTo keep out spam accounts, new members verify before they see the rest of the server. It takes a few seconds.\n-# Been here before? Press Verify and you're back in with one tap. Only you will see the next step.",
         "beforeSetup": true,
@@ -3995,7 +4093,6 @@
         "removeMisses": false,
         "hideVerify": true
       },
-      "staff_line": "None set.",
       "panel": {
         "layout": [
           {
@@ -4053,7 +4150,7 @@
           "value": "agree"
         },
         {
-          "label": "On a break",
+          "label": "Break after misses",
           "value": "break"
         },
         {
@@ -4113,7 +4210,7 @@
         "quiet": {
           "raid_at": 10,
           "young": 0,
-          "hint_line": "Raid mode turns on at 10.",
+          "hint_line": "Raid mode turns on by itself at 10.",
           "start_line": "Until it ends, everyone answers the question, and accounts under 7 days old wait for staff.",
           "can_start": false
         },
@@ -4129,6 +4226,7 @@
           "rules": "Be kind. No spam, ads or scams. Keep it safe for work. Listen to staff. Follow Discord's rules.",
           "review": "unsure",
           "verification_staffYounger": 0,
+          "verification_staffRoles": [],
           "verification_alsoGive": [],
           "panelMessage": "## Welcome to {server}\nTo keep out spam accounts, new members verify before they see the rest of the server. It takes a few seconds.\n-# Been here before? Press Verify and you're back in with one tap. Only you will see the next step.",
           "beforeSetup": true,
@@ -4143,7 +4241,6 @@
           "removeMisses": false,
           "hideVerify": true
         },
-        "staff_line": "None set.",
         "panel": {
           "layout": [
             {
@@ -4210,7 +4307,7 @@
             "value": "agree"
           },
           {
-            "label": "On a break",
+            "label": "Break after misses",
             "value": "break"
           },
           {
@@ -4275,7 +4372,7 @@
             "value": "agree"
           },
           {
-            "label": "On a break",
+            "label": "Break after misses",
             "value": "break"
           },
           {
@@ -4340,7 +4437,7 @@
             "value": "agree"
           },
           {
-            "label": "On a break",
+            "label": "Break after misses",
             "value": "break"
           },
           {
@@ -4405,7 +4502,7 @@
             "value": "agree"
           },
           {
-            "label": "On a break",
+            "label": "Break after misses",
             "value": "break"
           },
           {
@@ -4444,90 +4541,6 @@
     {
       "name": "verification_overview",
       "args": {
-        "part": "staff"
-      },
-      "value": {
-        "waiting": 0,
-        "passed": 0,
-        "unfinished": 0,
-        "missed": 0,
-        "set_up": false,
-        "setup_line": "Not set up yet. In Discord, run the bot's verification setup command in the channel where the Verify button should go.",
-        "help_line": "Staff without Manage Server use the cards and the bot's verification commands in Discord.",
-        "quiet": {
-          "raid_at": 10,
-          "young": 0,
-          "hint_line": "Raid mode turns on at 10.",
-          "start_line": "Until it ends, everyone answers the question, and accounts under 7 days old wait for staff.",
-          "can_start": false
-        },
-        "days": [],
-        "active": false,
-        "settings": {
-          "challenge": "emoji",
-          "question": "What brings you to this server? A few words is fine.",
-          "goodAnswer": "",
-          "verification_newAccounts": 604800000,
-          "checkNames": true,
-          "agreeRules": false,
-          "rules": "Be kind. No spam, ads or scams. Keep it safe for work. Listen to staff. Follow Discord's rules.",
-          "review": "unsure",
-          "verification_staffYounger": 0,
-          "verification_alsoGive": [],
-          "panelMessage": "## Welcome to {server}\nTo keep out spam accounts, new members verify before they see the rest of the server. It takes a few seconds.\n-# Been here before? Press Verify and you're back in with one tap. Only you will see the next step.",
-          "beforeSetup": true,
-          "raidAt": 10,
-          "raidMode": "stricter",
-          "verification_raidLasts": 1800000,
-          "robloxRequired": true,
-          "minecraftRequired": true,
-          "minecraftOnePer": true,
-          "minecraftNames": "trust",
-          "verification_removeAfter": 0,
-          "removeMisses": false,
-          "hideVerify": true
-        },
-        "staff_line": "None set.",
-        "panel": {
-          "layout": [
-            {
-              "type": "container",
-              "accentColor": 5793266,
-              "components": [
-                {
-                  "type": "text",
-                  "content": "## Welcome to your server\nTo keep out spam accounts, new members verify before they see the rest of the server. It takes a few seconds.\n-# Been here before? Press Verify and you're back in with one tap. Only you will see the next step."
-                },
-                {
-                  "type": "separator",
-                  "divider": false
-                },
-                {
-                  "type": "row",
-                  "components": [
-                    {
-                      "type": "button",
-                      "customId": "verification:go",
-                      "label": "Verify",
-                      "emoji": "✅",
-                      "style": "success"
-                    }
-                  ]
-                }
-              ]
-            }
-          ]
-        },
-        "welcome_on": false,
-        "roblox_on": false,
-        "minecraft_on": false,
-        "kicks_on": false,
-        "channels_on": false
-      }
-    },
-    {
-      "name": "verification_overview",
-      "args": {
         "part": "panel"
       },
       "value": {
@@ -4541,7 +4554,7 @@
         "quiet": {
           "raid_at": 10,
           "young": 0,
-          "hint_line": "Raid mode turns on at 10.",
+          "hint_line": "Raid mode turns on by itself at 10.",
           "start_line": "Until it ends, everyone answers the question, and accounts under 7 days old wait for staff.",
           "can_start": false
         },
@@ -4557,6 +4570,7 @@
           "rules": "Be kind. No spam, ads or scams. Keep it safe for work. Listen to staff. Follow Discord's rules.",
           "review": "unsure",
           "verification_staffYounger": 0,
+          "verification_staffRoles": [],
           "verification_alsoGive": [],
           "panelMessage": "## Welcome to {server}\nTo keep out spam accounts, new members verify before they see the rest of the server. It takes a few seconds.\n-# Been here before? Press Verify and you're back in with one tap. Only you will see the next step.",
           "beforeSetup": true,
@@ -4571,7 +4585,6 @@
           "removeMisses": false,
           "hideVerify": true
         },
-        "staff_line": "None set.",
         "panel": {
           "layout": [
             {
@@ -4638,7 +4651,7 @@
             "value": "agree"
           },
           {
-            "label": "On a break",
+            "label": "Break after misses",
             "value": "break"
           },
           {
@@ -4703,7 +4716,7 @@
             "value": "agree"
           },
           {
-            "label": "On a break",
+            "label": "Break after misses",
             "value": "break"
           },
           {
@@ -4768,7 +4781,7 @@
             "value": "agree"
           },
           {
-            "label": "On a break",
+            "label": "Break after misses",
             "value": "break"
           },
           {
@@ -4833,7 +4846,7 @@
             "value": "agree"
           },
           {
-            "label": "On a break",
+            "label": "Break after misses",
             "value": "break"
           },
           {
@@ -4898,7 +4911,7 @@
             "value": "agree"
           },
           {
-            "label": "On a break",
+            "label": "Break after misses",
             "value": "break"
           },
           {
@@ -4963,7 +4976,7 @@
             "value": "agree"
           },
           {
-            "label": "On a break",
+            "label": "Break after misses",
             "value": "break"
           },
           {
@@ -5028,7 +5041,7 @@
             "value": "agree"
           },
           {
-            "label": "On a break",
+            "label": "Break after misses",
             "value": "break"
           },
           {
@@ -5094,7 +5107,7 @@
             "value": "agree"
           },
           {
-            "label": "On a break",
+            "label": "Break after misses",
             "value": "break"
           },
           {
@@ -5160,7 +5173,7 @@
             "value": "agree"
           },
           {
-            "label": "On a break",
+            "label": "Break after misses",
             "value": "break"
           },
           {
@@ -5226,7 +5239,7 @@
             "value": "agree"
           },
           {
-            "label": "On a break",
+            "label": "Break after misses",
             "value": "break"
           },
           {
@@ -5292,7 +5305,7 @@
             "value": "agree"
           },
           {
-            "label": "On a break",
+            "label": "Break after misses",
             "value": "break"
           },
           {
@@ -5358,7 +5371,7 @@
             "value": "agree"
           },
           {
-            "label": "On a break",
+            "label": "Break after misses",
             "value": "break"
           },
           {
@@ -5424,7 +5437,7 @@
             "value": "agree"
           },
           {
-            "label": "On a break",
+            "label": "Break after misses",
             "value": "break"
           },
           {
@@ -5489,7 +5502,7 @@
             "value": "agree"
           },
           {
-            "label": "On a break",
+            "label": "Break after misses",
             "value": "break"
           },
           {
@@ -5555,7 +5568,7 @@
             "value": "agree"
           },
           {
-            "label": "On a break",
+            "label": "Break after misses",
             "value": "break"
           },
           {
@@ -5621,7 +5634,7 @@
             "value": "agree"
           },
           {
-            "label": "On a break",
+            "label": "Break after misses",
             "value": "break"
           },
           {
@@ -5687,7 +5700,7 @@
             "value": "agree"
           },
           {
-            "label": "On a break",
+            "label": "Break after misses",
             "value": "break"
           },
           {
@@ -5753,7 +5766,7 @@
             "value": "agree"
           },
           {
-            "label": "On a break",
+            "label": "Break after misses",
             "value": "break"
           },
           {
@@ -5819,7 +5832,7 @@
             "value": "agree"
           },
           {
-            "label": "On a break",
+            "label": "Break after misses",
             "value": "break"
           },
           {
@@ -5885,7 +5898,7 @@
             "value": "agree"
           },
           {
-            "label": "On a break",
+            "label": "Break after misses",
             "value": "break"
           },
           {
@@ -5950,7 +5963,7 @@
             "value": "agree"
           },
           {
-            "label": "On a break",
+            "label": "Break after misses",
             "value": "break"
           },
           {
@@ -6015,7 +6028,7 @@
             "value": "agree"
           },
           {
-            "label": "On a break",
+            "label": "Break after misses",
             "value": "break"
           },
           {
