@@ -497,6 +497,8 @@
       "files": [
         "lib/core/README.md",
         "lib/core/compose.ts",
+        "lib/core/core.ts",
+        "lib/core/module.ts",
         "lib/moderation/cases.ts",
         "lib/moderation/copy.ts",
         "lib/moderation/settings.ts"
