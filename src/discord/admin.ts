@@ -5,7 +5,6 @@
  * saved, so a release Discord can't take is refused rather than half-applied.
  */
 
-import { syncOwnGuildCommands } from "./server-command-sync.ts";
 import type { BotManifest, Snowflake } from "../types.ts";
 import { AppUnavailable, type DiscordApps } from "./apps.ts";
 import { ManifestError, botCommand, registrationDetail, syncAppCommands, type CommandRegistrar, type SyncResult } from "./commands.ts";
@@ -26,7 +25,7 @@ export interface DiscordAdmin {
  * With `install` (the bot runs under the app, not one leaving it), its own install link is made to add the bot with the
  * manifest's permissions too (`syncInstallLink`, which never throws).
  */
-async function syncApp(admin: DiscordAdmin, profile: BotProfile, manifest: BotManifest | null, { install = true, servers = true }: { install?: boolean; servers?: boolean } = {}): Promise<void> {
+async function syncApp(admin: DiscordAdmin, profile: BotProfile, manifest: BotManifest | null, { install = true }: { install?: boolean } = {}): Promise<void> {
   if (!profile.app) return;
   if (!admin.apps) throw new Error("bring-your-own Discord apps are not configured on this server");
   let client;
@@ -50,20 +49,6 @@ async function syncApp(admin: DiscordAdmin, profile: BotProfile, manifest: BotMa
     throw error;
   }
   await admin.apps.setRegistrationProblem(app, client.generation, null);
-  if (servers) await syncAppServers(admin, app, await admin.directory.botGuilds(profile.id));
-}
-
-/** Each server is independent; a refusal in one must not stop a release reaching the others. */
-async function syncAppServers(admin: DiscordAdmin, app: string, guilds: string[]): Promise<void> {
-  // The in-memory directory has no persisted page sets.
-  if (!admin.directory.serverCommands || !admin.apps) return;
-  const { rest } = await admin.apps.client(app);
-  let failure: unknown;
-  for (const guild of guilds) {
-    try { await syncOwnGuildCommands(rest, app, guild, admin.directory); }
-    catch (error) { failure ??= error; }
-  }
-  if (failure) throw failure;
 }
 
 /**
@@ -149,7 +134,7 @@ export async function moveBot(admin: DiscordAdmin, bot: string, app: Snowflake |
 export async function bindBot(admin: DiscordAdmin, bot: string, guild: Snowflake, channels: Snowflake[] | typeof ALL_CHANNELS, options: BindOptions = {}): Promise<SyncResult | null> {
   await admin.directory.bind(bot, guild, channels, options);
   const app = (await admin.directory.bot(bot))?.app;
-  if (app) { await syncAppServers(admin, app, [guild]); return null; }
+  if (app) return null;
   return admin.registrar.syncGuild(guild, bot);
 }
 
@@ -157,7 +142,7 @@ export async function bindBot(admin: DiscordAdmin, bot: string, guild: Snowflake
 export async function unbindBot(admin: DiscordAdmin, bot: string, guild: Snowflake): Promise<SyncResult | null> {
   await admin.directory.unbind(bot, guild);
   const app = (await admin.directory.bot(bot))?.app;
-  if (app) { await syncAppServers(admin, app, [guild]); return null; }
+  if (app) return null;
   return admin.registrar.syncGuild(guild, bot);
 }
 
@@ -172,8 +157,6 @@ export async function leaveGuild(admin: DiscordAdmin, bot: string, guild: Snowfl
     if (!admin.apps) throw new Error("bring-your-own Discord apps are not configured on this server");
     const { rest } = await admin.apps.client(app);
     await admin.directory.unbind(bot, guild);
-    // A failed cleanup is queued durably. It must not prevent the app from leaving the server.
-    await syncAppServers(admin, app, [guild]).catch(error => console.error(JSON.stringify({ type: "leaving_commands_sync_failed", bot, guild, error: (error as Error).message })));
     try {
       await rest.delete(`/users/@me/guilds/${guild}`);
     } catch (error) {
@@ -186,9 +169,9 @@ export async function leaveGuild(admin: DiscordAdmin, bot: string, guild: Snowfl
 /** Delete a bot: its bindings go, and its commands leave every guild it was in (or its own app). */
 export async function removeBot(admin: DiscordAdmin, bot: string): Promise<SyncResult[]> {
   const profile = await admin.directory.bot(bot);
-  if (profile?.app) await syncApp(admin, profile, null, { install: false, servers: false });
+  if (profile?.app) await syncApp(admin, profile, null, { install: false });
   const guilds = await admin.directory.removeBot(bot);
-  if (profile?.app) { await syncAppServers(admin, profile.app, guilds); return []; }
+  if (profile?.app) return [];
   const results: SyncResult[] = [];
   for (const guild of guilds) results.push(await admin.registrar.syncGuild(guild, bot));
   return results;

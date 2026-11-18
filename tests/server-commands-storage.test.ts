@@ -196,6 +196,14 @@ function discordCommands() {
   return { rest, apps, writes, scopes };
 }
 
+/** Lifecycle calls enqueue; only the worker performs the server writes. */
+async function drain(db: import("../src/db.ts").Db, directory: PgBotDirectory, rest: DiscordRest, registrar: CommandRegistrar) {
+  const { ServerCommandWorker, syncOwnGuildCommands } = await import("../src/discord/server-command-sync.ts");
+  await db.query("update server_command_syncs set due_at = now() where due_at is not null");
+  const worker = new ServerCommandWorker(db, (app, guild) => app ? syncOwnGuildCommands(rest, app, guild, directory) : registrar.syncPageCommands(guild));
+  while (await worker.runDue()) { /* each batch is bounded */ }
+}
+
 test("releases and rollbacks fit the manifest first in every server, record omissions, and retain page sets", async () => {
   const { db, directory, store, own } = await fixture();
   const { rest, apps, scopes } = discordCommands();
@@ -207,6 +215,7 @@ test("releases and rollbacks fit the manifest first in every server, record omis
   for (const ownApp of [false, true]) {
     if (ownApp) await own();
     await releaseBot(admin, BOT, full);
+    await drain(db, directory, rest, admin.registrar);
     const row = (await store.get(BOT, GUILD))!;
     assert.equal(row.revision, page.revision);
     assert.deepEqual(row.commands, pages);
@@ -219,6 +228,7 @@ test("releases and rollbacks fit the manifest first in every server, record omis
       assert.deepEqual(scopes.get(`/applications/shared/guilds/${guild}/commands`)?.find(command => command.name === "mochi").options.map((command: any) => command.name), full.commands.map(command => command.name));
     }
     await releaseBot(admin, BOT, rollback);
+    await drain(db, directory, rest, admin.registrar);
     assert.equal((await store.get(BOT, GUILD))!.sync_error, "/p0 didn't fit");
     if (ownApp) assert.deepEqual(scopes.get(`/applications/${APP}/guilds/${GUILD}/commands`)?.map(command => command.name), pages.slice(1).map(command => command.name));
     else assert.equal(scopes.get(`/applications/shared/guilds/${GUILD}/commands`)![0].options[0].description, "Now owned by the manifest");
@@ -235,6 +245,7 @@ test("deleting a bot clears its guild commands and rejoining cannot restore rows
   const { rest, apps, scopes } = discordCommands();
   const admin = { directory, apps, registrar: new CommandRegistrar({ directory, applicationId: "shared", rest }) };
   await releaseBot(admin, BOT, {});
+  await drain(db, directory, rest, admin.registrar);
   const { unbindBot, bindBot, removeBot } = await import("../src/discord/admin.ts");
   await db.query("insert into bot_server_command_changes (bot_id, guild_id) select $1, $2 from generate_series(1, 19)", [BOT, GUILD]);
   await unbindBot(admin, BOT, GUILD);
@@ -244,8 +255,10 @@ test("deleting a bot clears its guild commands and rejoining cannot restore rows
   await db.query("delete from bot_server_command_changes where bot_id = $1", [BOT]);
   await store.replace(BOT, GUILD, USER, "commands", [command]);
   await releaseBot(admin, BOT, {});
+  await drain(db, directory, rest, admin.registrar);
   await store.read(BOT, GUILD);
   await removeBot(admin, BOT);
+  await drain(db, directory, rest, admin.registrar);
   assert.deepEqual(scopes.get(`/applications/${APP}/guilds/${GUILD}/commands`), []);
   assert.deepEqual(await store.read(BOT, GUILD), { commands: [], forms: {} });
   assert.equal((await db.query("select 1 from bot_server_commands where bot_id = $1", [BOT])).rowCount, 0);
@@ -290,7 +303,7 @@ test("removing public servers clears their page rows and cache without touching 
   await links.turnOff(BOT, USER, true);
   assert.deepEqual(await store.read(BOT, G2), { commands: [], forms: {} });
   assert.deepEqual((await store.get(OTHER, GUILD))!.forms, { ticket: form });
-  assert.deepEqual(synced, [GUILD, G2]);
+  assert.deepEqual(synced, [], "page cleanup is queued, not fanned out inline");
   assert.deepEqual((await db.query("select guild_id from server_command_syncs order by guild_id")).rows, [{ guild_id: GUILD }, { guild_id: G2 }]);
 });
 
@@ -303,7 +316,9 @@ test("renames retain page subcommands and token resync repairs every own-app ser
   const { rest, apps, scopes, writes } = discordCommands();
   const admin = { directory, apps, registrar: new CommandRegistrar({ directory, applicationId: "shared", rest }) };
   await releaseBot(admin, BOT, {});
+  await drain(db, directory, rest, admin.registrar);
   await saveBotProfile(admin, { id: BOT, name: "renamed" });
+  await drain(db, directory, rest, admin.registrar);
   for (const [guild, name] of [[GUILD, "rules"], [G2, "ip"]]) {
     const commands = scopes.get(`/applications/shared/guilds/${guild}/commands`)!;
     assert.deepEqual(commands.map(command => command.name), ["renamed"]);
@@ -312,9 +327,12 @@ test("renames retain page subcommands and token resync repairs every own-app ser
   await own();
   const bots = new Bots({ db, admin, rest } as BotsDeps);
   await bots.resyncCommands(BOT);
+  await drain(db, directory, rest, admin.registrar);
   for (const guild of [GUILD, G2]) scopes.set(`/applications/${APP}/guilds/${guild}/commands`, []);
   writes.length = 0;
   await bots.resyncCommands(BOT);
+  assert.equal(writes.filter(write => write.path.includes("/guilds/")).length, 0);
+  await drain(db, directory, rest, admin.registrar);
   assert.deepEqual(writes.filter(write => write.path.includes("/guilds/")).map(write => [write.path, write.body.map((command: any) => command.name)]), [
     [`/applications/${APP}/guilds/${GUILD}/commands`, ["rules"]],
     [`/applications/${APP}/guilds/${G2}/commands`, ["ip"]],
@@ -503,7 +521,7 @@ test("queue workers skip locked rows, honor leases and back off a failed attempt
   assert.equal(job.attempts, 1); assert.ok(Number(job.wait) > 28 && Number(job.wait) <= 30);
 });
 
-test("a release and page writer on different nodes serialize Discord writes and read the new desired state after locking", { timeout: 15_000 }, async () => {
+test("a release enqueues while two workers serialize Discord writes and read the new state after locking", { timeout: 15_000 }, async () => {
   const { CommandRegistrar, botCommand } = await import("../src/discord/commands.ts");
   const { releaseBot } = await import("../src/discord/admin.ts");
   const { db, pool, directory } = await fixture();
@@ -524,14 +542,15 @@ test("a release and page writer on different nodes serialize Discord writes and 
     current = { ...body, id: "existing" }; return current;
   } } as unknown as import("../src/discord/rest.ts").DiscordRest;
   const registrar = new CommandRegistrar({ directory, applicationId: APP, rest });
-  const first = registrar.syncGuild(GUILD);
+  const first = registrar.syncPageCommands(GUILD);
   await firstStarted;
   const newest = await store.replace(BOT, GUILD, USER, "commands", [{ ...command, description: "New page" }]);
   // Limit the release to the server under test; its other server is unrelated to the race.
   await directory.unbind(BOT, G2);
   const otherDirectory = new PgBotDirectory(pool());
   const secondRegistrar = new CommandRegistrar({ directory: otherDirectory, applicationId: APP, rest });
-  const second = releaseBot({ directory: otherDirectory, registrar: secondRegistrar }, BOT, { commands: [{ name: "fixed", description: "After" }] });
+  await releaseBot({ directory: otherDirectory, registrar: secondRegistrar }, BOT, { commands: [{ name: "fixed", description: "After" }] });
+  const second = secondRegistrar.syncPageCommands(GUILD);
   firstRelease(); await first; await secondStarted;
   assert.equal((await store.get(BOT, GUILD))?.revision, newest.revision);
   assert.equal((await store.get(BOT, GUILD))?.synced_at, null, "old writer must not mark the new page revision synced");
@@ -541,7 +560,7 @@ test("a release and page writer on different nodes serialize Discord writes and 
   assert.ok((await store.get(BOT, GUILD))?.synced_at);
 });
 
-test("own-app page and release writers on two nodes use the same pinned guild lock", { timeout: 15_000 }, async t => {
+test("own-app release finishes during a blocked page sync, and two workers use the same guild lock", { timeout: 15_000 }, async t => {
   const { syncOwnGuildCommands } = await import("../src/discord/server-command-sync.ts");
   const { db, pool, directory, store, own } = await fixture();
   await own(); await directory.unbind(BOT, G2); await directory.setManifest(BOT, {});
@@ -565,8 +584,9 @@ test("own-app page and release writers on two nodes use the same pinned guild lo
   await started;
   const newest = await store.replace(BOT, GUILD, USER, "commands", [{ ...command, description: "Newest" }]);
   const other = new PgBotDirectory(pool());
-  const second = releaseBot({ directory: other, apps, registrar: new CommandRegistrar({ directory: other, applicationId: "shared", rest }) },
+  await releaseBot({ directory: other, apps, registrar: new CommandRegistrar({ directory: other, applicationId: "shared", rest }) },
     BOT, { commands: [{ name: "fixed", description: "Released" }] });
+  const second = syncOwnGuildCommands(rest, APP, GUILD, other);
   void second.catch(() => {});
   try {
     // Observe the actual waiter, so the assertion cannot pass merely because the second writer hadn't started.
@@ -575,7 +595,7 @@ test("own-app page and release writers on two nodes use the same pinned guild lo
     while (!(await db.query(`select 1 from pg_locks where locktype = 'advisory' and not granted and objsubid = 1
       and classid = ((hashtextextended($1, 0) >> 32) & 4294967295)::oid
       and objid = (hashtextextended($1, 0) & 4294967295)::oid`, [key])).rowCount) {
-      assert.ok(Date.now() < deadline, "the release must wait on the page writer's app/server lock");
+      assert.ok(Date.now() < deadline, "the second worker must wait on the first worker's app/server lock");
       await new Promise(resolve => setTimeout(resolve, 10));
     }
     assert.equal(writes, 1);
@@ -608,10 +628,10 @@ test("moves register and clear own guild commands, and unbind/rejoin never resur
   const apps = { client: async () => ({ rest, generation: 1 }), syncInstallLink: async () => {}, setEntryPoint: async () => {}, setRegistrationProblem: async () => {} } as unknown as import("../src/discord/apps.ts").DiscordApps;
   const admin = { directory, apps, registrar: new CommandRegistrar({ directory, applicationId: "shared", rest: sharedRest }) };
   const path = `/applications/${APP}/guilds/${GUILD}/commands`;
-  await moveBot(admin, BOT, APP); assert.deepEqual(scopes.get(path)?.map(c => c.name), ["rules"]);
-  await moveBot(admin, BOT, null); assert.deepEqual(scopes.get(path), []);
-  await moveBot(admin, BOT, APP); assert.deepEqual(scopes.get(path)?.map(c => c.name), ["rules"]);
-  await unbindBot(admin, BOT, GUILD); assert.equal(await store.get(BOT, GUILD), null); assert.deepEqual(scopes.get(path), []);
+  await moveBot(admin, BOT, APP); await drain(db, directory, rest, admin.registrar); assert.deepEqual(scopes.get(path)?.map(c => c.name), ["rules"]);
+  await moveBot(admin, BOT, null); await drain(db, directory, rest, admin.registrar); assert.deepEqual(scopes.get(path), []);
+  await moveBot(admin, BOT, APP); await drain(db, directory, rest, admin.registrar); assert.deepEqual(scopes.get(path)?.map(c => c.name), ["rules"]);
+  await unbindBot(admin, BOT, GUILD); await drain(db, directory, rest, admin.registrar); assert.equal(await store.get(BOT, GUILD), null); assert.deepEqual(scopes.get(path), []);
   await bindBot(admin, BOT, GUILD, []); assert.deepEqual(scopes.get(path), []); assert.equal(await store.get(BOT, GUILD), null);
   const rejoined = await store.replace(BOT, GUILD, USER, "commands", [command]);
   assert.ok(rejoined.revision > first.revision);
@@ -630,4 +650,143 @@ test("the daily name refusal keeps the unchanged desired set queued for the next
   const tomorrow = new Date(); tomorrow.setUTCHours(24, 0, 0, 0);
   assert.equal(job.error, SERVER_COMMAND_DAY_REFUSAL);
   assert.ok(job.due_at >= tomorrow && job.due_at.getTime() < tomorrow.getTime() + 5000);
+});
+
+test("lifecycle queueing visits only page rows; joins are scoped and cleanup survives deletion", async () => {
+  const { db, directory, store, own } = await fixture();
+  const { saveBotProfile, moveBot, unbindBot, bindBot, removeBot } = await import("../src/discord/admin.ts");
+  const { Bots } = await import("../src/api/bots.ts");
+  const { rest, apps, writes } = discordCommands();
+  const admin = { directory, apps, registrar: new CommandRegistrar({ directory, rest, applicationId: "shared" }) };
+  const jobs = async () => (await db.query("select app_id, guild_id from server_command_syncs order by app_id, guild_id")).rows;
+  const clear = async () => { await db.query("delete from server_command_syncs"); writes.length = 0; };
+  await own();
+  const record = { applicationId: APP, bot: BOT, name: "mochi" } as import("../src/discord/apps.ts").AppRecord;
+  Object.assign(apps, { owned: async () => record, connect: async () => record, get: async () => record });
+  const read = rest.get.bind(rest);
+  Object.assign(rest, { get: async (path: string) => {
+    if (path.startsWith(`/applications/${APP}/guilds/`)) throw new Error("page commands refused: app is not in this server");
+    return read(path);
+  } });
+  await releaseBot(admin, BOT, {});
+  await saveBotProfile(admin, { id: BOT, name: "mochi" });
+  await directory.serverCommands.enqueue(BOT); // the audit's queue operation
+  await bindBot(admin, BOT, G2, []);
+  assert.deepEqual(await jobs(), [], "ordinary own-app bindings never get guild-command jobs");
+  await store.replace(BOT, GUILD, USER, "commands", [command]);
+  for (const action of [
+    () => releaseBot(admin, BOT, { commands: [{ name: "fixed", description: "Release" }] }),
+    () => releaseBot(admin, BOT, {}),
+    () => saveBotProfile(admin, { id: BOT, name: "mochi" }),
+    () => new Bots({ db, admin, rest } as BotsDeps).replaceAppToken(USER, APP, "fake-test-token"),
+    () => directory.serverCommands.enqueue(BOT),
+    () => bindBot(admin, BOT, GUILD, []),
+  ]) {
+    await clear(); await action();
+    assert.deepEqual(await jobs(), [{ app_id: APP, guild_id: GUILD }]);
+    assert.ok(writes.every(write => !write.path.includes("/guilds/")));
+  }
+  await clear();
+  await directory.bindJoined(BOT, G2);
+  assert.deepEqual(await jobs(), [], "a join must not requeue another server's page set");
+  await directory.bindJoined(BOT, GUILD);
+  assert.deepEqual(await jobs(), [{ app_id: APP, guild_id: GUILD }]);
+  await clear(); await moveBot(admin, BOT, null);
+  assert.deepEqual(await jobs(), [{ app_id: "", guild_id: GUILD }, { app_id: APP, guild_id: GUILD }]);
+  await moveBot(admin, BOT, APP);
+  await clear(); await unbindBot(admin, BOT, GUILD);
+  assert.equal(await store.get(BOT, GUILD), null);
+  assert.deepEqual(await jobs(), [{ app_id: APP, guild_id: GUILD }]);
+  await bindBot(admin, BOT, GUILD, []);
+  await store.replace(BOT, GUILD, USER, "forms", { ticket: form });
+  await clear(); await removeBot(admin, BOT);
+  assert.deepEqual(await jobs(), [{ app_id: APP, guild_id: GUILD }]);
+});
+
+test("Camel page-only slash commands allow five actual creates a day, refuse the sixth save and survive rejoin", async () => {
+  const { db, directory } = await fixture();
+  await directory.setManifest(BOT, {});
+  const store = new ServerCommands(db);
+  const { rest, scopes, writes } = discordCommands();
+  const registrar = new CommandRegistrar({ directory, rest, applicationId: "shared" });
+  for (let i = 0; i < 5; i++) {
+    await store.replace(BOT, GUILD, USER, "commands", [command]);
+    await drain(db, directory, rest, registrar);
+    await store.replace(BOT, GUILD, USER, "commands", []);
+    await drain(db, directory, rest, registrar);
+  }
+  assert.equal(writes.filter(write => write.method === "POST").length, 5);
+  assert.deepEqual(scopes.get(`/applications/shared/guilds/${GUILD}/commands`), []);
+  takeLimitHits();
+  await assert.rejects(store.replace(BOT, GUILD, USER, "commands", [command]), /at most 5 times a day.*tomorrow/);
+  assert.ok(takeLimitHits().some(hit => hit.limit === "server_commands" && hit.bot === BOT && hit.value === 5));
+  await directory.unbind(BOT, GUILD); await directory.bind(BOT, GUILD, []);
+  await assert.rejects(store.replace(BOT, GUILD, USER, "commands", [command]), /at most 5 times a day/);
+  // A different server and a new UTC day each have their own allowance.
+  await store.replace(BOT, G2, USER, "commands", [command]);
+  await db.query("update bot_server_command_creates set day = day - 1 where bot_id = $1", [BOT]);
+  await store.replace(BOT, GUILD, USER, "commands", [command]);
+  await drain(db, directory, rest, registrar);
+  assert.equal((await db.query("select creates from bot_server_command_creates where bot_id = $1 and guild_id = $2", [BOT, GUILD])).rows[0].creates, 1);
+});
+
+test("Discord 30034 records the row and keeps tomorrow's retry across releases and audits", async () => {
+  const { ServerCommandWorker } = await import("../src/discord/server-command-sync.ts");
+  const { DiscordApiError } = await import("../src/discord/rest.ts");
+  const { db, directory } = await fixture();
+  const store = new ServerCommands(db);
+  await store.replace(BOT, GUILD, USER, "commands", [command]);
+  await db.query("update server_command_syncs set due_at = now()");
+  const failure = new DiscordApiError("POST", "/commands", 400, { code: 30034, message: "Daily creates exhausted" });
+  await new ServerCommandWorker(db, async () => { throw failure; }).runDue();
+  assert.match((await store.get(BOT, GUILD))!.sync_error!, /30034/);
+  const first = (await db.query("select * from server_command_syncs")).rows[0];
+  const tomorrow = new Date(); tomorrow.setUTCHours(24, 0, 0, 0);
+  assert.ok(first.due_at >= tomorrow);
+  await directory.setManifest(BOT, {}); await directory.serverCommands.enqueue(BOT);
+  const again = (await db.query("select * from server_command_syncs")).rows[0];
+  assert.equal(again.due_at.getTime(), first.due_at.getTime());
+  assert.match(again.error, /30034/);
+  assert.equal(await new ServerCommandWorker(db, async () => assert.fail("tomorrow's job is not due")).runDue(), 0);
+});
+
+test("the first page save racing an inline manifest write is requeued after that write finishes", { timeout: 15_000 }, async t => {
+  const { botCommand } = await import("../src/discord/commands.ts");
+  const { db, directory, pool } = await fixture();
+  await directory.unbind(BOT, G2);
+  const before = { commands: [{ name: "fixed", description: "Before" }] };
+  const after = { commands: [{ name: "fixed", description: "After" }] };
+  await directory.setManifest(BOT, before);
+  let current: any = { ...botCommand((await directory.bot(BOT))!, before), id: "existing" };
+  let enter!: () => void, release!: () => void, writes = 0;
+  const started = new Promise<void>(resolve => { enter = resolve; });
+  const held = new Promise<void>(resolve => { release = resolve; });
+  t.after(() => release());
+  const rest = { get: async () => [current], patch: async (_path: string, { body }: any) => {
+    if (++writes === 1) { enter(); await held; }
+    current = { ...body, id: "existing" }; return current;
+  } } as unknown as DiscordRest;
+  const registrar = new CommandRegistrar({ directory, rest, applicationId: "shared" });
+  const publishing = releaseBot({ directory, registrar }, BOT, after);
+  await started;
+  await new ServerCommands(db).replace(BOT, GUILD, USER, "commands", [command]);
+  const other = new PgBotDirectory(pool());
+  const worker = new CommandRegistrar({ directory: other, rest, applicationId: "shared" });
+  await drain(db, other, rest, worker);
+  assert.deepEqual(current.options.map((c: any) => c.name), ["fixed", "rules"]);
+  release(); await publishing;
+  assert.deepEqual(current.options.map((c: any) => c.name), ["fixed"]);
+  assert.ok((await db.query("select due_at from server_command_syncs where guild_id = $1", [GUILD])).rows[0].due_at);
+  await drain(db, other, rest, worker);
+  assert.deepEqual(current.options.map((c: any) => c.name), ["fixed", "rules"]);
+});
+
+test("an unchanged legacy page set cannot bypass the new text checks", async () => {
+  const { db, store } = await fixture();
+  await store.replace(BOT, GUILD, USER, "commands", [command]);
+  for (const description of ["\u200b", "bad\u0085text"]) {
+    const commands = [{ ...command, description }];
+    await db.query("update bot_server_commands set commands = $3 where bot_id = $1 and guild_id = $2", [BOT, GUILD, JSON.stringify(commands)]);
+    await assert.rejects(store.replace(BOT, GUILD, USER, "commands", commands), /description of 1 to 100|control characters/);
+  }
 });

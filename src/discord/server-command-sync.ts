@@ -1,10 +1,11 @@
-/** Durable guild-command work. Locks and desired reads are shared by page saves and lifecycle syncs. */
+/** Durable guild-command work. Lifecycle calls enqueue; workers lock before reading and writing desired state. */
 import type { Db } from "../db.ts";
 import type { BotDirectory } from "./directory.ts";
-import { mergeServerCommands, syncAppGuildCommands } from "./commands.ts";
+import { commandRevision, mergeServerCommands, missingCommandGuild, refusedPageCommands, syncAppGuildCommands } from "./commands.ts";
 import { DiscordApiError, RateLimitedError, type DiscordRest } from "./rest.ts";
 import { HostError } from "./manage.ts";
-import { SERVER_COMMAND_DAY_REFUSAL } from "./server-commands.ts";
+import { AppUnavailable } from "./apps.ts";
+import { SERVER_COMMAND_CREATE_REFUSAL, SERVER_COMMAND_DAY_REFUSAL } from "./server-commands.ts";
 
 /** A move's old app reads its current owner under the lock too, so a late cleanup cannot erase a new owner's set. */
 export async function syncOwnGuildCommands(rest: DiscordRest, app: string, guild: string, directory: BotDirectory): Promise<void> {
@@ -16,12 +17,19 @@ export async function syncOwnGuildCommands(rest: DiscordRest, app: string, guild
     const merged = mergeServerCommands(manifest ?? {}, row?.commands ?? []);
     const commands = manifest ? merged.commands : [];
     // A release can change which page commands fit without changing the page row's revision.
-    const revision = JSON.stringify([bot?.id, row?.revision, manifest?.commands ?? null, commands]);
+    const revision = commandRevision(bot?.id, row?.revision, manifest?.commands, commands);
     try {
       await syncAppGuildCommands(rest, app, guild, commands, revision,
         names => bot ? directory.serverCommands?.charge(bot.id, app, guild, names) ?? Promise.resolve() : Promise.resolve());
     } catch (error) {
-      if (row && bot) await directory.serverCommands?.failed(bot.id, guild, row.revision, (error as Error).message);
+      let words = (error as Error).message;
+      if (!missingCommandGuild(error) && commands.length && refusedPageCommands(error)) {
+        // Own-app manifests are global. An empty guild set lets those global commands remain available.
+        try { await syncAppGuildCommands(rest, app, guild, [], `${revision}:manifest`); }
+        catch (failure) { words += `; without page commands: ${(failure as Error).message}`; }
+      }
+      if (row && bot) await directory.serverCommands?.failed(bot.id, guild, row.revision, words);
+      if (missingCommandGuild(error)) return;
       throw error;
     }
     if (row && bot) await directory.serverCommands?.synced(bot.id, guild, row.revision, merged.error);
@@ -53,7 +61,7 @@ export class ServerCommandWorker {
     const { rows } = await this.db.query<Job>(`update server_command_syncs q
       set due_at = now() + interval '2 minutes', attempts = q.attempts + 1, claim = nextval('server_command_sync_claim')
       from (select app_id, guild_id from server_command_syncs where due_at <= now()
-        order by due_at limit 4 for update skip locked) due
+        order by due_at limit 3 for update skip locked) due
       where q.app_id = due.app_id and q.guild_id = due.guild_id returning q.*`);
     await Promise.all(rows.map(job => this.apply(job)));
     return rows.length;
@@ -61,20 +69,31 @@ export class ServerCommandWorker {
   private async apply(job: Job): Promise<void> {
     let error: string | null = null;
     let retryMs: number | null = null;
+    let dailyLimit = false;
+    // Capture revisions before a client lookup can fail (including AppUnavailable).
+    const { rows: pages } = await this.db.query<{ bot_id: string; revision: number; synced_at: string | null; sync_error: string | null }>(`select c.bot_id, c.revision, c.synced_at::text as synced_at, c.sync_error from bot_server_commands c
+      join discord_bots d on d.bot = c.bot_id where c.guild_id = $2 and coalesce(d.app, '') = $1`, [job.app_id, job.guild_id]);
     try { await this.sync(job.app_id || null, job.guild_id); }
     catch (failure) {
       error = failure instanceof Error ? failure.message : String(failure);
-      if (failure instanceof HostError && failure.message === SERVER_COMMAND_DAY_REFUSAL) {
+      if ((failure instanceof HostError && [SERVER_COMMAND_DAY_REFUSAL, SERVER_COMMAND_CREATE_REFUSAL].includes(failure.message)) || (failure instanceof DiscordApiError && failure.code === 30034)) {
+        dailyLimit = true;
         const tomorrow = new Date(); tomorrow.setUTCHours(24, 0, 1, 0);
         retryMs = tomorrow.getTime() - Date.now();
       } else if (failure instanceof RateLimitedError) retryMs = failure.retryAfterMs + 1_000;
-      else if (!(failure instanceof HostError) && !(failure instanceof DiscordApiError && failure.status < 500) && job.attempts < 6) retryMs = 30_000 * 2 ** (job.attempts - 1);
+      else if (!(failure instanceof AppUnavailable) && !missingCommandGuild(failure)) retryMs = Math.min(300_000, 30_000 * 2 ** Math.min(4, job.attempts - 1));
+      for (const page of pages) await this.db.query(`update bot_server_commands set sync_error = $4
+        where bot_id = $1 and guild_id = $2 and revision = $3
+          and synced_at is not distinct from $5::timestamptz and sync_error is not distinct from $6::text
+          and exists (select 1 from server_command_syncs where app_id = $7 and guild_id = $2 and revision = $8 and claim = $9)`,
+      [page.bot_id, job.guild_id, page.revision, error, page.synced_at, page.sync_error, job.app_id, job.revision, job.claim]);
       console.log(JSON.stringify({ type: "server_commands_sync_failed", app: job.app_id || null, guild: job.guild_id, error }));
     }
     // Both guards matter: a new save changes revision; a lease reclaimed after a crash changes claim.
     await this.db.query(`update server_command_syncs set error = $5,
-      due_at = case when $6::double precision is null then null else now() + $6 * interval '1 millisecond' end
+      due_at = case when $6::double precision is null then null else now() + $6 * interval '1 millisecond' end,
+      retry_after = case when $7 then now() + $6 * interval '1 millisecond' else null end
       where app_id = $1 and guild_id = $2 and revision = $3 and claim = $4`,
-    [job.app_id, job.guild_id, job.revision, job.claim, error, retryMs]);
+    [job.app_id, job.guild_id, job.revision, job.claim, error, retryMs, dailyLimit]);
   }
 }

@@ -118,10 +118,10 @@ test("shared registration PATCHes page commands and reads the desired set only a
   let patches = 0;
   const rest = { get: async () => [current], patch: async (_path: string, { body }: any) => { patches++; current = { ...body, id: "existing", description: "Discord reshaped it" }; return current; }, post: async () => assert.fail("must PATCH") } as unknown as DiscordRest;
   const registrar = new CommandRegistrar({ rest, applicationId: app, directory });
-  await registrar.syncGuild(guild); await registrar.syncGuild(guild);
+  await registrar.syncPageCommands(guild); await registrar.syncPageCommands(guild);
   assert.equal(patches, 1); assert.equal(synced.length, 2);
   revision++;
-  await registrar.syncGuild(guild);
+  await registrar.syncPageCommands(guild);
   assert.equal(patches, 2);
   assert.deepEqual(current.options.map((entry: any) => entry.name), ["fixed", "rules", "ip"]);
 });
