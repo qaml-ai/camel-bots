@@ -67,9 +67,9 @@ const handled: { server: string | null } = { server: null };
  */
 export function eventIn(guild: string | null | undefined): void { handled.server = guild || null; }
 
-/** The event's own server: core's word for it when core has one (`here`), else what roblox's handler said. Null with none. */
+/** The event's own server: core's word for it once core has one (`core.eventGuild`), else what roblox's handler said. Null with none. */
 export function eventServer(core: RobloxCore): string | null {
-  const said = (core as unknown as { here?: unknown }).here;
+  const said = (core as unknown as { eventGuild?: unknown }).eventGuild;
   return typeof said === "string" ? said || null : said === null ? null : handled.server;
 }
 

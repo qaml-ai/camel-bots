@@ -177,7 +177,7 @@ export function specRoblox(): FakeRoblox {
  * <what> [who]` answers JSON, `/probe bus <what> [who] [rank] [server]` what the bus answered (`server`: ask about
  * another server than the command's). `/probe bus sweep-rank` asks roblox:set-rank from the next core:sweep instead,
  * an event with no server, and logs what it answered. The command says which server its event is in (eventIn), as
- * core will (core.here): roblox reads core's word first.
+ * core will (core.eventGuild): roblox reads core's word first.
  */
 const PROBE = `import { defineModule } from "../core/index.ts";
 import { emitRoblox } from "../roblox/api.ts";

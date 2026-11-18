@@ -147,7 +147,7 @@ database per server that server's timers, queue and sweep. With one database for
 and the hourly trickle have no server, so they rank nobody: a pending application rank waits for a check from an event
 in that server (Verify, Update roles, a join). `roblox:set-rank` from a schedule or another server's event is refused
 ("A rank changes only from something done in that server, like a command or a button there."). The event's server is
-core's word for it when core says (`core.here`), else what roblox's own handler saw (`eventIn`).
+core's word for it once core says (`core.eventGuild`), else what roblox's own handler saw (`eventIn`).
 
 **Change rank sends the rank the window showed** (`from`, from `rank_now`), and is refused when Roblox has another
 ("Their rank changed since you opened this. Open it again."), so an old window never turns a promotion into a
