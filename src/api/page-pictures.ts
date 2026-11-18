@@ -52,6 +52,13 @@ export async function checkPictureId(db: Pick<Db, "query">, scope: PictureScope,
   throw field ? Object.assign(error, { field }) : error;
 }
 
+/** The page has already authorized this server (the owner's test server in preview). Empty means no image. */
+export async function checkPictureField(db: Pick<Db, "query"> | undefined, scope: PictureScope, id: unknown, field?: string): Promise<void> {
+  if (id === undefined || id === null || id === "") return;
+  if (db) return checkPictureId(db, scope, id, field);
+  throw Object.assign(new ApiError(400, "field_invalid", "Pick a picture again."), field ? { field } : {});
+}
+
 export function pictureFailure(error: unknown, bot: string | null, user: string | null): never {
   if (!(error instanceof PictureError)) throw error;
   const value = { input: PICTURE_LIMITS.inputBytes, pixels: PICTURE_LIMITS.pixels, output: PICTURE_LIMITS.outputBytes,
@@ -72,10 +79,11 @@ type PictureOptions = {
 
 export class PagePictures {
   readonly host: string;
+  readonly db: Db;
   private readonly options: PictureOptions;
   private readonly scanner: PictureScanner;
   constructor(options: PictureOptions) {
-    this.options = options; this.host = options.host;
+    this.options = options; this.host = options.host; this.db = options.db;
     this.scanner = new PictureScanner(options.camelRun, options.scanTimeoutMs);
   }
 
@@ -162,19 +170,20 @@ export class PagePictures {
   }
 
   /**
-   * Sign only ids in this scope; missing/removed ids are omitted. The caller must authorize an owner, editor or
-   * server manager before calling this. Page access alone (which may admit members) is not enough.
+   * Sign only ids in this scope; missing/removed ids are omitted. The caller must authorize the page and use only
+   * its visible image positions, or authorize picture management before listing the server's pictures.
    */
   async signIds(scope: PictureScope, ids: Iterable<unknown>): Promise<Record<string, string>> {
     const result: Record<string, string> = {};
-    for (const id of new Set(ids)) {
-      const row = await findPicture(this.options.db, scope, id);
-      if (row) result[row.id] = await this.sign(row);
-    }
+    const wanted = [...new Set(ids)].filter((id): id is string => typeof id === "string" && PICTURE_ID.test(id));
+    if (!wanted.length) return result;
+    const { rows } = await this.options.db.query<PictureRow>(`select * from page_pictures where id = any($1::text[])
+      and bot_id = $2 and guild_id = $3 and preview = $4 and removed_at is null`, [wanted, scope.bot, scope.guild, scope.preview]);
+    for (const row of rows) result[row.id] = await this.sign(row);
     return result;
   }
 
-  /** Scoped lookup for the later Discord attachment hook. Always check the row, even when bytes are cached. */
+  /** Each post checks the row and reads storage. No picture bytes are cached on the node. */
   async read(scope: PictureScope, id: unknown): Promise<{ row: PictureRow; bytes: Uint8Array } | null> {
     const row = await findPicture(this.options.db, scope, id);
     if (!row) return null;

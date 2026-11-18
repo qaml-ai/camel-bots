@@ -4754,11 +4754,16 @@ export interface components {
             };
             warnings?: string[];
             imageHost?: string;
+            pictureHost?: string;
+            pictures: boolean;
         };
         PageDataResult: {
             /** @enum {boolean} */
             ok: true;
             value: unknown;
+            pictures?: {
+                [key: string]: string;
+            };
             /** @description Names from this server for Message, markdown text and role displays. Missing people and roles are left out. A channel this viewer cannot see is null. */
             mentions?: {
                 users?: {

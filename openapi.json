@@ -16184,12 +16184,19 @@
           },
           "imageHost": {
             "type": "string"
+          },
+          "pictureHost": {
+            "type": "string"
+          },
+          "pictures": {
+            "type": "boolean"
           }
         },
         "required": [
           "tree",
           "version",
-          "config"
+          "config",
+          "pictures"
         ]
       },
       "PageDataResult": {
@@ -16204,6 +16211,12 @@
                 ]
               },
               "value": {},
+              "pictures": {
+                "type": "object",
+                "additionalProperties": {
+                  "type": "string"
+                }
+              },
               "mentions": {
                 "description": "Names from this server for Message, markdown text and role displays. Missing people and roles are left out. A channel this viewer cannot see is null.",
                 "type": "object",

@@ -1,3 +1,4 @@
+import { checkPictureField, type PagePictures, type PictureScope } from "./page-pictures.ts";
 import { pageNames, type PageNameField, type PageNameFormat } from "../shared/pages/name-paths.ts";
 import { pageNameBudget, pageNameStep, walkPagePaths, type PageNameBudget, type PageNamePath } from "./page-paths.ts";
 import { pageColor, pageCustomEmoji, pageEmoji, pageTime, showIfMatches } from "../shared/pages/field-values.ts";
@@ -6,7 +7,7 @@ import { isPageNode, type PageNode, type PageProp, type PageTree } from "../shar
 export interface PagePickerField {
   /** A top-level name, or a row cell's path, such as questions[].channel. */
   name: string;
-  type: "channel" | "role" | "member" | "date" | "datetime" | "duration" | "select" | "text" | "number" | "boolean" | "color" | "emoji" | "time" | "list" | "reorder";
+  type: "channel" | "role" | "member" | "date" | "datetime" | "duration" | "select" | "text" | "number" | "boolean" | "color" | "emoji" | "time" | "list" | "reorder" | "picture";
   multiple: boolean;
   controller?: boolean;
   max: number;
@@ -77,7 +78,7 @@ export function pagePickerFields(trees: readonly PageTree[], method: string, che
   for (const id of controllers) checkedIds.add(id);
   for (const { node, name, list, key } of declarations) {
     const type = literal(node.p?.type);
-    if (list || node.t !== "Field" || ["channel", "role", "member", "date", "datetime", "duration", "color", "emoji", "time"].includes(String(type)) || literal(node.p?.multiple) === true) checkedIds.add(fieldId(name, list, key));
+    if (list || node.t !== "Field" || ["channel", "role", "member", "date", "datetime", "duration", "color", "emoji", "time", "picture"].includes(String(type)) || literal(node.p?.multiple) === true) checkedIds.add(fieldId(name, list, key));
   }
   for (const { node, name, list, key } of declarations) {
     const id = fieldId(name, list, key);
@@ -298,6 +299,11 @@ export function pageLiveMethods(trees: readonly PageTree[], name: string): reado
 }
 export const pageLiveData = (trees: readonly PageTree[], name: string): boolean => pageLiveMethods(trees, name).length > 0;
 
+/** Kit 5's picture picker check; kept separate so the compiler/renderer branch can replace its stub. */
+export async function pagePictureProblem(field: PagePickerField, value: unknown, pictures: PagePictures | undefined, scope: PictureScope): Promise<void> {
+  if (field.type === "picture") await checkPictureField(pictures?.db, scope, value, field.name);
+}
+
 const childKeys = new WeakMap<PagePickerField, Set<string>>();
 
 /** Check shape before asking Discord. Supplied lists then decide which ids belong to this server. */
@@ -306,6 +312,7 @@ export function pagePickerProblem(field: PagePickerField, value: unknown, target
   const words = field.type === "duration" ? "Enter a length of time." : field.type === "date" ? "Pick a date."
     : field.type === "datetime" ? "Pick a date and time." : field.type === "color" ? "Pick a colour."
     : field.type === "emoji" ? "Pick an emoji from the list." : field.type === "time" ? "Pick a time."
+    : field.type === "picture" ? "Pick a picture again."
     : field.type === "boolean" ? "Choose on or off." : field.type === "number" ? "Enter a number."
     : field.type === "text" ? (field.multiple ? "Enter words of 1 to 100 characters each." : "Enter text.")
     : field.type === "list" ? "Enter a list of rows using this form's fields." : field.type === "reorder" ? "Send up to 200 different row ids." : "Pick from the list.";
@@ -316,6 +323,7 @@ export function pagePickerProblem(field: PagePickerField, value: unknown, target
     && value.every(row => row !== null && typeof row === "object" && !Array.isArray(row) && Object.keys(row).every(key => childKeys.get(field)!.has(key))) ? null : words;
   if (field.type === "reorder") return Array.isArray(value) && value.length <= 200 && new Set(value).size === value.length
     && value.every(id => typeof id === "string" || typeof id === "number" && Number.isFinite(id)) ? null : words;
+  if (field.type === "picture") return value === undefined || value === null || typeof value === "string" ? null : words;
   if (field.type === "boolean") return typeof value === "boolean" ? null : words;
   if (field.type === "number") return typeof value === "number" && Number.isFinite(value) ? null : words;
   if (field.type === "text" && !field.multiple) return typeof value === "string" ? null : words;

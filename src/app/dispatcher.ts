@@ -164,6 +164,7 @@ export interface DispatcherOptions {
    * moderation breaker's limits (src/discord/breaker.ts).
    */
   discord: {
+    pictures?: DiscordHostOptions["pictures"];
     rest: DiscordRest; applicationId: string; directory: BotDirectory; limiter: SendLimiter; createLimiter?: SendLimiter; moderationLimiter?: SendLimiter; deleteLimiter?: SendLimiter; dmLimiter?: SendLimiter;
     /** `joinLimiter`: its people added to servers; `authorizations`: people's authorizations of own apps (both own apps' only). */
     joinLimiter?: SendLimiter; authorizations?: DiscordHostOptions["authorizations"];
@@ -1411,6 +1412,7 @@ export class Dispatcher {
     const profile = await directory.bot(bot).catch(() => null);
     const reads = profile && !profile.app ? request.manifest.dmChat ?? await directory.dmChats(bot).catch(() => true) : true;
     const discord = new RecordingDiscordHost(event, {
+      pictures: this.options.discord.pictures,
       ...(count ? { caught: count } : {}),
       ...(profile && !profile.app ? { dmLine: nameLine(profile, reads) } : {}), ...(profile?.app ? { ownApp: true } : {}),
       ...(server ? { server } : {}),

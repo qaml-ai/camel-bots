@@ -1,0 +1,60 @@
+import { mapPictureMedia } from "../discord/picture-media.ts";
+import { PICTURE_ID } from "./page-pictures.ts";
+import { PAGE_EACH, pageNameBudget, walkPagePaths, type PageNamePath } from "./page-paths.ts";
+import { isPageNode, type PageNode, type PageProp, type PageTree } from "../shared/pages/tree.ts";
+
+export type PagePicturePath = { name: string; path: PageNamePath; message: boolean };
+type Binding = { name: string; path: PageNamePath };
+const literal = (prop?: PageProp) => prop && "lit" in prop ? prop.lit : undefined;
+
+/** Follow the renderer's data/row bindings, including a Window opened from each list's rows. */
+export function pagePicturePaths(trees: readonly PageTree[]): PagePicturePath[] {
+  const paths: PagePicturePath[] = [];
+  for (const tree of trees) {
+    const windows = new Map<string, PageNode>();
+    const find = (node: PageNode) => {
+      if (node.t === "Window") { windows.set(String(literal(node.p?.id)), node); return; }
+      for (const child of node.c ?? []) if (isPageNode(child)) find(child);
+      if (node.row) find(node.row);
+    };
+    find(tree.root);
+    const binding = (prop?: PageProp, row?: Binding): Binding | undefined => {
+      if (prop && "data" in prop) {
+        const name = tree.data[prop.data]?.name;
+        if (name) return { name, path: prop.path };
+      }
+      if (prop && "row" in prop && row) return { name: row.name, path: [...row.path, ...prop.row] };
+    };
+    const visit = (node: PageNode, row?: Binding, inWindow = false) => {
+      if (node.t === "Window") return;
+      const of = binding(node.p?.of, row);
+      const shown = node.t === "Image" ? binding(node.p?.src, row) : node.t === "Message" ? of : undefined;
+      if (shown) paths.push({ ...shown, message: node.t === "Message" });
+      for (const child of node.c ?? []) if (isPageNode(child)) visit(child, row, inWindow);
+      const item: Binding | undefined = of && { name: of.name, path: [...of.path, PAGE_EACH] };
+      if (node.row) visit(node.row, item, inWindow);
+      const opens = literal(node.p?.opens);
+      if (!inWindow && item && typeof opens === "string" && (node.t === "List" || node.t === "Table")) {
+        const window = windows.get(opens);
+        if (window?.row) visit(window.row, item, true);
+      }
+    };
+    visit(tree.root);
+  }
+  return paths;
+}
+
+export function pagePictureIds(value: unknown, paths: readonly PagePicturePath[]): Set<string> {
+  const ids = new Set<string>(), budget = pageNameBudget();
+  const image = (value: unknown) => {
+    if (typeof value === "string" && PICTURE_ID.test(value)) ids.add(value);
+    return value;
+  };
+  for (const { path, message } of paths) walkPagePaths(value, path, budget, value => {
+    if (!message) { image(value); return; }
+    // Message renders its layout instead of embeds when both are present in a data answer.
+    const layout = value && typeof value === "object" && "layout" in value ? value.layout : undefined;
+    mapPictureMedia(Array.isArray(layout) ? { layout } : value, image);
+  });
+  return ids;
+}

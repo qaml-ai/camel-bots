@@ -644,6 +644,7 @@ export type ConfigOverrides = Record<string, { type: ConfigOption["type"]; value
 
   export type BotEvent = ConfigChangedEvent | MessageEvent | CommandEvent | InteractionEvent | ScheduleEvent | AgentEvent | VoiceEvent | BoostEvent | AuditEvent | SpeechEvent | AuthorizedEvent | RecordingEvent | TwitchEvent | WebhookEvent | ErlcEvent | FeedEvent;
 
+  /** A picture id from this bot and server goes wherever an embed image URL goes. */
   export interface Embed {
     title?: string;
     description?: string;
@@ -783,6 +784,7 @@ export type ConfigOverrides = Record<string, { type: ConfigOption["type"]; value
   /** A box around its components, with an accent bar of `accentColor` (0xRRGGBB); `spoiler` hides it until clicked. */
   export interface LayoutContainer { type: "container"; components: Array<Exclude<LayoutComponent, LayoutContainer>>; accentColor?: number; spoiler?: boolean }
   export type LayoutComponent = LayoutContainer | LayoutSection | LayoutText | LayoutGallery | LayoutFile | LayoutSeparator | Row;
+  /** A picture id from this bot and server may replace an image URL in embeds or layout media. */
   export type Message = string | OutgoingMessage;
 
   /** A file to attach: its bytes (a Uint8Array, or base64), an image the bot made, or a file it fetched. */

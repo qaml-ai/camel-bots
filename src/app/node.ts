@@ -568,7 +568,26 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
   const ai = new CamelRunAi({ db, url: config.camelRun.url, apiKey: config.camelRun.apiKey, dailyUsd, previewDailyUsd, stats: aiStats, ...(config.camelRun.botModel ? { model: config.camelRun.botModel } : {}), ...(config.camelRun.botModelFallback ? { fallbackModel: config.camelRun.botModelFallback } : {}), ...(config.camelRun.timeoutMs ? { timeoutMs: config.camelRun.timeoutMs } : {}), ...(config.camelRun.fetch ? { fetch: config.camelRun.fetch } : {}) });
   // The test channels' runs: one per process, so a write here wakes this node's readers at once.
   const runs = new PreviewRuns(db);
-  // And their files, served with the web app.
+  // Page pictures are read on every node that posts, including nodes without the web API.
+  let pictureWorker: PictureWorker | undefined;
+  let pictureCleanup: PictureCleanup | undefined;
+  const pictureBucket = process.env.PAGES_PICTURE_BUCKET;
+  let pagePictures: PagePictures | undefined;
+  if (pictureBucket) {
+    const client = new S3Client({});
+    started.push(() => client.destroy());
+    const objects = new S3ObjectStore(client, { bucket: pictureBucket });
+    pictureWorker = new PictureWorker();
+    const worker = pictureWorker;
+    started.push(() => { void worker.close(); });
+    pagePictures = new PagePictures({ db, objects, host: await objects.host(), camelRun: new CamelRun(camelRunConfig),
+      sign: (key, type, seconds) => objects.signedGet(key, type, seconds), redraw: bytes => worker.redraw(bytes) });
+    pictureCleanup = new PictureCleanup(pagePictures, ownership);
+    pictureCleanup.start();
+    const cleanup = pictureCleanup;
+    started.push(() => cleanup.stop());
+  }
+  // Test-channel files are served with the web app.
   const previewFiles = config.web ? new PreviewFiles({ db, objects: config.objects, publicUrl: config.web.publicUrl, secret: config.web.sessionSecret }) : undefined;
   // Who is signed in, for a preview file asked for without a working signed link (the web API's sessions).
   let signedInUser: ((request: Request) => Promise<string | null>) | undefined;
@@ -655,7 +674,7 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
     ...(previewFiles ? { previewFiles } : {}),
     agents,
     ...(voice ? { voice } : {}),
-    discord: { rest, applicationId: config.discord.applicationId, directory, limiter: new SendLimiter(), createLimiter: createLimiter(), moderationLimiter: moderationLimiter(), deleteLimiter: deleteLimiter(), dmLimiter: dmLimiter(), joinLimiter: joinLimiter(), pingLimiter: pingLimiter(), ...(authorizations ? { authorizations } : {}), ...(config.moderationBreaker ? { breaker: config.moderationBreaker } : {}), threads, ...(apps ? { apps } : {}), ...(personas ? { personas } : {}), leave: (bot, guild) => leaveGuild(admin, bot, guild) ,
+    discord: { pictures: pagePictures, rest, applicationId: config.discord.applicationId, directory, limiter: new SendLimiter(), createLimiter: createLimiter(), moderationLimiter: moderationLimiter(), deleteLimiter: deleteLimiter(), dmLimiter: dmLimiter(), joinLimiter: joinLimiter(), pingLimiter: pingLimiter(), ...(authorizations ? { authorizations } : {}), ...(config.moderationBreaker ? { breaker: config.moderationBreaker } : {}), threads, ...(apps ? { apps } : {}), ...(personas ? { personas } : {}), leave: (bot, guild) => leaveGuild(admin, bot, guild) ,
       presence: (app, guild, user) => presenceReader.read(app, guild, user), ...(config.sharedPresence ? { sharedPresence: true } : {}) },
   });
   // A bot's Discord REST client for its agents' streams: its own app's, or the shared app's.
@@ -774,8 +793,6 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
   };
   const creditLedger = new CreditLedger({ db, credits });
   let api: ((request: Request) => Promise<Response | null>) | undefined;
-  let pictureWorker: PictureWorker | undefined;
-  let pictureCleanup: PictureCleanup | undefined;
   let robloxLink: RobloxLinkPages | undefined;
   let reports: IssueReports | undefined;
   let help: Help | undefined;
@@ -991,22 +1008,6 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
       ...(config.roblox?.oauth ? { oauth: { ...config.roblox.oauth, ...(config.roblox.oauthBase ? { base: config.roblox.oauthBase } : {}) } } : {}),
     });
     const pageImageHost = process.env.PAGES_IMAGE_HOST;
-    const pictureBucket = process.env.PAGES_PICTURE_BUCKET;
-    let pagePictures: PagePictures | undefined;
-    if (pictureBucket) {
-      const client = new S3Client({});
-      started.push(() => client.destroy());
-      const objects = new S3ObjectStore(client, { bucket: pictureBucket });
-      pictureWorker = new PictureWorker();
-      const worker = pictureWorker;
-      started.push(() => { void worker.close(); });
-      pagePictures = new PagePictures({ db, objects, host: await objects.host(), camelRun: builderCamelRun,
-        sign: (key, type, seconds) => objects.signedGet(key, type, seconds), redraw: bytes => worker.redraw(bytes) });
-      pictureCleanup = new PictureCleanup(pagePictures, ownership);
-      pictureCleanup.start();
-      const cleanup = pictureCleanup;
-      started.push(() => cleanup.stop());
-    }
     api = createApi({ publicLinks, pagePictures, pagesEnabled: process.env.PAGES_ENABLED !== "false", pageImageHost, ...(robloxLink ? { robloxLink } : {}), auth, bots, guildAccess: new GuildAccess({ db, auth, targets: bots }), serverCopies: copies, testServers, journey, referrals, rewards, creators, ideas: new Ideas(db), templateStarts: new TemplateStarts(db, config.templateStarts, config.ops?.mcpUsers ?? OPS_MCP_USERS), builder, dictate: (audio, signal) => ai.dictate(audio, signal), firstUsers: hellos, directory, mcp, ops: { db, team, readTokens: OpsReadTokens.from(config.ops?.readTokens, config.ops?.readTokensPerMinute), triage: triageReader, referrals: referrals.options, rewards: rewards.options }, ...(apps ? { apps } : {}), ...(authorizations ? { authorizations: { store: authorizations, dispatch: (event: AuthorizedEvent, key: string) => inbox.submit(key, [event]) } } : {}), publicUrl: config.web.publicUrl, discord: { clientId: config.discord.applicationId, clientSecret: config.web.clientSecret, ...(config.discord.apiBase ? { apiBase: config.discord.apiBase } : {}) }, help, emails, frontDoor: new FrontDoorCounts(db), ...(paidCredits ? { paidCredits } : {}), creditLedger });
   }
 
@@ -1049,7 +1050,7 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
   const categories = config.promptCategories
     ? new PromptCategorizer({ db, ownership, ...camelRunConfig, ...config.promptCategories })
     : undefined;
-  const ops = opsHandler({ db, ...(publicLinks ? { publicLinks } : {}), ...(bans ? { bans } : {}), token: config.ops?.token, camelRun: opsCamelRun, node: config.node, ...(botFiles ? { code: botFiles } : {}), aiDailyUsd: dailyUsd, referrals, creators, referralSettings: referrals.options, rewardSettings: rewards.options, team: config.ops?.mcpUsers ?? OPS_MCP_USERS, ...(ownerNotices ? { ownerNotices } : {}), ...(templateUpdates ? { templateUpdates } : {}), ...(triage ? { triage } : {}), credits,
+  const ops = opsHandler({ db, pictures: pagePictures, ...(publicLinks ? { publicLinks } : {}), ...(bans ? { bans } : {}), token: config.ops?.token, camelRun: opsCamelRun, node: config.node, ...(botFiles ? { code: botFiles } : {}), aiDailyUsd: dailyUsd, referrals, creators, referralSettings: referrals.options, rewardSettings: rewards.options, team: config.ops?.mcpUsers ?? OPS_MCP_USERS, ...(ownerNotices ? { ownerNotices } : {}), ...(templateUpdates ? { templateUpdates } : {}), ...(triage ? { triage } : {}), credits,
     ...(categories ? { categories: (days: number) => categoryGraph(db, days) } : {}),
     definitions: apply => agents.sweepDefinitions({ apply }) });
   const route = async (request: Request): Promise<Response> => {

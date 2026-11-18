@@ -1497,7 +1497,7 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
     return ok(S.BotConfig, await bots.setConfig(session.user.id, params.id, patch, preview, guild, inServer));
   });
 
-  const pages = config.guildAccess ? new PageRoutes(bots, config.guildAccess) : null;
+  const pages = config.guildAccess ? new PageRoutes(bots, config.guildAccess, config.pagePictures) : null;
   const pageApi = () => {
     if (config.pagesEnabled === false) throw new ApiError(404, "pages_off", "Pages are disabled");
     if (!pages) throw new ApiError(503, "pages_unavailable", "Pages are not configured on this server");
