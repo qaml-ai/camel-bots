@@ -965,9 +965,11 @@ all its pages' calls and lookups together, every viewer's and every server's in 
 someone looping a page read or a button can't make the bot's own posts and role grants "slow down". The action past the
 share throws "slow down: the bot's own Discord actions come first. Try again in a few seconds" in the handler, without
 asking Discord. A handler that catches it goes on with what it has (moderation's dashboard shows fewer details). One
-that fails for it is the page's busy answer, as when too many page calls wait: 429 `page_calls_queued` with a second's
-retry, "Too many updates; trying again in 1 s" (a fetch asks once more by itself). It is not the bot failing, so it
-leaves no event row. A method's writes are rolled back as for any failure; what it did in Discord before the refusal
+that fails with it, uncaught (its error is those words, `PAGE_BUSY`, after the host refused one of its actions:
+`pageBusy` in `src/app/dispatcher.ts`), is the page's busy answer, as when too many page calls wait: 429
+`page_calls_queued` with a second's retry, "Too many updates; trying again in 1 s" (a fetch asks once more by itself).
+It is not the bot failing, so it leaves no event row. A handler that catches the refusal and then fails for a bug of its
+own is that bug, with its row, as are the same words thrown when nothing was refused. A method's writes are rolled back as for any failure; what it did in Discord before the refusal
 stays done.
 
 A page call's other caps are held to half the same way (`#pageRoom` in `src/discord/host.ts`): its creates (100 per

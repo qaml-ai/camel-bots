@@ -10,7 +10,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type pg from "pg";
 import type { PageEvent, BotEvent, BotHost, BotManifest, BotVersion, EventOutcome, RobloxHost, FetchOptions, FetchedMessage, SqlRow, SqlValue, VoiceRecording, VoiceAudioState } from "../types.ts";
-import { DiscordBotHost, HostError, PAGE_LOOKUP_SHARE, addressedOnly, commandPath, hearsMessages, isSnowflake, nameLine, snowflakeTime, type BotDirectory, type BreakerLimits, type DiscordApps, type DiscordRest, type DmChat, type DmCounter, type DmKind, type DiscordHostOptions, type Personas, type SendLimiter, type ThreadMap } from "../discord/index.ts";
+import { DiscordBotHost, HostError, PAGE_BUSY, PAGE_LOOKUP_SHARE, addressedOnly, commandPath, hearsMessages, isSnowflake, nameLine, snowflakeTime, type BotDirectory, type BreakerLimits, type DiscordApps, type DiscordRest, type DmChat, type DmCounter, type DmKind, type DiscordHostOptions, type Personas, type SendLimiter, type ThreadMap } from "../discord/index.ts";
 import { PAGE_LIMITS } from "../shared/bot-ui.ts";
 import { TurnExpired, type BotDatabase, type PageCallRecord } from "../storage/bot-database.ts";
 import { limitHit } from "../ops/limit-hits.ts";
@@ -139,6 +139,15 @@ export function moderationWaitAllowed(waiting: number, background: number): numb
  */
 export function ownBacklog(turns: { backlog: number; pages: number }): number {
   return Math.max(0, turns.backlog - turns.pages);
+}
+
+/**
+ * Whether a page call's failure is its share's own refusal, left uncaught: its host refused one of its actions for the
+ * share (`pastShare`), and the handler's error is those words (PAGE_BUSY, as the sandbox names an error: "Error: …").
+ * A handler that caught the refusal and then failed for its own bug is that bug, recorded as any other.
+ */
+export function pageBusy(outcome: EventOutcome, pastShare: boolean): boolean {
+  return pastShare && !outcome.ok && outcome.reason === "code" && !outcome.platform && outcome.error?.split("\n", 1)[0] === `Error: ${PAGE_BUSY}`;
 }
 
 /** A forward to the owner that got no good answer: refused there, or ownership moved under it. It may not have run. */
@@ -1113,9 +1122,9 @@ export class Dispatcher {
       await stores.abort();
       throw error;
     }
-    // A page call that failed once its share of the window was used up is told the bot is busy, as when too many page
-    // calls wait (page_calls_queued: 429, try again in a second): its bot's own events came first, its code didn't fail.
-    if (event.kind === "page" && !outcome.ok && outcome.reason === "code" && !outcome.platform && discord.pastShare) outcome = { ...outcome, reason: "page_calls_queued" };
+    // A page call whose handler failed with its share's refusal is told the bot is busy, as when too many page calls
+    // wait (page_calls_queued: 429): its bot's own events came first, its code didn't fail.
+    if (event.kind === "page" && pageBusy(outcome, discord.pastShare)) outcome = { ...outcome, reason: "page_calls_queued" };
     try { if (await stores.finish(outcome.ok)) worked = true; }
     catch (error) { outcome = { ...outcome, ok: false, reason: "code", error: (error as Error).message }; }
     if (pageRead(event)) database.abortEvent();

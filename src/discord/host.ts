@@ -275,6 +275,11 @@ export const PAGE_UNCHECKED = "Couldn't check which server that channel is in. T
  * calls' own actions together (docs/design/pages.md §10).
  */
 export const PAGE_LOOKUP_SHARE = 0.5;
+/**
+ * What an action past a page's share is told (`#noRoom`, `#pageLookupRoom`), in these words only: a page call whose
+ * handler fails with them, uncaught, is the page's busy answer (src/app/dispatcher.ts `pageBusy`).
+ */
+export const PAGE_BUSY = "slow down: the bot's own Discord actions come first. Try again in a few seconds";
 
 /** A role in Discord's REST API, as far as this reads it. */
 export interface RawRole { id: Snowflake; name: string; color?: number; position?: number; hoist?: boolean; mentionable?: boolean; managed?: boolean; permissions?: string }
@@ -633,7 +638,7 @@ export class DiscordBotHost implements DiscordHost {
     if (this.#limiter.tryTake(await this.#rateKey(), most)) return;
     limitHit("page_lookups", this.#bot, null, most);
     this.#pastShare = true;
-    throw new HostError("slow down: the bot's own Discord actions come first. Try again in a few seconds");
+    throw new HostError(PAGE_BUSY);
   }
   async #permissionBits(guild: Snowflake, bits: bigint, refuse = false): Promise<bigint> {
     const granted = await publicPermissions(this.#publicConsent, guild);
@@ -761,7 +766,7 @@ export class DiscordBotHost implements DiscordHost {
     if (!this.#share) return this.#limiter.refuse(key);
     limitHit(this.#share.name, this.#bot, null, most ?? null);
     this.#pastShare = true;
-    throw new HostError("slow down: the bot's own Discord actions come first. Try again in a few seconds");
+    throw new HostError(PAGE_BUSY);
   }
 
   /**
