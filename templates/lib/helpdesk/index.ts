@@ -63,8 +63,6 @@ export default defineModule({
   // cards. Help channels and their threads need every message ("all"), unless ADDRESSED_ONLY.
   manifest: {
     history: true, edits: true, commands: COMMANDS, modals: FORMS, agents: { [AGENT_NAME]: AGENT },
-    // TEMPORARY: compose still asks for roles for a page handler's needs. Revert this commit when thread A's core helpers land.
-    roles: true,
     ...(ROLE_PINGS ? { mentionRoles: true as const } : {}),
     ...(ADDRESSED_ONLY ? { messageEvents: "addressed" as const } : {}),
   },

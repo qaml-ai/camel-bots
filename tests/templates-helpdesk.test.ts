@@ -579,8 +579,7 @@ test("28. composes cleanly: small commands, no extra permissions; voice's agent 
   assert.deepEqual(alone.problems, []);
   assert.deepEqual(alone.warnings, []);
   assert.ok(alone.commands!.characters < 600, String(alone.commands!.characters));
-  // TEMPORARY: "roles" is back in this list when thread A's core helpers land (revert this commit).
-  for (const flag of ["messages", "channels"] as const) assert.equal(alone.manifest![flag], undefined, flag);
+  for (const flag of ["roles", "messages", "channels"] as const) assert.equal(alone.manifest![flag], undefined, flag);
   assert.equal(alone.manifest!.history, true);
   const withTickets = await checkBotClean((await assembleTemplate(["helpdesk", "tickets"])).files, { pool });
   assert.deepEqual(withTickets.problems, []);
