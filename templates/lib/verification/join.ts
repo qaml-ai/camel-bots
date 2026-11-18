@@ -51,7 +51,8 @@ export async function removeTimer(timer: Timer, ctx: Ctx, core: VerificationCore
 
 /**
  * A queued removal (KICKS), checked again first: someone who verified meanwhile stays, and camel's kick line holds.
- * One that Camel's app's limit stopped stays in the server: the log says so in core's words, and it isn't tried again.
+ * One that Camel's app's limit stopped stays in the server: the log says so in TEXT.kickLimit's words, and it isn't
+ * tried again.
  */
 export async function kickJob(job: Job, ctx: Ctx, core: VerificationCore): Promise<void> {
   const { user, reason, denied } = job.data as { user: string; reason: string; denied?: boolean };
@@ -82,9 +83,9 @@ async function kickOnce(ctx: Ctx, core: VerificationCore, guild: string, setting
 }
 
 /**
- * Deny's "Also remove them" (KICKS): now, so the presser hears when Camel's app's limit stops it ({ limit: core's
- * words }). Someone who left, verified or is staff isn't removed ("none"). Past camel's line, or when the kick fails
- * any other way, it goes to the queue, which tries again ("queued").
+ * Deny's "Also remove them" (KICKS): now, so the presser hears when Camel's app's limit stops it ({ limit:
+ * TEXT.kickLimit's words }). Someone who left, verified or is staff isn't removed ("none"). Past camel's line, or when
+ * the kick fails any other way, it goes to the queue, which tries again ("queued").
  */
 export async function removeNow(ctx: Ctx, core: VerificationCore, guild: string, user: string, reason: string): Promise<"removed" | "queued" | "none" | { limit: string }> {
   const settings = await core.settings(guild);

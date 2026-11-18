@@ -37,7 +37,7 @@
           "lit": "unfinished"
         },
         "since": {
-          "lit": "week"
+          "lit": "day"
         },
         "page": {
           "lit": 1
@@ -71,13 +71,21 @@
           "lit": "activity"
         },
         "when": {
-          "lit": "day"
+          "lit": "month"
         },
         "page": {
           "lit": 1
         },
         "limit": {
           "lit": 25
+        }
+      }
+    },
+    {
+      "name": "verification_overview",
+      "args": {
+        "part": {
+          "lit": "staff"
         }
       }
     },
@@ -124,7 +132,7 @@
     "verification_settings"
   ],
   "configKeys": [],
-  "sourceHash": "75e22d8e4caba5e7",
+  "sourceHash": "85d26bebae62ae7e",
   "root": {
     "t": "Page",
     "p": {
@@ -275,7 +283,7 @@
             "t": "Stat",
             "p": {
               "label": {
-                "lit": "Got in, last 24 hours"
+                "lit": "Got in, 24 hours"
               },
               "value": {
                 "data": 0,
@@ -292,7 +300,7 @@
             "t": "Stat",
             "p": {
               "label": {
-                "lit": "Didn't finish, last 7 days"
+                "lit": "Didn't finish, 24 hours"
               },
               "value": {
                 "data": 0,
@@ -309,7 +317,7 @@
             "t": "Stat",
             "p": {
               "label": {
-                "lit": "Missed the check, last 24 hours"
+                "lit": "Missed the check, 24 hours"
               },
               "value": {
                 "data": 0,
@@ -402,6 +410,22 @@
                   "raid",
                   "ends_line"
                 ]
+              }
+            ]
+          },
+          {
+            "t": "Text",
+            "p": {
+              "size": {
+                "lit": "sm"
+              },
+              "tone": {
+                "lit": "muted"
+              }
+            },
+            "c": [
+              {
+                "lit": "If this was a rush of real people, end it and raise Raid mode at in Settings."
               }
             ]
           },
@@ -519,7 +543,7 @@
                 ]
               },
               "confirm": {
-                "lit": "They can press Verify and try again later."
+                "lit": "Staff can let any of them try again with Reset, in Turned away."
               }
             },
             "c": [
@@ -653,7 +677,7 @@
                 ]
               },
               "confirm": {
-                "lit": "Raid mode is for every module of the bot, until it ends."
+                "lit": "Raid mode is for every module of the bot."
               }
             },
             "c": [
@@ -744,7 +768,85 @@
                 },
                 "c": [
                   {
-                    "lit": "Who waits for staff, oldest first. Approve or deny each one."
+                    "lit": "Oldest first. Approve or deny each one."
+                  }
+                ]
+              },
+              {
+                "t": "Button",
+                "p": {
+                  "action": {
+                    "lit": "verification_act"
+                  },
+                  "args": {
+                    "args": {
+                      "action": {
+                        "lit": "deny_all"
+                      },
+                      "before": {
+                        "data": 0,
+                        "path": [
+                          "newest_wait_at"
+                        ]
+                      }
+                    }
+                  },
+                  "label": {
+                    "data": 0,
+                    "path": [
+                      "deny_all_label"
+                    ]
+                  },
+                  "tone": {
+                    "lit": "danger"
+                  },
+                  "when": {
+                    "data": 0,
+                    "path": [
+                      "deny_all_label"
+                    ]
+                  },
+                  "confirm": {
+                    "lit": "Staff can let any of them try again with Reset, in Turned away."
+                  }
+                },
+                "c": [
+                  {
+                    "t": "Text",
+                    "p": {
+                      "title": {
+                        "lit": true
+                      }
+                    },
+                    "c": [
+                      {
+                        "data": 0,
+                        "path": [
+                          "deny_all_title"
+                        ]
+                      }
+                    ]
+                  },
+                  {
+                    "t": "Text",
+                    "p": {},
+                    "c": [
+                      {
+                        "lit": "This turns away everyone waiting, not only the ones your search or Account age shows."
+                      }
+                    ]
+                  },
+                  {
+                    "t": "Text",
+                    "p": {},
+                    "c": [
+                      {
+                        "data": 0,
+                        "path": [
+                          "deny_all_line"
+                        ]
+                      }
+                    ]
                   }
                 ]
               },
@@ -800,7 +902,7 @@
                     ]
                   },
                   "empty": {
-                    "lit": "Nobody is waiting for staff."
+                    "lit": "Nobody is waiting for staff. People the checks send to staff show up here."
                   }
                 },
                 "row": {
@@ -861,6 +963,29 @@
                         {
                           "row": [
                             "account_line"
+                          ]
+                        }
+                      ]
+                    },
+                    {
+                      "t": "Text",
+                      "p": {
+                        "size": {
+                          "lit": "sm"
+                        },
+                        "tone": {
+                          "lit": "muted"
+                        },
+                        "when": {
+                          "row": [
+                            "denied_line"
+                          ]
+                        }
+                      },
+                      "c": [
+                        {
+                          "row": [
+                            "denied_line"
                           ]
                         }
                       ]
@@ -1054,6 +1179,9 @@
                             },
                             "max": {
                               "lit": 200
+                            },
+                            "hint": {
+                              "lit": "Without one, they're told staff couldn't let them in."
                             }
                           }
                         },
@@ -1083,75 +1211,6 @@
                     }
                   ]
                 }
-              },
-              {
-                "t": "Button",
-                "p": {
-                  "action": {
-                    "lit": "verification_act"
-                  },
-                  "args": {
-                    "args": {
-                      "action": {
-                        "lit": "deny_all"
-                      },
-                      "before": {
-                        "data": 0,
-                        "path": [
-                          "newest_wait_at"
-                        ]
-                      }
-                    }
-                  },
-                  "label": {
-                    "data": 0,
-                    "path": [
-                      "deny_all_label"
-                    ]
-                  },
-                  "tone": {
-                    "lit": "danger"
-                  },
-                  "when": {
-                    "data": 0,
-                    "path": [
-                      "deny_all_label"
-                    ]
-                  },
-                  "confirm": {
-                    "lit": "They can press Verify and try again later."
-                  }
-                },
-                "c": [
-                  {
-                    "t": "Text",
-                    "p": {
-                      "title": {
-                        "lit": true
-                      }
-                    },
-                    "c": [
-                      {
-                        "data": 0,
-                        "path": [
-                          "deny_all_title"
-                        ]
-                      }
-                    ]
-                  },
-                  {
-                    "t": "Text",
-                    "p": {},
-                    "c": [
-                      {
-                        "data": 0,
-                        "path": [
-                          "deny_all_line"
-                        ]
-                      }
-                    ]
-                  }
-                ]
               }
             ]
           },
@@ -1172,7 +1231,7 @@
                 },
                 "c": [
                   {
-                    "lit": "People who pressed Verify and stopped part-way, and where they stopped."
+                    "lit": "People who pressed Verify and stopped part-way. Where they stopped is kept for a day."
                   }
                 ]
               },
@@ -1204,12 +1263,12 @@
                         "label": "Pressed Verify",
                         "choices": [
                           {
-                            "label": "In the last 7 days",
-                            "value": "week"
-                          },
-                          {
                             "label": "In the last 24 hours",
                             "value": "day"
+                          },
+                          {
+                            "label": "In the last 7 days",
+                            "value": "week"
                           },
                           {
                             "label": "In the last 30 days",
@@ -1256,7 +1315,7 @@
                     ]
                   },
                   "empty": {
-                    "lit": "Nobody stopped part-way in this time."
+                    "lit": "Nobody stopped part-way in this time. Pick a longer time to see more."
                   }
                 }
               },
@@ -1348,7 +1407,7 @@
                     ]
                   },
                   "empty": {
-                    "lit": "Nobody to show."
+                    "lit": "Nobody here yet. People staff turn away or take verification from show up here, with a Reset button."
                   }
                 },
                 "row": {
@@ -1371,26 +1430,6 @@
                         "time": {
                           "row": [
                             "at"
-                          ]
-                        }
-                      }
-                    },
-                    {
-                      "t": "Tag",
-                      "p": {
-                        "text": {
-                          "row": [
-                            "tag"
-                          ]
-                        },
-                        "tone": {
-                          "row": [
-                            "tone"
-                          ]
-                        },
-                        "when": {
-                          "row": [
-                            "tag"
                           ]
                         }
                       }
@@ -1524,6 +1563,19 @@
             },
             "c": [
               {
+                "t": "Text",
+                "p": {
+                  "tone": {
+                    "lit": "muted"
+                  }
+                },
+                "c": [
+                  {
+                    "lit": "Everything people did in the last 30 days, newest first."
+                  }
+                ]
+              },
+              {
                 "t": "Chart",
                 "p": {
                   "of": {
@@ -1541,22 +1593,28 @@
                   "y": {
                     "lit": [
                       "passed",
-                      "waited",
-                      "missed"
+                      "missed",
+                      "waited"
                     ]
                   },
                   "stacked": {
                     "lit": true
                   },
+                  "when": {
+                    "data": 0,
+                    "path": [
+                      "active"
+                    ]
+                  },
                   "names": {
                     "lit": {
                       "passed": "Got in",
-                      "waited": "Waited for staff",
-                      "missed": "Missed"
+                      "missed": "Missed",
+                      "waited": "Waited for staff"
                     }
                   },
                   "label": {
-                    "lit": "People a day, the last 14 days"
+                    "lit": "Got in, missed and waited, each day for 14 days"
                   }
                 }
               },
@@ -1593,16 +1651,16 @@
                         "label": "When",
                         "choices": [
                           {
-                            "label": "Last 24 hours",
-                            "value": "day"
+                            "label": "Last 30 days",
+                            "value": "month"
                           },
                           {
                             "label": "Last 7 days",
                             "value": "week"
                           },
                           {
-                            "label": "Last 30 days",
-                            "value": "month"
+                            "label": "Last 24 hours",
+                            "value": "day"
                           }
                         ]
                       }
@@ -1632,7 +1690,7 @@
                     ]
                   },
                   "empty": {
-                    "lit": "Nothing happened in this time."
+                    "lit": "Nothing happened in this time. Every press of Verify shows up here."
                   }
                 }
               }
@@ -1721,7 +1779,7 @@
                             ]
                           },
                           "hint": {
-                            "lit": "Two taps stop scripts that only press buttons, and bother nobody."
+                            "lit": "Tap the emoji stops most scripts and bothers nobody."
                           }
                         }
                       },
@@ -1958,7 +2016,7 @@
                 "t": "Section",
                 "p": {
                   "title": {
-                    "lit": "Staff review"
+                    "lit": "Staff"
                   }
                 },
                 "c": [
@@ -2086,36 +2144,6 @@
                         "t": "Field",
                         "p": {
                           "name": {
-                            "lit": "verification_staffRoles"
-                          },
-                          "label": {
-                            "lit": "Staff roles"
-                          },
-                          "type": {
-                            "lit": "role"
-                          },
-                          "multiple": {
-                            "lit": true
-                          },
-                          "max": {
-                            "lit": 25
-                          },
-                          "default": {
-                            "data": 0,
-                            "path": [
-                              "settings",
-                              "verification_staffRoles"
-                            ]
-                          },
-                          "hint": {
-                            "lit": "Who may let people in from the cards. Shared by the whole bot."
-                          }
-                        }
-                      },
-                      {
-                        "t": "Field",
-                        "p": {
-                          "name": {
                             "lit": "verification_logChannel"
                           },
                           "label": {
@@ -2140,6 +2168,44 @@
                             "lit": "Every pass, miss and decision."
                           }
                         }
+                      }
+                    ]
+                  },
+                  {
+                    "t": "Section",
+                    "p": {
+                      "title": {
+                        "lit": "Staff roles"
+                      }
+                    },
+                    "c": [
+                      {
+                        "t": "Text",
+                        "p": {},
+                        "c": [
+                          {
+                            "data": 5,
+                            "path": [
+                              "staff_line"
+                            ]
+                          }
+                        ]
+                      },
+                      {
+                        "t": "Text",
+                        "p": {
+                          "size": {
+                            "lit": "sm"
+                          },
+                          "tone": {
+                            "lit": "muted"
+                          }
+                        },
+                        "c": [
+                          {
+                            "lit": "They let people in from the cards, as does anyone with a moderator permission. Staff roles are shared by every part of the bot. Change them in Discord, in /settings under General."
+                          }
+                        ]
                       }
                     ]
                   }
@@ -2313,7 +2379,7 @@
                         "t": "Message",
                         "p": {
                           "of": {
-                            "data": 5,
+                            "data": 6,
                             "path": [
                               "panel"
                             ]
@@ -2430,6 +2496,28 @@
                         "c": [
                           {
                             "lit": "Post the Verify button again?"
+                          }
+                        ]
+                      },
+                      {
+                        "t": "Text",
+                        "p": {
+                          "size": {
+                            "lit": "sm"
+                          },
+                          "tone": {
+                            "lit": "muted"
+                          },
+                          "format": {
+                            "lit": "channel"
+                          }
+                        },
+                        "c": [
+                          {
+                            "data": 0,
+                            "path": [
+                              "panel_channel"
+                            ]
                           }
                         ]
                       }
@@ -2940,7 +3028,7 @@
               "t": "Text",
               "p": {
                 "when": {
-                  "data": 6,
+                  "data": 7,
                   "path": [
                     "status_line"
                   ]
@@ -2948,7 +3036,7 @@
               },
               "c": [
                 {
-                  "data": 6,
+                  "data": 7,
                   "path": [
                     "status_line"
                   ]
@@ -2965,7 +3053,7 @@
                   "lit": true
                 },
                 "when": {
-                  "data": 6,
+                  "data": 7,
                   "path": [
                     "account_at"
                   ]
@@ -2981,7 +3069,7 @@
                   },
                   "c": [
                     {
-                      "data": 6,
+                      "data": 7,
                       "path": [
                         "account_at"
                       ]
@@ -3000,7 +3088,7 @@
                   "lit": true
                 },
                 "when": {
-                  "data": 6,
+                  "data": 7,
                   "path": [
                     "joined_at"
                   ]
@@ -3016,7 +3104,7 @@
                   },
                   "c": [
                     {
-                      "data": 6,
+                      "data": 7,
                       "path": [
                         "joined_at"
                       ]
@@ -3059,7 +3147,7 @@
                   "lit": true
                 },
                 "when": {
-                  "data": 6,
+                  "data": 7,
                   "path": [
                     "rules_at"
                   ]
@@ -3075,7 +3163,7 @@
                   },
                   "c": [
                     {
-                      "data": 6,
+                      "data": 7,
                       "path": [
                         "rules_at"
                       ]
@@ -3094,7 +3182,7 @@
                   "lit": true
                 },
                 "when": {
-                  "data": 6,
+                  "data": 7,
                   "path": [
                     "roblox_line"
                   ]
@@ -3106,7 +3194,7 @@
                   "p": {},
                   "c": [
                     {
-                      "data": 6,
+                      "data": 7,
                       "path": [
                         "roblox_line"
                       ]
@@ -3125,7 +3213,7 @@
                   "lit": true
                 },
                 "when": {
-                  "data": 6,
+                  "data": 7,
                   "path": [
                     "minecraft_line"
                   ]
@@ -3137,9 +3225,41 @@
                   "p": {},
                   "c": [
                     {
-                      "data": 6,
+                      "data": 7,
                       "path": [
                         "minecraft_line"
+                      ]
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "t": "Section",
+              "p": {
+                "title": {
+                  "lit": "Reason they see"
+                },
+                "when": {
+                  "data": 7,
+                  "path": [
+                    "deny_reason"
+                  ]
+                }
+              },
+              "c": [
+                {
+                  "t": "Text",
+                  "p": {
+                    "quote": {
+                      "lit": true
+                    }
+                  },
+                  "c": [
+                    {
+                      "data": 7,
+                      "path": [
+                        "deny_reason"
                       ]
                     }
                   ]
@@ -3153,7 +3273,7 @@
                   "lit": "Their answer"
                 },
                 "when": {
-                  "data": 6,
+                  "data": 7,
                   "path": [
                     "answer"
                   ]
@@ -3170,7 +3290,7 @@
                       "lit": "muted"
                     },
                     "when": {
-                      "data": 6,
+                      "data": 7,
                       "path": [
                         "question_line"
                       ]
@@ -3178,7 +3298,7 @@
                   },
                   "c": [
                     {
-                      "data": 6,
+                      "data": 7,
                       "path": [
                         "question_line"
                       ]
@@ -3194,7 +3314,7 @@
                   },
                   "c": [
                     {
-                      "data": 6,
+                      "data": 7,
                       "path": [
                         "answer"
                       ]
@@ -3207,7 +3327,7 @@
               "t": "Text",
               "p": {
                 "when": {
-                  "data": 6,
+                  "data": 7,
                   "path": [
                     "why_line"
                   ]
@@ -3215,7 +3335,7 @@
               },
               "c": [
                 {
-                  "data": 6,
+                  "data": 7,
                   "path": [
                     "why_line"
                   ]
@@ -3232,7 +3352,7 @@
                   "lit": "muted"
                 },
                 "when": {
-                  "data": 6,
+                  "data": 7,
                   "path": [
                     "signals_line"
                   ]
@@ -3240,7 +3360,7 @@
               },
               "c": [
                 {
-                  "data": 6,
+                  "data": 7,
                   "path": [
                     "signals_line"
                   ]
@@ -3257,7 +3377,7 @@
                   "lit": "muted"
                 },
                 "when": {
-                  "data": 6,
+                  "data": 7,
                   "path": [
                     "misses_line"
                   ]
@@ -3265,7 +3385,7 @@
               },
               "c": [
                 {
-                  "data": 6,
+                  "data": 7,
                   "path": [
                     "misses_line"
                   ]
@@ -3282,7 +3402,7 @@
                   "lit": "muted"
                 },
                 "when": {
-                  "data": 6,
+                  "data": 7,
                   "path": [
                     "break_line"
                   ]
@@ -3290,7 +3410,7 @@
               },
               "c": [
                 {
-                  "data": 6,
+                  "data": 7,
                   "path": [
                     "break_line"
                   ]
@@ -3304,7 +3424,7 @@
                   "lit": "muted"
                 },
                 "when": {
-                  "data": 6,
+                  "data": 7,
                   "path": [
                     "missing_line"
                   ]
@@ -3312,7 +3432,7 @@
               },
               "c": [
                 {
-                  "data": 6,
+                  "data": 7,
                   "path": [
                     "missing_line"
                   ]
@@ -3341,7 +3461,7 @@
                   "lit": "Approve"
                 },
                 "when": {
-                  "data": 6,
+                  "data": 7,
                   "path": [
                     "can_approve"
                   ]
@@ -3373,7 +3493,7 @@
                   "lit": "danger"
                 },
                 "when": {
-                  "data": 6,
+                  "data": 7,
                   "path": [
                     "can_deny"
                   ]
@@ -3421,6 +3541,9 @@
                     },
                     "max": {
                       "lit": 200
+                    },
+                    "hint": {
+                      "lit": "Without one, they're told staff couldn't let them in."
                     }
                   }
                 },
@@ -3470,7 +3593,7 @@
                   "lit": "Verify now"
                 },
                 "when": {
-                  "data": 6,
+                  "data": 7,
                   "path": [
                     "can_verify"
                   ]
@@ -3502,7 +3625,7 @@
                   "lit": "danger"
                 },
                 "when": {
-                  "data": 6,
+                  "data": 7,
                   "path": [
                     "can_remove"
                   ]
@@ -3566,7 +3689,7 @@
                   "lit": "Reset"
                 },
                 "when": {
-                  "data": 6,
+                  "data": 7,
                   "path": [
                     "can_reset"
                   ]
@@ -3621,7 +3744,7 @@
                   "lit": "Unlink Minecraft"
                 },
                 "when": {
-                  "data": 6,
+                  "data": 7,
                   "path": [
                     "can_unlink"
                   ]
@@ -3666,7 +3789,7 @@
                   "t": "List",
                   "p": {
                     "of": {
-                      "data": 7,
+                      "data": 8,
                       "path": [
                         "rows"
                       ]

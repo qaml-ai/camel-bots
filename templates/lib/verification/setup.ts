@@ -2,7 +2,8 @@
 // server has), a test that gives it to whoever runs setup (a role-order problem shows now, not on the first new
 // member), and the panel. 2. Hide the rest: guided steps in Discord's own screens (with CHANNELS the bot does most of
 // it, channels.ts), checked with the server's roles and channels when staff say it's done. 3. The staff channel.
-// Setup's buttons carry the id of whoever ran it (they had Manage Server): staff roles may not exist yet on day one.
+// Setup's buttons carry the id of whoever ran it, and each press checks they still have Manage Server: staff roles may
+// not exist yet on day one.
 // Also the daily safety check, which notices a gate whose #verify new people can't see.
 import type { CommandEvent, Ctx, InteractionEvent, LayoutComponent, LayoutMessage } from "camel-bots";
 import { COLORS, channelMention, idParts, isBusy, privately, roleMention, type Timer } from "../core/index.ts";
@@ -54,13 +55,20 @@ export async function checklist(ctx: Ctx, core: VerificationCore, guild: string,
   return { layout: [{ type: "container", accentColor: COLORS.brand, components: parts }], ephemeral: true };
 }
 
-/** Setup's buttons and pickers: only the person who ran it may press them. */
+/**
+ * Setup's buttons and pickers: only the person who ran it may press them, and only while they have Manage Server (the
+ * click carries their permissions, free), so a manager demoted since can't use an old card.
+ */
 export async function setupClick(event: InteractionEvent, ctx: Ctx, core: VerificationCore): Promise<void> {
   const guild = event.guild;
   const [, step, caller] = idParts(event.customId);
   if (!guild || !step) return;
   if (caller !== event.user.id) {
     await ctx.reply(privately(TEXT.notYourSetup));
+    return;
+  }
+  if (!event.permissions?.some(permission => permission === "manageServer" || permission === "administrator")) {
+    await ctx.reply(privately(TEXT.setupNeedsManager));
     return;
   }
   const edit = async (message: LayoutMessage) => (event.message ? ctx.discord.edit(event.message.id, message) : ctx.reply(message).then(() => undefined));

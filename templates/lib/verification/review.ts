@@ -4,7 +4,7 @@
 // deletes itself (a private reply can't change once its event is over), never by DM.
 import type { CommandEvent, Ctx, InteractionEvent, LayoutMessage } from "camel-bots";
 import { idParts, pager, privately, timestamp, userMention, type Job } from "../core/index.ts";
-import { GAME, TEXT, UNPING_MS } from "./config.ts";
+import { GAME, TEXT, UNPING_MS, denyAllReason } from "./config.ts";
 import { isVerified } from "./check.ts";
 import type { VerificationCore, VerificationSettings } from "./settings.ts";
 import { getLink, getMember, getServer, pending, saveMember, signalsOf, type Member } from "./store.ts";
@@ -102,7 +102,7 @@ export async function pendingClick(event: InteractionEvent, ctx: Ctx, core: Veri
     const row = await getMember(ctx, guild, event.values?.[0] ?? "");
     await ctx.reply(row ? await reviewMessage(core, guild, await core.settings(guild), row, true) : privately(TEXT.alreadyDone));
   } else if (what === "all") {
-    await ctx.reply(await denyAllAsk(ctx, guild));
+    await ctx.reply(await denyAllAsk(ctx, core, guild));
   } else if (what === "no") {
     await answer(ctx, event, privateCard(null, [TEXT.cancelled]));
   } else if (what === "yes") {
@@ -114,10 +114,10 @@ export async function pendingClick(event: InteractionEvent, ctx: Ctx, core: Veri
   }
 }
 
-/** "Deny all 14?" with Deny all and Cancel (the raid alert's Deny everyone waiting asks the same). */
-export async function denyAllAsk(ctx: Ctx, guild: string): Promise<LayoutMessage> {
+/** "Deny all 14?" with Deny all and Cancel (the raid alert's Deny everyone waiting asks the same), in raid mode's words or a calm day's. */
+export async function denyAllAsk(ctx: Ctx, core: VerificationCore, guild: string): Promise<LayoutMessage> {
   const before = Date.now();
-  return privateCard(null, [TEXT.denyAllAsk((await pending(ctx, guild)).total)], [buttons(
+  return privateCard(null, [TEXT.denyAllAsk((await pending(ctx, guild)).total, denyAllReason(!!(await core.raid.get(guild))))], [buttons(
     { type: "button", customId: `verification:pend:yes:${before}`, label: TEXT.denyAllYes, style: "danger" },
     { type: "button", customId: "verification:pend:no", label: TEXT.cancel, style: "secondary" },
   )]);

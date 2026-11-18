@@ -10,7 +10,8 @@
           "part": {
             "type": "string",
             "enum": [
-              "panel"
+              "panel",
+              "staff"
             ]
           },
           "panelMessage": {
@@ -42,6 +43,9 @@
           "setup_line": {
             "type": "string"
           },
+          "panel_channel": {
+            "type": "string"
+          },
           "oldest_line": {
             "type": "string"
           },
@@ -58,6 +62,9 @@
             "type": "string"
           },
           "deny_all_label": {
+            "type": "string"
+          },
+          "staff_line": {
             "type": "string"
           },
           "problems": {
@@ -83,6 +90,9 @@
             }
           },
           "set_up": {
+            "type": "boolean"
+          },
+          "active": {
             "type": "boolean"
           },
           "welcome_on": {
@@ -473,6 +483,9 @@
                 "account_line": {
                   "type": "string"
                 },
+                "denied_line": {
+                  "type": "string"
+                },
                 "why_line": {
                   "type": "string"
                 },
@@ -641,6 +654,9 @@
             "type": "string"
           },
           "question_line": {
+            "type": "string"
+          },
+          "deny_reason": {
             "type": "string"
           },
           "why_line": {

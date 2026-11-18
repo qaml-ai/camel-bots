@@ -19,4 +19,6 @@ export const SEEDS: Record<string, () => Promise<ReplaySeed>> = {
   "tickets-empty": async () => (await import("./tickets.ts")).empty,
   verification: async () => (await import("./verification.ts")).default,
   "verification-empty": async () => (await import("./verification.ts")).empty,
+  "verification-raid": async () => (await import("./verification.ts")).raid,
+  "verification-unset": async () => (await import("./verification.ts")).unset,
 };

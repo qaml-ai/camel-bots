@@ -4,10 +4,10 @@ import assert from "node:assert/strict";
 import { CAMEL_APP_RULES, camelRuleMessage } from "../src/discord/camel-app-rules.ts";
 import { PREVIEW_ROLES, RecordingDiscordHost } from "../src/app/preview.ts";
 import type { CommandPermission } from "../src/types.ts";
-import { PAGE, TEXT } from "../templates/lib/verification/config.ts";
+import { DENY_ALL_REASON, PAGE, TEXT } from "../templates/lib/verification/config.ts";
 import { IDS, components, lastMessage, textOf, type PagePerson, type Person, type Run, type TemplateRig } from "./template-harness.ts";
-import { checkRunsAndClose, A, DAY, HOUR, MINUTE, JOINED, TIMED_OUT, LOGS, STAFF, VERIFY, account, ada, answer, bo, calls, configure, cy,
-  denyCard, drain, fire, general, member, method, ok, options, press, putMember, read, server, setUp, shown, start, tap, type Args } from "./templates-verification-rig.ts";
+import { checkRunsAndClose, A, DAY, HOUR, MINUTE, JOINED, TIMED_OUT, LOGS, STAFF, VERIFY, account, ada, answer, askDenyAll, bo, calls, configure, cy,
+  denyAllYes, denyCard, drain, fire, general, member, method, ok, options, press, putMember, read, server, setUp, shown, start, tap, type Args } from "./templates-verification-rig.ts";
 
 checkRunsAndClose();
 
@@ -143,23 +143,22 @@ test("approve, deny, deny and remove, verify now, remove verification, reset and
   }
 });
 
-test("Deny everyone waiting uses the confirmation's cutoff on both surfaces and queues only the older cards", options, async () => {
+test("Deny all keeps the original cutoff but uses the raid reason if staff start raid mode before confirming", options, async () => {
   const left = await ready({ kicks: true }), right = await ready({ kicks: true });
   const early = [account(35, "Sage"), account(40, "Tess")], late = account(50, "Rory");
   for (const rig of [left, right]) for (const user of early) await waitForStaff(rig, user);
-  const list = await left.command("verify pending");
-  const ask = await left.click("verification:pend:all", { messageId: shown(left, list) });
-  const yes = String(components(lastMessage(ask)).find(c => String(c.customId).startsWith("verification:pend:yes:"))?.customId);
-  assert.match(yes, /^verification:pend:yes:\d+$/);
+  const ask = await askDenyAll(left), yes = denyAllYes(ask);
   const cutoff = Number(yes.split(":").at(-1)), before = (await read(right, "overview")).newest_wait_at;
   for (const rig of [left, right]) {
     await waitForStaff(rig, late);
     rig.exec("update verification_members set at = ? where user_id = ?", Math.max(cutoff, before) + 100, late.id);
+    ok(await act(rig, "raid_on", { verification_raidFor: HOUR }));
   }
   const card = await left.click(yes, { messageId: shown(left, ask) }), page = await act(right, "deny_all", { before });
   ok(card); done(page, "Turned away 2. 1 person who started waiting since is still waiting.");
   assert.deepEqual(effects(left, card), effects(right, page));
   for (const rig of [left, right]) {
+    for (const p of early) assert.equal(member(rig, p.id)!.deny_reason, DENY_ALL_REASON.raid);
     assert.deepEqual(jobs(rig).map(j => [j.kind, JSON.parse(j.data).user]).sort(), early.map(p => ["card", p.id]).sort());
     const drained = await drain(rig);
     const edits = drained.flatMap(r => calls(r, "edit"));
@@ -171,6 +170,46 @@ test("Deny everyone waiting uses the confirmation's cutoff on both surfaces and 
     assert.match(answer(await rig.command("verify pending")), new RegExp(`Waiting for staff \\(1\\)[\\s\\S]*${late.id}`));
   }
 });
+
+for (const mode of ["calm", "raid"] as const) {
+  test(`Deny all gives the same ${mode} reason on the page, the staff cards and the member's next press`, options, async () => {
+    const left = await ready(), right = await ready(), reason = DENY_ALL_REASON[mode];
+    const waiting = [account(45, "Sage"), account(50, "Tess")];
+    for (const rig of [left, right]) {
+      for (const p of waiting) await waitForStaff(rig, p);
+      if (mode === "raid") {
+        const on = await act(rig, "raid_on", { verification_raidFor: HOUR });
+        ok(on);
+        assert.ok(components(lastMessage(on)).some(c => c.customId === "verification:raid:deny" && c.label === TEXT.denyWaiting));
+      }
+    }
+    const ask = await askDenyAll(left), words = `Deny all 2? They'll be told “${reason}”`;
+    assert.ok(answer(ask).split("\n").includes(words));
+    if (mode === "raid") {
+      const alert = server(left)!.alert_message;
+      assert.ok(alert);
+      const raidAsk = await left.click("verification:raid:deny", { channel: STAFF, messageId: alert });
+      ok(raidAsk);
+      assert.ok(answer(raidAsk).split("\n").includes(words));
+      denyAllYes(raidAsk);
+    }
+    const overview = await read(right, "overview");
+    assert.equal(overview.deny_all_line, `They'll be told “${reason}” Anyone who starts waiting after this opened keeps waiting.`);
+    const card = await left.click(denyAllYes(ask), { messageId: shown(left, ask) });
+    ok(card);
+    assert.equal(answer(card), "Turned away 2.");
+    done(await act(right, "deny_all", { before: overview.newest_wait_at }), "Turned away 2.");
+    for (const rig of [left, right]) {
+      for (const p of waiting) {
+        const row = member(rig, p.id)!;
+        assert.deepEqual([row.status, row.deny_reason], ["denied", reason]);
+      }
+      const next = await press(rig, waiting[0]!);
+      ok(next);
+      assert.equal(answer(next), TEXT.turnedAway(reason));
+    }
+  });
+}
 
 const raid = (rig: TemplateRig) => JSON.parse(String(rig.query("select value from core_settings where guild = ? and module = 'core.raid'", A)[0]?.value ?? "{}")).on;
 test("starting, extending and ending raid mode post one named alert, extend its actual expiry and edit that alert; repost sends a new panel to the stored channel", options, async () => {
@@ -340,7 +379,8 @@ test("Camel's app can stop removal on either surface after the denial stands", o
   const left = await ready({ kicks: true }), right = await ready({ kicks: true });
   const target = account(80, "Mar"), mention = `<@${target.id}>`, reason = "Read the welcome post";
   const { kickBanPerHour: hour, kickBanPerDay: day } = CAMEL_APP_RULES;
-  const used = `This bot has used its kicks and bans for now. Bots on Camel's app can do ${hour} an hour and ${day} a day. Try again later.`;
+  // Verification's own words for the limit (kicks.ts' kickLimitWords, TEXT.kickLimit), not core's kickBanLimit.
+  const used = `This bot has used its kicks and bans for now. Bots on Camel's app can do ${hour} an hour and ${day} a day. Staff can kick them by hand, or move the bot to its own app.`;
   for (const rig of [left, right]) {
     await waitForStaff(rig, target);
     rig.refusals.set("kick", camelRuleMessage.camel_app_kick_ban);
@@ -351,7 +391,8 @@ test("Camel's app can stop removal on either surface after the denial stands", o
   done(byPage, PAGE.done.deniedNotRemoved(used));
   assert.deepEqual(byCard.actions.flatMap(a => a.type === "reply" ? [[textOf(a.message), a.message.ephemeral]] : []), [[TEXT.deniedNotRemoved(used), true]]);
   assert.equal(answer(byCard), `Turned away, but not removed from the server. ${used}`);
-  assert.equal(answer(byCard), (byPage.outcome.result as { done: string }).done);
+  // The page's toast is the card's sentence a little shorter, so it stays under 200 characters.
+  assert.equal((byPage.outcome.result as { done: string }).done, `Turned away, but not removed. ${used}`);
   assert.deepEqual(effects(left, byCard), effects(right, byPage));
   for (const [rig, run] of [[left, byCard], [right, byPage]] as const) {
     const row = member(rig, target.id)!;
@@ -530,7 +571,7 @@ test("each Settings part saves as /settings saves it; replaying its shown fields
   // The same pickers, text inputs and switches as the forms. Include every shown value when saving a part.
   const parts: Record<string, string[]> = {
     check: ["challenge", "question", "goodAnswer", "verification_newAccounts", "checkNames", "agreeRules"],
-    rules: ["rules", "verification_rulesChannel"], staff: ["review", "verification_staffYounger", "verification_staffChannel", "verification_staffRoles", "verification_logChannel"],
+    rules: ["rules", "verification_rulesChannel"], staff: ["review", "verification_staffYounger", "verification_staffChannel", "verification_logChannel"],
     roles: ["verification_verifiedRole", "verification_alsoGive", "verification_unverifiedRole"], panel: ["panelMessage"],
     arrival: ["verification_sendTo", "beforeSetup"], raid: ["raidAt", "raidMode", "verification_raidLasts"], roblox: ["robloxRequired"],
     minecraft: ["minecraftRequired", "minecraftOnePer", "minecraftNames"], kicks: ["verification_removeAfter", "removeMisses"], channels: ["hideVerify"],
@@ -545,7 +586,7 @@ test("each Settings part saves as /settings saves it; replaying its shown fields
   const changes: Change[] = [
     ["check", "question", "Which workshop are you joining?", "ask", "Question"],
     ["rules", "rules", `Meet in <#${VERIFY}>.`, "ask", "Rules"],
-    ["staff", "verification_staffRoles", [moderator], "set", "Staff roles"],
+    ["staff", "verification_staffChannel", LOGS, "set", "Staff channel"],
     ["roles", "verification_alsoGive", [IDS.roleB], "set", "Also give"],
     ["panel", "panelMessage", "Meet the builders of {server}.", "ask", "Panel message"],
     ["arrival", "beforeSetup", true, "flip", "Members from before setup skip it"],
@@ -556,7 +597,7 @@ test("each Settings part saves as /settings saves it; replaying its shown fields
     ["channels", "hideVerify", false, "flip", "Hide the verify channel after"],
   ];
   for (const [part, field, value, click, label, typed] of changes) {
-    const key = field.replace(/^verification_/, ""), module = key === "staffRoles" ? "core" : "verification";
+    const key = field.replace(/^verification_/, ""), module = "verification";
     const byCard = await left.click(`core:s:${click}:${module}:${key}`, click === "ask" ? {
       modal: typeof value === "string" ? "core-text" : "core-value", fields: { value: typed ?? String(value) },
     } : click === "set" ? { values: Array.isArray(value) ? value : [String(value)] } : {});
@@ -565,10 +606,6 @@ test("each Settings part saves as /settings saves it; replaying its shown fields
     done(changed, `Saved ${label}.`);
     assert.deepEqual(stored(right), stored(left), part);
     assert.deepEqual(stored(right)[module][key], value);
-    if (part === "staff") {
-      assert.equal(changed.logs.filter(s => s.includes("observer saw core.staffRoles")).length, 1);
-      assert.equal(changed.logs.filter(s => s.includes("verification saw core.staffRoles")).length, 1);
-    }
     if (part === "panel") {
       assert.deepEqual(calls(changed, "edit").map(c => c.args.slice(0, 2)), [[VERIFY, server(right)!.panel_message]]);
       assert.ok(textOf(calls(changed, "edit")[0]!.args[2]).includes("Meet the builders of Test server."));
@@ -595,7 +632,10 @@ test("invalid settings, hidden parts, and unsafe Verified, Also give and Unverif
   await no(rig, "retired_section", {}, reload);
   await no(rig, "raid", { raidAt: -1, raidMode: "pause" }, "Raid mode at takes a whole number from 0 to 100.");
   await no(rig, "check", { challenge: "unknown" }, "Challenge takes one of emoji, button, question.");
-  await no(rig, "staff", { verification_staffRoles: ["gone"], review: "never" }, "Those staff roles couldn't be saved. Reload the page and pick them again.");
+  // Staff roles are General's and read-only on the page: one sent by hand (another server's role, or any) saves nothing.
+  for (const sent of [["900000000000000077"], [IDS.roleA], []]) {
+    await no(rig, "staff", { verification_staffRoles: sent, review: "never" }, "Staff roles are changed in Discord, in /settings under General. Nothing was saved.");
+  }
   const hidden = "This setting isn't used in this bot. Reload the page.";
   for (const part of ["roblox", "minecraft", "kicks", "channels"]) await no(rig, part, {}, hidden);
   await no(await start({ modules: ["welcome"] }), "rules", {}, hidden);
@@ -613,6 +653,7 @@ test("invalid settings, hidden parts, and unsafe Verified, Also give and Unverif
         : ["administrator", "ban", "manageServer"].includes(why) ? "The Moderator role can manage the server or ban people. People who pass would get that too. Choose a role that only opens the server."
         : PAGE.refusal.role("powers", unsafe.name);
       for (const field of ["verification_verifiedRole", "verification_alsoGive", "verification_unverifiedRole"]) {
+        // Verification's own words come first; core's checkSettingIn (which refuses an integration's role too) is the backstop.
         await no(rig, "roles", { verification_alsoGive: [IDS.roleB], verification_unverifiedRole: IDS.roleC,
           [field]: field === "verification_alsoGive" ? [IDS.roleB, unsafe.id] : unsafe.id }, words);
       }
@@ -621,7 +662,7 @@ test("invalid settings, hidden parts, and unsafe Verified, Also give and Unverif
 
   configure(rig, { alsoGive: [IDS.roleB], unverifiedRole: IDS.roleC });
   for (const given of [role, IDS.roleB, IDS.roleC]) {
-    await no(rig, "staff", { verification_staffRoles: [moderator, given], review: "never" }, PAGE.refusal.staffGiven);
+    await no(rig, "staff", { verification_staffRoles: [moderator, given], review: "never" }, PAGE.refusal.staffRolesHere);
   }
 });
 
