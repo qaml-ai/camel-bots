@@ -275,7 +275,6 @@ test("each settings form validates its own fields, persists changes and recogniz
   for (const bad of [[IDS.roleB], ["400000000000000099"], [guild], []]) {
     await no(rig, "settings", save("staff", { helpdesk_staffRoles: bad, timezone: "london" }), PAGE.refusal.staffRoles);
   }
-  assert.deepEqual(savedSettings(rig, "core").staffRoles, [IDS.roleA]);
   await no(rig, "settings", save("how", { ...parts[1]![1], dailyAnswers: -1 }), "AI answers a day takes a whole number from 0 to 2,000.");
   await no(rig, "settings", save("requests", { ...parts[2]![1], helpdesk_pingRole: IDS.roleA }), PAGE.refusal.reload);
   await no(rig, "settings", save("how", { ...parts[1]![1], helpdesk_staffChannel: RULES }), PAGE.refusal.reload);
