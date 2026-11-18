@@ -302,7 +302,6 @@ export const PAGE = {
   /** Their chance as it stands, an estimate: `odds` is "1 in 12" or "60%". */
   chance: (tickets: number, odds: string) => `${tickets > 1 ? `You have ${entries(tickets)}. ` : ""}Your chance so far is about ${odds}.`,
   chanceAll: (tickets: number) => `${tickets > 1 ? `You have ${entries(tickets)}. ` : ""}So far there's a prize for everyone in.`,
-  accountSoon: "Your Discord account is too new to enter yet.",
   accountThis: (age: string) => `Your Discord account is too new to enter this one. Accounts must be at least ${age} old.`,
   // The rules, under How entering works
   ruleAccount: (age: string) => `Discord accounts must be at least ${age} old to enter.`,
@@ -397,8 +396,11 @@ export const PAGE = {
   replacedBy: (by: string) => `Replaced by ${by}.`,
   newWinner: (account: string | null, joined: string | null) =>
     [account ? `Their Discord account is ${account} old.` : "", joined ? `They joined the server ${joined} ago.` : "", "Check before handing out the prize."].filter(Boolean).join(" "),
+  /** Who was drawn, with GIVEAWAYS_DM on: the DM goes later, through the queue, and Camel's app may refuse it (camel-app-rules.md). */
+  dmLine: "The bot also DMs each winner when it's allowed to. If a DM can't go, the winner still finds the news in the channel.",
   /** What only the bot's owner changes (config.ts), through camel-builder. */
-  ownerLine: "To DM winners or ping a role when a giveaway starts, the bot's owner asks camel-builder.",
+  ownerLine: (dm: boolean, pings: boolean) =>
+    `To ${[dm ? "" : "DM winners", pings ? "" : "ping a role when a giveaway starts"].filter(Boolean).join(" or ")}, the bot's owner asks camel-builder.`,
 
   // Start, End, Reroll, Cancel from the page
   previewPrize: "Your prize",

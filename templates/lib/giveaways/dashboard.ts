@@ -143,16 +143,18 @@ function rules(s: GiveawaySettings): Record<string, unknown> {
 function runningRow(g: Giveaway & { mine: number }, s: GiveawaySettings, who: PageCaller, now: number): Row {
   const shut = now >= g.ends_at || g.step !== "", account = accountRefusal(g, s, who.user.id, now);
   const row: Row = {
-    id: g.number, number: g.number, prize: prizeOf(g), ends_at: g.ends_at, winners: g.winners, entries: g.entries,
+    id: g.number, number: g.number, prize: prizeOf(g), winners: g.winners, entries: g.entries,
     entered_line: PAGE.entered(g.entries, g.tickets), host: nameOf(g.host_name), channel_id: g.channel_id, message_id: g.message_id,
     in: g.mine > 0, can_join: !g.mine && !shut && !account, can_leave: g.mine > 0 && !shut,
+    // Past its end (being drawn) it has no "Ends": closed_line says what is happening.
+    ...(shut ? {} : { ends_at: g.ends_at }),
   };
   if (g.about) row.about = fitText(cleanText(g.about), 300);
   if (g.role_id) row.role_id = g.role_id;
   if (g.level > 0) row.level = g.level;
   if (shut) row.closed_line = PAGE.beingDrawn;
   else if (g.mine) row.chance_line = chanceLine(g, g.mine);
-  else if (account) Object.assign(row, account.from! > g.ends_at ? { cant_line: PAGE.accountThis(lengthWords(s.accountAge)) } : { cant_line: PAGE.accountSoon, enter_from: account.from! });
+  else if (account) row.cant_line = account.from! > g.ends_at ? PAGE.accountThis(lengthWords(s.accountAge)) : PAGE.accountSoonIn(waitWords(account.from! - now));
   return row;
 }
 
@@ -199,7 +201,7 @@ async function mine(args: Args, who: PageCaller, ctx: Ctx, core: GiveawaysCore) 
   for (const e of entries) {
     const shut = now >= e.ends_at || e.step !== "";
     rows.push({ id: e.number, number: e.number, prize: prizeOf(e), tag: PAGE.tag.in, tone: "success", state_line: shut ? PAGE.beingDrawn : PAGE.youreIn(e.tickets),
-      ends_at: e.ends_at, channel_id: e.channel_id, message_id: e.message_id, can_leave: !shut, can_claim: false, order: 1, sort: e.ends_at });
+      ...(shut ? {} : { ends_at: e.ends_at }), channel_id: e.channel_id, message_id: e.message_id, can_leave: !shut, can_claim: false, order: 1, sort: e.ends_at });
   }
   for (const w of wins) {
     if (!settled(w, { round: w.g_round, step: w.step })) continue;
@@ -222,7 +224,7 @@ async function resultLines(ctx: Ctx, g: Giveaway, winners: readonly Winner[], ti
   const names = new Map(winners.map(w => [w.user_id, nameOf(w.name)]));
   const won = current(winners), purged = now > g.ends_at + ENTRIES_KEPT_MS;
   const row: Row = {
-    id: g.number, number: g.number, prize: prizeOf(g), ended_at: g.ended_at ?? g.ends_at, drawn_at: g.ended_at ?? g.ends_at,
+    id: g.number, number: g.number, prize: prizeOf(g), ended_at: g.ended_at ?? g.ends_at, drawn_at: g.ended_at ?? g.ends_at, channel_id: g.channel_id, message_id: g.message_id,
     entered_line: PAGE.enteredAll(g.entries, g.tickets),
     won_line: won.length ? PAGE.wonBy(won.map(w => names.get(w.user_id)!)) : (await stoppedAtCap(ctx, g, winners)) ? PAGE.drawStopped : g.entries ? PAGE.nobodyCould : PAGE.nobodyEntered,
   };
@@ -343,7 +345,7 @@ async function summary(who: PageCaller, ctx: Ctx, core: GiveawaysCore) {
     "select count(*) as n from giveaways_winners w join giveaways_giveaways g on g.guild_id = w.guild_id and g.number = w.number where w.guild_id = ? and g.status = 'ended' and g.step = '' and w.status = 'won' and w.claim_by >= ?", guild, now);
   return {
     running: row?.running ?? 0, entries: row?.entries ?? 0, ended_week: row?.ended_week ?? 0, waiting: waiting?.n ?? 0, who_line: PAGE.whoLine,
-    ...(GIVEAWAYS_DM && ROLE_PINGS ? {} : { owner_line: PAGE.ownerLine }),
+    ...(GIVEAWAYS_DM && ROLE_PINGS ? {} : { owner_line: PAGE.ownerLine(GIVEAWAYS_DM, ROLE_PINGS) }),
     settings: settingsOf(s),
   };
 }
@@ -381,13 +383,15 @@ async function one(args: Args, who: PageCaller, ctx: Ctx) {
   const empty = settledEnd ? Math.max(0, g.winners - won.length) : 0;
   const row: Row = {
     number: g.number, prize: prizeOf(g), ...statusTag(g, now), channel_id: g.channel_id, message_id: g.message_id, host: nameOf(g.host_name),
-    starts_at: g.starts_at, ends_at: g.ends_at, entered_line: PAGE.enteredAll(g.entries, g.tickets), winners: g.winners,
+    starts_at: g.starts_at, entered_line: PAGE.enteredAll(g.entries, g.tickets), winners: g.winners,
+    // "Ends" while it runs; past its end (being drawn) the draw line says what is happening, and an end has ended_at.
+    ...(g.status === "running" && now < g.ends_at ? { ends_at: g.ends_at } : {}),
     can_end_now: g.status === "running" && g.step === "" && now < g.ends_at,
     can_finish: g.step !== "" || (g.status === "running" && now >= g.ends_at),
     can_reroll: settledEnd && !purged && won.length > 0 && pool > 0,
     can_draw_empty: settledEnd && !purged && empty > 0 && pool > 0,
     can_cancel: g.status === "running",
-    has_entries: g.entries > 0 && !purged && g.status !== "cancelled",
+    has_entries: g.entries > 0 && !purged && g.status !== "cancelled", has_drawn: winners.length > 0,
   };
   if (g.about) row.about = fitText(cleanText(g.about), MAX_ABOUT);
   if (g.role_id) row.role_id = g.role_id;
@@ -400,6 +404,8 @@ async function one(args: Args, who: PageCaller, ctx: Ctx) {
     row.won_line = names.length ? PAGE.wonBy(names) : (await stoppedAtCap(ctx, g, winners)) ? PAGE.drawStopped : g.entries ? PAGE.nobodyCould : PAGE.nobodyEntered;
   }
   if (g.redraws) row.redraws_line = PAGE.redraws(g.redraws);
+  // The DM is an extra beside the channel's announcement, sent later from the queue: nothing here knows which went.
+  if (GIVEAWAYS_DM && g.status === "ended" && won.length) row.dm_line = PAGE.dmLine;
   if (row.can_finish) row.draw_line = g.tries >= MAX_TRIES ? PAGE.drawStuck : g.busy_since ? PAGE.drawWaiting : PAGE.drawRunning;
   if (purged && g.status === "ended") row.cleared_line = PAGE.cleared(lengthWords(ENTRIES_KEPT_MS));
   if (row.can_end_now) row.end_title = PAGE.endTitle(g.number);
@@ -571,7 +577,7 @@ async function saveSettings(args: Args, who: PageCaller, ctx: Ctx, core: Giveawa
       else if (key === "message") value = SETTINGS.message.default;
       else continue;
     } else if (key === "message" && typeof value === "string" && !value.trim()) value = SETTINGS.message.default;
-    const checked = await core.checkSetting(key, value);
+    const checked = core.checkSetting(key, value);
     if (!checked.ok) return who.refuse(checked.words);
     if (JSON.stringify(checked.value) !== JSON.stringify(now[key])) changes.push([key, checked.value]);
   }
@@ -592,7 +598,7 @@ const paging = { page: { type: "integer", minimum: 1, maximum: 1_000 } as JsonSc
 const roleRow = object({ id: string });
 
 const boardRow = object({
-  ...fields(integer, "id number winners entries level"), ...fields(number, "ends_at enter_from ended_at drawn_at claim_by"),
+  ...fields(integer, "id number winners entries level"), ...fields(number, "ends_at ended_at drawn_at claim_by"),
   ...fields(string, "prize about host channel_id message_id role_id entered_line chance_line cant_line closed_line tag tone state_line claim_label won_line your_line claimed_line redraw_line skipped_line late_line ended_line"),
   ...fields(boolean, "in can_join can_leave can_claim"),
 }, ["id", "number", "prize"]);
@@ -612,8 +618,8 @@ const adminRow = object({
 }, ["id"]);
 const adminOutput = object({
   ...fields(integer, "running entries ended_week waiting total number winners level"), ...fields(number, "starts_at ends_at ended_at"),
-  ...fields(string, "who_line owner_line prize about tag tone channel_id message_id host entered_line role_id ended_line won_line redraws_line draw_line cleared_line end_title finish_title reroll_title reroll_default empty_title empty_line cancel_title cancel_line"),
-  ...fields(boolean, "can_end_now can_finish can_reroll can_draw_empty can_cancel has_entries"),
+  ...fields(string, "who_line owner_line prize about tag tone channel_id message_id host entered_line role_id ended_line won_line redraws_line draw_line cleared_line end_title finish_title reroll_title reroll_default empty_title empty_line cancel_title cancel_line dm_line"),
+  ...fields(boolean, "can_end_now can_finish can_reroll can_draw_empty can_cancel has_entries has_drawn"),
   settings: settingsShape, rows: array(adminRow), reroll_choices: array(object({ label: string, value: string })),
 }, []);
 const defaults = { account_age: SETTINGS.accountAge.default, member_age: SETTINGS.memberAge.default, bonus_entries: SETTINGS.bonusEntries.default, claim_time: SETTINGS.claimTime.default, message: SETTINGS.message.default, blocked_roles: [], bonus_roles: [] };
