@@ -3,12 +3,16 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { RobloxGame } from "../src/app/roblox.ts";
 import { IDS, type PagePerson, type Run, type TemplateRig } from "./template-harness.ts";
-import { ERLC_PLACE, PAGE } from "../templates/lib/roblox/config.ts";
+import { ERLC_PLACE, PAGE, TEXT } from "../templates/lib/roblox/config.ts";
 import { ada, DAY, GROUP, held, HOUR, LOG, ok, pool, RANKS, robloxBot, ROLE, sent, server, setRoblox, skip, type FakeRoblox } from "./templates-roblox-rig.ts";
 import { formatDuration } from "../templates/lib/core/index.ts";
+import { validKeyName } from "../templates/lib/roblox/reads.ts";
+import { NON_FETCH_SECRETS } from "../src/shared/secret-hosts.ts";
 import { GAME_LINK, GAME_CHANNEL, installPageDiscord, MODERATOR, seedRobloxServer, type RobloxSeed } from "./templates-roblox-page-seed.ts";
 
 const options = { skip, timeout: 300_000 };
+/** Ids of a channel and a role of another server: this one's lists (the rig's, and the seed's) hold neither. */
+const OTHER_CHANNEL = "200000000000000077", OTHER_ROLE = "400000000000000077";
 const restoreDiscord = installPageDiscord();
 test.after(async () => { restoreDiscord(); await pool.close(); });
 type Args = Record<string, unknown>;
@@ -233,13 +237,29 @@ const refusals: Refusal[] = [
     prepare: w => { w.roblox.account(7777, "NewAccount_1").link(w.seed.plain.id, 7777); } },
   // A Key name must start with ROBLOX_: another of the owner's secrets is never the ranking key.
   { name: "rank: a Key name outside ROBLOX_", method: "rank", args: rank, words: PAGE.refuse.noKey, prepare: w => { setRoblox(w.rig, { keyName: "OPENAI_API_KEY" }); w.rig.secrets.add("OPENAI_API_KEY"); } },
+  // Nor the platform's own ROBLOX_GAME_SECRET (the game's webhook secret), though it starts with ROBLOX_.
+  { name: "rank: the platform's ROBLOX_GAME_SECRET as the Key name", method: "rank", args: rank, words: PAGE.refuse.noKey, prepare: w => { setRoblox(w.rig, { keyName: "ROBLOX_GAME_SECRET" }); w.rig.secrets.add("ROBLOX_GAME_SECRET"); } },
+  // The window sent the rank it showed: Roblox has another now, so an absolute rank could be a demotion.
+  { name: "rank: their rank changed on Roblox since the window opened", method: "rank", args: w => ({ ...rank(w), from: w.seed.plain.rank }), words: PAGE.rankChangedSince,
+    prepare: w => { w.roblox.join(w.seed.plain.roblox, GROUP, 40); } },
   { name: "settings: linked role is verification's", method: "settings", args: () => ({ action: "linked", roblox_linkedRole: ROLE.linked }), words: PAGE.notUsed, verification: true },
   // core.checkSetting's own sentences (/settings' checks), passed through as they are plain.
   { name: "settings: /settings' own check on a duration", method: "settings", args: () => ({ action: "checks", roblox_checkEvery: 1 }),
     words: `Check ranks every takes a time like 30s, 5m, 2h or 1d (${formatDuration(HOUR)} to ${formatDuration(7 * DAY)}).` },
   { name: "settings: an invalid value after a valid one saves neither", method: "settings", args: () => ({ action: "logs", roblox_logChannel: IDS.general, roblox_rankLog: "bad" }), words: "Rank log channel takes a channel, or none." },
-  // Another server's channel or role, and a channel of the wrong kind: camel's picker check turns them away before
-  // the method runs (templates-roblox-page.test.ts, "camel's picker check").
+  // core.checkSettingIn: a channel or role this server doesn't have (another server's) is refused in /settings' words, by
+  // the method itself, since a hand-made call to it meets no picker check when the bot has no ui/roblox.tsx. With the
+  // page, camel's picker check turns them away first (templates-roblox-page.test.ts, "camel's picker check").
+  { name: "settings: another server's channel", method: "settings", args: () => ({ action: "logs", roblox_logChannel: OTHER_CHANNEL, roblox_rankLog: RANKS }),
+    words: "Log channel takes a channel of this server that the bot can see (text), or none." },
+  { name: "settings: another server's role", method: "settings", args: () => ({ action: "linked", roblox_linkedRole: OTHER_ROLE }),
+    words: "Role for linked members takes a role of this server, or none." },
+  { name: "settings: another server's roles", method: "settings", args: () => ({ action: "ranking", roblox_rankRoles: [ROLE.sergeant, OTHER_ROLE], roblox_rankFromApplications: false }),
+    words: "Can change ranks takes up to 25 roles of this server." },
+  { name: "settings: another server's game status channel", method: "settings", args: () => ({ action: "game", roblox_game: GAME_LINK, roblox_gameChannel: OTHER_CHANNEL }),
+    words: "Game status channel takes a channel of this server that the bot can see (text or announcement), or none." },
+  { name: "settings: Discord busy reading the server's channels", method: "settings", args: () => ({ action: "logs", roblox_logChannel: OTHER_CHANNEL }), words: PAGE.discordBusy,
+    prepare: w => { w.rig.refusals.set("listChannels", "Discord rate limited this request (try it again later)"); } },
   { name: "settings: ERLC", method: "settings", args: () => ({ action: "game", roblox_game: String(ERLC_PLACE) }), words: PAGE.gameErlc },
   { name: "settings: game missing", method: "settings", args: () => ({ action: "game", roblox_game: "9999" }), words: PAGE.gameNotFound },
   { name: "settings: game busy", method: "settings", args: () => ({ action: "game", roblox_game: "9999" }), words: PAGE.busy, prepare: w => { w.roblox.game = async () => { throw new Error("Roblox didn't answer"); }; } },
@@ -323,7 +343,7 @@ test("every refusal and done sentence is short plain text with a final period", 
     PAGE.refuse.youNotIn("Ace Military"), PAGE.refuse.theyNotIn("Maple", "Ace Military"), PAGE.refuse.noRank(7, "Ace Military"), PAGE.refuse.refused("Ace Military"),
     PAGE.notHeld("Maple"), PAGE.alreadyIn("Maple"), PAGE.notLinked("Maple"), PAGE.setUpFirst("roblox setup"), PAGE.running(3, 30),
     PAGE.notUsed, PAGE.badSetting("Rank log channel"), PAGE.gameErlc, PAGE.discordBusy, PAGE.rolesNotAllowed, PAGE.changedSince, PAGE.gameUnread,
-    PAGE.rankKeyRefused, PAGE.rankPausedDone("25 minutes"), PAGE.rankDoneLater("Maple", "Sergeant"), PAGE.refuse.publicLink, PAGE.gameNotFound, PAGE.noGame, PAGE.noGameChannel, PAGE.postUp, PAGE.postFailed,
+    PAGE.rankKeyRefused, PAGE.rankPausedDone("25 minutes"), PAGE.rankDoneLater("Maple", "Sergeant"), PAGE.refuse.othersServer, PAGE.rankChangedSince, TEXT.othersServerRank, TEXT.rankNotHere, PAGE.gameNotFound, PAGE.noGame, PAGE.noGameChannel, PAGE.postUp, PAGE.postFailed,
     PAGE.saved, PAGE.updated("Maple", `${PAGE.theyGot("Sergeant")} ${PAGE.wasTaken("Private", false)}`), PAGE.nothingFor("Maple"),
     PAGE.updatedHeld("Maple", PAGE.staffWhy.banned), PAGE.updatedGated("Maple"), PAGE.hasntLinked("Maple"), PAGE.left("Maple"), PAGE.letInDone("Maple"), PAGE.letInBusy("Maple"),
     PAGE.rankDone("Maple", "Sergeant", true), PAGE.rankSame("Maple", "Sergeant"), PAGE.everyoneStarted(30, true), PAGE.gamePosted];
@@ -390,5 +410,34 @@ test("Update roles says which roles Discord refused, and a Key name outside ROBL
     assert.deepEqual(w.rig.query<{ purpose: string }>("select purpose from core_problems where module = 'roblox' and purpose = 'roblox-keyname'").length, 1);
     const overview = (await w.rig.pageAs("owner", "data", "roblox_overview")).outcome.result as { ranking: { text: string; line: string } };
     assert.deepEqual([overview.ranking.text, overview.ranking.line], [PAGE.ranking.noKey, PAGE.key.badName]);
+  } finally { w.rig.close(); }
+});
+
+// Security round 2.
+test("a Key name is never one of the platform's own secret names, ROBLOX_API_KEY (the Open Cloud key's) aside", () => {
+  assert.deepEqual(NON_FETCH_SECRETS.filter(validKeyName), ["ROBLOX_API_KEY"]);
+  assert.equal(validKeyName("ROBLOX_GROUP_TWO"), true);
+});
+
+test("Change rank sends the rank the window showed; just after the bot's own change, the rank it set counts as shown", options, async () => {
+  const w = await start();
+  try {
+    w.rig.secrets.add("ROBLOX_API_KEY");
+    const shown = async () => ((await w.rig.pageAs("owner", "data", "roblox_members", member(w))).outcome.result as { person: { rank_now?: number } }).person.rank_now;
+    assert.equal(await shown(), w.seed.plain.rank);
+    done(await method(w, "rank", { ...rank(w), from: w.seed.plain.rank }), PAGE.rankDone(w.seed.plain.name, "Staff Sergeant", true));
+    assert.equal(await shown(), 60);
+    // Roblox's read can still say the old rank for a while after a change: the bot's own 60 is what the window showed.
+    w.roblox.join(w.seed.plain.roblox, GROUP, w.seed.plain.rank);
+    done(await method(w, "rank", { ...member(w), rank: 40, from: 60 }), PAGE.rankDone(w.seed.plain.name, "Corporal", true));
+    assert.equal(w.roblox.rankOf(w.seed.plain.roblox, GROUP), 40);
+    // Once that hold is over, a rank Roblox changed since the window opened is refused, and nothing is asked of it.
+    w.rig.exec("update roblox_people set ranked_at = 0 where user_id = ?", w.seed.plain.id);
+    w.roblox.join(w.seed.plain.roblox, GROUP, 10);
+    const changes = w.roblox.changes.length;
+    const stale = await method(w, "rank", { ...member(w), rank: 50, from: 40 });
+    assert.deepEqual([stale.outcome.ok, stale.outcome.reason, stale.outcome.error], [false, "refused", PAGE.rankChangedSince]);
+    assert.equal(w.roblox.changes.length, changes);
+    assert.equal(w.roblox.rankOf(w.seed.plain.roblox, GROUP), 10);
   } finally { w.rig.close(); }
 });

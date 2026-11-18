@@ -5,18 +5,19 @@ import type { Ctx, RobloxGroup, RobloxRole } from "camel-bots";
 import { escapeMarkdown, hasAnyRole } from "../core/index.ts";
 import { MODULE_RANK_CAP, RANKING, TEXT } from "./config.ts";
 import type { RobloxCore, Values } from "./settings.ts";
-import { isRobloxBusy, rankingKey, readGroup, viaPublicLink } from "./reads.ts";
+import { isRobloxBusy, rankingBlocked, rankingKey, readGroup } from "./reads.ts";
 
 /** Whose rank: their Roblox id and name, their Discord id when they're a member here, and their rank now (0: not in the group). */
 export interface RankTarget { roblox: number; name: string; user: string | null; rank: number }
-export type RankCode = "publicLink" | "staff" | "off" | "noKey" | "noGroup" | "groupGone" | "own" | "linkFirst" | "youNotIn" | "below" | "owner" | "remove" | "theyNotIn" | "busy";
+export type RankCode = "othersServer" | "notHere" | "staff" | "off" | "noKey" | "noGroup" | "groupGone" | "own" | "linkFirst" | "youNotIn" | "below" | "owner" | "remove" | "theyNotIn" | "busy";
 export type RankCheck = { ok: true; group: RobloxGroup; actorRank: RobloxRole } | { ok: false; text: string; code: RankCode; rank?: { name: string; rank: number } };
 
 /** Whether `actor` may change `target`'s rank (to `to`, when known), by the rules in roblox.md 5.6. */
 export async function canRank(ctx: Ctx, core: RobloxCore, guild: string, settings: Values, actor: string, target: RankTarget, to?: number): Promise<RankCheck> {
   const no = (code: RankCode, text: string, rank?: { name: string; rank: number }): RankCheck => ({ ok: false, code, text, ...(rank ? { rank } : {}) });
-  // 0. Only in a server the bot's owner added it to: never one reached through the bot's public link.
-  if (viaPublicLink(ctx)) return no("publicLink", TEXT.publicLinkRank);
+  // 0. Only from this server's own event, and only in a server the bot's owner added it to, or one they allow.
+  const blocked = rankingBlocked(ctx, core, guild);
+  if (blocked) return no(blocked, blocked === "othersServer" ? TEXT.othersServerRank : TEXT.rankNotHere);
   // 1. Staff, or a Can change ranks role.
   const roles = (await core.member(guild, actor))?.roles ?? [];
   if (!(hasAnyRole(roles, settings.rankRoles) || (await core.isStaff(guild, actor, roles)))) return no("staff", TEXT.onlyStaffRank);

@@ -7,7 +7,7 @@ import { COOLDOWN_MS, TEXT } from "./config.ts";
 import type { RobloxCore } from "./settings.ts";
 import { getPerson, lastRankChange, linkedTo, savePerson } from "./store.ts";
 import { FLAG_WORDS } from "./requirements.ts";
-import { groupName, isRobloxBusy, linkOf, logLine, rankingKey } from "./reads.ts";
+import { groupName, isRobloxBusy, linkOf, logLine, rankingAllowed, rankingKey } from "./reads.ts";
 import { headshot, profileUrl } from "./views.ts";
 import { checkMember, type Checked } from "./sync.ts";
 import { button } from "./pages.ts";
@@ -74,7 +74,7 @@ async function whoisCard(ctx: Ctx, core: RobloxCore, guild: string, account: Rob
   const staff = await core.isStaff(guild, viewer, roles);
   if (subject && staff) buttons.push(button(TEXT.updateRoles, `${WHO}:u:${subject.user_id}`));
   if (subject && staff && subject.flag && subject.flag !== "unlinked" && !subject.allowed_by) buttons.push(button(TEXT.letIn, `${WHO}:l:${subject.user_id}`));
-  if (subject && (staff || hasAnyRole(roles, settings.rankRoles)) && rankingKey(ctx, settings) && settings.group > 0) buttons.push(button(TEXT.changeRank, `${WHO}:r:${subject.user_id}`));
+  if (subject && (staff || hasAnyRole(roles, settings.rankRoles)) && rankingKey(ctx, settings) && settings.group > 0 && rankingAllowed(ctx, guild)) buttons.push(button(TEXT.changeRank, `${WHO}:r:${subject.user_id}`));
   const thumbnail = await headshot(ctx, account.id);
   return card({
     title: `${escapeMarkdown(account.displayName)} (@${escapeMarkdown(account.name)})`, text: lines, ephemeral: true, ...(thumbnail ? { thumbnail } : {}),

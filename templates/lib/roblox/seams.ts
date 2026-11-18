@@ -14,7 +14,7 @@ import { blankPerson, deletePending, firstTime, getPerson, linkedTo, listBinds, 
 import { singleRank } from "./binds.ts";
 import { busRankRule } from "./authority.ts";
 import { applicationRank, changeRank } from "./ranks.ts";
-import { groupName, isRobloxBusy, liveLinkOf, logLine, rankingKey, readGroup, viaPublicLink } from "./reads.ts";
+import { blockedText, eventIn, groupName, isRobloxBusy, liveLinkOf, logLine, rankingAllowed, rankingBlocked, rankingKey, readGroup } from "./reads.ts";
 import { heldText, holdFor, staffReason } from "./requirements.ts";
 import { checkMember, queueCheck, ranksIn, readAccount } from "./sync.ts";
 import { staffAnswer } from "./everyone.ts";
@@ -27,14 +27,16 @@ export const LISTENERS: On & RobloxOn = {
   },
 
   "applications:decided": async (data, ctx, core) => {
+    // applications decides only on a reviewer's press in that server (applications/decide.ts): this event is its own.
+    eventIn(data.guild);
     if (data.outcome !== "accepted") return;
     const settings = await core.settings(data.guild);
     const binds = await listBinds(ctx, data.guild);
     const bound = data.gaveRoles.map(role => singleRank(binds, role)).filter(bind => bind !== null).sort((a, b) => b.min_rank - a.min_rank);
     if (!bound.length) return;
-    if (settings.rankFromApplications && viaPublicLink(ctx)) {
-      if (await firstTime(ctx, data.guild, "app-public-link")) {
-        await logLine(core, data.guild, settings.rankLog, TEXT.logAppPublicLink(data.number, roleMention(bound[0]!.role_id), escapeMarkdown(bound[0]!.group_name)), "ranks");
+    if (settings.rankFromApplications && !rankingAllowed(ctx, data.guild)) {
+      if (await firstTime(ctx, data.guild, "app-others-server")) {
+        await logLine(core, data.guild, settings.rankLog, TEXT.logAppOthersServer(data.number, roleMention(bound[0]!.role_id), escapeMarkdown(bound[0]!.group_name)), "ranks");
       }
       return;
     }
@@ -77,8 +79,11 @@ export const LISTENERS: On & RobloxOn = {
   },
 
   "roblox:set-rank": async (data, ctx, core) => {
-    const settings = await core.settings(data.guild);
     if (!RANKING) return { ok: false, text: TEXT.rankingOff };
+    // Only from an event in that server (never a schedule's, or another server's), and only where the owner's key may rank.
+    const blocked = rankingBlocked(ctx, core, data.guild);
+    if (blocked) return { ok: false, text: blockedText(blocked) };
+    const settings = await core.settings(data.guild);
     if (!rankingKey(ctx, settings)) return { ok: false, text: TEXT.noKey };
     try {
       const group = await readGroup(ctx, core, data.guild, settings.group);
@@ -188,6 +193,8 @@ export function robloxApi(ctx: Ctx, core: RobloxCore): RobloxApi {
     },
 
     async ranksFromDiscord(guild) {
+      // A server ranking isn't allowed in offers no role that follows ranks as an application's role.
+      if (!rankingAllowed(ctx, guild)) return false;
       const settings = await core.settings(guild);
       return settings.rankFromApplications && rankingKey(ctx, settings) !== null;
     },

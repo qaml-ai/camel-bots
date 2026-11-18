@@ -2,7 +2,7 @@
 // reads go through ctx.roblox only (cached by camel and shared by every bot on its nodes), never ctx.fetch.
 import type { Ctx, GuildRole, InteractionEvent, RobloxGroup } from "camel-bots";
 import { COLORS, errorText, isBusy } from "../core/index.ts";
-import { RANKING, TEXT } from "./config.ts";
+import { RANKING, RANKING_SERVERS, TEXT } from "./config.ts";
 import type { RobloxCore, Values } from "./settings.ts";
 import { getPerson, getServer, updateServer } from "./store.ts";
 
@@ -39,10 +39,50 @@ export const SECRET_NAME = /^[A-Z][A-Z0-9_]{0,63}$/;
  * A Key name the bot uses: a secret's name that starts with ROBLOX_. A server's manager sets it, so it never names
  * another of the owner's secrets (the rank call would send that one to Roblox).
  */
-export const validKeyName = (name: string) => SECRET_NAME.test(name) && /^ROBLOX_[A-Z0-9_]+$/.test(name);
+export const validKeyName = (name: string) => SECRET_NAME.test(name) && /^ROBLOX_[A-Z0-9_]+$/.test(name) && !NOT_KEYS.includes(name);
+/** The platform's own secret names (NON_FETCH_SECRETS) that start with ROBLOX_ but hold no Open Cloud key. */
+const NOT_KEYS: readonly string[] = ["ROBLOX_GAME_SECRET"];
 
-/** A server that reached the bot through its public link: ranking works only where the bot's owner added it. */
-export const viaPublicLink = (ctx: Ctx) => ctx.addedByPublicLink;
+/**
+ * A server the bot's owner or an editor didn't add the bot to (ctx.othersServer): one reached through its public link,
+ * or a stranger's server on its own app. False with no server.
+ */
+export function othersServer(ctx: Ctx): boolean {
+  // The platform renames ctx.addedByPublicLink to ctx.othersServer: read the new name, else the old one, until it lands.
+  const facts = ctx as unknown as { othersServer?: unknown; addedByPublicLink?: unknown };
+  return typeof facts.othersServer === "boolean" ? facts.othersServer : facts.addedByPublicLink === true;
+}
+
+/** Whether ranking may use the owner's key in `guild` as this event sees it: one of the owner's servers, or one RANKING_SERVERS allows. */
+export const rankingAllowed = (ctx: Ctx, guild: string) => !othersServer(ctx) || RANKING_SERVERS.includes(guild);
+
+/**
+ * The server roblox's own handler is answering in this event (`eventIn`). Meant to last only the event: a bot's code
+ * starts fresh each one, so it never carries over.
+ */
+const handled: { server: string | null } = { server: null };
+/**
+ * Roblox's handlers say which server their event is in: a command, a button, a message, a join or a page call there,
+ * and an accepted application (applications decides only on a reviewer's press in that server).
+ */
+export function eventIn(guild: string | null | undefined): void { handled.server = guild || null; }
+
+/** The event's own server: core's word for it when core has one (`here`), else what roblox's handler said. Null with none. */
+export function eventServer(core: RobloxCore): string | null {
+  const said = (core as unknown as { here?: unknown }).here;
+  return typeof said === "string" ? said || null : said === null ? null : handled.server;
+}
+
+/**
+ * Why a rank can't change in `guild` from this event, or null when it can. Only from that server's own event, as
+ * ctx.othersServer is that event's fact: a timer, the queue, the hourly trickle, a schedule or another server's event
+ * never ranks (a pending application rank waits for one). And only in the owner's servers, or one RANKING_SERVERS lists.
+ */
+export function rankingBlocked(ctx: Ctx, core: RobloxCore, guild: string): "notHere" | "othersServer" | null {
+  if (eventServer(core) !== guild) return "notHere";
+  return rankingAllowed(ctx, guild) ? null : "othersServer";
+}
+export const blockedText = (why: "notHere" | "othersServer") => why === "othersServer" ? TEXT.othersServerRank : TEXT.rankNotHere;
 
 /** Keep when a key was seen or refused, never its value. Page reads have no secrets. */
 export async function markCounter(ctx: Ctx, guild: string, name: string): Promise<void> {
@@ -55,7 +95,8 @@ export async function markCounter(ctx: Ctx, guild: string, name: string): Promis
  */
 export async function noteKey(ctx: Ctx, guild: string, settings: Values): Promise<void> {
   const name = settings.keyName.trim();
-  if (!RANKING || !validKeyName(name)) return;
+  // A server ranking isn't allowed in never learns which of the owner's secrets exist.
+  if (!RANKING || !validKeyName(name) || !rankingAllowed(ctx, guild)) return;
   const now = ctx.secrets[name] !== undefined ? "key_seen" : "key_missing";
   const rows = await ctx.sql.query<{ name: string; n: number }>(
     "select name, n from roblox_counters where guild_id = ? and name in (?, ?)", guild, `key_seen:${name}`, `key_missing:${name}`);
@@ -65,13 +106,15 @@ export async function noteKey(ctx: Ctx, guild: string, settings: Values): Promis
 }
 
 export interface KeyState {
-  state: "off" | "noGroup" | "badName" | "missing" | "unknown" | "paused" | "refused" | "ready";
+  state: "off" | "othersServer" | "noGroup" | "badName" | "missing" | "unknown" | "paused" | "refused" | "ready";
   name?: string; seenAt?: number; refusedAt?: number; pausedAt?: number; workedAt?: number;
 }
 
 /** The last observations from ordinary events: SQL only, safe in a page's data handler. */
 export async function keyState(ctx: Ctx, guild: string, settings: Values, now: number): Promise<KeyState> {
   if (!RANKING) return { state: "off" };
+  // Not the owner's server and not allowed: nothing about the key, its name or its rows.
+  if (!rankingAllowed(ctx, guild)) return { state: "othersServer" };
   if (settings.group <= 0) return { state: "noGroup" };
   const name = settings.keyName.trim();
   if (!validKeyName(name)) return { state: "badName" };
