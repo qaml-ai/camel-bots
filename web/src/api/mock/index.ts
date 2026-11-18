@@ -33,8 +33,9 @@ import { teamMessageBlock } from "@/lib/preview-news";
 import { aboutMeFits, aboutMeTooLong, ownAboutMe } from "@shared/made-with";
 import { BOT_VOICES, VOICE_LIST, botVoice } from "@shared/voices";
 import { safetyLimitsChanged, safetyLimitsProblem } from "@shared/safety-limits";
-import { mockPages } from "./pages";
+import { kitPages, mockPages } from "./pages";
 import { kit5Pictures } from "./pages-kit5";
+import { replayServer, searchReplayPeople, type ReplayServer } from "./pages-replay";
 import { KIT3_PEOPLE, kit3Channels, kit3Roles, searchKit3People, setKit3Lists } from "./pages-kit3-forms";
 import { kit4Emojis, kit4Roles, setKit4Roles } from "./pages-kit4-forms";
 import type { PageScope } from "../pages";
@@ -83,6 +84,8 @@ setKit4Roles((scope) => scope.preview ? previewTargets().roles : [...(MOCK_ROLES
 // Kit 3's page checks a call's picks against these, as the server does.
 setKit3Lists((scope) => scope.preview ? previewTargets()
   : { channels: [...configChannelsOf(scope.guild ?? ""), ...kit3Channels((scope.guild ?? "").slice(0, 16))], roles: [...(MOCK_ROLES[scope.guild ?? ""] ?? []), ...kit3Roles((scope.guild ?? "").slice(0, 15) + "9")], members: KIT3_PEOPLE });
+/** A recorded page's server (`?mockPages=replay-<name>`, pages-replay.ts): the pickers of its bot answer with its channels, roles, people and emojis. */
+const recorded = (botId: string): ReplayServer | undefined => (botId === "bot_mochi" || botId === "b00000000000000aa" ? replayServer(kitPages()) : undefined);
 /** `?mockPickers=outside|down` (this page load): the person isn't in the server (403 not_in_server), or Discord can't say (503). */
 const pickersMode = new URLSearchParams(window.location.search).get("mockPickers");
 function pickerAccess(guildId: string, botId: string) {
@@ -1098,26 +1101,30 @@ export const mockApi: Api = {
   async serverBotChannels(guildId, botId) {
     await latency();
     pickerAccess(guildId, botId);
+    if (recorded(botId)) return recorded(botId)!.channels;
     return [...configChannelsOf(guildId), ...kit3Channels(guildId.slice(0, 16))];
   },
   async serverBotRoles(guildId, botId) {
     await latency();
     pickerAccess(guildId, botId);
+    if (recorded(botId)) return recorded(botId)!.roles;
     return clone([...(MOCK_ROLES[guildId] ?? []), ...kit3Roles(guildId.slice(0, 15) + "9"), ...kit4Roles()]);
   },
   async previewConfigTargets(botId) {
     await latency();
     find(botId);
-    return previewTargets();
+    return recorded(botId) ?? previewTargets();
   },
   async serverBotMembers(guildId, botId, q) {
     await latency();
     pickerAccess(guildId, botId);
+    if (recorded(botId)) return searchReplayPeople(recorded(botId)!.members, q);
     return searchKit3People(q);
   },
   async serverBotEmojis(guildId, botId) {
     await latency();
     pickerAccess(guildId, botId);
+    if (recorded(botId)) return recorded(botId)!.emojis;
     return kit4Emojis();
   },
   // Kit 5: a page's picture field (pages-kit5.ts imitates the server's list, upload and removal).
