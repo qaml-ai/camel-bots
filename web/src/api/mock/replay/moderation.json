@@ -1,6 +1,6 @@
 {
   "module": "moderation",
-  "recordedAt": 1795030355479,
+  "recordedAt": 1795031893925,
   "tree": {
     "v": 1,
     "kit": 3,
@@ -3698,6 +3698,253 @@
       ]
     }
   },
+  "server": {
+    "channels": [
+      {
+        "id": "200000000000000001",
+        "name": "general",
+        "kind": "text",
+        "category": null
+      },
+      {
+        "id": "200000000000000031",
+        "name": "trading",
+        "kind": "text",
+        "category": null
+      },
+      {
+        "id": "200000000000000032",
+        "name": "memes",
+        "kind": "text",
+        "category": null
+      },
+      {
+        "id": "200000000000000033",
+        "name": "help",
+        "kind": "text",
+        "category": null
+      },
+      {
+        "id": "200000000000000034",
+        "name": "introductions",
+        "kind": "text",
+        "category": null
+      },
+      {
+        "id": "200000000000000003",
+        "name": "mod-alerts",
+        "kind": "text",
+        "category": null
+      },
+      {
+        "id": "200000000000000002",
+        "name": "mod-log",
+        "kind": "text",
+        "category": null
+      },
+      {
+        "id": "200000000000000041",
+        "name": "rules",
+        "kind": "text",
+        "category": null
+      }
+    ],
+    "roles": [
+      {
+        "id": "100000000000000011",
+        "name": "Moderator",
+        "color": 3447003
+      },
+      {
+        "id": "100000000000000012",
+        "name": "Member",
+        "color": 0
+      }
+    ],
+    "members": [
+      {
+        "id": "1137837046195290113",
+        "name": "mika",
+        "username": "mika",
+        "avatar": null
+      },
+      {
+        "id": "1246553405875290114",
+        "name": "noor",
+        "username": "noor",
+        "avatar": null
+      },
+      {
+        "id": "1319030978995290115",
+        "name": "tov",
+        "username": "tov",
+        "avatar": null
+      },
+      {
+        "id": "1340774250931290116",
+        "name": "dax",
+        "username": "dax",
+        "avatar": null
+      },
+      {
+        "id": "1384260794803290117",
+        "name": "quill",
+        "username": "quill",
+        "avatar": null
+      },
+      {
+        "id": "1398756309427290118",
+        "name": "lumen",
+        "username": "lumen",
+        "avatar": null
+      },
+      {
+        "id": "1427747338675290119",
+        "name": "sable",
+        "username": "sable",
+        "avatar": null
+      },
+      {
+        "id": "1434995095987290120",
+        "name": "wren",
+        "username": "wren",
+        "avatar": null
+      },
+      {
+        "id": "1561830848947290121",
+        "name": "kato",
+        "username": "kato",
+        "avatar": null
+      },
+      {
+        "id": "1463986125235290122",
+        "name": "rook",
+        "username": "rook",
+        "avatar": null
+      },
+      {
+        "id": "1478481639859290123",
+        "name": "ash",
+        "username": "ash",
+        "avatar": null
+      },
+      {
+        "id": "1492977154483290124",
+        "name": "bea",
+        "username": "bea",
+        "avatar": null
+      },
+      {
+        "id": "1500224911795290125",
+        "name": "juno",
+        "username": "juno",
+        "avatar": null
+      },
+      {
+        "id": "1518344305075290126",
+        "name": "pixel",
+        "username": "pixel",
+        "avatar": null
+      },
+      {
+        "id": "1529215941043290127",
+        "name": "ivy",
+        "username": "ivy",
+        "avatar": null
+      },
+      {
+        "id": "300000000000000001",
+        "name": "Ada",
+        "username": "ada",
+        "avatar": null
+      },
+      {
+        "id": "300000000000000003",
+        "name": "Cy",
+        "username": "cy",
+        "avatar": null
+      },
+      {
+        "id": "300000000000000009",
+        "name": "kai",
+        "username": "kai",
+        "avatar": null
+      },
+      {
+        "id": "1572340101269159975",
+        "name": "giftdrop",
+        "username": "giftdrop",
+        "avatar": null
+      },
+      {
+        "id": "1572340101269159976",
+        "name": "nitro_4u",
+        "username": "nitro_4u",
+        "avatar": null
+      },
+      {
+        "id": "1572340101269159977",
+        "name": "steamgiveaway",
+        "username": "steamgiveaway",
+        "avatar": null
+      },
+      {
+        "id": "1572340101269159978",
+        "name": "freeskins",
+        "username": "freeskins",
+        "avatar": null
+      },
+      {
+        "id": "1572340101269159979",
+        "name": "airdropz",
+        "username": "airdropz",
+        "avatar": null
+      },
+      {
+        "id": "1572340101269159980",
+        "name": "claimnow",
+        "username": "claimnow",
+        "avatar": null
+      },
+      {
+        "id": "1572340101269159981",
+        "name": "giftbot22",
+        "username": "giftbot22",
+        "avatar": null
+      },
+      {
+        "id": "1572340101269159982",
+        "name": "promo.king",
+        "username": "promo.king",
+        "avatar": null
+      },
+      {
+        "id": "1572340101269159983",
+        "name": "nitrofree",
+        "username": "nitrofree",
+        "avatar": null
+      },
+      {
+        "id": "1572340101269159984",
+        "name": "skinsdrop",
+        "username": "skinsdrop",
+        "avatar": null
+      },
+      {
+        "id": "1572340101269159985",
+        "name": "dropzone",
+        "username": "dropzone",
+        "avatar": null
+      },
+      {
+        "id": "1572340101269159986",
+        "name": "freegift99",
+        "username": "freegift99",
+        "avatar": null
+      }
+    ],
+    "emojis": []
+  },
   "access": {
     "data": {
       "moderation_case": "guildAdmin",
@@ -3787,11 +4034,11 @@
           {
             "id": 23,
             "case_id": 23,
-            "user_id": "1561824398325841929",
+            "user_id": "1561830848947290121",
             "name": "kato",
-            "avatar": "https://cdn.discordapp.com/embed/avatars/4.png",
-            "at": 1795030353993,
-            "username": "1561824398325841929",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
+            "at": 1795031891967,
+            "username": "1561830848947290121",
             "tag": "Urgent",
             "tone": "danger",
             "spoiler_text": "how old are you? add me on snap and don't tell your parents",
@@ -3812,11 +4059,11 @@
           {
             "id": 25,
             "case_id": 25,
-            "user_id": "1427740888053841927",
+            "user_id": "1427747338675290119",
             "name": "sable",
-            "avatar": "https://cdn.discordapp.com/embed/avatars/2.png",
-            "at": 1795030354094,
-            "username": "1427740888053841927",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/4.png",
+            "at": 1795031892103,
+            "username": "1427747338675290119",
             "tag": "Check on them",
             "tone": "warning",
             "spoiler_text": "I've had a rough week and could use someone to talk to.",
@@ -3830,18 +4077,18 @@
             "can_onit": true,
             "can_joke": true,
             "can_delete": false,
-            "message_id": "1572696035296280604",
+            "message_id": "1572702486173581340",
             "ai_line": "The AI was 95% sure",
             "note_line": "The message is still up. They weren't told or punished. Press I'm on it to tell other staff you have it, or It was a joke to close it."
           },
           {
             "id": 30,
             "case_id": 30,
-            "user_id": "1434988645365841928",
+            "user_id": "1434995095987290120",
             "name": "wren",
-            "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
-            "at": 1795030354333,
-            "username": "1434988645365841928",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
+            "at": 1795031892427,
+            "username": "1434995095987290120",
             "tag": "Check on them",
             "tone": "warning",
             "spoiler_text": "nobody would even notice if I stopped showing up",
@@ -3855,18 +4102,18 @@
             "can_onit": true,
             "can_joke": true,
             "can_delete": false,
-            "message_id": "1572696036298719265",
+            "message_id": "1572702487532535841",
             "ai_line": "The AI was 92% sure",
             "note_line": "The message is still up. They weren't told or punished. Press I'm on it to tell other staff you have it, or It was a joke to close it."
           },
           {
             "id": 22,
             "case_id": 22,
-            "user_id": "1246546955253841922",
+            "user_id": "1246553405875290114",
             "name": "noor",
-            "avatar": "https://cdn.discordapp.com/embed/avatars/2.png",
-            "at": 1795030353919,
-            "username": "1246546955253841922",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/4.png",
+            "at": 1795031891888,
+            "username": "1246553405875290114",
             "tag": "Removed",
             "tone": "default",
             "text": "nobody asked for your opinion, clown",
@@ -3888,11 +4135,11 @@
           {
             "id": 24,
             "case_id": 24,
-            "user_id": "1137830595573841921",
+            "user_id": "1137837046195290113",
             "name": "mika",
-            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
-            "at": 1795030354046,
-            "username": "1137830595573841921",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
+            "at": 1795031892030,
+            "username": "1137837046195290113",
             "tag": "Removed",
             "tone": "default",
             "text": "you're so bad at this game, just uninstall already",
@@ -3915,11 +4162,11 @@
           {
             "id": 26,
             "case_id": 26,
-            "user_id": "1340767800309841924",
+            "user_id": "1340774250931290116",
             "name": "dax",
-            "avatar": "https://cdn.discordapp.com/embed/avatars/4.png",
-            "at": 1795030354138,
-            "username": "1340767800309841924",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
+            "at": 1795031892163,
+            "username": "1340774250931290116",
             "tag": "Unsure",
             "tone": "warning",
             "text": "lol you really thought that would work? embarrassing",
@@ -3933,7 +4180,7 @@
             "can_onit": false,
             "can_joke": false,
             "can_delete": false,
-            "message_id": "1572696035480829981",
+            "message_id": "1572702486425239581",
             "ai_line": "The AI was 82% sure",
             "gives_strike": true,
             "remove_line": "With a strike, dax is at 2 strikes and gets a 10 minute timeout."
@@ -3941,11 +4188,11 @@
           {
             "id": 27,
             "case_id": 27,
-            "user_id": "1463979674613841930",
+            "user_id": "1463986125235290122",
             "name": "rook",
-            "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
-            "at": 1795030354186,
-            "username": "1463979674613841930",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/2.png",
+            "at": 1795031892228,
+            "username": "1463986125235290122",
             "tag": "Removed",
             "tone": "default",
             "text": "I know where you live, see you after school",
@@ -3967,11 +4214,11 @@
           {
             "id": 28,
             "case_id": 28,
-            "user_id": "1384254344181841925",
+            "user_id": "1384260794803290117",
             "name": "quill",
-            "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
-            "at": 1795030354236,
-            "username": "1384254344181841925",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/2.png",
+            "at": 1795031892296,
+            "username": "1384260794803290117",
             "tag": "Unsure",
             "tone": "warning",
             "text": "Anyone want free Nitro? DM me and I'll send the link.",
@@ -3985,7 +4232,7 @@
             "can_onit": false,
             "can_joke": false,
             "can_delete": false,
-            "message_id": "1572696035891871775",
+            "message_id": "1572702486983082015",
             "ai_line": "The AI was 83% sure",
             "gives_strike": true,
             "remove_line": "With a strike, quill is at 2 strikes and gets a 10 minute timeout."
@@ -3993,11 +4240,11 @@
           {
             "id": 29,
             "case_id": 29,
-            "user_id": "1398749858805841926",
+            "user_id": "1398756309427290118",
             "name": "lumen",
-            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
-            "at": 1795030354283,
-            "username": "1398749858805841926",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
+            "at": 1795031892359,
+            "username": "1398756309427290118",
             "tag": "Removed",
             "tone": "default",
             "spoiler_text": "send me pics ;) you know which ones",
@@ -4020,11 +4267,11 @@
           {
             "id": 31,
             "case_id": 31,
-            "user_id": "1478475189237841931",
+            "user_id": "1478481639859290123",
             "name": "ash",
-            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
-            "at": 1795030354378,
-            "username": "1478475189237841931",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
+            "at": 1795031892490,
+            "username": "1478481639859290123",
             "tag": "Removed",
             "tone": "default",
             "text": "you're honestly the worst mod this server has ever had",
@@ -4057,80 +4304,80 @@
       "value": {
         "rows": [
           {
-            "id": "1319024528373841923",
-            "user_id": "1319024528373841923",
-            "username": "1319024528373841923",
+            "id": "1319030978995290115",
+            "user_id": "1319030978995290115",
+            "username": "1319030978995290115",
             "name": "tov",
-            "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
             "strikes": 4,
             "next": "1 week timeout",
-            "last_at": 1795030354428,
+            "last_at": 1795031892560,
             "cases": 3
           },
           {
-            "id": "1137830595573841921",
-            "user_id": "1137830595573841921",
-            "username": "1137830595573841921",
+            "id": "1137837046195290113",
+            "user_id": "1137837046195290113",
+            "username": "1137837046195290113",
             "name": "mika",
-            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
             "strikes": 3,
             "next": "1 day timeout",
-            "last_at": 1795030354046,
+            "last_at": 1795031892030,
             "cases": 3
           },
           {
-            "id": "1518337854453841934",
-            "user_id": "1518337854453841934",
-            "username": "1518337854453841934",
+            "id": "1518344305075290126",
+            "user_id": "1518344305075290126",
+            "username": "1518344305075290126",
             "name": "pixel",
-            "avatar": "https://cdn.discordapp.com/embed/avatars/4.png",
-            "strikes": 2,
-            "next": "1 hour timeout",
-            "last_at": 1795030354569,
-            "cases": 2
-          },
-          {
-            "id": "1478475189237841931",
-            "user_id": "1478475189237841931",
-            "username": "1478475189237841931",
-            "name": "ash",
             "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
             "strikes": 2,
             "next": "1 hour timeout",
-            "last_at": 1795030354378,
+            "last_at": 1795031892749,
+            "cases": 2
+          },
+          {
+            "id": "1478481639859290123",
+            "user_id": "1478481639859290123",
+            "username": "1478481639859290123",
+            "name": "ash",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
+            "strikes": 2,
+            "next": "1 hour timeout",
+            "last_at": 1795031892490,
             "cases": 3
           },
           {
-            "id": "1398749858805841926",
-            "user_id": "1398749858805841926",
-            "username": "1398749858805841926",
+            "id": "1398756309427290118",
+            "user_id": "1398756309427290118",
+            "username": "1398756309427290118",
             "name": "lumen",
-            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
             "strikes": 2,
             "next": "1 hour timeout",
-            "last_at": 1795030354283,
+            "last_at": 1795031892359,
             "cases": 2
           },
           {
-            "id": "1463979674613841930",
-            "user_id": "1463979674613841930",
-            "username": "1463979674613841930",
+            "id": "1463986125235290122",
+            "user_id": "1463986125235290122",
+            "username": "1463986125235290122",
             "name": "rook",
-            "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
-            "strikes": 2,
-            "next": "1 hour timeout",
-            "last_at": 1795030354186,
-            "cases": 2
-          },
-          {
-            "id": "1246546955253841922",
-            "user_id": "1246546955253841922",
-            "username": "1246546955253841922",
-            "name": "noor",
             "avatar": "https://cdn.discordapp.com/embed/avatars/2.png",
             "strikes": 2,
             "next": "1 hour timeout",
-            "last_at": 1795030353919,
+            "last_at": 1795031892228,
+            "cases": 2
+          },
+          {
+            "id": "1246553405875290114",
+            "user_id": "1246553405875290114",
+            "username": "1246553405875290114",
+            "name": "noor",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/4.png",
+            "strikes": 2,
+            "next": "1 hour timeout",
+            "last_at": 1795031891888,
             "cases": 2
           },
           {
@@ -4141,29 +4388,29 @@
             "avatar": "https://cdn.discordapp.com/embed/avatars/2.png",
             "strikes": 1,
             "next": "10 minute timeout",
-            "last_at": 1795030355276,
+            "last_at": 1795031893663,
             "cases": 2
           },
           {
-            "id": "1492970703861841932",
-            "user_id": "1492970703861841932",
-            "username": "1492970703861841932",
+            "id": "1492977154483290124",
+            "user_id": "1492977154483290124",
+            "username": "1492977154483290124",
             "name": "bea",
-            "avatar": "https://cdn.discordapp.com/embed/avatars/2.png",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/4.png",
             "strikes": 1,
             "next": "10 minute timeout",
-            "last_at": 1795030354478,
+            "last_at": 1795031892626,
             "cases": 3
           },
           {
-            "id": "1384254344181841925",
-            "user_id": "1384254344181841925",
-            "username": "1384254344181841925",
+            "id": "1384260794803290117",
+            "user_id": "1384260794803290117",
+            "username": "1384260794803290117",
             "name": "quill",
-            "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/2.png",
             "strikes": 1,
             "next": "10 minute timeout",
-            "last_at": 1795030354236,
+            "last_at": 1795031892296,
             "cases": 3
           }
         ],
@@ -4185,10 +4432,10 @@
             "user_id": "300000000000000002",
             "name": "Bo",
             "avatar": "https://cdn.discordapp.com/embed/avatars/2.png",
-            "at": 1795030355276,
+            "at": 1795031893663,
             "headline": "Banned by Ada",
             "case_line": "Case 41",
-            "appeal_at": 1795030355282,
+            "appeal_at": 1795031893672,
             "appeal": "I was only posting my own server's link once.",
             "what": "Banned",
             "can_answer": true,
@@ -4202,10 +4449,10 @@
             "user_id": "300000000000000003",
             "name": "Cy",
             "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
-            "at": 1795030355238,
+            "at": 1795031893613,
             "headline": "Timed out by Ada",
             "case_line": "Case 40",
-            "appeal_at": 1795030355325,
+            "appeal_at": 1795031893730,
             "appeal": "I was just excited about the game.",
             "what": "Timed out for 1 hour",
             "can_answer": true,
@@ -4216,13 +4463,13 @@
           {
             "id": 6,
             "case_id": 6,
-            "user_id": "1398749858805841926",
+            "user_id": "1398756309427290118",
             "name": "lumen",
-            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
-            "at": 1793820753855,
+            "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
+            "at": 1793822291802,
             "headline": "Removed by the bot",
             "case_line": "Case 6",
-            "appeal_at": 1795030355357,
+            "appeal_at": 1795031893770,
             "appeal": "That word is a name in the game we play.",
             "what": "Removed",
             "rule": "No blocked words",
@@ -4250,10 +4497,10 @@
           {
             "id": 42,
             "case_id": 42,
-            "user_id": "1568347379906641938",
+            "user_id": "1568353830528090130",
             "name": "sneaky",
-            "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
-            "at": 1795030355470,
+            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
+            "at": 1795031893915,
             "what": "Banned for 1 week",
             "headline": "Banned by Ada",
             "by": "by Ada",
@@ -4265,7 +4512,7 @@
             "user_id": "300000000000000002",
             "name": "Bo",
             "avatar": "https://cdn.discordapp.com/embed/avatars/2.png",
-            "at": 1795030355276,
+            "at": 1795031893663,
             "what": "Banned",
             "headline": "Banned by Ada",
             "by": "by Ada",
@@ -4279,7 +4526,7 @@
             "user_id": "300000000000000003",
             "name": "Cy",
             "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
-            "at": 1795030355238,
+            "at": 1795031893613,
             "what": "Timed out for 1 hour",
             "headline": "Timed out by Ada",
             "by": "by Ada",
@@ -4293,7 +4540,7 @@
             "user_id": "300000000000000002",
             "name": "Bo",
             "avatar": "https://cdn.discordapp.com/embed/avatars/2.png",
-            "at": 1795030355200,
+            "at": 1795031893563,
             "what": "Warned",
             "headline": "Strike from Ada",
             "by": "by Ada",
@@ -4302,10 +4549,10 @@
           {
             "id": 38,
             "case_id": 38,
-            "user_id": "1572333649636884521",
+            "user_id": "1572340101269159977",
             "name": "steamgiveaway",
-            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
-            "at": 1795030355123,
+            "avatar": "https://cdn.discordapp.com/embed/avatars/2.png",
+            "at": 1795031893462,
             "what": "Removed and timed out",
             "headline": "Removed by the bot",
             "by": "by the bot",
@@ -4314,10 +4561,10 @@
           {
             "id": 37,
             "case_id": 37,
-            "user_id": "1572333649636884520",
+            "user_id": "1572340101269159976",
             "name": "nitro_4u",
-            "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
-            "at": 1795030355081,
+            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
+            "at": 1795031893406,
             "what": "Removed and timed out",
             "headline": "Removed by the bot",
             "by": "by the bot",
@@ -4326,10 +4573,10 @@
           {
             "id": 36,
             "case_id": 36,
-            "user_id": "1572333649636884519",
+            "user_id": "1572340101269159975",
             "name": "giftdrop",
-            "avatar": "https://cdn.discordapp.com/embed/avatars/4.png",
-            "at": 1795030355038,
+            "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
+            "at": 1795031893351,
             "what": "Removed and timed out",
             "headline": "Removed by the bot",
             "by": "by the bot",
@@ -4338,10 +4585,10 @@
           {
             "id": 35,
             "case_id": 35,
-            "user_id": "1518337854453841934",
+            "user_id": "1518344305075290126",
             "name": "pixel",
-            "avatar": "https://cdn.discordapp.com/embed/avatars/4.png",
-            "at": 1795030354569,
+            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
+            "at": 1795031892749,
             "what": "Removed and timed out",
             "headline": "Removed by the bot",
             "by": "by the bot",
@@ -4350,10 +4597,10 @@
           {
             "id": 34,
             "case_id": 34,
-            "user_id": "1500218461173841933",
+            "user_id": "1500224911795290125",
             "name": "juno",
-            "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
-            "at": 1795030354526,
+            "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
+            "at": 1795031892689,
             "what": "Unsure",
             "headline": "Flagged by the bot",
             "by": "by the bot",
@@ -4363,10 +4610,10 @@
           {
             "id": 33,
             "case_id": 33,
-            "user_id": "1492970703861841932",
+            "user_id": "1492977154483290124",
             "name": "bea",
-            "avatar": "https://cdn.discordapp.com/embed/avatars/2.png",
-            "at": 1795030354478,
+            "avatar": "https://cdn.discordapp.com/embed/avatars/4.png",
+            "at": 1795031892626,
             "what": "Removed",
             "headline": "Removed by the bot",
             "by": "by the bot",
@@ -4388,11 +4635,11 @@
           {
             "id": 32,
             "case_id": 32,
-            "user_id": "1319024528373841923",
+            "user_id": "1319030978995290115",
             "name": "tov",
-            "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
-            "at": 1795030354428,
-            "username": "1319024528373841923",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
+            "at": 1795031892560,
+            "username": "1319030978995290115",
             "tag": "Removed",
             "tone": "default",
             "text": "your whole country is trash, get out of here",
@@ -4415,11 +4662,11 @@
           {
             "id": 33,
             "case_id": 33,
-            "user_id": "1492970703861841932",
+            "user_id": "1492977154483290124",
             "name": "bea",
-            "avatar": "https://cdn.discordapp.com/embed/avatars/2.png",
-            "at": 1795030354478,
-            "username": "1492970703861841932",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/4.png",
+            "at": 1795031892626,
+            "username": "1492977154483290124",
             "tag": "Removed",
             "tone": "default",
             "text": "Buy cheap followers now, best prices, DM me",
@@ -4440,11 +4687,11 @@
           {
             "id": 34,
             "case_id": 34,
-            "user_id": "1500218461173841933",
+            "user_id": "1500224911795290125",
             "name": "juno",
-            "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
-            "at": 1795030354526,
-            "username": "1500218461173841933",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
+            "at": 1795031892689,
+            "username": "1500224911795290125",
             "tag": "Unsure",
             "tone": "warning",
             "text": "ok boomer, cope harder",
@@ -4458,7 +4705,7 @@
             "can_onit": false,
             "can_joke": false,
             "can_delete": false,
-            "message_id": "1572696037108219941",
+            "message_id": "1572702488631443493",
             "ai_line": "The AI was 80% sure",
             "times_line": "2 times in 30 days",
             "gives_strike": true,
@@ -4467,11 +4714,11 @@
           {
             "id": 35,
             "case_id": 35,
-            "user_id": "1518337854453841934",
+            "user_id": "1518344305075290126",
             "name": "pixel",
-            "avatar": "https://cdn.discordapp.com/embed/avatars/4.png",
-            "at": 1795030354569,
-            "username": "1518337854453841934",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
+            "at": 1795031892749,
+            "username": "1518344305075290126",
             "tag": "Removed",
             "tone": "default",
             "text": "Come hang out in my server: discord.gg/pixelhub",
@@ -4504,25 +4751,25 @@
       "value": {
         "rows": [
           {
-            "id": "1340767800309841924",
-            "user_id": "1340767800309841924",
-            "username": "1340767800309841924",
+            "id": "1340774250931290116",
+            "user_id": "1340774250931290116",
+            "username": "1340774250931290116",
             "name": "dax",
-            "avatar": "https://cdn.discordapp.com/embed/avatars/4.png",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
             "strikes": 1,
             "next": "10 minute timeout",
-            "last_at": 1795030354138,
+            "last_at": 1795031892163,
             "cases": 3
           },
           {
-            "id": "1529209490421841935",
-            "user_id": "1529209490421841935",
-            "username": "1529209490421841935",
+            "id": "1529215941043290127",
+            "user_id": "1529215941043290127",
+            "username": "1529215941043290127",
             "name": "ivy",
-            "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/2.png",
             "strikes": 1,
             "next": "10 minute timeout",
-            "last_at": 1794336933855,
+            "last_at": 1794338471802,
             "cases": 1
           }
         ],
@@ -4539,80 +4786,80 @@
       "value": {
         "rows": [
           {
-            "id": "1319024528373841923",
-            "user_id": "1319024528373841923",
-            "username": "1319024528373841923",
+            "id": "1319030978995290115",
+            "user_id": "1319030978995290115",
+            "username": "1319030978995290115",
             "name": "tov",
-            "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
             "strikes": 4,
             "next": "1 week timeout",
-            "last_at": 1795030354428,
+            "last_at": 1795031892560,
             "cases": 3
           },
           {
-            "id": "1137830595573841921",
-            "user_id": "1137830595573841921",
-            "username": "1137830595573841921",
+            "id": "1137837046195290113",
+            "user_id": "1137837046195290113",
+            "username": "1137837046195290113",
             "name": "mika",
-            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
             "strikes": 3,
             "next": "1 day timeout",
-            "last_at": 1795030354046,
+            "last_at": 1795031892030,
             "cases": 3
           },
           {
-            "id": "1518337854453841934",
-            "user_id": "1518337854453841934",
-            "username": "1518337854453841934",
+            "id": "1518344305075290126",
+            "user_id": "1518344305075290126",
+            "username": "1518344305075290126",
             "name": "pixel",
-            "avatar": "https://cdn.discordapp.com/embed/avatars/4.png",
-            "strikes": 2,
-            "next": "1 hour timeout",
-            "last_at": 1795030354569,
-            "cases": 2
-          },
-          {
-            "id": "1478475189237841931",
-            "user_id": "1478475189237841931",
-            "username": "1478475189237841931",
-            "name": "ash",
             "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
             "strikes": 2,
             "next": "1 hour timeout",
-            "last_at": 1795030354378,
+            "last_at": 1795031892749,
+            "cases": 2
+          },
+          {
+            "id": "1478481639859290123",
+            "user_id": "1478481639859290123",
+            "username": "1478481639859290123",
+            "name": "ash",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
+            "strikes": 2,
+            "next": "1 hour timeout",
+            "last_at": 1795031892490,
             "cases": 3
           },
           {
-            "id": "1398749858805841926",
-            "user_id": "1398749858805841926",
-            "username": "1398749858805841926",
+            "id": "1398756309427290118",
+            "user_id": "1398756309427290118",
+            "username": "1398756309427290118",
             "name": "lumen",
-            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
             "strikes": 2,
             "next": "1 hour timeout",
-            "last_at": 1795030354283,
+            "last_at": 1795031892359,
             "cases": 2
           },
           {
-            "id": "1463979674613841930",
-            "user_id": "1463979674613841930",
-            "username": "1463979674613841930",
+            "id": "1463986125235290122",
+            "user_id": "1463986125235290122",
+            "username": "1463986125235290122",
             "name": "rook",
-            "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
-            "strikes": 2,
-            "next": "1 hour timeout",
-            "last_at": 1795030354186,
-            "cases": 2
-          },
-          {
-            "id": "1246546955253841922",
-            "user_id": "1246546955253841922",
-            "username": "1246546955253841922",
-            "name": "noor",
             "avatar": "https://cdn.discordapp.com/embed/avatars/2.png",
             "strikes": 2,
             "next": "1 hour timeout",
-            "last_at": 1795030353919,
+            "last_at": 1795031892228,
+            "cases": 2
+          },
+          {
+            "id": "1246553405875290114",
+            "user_id": "1246553405875290114",
+            "username": "1246553405875290114",
+            "name": "noor",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/4.png",
+            "strikes": 2,
+            "next": "1 hour timeout",
+            "last_at": 1795031891888,
             "cases": 2
           },
           {
@@ -4623,29 +4870,29 @@
             "avatar": "https://cdn.discordapp.com/embed/avatars/2.png",
             "strikes": 1,
             "next": "10 minute timeout",
-            "last_at": 1795030355276,
+            "last_at": 1795031893663,
             "cases": 2
           },
           {
-            "id": "1492970703861841932",
-            "user_id": "1492970703861841932",
-            "username": "1492970703861841932",
+            "id": "1492977154483290124",
+            "user_id": "1492977154483290124",
+            "username": "1492977154483290124",
             "name": "bea",
-            "avatar": "https://cdn.discordapp.com/embed/avatars/2.png",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/4.png",
             "strikes": 1,
             "next": "10 minute timeout",
-            "last_at": 1795030354478,
+            "last_at": 1795031892626,
             "cases": 3
           },
           {
-            "id": "1384254344181841925",
-            "user_id": "1384254344181841925",
-            "username": "1384254344181841925",
+            "id": "1384260794803290117",
+            "user_id": "1384260794803290117",
+            "username": "1384260794803290117",
             "name": "quill",
-            "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/2.png",
             "strikes": 1,
             "next": "10 minute timeout",
-            "last_at": 1795030354236,
+            "last_at": 1795031892296,
             "cases": 3
           }
         ],
@@ -4662,36 +4909,36 @@
       "value": {
         "rows": [
           {
-            "id": "1340767800309841924",
-            "user_id": "1340767800309841924",
-            "username": "1340767800309841924",
+            "id": "1340774250931290116",
+            "user_id": "1340774250931290116",
+            "username": "1340774250931290116",
             "name": "dax",
-            "avatar": "https://cdn.discordapp.com/embed/avatars/4.png",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
             "strikes": 1,
             "next": "10 minute timeout",
-            "last_at": 1795030354138,
+            "last_at": 1795031892163,
             "cases": 3
           },
           {
-            "id": "1529209490421841935",
-            "user_id": "1529209490421841935",
-            "username": "1529209490421841935",
+            "id": "1529215941043290127",
+            "user_id": "1529215941043290127",
+            "username": "1529215941043290127",
             "name": "ivy",
-            "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/2.png",
             "strikes": 1,
             "next": "10 minute timeout",
-            "last_at": 1794336933855,
+            "last_at": 1794338471802,
             "cases": 1
           },
           {
-            "id": "1568347379906641938",
-            "user_id": "1568347379906641938",
-            "username": "1568347379906641938",
+            "id": "1568353830528090130",
+            "user_id": "1568353830528090130",
+            "username": "1568353830528090130",
             "name": "sneaky",
-            "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
             "strikes": 0,
             "next": "Only a strike",
-            "last_at": 1795030355470,
+            "last_at": 1795031893915,
             "cases": 1
           },
           {
@@ -4702,73 +4949,73 @@
             "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
             "strikes": 0,
             "next": "Only a strike",
-            "last_at": 1795030355238,
+            "last_at": 1795031893613,
             "cases": 1
           },
           {
-            "id": "1572333649636884521",
-            "user_id": "1572333649636884521",
-            "username": "1572333649636884521",
+            "id": "1572340101269159977",
+            "user_id": "1572340101269159977",
+            "username": "1572340101269159977",
             "name": "steamgiveaway",
-            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
-            "strikes": 0,
-            "next": "Only a strike",
-            "last_at": 1795030355123,
-            "cases": 1
-          },
-          {
-            "id": "1572333649636884520",
-            "user_id": "1572333649636884520",
-            "username": "1572333649636884520",
-            "name": "nitro_4u",
-            "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
-            "strikes": 0,
-            "next": "Only a strike",
-            "last_at": 1795030355081,
-            "cases": 1
-          },
-          {
-            "id": "1572333649636884519",
-            "user_id": "1572333649636884519",
-            "username": "1572333649636884519",
-            "name": "giftdrop",
-            "avatar": "https://cdn.discordapp.com/embed/avatars/4.png",
-            "strikes": 0,
-            "next": "Only a strike",
-            "last_at": 1795030355038,
-            "cases": 1
-          },
-          {
-            "id": "1500218461173841933",
-            "user_id": "1500218461173841933",
-            "username": "1500218461173841933",
-            "name": "juno",
-            "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
-            "strikes": 0,
-            "next": "Only a strike",
-            "last_at": 1795030354526,
-            "cases": 2
-          },
-          {
-            "id": "1434988645365841928",
-            "user_id": "1434988645365841928",
-            "username": "1434988645365841928",
-            "name": "wren",
-            "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
-            "strikes": 0,
-            "next": "Only a strike",
-            "last_at": 1795030354333,
-            "cases": 2
-          },
-          {
-            "id": "1427740888053841927",
-            "user_id": "1427740888053841927",
-            "username": "1427740888053841927",
-            "name": "sable",
             "avatar": "https://cdn.discordapp.com/embed/avatars/2.png",
             "strikes": 0,
             "next": "Only a strike",
-            "last_at": 1795030354094,
+            "last_at": 1795031893462,
+            "cases": 1
+          },
+          {
+            "id": "1572340101269159976",
+            "user_id": "1572340101269159976",
+            "username": "1572340101269159976",
+            "name": "nitro_4u",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
+            "strikes": 0,
+            "next": "Only a strike",
+            "last_at": 1795031893406,
+            "cases": 1
+          },
+          {
+            "id": "1572340101269159975",
+            "user_id": "1572340101269159975",
+            "username": "1572340101269159975",
+            "name": "giftdrop",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
+            "strikes": 0,
+            "next": "Only a strike",
+            "last_at": 1795031893351,
+            "cases": 1
+          },
+          {
+            "id": "1500224911795290125",
+            "user_id": "1500224911795290125",
+            "username": "1500224911795290125",
+            "name": "juno",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
+            "strikes": 0,
+            "next": "Only a strike",
+            "last_at": 1795031892689,
+            "cases": 2
+          },
+          {
+            "id": "1434995095987290120",
+            "user_id": "1434995095987290120",
+            "username": "1434995095987290120",
+            "name": "wren",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
+            "strikes": 0,
+            "next": "Only a strike",
+            "last_at": 1795031892427,
+            "cases": 2
+          },
+          {
+            "id": "1427747338675290119",
+            "user_id": "1427747338675290119",
+            "username": "1427747338675290119",
+            "name": "sable",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/4.png",
+            "strikes": 0,
+            "next": "Only a strike",
+            "last_at": 1795031892103,
             "cases": 1
           }
         ],
@@ -4790,10 +5037,10 @@
           {
             "id": 32,
             "case_id": 32,
-            "user_id": "1319024528373841923",
+            "user_id": "1319030978995290115",
             "name": "tov",
-            "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
-            "at": 1795030354428,
+            "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
+            "at": 1795031892560,
             "what": "Removed and timed out",
             "headline": "Removed by the bot",
             "by": "by the bot",
@@ -4802,10 +5049,10 @@
           {
             "id": 31,
             "case_id": 31,
-            "user_id": "1478475189237841931",
+            "user_id": "1478481639859290123",
             "name": "ash",
-            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
-            "at": 1795030354378,
+            "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
+            "at": 1795031892490,
             "what": "Removed and timed out",
             "headline": "Removed by the bot",
             "by": "by the bot",
@@ -4814,10 +5061,10 @@
           {
             "id": 30,
             "case_id": 30,
-            "user_id": "1434988645365841928",
+            "user_id": "1434995095987290120",
             "name": "wren",
-            "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
-            "at": 1795030354333,
+            "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
+            "at": 1795031892427,
             "what": "Flagged to check on them",
             "headline": "Flagged by the bot",
             "by": "by the bot",
@@ -4826,10 +5073,10 @@
           {
             "id": 29,
             "case_id": 29,
-            "user_id": "1398749858805841926",
+            "user_id": "1398756309427290118",
             "name": "lumen",
-            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
-            "at": 1795030354283,
+            "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
+            "at": 1795031892359,
             "what": "Removed and timed out",
             "headline": "Removed by the bot",
             "by": "by the bot",
@@ -4838,10 +5085,10 @@
           {
             "id": 28,
             "case_id": 28,
-            "user_id": "1384254344181841925",
+            "user_id": "1384260794803290117",
             "name": "quill",
-            "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
-            "at": 1795030354236,
+            "avatar": "https://cdn.discordapp.com/embed/avatars/2.png",
+            "at": 1795031892296,
             "what": "Unsure",
             "headline": "Flagged by the bot",
             "by": "by the bot",
@@ -4851,10 +5098,10 @@
           {
             "id": 27,
             "case_id": 27,
-            "user_id": "1463979674613841930",
+            "user_id": "1463986125235290122",
             "name": "rook",
-            "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
-            "at": 1795030354186,
+            "avatar": "https://cdn.discordapp.com/embed/avatars/2.png",
+            "at": 1795031892228,
             "what": "Removed and timed out",
             "headline": "Removed by the bot",
             "by": "by the bot",
@@ -4863,10 +5110,10 @@
           {
             "id": 26,
             "case_id": 26,
-            "user_id": "1340767800309841924",
+            "user_id": "1340774250931290116",
             "name": "dax",
-            "avatar": "https://cdn.discordapp.com/embed/avatars/4.png",
-            "at": 1795030354138,
+            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
+            "at": 1795031892163,
             "what": "Unsure",
             "headline": "Flagged by the bot",
             "by": "by the bot",
@@ -4876,10 +5123,10 @@
           {
             "id": 25,
             "case_id": 25,
-            "user_id": "1427740888053841927",
+            "user_id": "1427747338675290119",
             "name": "sable",
-            "avatar": "https://cdn.discordapp.com/embed/avatars/2.png",
-            "at": 1795030354094,
+            "avatar": "https://cdn.discordapp.com/embed/avatars/4.png",
+            "at": 1795031892103,
             "what": "Flagged to check on them",
             "headline": "Flagged by the bot",
             "by": "by the bot",
@@ -4888,10 +5135,10 @@
           {
             "id": 24,
             "case_id": 24,
-            "user_id": "1137830595573841921",
+            "user_id": "1137837046195290113",
             "name": "mika",
-            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
-            "at": 1795030354046,
+            "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
+            "at": 1795031892030,
             "what": "Removed and timed out",
             "headline": "Removed by the bot",
             "by": "by the bot",
@@ -4900,10 +5147,10 @@
           {
             "id": 23,
             "case_id": 23,
-            "user_id": "1561824398325841929",
+            "user_id": "1561830848947290121",
             "name": "kato",
-            "avatar": "https://cdn.discordapp.com/embed/avatars/4.png",
-            "at": 1795030353993,
+            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
+            "at": 1795031891967,
             "what": "Removed and timed out",
             "headline": "Removed by the bot",
             "by": "by the bot",
@@ -4931,7 +5178,7 @@
             "user_id": "300000000000000002",
             "name": "Bo",
             "avatar": "https://cdn.discordapp.com/embed/avatars/2.png",
-            "at": 1795030355200,
+            "at": 1795031893563,
             "what": "Warned",
             "headline": "Strike from Ada",
             "by": "by Ada",
@@ -4940,10 +5187,10 @@
           {
             "id": 18,
             "case_id": 18,
-            "user_id": "1492970703861841932",
+            "user_id": "1492977154483290124",
             "name": "bea",
-            "avatar": "https://cdn.discordapp.com/embed/avatars/2.png",
-            "at": 1794680313855,
+            "avatar": "https://cdn.discordapp.com/embed/avatars/4.png",
+            "at": 1794681851802,
             "what": "Warned",
             "headline": "Strike from kai",
             "by": "by kai",
@@ -4952,10 +5199,10 @@
           {
             "id": 17,
             "case_id": 17,
-            "user_id": "1384254344181841925",
+            "user_id": "1384260794803290117",
             "name": "quill",
-            "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
-            "at": 1794682533855,
+            "avatar": "https://cdn.discordapp.com/embed/avatars/2.png",
+            "at": 1794684071802,
             "what": "Warned",
             "headline": "Strike from Ada",
             "by": "by Ada",
@@ -4964,10 +5211,10 @@
           {
             "id": 15,
             "case_id": 15,
-            "user_id": "1137830595573841921",
+            "user_id": "1137837046195290113",
             "name": "mika",
-            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
-            "at": 1794503073855,
+            "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
+            "at": 1794504611802,
             "what": "Warned",
             "headline": "Strike from kai",
             "by": "by kai",
@@ -4976,10 +5223,10 @@
           {
             "id": 14,
             "case_id": 14,
-            "user_id": "1340767800309841924",
+            "user_id": "1340774250931290116",
             "name": "dax",
-            "avatar": "https://cdn.discordapp.com/embed/avatars/4.png",
-            "at": 1794418893855,
+            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
+            "at": 1794420431802,
             "what": "Warned",
             "headline": "Strike from kai",
             "by": "by kai",
@@ -4988,10 +5235,10 @@
           {
             "id": 12,
             "case_id": 12,
-            "user_id": "1529209490421841935",
+            "user_id": "1529215941043290127",
             "name": "ivy",
-            "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
-            "at": 1794336933855,
+            "avatar": "https://cdn.discordapp.com/embed/avatars/2.png",
+            "at": 1794338471802,
             "what": "Warned",
             "headline": "Strike from kai",
             "by": "by kai",
@@ -5000,10 +5247,10 @@
           {
             "id": 8,
             "case_id": 8,
-            "user_id": "1478475189237841931",
+            "user_id": "1478481639859290123",
             "name": "ash",
-            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
-            "at": 1793989113855,
+            "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
+            "at": 1793990651802,
             "what": "Warned",
             "headline": "Strike from Ada",
             "by": "by Ada",
@@ -5012,10 +5259,10 @@
           {
             "id": 1,
             "case_id": 1,
-            "user_id": "1246546955253841922",
+            "user_id": "1246553405875290114",
             "name": "noor",
-            "avatar": "https://cdn.discordapp.com/embed/avatars/2.png",
-            "at": 1793215953855,
+            "avatar": "https://cdn.discordapp.com/embed/avatars/4.png",
+            "at": 1793217491802,
             "what": "Warned",
             "headline": "Strike from kai",
             "by": "by kai",
@@ -5043,7 +5290,7 @@
             "user_id": "300000000000000003",
             "name": "Cy",
             "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
-            "at": 1795030355238,
+            "at": 1795031893613,
             "what": "Timed out for 1 hour",
             "headline": "Timed out by Ada",
             "by": "by Ada",
@@ -5054,10 +5301,10 @@
           {
             "id": 16,
             "case_id": 16,
-            "user_id": "1492970703861841932",
+            "user_id": "1492977154483290124",
             "name": "bea",
-            "avatar": "https://cdn.discordapp.com/embed/avatars/2.png",
-            "at": 1794598353855,
+            "avatar": "https://cdn.discordapp.com/embed/avatars/4.png",
+            "at": 1794599891802,
             "what": "Timed out for 10 minutes",
             "headline": "Timed out by Ada",
             "by": "by Ada",
@@ -5066,10 +5313,10 @@
           {
             "id": 3,
             "case_id": 3,
-            "user_id": "1319024528373841923",
+            "user_id": "1319030978995290115",
             "name": "tov",
-            "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
-            "at": 1793557113855,
+            "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
+            "at": 1793558651802,
             "what": "Timed out for 134 minutes",
             "headline": "Timed out by kai",
             "by": "by kai",
@@ -5094,10 +5341,10 @@
           {
             "id": 20,
             "case_id": 20,
-            "user_id": "1463979674613841930",
+            "user_id": "1463986125235290122",
             "name": "rook",
-            "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
-            "at": 1794762273855,
+            "avatar": "https://cdn.discordapp.com/embed/avatars/2.png",
+            "at": 1794763811802,
             "what": "Kicked in Discord",
             "headline": "Kicked in Discord by a moderator",
             "by": "by a moderator",
@@ -5106,10 +5353,10 @@
           {
             "id": 4,
             "case_id": 4,
-            "user_id": "1540081126389841936",
+            "user_id": "1540087577011290128",
             "name": "vex",
-            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
-            "at": 1793641293855,
+            "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
+            "at": 1793642831802,
             "what": "Kicked",
             "headline": "Kicked by kai",
             "by": "by kai",
@@ -5134,10 +5381,10 @@
           {
             "id": 42,
             "case_id": 42,
-            "user_id": "1568347379906641938",
+            "user_id": "1568353830528090130",
             "name": "sneaky",
-            "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
-            "at": 1795030355470,
+            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
+            "at": 1795031893915,
             "what": "Banned for 1 week",
             "headline": "Banned by Ada",
             "by": "by Ada",
@@ -5149,7 +5396,7 @@
             "user_id": "300000000000000002",
             "name": "Bo",
             "avatar": "https://cdn.discordapp.com/embed/avatars/2.png",
-            "at": 1795030355276,
+            "at": 1795031893663,
             "what": "Banned",
             "headline": "Banned by Ada",
             "by": "by Ada",
@@ -5160,10 +5407,10 @@
           {
             "id": 7,
             "case_id": 7,
-            "user_id": "1571608870697041937",
+            "user_id": "1571615321318490129",
             "name": "spammy",
-            "avatar": "https://cdn.discordapp.com/embed/avatars/2.png",
-            "at": 1793904933855,
+            "avatar": "https://cdn.discordapp.com/embed/avatars/4.png",
+            "at": 1793906471802,
             "what": "Banned in Discord",
             "headline": "Banned in Discord by a moderator",
             "by": "by a moderator",
@@ -5188,10 +5435,10 @@
           {
             "id": 38,
             "case_id": 38,
-            "user_id": "1572333649636884521",
+            "user_id": "1572340101269159977",
             "name": "steamgiveaway",
-            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
-            "at": 1795030355123,
+            "avatar": "https://cdn.discordapp.com/embed/avatars/2.png",
+            "at": 1795031893462,
             "what": "Removed and timed out",
             "headline": "Removed by the bot",
             "by": "by the bot",
@@ -5200,10 +5447,10 @@
           {
             "id": 37,
             "case_id": 37,
-            "user_id": "1572333649636884520",
+            "user_id": "1572340101269159976",
             "name": "nitro_4u",
-            "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
-            "at": 1795030355081,
+            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
+            "at": 1795031893406,
             "what": "Removed and timed out",
             "headline": "Removed by the bot",
             "by": "by the bot",
@@ -5212,10 +5459,10 @@
           {
             "id": 36,
             "case_id": 36,
-            "user_id": "1572333649636884519",
+            "user_id": "1572340101269159975",
             "name": "giftdrop",
-            "avatar": "https://cdn.discordapp.com/embed/avatars/4.png",
-            "at": 1795030355038,
+            "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
+            "at": 1795031893351,
             "what": "Removed and timed out",
             "headline": "Removed by the bot",
             "by": "by the bot",
@@ -5224,10 +5471,10 @@
           {
             "id": 35,
             "case_id": 35,
-            "user_id": "1518337854453841934",
+            "user_id": "1518344305075290126",
             "name": "pixel",
-            "avatar": "https://cdn.discordapp.com/embed/avatars/4.png",
-            "at": 1795030354569,
+            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
+            "at": 1795031892749,
             "what": "Removed and timed out",
             "headline": "Removed by the bot",
             "by": "by the bot",
@@ -5236,10 +5483,10 @@
           {
             "id": 33,
             "case_id": 33,
-            "user_id": "1492970703861841932",
+            "user_id": "1492977154483290124",
             "name": "bea",
-            "avatar": "https://cdn.discordapp.com/embed/avatars/2.png",
-            "at": 1795030354478,
+            "avatar": "https://cdn.discordapp.com/embed/avatars/4.png",
+            "at": 1795031892626,
             "what": "Removed",
             "headline": "Removed by the bot",
             "by": "by the bot",
@@ -5248,10 +5495,10 @@
           {
             "id": 32,
             "case_id": 32,
-            "user_id": "1319024528373841923",
+            "user_id": "1319030978995290115",
             "name": "tov",
-            "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
-            "at": 1795030354428,
+            "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
+            "at": 1795031892560,
             "what": "Removed and timed out",
             "headline": "Removed by the bot",
             "by": "by the bot",
@@ -5260,10 +5507,10 @@
           {
             "id": 31,
             "case_id": 31,
-            "user_id": "1478475189237841931",
+            "user_id": "1478481639859290123",
             "name": "ash",
-            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
-            "at": 1795030354378,
+            "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
+            "at": 1795031892490,
             "what": "Removed and timed out",
             "headline": "Removed by the bot",
             "by": "by the bot",
@@ -5272,10 +5519,10 @@
           {
             "id": 29,
             "case_id": 29,
-            "user_id": "1398749858805841926",
+            "user_id": "1398756309427290118",
             "name": "lumen",
-            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
-            "at": 1795030354283,
+            "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
+            "at": 1795031892359,
             "what": "Removed and timed out",
             "headline": "Removed by the bot",
             "by": "by the bot",
@@ -5284,10 +5531,10 @@
           {
             "id": 27,
             "case_id": 27,
-            "user_id": "1463979674613841930",
+            "user_id": "1463986125235290122",
             "name": "rook",
-            "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
-            "at": 1795030354186,
+            "avatar": "https://cdn.discordapp.com/embed/avatars/2.png",
+            "at": 1795031892228,
             "what": "Removed and timed out",
             "headline": "Removed by the bot",
             "by": "by the bot",
@@ -5296,10 +5543,10 @@
           {
             "id": 24,
             "case_id": 24,
-            "user_id": "1137830595573841921",
+            "user_id": "1137837046195290113",
             "name": "mika",
-            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
-            "at": 1795030354046,
+            "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
+            "at": 1795031892030,
             "what": "Removed and timed out",
             "headline": "Removed by the bot",
             "by": "by the bot",
@@ -5324,10 +5571,10 @@
           {
             "id": 23,
             "case_id": 23,
-            "user_id": "1561824398325841929",
+            "user_id": "1561830848947290121",
             "name": "kato",
-            "avatar": "https://cdn.discordapp.com/embed/avatars/4.png",
-            "at": 1795030353993,
+            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
+            "at": 1795031891967,
             "what": "Removed and timed out",
             "headline": "Removed by the bot",
             "by": "by the bot",
@@ -5336,10 +5583,10 @@
           {
             "id": 22,
             "case_id": 22,
-            "user_id": "1246546955253841922",
+            "user_id": "1246553405875290114",
             "name": "noor",
-            "avatar": "https://cdn.discordapp.com/embed/avatars/2.png",
-            "at": 1795030353919,
+            "avatar": "https://cdn.discordapp.com/embed/avatars/4.png",
+            "at": 1795031891888,
             "what": "Removed and timed out",
             "headline": "Removed by the bot",
             "by": "by the bot",
@@ -5348,10 +5595,10 @@
           {
             "id": 21,
             "case_id": 21,
-            "user_id": "1319024528373841923",
+            "user_id": "1319030978995290115",
             "name": "tov",
-            "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
-            "at": 1794857553855,
+            "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
+            "at": 1794859091802,
             "what": "Removed",
             "headline": "Removed by the bot",
             "by": "by the bot",
@@ -5360,10 +5607,10 @@
           {
             "id": 13,
             "case_id": 13,
-            "user_id": "1518337854453841934",
+            "user_id": "1518344305075290126",
             "name": "pixel",
-            "avatar": "https://cdn.discordapp.com/embed/avatars/4.png",
-            "at": 1794334713855,
+            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
+            "at": 1794336251802,
             "what": "Removed",
             "headline": "Removed by the bot",
             "by": "by the bot",
@@ -5374,10 +5621,10 @@
           {
             "id": 9,
             "case_id": 9,
-            "user_id": "1500218461173841933",
+            "user_id": "1500224911795290125",
             "name": "juno",
-            "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
-            "at": 1794073293855,
+            "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
+            "at": 1794074831802,
             "what": "Removed",
             "headline": "Removed by the bot",
             "by": "by the bot",
@@ -5388,10 +5635,10 @@
           {
             "id": 6,
             "case_id": 6,
-            "user_id": "1398749858805841926",
+            "user_id": "1398756309427290118",
             "name": "lumen",
-            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
-            "at": 1793820753855,
+            "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
+            "at": 1793822291802,
             "what": "Removed",
             "headline": "Removed by the bot",
             "by": "by the bot",
@@ -5402,10 +5649,10 @@
           {
             "id": 2,
             "case_id": 2,
-            "user_id": "1137830595573841921",
+            "user_id": "1137837046195290113",
             "name": "mika",
-            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
-            "at": 1793386533855,
+            "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
+            "at": 1793388071802,
             "what": "Removed",
             "headline": "Removed by the bot",
             "by": "by the bot",
@@ -5430,10 +5677,10 @@
           {
             "id": 10,
             "case_id": 10,
-            "user_id": "1384254344181841925",
+            "user_id": "1384260794803290117",
             "name": "quill",
-            "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
-            "at": 1794157473855,
+            "avatar": "https://cdn.discordapp.com/embed/avatars/2.png",
+            "at": 1794159011802,
             "what": "Note",
             "headline": "Note from kai",
             "by": "by kai",
@@ -5442,10 +5689,10 @@
           {
             "id": 5,
             "case_id": 5,
-            "user_id": "1340767800309841924",
+            "user_id": "1340774250931290116",
             "name": "dax",
-            "avatar": "https://cdn.discordapp.com/embed/avatars/4.png",
-            "at": 1793725473855,
+            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
+            "at": 1793727011802,
             "what": "Note",
             "headline": "Note from Ada",
             "by": "by Ada",
@@ -5470,10 +5717,10 @@
           {
             "id": 38,
             "case_id": 38,
-            "user_id": "1572333649636884521",
+            "user_id": "1572340101269159977",
             "name": "steamgiveaway",
-            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
-            "at": 1795030355123,
+            "avatar": "https://cdn.discordapp.com/embed/avatars/2.png",
+            "at": 1795031893462,
             "what": "Removed and timed out",
             "headline": "Removed by the bot",
             "by": "by the bot",
@@ -5482,10 +5729,10 @@
           {
             "id": 37,
             "case_id": 37,
-            "user_id": "1572333649636884520",
+            "user_id": "1572340101269159976",
             "name": "nitro_4u",
-            "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
-            "at": 1795030355081,
+            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
+            "at": 1795031893406,
             "what": "Removed and timed out",
             "headline": "Removed by the bot",
             "by": "by the bot",
@@ -5494,10 +5741,10 @@
           {
             "id": 36,
             "case_id": 36,
-            "user_id": "1572333649636884519",
+            "user_id": "1572340101269159975",
             "name": "giftdrop",
-            "avatar": "https://cdn.discordapp.com/embed/avatars/4.png",
-            "at": 1795030355038,
+            "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
+            "at": 1795031893351,
             "what": "Removed and timed out",
             "headline": "Removed by the bot",
             "by": "by the bot",
@@ -5506,10 +5753,10 @@
           {
             "id": 35,
             "case_id": 35,
-            "user_id": "1518337854453841934",
+            "user_id": "1518344305075290126",
             "name": "pixel",
-            "avatar": "https://cdn.discordapp.com/embed/avatars/4.png",
-            "at": 1795030354569,
+            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
+            "at": 1795031892749,
             "what": "Removed and timed out",
             "headline": "Removed by the bot",
             "by": "by the bot",
@@ -5518,10 +5765,10 @@
           {
             "id": 34,
             "case_id": 34,
-            "user_id": "1500218461173841933",
+            "user_id": "1500224911795290125",
             "name": "juno",
-            "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
-            "at": 1795030354526,
+            "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
+            "at": 1795031892689,
             "what": "Unsure",
             "headline": "Flagged by the bot",
             "by": "by the bot",
@@ -5531,10 +5778,10 @@
           {
             "id": 33,
             "case_id": 33,
-            "user_id": "1492970703861841932",
+            "user_id": "1492977154483290124",
             "name": "bea",
-            "avatar": "https://cdn.discordapp.com/embed/avatars/2.png",
-            "at": 1795030354478,
+            "avatar": "https://cdn.discordapp.com/embed/avatars/4.png",
+            "at": 1795031892626,
             "what": "Removed",
             "headline": "Removed by the bot",
             "by": "by the bot",
@@ -5543,10 +5790,10 @@
           {
             "id": 32,
             "case_id": 32,
-            "user_id": "1319024528373841923",
+            "user_id": "1319030978995290115",
             "name": "tov",
-            "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
-            "at": 1795030354428,
+            "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
+            "at": 1795031892560,
             "what": "Removed and timed out",
             "headline": "Removed by the bot",
             "by": "by the bot",
@@ -5555,10 +5802,10 @@
           {
             "id": 31,
             "case_id": 31,
-            "user_id": "1478475189237841931",
+            "user_id": "1478481639859290123",
             "name": "ash",
-            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
-            "at": 1795030354378,
+            "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
+            "at": 1795031892490,
             "what": "Removed and timed out",
             "headline": "Removed by the bot",
             "by": "by the bot",
@@ -5567,10 +5814,10 @@
           {
             "id": 30,
             "case_id": 30,
-            "user_id": "1434988645365841928",
+            "user_id": "1434995095987290120",
             "name": "wren",
-            "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
-            "at": 1795030354333,
+            "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
+            "at": 1795031892427,
             "what": "Flagged to check on them",
             "headline": "Flagged by the bot",
             "by": "by the bot",
@@ -5579,10 +5826,10 @@
           {
             "id": 29,
             "case_id": 29,
-            "user_id": "1398749858805841926",
+            "user_id": "1398756309427290118",
             "name": "lumen",
-            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
-            "at": 1795030354283,
+            "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
+            "at": 1795031892359,
             "what": "Removed and timed out",
             "headline": "Removed by the bot",
             "by": "by the bot",
@@ -5607,10 +5854,10 @@
           {
             "id": 28,
             "case_id": 28,
-            "user_id": "1384254344181841925",
+            "user_id": "1384260794803290117",
             "name": "quill",
-            "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
-            "at": 1795030354236,
+            "avatar": "https://cdn.discordapp.com/embed/avatars/2.png",
+            "at": 1795031892296,
             "what": "Unsure",
             "headline": "Flagged by the bot",
             "by": "by the bot",
@@ -5620,10 +5867,10 @@
           {
             "id": 27,
             "case_id": 27,
-            "user_id": "1463979674613841930",
+            "user_id": "1463986125235290122",
             "name": "rook",
-            "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
-            "at": 1795030354186,
+            "avatar": "https://cdn.discordapp.com/embed/avatars/2.png",
+            "at": 1795031892228,
             "what": "Removed and timed out",
             "headline": "Removed by the bot",
             "by": "by the bot",
@@ -5632,10 +5879,10 @@
           {
             "id": 26,
             "case_id": 26,
-            "user_id": "1340767800309841924",
+            "user_id": "1340774250931290116",
             "name": "dax",
-            "avatar": "https://cdn.discordapp.com/embed/avatars/4.png",
-            "at": 1795030354138,
+            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
+            "at": 1795031892163,
             "what": "Unsure",
             "headline": "Flagged by the bot",
             "by": "by the bot",
@@ -5645,10 +5892,10 @@
           {
             "id": 25,
             "case_id": 25,
-            "user_id": "1427740888053841927",
+            "user_id": "1427747338675290119",
             "name": "sable",
-            "avatar": "https://cdn.discordapp.com/embed/avatars/2.png",
-            "at": 1795030354094,
+            "avatar": "https://cdn.discordapp.com/embed/avatars/4.png",
+            "at": 1795031892103,
             "what": "Flagged to check on them",
             "headline": "Flagged by the bot",
             "by": "by the bot",
@@ -5657,10 +5904,10 @@
           {
             "id": 24,
             "case_id": 24,
-            "user_id": "1137830595573841921",
+            "user_id": "1137837046195290113",
             "name": "mika",
-            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
-            "at": 1795030354046,
+            "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
+            "at": 1795031892030,
             "what": "Removed and timed out",
             "headline": "Removed by the bot",
             "by": "by the bot",
@@ -5669,10 +5916,10 @@
           {
             "id": 23,
             "case_id": 23,
-            "user_id": "1561824398325841929",
+            "user_id": "1561830848947290121",
             "name": "kato",
-            "avatar": "https://cdn.discordapp.com/embed/avatars/4.png",
-            "at": 1795030353993,
+            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
+            "at": 1795031891967,
             "what": "Removed and timed out",
             "headline": "Removed by the bot",
             "by": "by the bot",
@@ -5681,10 +5928,10 @@
           {
             "id": 22,
             "case_id": 22,
-            "user_id": "1246546955253841922",
+            "user_id": "1246553405875290114",
             "name": "noor",
-            "avatar": "https://cdn.discordapp.com/embed/avatars/2.png",
-            "at": 1795030353919,
+            "avatar": "https://cdn.discordapp.com/embed/avatars/4.png",
+            "at": 1795031891888,
             "what": "Removed and timed out",
             "headline": "Removed by the bot",
             "by": "by the bot",
@@ -5693,10 +5940,10 @@
           {
             "id": 21,
             "case_id": 21,
-            "user_id": "1319024528373841923",
+            "user_id": "1319030978995290115",
             "name": "tov",
-            "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
-            "at": 1794857553855,
+            "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
+            "at": 1794859091802,
             "what": "Removed",
             "headline": "Removed by the bot",
             "by": "by the bot",
@@ -5705,10 +5952,10 @@
           {
             "id": 13,
             "case_id": 13,
-            "user_id": "1518337854453841934",
+            "user_id": "1518344305075290126",
             "name": "pixel",
-            "avatar": "https://cdn.discordapp.com/embed/avatars/4.png",
-            "at": 1794334713855,
+            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
+            "at": 1794336251802,
             "what": "Removed",
             "headline": "Removed by the bot",
             "by": "by the bot",
@@ -5719,10 +5966,10 @@
           {
             "id": 11,
             "case_id": 11,
-            "user_id": "1434988645365841928",
+            "user_id": "1434995095987290120",
             "name": "wren",
-            "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
-            "at": 1794252753855,
+            "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
+            "at": 1794254291802,
             "what": "Unsure",
             "headline": "Flagged by the bot",
             "by": "by the bot",
@@ -5747,10 +5994,10 @@
           {
             "id": 42,
             "case_id": 42,
-            "user_id": "1568347379906641938",
+            "user_id": "1568353830528090130",
             "name": "sneaky",
-            "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
-            "at": 1795030355470,
+            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
+            "at": 1795031893915,
             "what": "Banned for 1 week",
             "headline": "Banned by Ada",
             "by": "by Ada",
@@ -5762,7 +6009,7 @@
             "user_id": "300000000000000002",
             "name": "Bo",
             "avatar": "https://cdn.discordapp.com/embed/avatars/2.png",
-            "at": 1795030355276,
+            "at": 1795031893663,
             "what": "Banned",
             "headline": "Banned by Ada",
             "by": "by Ada",
@@ -5776,7 +6023,7 @@
             "user_id": "300000000000000003",
             "name": "Cy",
             "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
-            "at": 1795030355238,
+            "at": 1795031893613,
             "what": "Timed out for 1 hour",
             "headline": "Timed out by Ada",
             "by": "by Ada",
@@ -5790,7 +6037,7 @@
             "user_id": "300000000000000002",
             "name": "Bo",
             "avatar": "https://cdn.discordapp.com/embed/avatars/2.png",
-            "at": 1795030355200,
+            "at": 1795031893563,
             "what": "Warned",
             "headline": "Strike from Ada",
             "by": "by Ada",
@@ -5799,10 +6046,10 @@
           {
             "id": 20,
             "case_id": 20,
-            "user_id": "1463979674613841930",
+            "user_id": "1463986125235290122",
             "name": "rook",
-            "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
-            "at": 1794762273855,
+            "avatar": "https://cdn.discordapp.com/embed/avatars/2.png",
+            "at": 1794763811802,
             "what": "Kicked in Discord",
             "headline": "Kicked in Discord by a moderator",
             "by": "by a moderator",
@@ -5811,10 +6058,10 @@
           {
             "id": 19,
             "case_id": 19,
-            "user_id": "1478475189237841931",
+            "user_id": "1478481639859290123",
             "name": "ash",
-            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
-            "at": 1794678093855,
+            "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
+            "at": 1794679631802,
             "what": "Strike removed",
             "headline": "Strike removed by Ada",
             "by": "by Ada",
@@ -5823,10 +6070,10 @@
           {
             "id": 18,
             "case_id": 18,
-            "user_id": "1492970703861841932",
+            "user_id": "1492977154483290124",
             "name": "bea",
-            "avatar": "https://cdn.discordapp.com/embed/avatars/2.png",
-            "at": 1794680313855,
+            "avatar": "https://cdn.discordapp.com/embed/avatars/4.png",
+            "at": 1794681851802,
             "what": "Warned",
             "headline": "Strike from kai",
             "by": "by kai",
@@ -5835,10 +6082,10 @@
           {
             "id": 17,
             "case_id": 17,
-            "user_id": "1384254344181841925",
+            "user_id": "1384260794803290117",
             "name": "quill",
-            "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
-            "at": 1794682533855,
+            "avatar": "https://cdn.discordapp.com/embed/avatars/2.png",
+            "at": 1794684071802,
             "what": "Warned",
             "headline": "Strike from Ada",
             "by": "by Ada",
@@ -5847,10 +6094,10 @@
           {
             "id": 16,
             "case_id": 16,
-            "user_id": "1492970703861841932",
+            "user_id": "1492977154483290124",
             "name": "bea",
-            "avatar": "https://cdn.discordapp.com/embed/avatars/2.png",
-            "at": 1794598353855,
+            "avatar": "https://cdn.discordapp.com/embed/avatars/4.png",
+            "at": 1794599891802,
             "what": "Timed out for 10 minutes",
             "headline": "Timed out by Ada",
             "by": "by Ada",
@@ -5859,10 +6106,10 @@
           {
             "id": 15,
             "case_id": 15,
-            "user_id": "1137830595573841921",
+            "user_id": "1137837046195290113",
             "name": "mika",
-            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
-            "at": 1794503073855,
+            "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
+            "at": 1794504611802,
             "what": "Warned",
             "headline": "Strike from kai",
             "by": "by kai",
@@ -5887,10 +6134,10 @@
           {
             "id": 14,
             "case_id": 14,
-            "user_id": "1340767800309841924",
+            "user_id": "1340774250931290116",
             "name": "dax",
-            "avatar": "https://cdn.discordapp.com/embed/avatars/4.png",
-            "at": 1794418893855,
+            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
+            "at": 1794420431802,
             "what": "Warned",
             "headline": "Strike from kai",
             "by": "by kai",
@@ -5899,10 +6146,10 @@
           {
             "id": 12,
             "case_id": 12,
-            "user_id": "1529209490421841935",
+            "user_id": "1529215941043290127",
             "name": "ivy",
-            "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
-            "at": 1794336933855,
+            "avatar": "https://cdn.discordapp.com/embed/avatars/2.png",
+            "at": 1794338471802,
             "what": "Warned",
             "headline": "Strike from kai",
             "by": "by kai",
@@ -5911,10 +6158,10 @@
           {
             "id": 10,
             "case_id": 10,
-            "user_id": "1384254344181841925",
+            "user_id": "1384260794803290117",
             "name": "quill",
-            "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
-            "at": 1794157473855,
+            "avatar": "https://cdn.discordapp.com/embed/avatars/2.png",
+            "at": 1794159011802,
             "what": "Note",
             "headline": "Note from kai",
             "by": "by kai",
@@ -5923,10 +6170,10 @@
           {
             "id": 8,
             "case_id": 8,
-            "user_id": "1478475189237841931",
+            "user_id": "1478481639859290123",
             "name": "ash",
-            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
-            "at": 1793989113855,
+            "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
+            "at": 1793990651802,
             "what": "Warned",
             "headline": "Strike from Ada",
             "by": "by Ada",
@@ -5935,10 +6182,10 @@
           {
             "id": 7,
             "case_id": 7,
-            "user_id": "1571608870697041937",
+            "user_id": "1571615321318490129",
             "name": "spammy",
-            "avatar": "https://cdn.discordapp.com/embed/avatars/2.png",
-            "at": 1793904933855,
+            "avatar": "https://cdn.discordapp.com/embed/avatars/4.png",
+            "at": 1793906471802,
             "what": "Banned in Discord",
             "headline": "Banned in Discord by a moderator",
             "by": "by a moderator",
@@ -5947,10 +6194,10 @@
           {
             "id": 5,
             "case_id": 5,
-            "user_id": "1340767800309841924",
+            "user_id": "1340774250931290116",
             "name": "dax",
-            "avatar": "https://cdn.discordapp.com/embed/avatars/4.png",
-            "at": 1793725473855,
+            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
+            "at": 1793727011802,
             "what": "Note",
             "headline": "Note from Ada",
             "by": "by Ada",
@@ -5959,10 +6206,10 @@
           {
             "id": 4,
             "case_id": 4,
-            "user_id": "1540081126389841936",
+            "user_id": "1540087577011290128",
             "name": "vex",
-            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
-            "at": 1793641293855,
+            "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
+            "at": 1793642831802,
             "what": "Kicked",
             "headline": "Kicked by kai",
             "by": "by kai",
@@ -5971,10 +6218,10 @@
           {
             "id": 3,
             "case_id": 3,
-            "user_id": "1319024528373841923",
+            "user_id": "1319030978995290115",
             "name": "tov",
-            "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
-            "at": 1793557113855,
+            "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
+            "at": 1793558651802,
             "what": "Timed out for 134 minutes",
             "headline": "Timed out by kai",
             "by": "by kai",
@@ -5983,10 +6230,10 @@
           {
             "id": 1,
             "case_id": 1,
-            "user_id": "1246546955253841922",
+            "user_id": "1246553405875290114",
             "name": "noor",
-            "avatar": "https://cdn.discordapp.com/embed/avatars/2.png",
-            "at": 1793215953855,
+            "avatar": "https://cdn.discordapp.com/embed/avatars/4.png",
+            "at": 1793217491802,
             "what": "Warned",
             "headline": "Strike from kai",
             "by": "by kai",
@@ -6011,10 +6258,10 @@
           {
             "id": 42,
             "case_id": 42,
-            "user_id": "1568347379906641938",
+            "user_id": "1568353830528090130",
             "name": "sneaky",
-            "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
-            "at": 1795030355470,
+            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
+            "at": 1795031893915,
             "what": "Banned for 1 week",
             "headline": "Banned by Ada",
             "by": "by Ada",
@@ -6026,7 +6273,7 @@
             "user_id": "300000000000000002",
             "name": "Bo",
             "avatar": "https://cdn.discordapp.com/embed/avatars/2.png",
-            "at": 1795030355276,
+            "at": 1795031893663,
             "what": "Banned",
             "headline": "Banned by Ada",
             "by": "by Ada",
@@ -6040,7 +6287,7 @@
             "user_id": "300000000000000003",
             "name": "Cy",
             "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
-            "at": 1795030355238,
+            "at": 1795031893613,
             "what": "Timed out for 1 hour",
             "headline": "Timed out by Ada",
             "by": "by Ada",
@@ -6054,7 +6301,7 @@
             "user_id": "300000000000000002",
             "name": "Bo",
             "avatar": "https://cdn.discordapp.com/embed/avatars/2.png",
-            "at": 1795030355200,
+            "at": 1795031893563,
             "what": "Warned",
             "headline": "Strike from Ada",
             "by": "by Ada",
@@ -6063,10 +6310,10 @@
           {
             "id": 38,
             "case_id": 38,
-            "user_id": "1572333649636884521",
+            "user_id": "1572340101269159977",
             "name": "steamgiveaway",
-            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
-            "at": 1795030355123,
+            "avatar": "https://cdn.discordapp.com/embed/avatars/2.png",
+            "at": 1795031893462,
             "what": "Removed and timed out",
             "headline": "Removed by the bot",
             "by": "by the bot",
@@ -6075,10 +6322,10 @@
           {
             "id": 37,
             "case_id": 37,
-            "user_id": "1572333649636884520",
+            "user_id": "1572340101269159976",
             "name": "nitro_4u",
-            "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
-            "at": 1795030355081,
+            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
+            "at": 1795031893406,
             "what": "Removed and timed out",
             "headline": "Removed by the bot",
             "by": "by the bot",
@@ -6087,10 +6334,10 @@
           {
             "id": 36,
             "case_id": 36,
-            "user_id": "1572333649636884519",
+            "user_id": "1572340101269159975",
             "name": "giftdrop",
-            "avatar": "https://cdn.discordapp.com/embed/avatars/4.png",
-            "at": 1795030355038,
+            "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
+            "at": 1795031893351,
             "what": "Removed and timed out",
             "headline": "Removed by the bot",
             "by": "by the bot",
@@ -6099,10 +6346,10 @@
           {
             "id": 35,
             "case_id": 35,
-            "user_id": "1518337854453841934",
+            "user_id": "1518344305075290126",
             "name": "pixel",
-            "avatar": "https://cdn.discordapp.com/embed/avatars/4.png",
-            "at": 1795030354569,
+            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
+            "at": 1795031892749,
             "what": "Removed and timed out",
             "headline": "Removed by the bot",
             "by": "by the bot",
@@ -6111,10 +6358,10 @@
           {
             "id": 34,
             "case_id": 34,
-            "user_id": "1500218461173841933",
+            "user_id": "1500224911795290125",
             "name": "juno",
-            "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
-            "at": 1795030354526,
+            "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
+            "at": 1795031892689,
             "what": "Unsure",
             "headline": "Flagged by the bot",
             "by": "by the bot",
@@ -6124,10 +6371,10 @@
           {
             "id": 33,
             "case_id": 33,
-            "user_id": "1492970703861841932",
+            "user_id": "1492977154483290124",
             "name": "bea",
-            "avatar": "https://cdn.discordapp.com/embed/avatars/2.png",
-            "at": 1795030354478,
+            "avatar": "https://cdn.discordapp.com/embed/avatars/4.png",
+            "at": 1795031892626,
             "what": "Removed",
             "headline": "Removed by the bot",
             "by": "by the bot",
@@ -6152,10 +6399,10 @@
           {
             "id": 32,
             "case_id": 32,
-            "user_id": "1319024528373841923",
+            "user_id": "1319030978995290115",
             "name": "tov",
-            "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
-            "at": 1795030354428,
+            "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
+            "at": 1795031892560,
             "what": "Removed and timed out",
             "headline": "Removed by the bot",
             "by": "by the bot",
@@ -6164,10 +6411,10 @@
           {
             "id": 31,
             "case_id": 31,
-            "user_id": "1478475189237841931",
+            "user_id": "1478481639859290123",
             "name": "ash",
-            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
-            "at": 1795030354378,
+            "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
+            "at": 1795031892490,
             "what": "Removed and timed out",
             "headline": "Removed by the bot",
             "by": "by the bot",
@@ -6176,10 +6423,10 @@
           {
             "id": 30,
             "case_id": 30,
-            "user_id": "1434988645365841928",
+            "user_id": "1434995095987290120",
             "name": "wren",
-            "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
-            "at": 1795030354333,
+            "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
+            "at": 1795031892427,
             "what": "Flagged to check on them",
             "headline": "Flagged by the bot",
             "by": "by the bot",
@@ -6188,10 +6435,10 @@
           {
             "id": 29,
             "case_id": 29,
-            "user_id": "1398749858805841926",
+            "user_id": "1398756309427290118",
             "name": "lumen",
-            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
-            "at": 1795030354283,
+            "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
+            "at": 1795031892359,
             "what": "Removed and timed out",
             "headline": "Removed by the bot",
             "by": "by the bot",
@@ -6200,10 +6447,10 @@
           {
             "id": 28,
             "case_id": 28,
-            "user_id": "1384254344181841925",
+            "user_id": "1384260794803290117",
             "name": "quill",
-            "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
-            "at": 1795030354236,
+            "avatar": "https://cdn.discordapp.com/embed/avatars/2.png",
+            "at": 1795031892296,
             "what": "Unsure",
             "headline": "Flagged by the bot",
             "by": "by the bot",
@@ -6213,10 +6460,10 @@
           {
             "id": 27,
             "case_id": 27,
-            "user_id": "1463979674613841930",
+            "user_id": "1463986125235290122",
             "name": "rook",
-            "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
-            "at": 1795030354186,
+            "avatar": "https://cdn.discordapp.com/embed/avatars/2.png",
+            "at": 1795031892228,
             "what": "Removed and timed out",
             "headline": "Removed by the bot",
             "by": "by the bot",
@@ -6225,10 +6472,10 @@
           {
             "id": 26,
             "case_id": 26,
-            "user_id": "1340767800309841924",
+            "user_id": "1340774250931290116",
             "name": "dax",
-            "avatar": "https://cdn.discordapp.com/embed/avatars/4.png",
-            "at": 1795030354138,
+            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
+            "at": 1795031892163,
             "what": "Unsure",
             "headline": "Flagged by the bot",
             "by": "by the bot",
@@ -6238,10 +6485,10 @@
           {
             "id": 25,
             "case_id": 25,
-            "user_id": "1427740888053841927",
+            "user_id": "1427747338675290119",
             "name": "sable",
-            "avatar": "https://cdn.discordapp.com/embed/avatars/2.png",
-            "at": 1795030354094,
+            "avatar": "https://cdn.discordapp.com/embed/avatars/4.png",
+            "at": 1795031892103,
             "what": "Flagged to check on them",
             "headline": "Flagged by the bot",
             "by": "by the bot",
@@ -6250,10 +6497,10 @@
           {
             "id": 24,
             "case_id": 24,
-            "user_id": "1137830595573841921",
+            "user_id": "1137837046195290113",
             "name": "mika",
-            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
-            "at": 1795030354046,
+            "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
+            "at": 1795031892030,
             "what": "Removed and timed out",
             "headline": "Removed by the bot",
             "by": "by the bot",
@@ -6262,10 +6509,10 @@
           {
             "id": 23,
             "case_id": 23,
-            "user_id": "1561824398325841929",
+            "user_id": "1561830848947290121",
             "name": "kato",
-            "avatar": "https://cdn.discordapp.com/embed/avatars/4.png",
-            "at": 1795030353993,
+            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
+            "at": 1795031891967,
             "what": "Removed and timed out",
             "headline": "Removed by the bot",
             "by": "by the bot",
@@ -6290,10 +6537,10 @@
           {
             "id": 42,
             "case_id": 42,
-            "user_id": "1568347379906641938",
+            "user_id": "1568353830528090130",
             "name": "sneaky",
-            "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
-            "at": 1795030355470,
+            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
+            "at": 1795031893915,
             "what": "Banned for 1 week",
             "headline": "Banned by Ada",
             "by": "by Ada",
@@ -6305,7 +6552,7 @@
             "user_id": "300000000000000002",
             "name": "Bo",
             "avatar": "https://cdn.discordapp.com/embed/avatars/2.png",
-            "at": 1795030355276,
+            "at": 1795031893663,
             "what": "Banned",
             "headline": "Banned by Ada",
             "by": "by Ada",
@@ -6319,7 +6566,7 @@
             "user_id": "300000000000000003",
             "name": "Cy",
             "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
-            "at": 1795030355238,
+            "at": 1795031893613,
             "what": "Timed out for 1 hour",
             "headline": "Timed out by Ada",
             "by": "by Ada",
@@ -6333,7 +6580,7 @@
             "user_id": "300000000000000002",
             "name": "Bo",
             "avatar": "https://cdn.discordapp.com/embed/avatars/2.png",
-            "at": 1795030355200,
+            "at": 1795031893563,
             "what": "Warned",
             "headline": "Strike from Ada",
             "by": "by Ada",
@@ -6342,10 +6589,10 @@
           {
             "id": 38,
             "case_id": 38,
-            "user_id": "1572333649636884521",
+            "user_id": "1572340101269159977",
             "name": "steamgiveaway",
-            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
-            "at": 1795030355123,
+            "avatar": "https://cdn.discordapp.com/embed/avatars/2.png",
+            "at": 1795031893462,
             "what": "Removed and timed out",
             "headline": "Removed by the bot",
             "by": "by the bot",
@@ -6354,10 +6601,10 @@
           {
             "id": 37,
             "case_id": 37,
-            "user_id": "1572333649636884520",
+            "user_id": "1572340101269159976",
             "name": "nitro_4u",
-            "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
-            "at": 1795030355081,
+            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
+            "at": 1795031893406,
             "what": "Removed and timed out",
             "headline": "Removed by the bot",
             "by": "by the bot",
@@ -6366,10 +6613,10 @@
           {
             "id": 36,
             "case_id": 36,
-            "user_id": "1572333649636884519",
+            "user_id": "1572340101269159975",
             "name": "giftdrop",
-            "avatar": "https://cdn.discordapp.com/embed/avatars/4.png",
-            "at": 1795030355038,
+            "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
+            "at": 1795031893351,
             "what": "Removed and timed out",
             "headline": "Removed by the bot",
             "by": "by the bot",
@@ -6378,10 +6625,10 @@
           {
             "id": 35,
             "case_id": 35,
-            "user_id": "1518337854453841934",
+            "user_id": "1518344305075290126",
             "name": "pixel",
-            "avatar": "https://cdn.discordapp.com/embed/avatars/4.png",
-            "at": 1795030354569,
+            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
+            "at": 1795031892749,
             "what": "Removed and timed out",
             "headline": "Removed by the bot",
             "by": "by the bot",
@@ -6390,10 +6637,10 @@
           {
             "id": 34,
             "case_id": 34,
-            "user_id": "1500218461173841933",
+            "user_id": "1500224911795290125",
             "name": "juno",
-            "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
-            "at": 1795030354526,
+            "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
+            "at": 1795031892689,
             "what": "Unsure",
             "headline": "Flagged by the bot",
             "by": "by the bot",
@@ -6403,10 +6650,10 @@
           {
             "id": 33,
             "case_id": 33,
-            "user_id": "1492970703861841932",
+            "user_id": "1492977154483290124",
             "name": "bea",
-            "avatar": "https://cdn.discordapp.com/embed/avatars/2.png",
-            "at": 1795030354478,
+            "avatar": "https://cdn.discordapp.com/embed/avatars/4.png",
+            "at": 1795031892626,
             "what": "Removed",
             "headline": "Removed by the bot",
             "by": "by the bot",
@@ -6431,10 +6678,10 @@
           {
             "id": 32,
             "case_id": 32,
-            "user_id": "1319024528373841923",
+            "user_id": "1319030978995290115",
             "name": "tov",
-            "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
-            "at": 1795030354428,
+            "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
+            "at": 1795031892560,
             "what": "Removed and timed out",
             "headline": "Removed by the bot",
             "by": "by the bot",
@@ -6443,10 +6690,10 @@
           {
             "id": 31,
             "case_id": 31,
-            "user_id": "1478475189237841931",
+            "user_id": "1478481639859290123",
             "name": "ash",
-            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
-            "at": 1795030354378,
+            "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
+            "at": 1795031892490,
             "what": "Removed and timed out",
             "headline": "Removed by the bot",
             "by": "by the bot",
@@ -6455,10 +6702,10 @@
           {
             "id": 30,
             "case_id": 30,
-            "user_id": "1434988645365841928",
+            "user_id": "1434995095987290120",
             "name": "wren",
-            "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
-            "at": 1795030354333,
+            "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
+            "at": 1795031892427,
             "what": "Flagged to check on them",
             "headline": "Flagged by the bot",
             "by": "by the bot",
@@ -6467,10 +6714,10 @@
           {
             "id": 29,
             "case_id": 29,
-            "user_id": "1398749858805841926",
+            "user_id": "1398756309427290118",
             "name": "lumen",
-            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
-            "at": 1795030354283,
+            "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
+            "at": 1795031892359,
             "what": "Removed and timed out",
             "headline": "Removed by the bot",
             "by": "by the bot",
@@ -6479,10 +6726,10 @@
           {
             "id": 28,
             "case_id": 28,
-            "user_id": "1384254344181841925",
+            "user_id": "1384260794803290117",
             "name": "quill",
-            "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
-            "at": 1795030354236,
+            "avatar": "https://cdn.discordapp.com/embed/avatars/2.png",
+            "at": 1795031892296,
             "what": "Unsure",
             "headline": "Flagged by the bot",
             "by": "by the bot",
@@ -6492,10 +6739,10 @@
           {
             "id": 27,
             "case_id": 27,
-            "user_id": "1463979674613841930",
+            "user_id": "1463986125235290122",
             "name": "rook",
-            "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
-            "at": 1795030354186,
+            "avatar": "https://cdn.discordapp.com/embed/avatars/2.png",
+            "at": 1795031892228,
             "what": "Removed and timed out",
             "headline": "Removed by the bot",
             "by": "by the bot",
@@ -6504,10 +6751,10 @@
           {
             "id": 26,
             "case_id": 26,
-            "user_id": "1340767800309841924",
+            "user_id": "1340774250931290116",
             "name": "dax",
-            "avatar": "https://cdn.discordapp.com/embed/avatars/4.png",
-            "at": 1795030354138,
+            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
+            "at": 1795031892163,
             "what": "Unsure",
             "headline": "Flagged by the bot",
             "by": "by the bot",
@@ -6517,10 +6764,10 @@
           {
             "id": 25,
             "case_id": 25,
-            "user_id": "1427740888053841927",
+            "user_id": "1427747338675290119",
             "name": "sable",
-            "avatar": "https://cdn.discordapp.com/embed/avatars/2.png",
-            "at": 1795030354094,
+            "avatar": "https://cdn.discordapp.com/embed/avatars/4.png",
+            "at": 1795031892103,
             "what": "Flagged to check on them",
             "headline": "Flagged by the bot",
             "by": "by the bot",
@@ -6529,10 +6776,10 @@
           {
             "id": 24,
             "case_id": 24,
-            "user_id": "1137830595573841921",
+            "user_id": "1137837046195290113",
             "name": "mika",
-            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
-            "at": 1795030354046,
+            "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
+            "at": 1795031892030,
             "what": "Removed and timed out",
             "headline": "Removed by the bot",
             "by": "by the bot",
@@ -6541,10 +6788,10 @@
           {
             "id": 23,
             "case_id": 23,
-            "user_id": "1561824398325841929",
+            "user_id": "1561830848947290121",
             "name": "kato",
-            "avatar": "https://cdn.discordapp.com/embed/avatars/4.png",
-            "at": 1795030353993,
+            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
+            "at": 1795031891967,
             "what": "Removed and timed out",
             "headline": "Removed by the bot",
             "by": "by the bot",
@@ -6569,10 +6816,10 @@
           {
             "id": 42,
             "case_id": 42,
-            "user_id": "1568347379906641938",
+            "user_id": "1568353830528090130",
             "name": "sneaky",
-            "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
-            "at": 1795030355470,
+            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
+            "at": 1795031893915,
             "what": "Banned for 1 week",
             "headline": "Banned by Ada",
             "by": "by Ada",
@@ -6584,7 +6831,7 @@
             "user_id": "300000000000000002",
             "name": "Bo",
             "avatar": "https://cdn.discordapp.com/embed/avatars/2.png",
-            "at": 1795030355276,
+            "at": 1795031893663,
             "what": "Banned",
             "headline": "Banned by Ada",
             "by": "by Ada",
@@ -6598,7 +6845,7 @@
             "user_id": "300000000000000003",
             "name": "Cy",
             "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
-            "at": 1795030355238,
+            "at": 1795031893613,
             "what": "Timed out for 1 hour",
             "headline": "Timed out by Ada",
             "by": "by Ada",
@@ -6612,7 +6859,7 @@
             "user_id": "300000000000000002",
             "name": "Bo",
             "avatar": "https://cdn.discordapp.com/embed/avatars/2.png",
-            "at": 1795030355200,
+            "at": 1795031893563,
             "what": "Warned",
             "headline": "Strike from Ada",
             "by": "by Ada",
@@ -6621,10 +6868,10 @@
           {
             "id": 38,
             "case_id": 38,
-            "user_id": "1572333649636884521",
+            "user_id": "1572340101269159977",
             "name": "steamgiveaway",
-            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
-            "at": 1795030355123,
+            "avatar": "https://cdn.discordapp.com/embed/avatars/2.png",
+            "at": 1795031893462,
             "what": "Removed and timed out",
             "headline": "Removed by the bot",
             "by": "by the bot",
@@ -6633,10 +6880,10 @@
           {
             "id": 37,
             "case_id": 37,
-            "user_id": "1572333649636884520",
+            "user_id": "1572340101269159976",
             "name": "nitro_4u",
-            "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
-            "at": 1795030355081,
+            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
+            "at": 1795031893406,
             "what": "Removed and timed out",
             "headline": "Removed by the bot",
             "by": "by the bot",
@@ -6645,10 +6892,10 @@
           {
             "id": 36,
             "case_id": 36,
-            "user_id": "1572333649636884519",
+            "user_id": "1572340101269159975",
             "name": "giftdrop",
-            "avatar": "https://cdn.discordapp.com/embed/avatars/4.png",
-            "at": 1795030355038,
+            "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
+            "at": 1795031893351,
             "what": "Removed and timed out",
             "headline": "Removed by the bot",
             "by": "by the bot",
@@ -6657,10 +6904,10 @@
           {
             "id": 35,
             "case_id": 35,
-            "user_id": "1518337854453841934",
+            "user_id": "1518344305075290126",
             "name": "pixel",
-            "avatar": "https://cdn.discordapp.com/embed/avatars/4.png",
-            "at": 1795030354569,
+            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
+            "at": 1795031892749,
             "what": "Removed and timed out",
             "headline": "Removed by the bot",
             "by": "by the bot",
@@ -6669,10 +6916,10 @@
           {
             "id": 34,
             "case_id": 34,
-            "user_id": "1500218461173841933",
+            "user_id": "1500224911795290125",
             "name": "juno",
-            "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
-            "at": 1795030354526,
+            "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
+            "at": 1795031892689,
             "what": "Unsure",
             "headline": "Flagged by the bot",
             "by": "by the bot",
@@ -6682,10 +6929,10 @@
           {
             "id": 33,
             "case_id": 33,
-            "user_id": "1492970703861841932",
+            "user_id": "1492977154483290124",
             "name": "bea",
-            "avatar": "https://cdn.discordapp.com/embed/avatars/2.png",
-            "at": 1795030354478,
+            "avatar": "https://cdn.discordapp.com/embed/avatars/4.png",
+            "at": 1795031892626,
             "what": "Removed",
             "headline": "Removed by the bot",
             "by": "by the bot",
@@ -6710,10 +6957,10 @@
           {
             "id": 32,
             "case_id": 32,
-            "user_id": "1319024528373841923",
+            "user_id": "1319030978995290115",
             "name": "tov",
-            "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
-            "at": 1795030354428,
+            "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
+            "at": 1795031892560,
             "what": "Removed and timed out",
             "headline": "Removed by the bot",
             "by": "by the bot",
@@ -6722,10 +6969,10 @@
           {
             "id": 31,
             "case_id": 31,
-            "user_id": "1478475189237841931",
+            "user_id": "1478481639859290123",
             "name": "ash",
-            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
-            "at": 1795030354378,
+            "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
+            "at": 1795031892490,
             "what": "Removed and timed out",
             "headline": "Removed by the bot",
             "by": "by the bot",
@@ -6734,10 +6981,10 @@
           {
             "id": 30,
             "case_id": 30,
-            "user_id": "1434988645365841928",
+            "user_id": "1434995095987290120",
             "name": "wren",
-            "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
-            "at": 1795030354333,
+            "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
+            "at": 1795031892427,
             "what": "Flagged to check on them",
             "headline": "Flagged by the bot",
             "by": "by the bot",
@@ -6746,10 +6993,10 @@
           {
             "id": 29,
             "case_id": 29,
-            "user_id": "1398749858805841926",
+            "user_id": "1398756309427290118",
             "name": "lumen",
-            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
-            "at": 1795030354283,
+            "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
+            "at": 1795031892359,
             "what": "Removed and timed out",
             "headline": "Removed by the bot",
             "by": "by the bot",
@@ -6758,10 +7005,10 @@
           {
             "id": 28,
             "case_id": 28,
-            "user_id": "1384254344181841925",
+            "user_id": "1384260794803290117",
             "name": "quill",
-            "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
-            "at": 1795030354236,
+            "avatar": "https://cdn.discordapp.com/embed/avatars/2.png",
+            "at": 1795031892296,
             "what": "Unsure",
             "headline": "Flagged by the bot",
             "by": "by the bot",
@@ -6771,10 +7018,10 @@
           {
             "id": 27,
             "case_id": 27,
-            "user_id": "1463979674613841930",
+            "user_id": "1463986125235290122",
             "name": "rook",
-            "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
-            "at": 1795030354186,
+            "avatar": "https://cdn.discordapp.com/embed/avatars/2.png",
+            "at": 1795031892228,
             "what": "Removed and timed out",
             "headline": "Removed by the bot",
             "by": "by the bot",
@@ -6783,10 +7030,10 @@
           {
             "id": 26,
             "case_id": 26,
-            "user_id": "1340767800309841924",
+            "user_id": "1340774250931290116",
             "name": "dax",
-            "avatar": "https://cdn.discordapp.com/embed/avatars/4.png",
-            "at": 1795030354138,
+            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
+            "at": 1795031892163,
             "what": "Unsure",
             "headline": "Flagged by the bot",
             "by": "by the bot",
@@ -6796,10 +7043,10 @@
           {
             "id": 25,
             "case_id": 25,
-            "user_id": "1427740888053841927",
+            "user_id": "1427747338675290119",
             "name": "sable",
-            "avatar": "https://cdn.discordapp.com/embed/avatars/2.png",
-            "at": 1795030354094,
+            "avatar": "https://cdn.discordapp.com/embed/avatars/4.png",
+            "at": 1795031892103,
             "what": "Flagged to check on them",
             "headline": "Flagged by the bot",
             "by": "by the bot",
@@ -6808,10 +7055,10 @@
           {
             "id": 24,
             "case_id": 24,
-            "user_id": "1137830595573841921",
+            "user_id": "1137837046195290113",
             "name": "mika",
-            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
-            "at": 1795030354046,
+            "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
+            "at": 1795031892030,
             "what": "Removed and timed out",
             "headline": "Removed by the bot",
             "by": "by the bot",
@@ -6820,10 +7067,10 @@
           {
             "id": 23,
             "case_id": 23,
-            "user_id": "1561824398325841929",
+            "user_id": "1561830848947290121",
             "name": "kato",
-            "avatar": "https://cdn.discordapp.com/embed/avatars/4.png",
-            "at": 1795030353993,
+            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
+            "at": 1795031891967,
             "what": "Removed and timed out",
             "headline": "Removed by the bot",
             "by": "by the bot",
@@ -6849,10 +7096,10 @@
           {
             "id": 24,
             "case_id": 24,
-            "user_id": "1137830595573841921",
+            "user_id": "1137837046195290113",
             "name": "mika",
-            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
-            "at": 1795030354046,
+            "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
+            "at": 1795031892030,
             "what": "Removed and timed out",
             "headline": "Removed by the bot",
             "by": "by the bot",
@@ -6861,10 +7108,10 @@
           {
             "id": 15,
             "case_id": 15,
-            "user_id": "1137830595573841921",
+            "user_id": "1137837046195290113",
             "name": "mika",
-            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
-            "at": 1794503073855,
+            "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
+            "at": 1794504611802,
             "what": "Warned",
             "headline": "Strike from kai",
             "by": "by kai",
@@ -6873,10 +7120,10 @@
           {
             "id": 2,
             "case_id": 2,
-            "user_id": "1137830595573841921",
+            "user_id": "1137837046195290113",
             "name": "mika",
-            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
-            "at": 1793386533855,
+            "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
+            "at": 1793388071802,
             "what": "Removed",
             "headline": "Removed by the bot",
             "by": "by the bot",
@@ -6897,14 +7144,14 @@
       "value": {
         "rows": [
           {
-            "id": "1137830595573841921",
-            "user_id": "1137830595573841921",
-            "username": "1137830595573841921",
+            "id": "1137837046195290113",
+            "user_id": "1137837046195290113",
+            "username": "1137837046195290113",
             "name": "mika",
-            "avatar": "https://cdn.discordapp.com/embed/avatars/1.png",
+            "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
             "strikes": 3,
             "next": "1 day timeout",
-            "last_at": 1795030354046,
+            "last_at": 1795031892030,
             "cases": 3
           }
         ],
@@ -6914,11 +7161,11 @@
     {
       "name": "moderation_person",
       "args": {
-        "member": "1561824398325841929"
+        "member": "1561830848947290121"
       },
       "value": {
-        "account_at": 1792438353855,
-        "joined_at": 1794501153855,
+        "account_at": 1792439891803,
+        "joined_at": 1794502691802,
         "strikes": 0,
         "next": "Only a strike",
         "warn_line": "That will be strike 1.",
@@ -6935,7 +7182,7 @@
       "name": "moderation_cases",
       "args": {
         "limit": 10,
-        "member": "1561824398325841929",
+        "member": "1561830848947290121",
         "page": 1,
         "view": "member"
       },
@@ -6944,7 +7191,7 @@
           {
             "id": 23,
             "case_id": 23,
-            "at": 1795030353993,
+            "at": 1795031891967,
             "what": "Removed and timed out",
             "by": "by the bot",
             "case_line": "Case 23",
@@ -6958,11 +7205,11 @@
     {
       "name": "moderation_person",
       "args": {
-        "member": "1427740888053841927"
+        "member": "1427747338675290119"
       },
       "value": {
-        "account_at": 1760470353855,
-        "joined_at": 1784651553855,
+        "account_at": 1760471891803,
+        "joined_at": 1784653091802,
         "strikes": 0,
         "next": "Only a strike",
         "warn_line": "That will be strike 1.",
@@ -6978,7 +7225,7 @@
       "name": "moderation_cases",
       "args": {
         "limit": 10,
-        "member": "1427740888053841927",
+        "member": "1427747338675290119",
         "page": 1,
         "view": "member"
       },
@@ -6987,7 +7234,7 @@
           {
             "id": 25,
             "case_id": 25,
-            "at": 1795030354094,
+            "at": 1795031892103,
             "what": "Flagged to check on them",
             "by": "by the bot",
             "case_line": "Case 25",
@@ -7001,11 +7248,11 @@
     {
       "name": "moderation_person",
       "args": {
-        "member": "1434988645365841928"
+        "member": "1434995095987290120"
       },
       "value": {
-        "account_at": 1762198353855,
-        "joined_at": 1787243553855,
+        "account_at": 1762199891803,
+        "joined_at": 1787245091802,
         "strikes": 0,
         "next": "Only a strike",
         "warn_line": "That will be strike 1.",
@@ -7021,7 +7268,7 @@
       "name": "moderation_cases",
       "args": {
         "limit": 10,
-        "member": "1434988645365841928",
+        "member": "1434995095987290120",
         "page": 1,
         "view": "member"
       },
@@ -7030,7 +7277,7 @@
           {
             "id": 30,
             "case_id": 30,
-            "at": 1795030354333,
+            "at": 1795031892427,
             "what": "Flagged to check on them",
             "by": "by the bot",
             "case_line": "Case 30",
@@ -7040,7 +7287,7 @@
           {
             "id": 11,
             "case_id": 11,
-            "at": 1794252753855,
+            "at": 1794254291802,
             "what": "Unsure",
             "by": "by the bot",
             "case_line": "Case 11",
@@ -7054,11 +7301,11 @@
     {
       "name": "moderation_person",
       "args": {
-        "member": "1246546955253841922"
+        "member": "1246553405875290114"
       },
       "value": {
-        "account_at": 1717270353855,
-        "joined_at": 1769099553855,
+        "account_at": 1717271891803,
+        "joined_at": 1769101091802,
         "strikes": 2,
         "next": "1 hour timeout",
         "warn_line": "That will be strike 3. It sets off a 1 hour timeout.",
@@ -7075,7 +7322,7 @@
       "name": "moderation_cases",
       "args": {
         "limit": 10,
-        "member": "1246546955253841922",
+        "member": "1246553405875290114",
         "page": 1,
         "view": "member"
       },
@@ -7084,7 +7331,7 @@
           {
             "id": 22,
             "case_id": 22,
-            "at": 1795030353919,
+            "at": 1795031891888,
             "what": "Removed and timed out",
             "by": "by the bot",
             "case_line": "Case 22",
@@ -7095,7 +7342,7 @@
           {
             "id": 1,
             "case_id": 1,
-            "at": 1793215953855,
+            "at": 1793217491802,
             "what": "Warned",
             "by": "by kai",
             "case_line": "Case 1",
@@ -7110,11 +7357,11 @@
     {
       "name": "moderation_person",
       "args": {
-        "member": "1137830595573841921"
+        "member": "1137837046195290113"
       },
       "value": {
-        "account_at": 1691350353855,
-        "joined_at": 1760459553855,
+        "account_at": 1691351891803,
+        "joined_at": 1760461091802,
         "strikes": 3,
         "next": "1 day timeout",
         "warn_line": "That will be strike 4. It sets off a 1 day timeout.",
@@ -7131,7 +7378,7 @@
       "name": "moderation_cases",
       "args": {
         "limit": 10,
-        "member": "1137830595573841921",
+        "member": "1137837046195290113",
         "page": 1,
         "view": "member"
       },
@@ -7140,7 +7387,7 @@
           {
             "id": 24,
             "case_id": 24,
-            "at": 1795030354046,
+            "at": 1795031892030,
             "what": "Removed and timed out",
             "by": "by the bot",
             "case_line": "Case 24",
@@ -7151,7 +7398,7 @@
           {
             "id": 15,
             "case_id": 15,
-            "at": 1794503073855,
+            "at": 1794504611802,
             "what": "Warned",
             "by": "by kai",
             "case_line": "Case 15",
@@ -7162,7 +7409,7 @@
           {
             "id": 2,
             "case_id": 2,
-            "at": 1793386533855,
+            "at": 1793388071802,
             "what": "Removed",
             "by": "by the bot",
             "case_line": "Case 2",
@@ -7177,11 +7424,11 @@
     {
       "name": "moderation_person",
       "args": {
-        "member": "1340767800309841924"
+        "member": "1340774250931290116"
       },
       "value": {
-        "account_at": 1739734353855,
-        "joined_at": 1779467553855,
+        "account_at": 1739735891803,
+        "joined_at": 1779469091802,
         "strikes": 1,
         "next": "10 minute timeout",
         "warn_line": "That will be strike 2. It sets off a 10 minute timeout.",
@@ -7197,7 +7444,7 @@
       "name": "moderation_cases",
       "args": {
         "limit": 10,
-        "member": "1340767800309841924",
+        "member": "1340774250931290116",
         "page": 1,
         "view": "member"
       },
@@ -7206,7 +7453,7 @@
           {
             "id": 26,
             "case_id": 26,
-            "at": 1795030354138,
+            "at": 1795031892163,
             "what": "Unsure",
             "by": "by the bot",
             "case_line": "Case 26",
@@ -7216,7 +7463,7 @@
           {
             "id": 14,
             "case_id": 14,
-            "at": 1794418893855,
+            "at": 1794420431802,
             "what": "Warned",
             "by": "by kai",
             "case_line": "Case 14",
@@ -7227,7 +7474,7 @@
           {
             "id": 5,
             "case_id": 5,
-            "at": 1793725473855,
+            "at": 1793727011802,
             "what": "Note",
             "by": "by Ada",
             "case_line": "Case 5",
@@ -7241,11 +7488,11 @@
     {
       "name": "moderation_person",
       "args": {
-        "member": "1463979674613841930"
+        "member": "1463986125235290122"
       },
       "value": {
-        "account_at": 1769110353855,
-        "joined_at": 1789835553855,
+        "account_at": 1769111891803,
+        "joined_at": 1789837091802,
         "strikes": 2,
         "next": "1 hour timeout",
         "warn_line": "That will be strike 3. It sets off a 1 hour timeout.",
@@ -7262,7 +7509,7 @@
       "name": "moderation_cases",
       "args": {
         "limit": 10,
-        "member": "1463979674613841930",
+        "member": "1463986125235290122",
         "page": 1,
         "view": "member"
       },
@@ -7271,7 +7518,7 @@
           {
             "id": 27,
             "case_id": 27,
-            "at": 1795030354186,
+            "at": 1795031892228,
             "what": "Removed and timed out",
             "by": "by the bot",
             "case_line": "Case 27",
@@ -7282,7 +7529,7 @@
           {
             "id": 20,
             "case_id": 20,
-            "at": 1794762273855,
+            "at": 1794763811802,
             "what": "Kicked in Discord",
             "by": "by a moderator",
             "case_line": "Case 20",
@@ -7295,11 +7542,11 @@
     {
       "name": "moderation_person",
       "args": {
-        "member": "1384254344181841925"
+        "member": "1384260794803290117"
       },
       "value": {
-        "account_at": 1750102353855,
-        "joined_at": 1781195553855,
+        "account_at": 1750103891803,
+        "joined_at": 1781197091802,
         "strikes": 1,
         "next": "10 minute timeout",
         "warn_line": "That will be strike 2. It sets off a 10 minute timeout.",
@@ -7315,7 +7562,7 @@
       "name": "moderation_cases",
       "args": {
         "limit": 10,
-        "member": "1384254344181841925",
+        "member": "1384260794803290117",
         "page": 1,
         "view": "member"
       },
@@ -7324,7 +7571,7 @@
           {
             "id": 28,
             "case_id": 28,
-            "at": 1795030354236,
+            "at": 1795031892296,
             "what": "Unsure",
             "by": "by the bot",
             "case_line": "Case 28",
@@ -7334,7 +7581,7 @@
           {
             "id": 17,
             "case_id": 17,
-            "at": 1794682533855,
+            "at": 1794684071802,
             "what": "Warned",
             "by": "by Ada",
             "case_line": "Case 17",
@@ -7345,7 +7592,7 @@
           {
             "id": 10,
             "case_id": 10,
-            "at": 1794157473855,
+            "at": 1794159011802,
             "what": "Note",
             "by": "by kai",
             "case_line": "Case 10",
@@ -7359,11 +7606,11 @@
     {
       "name": "moderation_person",
       "args": {
-        "member": "1398749858805841926"
+        "member": "1398756309427290118"
       },
       "value": {
-        "account_at": 1753558353855,
-        "joined_at": 1782059553855,
+        "account_at": 1753559891803,
+        "joined_at": 1782061091802,
         "strikes": 2,
         "next": "1 hour timeout",
         "warn_line": "That will be strike 3. It sets off a 1 hour timeout.",
@@ -7380,7 +7627,7 @@
       "name": "moderation_cases",
       "args": {
         "limit": 10,
-        "member": "1398749858805841926",
+        "member": "1398756309427290118",
         "page": 1,
         "view": "member"
       },
@@ -7389,7 +7636,7 @@
           {
             "id": 29,
             "case_id": 29,
-            "at": 1795030354283,
+            "at": 1795031892359,
             "what": "Removed and timed out",
             "by": "by the bot",
             "case_line": "Case 29",
@@ -7400,7 +7647,7 @@
           {
             "id": 6,
             "case_id": 6,
-            "at": 1793820753855,
+            "at": 1793822291802,
             "what": "Removed",
             "by": "by the bot",
             "case_line": "Case 6",
@@ -7417,11 +7664,11 @@
     {
       "name": "moderation_person",
       "args": {
-        "member": "1478475189237841931"
+        "member": "1478481639859290123"
       },
       "value": {
-        "account_at": 1772566353855,
-        "joined_at": 1791131553855,
+        "account_at": 1772567891803,
+        "joined_at": 1791133091802,
         "strikes": 2,
         "next": "1 hour timeout",
         "warn_line": "That will be strike 3. It sets off a 1 hour timeout.",
@@ -7438,7 +7685,7 @@
       "name": "moderation_cases",
       "args": {
         "limit": 10,
-        "member": "1478475189237841931",
+        "member": "1478481639859290123",
         "page": 1,
         "view": "member"
       },
@@ -7447,7 +7694,7 @@
           {
             "id": 31,
             "case_id": 31,
-            "at": 1795030354378,
+            "at": 1795031892490,
             "what": "Removed and timed out",
             "by": "by the bot",
             "case_line": "Case 31",
@@ -7458,7 +7705,7 @@
           {
             "id": 19,
             "case_id": 19,
-            "at": 1794678093855,
+            "at": 1794679631802,
             "what": "Strike removed",
             "by": "by Ada",
             "case_line": "Case 19",
@@ -7468,7 +7715,7 @@
           {
             "id": 8,
             "case_id": 8,
-            "at": 1793989113855,
+            "at": 1793990651802,
             "what": "Warned",
             "by": "by Ada",
             "case_line": "Case 8",
@@ -7483,11 +7730,11 @@
     {
       "name": "moderation_person",
       "args": {
-        "member": "1319024528373841923"
+        "member": "1319030978995290115"
       },
       "value": {
-        "account_at": 1734550353855,
-        "joined_at": 1777739553855,
+        "account_at": 1734551891803,
+        "joined_at": 1777741091802,
         "strikes": 4,
         "next": "1 week timeout",
         "warn_line": "That will be strike 5. It sets off a 1 week timeout.",
@@ -7504,7 +7751,7 @@
       "name": "moderation_cases",
       "args": {
         "limit": 10,
-        "member": "1319024528373841923",
+        "member": "1319030978995290115",
         "page": 1,
         "view": "member"
       },
@@ -7513,7 +7760,7 @@
           {
             "id": 32,
             "case_id": 32,
-            "at": 1795030354428,
+            "at": 1795031892560,
             "what": "Removed and timed out",
             "by": "by the bot",
             "case_line": "Case 32",
@@ -7524,7 +7771,7 @@
           {
             "id": 21,
             "case_id": 21,
-            "at": 1794857553855,
+            "at": 1794859091802,
             "what": "Removed",
             "by": "by the bot",
             "case_line": "Case 21",
@@ -7535,7 +7782,7 @@
           {
             "id": 3,
             "case_id": 3,
-            "at": 1793557113855,
+            "at": 1793558651802,
             "what": "Timed out for 134 minutes",
             "by": "by kai",
             "case_line": "Case 3",
@@ -7549,11 +7796,11 @@
     {
       "name": "moderation_person",
       "args": {
-        "member": "1492970703861841932"
+        "member": "1492977154483290124"
       },
       "value": {
-        "account_at": 1776022353855,
-        "joined_at": 1791563553855,
+        "account_at": 1776023891803,
+        "joined_at": 1791565091802,
         "strikes": 1,
         "next": "10 minute timeout",
         "warn_line": "That will be strike 2. It sets off a 10 minute timeout.",
@@ -7569,7 +7816,7 @@
       "name": "moderation_cases",
       "args": {
         "limit": 10,
-        "member": "1492970703861841932",
+        "member": "1492977154483290124",
         "page": 1,
         "view": "member"
       },
@@ -7578,7 +7825,7 @@
           {
             "id": 33,
             "case_id": 33,
-            "at": 1795030354478,
+            "at": 1795031892626,
             "what": "Removed",
             "by": "by the bot",
             "case_line": "Case 33",
@@ -7588,7 +7835,7 @@
           {
             "id": 18,
             "case_id": 18,
-            "at": 1794680313855,
+            "at": 1794681851802,
             "what": "Warned",
             "by": "by kai",
             "case_line": "Case 18",
@@ -7599,7 +7846,7 @@
           {
             "id": 16,
             "case_id": 16,
-            "at": 1794598353855,
+            "at": 1794599891802,
             "what": "Timed out for 10 minutes",
             "by": "by Ada",
             "case_line": "Case 16",
@@ -7613,11 +7860,11 @@
     {
       "name": "moderation_person",
       "args": {
-        "member": "1500218461173841933"
+        "member": "1500224911795290125"
       },
       "value": {
-        "account_at": 1777750353855,
-        "joined_at": 1792427553855,
+        "account_at": 1777751891803,
+        "joined_at": 1792429091802,
         "strikes": 0,
         "next": "Only a strike",
         "warn_line": "That will be strike 1.",
@@ -7633,7 +7880,7 @@
       "name": "moderation_cases",
       "args": {
         "limit": 10,
-        "member": "1500218461173841933",
+        "member": "1500224911795290125",
         "page": 1,
         "view": "member"
       },
@@ -7642,7 +7889,7 @@
           {
             "id": 34,
             "case_id": 34,
-            "at": 1795030354526,
+            "at": 1795031892689,
             "what": "Unsure",
             "by": "by the bot",
             "case_line": "Case 34",
@@ -7652,7 +7899,7 @@
           {
             "id": 9,
             "case_id": 9,
-            "at": 1794073293855,
+            "at": 1794074831802,
             "what": "Removed",
             "by": "by the bot",
             "case_line": "Case 9",
@@ -7668,11 +7915,11 @@
     {
       "name": "moderation_person",
       "args": {
-        "member": "1518337854453841934"
+        "member": "1518344305075290126"
       },
       "value": {
-        "account_at": 1782070353855,
-        "joined_at": 1793291553855,
+        "account_at": 1782071891803,
+        "joined_at": 1793293091802,
         "strikes": 2,
         "next": "1 hour timeout",
         "warn_line": "That will be strike 3. It sets off a 1 hour timeout.",
@@ -7689,7 +7936,7 @@
       "name": "moderation_cases",
       "args": {
         "limit": 10,
-        "member": "1518337854453841934",
+        "member": "1518344305075290126",
         "page": 1,
         "view": "member"
       },
@@ -7698,7 +7945,7 @@
           {
             "id": 35,
             "case_id": 35,
-            "at": 1795030354569,
+            "at": 1795031892749,
             "what": "Removed and timed out",
             "by": "by the bot",
             "case_line": "Case 35",
@@ -7709,7 +7956,7 @@
           {
             "id": 13,
             "case_id": 13,
-            "at": 1794334713855,
+            "at": 1794336251802,
             "what": "Removed",
             "by": "by the bot",
             "case_line": "Case 13",
@@ -7755,7 +8002,7 @@
           {
             "id": 41,
             "case_id": 41,
-            "at": 1795030355276,
+            "at": 1795031893663,
             "what": "Banned",
             "by": "by Ada",
             "case_line": "Case 41",
@@ -7767,7 +8014,7 @@
           {
             "id": 39,
             "case_id": 39,
-            "at": 1795030355200,
+            "at": 1795031893563,
             "what": "Warned",
             "by": "by Ada",
             "case_line": "Case 39",
@@ -7782,11 +8029,11 @@
     {
       "name": "moderation_person",
       "args": {
-        "member": "1529209490421841935"
+        "member": "1529215941043290127"
       },
       "value": {
-        "account_at": 1784662353855,
-        "joined_at": 1793809953855,
+        "account_at": 1784663891803,
+        "joined_at": 1793811491802,
         "strikes": 1,
         "next": "10 minute timeout",
         "warn_line": "That will be strike 2. It sets off a 10 minute timeout.",
@@ -7802,7 +8049,7 @@
       "name": "moderation_cases",
       "args": {
         "limit": 10,
-        "member": "1529209490421841935",
+        "member": "1529215941043290127",
         "page": 1,
         "view": "member"
       },
@@ -7811,7 +8058,7 @@
           {
             "id": 12,
             "case_id": 12,
-            "at": 1794336933855,
+            "at": 1794338471802,
             "what": "Warned",
             "by": "by kai",
             "case_line": "Case 12",
@@ -7826,10 +8073,10 @@
     {
       "name": "moderation_person",
       "args": {
-        "member": "1568347379906641938"
+        "member": "1568353830528090130"
       },
       "value": {
-        "account_at": 1793993553855,
+        "account_at": 1793995091803,
         "strikes": 0,
         "next": "Only a strike",
         "warn_line": "That will be strike 1.",
@@ -7846,7 +8093,7 @@
       "name": "moderation_cases",
       "args": {
         "limit": 10,
-        "member": "1568347379906641938",
+        "member": "1568353830528090130",
         "page": 1,
         "view": "member"
       },
@@ -7855,7 +8102,7 @@
           {
             "id": 42,
             "case_id": 42,
-            "at": 1795030355470,
+            "at": 1795031893915,
             "what": "Banned for 1 week",
             "by": "by Ada",
             "case_line": "Case 42",
@@ -7873,7 +8120,7 @@
       },
       "value": {
         "account_at": 1491595973730,
-        "joined_at": 1751830353855,
+        "joined_at": 1751831891802,
         "strikes": 0,
         "next": "Only a strike",
         "warn_line": "That will be strike 1.",
@@ -7899,7 +8146,7 @@
           {
             "id": 40,
             "case_id": 40,
-            "at": 1795030355238,
+            "at": 1795031893613,
             "what": "Timed out for 1 hour",
             "by": "by Ada",
             "case_line": "Case 40",
@@ -7915,11 +8162,11 @@
     {
       "name": "moderation_person",
       "args": {
-        "member": "1572333649636884521"
+        "member": "1572340101269159977"
       },
       "value": {
-        "account_at": 1794943954620,
-        "joined_at": 1795030353855,
+        "account_at": 1794945492809,
+        "joined_at": 1795031891802,
         "strikes": 0,
         "next": "Only a strike",
         "warn_line": "That will be strike 1.",
@@ -7936,7 +8183,7 @@
       "name": "moderation_cases",
       "args": {
         "limit": 10,
-        "member": "1572333649636884521",
+        "member": "1572340101269159977",
         "page": 1,
         "view": "member"
       },
@@ -7945,7 +8192,7 @@
           {
             "id": 38,
             "case_id": 38,
-            "at": 1795030355123,
+            "at": 1795031893462,
             "what": "Removed and timed out",
             "by": "by the bot",
             "case_line": "Case 38",
@@ -7959,11 +8206,11 @@
     {
       "name": "moderation_person",
       "args": {
-        "member": "1572333649636884520"
+        "member": "1572340101269159976"
       },
       "value": {
-        "account_at": 1794943954620,
-        "joined_at": 1795030353855,
+        "account_at": 1794945492809,
+        "joined_at": 1795031891802,
         "strikes": 0,
         "next": "Only a strike",
         "warn_line": "That will be strike 1.",
@@ -7980,7 +8227,7 @@
       "name": "moderation_cases",
       "args": {
         "limit": 10,
-        "member": "1572333649636884520",
+        "member": "1572340101269159976",
         "page": 1,
         "view": "member"
       },
@@ -7989,7 +8236,7 @@
           {
             "id": 37,
             "case_id": 37,
-            "at": 1795030355081,
+            "at": 1795031893406,
             "what": "Removed and timed out",
             "by": "by the bot",
             "case_line": "Case 37",
@@ -8003,11 +8250,11 @@
     {
       "name": "moderation_person",
       "args": {
-        "member": "1572333649636884519"
+        "member": "1572340101269159975"
       },
       "value": {
-        "account_at": 1794943954620,
-        "joined_at": 1795030353855,
+        "account_at": 1794945492809,
+        "joined_at": 1795031891802,
         "strikes": 0,
         "next": "Only a strike",
         "warn_line": "That will be strike 1.",
@@ -8024,7 +8271,7 @@
       "name": "moderation_cases",
       "args": {
         "limit": 10,
-        "member": "1572333649636884519",
+        "member": "1572340101269159975",
         "page": 1,
         "view": "member"
       },
@@ -8033,7 +8280,7 @@
           {
             "id": 36,
             "case_id": 36,
-            "at": 1795030355038,
+            "at": 1795031893351,
             "what": "Removed and timed out",
             "by": "by the bot",
             "case_line": "Case 36",
@@ -8298,7 +8545,7 @@
         "why_line": "The AI was 80% sure. It removes a message on its own when it's 90% sure.",
         "channel_id": "200000000000000032",
         "channel_name": "memes",
-        "message_id": "1572696037108219941"
+        "message_id": "1572702488631443493"
       }
     },
     {
@@ -8406,7 +8653,7 @@
         "why_line": "The AI was 92% sure, after reading the 2 messages before it.",
         "channel_id": "200000000000000001",
         "channel_name": "general",
-        "message_id": "1572696036298719265"
+        "message_id": "1572702487532535841"
       }
     },
     {
@@ -8461,7 +8708,7 @@
         "why_line": "The AI was 83% sure. It removes a message on its own when it's 90% sure.",
         "channel_id": "200000000000000031",
         "channel_name": "trading",
-        "message_id": "1572696035891871775"
+        "message_id": "1572702486983082015"
       }
     },
     {
@@ -8516,7 +8763,7 @@
         "why_line": "The AI was 82% sure. It removes a message on its own when it's 90% sure.",
         "channel_id": "200000000000000032",
         "channel_name": "memes",
-        "message_id": "1572696035480829981"
+        "message_id": "1572702486425239581"
       }
     },
     {
@@ -8543,7 +8790,7 @@
         "why_line": "The AI was 95% sure.",
         "channel_id": "200000000000000033",
         "channel_name": "help",
-        "message_id": "1572696035296280604"
+        "message_id": "1572702486173581340"
       }
     },
     {
@@ -8596,7 +8843,7 @@
         "why_line": "The AI was 97% sure.",
         "channel_id": "200000000000000034",
         "channel_name": "introductions",
-        "report_line": "If it's real, report their account to Discord: open their profile, press ⋯ and Report. The message is gone, so give Discord their user ID (1561824398325841929) and what it said. How to report: dis.gd/report.",
+        "report_line": "If it's real, report their account to Discord: open their profile, press ⋯ and Report. The message is gone, so give Discord their user ID (1561830848947290121) and what it said. How to report: dis.gd/report.",
         "undo_line": "Their timeout is lifted, unless it was changed since. kato gets a DM that says sorry.",
         "undo_cases": 1
       }
@@ -9047,7 +9294,7 @@
         "why_line": "The AI was 84% sure. It removes a message on its own when it's 90% sure.",
         "channel_id": "200000000000000001",
         "channel_name": "general",
-        "message_id": "1572696034528722966"
+        "message_id": "1572702485225668630"
       }
     },
     {
@@ -9116,7 +9363,7 @@
     {
       "method": "moderation_act",
       "args": {
-        "member": "1529209490421841935",
+        "member": "1529215941043290127",
         "note": "Keeps spoiling the new episode",
         "what": "note"
       },
@@ -9125,7 +9372,7 @@
     {
       "method": "moderation_act",
       "args": {
-        "member": "1384254344181841925",
+        "member": "1384260794803290117",
         "reason": "Free-Nitro links again",
         "what": "warn"
       },
