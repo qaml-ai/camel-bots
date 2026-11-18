@@ -355,6 +355,8 @@ function emptyOf(key: Key): unknown {
 }
 
 const same = (a: unknown, b: unknown) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
+/** The setting kinds whose ids must be this server's (core.checkSettingIn). */
+const PICKED: ReadonlyArray<string> = ["channel", "channels", "role", "roles"];
 
 /**
  * What a form opened with (`was`: its part of the admin answer's `was`, which its Fields' defaults come from), or a
@@ -377,9 +379,11 @@ function opened(core: LevelingCore, key: Key, value: unknown): unknown {
  * A settings form saved, as /settings saves: each value checked by /settings' checks (core.checkSetting), then only the
  * ones the person changed: a value that differs from what the form opened with (`was`), so a tab opened before a
  * change in /settings or another tab never puts an old value back. Of those, one that differs from what is stored now
- * is saved with core.setSetting, then the module's settingsChanged with those keys. Every channel and role comes from
- * a picker, whose ids camel checks are this server's (and of the Field's channel kinds) before the method runs, so no
- * Discord read is needed here. The switches send the one value they turn to, and no `was`: Level-up messages its
+ * is saved with core.setSetting, a channel or role first checked as this server's (core.checkSettingIn: one read of
+ * the channels or roles for each such setting that changed), then the module's settingsChanged with those keys. The
+ * page's pickers check their ids too, but only where this bot's page offers the method, and a bot can have the method
+ * without the page (an update never adds one), so a call can name another server's channel. The switches send the
+ * one value they turn to, and no `was`: Level-up messages its
  * `announce`, the reward roles one `replace` (on keeps only the highest reward role). Or Check reward roles: /settings'
  * Recheck.
  */
@@ -408,7 +412,14 @@ async function saveSettings(args: Args, who: PageCaller, ctx: Ctx, core: Levelin
     if (was && same(shape.value, opened(core, key, was[key]))) continue;
     touched = true;
     if (same(shape.value, now[key])) continue;
-    values.set(key, shape.value);
+    // checkSettingIn: a channel or role must be this server's (one read of its channels or roles); the rest as /settings.
+    if (!PICKED.includes(SETTINGS[key].kind)) {
+      values.set(key, shape.value);
+      continue;
+    }
+    const checked = await core.checkSettingIn(guild, key, shape.value);
+    if (!checked.ok) who.refuse(checked.words);
+    values.set(key, checked.value);
   }
   for (const [key, value] of values) await core.setSetting(guild, key, value as never);
   const changed = [...values.keys()];

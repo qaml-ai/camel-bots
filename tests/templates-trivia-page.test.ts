@@ -249,7 +249,8 @@ test("A stuck round shows as ended and an old round or one that ended before the
     [CHANNELS.general, "Ended", "default", "This round stopped because I was away for a bit. Points so far are kept."]);
   rig.exec("delete from trivia_rounds where guild_id = ? and channel_id not in (?, ?)", GUILD, CHANNELS.general, CHANNELS.old);
   rig.exec("update trivia_rounds set state = 'done', n = 0, asked_at = 0 where guild_id = ? and channel_id = ?", GUILD, CHANNELS.general);
-  assert.deepEqual(await read(rig, "board", { view: "rounds" }), { rows: [], total: 0, empty_line: "No rounds from the last 7 days." });
+  // No round to list: nobody is asked about, so it is the line anyone reads (templates-trivia-page-who.test.ts).
+  assert.deepEqual(await read(rig, "board", { view: "rounds" }), { rows: [], total: 0, empty_line: "No rounds to show yet." });
 });
 
 const shortDate = (date: string) => new Date(`${date}T12:00:00Z`).toLocaleDateString("en-US", { timeZone: "UTC", month: "short", day: "numeric" });

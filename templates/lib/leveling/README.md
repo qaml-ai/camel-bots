@@ -134,17 +134,20 @@ plain words with names, never mentions):
   bot's, no staff powers, not a staff or Verified role, not another level's). A row's Change on a reward removed since is
   refused, never made again.
 - `leveling_settings` (Manage Server): `what` (earning, messages, announce, rewards) saves that form's or switch's
-  settings only:
-  each value through `core.checkSetting` (/settings' own checks; least XP above most is allowed, as there). A form also
-  sends `was`, what it opened with (its part of `leveling_admin`'s `was`; without it, or with another form's key, the
-  call is refused in the page's reload words): a setting whose value is as the form opened with it is never saved or
-  checked, even where it moved since, so a tab opened before a change in /settings or another tab never puts an old
-  value back ("Nothing changed." when none differs). Of the rest, one that differs from what is stored now goes
-  through `core.setSetting`, then `settingsChanged` (a new reward mode walks). Every channel and role comes from a
-  picker, whose ids camel checks are this server's before the method runs, so a save asks Discord nothing. An emptied
+  settings only: each value through `core.checkSetting` (/settings' own checks; least XP above most is allowed, as
+  there). A form also sends `was`, what it opened with (its part of `leveling_admin`'s `was`; without it, or with
+  another form's key, the call is refused in the page's reload words): a setting whose value is as the form opened
+  with it is never saved or checked, even where it moved since, so a tab opened before a change in /settings or
+  another tab never puts an old value back ("Nothing changed." when none differs). Of the rest, one that differs from
+  what is stored now goes through `core.setSetting`, a channel or role first through `core.checkSettingIn` (this
+  server's, a channel the bot can see and of the setting's kinds: one read of the channels or roles for each such
+  setting that changed, none for one left as it is), then `settingsChanged` (a new reward mode walks). The page's
+  pickers check their ids too, but only where this bot's page offers the method: a bot can have the method without the
+  page (an update never adds one), so the method checks every call itself. Keep each picker Field's `channelTypes` the
+  setting's kinds or fewer (`leveling_channel` and `leveling_ignoredChannels`: text and announcement). An emptied
   field is the setting's default (an emptied channel is "where they leveled up"). The switches send the one value they
-  turn to, without `was`: `announce`, and `replace` for the reward mode (true is "replace", false "stack").
-  `recheck` is /settings' Recheck for Reward roles. Bot-wide settings aren't on the page.
+  turn to, without `was`: `announce`, and `replace` for the reward mode (true is "replace", false "stack"). `recheck`
+  is /settings' Recheck for Reward roles. Bot-wide settings aren't on the page.
 
 Leveling sends no DMs, kicks or bans, on the cards or the page: level-up messages go to a channel through `core.post`,
 so Camel's app limits on DMs (docs/operations/camel-app-rules.md) never apply to it.

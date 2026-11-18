@@ -5,14 +5,15 @@ import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
 import { camelRuleMessage } from "../src/discord/camel-app-rules.ts";
 import { AppDmsStopped } from "../src/discord/dm-stops.ts";
+import { RecordingDiscordHost } from "../src/app/preview.ts";
 import { V8Exec, v8ExecBinary } from "../src/runtime/index.ts";
 import { jsonValueProblem } from "../src/shared/bot-ui.ts";
 import { assembleTemplate } from "../src/templates/assemble.ts";
 import { PAGE } from "../templates/lib/giveaways/config.ts";
 import { SETTINGS } from "../templates/lib/giveaways/settings.ts";
 import type { Giveaway, Winner } from "../templates/lib/giveaways/store.ts";
-import { components, TemplateRig, textOf, type PageAs, type Run } from "./template-harness.ts";
-import { ADA, BO, CY, CHANNELS, DAY, GUILD, P, ROLES, fireUntil, seed, setSettings, type Person } from "./templates-giveaways-page-seed.ts";
+import { components, IDS, TemplateRig, textOf, type PageAs, type Run } from "./template-harness.ts";
+import { ADA, BO, CY, CHANNELS, DAY, GUILD, P, ROLES, ROLE_NAMES, fireUntil, seed, setSettings, type Person } from "./templates-giveaways-page-seed.ts";
 
 const skip = !existsSync(v8ExecBinary()) && !process.env.CI && "v8-exec is not built (npm run build:v8-exec)";
 const pool = new V8Exec({ prespawn: skip ? 0 : 1 });
@@ -353,32 +354,61 @@ test("Settings refuses an invalid bonus or a hidden role without writing and res
   }
 });
 
-test("Settings saves a changed channel or role from its picker with no read of the server, and refuses only what /settings refuses", options, async t => {
+/**
+ * The seed's server as core.checkSettingIn reads it, for the length of `run` (the test server lists no channels and
+ * has none of the seed's roles): the seed's text channels and the voice channel Lounge, and the seed's roles by
+ * getRole (giveaways has no `roles`, so listRoles is refused and each new role is read alone). Put back after.
+ */
+async function withServer<T>(run: () => Promise<T>): Promise<T> {
+  const host = RecordingDiscordHost.prototype;
+  const { listChannels, getRole } = host;
+  host.listChannels = async function (guild) {
+    if (guild !== GUILD) return listChannels.call(this, guild);
+    const listed = [...Object.values(CHANNELS).map(id => [id, "text"] as const), [IDS.lounge, "voice"] as const];
+    return listed.map(([id, type], position) => ({ id, guild: GUILD, name: `c${position}`, type, topic: null, category: null, slowmode: 0, nsfw: false, position, overwrites: [] }));
+  };
+  host.getRole = async function (guild, role) {
+    const named = guild === GUILD ? ROLE_NAMES[role] : undefined;
+    return named ? { id: role, name: named.name, mentionable: false } : getRole.call(this, guild, role);
+  };
+  try { return await run(); } finally { Object.assign(host, { listChannels, getRole }); }
+}
+
+test("Settings checks a channel or role that changes as this server's, sent without the page's picker: another server's channel, a voice channel or a role not the server's is refused and saves nothing; the server's own saves after one read each", options, async t => {
   const page = (await busyServer(t)).rig;
-  const before = settings(page), { was } = await loadedForm(page);
-  const kept = { giveaways_channel: CHANNELS.giveaways, giveaways_log_channel: CHANNELS.log, giveaways_blocked_roles: [ROLES.muted], giveaways_bonus_roles: [ROLES.booster] };
-  const serverReads = (run: Run) => run.calls.filter(call => ["listChannels", "listRoles", "getChannel", "getRole"].includes(call.method));
-  // The same channels and roles as saved: nothing to save.
-  const same = await save(page, kept, was);
-  done(same, "Nothing changed.");
-  assert.deepEqual(serverReads(same), []);
-  // Each is a picker Field, which the page checks before the method runs (another server's channel, a channel of
-  // another kind, a role not the server's: the page test's picker test). The rig sends args straight to the method,
-  // so here the method's own check shows: the setting's shape, in /settings' words.
-  for (const [change, words] of [
-    [{ giveaways_channel: "not-a-channel" }, "Giveaway channel takes a channel, or none."],
-    [{ giveaways_bonus_roles: [ROLES.booster, "@Booster"] }, "Roles with extra entries takes up to 10 roles."],
-  ] as const) {
-    const run = await save(page, { ...kept, ...change }, was);
-    refused(run, words);
-    assert.deepEqual(serverReads(run), []);
-    assert.deepEqual(settings(page), before);
-  }
-  // A channel and a role list that change: saved, with no read of the server's channels or roles.
-  const moved = await save(page, { ...kept, giveaways_channel: CHANNELS.events, giveaways_bonus_roles: [ROLES.booster, ROLES.level] }, was);
-  done(moved, "Saved: Giveaway channel and Roles with extra entries.");
-  assert.deepEqual(serverReads(moved), []);
-  assert.deepEqual(settings(page), { ...before, channel: CHANNELS.events, bonusRoles: [ROLES.booster, ROLES.level] });
+  await withServer(async () => {
+    const before = settings(page), { was } = await loadedForm(page);
+    const kept = { giveaways_channel: CHANNELS.giveaways, giveaways_log_channel: CHANNELS.log, giveaways_blocked_roles: [ROLES.muted], giveaways_bonus_roles: [ROLES.booster] };
+    const serverReads = (run: Run) => run.calls.filter(call => ["listChannels", "listRoles", "getChannel", "getRole"].includes(call.method)).map(call => call.method);
+    // The same channels and roles as saved: nothing to check, so no read of the server.
+    const same = await save(page, kept, was);
+    done(same, "Nothing changed.");
+    assert.deepEqual(serverReads(same), []);
+    // rig.pageAs runs the method as any call would, without the page API's picker check (the page test's picker test):
+    // a bot can have this method without the page. Each no is /settings' words, and saves nothing.
+    for (const [change, words, reads] of [
+      // Not listed, so read on its own: getChannel needs `channels`, which giveaways hasn't, so another server's is a no.
+      [{ giveaways_channel: IDS.otherGeneral }, "Giveaway channel takes a channel of this server that the bot can see (text or announcement), or none.", ["listChannels", "getChannel"]],
+      // Listed, of a kind the setting doesn't take.
+      [{ giveaways_log_channel: IDS.lounge }, "Staff log takes a channel of this server that the bot can see (text), or none.", ["listChannels"]],
+      // The booster role is saved already, so only the new one is read.
+      [{ giveaways_bonus_roles: [ROLES.booster, "400000000000000099"] }, "Roles with extra entries takes up to 10 roles of this server.", ["listRoles", "getRole"]],
+      // @everyone (the server's id), with no read.
+      [{ giveaways_blocked_roles: [ROLES.muted, GUILD] }, "Roles that can't enter takes up to 10 roles of this server.", []],
+      // Not an id at all: the shape's own words, with no read.
+      [{ giveaways_channel: "not-a-channel" }, "Giveaway channel takes a channel, or none.", []],
+    ] as const) {
+      const run = await save(page, { ...kept, ...change }, was);
+      refused(run, words);
+      assert.deepEqual(serverReads(run), reads, words);
+      assert.deepEqual(settings(page), before);
+    }
+    // A channel and a role list of this server that change: one read of its channels, and the new role read alone.
+    const moved = await save(page, { ...kept, giveaways_channel: CHANNELS.events, giveaways_bonus_roles: [ROLES.booster, ROLES.level] }, was);
+    done(moved, "Saved: Giveaway channel and Roles with extra entries.");
+    assert.deepEqual(serverReads(moved), ["listChannels", "listRoles", "getRole"]);
+    assert.deepEqual(settings(page), { ...before, channel: CHANNELS.events, bonusRoles: [ROLES.booster, ROLES.level] });
+  });
 });
 
 test("Settings from a tab opened before a /settings change saves only what that tab changed, and keeps the newer setting", options, async t => {

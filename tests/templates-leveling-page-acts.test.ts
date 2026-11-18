@@ -5,6 +5,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { IDS, lastMessage, TemplateRig, textOf, type Run } from "./template-harness.ts";
+import { RecordingDiscordHost } from "../src/app/preview.ts";
 import { ABSENT, act, BOTS, openedWith, plainWords, refused, rigWith, roleCalls, ROLES, save, skip, stateOf } from "./templates-leveling-page-rig.ts";
 import { PAGE, TEXT, WALK_ROLES_A_RUN, MAX_REWARDS } from "../templates/lib/leveling/config.ts";
 import { resetWords } from "../templates/lib/leveling/admin.ts";
@@ -240,10 +241,23 @@ test("Check reward roles does what /settings' Recheck does: the problem cleared,
 
 const setOf = (rig: TemplateRig) => JSON.parse(rig.query<{ value: string }>("select value from core_settings where guild = ? and module = 'leveling'", A)[0]?.value ?? "{}");
 
-/** Discord reads a settings save made: none, as camel checks a picker's ids before the method runs. */
+/** The Discord reads a settings save made: core.checkSettingIn's, for a channel or role setting that changed. */
 const settingReads = (run: Run) => run.calls.filter(call => ["listChannels", "getChannel", "listRoles", "getRole"].includes(call.method)).map(call => call.method);
 
-test("each settings form saves as /settings does: the same values, the module's settingsChanged (a new reward mode walks), Nothing changed when nothing did", options, async () => {
+/**
+ * The test server's channels, as core.checkSettingIn reads them (the test server lists none by itself): three text
+ * channels and the voice channel Lounge, in whichever server is asked. Put back after.
+ */
+async function withChannels<T>(run: () => Promise<T>): Promise<T> {
+  const listChannels = RecordingDiscordHost.prototype.listChannels;
+  RecordingDiscordHost.prototype.listChannels = async function (guild) {
+    return ([[IDS.general, "text"], [IDS.levels, "text"], [IDS.spam, "text"], [IDS.lounge, "voice"]] as const).map(([id, type], position) =>
+      ({ id, guild: String(guild ?? A), name: `c${position}`, type, topic: null, category: null, slowmode: 0, nsfw: false, position, overwrites: [] }));
+  };
+  try { return await run(); } finally { RecordingDiscordHost.prototype.listChannels = listChannels; }
+}
+
+test("each settings form saves as /settings does: the same values, the module's settingsChanged (a new reward mode walks), Nothing changed when nothing did", options, () => withChannels(async () => {
   const [card, page] = await twins();
   // /settings: one setting a click or a form.
   ok(await card.click("core:s:ask:leveling:xpMin", { modal: "core:s:ask:leveling:xpMin", fields: { value: "40" } }));
@@ -274,13 +288,47 @@ test("each settings form saves as /settings does: the same values, the module's 
   assert.equal(walkOf(page), walk);
   // Another form's field is never taken.
   refused(await page.pageAs("owner", "method", "leveling_settings", { what: "rewards", replace: false, xpMin: 5 }), PAGE.reload);
-  // A picked channel is saved with no Discord read: camel checks a picker's ids are this server's before the method runs.
+  // A channel of the server that changes: one read of its channels (core.checkSettingIn).
   const picked = await act(page, "settings", { what: "messages", was: await openedWith(page, "messages"), announceLevels: "five", leveling_channel: IDS.general });
   assert.equal(picked.done, PAGE.saved);
-  assert.deepEqual([setOf(page).channel, settingReads(picked.run)], [IDS.general, []]);
-});
+  assert.deepEqual([setOf(page).channel, settingReads(picked.run)], [IDS.general, ["listChannels"]]);
+}));
 
-test("a form from a tab opened before a /settings change saves only what was changed in it: the settings changed since keep their new values, and no channel or role is asked of Discord", options, async () => {
+test("a settings call that doesn't come from the page's pickers is checked by the method: another server's channel, a voice channel or another server's role is refused and saves nothing; the server's own saves after one read", options, () => withChannels(async () => {
+  const rig = await twin();
+  // rig.pageAs runs the method as a call would, without the page API's picker check.
+  const messages = async (channel: string) => rig.pageAs("owner", "method", "leveling_settings", {
+    what: "messages", was: await openedWith(rig, "messages"), announceLevels: "five", message: TEXT.settings.messageDefault, leveling_channel: channel,
+  });
+  const earning = async (fields: Record<string, unknown>) => {
+    const was = await openedWith(rig, "earning");
+    return rig.pageAs("owner", "method", "leveling_settings", {
+      what: "earning", was, xpMin: was.xpMin, xpMax: was.xpMax, leveling_cooldown: was.cooldown, leveling_bonusRoles: was.bonusRoles,
+      bonusMultiplier: was.bonusMultiplier, leveling_ignoredChannels: was.ignoredChannels, leveling_ignoredRoles: was.ignoredRoles, ...fields,
+    });
+  };
+  const before = stateOf(rig);
+  const channel = `${TEXT.settings.channel} takes a channel of this server that the bot can see (text or announcement), or none.`;
+  for (const [run, words, reads] of [
+    // Not listed, so read on its own: another server's (getChannel needs `channels`, which leveling hasn't: a no).
+    [await messages(IDS.otherGeneral), channel, ["listChannels", "getChannel"]],
+    // Listed, of a kind the setting doesn't take.
+    [await messages(IDS.lounge), channel, ["listChannels"]],
+    [await earning({ leveling_ignoredChannels: [IDS.spam, IDS.otherGeneral] }),
+      `${TEXT.settings.ignoredChannels} takes up to 25 channels of this server that the bot can see (text or announcement).`, ["listChannels", "getChannel"]],
+    [await earning({ leveling_bonusRoles: [ROLES.silver.id, "400000000000000099"] }), `${TEXT.settings.bonusRoles} takes up to 25 roles of this server.`, ["listRoles"]],
+  ] as const) {
+    refused(run, words);
+    assert.deepEqual(settingReads(run), reads, words);
+    assert.equal(stateOf(rig), before, "nothing saved");
+  }
+  // The server's own text channel: saved after one read of its channels.
+  const saved = await messages(IDS.levels);
+  assert.deepEqual([saved.outcome.ok, settingReads(saved)], [true, ["listChannels"]], saved.outcome.error);
+  assert.deepEqual([setOf(rig).channel, setOf(rig).announceLevels], [IDS.levels, "five"]);
+}));
+
+test("a form from a tab opened before a /settings change saves only what was changed in it: the settings changed since keep their new values, and only a changed channel or role is asked of Discord", options, async () => {
   const rig = await twin();
   // Bo's tab opens with the defaults; then Ada changes the no-XP channels, the bonus roles and the level-up channel in /settings.
   const earning = await openedWith(rig, "earning"), messages = await openedWith(rig, "messages");
@@ -303,10 +351,10 @@ test("a form from a tab opened before a /settings change saves only what was cha
   // The level-up form opened with no channel: changing only which levels get a message keeps Ada's channel.
   assert.equal((await act(rig, "settings", { what: "messages", was: messages, announceLevels: "five", message: messages.message })).done, PAGE.saved);
   assert.deepEqual([setOf(rig).channel, setOf(rig).announceLevels], [IDS.levels, "five"]);
-  // A changed role comes from the picker, which camel checked: saved with no read of the roles.
+  // A changed role is checked as this server's: one read of the roles.
   const roles = await act(rig, "settings", { ...form(earning.xpMin), leveling_ignoredRoles: [ROLES.green.id] });
   assert.equal(roles.done, PAGE.saved);
-  assert.deepEqual(settingReads(roles.run), []);
+  assert.deepEqual(settingReads(roles.run), ["listRoles"]);
   assert.deepEqual(setOf(rig).ignoredRoles, [ROLES.green.id]);
 });
 

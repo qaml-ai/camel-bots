@@ -45,7 +45,7 @@ const REAL_MONEY = {
  */
 export async function realMoney(h: Here, name: string, description: string): Promise<{ money: boolean; capped: boolean }> {
   const text = `${name}\n${description}`;
-  if (!(await takeAi(h.ctx, h.guild, h.day))) return { money: REAL_MONEY_WORDS.test(text), capped: true };
+  if (!(await takeAi(h.ctx, h.guild, h.now))) return { money: REAL_MONEY_WORDS.test(text), capped: true };
   try {
     return { money: (await h.ctx.decide({ state: text, questions: { money: REAL_MONEY } })).answers.money.noul > REAL_MONEY_LINE, capped: false };
   } catch (error) {
@@ -220,6 +220,25 @@ export async function buyClick(h: Here, user: string, itemId: number): Promise<L
 /** A role Discord refused to give (permissions, role order): the purchase is undone. */
 class RoleRefused extends Error {}
 
+/** How long a role Discord refused to give is answered from its mark, without asking Discord again. */
+export const REFUSED_MS = 10 * 60_000;
+const refusedKey = (guild: string, role: string) => `economy:refused:${guild}:${role}`;
+
+/**
+ * Whether Discord refused to give `role` in this server in the last 10 minutes (buyItem's mark, in kv under
+ * `economy:refused:<guild>:<role>`, the time it refused): a buy of an item with that role is then answered as that
+ * refusal was, before any charge and without asking Discord, so several members pressing Buy ask Discord once.
+ */
+export async function refusedLately(h: Here, role: string): Promise<boolean> {
+  const at = await h.ctx.kv.get<number>(refusedKey(h.guild, role));
+  return typeof at === "number" && h.now - at < REFUSED_MS;
+}
+
+/** Staff set an item's role again (picked, or the item saved with it): the next buy asks Discord again. */
+export async function forgetRefused(h: Here, role: string): Promise<void> {
+  await h.ctx.kv.delete(refusedKey(h.guild, role));
+}
+
 /** What a purchase did: bought (the role's end, whether a queued grant still has to give it), or why not. */
 export type Bought =
   | { ok: true; item: Item; left: number; until: number | null; onItsWay: boolean }
@@ -229,12 +248,15 @@ export type Bought =
 /**
  * Buy `seen.item` for `user` at the price they saw: checked again as it is now, charged only that price, then the role.
  * The card's confirm and the page's Buy both buy through this. `p`: what the page already read of them for this item
- * (shopper), so nothing is read twice. A role Discord refuses undoes the charge, the stock and the item together.
+ * (shopper), so nothing is read twice. A role Discord refuses undoes the charge, the stock and the item together, and
+ * is marked (refusedLately): for 10 minutes, or until staff set the item's role again, a buy of an item with that role
+ * gets the same answer before anything is read or charged.
  */
 export async function buyItem(h: Here, user: { id: string; name: string }, seen: { item: number; price: number }, p?: Shopper): Promise<Bought> {
   const item = await getItem(h.ctx, h.guild, seen.item);
   if (!item || item.deleted || item.hidden) return { ok: false, why: "missing" };
   if (item.price !== seen.price) return { ok: false, why: "price", price: item.price };
+  if (item.role_id && await refusedLately(h, item.role_id)) return { ok: false, why: "role", item };
   const them = p ?? await shopper(h, user.id, [item]);
   const no = whyNotBuy(item, them);
   if (no) return { ok: false, why: "cannot", no, balance: them.w.balance };
@@ -252,6 +274,7 @@ export async function buyItem(h: Here, user: { id: string; name: string }, seen:
   } catch (error) {
     if (!(error instanceof RoleRefused)) throw error;
     await h.core.problem(h.guild, "shop-roles", `I can't give ${roleName(item.role_id!, item.role_name)}. My role must be above it, and I need Manage Roles.`);
+    await h.ctx.kv.set(refusedKey(h.guild, item.role_id!), h.now);
     return { ok: false, why: "role", item };
   }
   await log(h, `🛒 ${safe(user.name)} bought ${safe(item.name)} for ${money(h, item.price)}.`);

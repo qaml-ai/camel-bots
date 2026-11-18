@@ -156,9 +156,9 @@ Data (read-only, `guild_id = ?` first; a field that doesn't apply is left out, n
 Methods. Done answers `{ done }`, the words shown after the press; a refusal is one sentence saying what to do next.
 
 - `economy_item` (`needs: []`, for the presser alone): `item`, `what` (buy, use), `price` (what the confirm showed).
-  Discord's Buy and Use it. Free checks first, from this server's rows: 3 seconds since the presser's last press on the
-  page (`BUY_GAP_MS`, core's `item` cooldown, taken first and kept by every answer but a refusal), the item still for
-  sale at that price, frozen coins, stock, the each-member limit, the balance; then a member Discord timed out is
+  Discord's Buy and Use it. Free checks first, from this server's rows: 3 seconds since the presser's last press on
+  the page (`BUY_GAP_MS`, core's `item` cooldown, taken first and kept by every answer but a refusal), the item still
+  for sale at that price, frozen coins, stock, the each-member limit, the balance; then a member Discord timed out is
   refused (camel's member read, already made). Then `shopper` (the server's roles, the one Discord read, for an item
   that gives one) and the card's `buyItem`, which checks it all again with every shop-role check of the card (staff
   powers, one of the bot's staff roles, a role above a buyer with staff powers, a deleted role) before the charge. Use
@@ -166,7 +166,15 @@ Methods. Done answers `{ done }`, the words shown after the press; a refusal is 
   refuses after those checks is answered with done words, never refused, as the cards answer it: a role it won't give
   (not charged, and the `shop-roles` problem stays for /settings), and a request post it won't take (the item stays;
   core.post keeps its count and stops after three, and staff are told only where it kept the problem). A refusal would
-  undo the gap, the problem and that count, so the next press would ask Discord again at once.
+  undo the gap, the problem and that count, so the next press would ask Discord again at once. A role Discord won't
+  give is also marked in kv (`economy:refused:<guild>:<role>`, the time, in `buyItem`, so the card's confirm shares
+  it): for 10 minutes (`REFUSED_MS`), a buy of an item with that role gets the same done words before the server's
+  roles are read and before any charge, so several members pressing Buy ask Discord once. Staff setting an item's role
+  again (the card's picker, or the page's item form) clears the mark. Every other no found once the server's roles
+  were read for a role item (a deleted role, staff powers, a staff role, a role above a buyer with staff powers, one
+  the buyer has, or a role the item is only for) is answered with done words too, nothing charged: "Not for sale right
+  now." for what only staff can fix (staff see why in the item's window and in /settings), the buyer's own reason for
+  the rest. The gap then holds the next press.
 - `economy_change` (Manage Server): `member`, `what` (give, take, set, reset, freeze, unfreeze, undo), `amount`,
   `reason`, `undo`. `/coins change` and its Undo, through `changeCoins` and `undoChange`: never a bot or the server's
   owner, only a member below the presser (`core.mayActOn`), their own coins only with Staff can change their own coins
@@ -191,10 +199,12 @@ Methods. Done answers `{ done }`, the words shown after the press; a refusal is 
   without it is refused, and the schema keeps it to the shown settings' Field names). Only a value that differs from
   `was` is checked and saved, so a form left open in another tab never puts back what someone changed since in
   `/settings` or on the page; "Nothing changed." when none differs. What `/settings` does with each: `core.checkSetting`
-  (and the money's name and emoji as `/coins manage` checks them), then `core.setSetting`. Every channel comes from a
-  picker Field (`economy_logChannel`, `economy_requestChannel`, `economy_noCoinChannels`, `economy_casinoChannels`),
-  whose value the page API checks on every call (this server's, of the Field's `channelTypes`, which are the
-  setting's), so a save reads nothing from Discord. Economy has no `settingsChanged`. The boost and the done-once
+  (and the money's name and emoji as `/coins manage` checks them; a channel with `core.checkSettingIn`, one read that
+  it is this server's and of the setting's kind, for each channel setting that changed), then `core.setSetting`. The
+  picker Fields (`economy_logChannel`, `economy_requestChannel`, `economy_noCoinChannels`, `economy_casinoChannels`)
+  check their ids too, but only where this bot's page offers the method: a bot can have the method without the page
+  (an update never adds one), so the method checks every call itself. Keep each Field's `channelTypes` the setting's
+  kinds or fewer (the log and request channels: text). Economy has no `settingsChanged`. The boost and the done-once
   flags aren't settable here.
 
 Economy sends no DMs, here or in Discord, and kicks or bans no one: every message goes to a channel (`core.post`) or

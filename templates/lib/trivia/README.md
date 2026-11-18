@@ -62,12 +62,15 @@ read everything in servers the bot reached without a public link.
 What it asks Discord: nothing, except the Rounds tab (one read of the viewer's permissions in the newest round's
 channel, which also says whether they manage the server: a manager then sees every channel's rounds; anyone else, one
 more for the second channel, so two reads at most however many channels played, and one member reloading the page
-can't fill the bot's Discord actions; with no round to list, nothing) and Change points (one read of the member). A
-settings save asks nothing: both channel settings come from pickers, whose ids camel checks are this server's before
-the method runs. Rounds in further channels aren't
-listed for members. On Rounds, a read that fails hides that channel's round; where both fail, the tab lists nothing
-and says the bot can't check. In a server that added the bot by its public link without allowing roles, those reads
-are refused before they reach Discord: camel's word on a manager then shows them everything, and a member nothing.
+can't fill the bot's Discord actions; with no round to list, nothing), Change points (one read of the member) and a
+settings save that picks a new channel (one read of the server's channels for each channel setting it changes). Rounds
+in further channels aren't listed for members. On Rounds, a read that fails hides that channel's round. Anyone but a
+manager whose list is empty reads one line, "No rounds to show yet.", whatever the reason (no round, rounds only in
+channels they can't see, reads that failed), so it never says that rounds ran where they can't look. With no round at
+all, everyone reads it (who manages the server isn't known without a read); a manager's empty list otherwise says
+there were none in the last 7 days. In a server that added the bot by its public link without allowing roles, those
+reads are refused before they reach Discord: camel's word on a manager then shows them everything, and a member
+nothing.
 
 - **Leaderboard**: the board for this week, this month, all time or last week, paged with search; a row opens the
   player's window (their name, place and points, from the row alone; a manager's Change points); Change someone's
@@ -111,13 +114,18 @@ Methods (`{ done }`, the words to show after the press; a refusal is `who.refuse
   `trivia_dailyChannel`), `daily` (on, off), and `was`: what the form or switch opened with (`trivia_admin`'s
   `settings`; a call without it is refused in the page's reload words). What /settings does: each value through
   `core.checkSetting`; a key whose value is as the form opened with it is never saved, even where the setting moved
-  since (a tab opened before a change in /settings or another tab never puts an old value back, and the daily
-  question turned off elsewhere stays off when an old tab changes only the hour); "Nothing changed." when no key
-  differs from `was`. Of the rest, a value that differs from what is stored now is saved through `core.setSetting`
-  (a channel came from a picker, which camel checked), then the module's own `settingsChanged` (one function for both). A change of
-  where daily questions come from, or of the topic, writes a batch on the topic now and counts it as one of the day's
-  AI rounds; with none left it saves and writes nothing now (the topic's questions come after the next question of the
-  day posts), so saving the topic again and again can't spend the bot's AI.
+  since (a tab opened before a change in /settings or another tab never puts an old value back, and the daily question
+  turned off elsewhere stays off when an old tab changes only the hour); "Nothing changed." when no key differs from
+  `was`. Of the rest, a value that differs from what is stored now is saved: a channel first through
+  `core.checkSettingIn` (it must be this server's, one the bot can see, of the setting's kinds, as /settings' pickers
+  only offer those; every check comes before the first write, so a refused form saves nothing), then
+  `core.setSetting`, then the module's own `settingsChanged` (one function for both). The page's channel pickers check
+  their ids too, but only where this bot's page offers the method: a bot can have the method without the page (an
+  update never adds one), so the method checks every call itself. Keep each picker Field's `channelTypes` the
+  setting's kinds or fewer (`trivia_dailyChannel`: text and announcement). A change of where daily questions come
+  from, or of the topic, writes a batch on the topic now and counts it as one of the day's AI rounds; with none left
+  it saves and writes nothing now (the topic's questions come after the next question of the day posts), so saving the
+  topic again and again can't spend the bot's AI.
 - `trivia_question` (Manage Server): `what` (add, edit, remove, import, keep, drop) with `question answer trivia_wrong
   trivia_also category`, `question_id`, `key` or `text` (the paste, 4,000 characters on the page). The card's Add
   (`addQuestion`), Import (`importQuestions`, the file's plan), Remove (`forgetOwn`), Keep and Remove on a benched or

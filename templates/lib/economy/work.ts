@@ -50,7 +50,7 @@ export async function work(h: Here, user: { id: string; name: string }, ephemera
  * saves have used the server's AI for today (AI_A_DAY), so it gets the plain line.
  */
 export async function writeLines(h: Here, job: string): Promise<{ lines: string; capped: boolean }> {
-  if (!(await takeAi(h.ctx, h.guild, h.day))) return { lines: "", capped: true };
+  if (!(await takeAi(h.ctx, h.guild, h.now))) return { lines: "", capped: true };
   try {
     const { json } = await h.ctx.ai({
       json: true,

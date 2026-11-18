@@ -15,7 +15,8 @@
 // The test server names no channels, so a channel's view is answered here (seedServer, which seed() calls):
 // memberPermissions(guild, user, channel) is the server's answer, without View Channel for whom HIDDEN names. The
 // harness's `inServer` overrides it (a PAGE_PEOPLE person): give that person "view" to see the lists. It goes back to
-// the test server's own when the rig closes. (A settings save reads no channel list: its pickers are the page's to check.)
+// the test server's own when the rig closes. (A settings save that changes a channel reads the server's channel list:
+// the test that needs it lists the seed's channels around itself.)
 import { RecordingDiscordHost } from "../src/app/preview.ts";
 import { IDS, type Run, type TemplateRig } from "./template-harness.ts";
 

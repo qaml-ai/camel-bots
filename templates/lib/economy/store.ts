@@ -60,15 +60,16 @@ export const PENDING_MS = 15 * 60_000;
 export const AI_A_DAY = 30;
 
 /**
- * One of today's AI uses for staff saves (`day`: the server's), counted in kv under `economy:ai:<guild>:<day>`; false
- * when the day's are used. The first of a day clears the days before it. A refused event undoes the count with its
+ * One of today's AI uses for staff saves, counted in kv under `economy:ai:<guild>:<day>` by the UTC day of `now` (never
+ * the server's: a time zone changed back and forth would otherwise start a fresh day each time); false when the day's
+ * are used. The first of a day clears the days before it, never a later one. A refused event undoes the count with its
  * other writes, so whatever runs AI answers with done words, never a refusal.
  */
-export async function takeAi(ctx: Ctx, guild: string, day: number): Promise<boolean> {
-  const prefix = `economy:ai:${guild}:`, key = `${prefix}${day}`;
+export async function takeAi(ctx: Ctx, guild: string, now: number): Promise<boolean> {
+  const day = Math.floor(now / 86_400_000), prefix = `economy:ai:${guild}:`, key = `${prefix}${day}`;
   const used = (await ctx.kv.get<number>(key)) ?? 0;
   if (used >= AI_A_DAY) return false;
-  if (!used) for (const old of await ctx.kv.list(prefix)) if (old.key !== key) await ctx.kv.delete(old.key);
+  if (!used) for (const old of await ctx.kv.list(prefix)) if (Number(old.key.slice(prefix.length)) < day) await ctx.kv.delete(old.key);
   await ctx.kv.set(key, used + 1);
   return true;
 }

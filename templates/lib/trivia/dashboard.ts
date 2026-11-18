@@ -183,26 +183,25 @@ const MEMBER_CHANNELS = 2;
 /**
  * What Discord says of the viewer in `channels` (the newest rounds' first), asked one at a time: the channels they can
  * view, and whether an answer shows they manage the server (Manage Server or Administrator), which stops the asking.
- * A read that fails is can't view (`failed` counts them). Where every read was refused before it reached Discord (a
+ * A read that fails is can't view. Where every read was refused before it reached Discord (a
  * server that added the bot by its public link without allowing roles), camel's word on a manager settles it
  * (who.can: no read for a manager). The builder's preview has no Discord: who.can follows who they view the page as.
  */
-async function viewer(ctx: Ctx, who: PageCaller, channels: readonly string[]): Promise<{ manager: boolean; seen: string[]; failed: number }> {
-  if (who.preview && await who.can("manageServer")) return { manager: true, seen: [], failed: 0 };
+async function viewer(ctx: Ctx, who: PageCaller, channels: readonly string[]): Promise<{ manager: boolean; seen: string[] }> {
+  if (who.preview && await who.can("manageServer")) return { manager: true, seen: [] };
   const seen: string[] = [];
-  let failed = 0, refused = 0;
+  let refused = 0;
   for (const channel of channels) {
     let held: readonly string[] | null;
     try { held = await ctx.discord.memberPermissions(who.guild.id, who.user.id, channel); } catch (error) {
-      failed++;
       if (errorText(error).startsWith("This server hasn't allowed ")) refused++;
       continue;
     }
-    if (!who.preview && held && (held.includes("manageServer") || held.includes("administrator"))) return { manager: true, seen: [], failed: 0 };
+    if (!who.preview && held && (held.includes("manageServer") || held.includes("administrator"))) return { manager: true, seen: [] };
     if (held?.includes("view")) seen.push(channel);
   }
-  if (!who.preview && refused === channels.length && await who.can("manageServer").catch(() => false)) return { manager: true, seen: [], failed: 0 };
-  return { manager: false, seen, failed };
+  if (!who.preview && refused === channels.length && await who.can("manageServer").catch(() => false)) return { manager: true, seen: [] };
+  return { manager: false, seen };
 }
 
 /**
@@ -211,18 +210,21 @@ async function viewer(ctx: Ctx, who: PageCaller, channels: readonly string[]): P
  * channels (MEMBER_CHANNELS) that Discord says they can view, and none further, so a round in a staff channel shows
  * its topic and players only to those who can open it. The first channel's answer says whether they manage the
  * server, so a manager costs one read and a member two at most. With no round to list, Discord is asked nothing.
+ * Anyone but a manager gets one line whenever their list is empty (no round at all, rounds only in channels they
+ * can't see, or reads that failed), so it never says that rounds ran where they can't look.
  */
 async function rounds(args: Args, who: PageCaller, ctx: Ctx) {
   // The page shows one list of up to 25, newest first (a page and limit still work, for a list someone pages).
   const guild = who.guild.id, now = Date.now(), { limit, offset } = pageOf(args, 25, 25);
   // The channels the list shows first, one past those a member's list asks about: whether rounds go on past them.
   const first = (await ctx.sql.query<{ channel_id: string }>(SQL.roundChannels, guild, now - 7 * DAY, now - STUCK_MS, MEMBER_CHANNELS + 1)).map(row => row.channel_id);
-  if (!first.length) return { rows: [], total: 0, empty_line: PAGE.noRounds };
+  // Who views it isn't known yet (that takes a read), so it is the members' one line.
+  if (!first.length) return { rows: [], total: 0, empty_line: PAGE.noRoundsYet };
   const asked = first.slice(0, MEMBER_CHANNELS), view = await viewer(ctx, who, asked);
   let channels: string[] | null = null, empty_line: string = PAGE.noRounds;
   if (!view.manager) {
     channels = view.seen;
-    empty_line = view.failed === asked.length ? PAGE.cantCheck : first.length > asked.length ? PAGE.latestHidden : PAGE.noRoundsSeen;
+    empty_line = PAGE.noRoundsYet;
   }
   const only = channels === null ? [0, "[]"] : [1, JSON.stringify(channels)];
   const [count] = await ctx.sql.query<{ n: number }>(SQL.roundCount, guild, now - 7 * DAY, ...only);
@@ -414,6 +416,8 @@ function checked(core: TriviaCore, who: PageCaller, key: Shown, value: unknown) 
 }
 
 const same = (a: unknown, b: unknown) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
+/** The setting kinds whose ids must be this server's (core.checkSettingIn). */
+const PICKED: ReadonlyArray<string> = ["channel", "channels", "role", "roles"];
 
 /**
  * What the form opened with (`was`: the admin answer's `settings`, which its defaults come from), or a refusal in the
@@ -437,9 +441,11 @@ function opened(core: TriviaCore, key: Shown, value: unknown): unknown {
  * Save settings as /settings does: each value checked as /settings checks it (core.checkSetting), then only the ones
  * the person changed: a value that differs from what the form opened with (`was`), so a tab opened before a change in
  * /settings or another tab never puts an old value back. Of those, a value that differs from what is stored now is
- * saved (core.setSetting), then the module's own settingsChanged on them (the same function /settings calls). Nothing
- * changed when no value differs from `was`. Both channel settings come from pickers, whose ids camel checks are this
- * server's (and of the Field's channel kinds) before the method runs, so a save asks Discord nothing.
+ * saved (core.setSetting), a channel first checked to be this server's and of the setting's kinds (core.checkSettingIn,
+ * one read of its channels for each channel setting that changed), then the module's own settingsChanged on them (the
+ * same function /settings calls). Every check comes before the first write, so a refused form saves nothing. Nothing
+ * changed when no value differs from `was`. The page's pickers check their ids too, but only where this bot's page
+ * offers the method, and a bot can have the method without the page (an update never adds one).
  * `daily`: "off" clears the daily channel, "on" needs one (sent, or kept).
  */
 async function saveSettings(args: Args, who: PageCaller, ctx: Ctx, core: TriviaCore) {
@@ -459,7 +465,7 @@ async function saveSettings(args: Args, who: PageCaller, ctx: Ctx, core: TriviaC
   for (const key of ["language", "dailyTopic"] as const) {
     if (typeof sent[key] === "string") sent[key] = (sent[key] as string).trim() || SETTINGS[key].default;
   }
-  const changed: Shown[] = [];
+  const changes: Array<[Shown, unknown]> = [];
   for (const key of SHOWN) {
     if (sent[key] === undefined) continue;
     const value = checked(core, who, key, sent[key]);
@@ -467,9 +473,15 @@ async function saveSettings(args: Args, who: PageCaller, ctx: Ctx, core: TriviaC
     if (same(value, opened(core, key, was[key]))) continue;
     touched = true;
     if (same(value, stored[key])) continue;
-    await core.setSetting(guild, key, value as never);
-    changed.push(key);
+    // A channel the server didn't pick from its own is refused, as Discord's pickers in /settings only offer those.
+    if (PICKED.includes(SETTINGS[key].kind)) {
+      const there = await core.checkSettingIn(guild, key, value);
+      if (!there.ok) who.refuse(there.words);
+    }
+    changes.push([key, value]);
   }
+  for (const [key, value] of changes) await core.setSetting(guild, key, value as never);
+  const changed = changes.map(([key]) => key);
   if (!touched) return { done: PAGE.nothingChanged };
   // Changed here, and already so (another tab, /settings): nothing to save.
   if (!changed.length) return { done: PAGE.saved };
@@ -637,7 +649,7 @@ const HOURS = Array.from({ length: 24 }, (_, hour) => String(hour));
 export const dashboardUi: ModuleUi<typeof SETTINGS> = {
   data: {
     board: {
-      needs: [], run: board, empty: { ...emptyList, empty_line: PAGE.noRounds }, output: listOf(boardRow, { empty_line: string }),
+      needs: [], run: board, empty: { ...emptyList, empty_line: PAGE.noRoundsYet }, output: listOf(boardRow, { empty_line: string }),
       input: object({ ...paging, view: oneOf("board", "rounds"), when: oneOf("week", "month", "all", "last") }, []),
     },
     me: { needs: [], run: me, empty: meEmpty, output: meOutput },

@@ -10,7 +10,7 @@ import { boostOn, multiplierNow, type EconomyCore, type SETTINGS, type Values } 
 import { getItem, inventory, listItems, listJobs, listPay, shopRoles, wallet, type Item } from "./store.ts";
 import { READY_MS, STREAK_MS } from "./daily.ts";
 import { MAX_JOBS } from "./work.ts";
-import { buyItem, ensureSeeded, shopper, whyNotBuy, type WhyNot } from "./shop.ts";
+import { buyItem, ensureSeeded, refusedLately, shopper, whyNotBuy, type WhyNot } from "./shop.ts";
 import { donePost, markDone, useItem } from "./items.ts";
 import { changeCoins, undoChange, type Change, type Undo } from "./admin.ts";
 import {
@@ -470,7 +470,10 @@ function untoldWords(problem: PostProblem): string {
  * Then the card's own buyItem or useItem, which check it all again. What Discord refuses after that (the role, the
  * request's post) is answered with done words, never refused: a refusal would undo the gap, the refusal count
  * core.post keeps (it stops after three) and the problem staff see in /settings, and the next press would ask Discord
- * again at once.
+ * again at once. So is every no found once the server's roles were read for a role item (a deleted role, staff powers,
+ * a staff role, one above a buyer with staff powers, or the buyer's own roles): those reads were made, and the gap
+ * holds the next press. A role Discord refused lately (buyItem's mark) is answered before those reads, so several
+ * members pressing Buy ask Discord once.
  */
 async function item(args: Args, who: PageCaller, ctx: Ctx, core: EconomyCore) {
   const what = choice(args.what, ["buy", "use"] as const, who), id = rowArg(args.item, who);
@@ -502,6 +505,8 @@ async function item(args: Args, who: PageCaller, ctx: Ctx, core: EconomyCore) {
   }
   if (w.balance < found.price) who.refuse(PAGE.notEnough(cash(h.s, w.balance)));
   if (((await core.member(h.guild, user))?.timedOutUntil ?? 0) > h.now) who.refuse(PAGE.timedOut);
+  // Discord refused this role lately: buyItem's answer, before the server's roles are read and before any charge.
+  if (found.role_id && await refusedLately(h, found.role_id)) return { done: PAGE.roleRefused(roleWords(found.role_name)) };
   const p = await shopper(h, user, [found]);
   const done = await buyItem(h, who.user, { item: id, price }, p);
   if (!done.ok) {
@@ -509,9 +514,12 @@ async function item(args: Args, who: PageCaller, ctx: Ctx, core: EconomyCore) {
     if (done.why === "role") return { done: PAGE.roleRefused(roleWords(done.item.role_name)) };
     if (done.why === "missing") who.refuse(PAGE.itemGone);
     if (done.why === "price") who.refuse(PAGE.priceChanged(cash(h.s, done.price)));
-    if (done.no.why === "soldOut") who.refuse(PAGE.soldOut);
-    if (done.no.why === "short") who.refuse(PAGE.notEnough(cash(h.s, done.balance)));
-    who.refuse(whyWords(h.s, done.no, role => roleWords(p.known.find(found => found.id === role)?.name)));
+    const words = done.no.why === "soldOut" ? PAGE.soldOut : done.no.why === "short" ? PAGE.notEnough(cash(h.s, done.balance))
+      : whyWords(h.s, done.no, role => roleWords(p.known.find(found => found.id === role)?.name));
+    // Nothing was charged. Found after the server's roles were read (a role item): done words, so the gap and the
+    // problem staff see in /settings (shopper's) are kept. A refusal would undo both, and the next press would read again.
+    if (found.role_id) return { done: words };
+    who.refuse(words);
   }
   const bought = done.item;
   const role = bought.role_id ? PAGE.boughtRole(roleWords(bought.role_name), done.until ? inWords(Math.max(60_000, done.until - h.now)) : null) : "";
@@ -666,11 +674,12 @@ const FORMS: Readonly<Record<string, readonly Shown[]>> = { channels: ["logChann
 
 /**
  * What /settings does with the values the page sent: each checked by /settings' own checks (core.checkSetting, and the
- * money's name and emoji as /coins manage checks them), then core.setSetting for each. Every channel comes from a
- * picker Field (economy_logChannel, economy_requestChannel, economy_noCoinChannels, economy_casinoChannels), whose value
- * the page API checks on every call before this runs (this server's, of the Field's channelTypes, which are the
- * setting's), so a save reads nothing from Discord. Economy has no settingsChanged, so nothing is called after. A value
- * that doesn't fit refuses the whole save, in /settings' words.
+ * money's name and emoji as /coins manage checks them; a channel with core.checkSettingIn, which also reads that it is
+ * this server's and of the setting's kind, as Discord's picker offers), then core.setSetting for each. The page's
+ * picker Fields (economy_logChannel, economy_requestChannel, economy_noCoinChannels, economy_casinoChannels) check
+ * their ids too, but only where this bot's page offers the method: a bot can have the method without the page (an
+ * update never adds one), so a call can name another server's channel. Economy has no settingsChanged, so nothing is
+ * called after. A value that doesn't fit refuses the whole save, in /settings' words.
  *
  * Every caller also sends `was`: the settings its form loaded (the same `settings` its defaults come from, by Field
  * name). Only a value the person changed from that is checked and saved, so a form left open in another tab never
@@ -698,7 +707,9 @@ async function settings(args: Args, who: PageCaller, ctx: Ctx, core: EconomyCore
     }
     if (key === "currencyEmoji" && (typeof sent !== "string" || !EMOJI.test(sent.trim()))) who.refuse(PAGE.notEmoji);
     if (key === "currencyEmoji") value = (sent as string).trim();
-    const checked = core.checkSetting(key, value);
+    // A channel is also checked to be this server's, of the kind the setting takes (one read of its channels).
+    const picked = SETTINGS_KINDS[key] === "channel" || SETTINGS_KINDS[key] === "channels";
+    const checked = picked ? await core.checkSettingIn(guild, key, value) : core.checkSetting(key, value);
     if (!checked.ok) who.refuse(pageWords(checked.words));
     changes.push([key, checked.value]);
   }

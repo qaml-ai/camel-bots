@@ -31,7 +31,8 @@ const manage = "You need Manage Server in this server to do that.";
 const notIn = "Only people in Guild A can use this.";
 const gone = "That question is gone.";
 const reload = "That didn't work. Reload the page and try again.";
-const cantCheck = "The bot can't check which channels you can see, so rounds aren't shown here.";
+/** A member's one line for an empty Rounds, whatever the reason, so it never says that rounds ran where they can't look. */
+const noRoundsYet = "No rounds to show yet.";
 
 function answer(run: Run): Answer {
   assert.equal(run.outcome.ok, true, `${run.outcome.reason}: ${run.outcome.error}\n${run.logs.join("\n")}`);
@@ -268,20 +269,23 @@ for (const storage of ["bot", "server"] as const) describe(`Trivia page permissi
     assert.deepEqual(answer(await roundsAsCy(rig, { page: 3, limit: 1 })).rows, [], "nothing past the two asked about");
   });
 
-  test("Rounds tells a failed Discord read from a member who can view neither channel, and says when the latest rounds are in channels they can't see; with no round to list it asks Discord nothing.", options, async t => {
+  test("Rounds gives a member one line whenever their list is empty: a failed Discord read, rounds only in channels they can't see and no round at all read the same; with no round to list it asks Discord nothing; a manager still sees the rounds hidden from them.", options, async t => {
     const rig = await seeded(t);
     const held = view();
     permissions(t, new Map([[CY.id, held]]));
     for (const channel of [...visible, CHANNELS.staff]) held.set(channel, new Error("Discord did not answer"));
-    assert.deepEqual(answer(await roundsAsCy(rig)), { total: 0, rows: [], empty_line: cantCheck });
+    assert.deepEqual(answer(await roundsAsCy(rig)), { total: 0, rows: [], empty_line: noRoundsYet });
+    // The latest rounds in channels Cy can't see, and more past them.
     for (const channel of [...visible, CHANNELS.staff]) held.set(channel, []);
-    assert.deepEqual(answer(await roundsAsCy(rig)), { total: 0, rows: [], empty_line: "The latest rounds are in channels you can't see." });
+    assert.deepEqual(answer(await roundsAsCy(rig)), { total: 0, rows: [], empty_line: noRoundsYet });
     // Only two rounds listed, neither viewable: every listed one was asked about.
     rig.exec("delete from trivia_rounds where guild_id = ? and channel_id not in (?, ?)", GUILD, CHANNELS.general, CHANNELS.night);
-    assert.deepEqual(answer(await roundsAsCy(rig)), { total: 0, rows: [], empty_line: "No rounds from the last 7 days in channels you can see." });
+    assert.deepEqual(answer(await roundsAsCy(rig)), { total: 0, rows: [], empty_line: noRoundsYet });
+    // A manager sees both, so nothing hidden to say.
+    assert.equal(answer(await rig.pageAs("owner", "data", "trivia_board", { view: "rounds" })).rows.length, 2);
     rig.exec("delete from trivia_rounds where guild_id = ?", GUILD);
     const none = await roundsAsCy(rig);
-    assert.deepEqual(answer(none), { total: 0, rows: [], empty_line: "No rounds from the last 7 days." });
+    assert.deepEqual(answer(none), { total: 0, rows: [], empty_line: noRoundsYet });
     assert.deepEqual(permissionReads(none), []);
   });
 
@@ -329,7 +333,7 @@ for (const storage of ["bot", "server"] as const) describe(`Trivia page permissi
     const me = answer(await rig.pageAs("member", "data", "trivia_me"));
 
     rig.refusals.set("memberPermissions", "This server hasn't allowed Trivia bot to manage roles. Its link is off, so nobody can allow it there for now.");
-    assert.deepEqual(answer(await roundsAsCy(rig)), { rows: [], total: 0, empty_line: cantCheck });
+    assert.deepEqual(answer(await roundsAsCy(rig)), { rows: [], total: 0, empty_line: noRoundsYet });
     assert.deepEqual(answer(await rig.pageAs("member", "data", "trivia_board", boardArgs)), board);
     assert.deepEqual(answer(await rig.pageAs("member", "data", "trivia_me")), me);
 

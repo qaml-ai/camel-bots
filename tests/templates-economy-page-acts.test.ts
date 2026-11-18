@@ -246,19 +246,30 @@ test("a buy rechecks the confirm, wallet and stock before it looks up any roles"
   try { await buy(items[VIP]!, 300, PAGE.timedOut); } finally { timedOut.delete(cy.id); }
 });
 
-test("a role buy reads the buyer and the roles once and refuses each role the shop can't sell", options, async () => {
+test("a role buy reads the buyer and the roles once, and answers each no found from them with done words: nothing charged, staff's notice kept, and the gap holds the next press", options, async () => {
   const { rig, items } = await start();
-  const buy = async (name: string, price: number, words: string) => {
-    const run = await refuses(rig, "item", { what: "buy", item: items[name], price }, words, "member");
+  const buy = async (name: string, price: number, words: string, staffTold = false) => {
+    const before = state(rig);
+    const run = await method(rig, "item", { what: "buy", item: items[name], price }, "member");
+    assert.equal(done(run), words, name);
     assert.deepEqual(roleReads(run), ["fetchMember", "listRoles"]);
     assert.equal(run.calls.filter(c => c.method === "addRole").length, 0);
     assert.ok(!rig.roles.get(cy.id)?.has(IDS.roleC));
+    // Nothing charged, sold or given: only, for what staff must fix, the problem they see in /settings.
+    const after = state(rig);
+    assert.deepEqual({ ...after, core_problems: [] }, { ...before, core_problems: [] }, words);
+    assert.equal(after.core_problems.some(r => r.purpose === "shop-roles"), staffTold, words);
+    rig.exec("delete from core_problems where guild=?", A);
+    // Pressed again at once, it is held back before Discord is asked anything (camel's own member check is the one read).
+    const again = await refuses(rig, "item", { what: "buy", item: items[name], price }, PAGE.oneAtATime, "member");
+    assert.deepEqual(again.calls.map(c => c.method), ["fetchMember"]);
+    lastPress(rig, cy.id);
   };
   const gold = roles.find(r => r.id === IDS.roleC)!;
   try {
     const index = roles.indexOf(gold);
     roles.splice(index, 1);
-    try { await buy("Gold", 650, PAGE.why.gone); }
+    try { await buy("Gold", 650, PAGE.why.gone, true); }
     finally { roles.splice(index, 0, gold); }
     rig.roles.set(cy.id, new Set([IDS.roleA]));
     await buy(VIP, 300, PAGE.why.timed("@VIP"));
@@ -267,15 +278,16 @@ test("a role buy reads the buyer and the roles once and refuses each role the sh
     await buy("Gold", 650, PAGE.why.onlyFor("@Crew"));
     rig.exec("update economy_items set needs_role=null where id=?", items.Gold!);
     gold.permissions = ["manageMessages"];
-    await buy("Gold", 650, PAGE.why.powers);
+    await buy("Gold", 650, PAGE.why.powers, true);
     gold.permissions = [];
     rig.exec("insert into core_settings(guild,module,value) values(?,'core',?) on conflict(guild,module) do update set value=excluded.value", A, JSON.stringify({ staffRoles: [IDS.roleC] }));
-    await buy("Gold", 650, PAGE.why.staffRole);
+    await buy("Gold", 650, PAGE.why.staffRole, true);
     rig.exec("delete from core_settings where guild=? and module='core'", A);
     rig.roles.set(cy.id, new Set([POWER]));
     await buy("Gold", 650, PAGE.why.above);
     rig.roles.delete(cy.id);
   } finally { gold.permissions = []; }
+  assertLedger(rig);
 });
 
 test("a role Discord won't give is answered: Cy isn't charged, staff's notice stays, and the gap holds the next press", options, async () => {
@@ -297,8 +309,62 @@ test("a role Discord won't give is answered: Cy isn't charged, staff's notice st
   const again = await refuses(rig, "item", args, PAGE.oneAtATime, "member");
   assert.deepEqual(again.calls.map(c => c.method), ["fetchMember"]);
   lastPress(rig, cy.id);
-  assert.equal(done(await method(rig, "item", args, "member")), PAGE.roleRefused("@Gold"));
+  // After the gap, the refusal's mark answers it: the same words, with nothing asked of Discord but camel's own check.
+  const third = await method(rig, "item", args, "member");
+  assert.equal(done(third), PAGE.roleRefused("@Gold"));
+  assert.deepEqual(third.calls.map(c => c.method), ["fetchMember"]);
   assert.equal(balance(rig, cy.id), had);
+  assertLedger(rig);
+});
+
+test("a role Discord refused is asked of Discord once however many members press Buy: for 10 minutes the mark answers the page and the card's confirm alike, before any read or charge, and staff setting the item's role again clears it", options, async () => {
+  const { rig, items } = await start();
+  rig.refuseRoles.set(IDS.roleC, "Missing Permissions");
+  const args = { what: "buy", item: items.Gold, price: 650 }, key = `economy:refused:${A}:${IDS.roleC}`;
+  /** What a press asked Discord, past camel's own checks of the presser. */
+  const asked = (run: Run) => run.calls.map(c => c.method).filter(m => !["fetchMember", "memberPermissions"].includes(m));
+  const balances = () => [ada, bo, cy].map(person => balance(rig, person.id));
+  const had = balances();
+  const first = await method(rig, "item", args, "member");
+  assert.equal(done(first), PAGE.roleRefused("@Gold"));
+  assert.deepEqual(asked(first), ["listRoles", "addRole"]);
+  assert.equal(typeof rig.query<{ value: string }>("select value from kv where key=?", key)[0]?.value, "string", "the mark");
+  // Bo, Ada, and Cy again after his gap: the same words, and Discord is asked nothing.
+  lastPress(rig, cy.id);
+  for (const who of ["manager", "owner", "member"] as const) {
+    const run = await method(rig, "item", args, who);
+    assert.equal(done(run), PAGE.roleRefused("@Gold"), who);
+    assert.deepEqual(asked(run), [], who);
+  }
+  // The card's confirm buys through the same buyItem: answered from the mark, with no grant asked.
+  const confirmed = await cardItem(rig, "buy", items.Gold!, ada);
+  assert.match(JSON.stringify(lastMessage(confirmed)), /couldn't give you/);
+  assert.deepEqual(asked(confirmed).filter(m => ["listRoles", "addRole"].includes(m)), []);
+  assert.deepEqual(balances(), had, "nobody charged");
+  // Staff fix the role order. The mark still holds until they set the item's role again.
+  rig.refuseRoles.delete(IDS.roleC);
+  lastPress(rig, cy.id);
+  assert.deepEqual(asked(await method(rig, "item", args, "member")), []);
+  const window = answer(rig, "data", "records", await rig.page("data", "economy_records", { view: "item", item: items.Gold }));
+  assert.equal(window.economy_role, IDS.roleC);
+  const form = { item: items.Gold, what: "save", name: window.name, price: window.price, kind: window.kind, description: window.description, reply: window.reply,
+    limit: window.limit, length: window.length, economy_role: window.economy_role, ...(window.stock === undefined ? {} : { stock: window.stock, stock_was: window.stock }) };
+  assert.equal(done(await method(rig, "shop", form)), PAGE.saved);
+  assert.equal(rig.query("select value from kv where key=?", key).length, 0, "the mark is gone");
+  lastPress(rig, cy.id);
+  const bought = await method(rig, "item", args, "member");
+  // Bought: the role given, and the purchase's line in the log channel.
+  assert.deepEqual(asked(bought), ["listRoles", "addRole", "send"]);
+  assert.ok(rig.roles.get(cy.id)?.has(IDS.roleC));
+  // Refused again, marked again; ten minutes on, the next press asks Discord again.
+  rig.refuseRoles.set(IDS.roleC, "Missing Permissions");
+  lastPress(rig, bo.id);
+  assert.deepEqual(asked(await method(rig, "item", args, "manager")), ["listRoles", "addRole"]);
+  rig.exec("update kv set value=? where key=?", String(Date.now() - 10 * 60_000 - 1000), key);
+  lastPress(rig, bo.id);
+  const later = await method(rig, "item", args, "manager");
+  assert.equal(done(later), PAGE.roleRefused("@Gold"));
+  assert.deepEqual(asked(later), ["listRoles", "addRole"]);
   assertLedger(rig);
 });
 
@@ -461,20 +527,42 @@ test("the settings forms check the money and ranges, save a toggle and clear an 
   assert.equal(wallet.casino, undefined);
 });
 
-// Every channel setting comes from a picker Field, which the page API checks on every call before the method runs
-// (templates-economy-page.test.ts, "the web picker …"). So the method checks only the value's shape (core.checkSetting)
-// and asks Discord nothing of its own.
-test("a picked channel saves, and one left empty is cleared, with no Discord read of the method's own", options, async () => {
+// A channel is this server's and of the setting's kind (core.checkSettingIn), even sent without the page's picker:
+// the page API checks a picker Field only where this bot's page offers the method (templates-economy-page.test.ts,
+// "the web picker …"), and rig.pageAs skips that check. The server's channels are patchHost's (guild A: #general, #log,
+// #requests and the voice channel Lounge; guild B: its #general).
+const LOG_TAKES = "Log channel takes a channel of this server that the bot can see (text), or none.";
+const NO_COINS_TAKES = "No-coin channels takes up to 25 channels of this server that the bot can see.";
+/** The Discord reads of a save past camel's own read of the presser's permissions (memberPermissions, the gate's). */
+const channelReads = (run: Run) => run.calls.map(c => c.method).filter(method => method !== "memberPermissions");
+for (const [where, args, words, reads] of [
+  // Not one of the server's listed channels: read on its own (getChannel needs `channels`, which economy hasn't: a no).
+  ["the log channel refuses a channel of guild B", { economy_logChannel: IDS.otherGeneral }, LOG_TAKES, ["listChannels", "getChannel"]],
+  ["the log channel refuses a voice channel", { economy_logChannel: IDS.lounge }, LOG_TAKES, ["listChannels"]],
+  // #log is the log channel already (the seed's), so it takes no read.
+  ["the channels form refuses guild B's channel beside one of this server's", { form: "channels", economy_logChannel: IDS.levels, economy_requestChannel: IDS.otherGeneral },
+    "Request channel takes a channel of this server that the bot can see (text), or none.", ["listChannels", "getChannel"]],
+  ["the no-coin channels refuse a channel of guild B among this server's", { economy_noCoinChannels: [IDS.general, IDS.otherGeneral] }, NO_COINS_TAKES, ["listChannels", "getChannel"]],
+] as const) test(`${where}, and nothing is saved`, options, async () => {
   const { rig } = await start();
-  // Only camel's own read of the presser's permissions (memberPermissions, the gate's).
+  const run = await refuses(rig, "settings", { ...args, was: {} }, words);
+  assert.deepEqual(channelReads(run), reads);
+});
+
+test("a channel of this server saves after one read of the server's channels, one left empty is cleared with no read of its own, and one left as it is costs none", options, async () => {
+  const { rig } = await start();
   const saved = await method(rig, "settings", { economy_logChannel: IDS.general, was: await loaded(rig) });
-  assert.deepEqual(saved.calls.map(c => c.method), ["memberPermissions"]);
+  assert.deepEqual(channelReads(saved), ["listChannels"]);
+  // The log channel left empty is cleared (no read); the request channel that changes, one read.
   const cleared = await method(rig, "settings", { form: "channels", economy_requestChannel: IDS.general, was: await loaded(rig) });
-  assert.deepEqual(cleared.calls.map(c => c.method), ["memberPermissions"]);
+  assert.deepEqual(channelReads(cleared), ["listChannels"]);
   const channels = await method(rig, "settings", { economy_noCoinChannels: [IDS.general, IDS.spam], economy_casinoChannels: [IDS.general], was: await loaded(rig) });
-  assert.deepEqual(channels.calls.map(c => c.method), ["memberPermissions"]);
+  assert.deepEqual(channelReads(channels), ["listChannels", "listChannels"]);
+  // The same channels again with one more: only the new one is looked up, in one read.
+  const more = await method(rig, "settings", { economy_noCoinChannels: [IDS.general, IDS.spam, IDS.levels], economy_casinoChannels: [IDS.general], was: await loaded(rig) });
+  assert.deepEqual(channelReads(more), ["listChannels"]);
   const now = stored(rig);
-  assert.deepEqual([now.logChannel, now.requestChannel, now.noCoinChannels, now.casinoChannels], [null, IDS.general, [IDS.general, IDS.spam], [IDS.general]]);
+  assert.deepEqual([now.logChannel, now.requestChannel, now.noCoinChannels, now.casinoChannels], [null, IDS.general, [IDS.general, IDS.spam, IDS.levels], [IDS.general]]);
 });
 
 test("a settings form left open in another tab saves only what was changed in it", options, async () => {
@@ -588,4 +676,11 @@ test("staff saves get 30 AI uses a server a day, card and page together; past th
   assert.equal(await save("Candle"), PAGE.added("Candle"));
   assert.equal(decides, 4);
   assert.deepEqual(counts().filter(([k]) => String(k).startsWith(`economy:ai:${A}:`)), [[key, 1]]);
+  // The day is UTC's, so changing the server's time zone starts no fresh count, and a later day's count is never cleared.
+  assert.equal(day, Math.floor(Date.now() / 86_400_000), "the key is today's UTC day");
+  const later = `economy:ai:${A}:${day + 1}`;
+  rig.exec("insert into kv (key, value) values (?, ?)", later, "30");
+  rig.exec("delete from kv where key=?", key);
+  assert.equal(await save("Torch"), PAGE.added("Torch"));
+  assert.ok(counts().some(([k, n]) => k === later && n === 30), "a later day's count stays");
 });

@@ -9,7 +9,7 @@ import type { InteractionEvent, LayoutMessage, Modal } from "camel-bots";
 import { channelMention, fitText, plural, timestamp } from "../core/index.ts";
 import { REQUEST_TICKET_TYPE } from "./items.ts";
 import { resetConfirm } from "./admin.ts";
-import { addItem, about, ensureSeeded, realMoney, REAL_MONEY_TEXT, SHOP_POST, starterShop } from "./shop.ts";
+import { addItem, about, ensureSeeded, forgetRefused, realMoney, REAL_MONEY_TEXT, SHOP_POST, starterShop } from "./shop.ts";
 import { MAX_JOBS, writeLines } from "./work.ts";
 import { beside, box, button, buttons, cmd, DAY, inWords, lines, log, money, noPing, picker, reread, roleName, safe, select, staffPowers, type Here } from "./format.ts";
 import { boostOn } from "./settings.ts";
@@ -252,7 +252,11 @@ export async function changeItem(h: Here, presser: string, item: Item, change: I
 export async function applyChange(h: Here, item: Item, change: ItemChange): Promise<void> {
   const { guild } = h, id = item.id, sql = h.ctx.sql;
   if (change.role === null) await sql.exec("update economy_items set role_id = null, role_name = '', duration_ms = null where guild_id = ? and id = ?", guild, id);
-  else if (change.role) await sql.exec("update economy_items set role_id = ?, role_name = ? where guild_id = ? and id = ?", change.role.id, await change.role.name(), guild, id);
+  else if (change.role) {
+    await sql.exec("update economy_items set role_id = ?, role_name = ? where guild_id = ? and id = ?", change.role.id, await change.role.name(), guild, id);
+    // Staff set its role again (after fixing the role order, say): the next buy asks Discord again.
+    await forgetRefused(h, change.role.id);
+  }
   if (change.durationMs !== undefined && change.role !== null) await sql.exec("update economy_items set duration_ms = ? where guild_id = ? and id = ?", change.durationMs, guild, id);
   if (change.stock !== undefined) await sql.exec("update economy_items set stock = ? where guild_id = ? and id = ?", change.stock, guild, id);
   if (change.needsRole !== undefined) await sql.exec("update economy_items set needs_role = ? where guild_id = ? and id = ?", change.needsRole, guild, id);

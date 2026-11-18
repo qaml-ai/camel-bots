@@ -100,10 +100,10 @@ Discord Results card does. Names are the stored ones, cleaned, never `format="us
 
 Discord reads, per call: Running and Results up to 2 each (one per channel; a manager's one), Yours none, the admin
 reads none. A member's Join costs one read in all when it is refused on a free check (gone, cancelled, ended, being
-drawn, already in, account too new: the gate's own member read, which core shares), and two when it gets further
-(that read, then their view of the giveaway's channel; the rules use the member core already read). Leave and Claim
-make only the gate's read. Start makes one more (the presser's permissions in the picked channel). A settings save makes none: its
-channels and roles come from the form's pickers, which the page checks before the method runs.
+drawn, already in, account too new: the gate's own member read, which core shares), and two when it gets further (that
+read, then their view of the giveaway's channel; the rules use the member core already read). Leave and Claim make
+only the gate's read. Start makes one more (the presser's permissions in the picked channel), and a settings save one
+for each channel or role setting it changes (`core.checkSettingIn`).
 
 Camel's app (`docs/operations/camel-app-rules.md`). With `GIVEAWAYS_DM` on, a winner's DM goes only to someone who
 used the bot in the last 7 days. A press in Discord counts (Join on the post, Claim); a Join on this page doesn't, and
@@ -159,12 +159,15 @@ refusal is `who.refuse` with `PAGE` words; done answers `{ done }`):
   bonus_entries giveaways_claim_time message`, all optional, and `was`: the settings the form loaded (summary's
   `settings`), which it must send. Only a field that differs from `was` is saved, so a tab opened before a change in
   /settings or another tab never puts the old value back. A `was` that isn't an object, or names a setting the form
-  hasn't, is refused. What /settings does, for those fields: `core.checkSetting` for each, then `core.setSetting` for
-  each that differs from what is saved now. Every channel and role field is a picker Field, which the page checks on
-  every call before the method runs (this server's, of the Field's `channelTypes`, never @everyone or a managed role),
-  so no `core.checkSettingIn` and no Discord read: keep each channel Field's `channelTypes` the setting's own kinds or
-  fewer. A channel picker left empty clears it (the form always holds both); an empty Winner message is the default.
-  Giveaways has no `settingsChanged`. Ping a role is refused while `ROLE_PINGS` is off.
+  hasn't, is refused. What /settings does, for those fields: `core.checkSetting` for each, and for a channel or role
+  that differs from what is saved now `core.checkSettingIn` (it must be this server's, of the setting's kinds, never
+  @everyone: one read of the server's channels or roles each; a bot without `roles` or `moderation` reads each new
+  role alone with `getRole`, and only `listRoles` refuses a managed role), then `core.setSetting` for each that
+  differs. Every channel and role field is a picker Field, which the page checks too, but only where this bot's page
+  offers the method: a bot can have the method without the page (an update never adds one), so the method checks every
+  call itself. Keep each channel Field's `channelTypes` the setting's own kinds or fewer. A channel picker left empty
+  clears it (the form always holds both); an empty Winner message is the default. Giveaways has no `settingsChanged`.
+  Ping a role is refused while `ROLE_PINGS` is off.
 
 Picker, duration and multiple Fields carry the module's id (`giveaways_post_channel`), as one bot's pages hold one type
 per Field name. To turn on a switch, change the page with it:

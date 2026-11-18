@@ -121,8 +121,8 @@ test("economy beside leveling and moderation checks every page's Field names and
   assert.deepEqual(pageBudgetProblems({ economy: { data: own(ui.data), methods: own(ui.methods) } }, ["economy"]), []);
 });
 
-// The settings method checks a channel's shape only (core.checkSetting): the page API checks every picker Field's value
-// before it runs, so these are the checks that keep another server's channel, or the wrong kind, out.
+// The page API checks every picker Field's value before the method runs, where this bot's page offers it; the method
+// checks again with core.checkSettingIn (templates-economy-page-acts.test.ts), as a call can come without the page.
 test("the web picker admits guild A's channels for each channel setting and refuses a channel from guild B or of the wrong kind", options, async () => {
   const { page } = await compiled();
   const fields = pagePickerFields([page], "economy_settings").filter(f => f.type === "channel");

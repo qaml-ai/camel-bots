@@ -81,11 +81,12 @@ function state(rig: TemplateRig, guild: string | null = GUILD) {
 
 async function refused(rig: TemplateRig, name: string, args: Args, words: string, who: PagePerson = "owner", reason: "refused" | "request" = "refused") {
   const before = state(rig), shared = state(rig, null);
-  const { outcome } = await method(rig, name, args, who);
+  const run = await method(rig, name, args, who), { outcome } = run;
   assert.deepEqual([outcome.ok, outcome.reason, outcome.error], [false, reason, words]);
   plain(words);
   assert.deepEqual(state(rig), before, `refused by trivia_${name}`);
   assert.deepEqual(state(rig, null), shared, "shared rows");
+  return run;
 }
 
 function noWrites(run: Run) {
@@ -426,18 +427,38 @@ test("An invalid setting refuses the entire form and turning the daily question 
   noWrites(kept);
 });
 
-test("A picked channel is saved with no Discord read (camel checks a picker's ids are this server's before the method runs); a channel left as it is changes nothing", options, async t => {
+test("A new channel must be one of this server's that the bot can see, of the setting's kinds (core.checkSettingIn, one read), even sent without the page's picker; a refused form saves nothing; a channel left as it is asks Discord nothing", options, async t => {
   const page = await seeded(t);
-  const reads = (run: Run) => run.calls.filter(call => ["listChannels", "getChannel"].includes(call.method)).length;
-  const moved = await method(page, "settings", { trivia_channels: [CHANNELS.night, CHANNELS.movies] });
-  said(moved, "Saved.");
-  assert.equal(reads(moved), 0);
-  const daily = await method(page, "settings", { daily: "on", trivia_dailyChannel: CHANNELS.offTopic });
-  said(daily, "Saved.");
-  assert.deepEqual([stored(page).channels, stored(page).dailyChannel, reads(daily)], [[CHANNELS.night, CHANNELS.movies], CHANNELS.offTopic, 0]);
-  const kept = await method(page, "settings", { trivia_channels: [CHANNELS.night, CHANNELS.movies], trivia_dailyChannel: CHANNELS.offTopic });
-  said(kept, "Nothing changed.");
-  assert.equal(reads(kept), 0);
+  // The seed's channels are listed as text (serverChannels); the voice channel Lounge is listed too, for this test.
+  const listChannels = RecordingDiscordHost.prototype.listChannels;
+  RecordingDiscordHost.prototype.listChannels = async function (guild) {
+    return [...await listChannels.call(this, guild),
+      { id: IDS.lounge, guild: String(guild ?? GUILD), name: "Lounge", type: "voice" as const, topic: null, category: null, slowmode: 0, nsfw: false, position: 99, overwrites: [] }];
+  };
+  try {
+    const reads = (run: Run) => run.calls.filter(call => ["listChannels", "getChannel"].includes(call.method)).map(call => call.method);
+    const daily = "Daily question channel takes a channel of this server that the bot can see (text or announcement), or none.";
+    // rig.pageAs runs the method as any call would, without the page API's picker check: a bot can have the method
+    // without the page. Another server's channel isn't listed, so it is read on its own (getChannel needs `channels`,
+    // which trivia hasn't: a no); a voice channel is listed, of a kind the question of the day doesn't take.
+    for (const [args, words, asked] of [
+      [{ daily: "on", trivia_dailyChannel: IDS.otherGeneral }, daily, ["listChannels", "getChannel"]],
+      [{ daily: "on", trivia_dailyChannel: IDS.lounge }, daily, ["listChannels"]],
+      [{ trivia_channels: [CHANNELS.night, IDS.otherGeneral] }, "Trivia channels takes up to 25 channels of this server that the bot can see.", ["listChannels", "getChannel"]],
+      // Beside a change that passes (the difficulty, checked first): nothing is saved, as every check comes first.
+      [{ difficulty: "hard", trivia_dailyChannel: IDS.otherGeneral }, daily, ["listChannels", "getChannel"]],
+    ] as const) assert.deepEqual(reads(await refused(page, "settings", args, words)), asked, JSON.stringify(args));
+    // The server's own: saved after one read of its channels.
+    const moved = await method(page, "settings", { trivia_channels: [CHANNELS.night, CHANNELS.movies] });
+    said(moved, "Saved.");
+    assert.deepEqual(reads(moved), ["listChannels"]);
+    const today = await method(page, "settings", { daily: "on", trivia_dailyChannel: CHANNELS.offTopic });
+    said(today, "Saved.");
+    assert.deepEqual([stored(page).channels, stored(page).dailyChannel, reads(today)], [[CHANNELS.night, CHANNELS.movies], CHANNELS.offTopic, ["listChannels"]]);
+    const kept = await method(page, "settings", { trivia_channels: [CHANNELS.night, CHANNELS.movies], trivia_dailyChannel: CHANNELS.offTopic });
+    said(kept, "Nothing changed.");
+    assert.deepEqual(reads(kept), []);
+  } finally { RecordingDiscordHost.prototype.listChannels = listChannels; }
 });
 
 test("A form from a tab opened before a /settings change saves only what was changed in it: the daily question turned off in /settings stays off when the old tab changes only the hour, and the trivia channels picked since stay.", options, async t => {
@@ -454,7 +475,7 @@ test("A form from a tab opened before a /settings change saves only what was cha
   said(hour, "Saved.");
   assert.deepEqual([stored(rig).dailyChannel, stored(rig).dailyHour], [null, "9"], "still off, at the new hour");
   assert.equal(due(rig, "daily"), undefined, "no daily timer comes back");
-  assert.equal(hour.calls.filter(call => ["listChannels", "getChannel"].includes(call.method)).length, 0, "a save asks Discord nothing");
+  assert.equal(hour.calls.filter(call => ["listChannels", "getChannel"].includes(call.method)).length, 0, "an unchanged channel is never checked");
   // The old Rounds form, changing only the difficulty, keeps Ada's channels.
   said(await method(rig, "settings", { was, answerMode: was.answerMode, questions: was.questions, trivia_questionTime: was.questionTime, difficulty: "hard", trivia_channels: was.channels }), "Saved.");
   assert.deepEqual([stored(rig).difficulty, stored(rig).channels], ["hard", [CHANNELS.night]]);

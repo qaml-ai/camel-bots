@@ -239,10 +239,10 @@ export const PAGE = {
   },
   startedBy: (name: string) => `Started by ${name}`,
   roundsLine: (play?: string) => `Each channel keeps its latest round for 7 days.${play ? ` Start one in Discord with </${play}>.` : ""}`,
+  // A manager's (who sees every channel's rounds), and everyone else's one line whatever the reason, so it never says
+  // that rounds ran in channels they can't see.
   noRounds: "No rounds from the last 7 days.",
-  noRoundsSeen: "No rounds from the last 7 days in channels you can see.",
-  latestHidden: "The latest rounds are in channels you can't see.",
-  cantCheck: "The bot can't check which channels you can see, so rounds aren't shown here.",
+  noRoundsYet: "No rounds to show yet.",
 
   // Questions
   answerIs: (answer: string) => `The answer is ${answer}`,
