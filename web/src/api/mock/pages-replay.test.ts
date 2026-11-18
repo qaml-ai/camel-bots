@@ -125,27 +125,49 @@ describe.each(Object.keys(REPLAYS))("the recorded %s page", name => {
     vi.useFakeTimers({ toFake: ["Date"], now: replay.recordedAt + 3 * DAY });
     await load(name);
     const answer = replay.answers.find(one => times(one.value).length > 0)!;
-    if (!base && !answer) return;
-    expect(answer, "an answer with a time in it").toBeDefined();
+    // Some recordings hold no time at all (a log of words); moderation's does.
+    if (!answer) return;
     const [served] = values(await api.botPageData("bot_mochi", { ...live, version: 1, fetches: [{ name: answer.name, args: answer.args }] }));
     expect(times(served)).toEqual(times(answer.value).map(at => at + 3 * DAY));
     expect(shifted(served, -3 * DAY)).toEqual(answer.value);
   });
 
-  test("says each miss once: a search answers page 1, a fetch nothing was recorded for its empty answer", async () => {
+  test("answers a search, or a page nobody recorded, with page 1's answer, saying so once", async () => {
     await load(name);
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
-    const paged = replay.answers.find(one => one.args.page === 1 && one.args.q === undefined)!;
-    expect(paged, "a recorded first page").toBeDefined();
+    // A recording whose handlers all take no args (or no page) has no first page to stand in: nothing to check there.
+    const paged = replay.answers.find(one => one.args.page === 1 && one.args.q === undefined);
+    if (!paged) return;
     const searched = { name: paged.name, args: { ...paged.args, q: "nobody recorded this" } };
     const [found] = values(await api.botPageData("bot_mochi", { ...live, version: 1, fetches: [searched, searched] }));
     expect(untimed(found)).toEqual(untimed(paged.value));
     expect(warn).toHaveBeenCalledTimes(1);
     expect(String(warn.mock.calls[0]![0])).toMatch(/^replay: no recording for /);
-    const [handler] = Object.keys(replay.empty);
-    const [empty] = values(await api.botPageData("bot_mochi", { ...live, version: 1, fetches: [{ name: handler!, args: { nothing: "recorded" } }] }));
-    expect(empty).toEqual(replay.empty[handler!]);
-    expect(warn).toHaveBeenCalledTimes(2);
+  });
+
+  test("answers a fetch nothing was recorded for with the handler's empty answer, saying so once", async () => {
+    await load(name);
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    // A true miss: a handler none of whose recorded answers has args that are all among the asked ones (a handler
+    // recorded with no args matches anything, as the subset test below shows), asked with args it never saw.
+    const asked = { nothing: "recorded" };
+    const handler = Object.keys(replay.empty).find(one => !replay.answers.some(answer => answer.name === one && Object.keys(answer.args).every(key => Object.hasOwn(asked, key) && answer.args[key] === asked[key as keyof typeof asked])));
+    if (!handler) return;
+    const miss = { name: handler, args: asked };
+    const [empty] = values(await api.botPageData("bot_mochi", { ...live, version: 1, fetches: [miss, miss] }));
+    expect(empty).toEqual(replay.empty[handler]);
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(String(warn.mock.calls[0]![0])).toMatch(/^replay: no recording for /);
+  });
+
+  test("answers a handler recorded with no args to any args, by the subset fallback, saying so once", async () => {
+    await load(name);
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const bare = replay.answers.find(one => Object.keys(one.args).length === 0);
+    if (!bare) return;
+    const [served] = values(await api.botPageData("bot_mochi", { ...live, version: 1, fetches: [{ name: bare.name, args: { nothing: "recorded" } }] }));
+    expect(untimed(served)).toEqual(untimed(bare.value));
+    expect(warn).toHaveBeenCalledTimes(1);
   });
 
   test("answers a fetch with form values merged over recorded args by the most specific recorded answer whose args are among them (a live Message in a Form)", async () => {
