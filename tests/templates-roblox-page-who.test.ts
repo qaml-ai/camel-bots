@@ -191,6 +191,21 @@ for (const storage of ["bot", "server"] as const) describe(`Roblox page permissi
     } finally { rig.close(); }
   });
 
+  test("a server reached by a public link that hasn't allowed roles: the member window says the bot can't read roles, and Update roles and Let in anyway refuse in those words with nothing done", options, async () => {
+    const { rig, seed } = await start();
+    try {
+      rig.refusals.set("listRoles", "This server hasn't allowed Roblox bot to manage roles. Its link is off, so nobody can allow it there for now.");
+      const before = state(rig, IDS.guildA);
+      const window = ok(await rig.pageAs("manager", "data", "roblox_members", { member: seed.young.id }));
+      const person = (window.outcome.result as { person: { can_update: boolean; can_let_in: boolean; missing_line?: string } }).person;
+      assert.deepEqual([person.can_update, person.can_let_in], [false, false]);
+      assert.ok(person.missing_line?.includes(PAGE.rolesNotAllowed), person.missing_line);
+      refused(await rig.pageAs("manager", "method", "roblox_update", { member: seed.plain.id }), PAGE.rolesNotAllowed);
+      refused(await rig.pageAs("manager", "method", "roblox_let_in", { member: seed.young.id }), PAGE.rolesNotAllowed);
+      assert.equal(state(rig, IDS.guildA), before);
+    } finally { rig.close(); }
+  });
+
   test("closed input schemas reject caller/server fields; every handler needs exactly Manage Server", options, async () => {
     const { rig, seed } = await start();
     try {

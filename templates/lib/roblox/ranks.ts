@@ -8,7 +8,7 @@ import { emitRoblox } from "./api.ts";
 import { TEXT } from "./config.ts";
 import type { RobloxCore, Values } from "./settings.ts";
 import { addRankRow, getPerson, savePerson } from "./store.ts";
-import { isRobloxBusy, logLine, markCounter, noteKey, rankingKey } from "./reads.ts";
+import { isRobloxBusy, logLine, markCounter, noteKey, rankingKey, viaPublicLink } from "./reads.ts";
 
 export interface RankChangeAsk {
   /** Whose rank: their Roblox id and name, and their Discord id when they're a member here. */
@@ -24,10 +24,11 @@ export interface RankChangeAsk {
   application?: number;
 }
 export type RankChangeResult = { ok: true; from: RobloxRole; to: RobloxRole; changed: boolean }
-  | { ok: false; text: string; code: "noKey" | "keyRefused" | "paused" | "theyNotIn" | "noRank" | "busy" | "refused" };
+  | { ok: false; text: string; code: "noKey" | "keyRefused" | "paused" | "theyNotIn" | "noRank" | "busy" | "refused" | "publicLink" };
 
 /** Set a rank, record it and say so. Refusals come back as the sentence to show (5.6); a bug in the bot throws. */
 export async function changeRank(ctx: Ctx, core: RobloxCore, guild: string, settings: Values, ask: RankChangeAsk): Promise<RankChangeResult> {
+  if (viaPublicLink(ctx)) return { ok: false, code: "publicLink", text: TEXT.publicLinkRank };
   const secret = rankingKey(ctx, settings);
   if (!secret) {
     await noteKey(ctx, guild, settings);
@@ -41,11 +42,13 @@ export async function changeRank(ctx: Ctx, core: RobloxCore, guild: string, sett
     const said = errorText(error);
     if (/refused the API key/i.test(said)) {
       await core.problem(guild, "roblox-key", TEXT.problemKey);
-      await markCounter(ctx, guild, "key_refused");
+      await markCounter(ctx, guild, `key_refused:${secret}`);
     }
     if (/stopped this bot's/i.test(said)) await markCounter(ctx, guild, "key_paused");
     return refusalText(said, ask);
   }
+  // The key worked (whether the rank moved or not): a refusal recorded before is over.
+  await ctx.sql.exec("delete from roblox_counters where guild_id = ? and name = ?", guild, `key_refused:${secret}`);
   if (from.rank < 0) from = { id: 0, name: ask.from.name, rank: ask.from.rank };
   if (!changed) return { ok: true, from, to, changed };
   await core.problem(guild, "roblox-key", null);

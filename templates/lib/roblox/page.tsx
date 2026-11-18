@@ -6,7 +6,7 @@ export default (
       <Stat label="Linked members" value={bot.data("roblox_overview").linked} format="number" />
       <Stat label="Held back" value={bot.data("roblox_overview").held} format="number" />
       <Stat label="Rank changes this week" value={bot.data("roblox_overview").ranked_week} format="number" />
-      <Stat label="Ranking" value={bot.data("roblox_overview").ranking.text} hint={bot.data("roblox_overview").ranking.hint} />
+      <Stat label="Ranking from Discord" value={bot.data("roblox_overview").ranking.text} hint={bot.data("roblox_overview").ranking.hint} />
     </Section>
 
     <Section title="Not set up yet" tone="warning" when={bot.data("roblox_overview").setup_line}>
@@ -20,6 +20,8 @@ export default (
       <Text when={bot.data("roblox_overview").problems.group}>{bot.data("roblox_overview").problems.group}</Text>
       <Text when={bot.data("roblox_overview").problems.game}>{bot.data("roblox_overview").problems.game}</Text>
       <Text when={bot.data("roblox_overview").problems.nick}>{bot.data("roblox_overview").problems.nick}</Text>
+      <Text when={bot.data("roblox_overview").problems.log}>{bot.data("roblox_overview").problems.log}</Text>
+      <Text when={bot.data("roblox_overview").problems.rank_log}>{bot.data("roblox_overview").problems.rank_log}</Text>
     </Section>
 
     <Tabs>
@@ -68,12 +70,14 @@ export default (
             confirm="Roles that don't fit get fixed. The log channel gets a summary at the end." submit="Update everyone">
             <Text title>Update everyone?</Text>
             <Text>{bot.data("roblox_overview").everyone_line}</Text>
+            <Text when={bot.data("roblox_overview").everyone_above}>{bot.data("roblox_overview").everyone_above}</Text>
             <Text when={bot.data("roblox_overview").raid_line}>{bot.data("roblox_overview").raid_line}</Text>
           </Button>
         </Section>
       </Tab>
 
       <Tab title="Rank log">
+        <Text tone="muted">Rows that say By the bot, Made on Roblox or From application weren't made by a staff member.</Text>
         <List of={bot.data("roblox_ranks").rows} paged limit={25} search="Search by name or reason"
           filters={[{ name: "show", label: "Show", choices: [
             { label: "Everything", value: "all" }, { label: "Promotions", value: "up" }, { label: "Demotions", value: "down" },
@@ -109,7 +113,7 @@ export default (
         <Text tone="muted" when={bot.data("roblox_overview").game.post_line}>{bot.data("roblox_overview").game.post_line}</Text>
         <Button action={bot.method("roblox_settings")} args={{ action: "post_game" }} label="Post the game status"
           when={bot.data("roblox_overview").game.can_post} />
-        <Form action={bot.method("roblox_settings")} args={{ action: "game" }} submit="Save game">
+        <Form action={bot.method("roblox_settings")} args={{ action: "game", sent: ["roblox_game", "roblox_gameChannel"] }} submit="Save game">
           <Field name="roblox_game" label="Game" type="text" max={120} default={bot.data("roblox_overview").settings.game}
             hint="Paste your game's link from its Roblox page. Leave it empty for no status post." />
           <Field name="roblox_gameChannel" label="Game status channel" type="channel" channelTypes={["text", "announcement"]}
@@ -120,13 +124,13 @@ export default (
       <Tab title="Settings">
         <Text tone="muted">{bot.data("roblox_overview").group_line}</Text>
         <Section when={bot.data("roblox_overview").settings.linked_role_used}>
-          <Form action={bot.method("roblox_settings")} args={{ action: "linked" }} submit="Save">
+          <Form action={bot.method("roblox_settings")} args={{ action: "linked", sent: ["roblox_linkedRole"] }} submit="Save">
             <Field name="roblox_linkedRole" label="Role for linked members" type="role" default={bot.data("roblox_overview").settings.linked_role}
               hint="Everyone with a linked Roblox account gets it. Leave it empty for none." />
           </Form>
         </Section>
         <Section title="Who gets roles">
-          <Form action={bot.method("roblox_settings")} args={{ action: "roles" }} submit="Save">
+          <Form action={bot.method("roblox_settings")} args={{ action: "roles", sent: ["roblox_minAge"] }} submit="Save">
             <Field name="roblox_minAge" label="Roblox account age, at least" type="duration" min={0} max={31536000000}
               default={bot.data("roblox_overview").settings.min_age} hint="Throwaway accounts are days old. Leave it empty for no limit." />
             <Field name="roblox_mustBeInGroup" label="Must be in our group" type="boolean" default={bot.data("roblox_overview").settings.must_be_in_group}
@@ -143,11 +147,11 @@ export default (
               hint="Turn it off to only give roles, never take them, such as when moving from another bot or giving roles by hand." />
             <Field name="roblox_onUnlink" label="When someone unlinks" type="select" required default={bot.data("roblox_overview").settings.on_unlink}
               choices={[{ label: "Take their roles", value: "take" }, { label: "Keep their roles for now", value: "keep" }]}
-              hint="Kept roles go when staff press Update roles, or at Update everyone." />
+              hint="Kept roles go when staff press Update roles on that member." />
           </Form>
         </Section>
         <Section title="Logs">
-          <Form action={bot.method("roblox_settings")} args={{ action: "logs" }} submit="Save">
+          <Form action={bot.method("roblox_settings")} args={{ action: "logs", sent: ["roblox_logChannel", "roblox_rankLog"] }} submit="Save">
             <Field name="roblox_logChannel" label="Log channel" type="channel" channelTypes={["text"]} default={bot.data("roblox_overview").settings.log_channel}
               hint="Links, unlinks, held members and Update everyone." />
             <Field name="roblox_rankLog" label="Rank log channel" type="channel" channelTypes={["text"]} default={bot.data("roblox_overview").settings.rank_log}
@@ -159,7 +163,7 @@ export default (
         <Section title="Ranking" when={bot.data("roblox_overview").settings.ranking}>
           <Text>{bot.data("roblox_overview").ranking.line}</Text>
           <Text format="markdown" when={bot.data("roblox_overview").ranking.steps_line}>{bot.data("roblox_overview").ranking.steps_line}</Text>
-          <Form action={bot.method("roblox_settings")} args={{ action: "ranking" }} submit="Save">
+          <Form action={bot.method("roblox_settings")} args={{ action: "ranking", sent: ["roblox_rankRoles"] }} submit="Save">
             <Field name="roblox_rankRoles" label="Can change ranks" type="role" multiple max={25} default={bot.data("roblox_overview").settings.rank_roles}
               hint="Roles that can change ranks besides staff, like trainers or HR. They can only give ranks below their own." />
             <Field name="roblox_rankFromApplications" label="Rank from accepted applications" type="boolean"
@@ -174,6 +178,9 @@ export default (
       {(row) => (
         <Section>
           <Person name={row.name} />
+          <Section tone="warning" when={bot.data("roblox_members", { member: row.user_id }).person.role_line}>
+            <Text>{bot.data("roblox_members", { member: row.user_id }).person.role_line}</Text>
+          </Section>
           <Section tone="warning" when={bot.data("roblox_members", { member: row.user_id }).person.why_line}>
             <Text>{bot.data("roblox_members", { member: row.user_id }).person.why_line}</Text>
           </Section>
@@ -196,12 +203,12 @@ export default (
           <Text tone="muted" when={bot.data("roblox_members", { member: row.user_id }).person.missing_line}>{bot.data("roblox_members", { member: row.user_id }).person.missing_line}</Text>
           <Button action={bot.method("roblox_update")} args={{ member: row.user_id }} label="Update roles"
             when={bot.data("roblox_members", { member: row.user_id }).person.can_update} />
-          <Button action={bot.method("roblox_let_in")} args={{ member: row.user_id }} label="Let in anyway"
+          <Button action={bot.method("roblox_let_in")} args={{ member: row.user_id, hold: bot.data("roblox_members", { member: row.user_id }).person.hold }} label="Let in anyway"
             when={bot.data("roblox_members", { member: row.user_id }).person.can_let_in} confirm="The bot gives them their Roblox roles now." submit="Let in anyway">
             <Text title>Let {row.name} in anyway?</Text>
             <Text>{bot.data("roblox_members", { member: row.user_id }).person.let_in_line}</Text>
           </Button>
-          <Button action={bot.method("roblox_rank")} args={{ member: row.user_id }} label="Change rank"
+          <Button action={bot.method("roblox_rank")} args={{ member: row.user_id, roblox: bot.data("roblox_members", { member: row.user_id }).person.roblox }} label="Change rank"
             when={bot.data("roblox_members", { member: row.user_id }).person.can_rank} confirm="This changes their rank in the Roblox group." submit="Change rank">
             <Text title>Change {row.name}'s rank?</Text>
             <Text>{bot.data("roblox_members", { member: row.user_id }).person.rank_now_line}</Text>

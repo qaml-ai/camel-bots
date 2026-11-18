@@ -56,13 +56,13 @@ test("overview: the four tiles, game snapshot, settings, group, help and Update 
   assert.deepEqual(answer, {
     linked: 29, held: 4, ranked_week: 40,
     ranking: { state: "unknown", text: PAGE.ranking.unknown, hint: PAGE.rankingHint.unknown, line: PAGE.key.unknown,
-      steps_line: PAGE.key.steps("ROBLOX_API_KEY") },
+      steps_line: PAGE.key.steps("ROBLOX_API_KEY", false) },
     game: { can_post: false, name: PAGE.gameName("Ace Military: Fort Hood RP"), playing: 1204, visits: 2318442, favorites: 18442, peak: 1530,
       shown_line: PAGE.shown, channel_id: GAME_CHANNEL, message_id: GAME_MESSAGE },
     settings: { ranking: true, linked_role_used: true, linked_role: ROLE.linked, min_age: 30 * DAY, must_be_in_group: true, one_account: true,
       check_every: 12 * 3_600_000, take_roles: true, on_unlink: "keep", log_channel: LOG, rank_log: RANKS, show_roblox_changes: true,
       rank_roles: [], rank_from_applications: false, game: GAME_LINK, game_channel: GAME_CHANNEL },
-    everyone_line: PAGE.everyoneLine(29, 1), can_everyone: true, everyone_last: PAGE.everyoneLast("30 checked, 4 changed, 0 left the group, 0 unlinked.", agoWords(2 * DAY)),
+    everyone_line: PAGE.everyoneLine(29, 1, false), can_everyone: true, everyone_last: PAGE.everyoneLast("30 checked, 4 changed, 0 left the group, 0 unlinked.", agoWords(2 * DAY)),
     group_line: PAGE.groupNow("Ace Military", "roblox setup"), help_line: PAGE.help("roblox setup"),
   });
 });
@@ -96,7 +96,7 @@ test("the member window: each hold, staff exception, kept unlink and ordinary me
     const first = [...ladder].reverse().find(n => n > p.rank) ?? ladder.find(n => n < p.rank);
     const detail: Answer = { account: PAGE.account(p.display, p.username), rank_line: rank,
       can_update: true, can_let_in: Boolean(isHeld(p)), can_rank: p.rank > 0 && p.flag !== "unlinked",
-      linked_at: p.linkedAt, checked_at: p.checkedAt, made_at: p.madeAt };
+      linked_at: p.linkedAt, checked_at: p.checkedAt, made_at: p.madeAt, roblox: p.roblox, ...(isHeld(p) ? { hold: p.flag } : {}) };
     // Someone who unlinked has no account to rank: no Change rank, and their why_line says they unlinked.
     // Milo shares Cedar's Roblox account: changing it changes Cedar's rank too.
     const shared = p === seed.shared ? ` ${PAGE.sharedRank(seed.holder.name, `@${p.username}`)}` : "";
@@ -195,7 +195,7 @@ test("data calls no Roblox; owner and manager list reads cost no Discord, binds 
     assert.deepEqual(binds.calls.map(c => c.method).sort(), ["botRole", "listRoles"]);
     const window = ok(await rig.pageAs(who, "data", "roblox_members", { member: seed.young.id }));
     assert.ok(window.calls.length > 0);
-    for (const call of window.calls) assert.ok(["getServer", "fetchMember", "listRoles"].includes(call.method), call.method);
+    for (const call of window.calls) assert.ok(["getServer", "fetchMember", "listRoles", "botRole"].includes(call.method), call.method);
   }
   assert.deepEqual(roblox.calls, before);
 });
@@ -206,7 +206,7 @@ test("Ranking observes no check, a present or missing key, and a bad key name wi
   rig.secrets.add("ROBLOX_API_KEY");
   ok(await rig.schedule("core:sweep"));
   let answer = await read(rig, "overview");
-  assert.equal(answer.ranking.text, PAGE.ranking.ready);
+  assert.equal(answer.ranking.text, PAGE.ranking.working);
   assert.equal(answer.ranking.line, PAGE.key.ready(agoWords(Date.now() - Math.max(...rig.query<{ at: number }>("select at from roblox_ranks where by <> ''").map(r => r.at)))));
   // The key's state is written only when it changes: a second sweep that finds it again writes nothing.
   const seenAt = () => rig.query<{ n: number }>("select n from roblox_counters where name = 'key_seen:ROBLOX_API_KEY'")[0]?.n;
@@ -248,7 +248,7 @@ test("a refused rank card records Key refused, a pause lasts thirty minutes, and
   roblox.setRankFails = null;
   ok(await pressRank());
   answer = await read(rig, "overview");
-  assert.equal(answer.ranking.text, PAGE.ranking.ready);
+  assert.equal(answer.ranking.text, PAGE.ranking.working);
   assert.deepEqual([answer.ranking.line, answer.ranking.hint], [PAGE.key.ready("just now"), PAGE.workedHint("just now")]);
   assert.equal(answer.problems?.key, undefined);
   assert.doesNotMatch(JSON.stringify(answer), /value of|camel-secret-|__CAMEL_SECRET/i);
@@ -272,10 +272,10 @@ test("the compiled page has its five fetches, five methods and bounded parts and
     ["roblox_ranks", { show: "all", page: 1, limit: 25 }], ["roblox_members", { member: "row.user_id" }],
   ]);
   assert.deepEqual([...page.methods].sort(), ["roblox_let_in", "roblox_rank", "roblox_settings", "roblox_update", "roblox_update_everyone"]);
-  assert.deepEqual(parts, { Page: 1, Section: 21, Stat: 8, Text: 42, Tabs: 1, Tab: 5, Table: 3, Progress: 1, Button: 5,
+  assert.deepEqual(parts, { Page: 1, Section: 22, Stat: 8, Text: 47, Tabs: 1, Tab: 5, Table: 3, Progress: 1, Button: 5,
     List: 1, Person: 2, Tag: 1, DiscordLink: 1, Form: 6, Field: 16, Window: 1 });
   const count = Object.values(parts).reduce((n, v) => n + v, 0), treeBytes = Buffer.byteLength(JSON.stringify(page)), sourceBytes = Buffer.byteLength(files["ui/roblox.tsx"]!);
-  assert.equal(count, 115);
+  assert.equal(count, 121);
   assert.ok(count <= PAGE_LIMITS.nodes && treeBytes <= PAGE_LIMITS.treeBytes && sourceBytes <= PAGE_LIMITS.sourceBytes);
   console.log(JSON.stringify({ robloxPage: { parts, count, fetches: page.data.length, treeBytes, sourceBytes } }));
 });
@@ -319,5 +319,25 @@ test("before the first event every data handler answers its empty value without 
   for (const [name, empty] of Object.entries({ overview: { linked: 0, held: 0, ranked_week: 0 }, members: { rows: [], total: 0 }, binds: { rows: [] }, ranks: { rows: [], total: 0 } })) {
     assert.deepEqual(await read(rig, name), empty);
     assert.equal(rig.queryIn(IDS.guildA, "select name from sqlite_master where name like 'roblox_%'").length, 0);
+  }
+});
+
+test("Change rank is hidden, with the reason, when the viewer's own stored rank isn't above theirs, or they aren't linked here", options, async () => {
+  const { rig, seed } = await seeded();
+  const window = async () => (await read(rig, "members", { member: seed.plain.id })).person as Answer;
+  rig.exec("update roblox_people set main_rank = 40, ranks = ? where user_id = ?", JSON.stringify({ [GROUP]: [40, "Corporal"] }), IDS.ada);
+  let person = await window();
+  assert.deepEqual([person.can_rank, person.missing_line], [false, PAGE.refuse.below("Corporal", 40)]);
+  rig.exec("delete from roblox_people where user_id = ?", IDS.ada);
+  person = await window();
+  assert.deepEqual([person.can_rank, person.missing_line], [false, PAGE.refuse.linkFirst("roblox verify")]);
+});
+
+test("clean leaves names their own characters and lets no markup or pasted id through, however it is built", options, async () => {
+  const { rig, seed } = await seeded();
+  for (const [name, shown] of [["__Ace__", "__Ace__"], ["<<@x>t:1700000000:R>Bob", "Bob"], ["<</x>@123>Al", "Al"], ["Kit 12345678901234567_x", "Kit _x"], ["Z\u200bo\ufeffe\u061c", "Zoe"]]) {
+    rig.exec("update roblox_people set dname = ? where user_id = ?", name, seed.plain.id);
+    const row = (await read(rig, "members", { q: seed.plain.username })).rows[0] as Answer;
+    assert.equal(row.name, shown, name);
   }
 });

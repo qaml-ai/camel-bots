@@ -1,10 +1,10 @@
 // The page reads this server's saved Roblox facts. Only a press reads Roblox or changes roles and ranks.
 import type { Ctx, JsonSchema } from "camel-bots";
-import { fitText, hasAnyRole, isBusy, joinList, type ModuleUi, type PageCaller } from "../core/index.ts";
+import { errorText, fitText, hasAnyRole, isBusy, joinList, type ModuleUi, type PageCaller } from "../core/index.ts";
 import { COOLDOWN_MS, PAGE, RANKING, agoWords } from "./config.ts";
 import { SETTINGS, type RobloxCore, type Values } from "./settings.ts";
 import { getPerson, getServer, linkedTo, listBinds, parseRanks, type Person, type RankRow, type Server } from "./store.ts";
-import { groupName, isRobloxBusy, keyState, liveLinkOf, type KeyState } from "./reads.ts";
+import { groupName, isRobloxBusy, keyState, liveLinkOf, viaPublicLink, type KeyState } from "./reads.ts";
 import { bindText, dangerousPowers } from "./binds.ts";
 import { progressOf, startEveryone } from "./everyone.ts";
 import { otherHolder } from "./requirements.ts";
@@ -24,12 +24,33 @@ type PersonView = Record<string, string | number | boolean | RankChoice[]>;
 type Problems = Partial<Record<"key" | "roles" | "bind" | "group" | "game" | "nick" | "log" | "rank_log", string>>;
 
 const cleanText = (text: string) => text.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, "");
-const bare = (text: string) => text.replace(/[\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, "");
-/** Saved card words and names become plain page words, without mentions or a pasted Discord id. */
+/** Without bidi controls and invisible characters (a name inside a line would turn the rest of it around, or hide). */
+const bare = (text: string) => text.replace(/[\u061c\u200b-\u200f\u202a-\u202e\u2060\u2066-\u2069\ufeff]/g, "");
+/**
+ * A name or someone's words as plain page text, its own characters kept: Discord's markup (mentions, timestamps,
+ * command pills, custom emoji) goes, again until none is left so its pieces can't rebuild one, and so does a pasted
+ * id of 15 digits or more, glued to a word or not.
+ */
 function clean(text: string, max = 60): string {
-  return fitText(bare(cleanText(text)).replace(/\\([\\`*_~|<>#@\[\]()!\-])/g, "$1").replace(/\*\*|__|~~|`|\|\|/g, "")
-    .replace(/<(?:@|#|t:|\/)[^>]*>/g, "").replace(/\b\d{15,}\b/g, "")
-    .replace(/^\s*(?:\p{Extended_Pictographic}[\uFE0F\u200D\p{Emoji_Modifier}]*)+\s*/u, "").trim(), max);
+  let out = bare(cleanText(text)), before: string;
+  do {
+    before = out;
+    out = out.replace(/<(?:@|#|t:|\/|a?:)[^<>]*>/g, "");
+  } while (out !== before);
+  return fitText(out.replace(/(?<!\d)\d{15,}(?!\d)/g, "").trim(), max);
+}
+/** The module's own stored words (Update everyone's summary): its markdown, escapes and leading emoji go too. */
+const cleanStored = (text: string, max: number) => clean(text.replace(/\\([\\`*_~|<>#@\[\]()!\-])/g, "$1").replace(/\*\*|__|~~|`|\|\|/g, "")
+  .replace(/^\s*(?:\p{Extended_Pictographic}[\uFE0F\u200D\p{Emoji_Modifier}]*)+\s*/u, ""), max);
+
+/** core.mayActOn, with the host's "This server hasn't allowed …" (a public-link server without roles) in page words. */
+async function roleOrder(core: RobloxCore, guild: string, actor: string, target: string, verb: string): Promise<string | null> {
+  try {
+    return await core.mayActOn(guild, actor, target, verb);
+  } catch (error) {
+    if (errorText(error).startsWith("This server hasn't allowed ")) return PAGE.rolesNotAllowed;
+    throw error;
+  }
 }
 
 const cmd = (core: RobloxCore, name: string) => core.command(name);
@@ -67,15 +88,24 @@ function pageOf(args: Args): { limit: number; offset: number } {
 }
 
 
-/** The bot's own role's name (one Discord read), or "" when it can't be read. */
-async function botRoleName(ctx: Ctx, guild: string): Promise<string> {
-  return clean((await ctx.discord.botRole(guild).catch(() => null))?.name ?? "");
+/**
+ * The bot's own role's name, and the names of the bound roles at or above it: two Discord reads, made only while the
+ * stored "role refused" problem stands. A failed read leaves the names out.
+ */
+async function rolesAboveBot(ctx: Ctx, guild: string): Promise<{ bot: string; above: string[] }> {
+  const bot = await ctx.discord.botRole(guild).catch(() => null), roles = bot ? await ctx.discord.listRoles(guild).catch(() => null) : null;
+  const bound = new Set((await listBinds(ctx, guild)).map(bind => bind.role_id));
+  const above = bot && roles ? roles.filter(role => bound.has(role.id) && role.position >= bot.position).map(role => clean(role.name, 40)).filter(Boolean) : [];
+  return { bot: clean(bot?.name ?? ""), above };
 }
+
+/** Up to three names, then "and N more". */
+const someNames = (names: readonly string[]) => joinList(names.length > 3 ? [...names.slice(0, 3), `${names.length - 3} more`] : names);
 
 /** Update everyone's last summary: its counts, and how long ago it finished (`everyone_done_at`, kept since this page). */
 async function everyoneLast(ctx: Ctx, guild: string, text: string, now: number): Promise<string> {
   const [done] = await ctx.sql.query<{ n: number }>("select n from roblox_counters where guild_id = ? and name = 'everyone_done_at'", guild);
-  const counts = clean(text, 500).replace(/^Update everyone finished\.\s*/i, "");
+  const counts = cleanStored(text, 500).replace(/^Update everyone finished\.\s*/i, "");
   return clean(PAGE.everyoneLast(counts, done ? agoWords(now - done.n) : ""), 500);
 }
 
@@ -102,8 +132,9 @@ function rankingOf(key: KeyState, core: RobloxCore, now: number): Row {
     : key.workedAt ? PAGE.key.ready(agoWords(now - key.workedAt)) : PAGE.key.readyUnused;
   const hint = key.state === "ready" && key.workedAt ? PAGE.workedHint(agoWords(now - key.workedAt))
     : key.state === "paused" ? PAGE.pausedHint(pauseLeft(key, now)) : PAGE.rankingHint[state];
-  return { state: key.state, text: PAGE.ranking[state], hint, line: clean(line, 500),
-    ...(["missing", "unknown", "refused"].includes(key.state) && key.name ? { steps_line: PAGE.key.steps(key.name) } : {}) };
+  const text = key.state === "ready" && key.workedAt ? PAGE.ranking.working : PAGE.ranking[state];
+  return { state: key.state, text, hint, line: clean(line, 500),
+    ...(["missing", "unknown", "refused"].includes(key.state) && key.name ? { steps_line: PAGE.key.steps(key.name, key.state === "refused") } : {}) };
 }
 
 function gameOf(server: Server, settings: Values): Row {
@@ -136,7 +167,7 @@ function settingsOf(settings: Values, core: RobloxCore): PageSettings {
 interface Overview {
   linked: number; held: number; ranked_week: number; ranking: Row; game: Row; settings: PageSettings;
   group_line: string; help_line: string; everyone_line: string; can_everyone: boolean;
-  setup_line?: string; problems?: Problems; everyone?: { done: number; total: number }; raid_line?: string; everyone_last?: string;
+  setup_line?: string; everyone_above?: string; problems?: Problems; everyone?: { done: number; total: number }; raid_line?: string; everyone_last?: string;
 }
 
 async function overview(_args: Args, who: PageCaller, ctx: Ctx, core: RobloxCore): Promise<Overview> {
@@ -147,10 +178,14 @@ async function overview(_args: Args, who: PageCaller, ctx: Ctx, core: RobloxCore
        count(case when status = 'linked' then 1 end) as everyone from roblox_people where guild_id = ?`, guild);
   const [ranked] = await ctx.sql.query<{ n: number }>("select count(*) as n from roblox_ranks where guild_id = ? and at >= ?", guild, now - 7 * DAY);
   const key = await keyState(ctx, guild, settings, now), problems: Problems = {};
+  let roleOrder: { bot: string; above: string[] } | null = null;
   if (key.state === "refused") problems.key = PAGE.problem.keyRefused(agoWords(now - key.refusedAt!));
   if (key.state === "paused") problems.key = PAGE.problem.paused(pauseLeft(key, now));
   for (const { purpose, at } of await core.problems(guild)) {
-    if (purpose === "roblox-roles") problems.roles = clean(PAGE.problem.roles(agoWords(now - at), await botRoleName(ctx, guild)), 500);
+    if (purpose === "roblox-roles") {
+      roleOrder = await rolesAboveBot(ctx, guild);
+      problems.roles = clean(PAGE.problem.roles(agoWords(now - at), roleOrder.bot, someNames(roleOrder.above), roleOrder.above.length > 1), 500);
+    }
     else if (purpose.startsWith("roblox-bind:")) problems.bind = clean(PAGE.problem.bind(cmd(core, "setup")), 500);
     else if (purpose === "roblox-group") problems.group = clean(PAGE.problem.group(cmd(core, "setup")), 500);
     else if (purpose === "roblox-game" || purpose === "game") problems.game = PAGE.problem.game;
@@ -164,7 +199,8 @@ async function overview(_args: Args, who: PageCaller, ctx: Ctx, core: RobloxCore
     ranking: rankingOf(key, core, now), game: gameOf(server, settings), settings: settingsOf(settings, core),
     ...(!server.setup_at ? { setup_line: clean(PAGE.notSetUp(cmd(core, "setup")), 500) } : {}),
     ...(Object.keys(problems).length ? { problems } : {}), ...(running ? { everyone: { done: running.done, total: running.total } } : {}),
-    everyone_line: clean(PAGE.everyoneLine(counts?.linked ?? 0, (counts?.everyone ?? 0) - (counts?.linked ?? 0)), 500), can_everyone: Boolean(server.setup_at && !running),
+    everyone_line: clean(PAGE.everyoneLine(counts?.linked ?? 0, (counts?.everyone ?? 0) - (counts?.linked ?? 0), settings.onUnlink === "take"), 500),
+    ...(roleOrder?.above.length ? { everyone_above: clean(PAGE.everyoneAbove(someNames(roleOrder.above), roleOrder.above.length > 1), 500) } : {}), can_everyone: Boolean(server.setup_at && !running),
     ...(await core.raid.get(guild) ? { raid_line: PAGE.everyoneRaid } : {}),
     ...(server.everyone_last ? { everyone_last: await everyoneLast(ctx, guild, server.everyone_last, now) } : {}),
     group_line: clean(settings.group > 0 ? PAGE.groupNow(group, cmd(core, "setup")) : PAGE.noGroupNow(cmd(core, "setup")), 500),
@@ -198,6 +234,24 @@ async function otherName(ctx: Ctx, guild: string, person: Person): Promise<strin
   return (other ? clean((await getPerson(ctx, guild, other))?.dname ?? "") : "") || PAGE.anotherMember;
 }
 
+/**
+ * Why a linked member who isn't held back has no rank role, and what to do: not in the group, no bind for their rank,
+ * the bind's role deleted, or above the bot's (the roles read live, two Discord reads, only when a bind covers it).
+ * "" when their rank gives a role the bot can give.
+ */
+async function roleWhy(ctx: Ctx, guild: string, person: Person, settings: Values, group: string, core: RobloxCore): Promise<string> {
+  if (settings.group <= 0 || person.main_rank < 0) return "";
+  if (person.main_rank === 0) return PAGE.roleWhy.notIn(group);
+  const rank = rankOf(person, settings, group) ?? String(person.main_rank);
+  const binds = (await listBinds(ctx, guild)).filter(bind => bind.kind === "rank" && bind.group_id === settings.group && person.main_rank >= bind.min_rank && person.main_rank <= bind.max_rank);
+  if (!binds.length) return PAGE.roleWhy.none(rank, cmd(core, "setup"));
+  const bot = await ctx.discord.botRole(guild).catch(() => null), roles = await ctx.discord.listRoles(guild).catch(() => null);
+  if (!roles) return "";
+  const role = roles.find(found => found.id === binds[0]!.role_id);
+  if (!role) return PAGE.roleWhy.deleted(rank, cmd(core, "setup"));
+  return bot && role.position >= bot.position ? PAGE.roleWhy.above(clean(role.name, 40), clean(bot.name)) : "";
+}
+
 /** These stored ranks only hide choices. The press asks Roblox and canRank again before setting one. */
 async function knownRanks(ctx: Ctx, guild: string, group: number, current: number, ceiling: number): Promise<{ choices: RankChoice[]; first?: number }> {
   const rows = await ctx.sql.query<{ rank: number; name: string }>(
@@ -217,10 +271,10 @@ async function knownRanks(ctx: Ctx, guild: string, group: number, current: numbe
 async function personDetail(person: Person, who: PageCaller, ctx: Ctx, core: RobloxCore, settings: Values, group: string): Promise<PersonView> {
   const guild = who.guild.id, viewer = who.user.id, member = person.user_id, now = Date.now(), name = nameOf(person);
   const rank = rankOf(person, settings, group) ?? PAGE.notRead, missing: string[] = [];
-  const updateNo = member === viewer ? null : await core.mayActOn(guild, viewer, member, "update");
-  const letInNo = held(person) ? await core.mayActOn(guild, viewer, member, "let in") : null;
+  const updateNo = member === viewer ? null : await roleOrder(core, guild, viewer, member, "update");
+  const letInNo = held(person) ? await roleOrder(core, guild, viewer, member, "let in") : null;
   if (updateNo) missing.push(updateNo);
-  if (letInNo) missing.push(letInNo);
+  if (letInNo && letInNo !== updateNo) missing.push(letInNo);
   const detail: PersonView = {
     account: PAGE.account(clean(person.display_name), clean(person.roblox_name)), rank_line: clean(rank, 500),
     can_update: updateNo === null, can_let_in: held(person) && letInNo === null, can_rank: false,
@@ -243,31 +297,45 @@ async function personDetail(person: Person, who: PageCaller, ctx: Ctx, core: Rob
   }
   // Someone who unlinked has no account to rank (the press refuses them too). With no key (or a Key name a secret
   // can't have) Change rank is missing, and says so; ranking off or no group the page says elsewhere.
-  const keyNow = RANKING && settings.group > 0 ? (await keyState(ctx, guild, settings, now)).state : "off";
+  const keyNow = viaPublicLink(ctx) ? "publicLink" : RANKING && settings.group > 0 ? (await keyState(ctx, guild, settings, now)).state : "off";
+  if (person.flag !== "unlinked" && keyNow === "publicLink") missing.push(PAGE.cantRank.publicLink);
   if (person.flag !== "unlinked" && (keyNow === "missing" || keyNow === "badName")) missing.push(PAGE.refuse.noKey);
-  if (person.flag !== "unlinked" && !["off", "noGroup", "badName", "missing"].includes(keyNow)) {
+  if (person.flag !== "unlinked" && keyNow === "refused") missing.push(PAGE.cantRankKey.refused);
+  if (person.flag !== "unlinked" && keyNow === "paused") missing.push(PAGE.cantRankKey.paused(pauseLeft(await keyState(ctx, guild, settings, now), now)));
+  if (person.flag !== "unlinked" && !["publicLink", "off", "noGroup", "badName", "missing", "refused", "paused"].includes(keyNow)) {
     const roles = (await core.member(guild, viewer))?.roles ?? [];
     let reason = "";
     if (!(await core.isStaff(guild, viewer, roles)) && !hasAnyRole(roles, settings.rankRoles)) reason = PAGE.cantRank.staff;
     else if (member === viewer) reason = PAGE.cantRank.own;
-    else if (person.main_rank < 1) reason = PAGE.cantRank.notIn(name, group);
+    else if (person.main_rank < 0) reason = PAGE.cantRank.notRead;
+    else if (person.main_rank === 0) reason = PAGE.cantRank.notIn(name, group);
     else if (person.main_rank >= 255) reason = PAGE.cantRank.owner;
     else {
-      // The viewer's own stored rank only hides choices (and is said only when known): the press reads it from Roblox.
+      // The viewer's own stored row: not linked here, not in the group, or not above them hides Change rank (the press
+      // reads all of it from Roblox again); their stored rank otherwise only bounds the choices, and is said when known.
       const mine = await getPerson(ctx, guild, viewer), known = mine?.status === "linked" && mine.main_rank >= 1 && mine.main_rank < 255 ? mine : null;
+      const viewerNo = !mine || mine.status !== "linked" || mine.flag === "unlinked" ? PAGE.refuse.linkFirst(cmd(core, "verify"))
+        : mine.main_rank === 0 ? PAGE.refuse.youNotIn(group)
+        : known && known.main_rank <= person.main_rank ? PAGE.refuse.below(clean(parseRanks(known)[String(settings.group)]?.[1] ?? ""), known.main_rank) : "";
       const { choices, first } = await knownRanks(ctx, guild, settings.group, person.main_rank, known ? known.main_rank : 255);
       const yours = known ? ` ${PAGE.yourRank(rankOf(known, settings, group) ?? "")}` : "";
       // The rank is the Roblox account's: another member here on the same account changes with it.
       const other = (await linkedTo(ctx, guild, person.roblox_id)).find(holder => holder.user_id !== member);
       const sharer = other ? clean((await getPerson(ctx, guild, other.user_id))?.dname ?? "") || PAGE.anotherMember : "";
       const shared = sharer ? ` ${PAGE.sharedRank(sharer, `@${clean(person.roblox_name)}`)}` : "";
-      if (!choices.length) reason = PAGE.cantRank.noRanks;
+      if (viewerNo) reason = viewerNo;
+      else if (!choices.length) reason = PAGE.cantRank.noRanks;
       else Object.assign(detail, { can_rank: true, rank_choices: choices, ...(first !== undefined ? { rank_default: first } : {}),
         rank_now_line: clean(`${PAGE.rankNow(name, rank)}${yours}${shared}`, 500) });
     }
     if (reason) missing.push(reason);
   }
+  const why = person.flag === null || person.allowed_by ? await roleWhy(ctx, guild, person, settings, group, core) : "";
+  if (why) detail.role_line = clean(why, 500);
   if (missing.length) detail.missing_line = clean(missing.join(" "), 500);
+  // What the window showed, sent back at the press: the hold Let in anyway skips, the account Change rank changes.
+  if (held(person)) detail.hold = person.flag!;
+  if (person.roblox_id > 0) detail.roblox = person.roblox_id;
   return detail;
 }
 
@@ -394,7 +462,7 @@ async function update(args: Args, who: PageCaller, ctx: Ctx, core: RobloxCore): 
   const name = nameOf(person);
   if (await core.cooldown(guild, who.user.id, "page-update", COOLDOWN_MS) > 0) who.refuse(PAGE.cooldown);
   if (member !== who.user.id) {
-    const refused = await core.mayActOn(guild, who.user.id, member, "update");
+    const refused = await roleOrder(core, guild, who.user.id, member, "update");
     if (refused) who.refuse(clean(refused, 200));
   }
   const checked = await checkMember(ctx, core, guild, member, "staff");
@@ -409,10 +477,11 @@ async function update(args: Args, who: PageCaller, ctx: Ctx, core: RobloxCore): 
       : row.flag === "banned" ? PAGE.staffWhy.banned : PAGE.staffWhy.shared(await otherName(ctx, guild, row));
     return { done: clean(PAGE.updatedHeld(name, why), 500) };
   }
-  if (!checked.given.length && !checked.taken.length) return { done: PAGE.nothingFor(name) };
-  const roles = await ctx.discord.listRoles(guild).catch(() => null);
+  if (!checked.given.length && !checked.taken.length && !checked.refused.length && !checked.nick) return { done: PAGE.nothingFor(name) };
+  const roles = checked.given.length || checked.taken.length || checked.refused.length ? await ctx.discord.listRoles(guild).catch(() => null) : null;
   const names = (ids: string[]) => joinList(ids.map(id => clean(roles?.find(role => role.id === id)?.name ?? "") || "a role"));
-  const changes = [checked.given.length ? PAGE.theyGot(names(checked.given)) : "", checked.taken.length ? PAGE.wasTaken(names(checked.taken), checked.taken.length > 1) : ""].filter(Boolean).join(" ");
+  const changes = [checked.given.length ? PAGE.theyGot(names(checked.given)) : "", checked.taken.length ? PAGE.wasTaken(names(checked.taken), checked.taken.length > 1) : "",
+    checked.refused.length ? PAGE.updatedRefused(names(checked.refused), checked.refused.length > 1) : "", checked.nick ? PAGE.theirNick(clean(checked.nick)) : ""].filter(Boolean).join(" ");
   return { done: clean(PAGE.updated(name, changes), 500) };
 }
 
@@ -422,7 +491,8 @@ async function let_in(args: Args, who: PageCaller, ctx: Ctx, core: RobloxCore): 
   const name = nameOf(person);
   if (!person.flag || person.flag === "unlinked") who.refuse(PAGE.notHeld(name));
   if (person.allowed_by) who.refuse(PAGE.alreadyIn(name));
-  const refused = await core.mayActOn(guild, who.user.id, member, "let in");
+  if (args.hold !== undefined && args.hold !== person.flag) who.refuse(PAGE.changedSince);
+  const refused = await roleOrder(core, guild, who.user.id, member, "let in");
   if (refused) who.refuse(clean(refused, 200));
   const checked = await letIn(ctx, core, guild, who.user.id, member);
   if (!checked) who.refuse(PAGE.notHeld(name));
@@ -431,6 +501,7 @@ async function let_in(args: Args, who: PageCaller, ctx: Ctx, core: RobloxCore): 
 
 function rankRefusal(result: Extract<RankToResult, { ok: false }>, name: string, group: string, rank: number, core: RobloxCore): string {
   switch (result.code) {
+    case "publicLink": return PAGE.refuse.publicLink;
     case "staff": return PAGE.refuse.staff;
     case "off": return PAGE.refuse.off;
     case "noKey": return PAGE.refuse.noKey;
@@ -462,16 +533,24 @@ async function rank(args: Args, who: PageCaller, ctx: Ctx, core: RobloxCore): Pr
   let link: Awaited<ReturnType<typeof liveLinkOf>> = null, result: RankToResult = { ok: false, code: "unlinked", text: "" };
   try {
     link = await liveLinkOf(ctx, member);
-    if (link) result = await rankTo(ctx, core, guild, settings, who.user, { ...link, user: member }, () => to, reason);
+    // The account the window showed must still be theirs, here and on camel's link, before anything is asked of Roblox.
+    const stale = args.roblox !== undefined && (args.roblox !== person.roblox_id || args.roblox !== link?.roblox);
+    if (link && !stale) result = await rankTo(ctx, core, guild, settings, who.user, { ...link, user: member }, () => to, reason);
   } catch (error) {
     if (isRobloxBusy(error)) who.refuse(PAGE.busy);
     throw error;
   }
   if (!link) who.refuse(PAGE.notLinked(name));
+  if (args.roblox !== undefined && (args.roblox !== person.roblox_id || args.roblox !== link.roblox)) who.refuse(PAGE.changedSince);
+  // Roblox refused the key, or camel paused rank changes: the rank didn't change, and what was recorded for the
+  // Ranking tile (and /settings' problem) stays, so these are done words, not a refusal that would undo them.
+  if (!result.ok && result.code === "keyRefused") return { done: PAGE.rankKeyRefused };
+  if (!result.ok && result.code === "paused") return { done: PAGE.rankPausedDone(pauseLeft(await keyState(ctx, guild, settings, Date.now()), Date.now())) };
   if (!result.ok) {
     const group = clean(result.group?.name ?? "") || await groupWords(ctx, guild, settings.group);
     who.refuse(clean(rankRefusal(result, name, group, to, core), 200));
   }
+  if (result.changed && result.rolesLater) return { done: PAGE.rankDoneLater(name, clean(result.to.name)) };
   return { done: result.changed ? PAGE.rankDone(name, clean(result.to.name), true) : PAGE.rankSame(name, clean(result.to.name)) };
 }
 
@@ -483,7 +562,7 @@ async function update_everyone(_args: Args, who: PageCaller, ctx: Ctx, core: Rob
     started = await startEveryone(ctx, core, guild, who.user.id);
   } catch (error) {
     // Discord said wait while the bot looked at whether it may list members: nothing was started.
-    if (isBusy(error)) who.refuse(PAGE.busy);
+    if (isBusy(error)) who.refuse(PAGE.discordBusy);
     throw error;
   }
   if (!started.ok) who.refuse(PAGE.running(started.done, started.total));
@@ -504,28 +583,32 @@ async function settings(args: Args, who: PageCaller, ctx: Ctx, core: RobloxCore)
     if (!before.gameChannel) who.refuse(PAGE.noGameChannel);
     if (server.game_message) who.refuse(PAGE.postUp);
     await postGame(ctx, core, guild);
-    if (!(await getServer(ctx, guild)).game_message) who.refuse(PAGE.postFailed);
+    if (!(await getServer(ctx, guild)).game_message) {
+      who.refuse((await core.problems(guild)).some(problem => problem.purpose === "game") ? PAGE.postFailed : PAGE.gameUnread);
+    }
     return { done: PAGE.gamePosted };
   }
   if (action === "linked" && core.module("verification") || action === "ranking" && !RANKING) who.refuse(PAGE.notUsed);
+  if (args.sent !== undefined && (!Array.isArray(args.sent) || !args.sent.every(name => typeof name === "string"))) who.refuse(PAGE.reload);
+  const sent = (args.sent ?? []) as string[];
   const values: Array<{ key: keyof Values; value: Values[keyof Values] }> = [];
   for (const key of settingKeys[action]) {
     let value = args[`roblox_${key}`];
-    // An empty Game (an empty text field sends nothing) clears it: settingsChanged stops the status post.
-    if (key === "game") value = textArg(value, who).trim();
-    else if (value === undefined) {
-      if (SETTINGS[key].kind === "channel" || SETTINGS[key].kind === "role") value = null;
-      else if (key === "minAge") value = 0;
-      else if (key === "rankRoles") value = [];
-      else continue;
+    if (value === undefined) {
+      // A field this Form holds and left empty (listed in `sent`) is cleared; one it doesn't send stays as it is.
+      if (!sent.includes(`roblox_${key}`)) continue;
+      value = SETTINGS[key].kind === "channel" || SETTINGS[key].kind === "role" ? null : key === "minAge" ? 0 : key === "rankRoles" ? [] : key === "game" ? "" : undefined;
+      if (value === undefined) continue;
     }
+    // An empty Game clears it: settingsChanged forgets the game and stops the status post.
+    if (key === "game") value = textArg(value, who).trim();
     // /settings' own checks, and a channel or role is this server's (core.checkSettingIn): its words are one plain
     // sentence naming the setting. Discord saying wait while it reads the server's channels or roles saves nothing.
     let check: Awaited<ReturnType<typeof core.checkSettingIn>>;
     try {
       check = await core.checkSettingIn(guild, key, value);
     } catch (error) {
-      if (isBusy(error)) who.refuse(PAGE.busy);
+      if (isBusy(error)) who.refuse(PAGE.discordBusy);
       throw error;
     }
     if (!check.ok) who.refuse(check.words.length <= 200 && !check.words.includes("<") ? clean(check.words, 200) : PAGE.badSetting(SETTINGS[key].label));
@@ -558,8 +641,9 @@ const memberOutput: JsonSchema = object({
   ...fields(string, "id user_id name roblox_name rank status tone"), checked_at: integer,
 }, ["id", "user_id", "name", "roblox_name", "status", "tone"]);
 const personOutput: JsonSchema = object({
-  ...fields(string, "account rank_line why_line allowed_line let_in_line rank_now_line missing_line"),
-  ...fields(integer, "linked_at checked_at made_at rank_default"), ...fields(boolean, "can_update can_let_in can_rank"),
+  ...fields(string, "account rank_line why_line role_line allowed_line let_in_line rank_now_line missing_line"),
+  hold: oneOf("young", "group", "banned", "shared"),
+  ...fields(integer, "linked_at checked_at made_at rank_default roblox"), ...fields(boolean, "can_update can_let_in can_rank"),
   rank_choices: { type: "array", items: object({ label: string, value: rankNumber }) },
 }, ["account", "rank_line", "can_update", "can_let_in", "can_rank"]);
 const settingsOutput: JsonSchema = object({
@@ -568,7 +652,7 @@ const settingsOutput: JsonSchema = object({
   on_unlink: oneOf("take", "keep"), rank_roles: { type: "array", items: string },
 }, ["ranking", "linked_role_used", "must_be_in_group", "one_account", "check_every", "take_roles", "on_unlink", "show_roblox_changes", "rank_roles", "rank_from_applications"]);
 const overviewOutput: JsonSchema = object({
-  ...fields(integer, "linked held ranked_week"), ...fields(string, "setup_line everyone_line raid_line everyone_last group_line help_line"), can_everyone: boolean,
+  ...fields(integer, "linked held ranked_week"), ...fields(string, "setup_line everyone_line everyone_above raid_line everyone_last group_line help_line"), can_everyone: boolean,
   ranking: object({ state: oneOf("off", "noGroup", "badName", "missing", "unknown", "paused", "refused", "ready"),
     ...fields(string, "text hint line steps_line") }, ["state", "text", "hint", "line"]),
   problems: object(fields(string, "key roles bind group game nick log rank_log"), []),
@@ -588,6 +672,7 @@ const settingsInput: JsonSchema = object({
   ...fields(integer, "roblox_minAge roblox_checkEvery"),
   ...fields(boolean, "roblox_mustBeInGroup roblox_oneAccount roblox_takeRoles roblox_showRobloxChanges roblox_rankFromApplications"),
   roblox_onUnlink: oneOf("take", "keep"), roblox_rankRoles: { type: "array", items: string, maxItems: 25 }, roblox_game: { type: "string", maxLength: 120 },
+  sent: { type: "array", items: { type: "string", maxLength: 40 }, maxItems: 10 },
 }, ["action"]);
 const method = (input: JsonSchema, run: typeof update) => ({ needs, input, output: object({ done: string }), run });
 
@@ -600,8 +685,8 @@ export const dashboardUi: ModuleUi<typeof SETTINGS> = {
     ranks: { needs, run: ranks, input: object({ ...paging, show: oneOf("all", "up", "down", "staff", "apps", "roblox") }, []), output: listOutput(rankOutput), empty: emptyList },
   },
   methods: {
-    update: method(memberInput, update), let_in: method(memberInput, let_in),
-    rank: method(object({ member, rank: rankNumber, reason: { type: "string", maxLength: 300 } }, ["member", "rank"]), rank),
+    update: method(memberInput, update), let_in: method(object({ member, hold: oneOf("young", "group", "banned", "shared") }, ["member"]), let_in),
+    rank: method(object({ member, rank: rankNumber, reason: { type: "string", maxLength: 300 }, roblox: { type: "integer", minimum: 1 } }, ["member", "rank"]), rank),
     update_everyone: method(object({}), update_everyone), settings: method(settingsInput, settings),
   },
 };

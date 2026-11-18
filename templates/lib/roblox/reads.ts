@@ -35,6 +35,14 @@ export async function rolesBelowBot(ctx: Ctx, guild: string, roles: readonly Gui
 }
 
 export const SECRET_NAME = /^[A-Z][A-Z0-9_]{0,63}$/;
+/**
+ * A Key name the bot uses: a secret's name that starts with ROBLOX_. A server's manager sets it, so it never names
+ * another of the owner's secrets (the rank call would send that one to Roblox).
+ */
+export const validKeyName = (name: string) => SECRET_NAME.test(name) && /^ROBLOX_[A-Z0-9_]+$/.test(name);
+
+/** A server that reached the bot through its public link: ranking works only where the bot's owner added it. */
+export const viaPublicLink = (ctx: Ctx) => (ctx as { addedByPublicLink?: boolean }).addedByPublicLink === true;
 
 /** Keep when a key was seen or refused, never its value. Page reads have no secrets. */
 export async function markCounter(ctx: Ctx, guild: string, name: string): Promise<void> {
@@ -47,7 +55,7 @@ export async function markCounter(ctx: Ctx, guild: string, name: string): Promis
  */
 export async function noteKey(ctx: Ctx, guild: string, settings: Values): Promise<void> {
   const name = settings.keyName.trim();
-  if (!RANKING || !SECRET_NAME.test(name)) return;
+  if (!RANKING || !validKeyName(name)) return;
   const now = ctx.secrets[name] !== undefined ? "key_seen" : "key_missing";
   const rows = await ctx.sql.query<{ name: string; n: number }>(
     "select name, n from roblox_counters where guild_id = ? and name in (?, ?)", guild, `key_seen:${name}`, `key_missing:${name}`);
@@ -66,11 +74,12 @@ export async function keyState(ctx: Ctx, guild: string, settings: Values, now: n
   if (!RANKING) return { state: "off" };
   if (settings.group <= 0) return { state: "noGroup" };
   const name = settings.keyName.trim();
-  if (!SECRET_NAME.test(name)) return { state: "badName" };
+  if (!validKeyName(name)) return { state: "badName" };
+  // A refusal is the key's (`key_refused:<NAME>`, cleared by any rank change that goes through); a pause is camel's.
   const rows = await ctx.sql.query<{ name: string; n: number }>(
-    "select name, n from roblox_counters where guild_id = ? and name in (?, ?, 'key_refused', 'key_paused')", guild, `key_seen:${name}`, `key_missing:${name}`);
+    "select name, n from roblox_counters where guild_id = ? and name in (?, ?, ?, 'key_paused')", guild, `key_seen:${name}`, `key_missing:${name}`, `key_refused:${name}`);
   const at = (key: string) => rows.find(row => row.name === key)?.n;
-  const seenAt = at(`key_seen:${name}`), missingAt = at(`key_missing:${name}`), refusedAt = at("key_refused"), pausedAt = at("key_paused");
+  const seenAt = at(`key_seen:${name}`), missingAt = at(`key_missing:${name}`), refusedAt = at(`key_refused:${name}`), pausedAt = at("key_paused");
   const [worked] = await ctx.sql.query<{ at: number | null }>("select max(at) as at from roblox_ranks where guild_id = ? and by <> ''", guild);
   const workedAt = worked?.at ?? undefined;
   const state: KeyState["state"] = (missingAt ?? 0) > (seenAt ?? 0) ? "missing"
@@ -83,7 +92,7 @@ export async function keyState(ctx: Ctx, guild: string, settings: Values, now: n
 /** The bot secret holding this server's ranking key, when ranking is on and the owner saved it; else null. */
 export function rankingKey(ctx: Ctx, settings: Values): string | null {
   const name = settings.keyName.trim();
-  return RANKING && SECRET_NAME.test(name) && ctx.secrets[name] !== undefined ? name : null;
+  return RANKING && validKeyName(name) && ctx.secrets[name] !== undefined ? name : null;
 }
 
 /** The server's group as Roblox has it now (cached by camel 10 minutes): its name kept for texts; gone, a problem. */
@@ -130,4 +139,28 @@ export async function liveLinkOf(ctx: Ctx, user: string): Promise<{ roblox: numb
 export function groupIdFrom(text: string): number | null {
   const found = /(?:groups|communities)\/(\d+)/i.exec(text) ?? /^\s*(\d+)\s*$/.exec(text);
   return found ? Number(found[1]) : null;
+}
+
+/** Servers whose key state one sweep looks at, when one database holds every server: the rest wait for later hours. */
+const KEY_SWEEP = 50;
+
+/**
+ * The hourly look at whether each server's ranking key is saved. With a database per server, each server's own sweep
+ * looks at its own. With one database for every server, a slice an hour, from where the last hour stopped
+ * (`key_sweep_at`, the shared row with no server), and never past the calls the member checks after it need.
+ */
+export async function noteKeys(ctx: Ctx, core: RobloxCore, guilds: readonly string[]): Promise<void> {
+  const enough = () => core.callsLeft() > 300 && core.timeLeft() > 5_000;
+  if (guilds.length <= 1) {
+    for (const guild of guilds) if (enough()) await noteKey(ctx, guild, await core.settings(guild));
+    return;
+  }
+  const sorted = [...guilds].sort();
+  const [from] = await ctx.sql.query<{ n: number }>("select n from roblox_counters where guild_id = '' and name = 'key_sweep_at'");
+  let at = (from?.n ?? 0) % sorted.length;
+  for (let done = 0; done < Math.min(KEY_SWEEP, sorted.length) && enough(); done++) {
+    await noteKey(ctx, sorted[at]!, await core.settings(sorted[at]!));
+    at = (at + 1) % sorted.length;
+  }
+  await ctx.sql.exec("insert into roblox_counters (guild_id, name, n) values ('', 'key_sweep_at', ?) on conflict (guild_id, name) do update set n = excluded.n", at);
 }
