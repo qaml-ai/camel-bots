@@ -100,13 +100,59 @@ test("stored forms override manifest forms, including command forms, and bind su
     assert.ok(result.ok && "event" in result);
     if (!result.ok || !("event" in result) || result.event.kind !== "interaction") assert.fail();
     assert.equal(result.event.modal, "ticket"); assert.deepEqual(result.event.fields, { question: "Answer" });
-    assert.equal(result.event.customId, kind.includes("manifest") ? "fixed" : kind === "shared" || kind === "own" ? "apply" : "open");
+    assert.equal(result.event.customId, kind.includes("manifest") ? "fixed" : kind === "shared" || kind === "own" ? "/apply" : "open");
     if (kind === "select") assert.deepEqual(result.event.values, ["one", "two"]);
     if (!input.message) assert.equal(result.event.interaction.ephemeral, true);
     set({ ...get(), revision: 43, forms: { ticket: { ...form, title: "Replacement" } } });
     assert.deepEqual(await routeInput(posted), { ok: false, message: FORM_CHANGED });
     set(null);
     assert.deepEqual(await route(directory, posted), { ok: false, message: FORM_CHANGED });
+  }
+});
+
+test("a page command form submit cannot impersonate a button with the same name and form", async () => {
+  for (const ownApp of [false, true]) for (const stored of [false, true]) {
+    const { directory, get, set } = await fixture();
+    set({ ...get(), commands: [{ name: "approve", description: "Approve", form: "ticket" }], forms: stored ? get().forms : {} });
+    const routeInput = (input: RawInteraction) => ownApp ? routeApp(directory, bot, input) : route(directory, input);
+    for (const command of [false, true]) {
+      const input = command ? ownApp ? own("approve") : shared("approve") : click("ticket", "approve");
+      const opened = await routeInput(input);
+      assert.ok(opened.ok && "modal" in opened);
+      if (command) {
+        assert.deepEqual(parseFormCustomId(opened.modal.data.custom_id, true), { bot: bot.id, modal: "ticket", revision: 42, id: "approve" });
+      }
+      const result = await routeInput(submit(opened, input));
+      assert.ok(result.ok && "event" in result && result.event.kind === "interaction");
+      const event = result.event;
+      assert.equal(event.customId, command ? "/approve" : "approve");
+      assert.equal(event.modal, "ticket");
+      assert.deepEqual(event.fields, { question: "Answer" });
+      assert.equal(event.group, undefined);
+      assert.deepEqual(event.message, command ? undefined : input.message);
+    }
+  }
+});
+
+test("grouped manifest commands using stored forms keep their bare name and group on submit", async () => {
+  for (const ownApp of [false, true]) {
+    const { directory } = await fixture();
+    await directory.setManifest(bot.id, { commands: ["staff", "review"].map(group => ({ name: "approve", group, description: "Approve", modal: "ticket" })) });
+    const routeInput = (input: RawInteraction) => ownApp ? routeApp(directory, bot, input) : route(directory, input);
+    for (const group of ["staff", "review"]) {
+      const sub = { name: "approve", type: 1 };
+      const input = { ...base, data: ownApp ? { name: group, options: [sub] }
+        : { name: "mochi", options: [{ name: group, type: 2, options: [sub] }] } };
+      const opened = await routeInput(input);
+      assert.ok(opened.ok && "modal" in opened);
+      assert.equal(parseFormCustomId(opened.modal.data.custom_id, true)?.id, `${group} approve`);
+      const result = await routeInput(submit(opened));
+      assert.ok(result.ok && "event" in result && result.event.kind === "interaction");
+      assert.equal(result.event.customId, "approve");
+      assert.equal(result.event.group, group);
+      assert.equal(result.event.modal, "ticket");
+      assert.equal(result.event.message, undefined);
+    }
   }
 });
 

@@ -460,12 +460,13 @@ function opened(customId: string, modal: BotModal | undefined): Routed {
 
 /**
  * A command's form, submitted: private when the command is; refused to whoever may no longer use it. Its event's
- * customId is the command's name, and `group` its group's.
+ * customId is the command's name (prefixed with / for a page command), and `group` its group's.
  */
 async function commandSubmit(directory: BotDirectory, bot: string, base: Base, interaction: RawInteraction, name: string, group?: string, page?: ServerCommand[]): Promise<Routed> {
   // A form opened before its id had the group names the command by name alone.
   const manifest = await directory.manifest(bot);
-  const command = findCommand(manifest?.commands, name, group, true)
+  const manifestCommand = findCommand(manifest?.commands, name, group, true);
+  const command = manifestCommand
     ?? (base.guild && manifest && !group ? (page ? mergeServerCommands(manifest, page).commands.map(serverCommand)
       : await pageCommands(directory, bot, base.guild, manifest)).find(command => command.name === name) : undefined);
   if (page && !command) return { ok: false, message: NOT_AVAILABLE };
@@ -473,7 +474,7 @@ async function commandSubmit(directory: BotDirectory, bot: string, base: Base, i
   if (denied) return { ok: false, message: denied };
   const values = readModalSubmit(bot, interaction.data?.components ?? [], interaction.data?.resolved, interaction.guild_id);
   const permissions = base.guild ? interactionPermissions(interaction.member?.permissions) : undefined;
-  return { ok: true, event: { kind: "interaction", bot, ...base, ...(permissions !== undefined ? { permissions } : {}), interaction: { ...base.interaction, ephemeral: command?.ephemeral === true }, customId: name, ...(command?.group ? { group: command.group } : {}), ...values } };
+  return { ok: true, event: { kind: "interaction", bot, ...base, ...(permissions !== undefined ? { permissions } : {}), interaction: { ...base.interaction, ephemeral: command?.ephemeral === true }, customId: command && !manifestCommand ? "/" + name : name, ...(command?.group ? { group: command.group } : {}), ...values } };
 }
 
 /**

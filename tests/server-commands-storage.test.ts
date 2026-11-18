@@ -655,7 +655,7 @@ test("the daily name refusal keeps the unchanged desired set queued for the next
   assert.ok(job.due_at >= tomorrow && job.due_at.getTime() < tomorrow.getTime() + 5000);
 });
 
-test("permanent Discord refusals finish jobs, retain errors, and queue again on a save or release", async () => {
+test("permanent Discord refusals survive audits and queue again on a save or release", async () => {
   const { ServerCommandWorker } = await import("../src/discord/server-command-sync.ts");
   const { DiscordApiError } = await import("../src/discord/rest.ts");
   for (const ownApp of [false, true]) {
@@ -675,6 +675,11 @@ test("permanent Discord refusals finish jobs, retain errors, and queue again on 
       assert.match(job.error, /Invalid command/);
       assert.match((await store.get(BOT, GUILD))!.sync_error!, /Invalid command/);
       assert.equal(await worker.runDue(), 0, "there is no timer retry");
+      for (let i = 0; i < 2; i++) {
+        await directory.serverCommands.enqueue(BOT);
+        assert.deepEqual((await db.query("select * from server_command_syncs")).rows, [job], "audits leave the finished failure untouched");
+        assert.equal(await worker.runDue(), 0, "the audit does not restart the failed job");
+      }
     };
     await fail();
     await store.replace(BOT, GUILD, USER, "commands", [{ ...command, description: "Corrected" }]);
@@ -684,6 +689,34 @@ test("permanent Discord refusals finish jobs, retain errors, and queue again on 
     await fail();
     assert.equal(calls, 3);
   }
+});
+
+test("an audit skips only the failed current row, and a newer page revision can retry an old terminal job", async () => {
+  const { ServerCommandWorker } = await import("../src/discord/server-command-sync.ts");
+  const { DiscordApiError } = await import("../src/discord/rest.ts");
+  const { db, directory, store, own } = await fixture();
+  await own();
+  await directory.serverCommands.replace(BOT, GUILD, USER, "commands", [command]);
+  await db.query("update server_command_syncs set due_at = now()");
+  await new ServerCommandWorker(db, async () => {
+    throw new DiscordApiError("PUT", "/commands", 400, { code: 50035, message: "Invalid command" });
+  }).runDue();
+  const failed = (await directory.serverCommands.get(BOT, GUILD))!;
+  const job = async (guild: string) => (await db.query("select * from server_command_syncs where app_id = $1 and guild_id = $2", [APP, guild])).rows[0];
+  const finished = await job(GUILD);
+  // This fixture's store records saves without queueing, leaving audit discovery to the real directory store.
+  await store.replace(BOT, G2, USER, "commands", [command]);
+  await directory.serverCommands.enqueue(BOT);
+  assert.deepEqual(await job(GUILD), finished);
+  assert.ok((await job(G2)).due_at);
+  const changed = await store.replace(BOT, GUILD, USER, "commands", [{ ...command, description: "Corrected" }]);
+  assert.ok(changed.revision > failed.revision);
+  assert.equal(changed.sync_error, null);
+  await directory.serverCommands.failed(BOT, GUILD, failed.revision, "Late old failure");
+  assert.equal((await directory.serverCommands.get(BOT, GUILD))!.sync_error, null);
+  await directory.serverCommands.enqueue(BOT);
+  assert.ok((await job(GUILD)).due_at, "a finished job from an older row must not suppress the new revision");
+  assert.equal((await job(GUILD)).error, null);
 });
 
 test("failed own-app syncs charge the same desired revision only once, including on another node", async () => {

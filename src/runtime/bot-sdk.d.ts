@@ -108,7 +108,8 @@ declare module "camel-bots" {
     kind: "interaction";
     /** The presser's permissions in the channel, as Discord computed them for this click, select or form submit in a server; absent in a DM. By name, as memberPermissions returns: every one for the owner or an Administrator. */
     permissions?: CommandPermission[];
-    /** The component's customId as the bot set it: a form's submit has its button's, or a command's form the command's name. */
+    /** The component's customId as the bot set it (can't start with /): a form's submit has its button's,
+     * a manifest command's form the command's name, or a page command's form "/" + the command's name (no message). */
     customId: string;
     /** A grouped command's form, submitted: its group. */
     group?: string;

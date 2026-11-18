@@ -239,9 +239,14 @@ export async function queueExistingServerCommands(sql: Sql | Db, app: string | n
 }
 
 /** Removed or moved scopes are queued before their rows disappear. */
-export async function queueBotServerCommands(sql: Sql | Db, bot: string, guild?: string): Promise<void> {
+export async function queueBotServerCommands(sql: Sql | Db, bot: string, guild?: string, skipFailed = false): Promise<void> {
   const { rows } = await sql.query<{ app: string | null; guild: string }>(
-    "select d.app, c.guild_id as guild from discord_bots d join bot_server_commands c on c.bot_id = d.bot where d.bot = $1 and ($2::text is null or c.guild_id = $2) order by c.guild_id", [bot, guild ?? null]);
+    `select d.app, c.guild_id as guild from discord_bots d join bot_server_commands c on c.bot_id = d.bot
+      where d.bot = $1 and ($2::text is null or c.guild_id = $2)
+        and (not $3::boolean or c.sync_error is null or not exists (
+          select 1 from server_command_syncs q where q.app_id = coalesce(d.app, '') and q.guild_id = c.guild_id
+            and q.due_at is null and q.error is not null))
+      order by c.guild_id`, [bot, guild ?? null, skipFailed]);
   for (const row of rows) await queueServerCommandSync(sql, row.app, row.guild);
 }
 
@@ -253,7 +258,8 @@ export class ServerCommands {
   private readonly queue: typeof enqueueServerCommands;
   constructor(db: Db, enqueue = enqueueServerCommands, sql: Sql | Db = db) { this.db = db; this.queue = enqueue; this.sql = sql; }
 
-  enqueue(bot: string, guild?: string): Promise<void> { return queueBotServerCommands(this.sql, bot, guild); }
+  /** Audits leave completed failures alone. sync_error belongs to the current row revision; saves clear it. */
+  enqueue(bot: string, guild?: string): Promise<void> { return queueBotServerCommands(this.sql, bot, guild, true); }
   async defer(app: string | null, guild: string): Promise<boolean> { return (await this.deferGuilds(app, [guild])).length > 0; }
   deferGuilds(app: string | null, guilds: readonly string[]): Promise<string[]> { return queueExistingServerCommands(this.sql, app, guilds); }
 

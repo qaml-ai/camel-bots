@@ -122,8 +122,8 @@ export interface InteractionEvent extends EventBase {
    */
   permissions?: CommandPermission[];
   /**
-   * The bot's own id, without the namespace the host adds: a modal's submit has its button's, or for a command's modal
-   * the command's name.
+   * The bot's own id (can't start with /), without the namespace the host adds: a modal's submit has its button's,
+   * a manifest command's form the command's name, or a page command's form "/" + the command's name (no message).
    */
   customId: string;
   /** A grouped command's form, submitted: the command's group (`customId` is its name). */
