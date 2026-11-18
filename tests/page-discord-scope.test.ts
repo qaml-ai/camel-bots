@@ -881,6 +881,41 @@ test("14. a page call takes the bot's other caps (DMs, moderation and roles) onl
   }
 });
 
+test("14b. the same for creates, deletes of others' messages and people added to servers: half each to page calls, refused at once past it, the other half the bot's own", async (t) => {
+  await directory.upsertBot({ id: "caps1", name: "caps" });
+  await directory.bind("caps1", GUILD, [BOUND]);
+  const CAPS: Bot = { kind: "shared", label: "a shared-app bot", bot: "caps1", options: {} };
+  for (const b of [CAPS, OWN]) {
+    await t.test(b.label, async () => {
+      await reset();
+      let made = 0;
+      // Each cap at 4 per its window, shared by the bot's page calls and its own events: 2 for pages. Joins are an own
+      // app's only.
+      const kinds: Array<{ what: string; windowMs: number; options: (cap: SendLimiter) => Partial<DiscordHostOptions>; act: (h: DiscordBotHost) => Promise<unknown> }> = [
+        { what: "a create", windowMs: 20_000, options: cap => ({ createLimiter: cap }), act: h => h.createChannel({ name: `made-${++made}`, guild: GUILD }) },
+        { what: "a delete", windowMs: 60_000, options: cap => ({ deleteLimiter: cap }), act: h => h.deleteMessage(BOUND, THEIRS, {}) },
+        ...(b.kind === "own" ? [{ what: "a join", windowMs: 60_000, options: (cap: SendLimiter) => ({ joinLimiter: cap }), act: (h: DiscordBotHost) => h.addToServer(GUILD, ANA) }] : []),
+      ];
+      for (const kind of kinds) {
+        const cap = new SendLimiter({ limit: 4, windowMs: kind.windowMs, what: kind.what });
+        const half = Math.floor(cap.limit * PAGE_LOOKUP_SHARE);
+        // A member's presses, each a page call with every page call's share and its 30 s, which a wait for room would use.
+        const press = () => host(b, page(b.bot, "member"), { ...kind.options(cap), share: { most: 500, name: "page_actions" }, deadline: Date.now() + 30_000 });
+        for (let i = 0; i < half; i++) await kind.act(press());
+        fake.requests.length = 0;
+        const h = press(), started = Date.now();
+        await assert.rejects(kind.act(h), { message: PAGE_BUSY }, kind.what);
+        assert.ok(Date.now() - started < 1_000, `${kind.what}: refused at once, not after waiting ${Date.now() - started} ms`);
+        assert.equal(h.pastShare, true, kind.what);
+        assert.deepEqual(fake.requests.filter(r => r.method !== "GET").map(said), [], `${kind.what}: nothing sent`);
+        // The bot's own events: the other half, none refused (with no time to wait, a shortfall would be).
+        for (let i = 0; i < cap.limit - half; i++) await kind.act(host(b, message(b.bot), kind.options(cap)));
+        assert.equal(cap.tryTake(b.bot), false, `${kind.what}: that was the whole rate`);
+      }
+    });
+  }
+});
+
 test("15. a busy page call knows how long until there is room again (busyMs): its viewer's slice's oldest slot, or the share's, ageing out of the 10 s window", async () => {
   await reset();
   const realNow = Date.now;
