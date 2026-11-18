@@ -340,7 +340,8 @@ test("Camel's app can stop removal on either surface after the denial stands", o
   const left = await ready({ kicks: true }), right = await ready({ kicks: true });
   const target = account(80, "Mar"), mention = `<@${target.id}>`, reason = "Read the welcome post";
   const { kickBanPerHour: hour, kickBanPerDay: day } = CAMEL_APP_RULES;
-  const used = `This bot has used its kicks and bans for now. Bots on Camel's app can do ${hour} an hour and ${day} a day. Try again later.`;
+  // Verification's own words for the limit (kicks.ts' kickLimitWords, TEXT.kickLimit), not core's kickBanLimit.
+  const used = `This bot has used its kicks and bans for now. Bots on Camel's app can do ${hour} an hour and ${day} a day. Staff can kick them by hand, or move the bot to its own app.`;
   for (const rig of [left, right]) {
     await waitForStaff(rig, target);
     rig.refusals.set("kick", camelRuleMessage.camel_app_kick_ban);
@@ -609,12 +610,14 @@ test("invalid settings, hidden parts, and unsafe Verified, Also give and Unverif
       if (why !== "staff" && why !== "managed") unsafe.permissions.push(why);
       general(rig, { staffRoles: why === "staff" ? [unsafe.id] : [] });
       const words = why === "staff" ? "The Moderator role is a staff role here. Choose a role that only opens the server."
-        : why === "managed" ? "The Moderator role is managed by an integration, so nobody can give it. Choose another role."
         : ["administrator", "ban", "manageServer"].includes(why) ? "The Moderator role can manage the server or ban people. People who pass would get that too. Choose a role that only opens the server."
         : PAGE.refusal.role("powers", unsafe.name);
       for (const field of ["verification_verifiedRole", "verification_alsoGive", "verification_unverifiedRole"]) {
+        // An integration's role is core's no now (checkSettingIn, as /settings' picker never offers one), in its words.
+        const managed = field === "verification_verifiedRole" ? "Verified role takes a role of this server, or none."
+          : field === "verification_alsoGive" ? "Also give takes up to 5 roles of this server." : "Unverified role takes a role of this server, or none.";
         await no(rig, "roles", { verification_alsoGive: [IDS.roleB], verification_unverifiedRole: IDS.roleC,
-          [field]: field === "verification_alsoGive" ? [IDS.roleB, unsafe.id] : unsafe.id }, words);
+          [field]: field === "verification_alsoGive" ? [IDS.roleB, unsafe.id] : unsafe.id }, why === "managed" ? managed : words);
       }
     }
   } finally { unsafe.managed = old.managed; unsafe.permissions.splice(0, unsafe.permissions.length, ...old.permissions); }

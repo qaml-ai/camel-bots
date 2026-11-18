@@ -186,8 +186,8 @@ row per person who pressed Verify or was let in), `verification_attempts` (one l
 - The manifest asks for Manage Roles and the Server Members intent, plus Manage Channels with `CHANNELS`, Kick/Ban/
   Moderate Members/Manage Nicknames with `KICKS`. Never `messages`: nobody is DMed.
 - On Camel's app a bot may kick or ban 10 people an hour and 30 a day, every server and module counted (a bot on its
-  own app has no such limit). A removal that limit stops stays undone and isn't tried again: the log says so in core's
-  words (`kickBanLimit`), and Deny's "Also remove them" (which removes in the press, on the card and the page) turns
+  own app has no such limit). A removal that limit stops stays undone and isn't tried again: the log says so in the
+  module's words (`kickLimitWords` in kicks.ts, `TEXT.kickLimit`), and Deny's "Also remove them" (which removes in the press, on the card and the page) turns
   them away and says they weren't removed, in the same words. Deny all never removes anyone by itself.
 - One `ctx.decide` a check at most (an answer's questions and the name, or the name alone). When the day's AI budget is
   used up the name check is skipped and answers are judged by the code checks alone (logged once a day: "The AI check was

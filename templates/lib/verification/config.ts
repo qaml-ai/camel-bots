@@ -195,7 +195,7 @@ export const TEXT = {
   timedOut: "You're timed out in this server, so you can't do that until it ends.",
   needKick: "You need Kick Members to remove them from the server. Deny without removing them, or ask someone who has it.",
   ownRecord: "That's your own record. Ask another staff member to do it.",
-  /** Deny's "Also remove them" that Camel's app's kick limit stopped: `used` is core's words (kickBanLimit). */
+  /** Deny's "Also remove them" that Camel's app's kick limit stopped: `used` is TEXT.kickLimit's words (kicks.ts, kickLimitWords). */
   deniedNotRemoved: (used: string) => `Turned away, but not removed from the server. ${used}`,
   letIn: (staff: string, when: string) => `✅ ${staff} let them in ${when}.`,
   saidNo: (staff: string, when: string, reason: string | null) => `🛑 ${staff} said no ${when}.${reason ? ` They were told ${quote(reason)}.` : ""}`,
