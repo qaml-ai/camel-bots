@@ -33,6 +33,19 @@ function refusedLimit(bot: string | undefined, value: number, words: string): ne
   limitHit("server_commands", bot ?? null, null, value);
   throw new HostError(words);
 }
+
+export function refuseServerCommandChanges(bot: string, minutes: number): never {
+  refusedLimit(bot, SERVER_COMMAND_LIMITS.changes, `Commands changed 20 times this hour. Try again in ${minutes} minutes.`);
+}
+
+/** Caller serializes this bot/server. Preview keys use a prefix so they never spend the live allowance. */
+export async function chargeServerCommandChange(sql: Sql, bot: string, guild: string): Promise<void> {
+  const { rows: recent } = await sql.query<{ minutes: number }>(`select greatest(1, ceil(extract(epoch from (at + interval '1 hour' - clock_timestamp())) / 60))::int as minutes
+    from bot_server_command_changes where bot_id = $1 and guild_id = $2 and at > clock_timestamp() - interval '1 hour' order by at`, [bot, guild]);
+  if (recent.length >= SERVER_COMMAND_LIMITS.changes) refuseServerCommandChanges(bot, recent[recent.length - SERVER_COMMAND_LIMITS.changes]!.minutes);
+  await sql.query("delete from bot_server_command_changes where bot_id = $1 and guild_id = $2 and at <= now() - interval '1 hour'", [bot, guild]);
+  await sql.query("insert into bot_server_command_changes (bot_id, guild_id) values ($1, $2)", [bot, guild]);
+}
 function object(value: unknown, words: string): Record<string, unknown> {
   if (!value || typeof value !== "object" || Array.isArray(value)) throw new HostError(words);
   return value as Record<string, unknown>;
@@ -218,24 +231,25 @@ export async function queueServerCommandSync(sql: Sql | Db, app: string | null, 
   await sql.query(`insert into server_command_syncs (app_id, guild_id, revision, due_at)
     values ($1, $2, coalesce($3, nextval('bot_server_commands_revision')), now() + interval '2 seconds')
     on conflict (app_id, guild_id) do update set revision = nextval('bot_server_commands_revision'),
-      due_at = greatest(now() + interval '2 seconds', server_command_syncs.retry_after), attempts = 0,
+      due_at = now() + interval '2 seconds', attempts = 0,
       error = case when server_command_syncs.retry_after > now() then server_command_syncs.error else null end`, [app ?? "", guild, revision ?? null]);
 }
 
 /** Enqueue only scopes with page state or unfinished cleanup; never expand a lifecycle event to all bindings. */
 export async function queueExistingServerCommands(sql: Sql | Db, app: string | null, guilds: readonly string[]): Promise<string[]> {
   if (!guilds.length) return [];
-  const { rows } = await sql.query<{ guild_id: string }>(`insert into server_command_syncs (app_id, guild_id, revision, due_at)
+  const { rows } = await sql.query<{ guild_id: string; creates_deferred: boolean }>(`insert into server_command_syncs (app_id, guild_id, revision, due_at)
     select coalesce($1, ''), guild_id, nextval('bot_server_commands_revision'), now() + interval '2 seconds' from (
       select c.guild_id from bot_server_commands c join discord_bots d on d.bot = c.bot_id
         where c.guild_id = any($2::text[]) and d.app is not distinct from $1::text
       union select guild_id from server_command_syncs where app_id = coalesce($1, '') and guild_id = any($2::text[]) and due_at is not null
     ) scopes order by guild_id
     on conflict (app_id, guild_id) do update set revision = excluded.revision,
-      due_at = greatest(excluded.due_at, server_command_syncs.retry_after), attempts = 0,
+      due_at = excluded.due_at, attempts = 0,
       error = case when server_command_syncs.retry_after > now() then server_command_syncs.error else null end
-    returning guild_id`, [app, guilds]);
-  return rows.map(row => row.guild_id);
+    returning guild_id, retry_after > now() as creates_deferred`, [app, guilds]);
+  // A lifecycle caller can sync these scopes now, leaving just their creates to the worker tomorrow.
+  return rows.filter(row => !row.creates_deferred).map(row => row.guild_id);
 }
 
 /** Removed or moved scopes are queued before their rows disappear. */
@@ -251,6 +265,8 @@ export async function queueBotServerCommands(sql: Sql | Db, bot: string, guild?:
 }
 
 export const SERVER_COMMAND_CREATE_REFUSAL = "This bot can create its slash command in this server at most 5 times a day. Keep its current commands or try again tomorrow (UTC).";
+export const deferredServerCommandCreate = (error: string | null | undefined): boolean => !!error &&
+  (error.includes(SERVER_COMMAND_CREATE_REFUSAL) || error.includes(SERVER_COMMAND_DAY_REFUSAL) || error.includes("(30034)"));
 
 export class ServerCommands {
   private readonly db: Db;
@@ -260,6 +276,24 @@ export class ServerCommands {
 
   /** Audits leave completed failures alone. sync_error belongs to the current row revision; saves clear it. */
   enqueue(bot: string, guild?: string): Promise<void> { return queueBotServerCommands(this.sql, bot, guild, true); }
+  /** A refused revision stays done. Missing Access has no job, but retains its page error. */
+  async audit(bot: string): Promise<void> {
+    await this.sql.query(`insert into server_command_syncs (app_id, guild_id, revision, due_at)
+      select coalesce(d.app, ''), c.guild_id, nextval('bot_server_commands_revision'), now() + interval '2 seconds'
+      from bot_server_commands c join discord_bots d on d.bot = c.bot_id
+      where c.bot_id = $1 and c.sync_error is null
+      on conflict (app_id, guild_id) do update set due_at = excluded.due_at
+        where server_command_syncs.due_at is null and server_command_syncs.error is null`, [bot]);
+  }
+
+  async missing(app: string, guild: string): Promise<void> {
+    const { rowCount } = await this.sql.query("delete from server_command_syncs where app_id = $1 and guild_id = $2", [app, guild]);
+    if (rowCount) console.log(JSON.stringify({ type: "guild_sync_skipped", app, guild, reason: "Missing Access" }));
+  }
+
+  async createRetry(app: string | null, guild: string): Promise<string | null> {
+    return (await this.sql.query<{ error: string }>("select error from server_command_syncs where app_id = $1 and guild_id = $2 and retry_after > now()", [app ?? "", guild])).rows[0]?.error ?? null;
+  }
   async defer(app: string | null, guild: string): Promise<boolean> { return (await this.deferGuilds(app, [guild])).length > 0; }
   deferGuilds(app: string | null, guilds: readonly string[]): Promise<string[]> { return queueExistingServerCommands(this.sql, app, guilds); }
 
@@ -270,7 +304,7 @@ export class ServerCommands {
   /** A first page save (or cleanup) may race a legacy manifest write on another node. Repair after that write. */
   async requeueChanged(app: string | null, guild: string, revision: number | null): Promise<void> {
     await this.sql.query(`update server_command_syncs set revision = nextval('bot_server_commands_revision'),
-      due_at = greatest(now() + interval '2 seconds', retry_after)
+      due_at = now() + interval '2 seconds'
       where app_id = $1 and guild_id = $2 and revision is distinct from $3::integer`, [app ?? "", guild, revision]);
   }
 
@@ -329,9 +363,7 @@ export class ServerCommands {
       if (isDeepStrictEqual(before?.commands ?? [], commands) && isDeepStrictEqual(before?.forms ?? {}, forms)) {
         return { changed: false, row: before ?? { commands, forms, revision: 0, updated_at: new Date(), updated_by: user, synced_at: null, sync_error: null } };
       }
-      const { rows: recent } = await sql.query<{ minutes: number }>(`select greatest(1, ceil(extract(epoch from (at + interval '1 hour' - clock_timestamp())) / 60))::int as minutes
-        from bot_server_command_changes where bot_id = $1 and guild_id = $2 and at > clock_timestamp() - interval '1 hour' order by at`, [bot, guild]);
-      if (recent.length >= SERVER_COMMAND_LIMITS.changes) refusedLimit(bot, 20, `Commands changed 20 times this hour. Try again in ${recent[recent.length - 20]!.minutes} minutes.`);
+      await chargeServerCommandChange(sql, bot, guild);
       if (profile?.app && kind === "commands") {
         const newNames = commands.filter(command => !before?.commands.some(old => old.name === command.name)).length;
         const { rows: [attempts] } = await sql.query<{ names: number }>("select names from server_command_name_attempts where app_id = $1 and guild_id = $2 and day = (now() at time zone 'UTC')::date", [profile.app, guild]);
@@ -342,12 +374,12 @@ export class ServerCommands {
         const { rows: [attempts] } = await sql.query<{ creates: number }>("select creates from bot_server_command_creates where bot_id = $1 and guild_id = $2 and day = (now() at time zone 'UTC')::date", [bot, guild]);
         if ((attempts?.creates ?? 0) >= SERVER_COMMAND_LIMITS.creates) refusedLimit(bot, 5, SERVER_COMMAND_CREATE_REFUSAL);
       }
-      await sql.query("delete from bot_server_command_changes where bot_id = $1 and guild_id = $2 and at <= now() - interval '1 hour'", [bot, guild]);
-      await sql.query("insert into bot_server_command_changes (bot_id, guild_id) values ($1, $2)", [bot, guild]);
       const { rows: [row] } = await sql.query<ServerCommandRow>(`insert into bot_server_commands (bot_id, guild_id, commands, forms, updated_by) values ($1, $2, $3, $4, $5)
         on conflict (bot_id, guild_id) do update set commands = excluded.commands, forms = excluded.forms,
-          revision = nextval('bot_server_commands_revision'), updated_at = now(), updated_by = excluded.updated_by, synced_at = null, sync_error = null
-        returning commands, forms, revision, updated_at, updated_by, synced_at, sync_error`, [bot, guild, JSON.stringify(commands), JSON.stringify(forms), user]);
+          revision = nextval('bot_server_commands_revision'), updated_at = now(), updated_by = excluded.updated_by, synced_at = null,
+          sync_error = case when exists (select 1 from server_command_syncs where app_id = coalesce($7, '') and guild_id = $2 and retry_after > now()) then $6 else null end
+        returning commands, forms, revision, updated_at, updated_by, synced_at, sync_error`,
+      [bot, guild, JSON.stringify(commands), JSON.stringify(forms), user, deferredServerCommandCreate(before?.sync_error) ? before!.sync_error : null, profile?.app ?? null]);
       await this.queue(sql, bot, guild, row!.revision);
       return { changed: true, row: row! };
     });

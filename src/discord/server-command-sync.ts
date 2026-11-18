@@ -7,6 +7,11 @@ import { HostError } from "./manage.ts";
 import { AppUnavailable } from "./apps.ts";
 import { SERVER_COMMAND_CREATE_REFUSAL, SERVER_COMMAND_DAY_REFUSAL } from "./server-commands.ts";
 
+function dailyCreateLimit(error: unknown): boolean {
+  return error instanceof HostError && [SERVER_COMMAND_DAY_REFUSAL, SERVER_COMMAND_CREATE_REFUSAL].includes(error.message)
+    || error instanceof DiscordApiError && error.code === 30034;
+}
+
 /** A move's old app reads its current owner under the lock too, so a late cleanup cannot erase a new owner's set. */
 export async function syncOwnGuildCommands(rest: DiscordRest, app: string, guild: string, directory: BotDirectory): Promise<void> {
   const work = async (directory: BotDirectory) => {
@@ -18,25 +23,31 @@ export async function syncOwnGuildCommands(rest: DiscordRest, app: string, guild
     const commands = manifest ? merged.commands : [];
     // A release can change which page commands fit without changing the page row's revision.
     const revision = commandRevision(bot?.id, row?.revision, manifest?.commands, commands);
+    const createRetry = await directory.serverCommands?.createRetry?.(app, guild);
+    let deferred = false;
     try {
-      await syncAppGuildCommands(rest, app, guild, commands, revision,
-        (names, desired) => bot ? directory.serverCommands?.charge(bot.id, app, guild, names, desired) ?? Promise.resolve() : Promise.resolve());
+      const result = await syncAppGuildCommands(rest, app, guild, commands, revision,
+        (names, desired) => bot ? directory.serverCommands?.charge(bot.id, app, guild, names, desired) ?? Promise.resolve() : Promise.resolve(), undefined, !!createRetry);
+      deferred = result.deferred === true;
     } catch (error) {
       let words = (error as Error).message;
       let failure = error;
-      if (!missingCommandGuild(error) && commands.length && refusedPageCommands(error)) {
-        // Own-app manifests are global. An empty guild set lets those global commands remain available.
-        try { await syncAppGuildCommands(rest, app, guild, [], `${revision}:manifest`); }
+      if (!missingCommandGuild(error) && commands.length && (refusedPageCommands(error) || dailyCreateLimit(error))) {
+        // Keep updates/deletes on a daily refusal. Other refusals fall back to the global manifest commands.
+        try { await syncAppGuildCommands(rest, app, guild, dailyCreateLimit(error) ? commands : [], `${revision}:manifest`, undefined, undefined, dailyCreateLimit(error)); }
         catch (fallbackError) {
-          words += `; without page commands: ${(fallbackError as Error).message}`;
-          if (!(error instanceof DiscordApiError && error.code === 30034)) failure = fallbackError;
+          words += `; ${dailyCreateLimit(error) ? "without new commands" : "without page commands"}: ${(fallbackError as Error).message}`;
+          if (!dailyCreateLimit(error) || missingCommandGuild(fallbackError)) failure = fallbackError;
         }
       }
       if (row && bot) await directory.serverCommands?.failed(bot.id, guild, row.revision, words);
-      if (missingCommandGuild(error)) return;
+      if (missingCommandGuild(failure)) {
+        await directory.serverCommands?.missing(app, guild);
+        return;
+      }
       throw failure;
     }
-    if (row && bot) await directory.serverCommands?.synced(bot.id, guild, row.revision, merged.error);
+    if (row && bot) await directory.serverCommands?.synced(bot.id, guild, row.revision, deferred ? createRetry! : merged.error);
   };
   if (directory.withCommandLock) await directory.withCommandLock(app, guild, work);
   else await work(directory);
@@ -80,7 +91,7 @@ export class ServerCommandWorker {
     try { await this.sync(job.app_id || null, job.guild_id); }
     catch (failure) {
       error = failure instanceof Error ? failure.message : String(failure);
-      if ((failure instanceof HostError && [SERVER_COMMAND_DAY_REFUSAL, SERVER_COMMAND_CREATE_REFUSAL].includes(failure.message)) || (failure instanceof DiscordApiError && failure.code === 30034)) {
+      if (dailyCreateLimit(failure)) {
         dailyLimit = true;
         const tomorrow = new Date(); tomorrow.setUTCHours(24, 0, 1, 0);
         retryMs = tomorrow.getTime() - Date.now();
@@ -94,9 +105,10 @@ export class ServerCommandWorker {
       console.log(JSON.stringify({ type: "server_commands_sync_failed", app: job.app_id || null, guild: job.guild_id, error }));
     }
     // Both guards matter: a new save changes revision; a lease reclaimed after a crash changes claim.
-    await this.db.query(`update server_command_syncs set error = $5,
-      due_at = case when $6::double precision is null then null else now() + $6 * interval '1 millisecond' end,
-      retry_after = case when $7 then now() + $6 * interval '1 millisecond' else null end
+    await this.db.query(`update server_command_syncs set error = coalesce($5, case when retry_after > now() then error end),
+      due_at = case when $6::double precision is not null then now() + $6 * interval '1 millisecond'
+        when retry_after > now() then retry_after else null end,
+      retry_after = case when $7 then now() + $6 * interval '1 millisecond' when retry_after > now() then retry_after else null end
       where app_id = $1 and guild_id = $2 and revision = $3 and claim = $4`,
     [job.app_id, job.guild_id, job.revision, job.claim, error, retryMs, dailyLimit]);
   }

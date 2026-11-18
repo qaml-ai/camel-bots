@@ -25,7 +25,7 @@ import { DOES, hierarchyRefusal } from "../discord/host.ts";
 import { COMMAND_PERMISSIONS } from "../types.ts";
 import type { BotModal, ServerCommand } from "../types.ts";
 import { serverCommandCaller, serverCommandPaths, type ServerCommandSet } from "../discord/server-commands.ts";
-import { previewCommandChange, type PreviewCommandWriter } from "./preview-server-commands.ts";
+import { previewCommandChange, previewCommandLimiter, type PreviewCommandWriter } from "./preview-server-commands.ts";
 
 /**
  * A previewed message as the bot wrote it, once checked as Discord's would be: its files by name, type and size (not
@@ -201,6 +201,9 @@ export class RecordingDiscordHost implements DiscordHost {
   private readonly commandPrefix: string;
   private readonly writeServerCommands: PreviewCommandWriter;
   private serverModals: ReadonlySet<string>;
+  private serverCommandActions = 0;
+  private readonly serverCommandNotes = new WeakSet<PreviewAction>();
+  private readonly maxActions: number;
   constructor(event: BotEvent, options: {
     pictures?: Pick<PagePictures, "read">;
     manifest?: PreviewManifest; history?: PreviewHistory; labels?: Record<Snowflake, string>; people?: Array<{ id: Snowflake; name: string }>;
@@ -218,11 +221,13 @@ export class RecordingDiscordHost implements DiscordHost {
     ownApp?: boolean;
     commandPrefix?: string;
     serverCommands?: PreviewCommandWriter;
+    maxActionsPerEvent?: number;
     serverModalNames?: string[];
     /** What earlier runs of its test data made of the test server, and where this one's changes go. */
     server?: { state: PreviewServerState; writes: PreviewServerWrites };
   } = {}) {
     this.event = event;
+    this.maxActions = options.maxActionsPerEvent ?? 200;
     this.pictures = options.pictures;
     this.copy = options.copy ?? null;
     this.grant = options.grant;
@@ -236,6 +241,7 @@ export class RecordingDiscordHost implements DiscordHost {
     const sets = new Map<string, ServerCommandSet>();
     this.writeServerCommands = options.serverCommands ?? (async (guild, kind, value) => {
       const result = previewCommandChange(sets.get(guild) ?? { commands: [], forms: {} }, kind, value, this.manifest, this.event.bot);
+      if (result.changed) previewCommandLimiter.take(this.event.bot, guild);
       sets.set(guild, { commands: result.commands, forms: result.forms });
       return result;
     });
@@ -1015,19 +1021,32 @@ export class RecordingDiscordHost implements DiscordHost {
 
   /** Recorded and kept in the preview generation, using the same rights and validation as live. */
   async setServerCommands(commands: ServerCommand[]): Promise<string[]> {
+    this.takeServerCommandAction();
     const { guild } = serverCommandCaller(this.event, "setServerCommands");
     const result = await this.writeServerCommands(guild, "commands", commands);
     const paths = serverCommandPaths(result.commands, this.commandPrefix);
-    if (result.changed) this.note(paths.length ? `Set this server's commands: ${paths.join(", ")}` : "Removed this server's page commands");
+    if (result.changed) {
+      this.note(paths.length ? `Set this server's commands: ${paths.join(", ")}` : "Removed this server's page commands");
+      this.serverCommandNotes.add(this.actions.at(-1)!);
+    }
     return paths;
   }
 
   async setServerForms(forms: Record<string, BotModal>): Promise<void> {
+    this.takeServerCommandAction();
     const { guild } = serverCommandCaller(this.event, "setServerForms");
     const result = await this.writeServerCommands(guild, "forms", forms);
     const names = Object.keys(result.forms);
     this.serverModals = new Set(names);
-    if (result.changed) this.note(names.length ? `Set this server's forms: ${names.join(", ")}` : "Removed this server's page forms");
+    if (result.changed) {
+      this.note(names.length ? `Set this server's forms: ${names.join(", ")}` : "Removed this server's page forms");
+      this.serverCommandNotes.add(this.actions.at(-1)!);
+    }
+  }
+
+  private takeServerCommandAction(): void {
+    const recorded = this.actions.filter(action => !this.serverCommandNotes.has(action)).length;
+    if (++this.serverCommandActions + recorded > this.maxActions) throw new HostError(`a handler can make at most ${this.maxActions} Discord actions per event`);
   }
 
   /** Described, never done: live, its own app leaves the server, or on the camel app this bot alone is removed from it. */

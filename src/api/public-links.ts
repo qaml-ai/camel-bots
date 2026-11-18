@@ -285,6 +285,7 @@ export class PublicLinks {
     }
     for (const guild of guilds) {
       if (queued.has(guild)) continue;
+      // syncServer takes the bulk lane before its per-server queue reads as well as its Discord writes.
       void this.options.bots.syncServer(bot, guild, "bulk").catch(error => console.error(JSON.stringify({ type: "public_command_sync_failed", bot, guild, error: (error as Error).message })));
     }
   }

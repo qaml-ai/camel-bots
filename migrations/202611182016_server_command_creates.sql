@@ -1,4 +1,5 @@
 -- Page-driven creates on Camel's app survive unbind/rebind, but disappear with the bot.
+set local lock_timeout = '5s';
 create table bot_server_command_creates (
   bot_id text not null references app_bots (bot) on delete cascade,
   guild_id text not null,

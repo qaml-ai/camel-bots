@@ -8,7 +8,8 @@ import { releaseBot, moveBot, removeBot, bindBot, unbindBot, leaveGuild } from "
 import { AppUnavailable, type DiscordApps } from "../src/discord/apps.ts";
 import { DiscordApiError, RateLimitedError, type DiscordRest } from "../src/discord/rest.ts";
 import { ServerCommandWorker, syncOwnGuildCommands } from "../src/discord/server-command-sync.ts";
-import { withServerCommandLock, type ServerCommands } from "../src/discord/server-commands.ts";
+import { SERVER_COMMAND_CREATE_REFUSAL, SERVER_COMMAND_DAY_REFUSAL, withServerCommandLock, type ServerCommands } from "../src/discord/server-commands.ts";
+import { HostError } from "../src/discord/manage.ts";
 
 const bot = { id: "b0000000000000001", name: "mochi" }, other = { id: "b0000000000000002", name: "pebble" };
 const app = "300000000000000001", guild = "100000000000000001";
@@ -50,6 +51,7 @@ for (const [status, code] of [[403, 50001], [404, 10004]]) test(`own/shared work
     const errors: string[] = [];
     directory.serverCommands = { get: async () => ({ commands: page, revision: 2 }),
       failed: async (_bot: string, _guild: string, revision: number, error: string) => { assert.equal(revision, 2); errors.push(error); },
+      missing: async (missingApp: string, missingGuild: string) => { assert.equal(missingApp, app); assert.equal(missingGuild, guild); },
     } as unknown as ServerCommands;
     const rest = { get: async () => { throw apiError(status!, code!); } } as unknown as DiscordRest;
     if (own) await syncOwnGuildCommands(rest, app, guild, directory);
@@ -105,6 +107,65 @@ test("a transient fallback failure still retries, while a daily limit keeps its 
       : new CommandRegistrar({ directory, rest, applicationId: app }).syncPageCommands(guild),
     error => error instanceof DiscordApiError && (code === 30034 ? error.code === 30034 : error.status === 503));
     assert.equal(writes, 2);
+  }
+});
+
+test("a parked page create still syncs another bot's pages, releases, installs and unbinds immediately", async () => {
+  for (const error of [SERVER_COMMAND_CREATE_REFUSAL, apiError(400, 30034).message]) {
+    const directory: BotDirectory = new MemoryBotDirectory();
+    const installed = { id: "installed", name: "installed" }, pageOnly = { id: "page-only", name: "page-only" };
+    for (const profile of [bot, other, installed, pageOnly]) {
+      await directory.createBot(profile); await directory.bind(profile.id, guild, []);
+      await directory.setManifest(profile.id, profile === bot || profile === pageOnly ? {} : manifest);
+    }
+    const statuses = new Map<string, string | null>(), writes: string[] = [];
+    directory.serverCommands = {
+      queueRevision: async () => 1, defer: async () => true, createRetry: async () => error,
+      get: async (id: string) => id === bot.id || id === pageOnly.id ? { commands: page, revision: 1, sync_error: id === bot.id ? error : null } : null,
+      chargeCreate: async (id: string) => { assert.equal(id, pageOnly.id, "only the refused bot waits"); },
+      synced: async (id: string, _guild: string, _revision: number, error: string | null) => { statuses.set(id, error); },
+    } as unknown as ServerCommands;
+    const rest = {
+      get: async () => [{ ...botCommand(other, { commands: [{ name: "fixed", description: "Old" }] }), id: "old" }, { name: "removed", id: "gone" }],
+      delete: async () => { writes.push("DELETE removed"); },
+      patch: async (_path: string, { body }: any) => { writes.push(`PATCH ${body.name}`); return body; },
+      post: async (_path: string, { body }: any) => { writes.push(`POST ${body.name}`); return body; },
+    } as unknown as DiscordRest;
+    await new CommandRegistrar({ directory, rest, applicationId: app }).syncGuild(guild);
+    assert.deepEqual(writes, ["DELETE removed", "PATCH pebble", "POST installed", "POST page-only"]);
+    assert.equal(statuses.get(bot.id), error);
+    assert.equal(statuses.get(pageOnly.id), null);
+  }
+});
+
+test("own-app daily refusals defer only new names while applying edits and removals", async () => {
+  for (const failure of [new HostError(SERVER_COMMAND_DAY_REFUSAL), apiError(400, 30034)]) {
+    for (const parked of [false, true]) {
+      const directory: BotDirectory = new MemoryBotDirectory();
+      await directory.createBot({ ...bot, app }); await directory.bind(bot.id, guild, []); await directory.setManifest(bot.id, {});
+      const desired = [...page, { name: "new", description: "New" }];
+      const writes: string[][] = [], statuses: string[] = [];
+      directory.serverCommands = { get: async () => ({ commands: desired, revision: 1 }),
+        createRetry: async () => parked ? failure.message : null,
+        charge: async (bot: string, app: string, guild: string, names: string[]) => {
+          if (names.length && failure instanceof HostError) throw failure;
+          assert.ok(!parked || !names.length);
+        },
+        failed: async (_bot: string, _guild: string, _revision: number, error: string) => { statuses.push(error); },
+        synced: async (_bot: string, _guild: string, _revision: number, error: string) => { statuses.push(error); },
+      } as unknown as ServerCommands;
+      const rest = { get: async () => [{ ...page[0], description: "Old", id: "existing" }, { name: "removed", description: "Old", id: "gone" }],
+        put: async (_path: string, { body }: any) => {
+          writes.push(body.map((command: any) => command.name));
+          if (body.some((command: any) => command.name === "new")) throw failure;
+          assert.equal(body[0].description, "Page"); return body;
+        },
+      } as unknown as DiscordRest;
+      const sync = syncOwnGuildCommands(rest, app, guild, directory);
+      if (parked) await sync; else await assert.rejects(sync, failure);
+      assert.deepEqual(writes.at(-1), ["rules"]);
+      assert.equal(statuses[0], failure.message);
+    }
   }
 });
 
@@ -169,8 +230,16 @@ test("interactive release and page syncs pass a 300-server bulk fan-out with at 
   directory.botGuilds = async id => id === bot.id ? guilds : ["interactive-release"];
   directory.guildBots = async () => [];
   let enqueues = 0, active = 0, peak = 0;
+  let bulkReads = 0;
+  const query = async (guild: string) => {
+    if (!guild.startsWith("bulk-")) return;
+    bulkReads++;
+    peak = Math.max(peak, ++active);
+    try { await tick(); } finally { active--; }
+  };
   directory.serverCommands = { deferGuilds: async () => { enqueues++; return []; },
-    queueRevision: async () => null, defer: async () => false, requeueChanged: async () => {},
+    queueRevision: async (_app: string, guild: string) => { await query(guild); return null; },
+    defer: async (_app: string, guild: string) => { await query(guild); return false; }, requeueChanged: async () => {},
   } as unknown as ServerCommands;
   let release!: () => void, started!: () => void;
   const gate = new Promise<void>(resolve => { release = resolve; });
@@ -193,11 +262,13 @@ test("interactive release and page syncs pass a 300-server bulk fan-out with at 
     await tick(); // Flush eligibility reads while every bulk slot is gated; no clock waits.
     assert.equal(enqueues, 2, "a second release can enqueue while bulk Discord writes are blocked");
     assert.equal(reads.length, 3);
+    assert.equal(bulkReads, 6, "queued public servers have not acquired a connection for either eligibility read");
   } finally { release(); }
   await Promise.all([interactive, pageSave, ...pending]);
   assert.deepEqual(new Set(reads.slice(3, 5)), new Set(["interactive-release", "bulk-299"]));
   assert.equal(reads.filter(guild => guild.startsWith("bulk-")).length, 301);
   assert.equal(peak, 3); assert.equal(active, 0);
+  assert.equal(bulkReads, 600);
 });
 
 test("an own app keeps its binding if leaving fails, and unbinds only after leaving or a 404", async () => {

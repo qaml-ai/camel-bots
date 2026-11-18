@@ -1,5 +1,6 @@
 -- Dashboard actions set commands and forms for one bot in one server. A binding's removal removes its settings.
 -- A sequence keeps revisions distinct even after leave and rejoin: an old open form must never become current again.
+set local lock_timeout = '5s';
 create sequence bot_server_commands_revision as integer;
 create table bot_server_commands (
   bot_id text not null references app_bots (bot) on delete cascade,

@@ -75,7 +75,8 @@ test("page preview writes feed command events, form submits, buttons and default
   await db.query("update app_bots set preview_generation = preview_generation + 1 where bot = $1", [BOT]);
   await assert.rejects(bots.previewFill(USER.id, BOT, { kind: "command" }), /manifest has no commands/);
   await assert.rejects(bots.preview(USER, BOT, { kind: "interaction", customId: "open", modal: "custom", fields: { question: "Reset" } }), /no modal "custom"/);
-  for (const table of ["bot_server_commands", "bot_server_command_changes", "server_command_syncs", "bot_changes"]) {
+  assert.equal((await db.query("select 1 from bot_server_command_changes where guild_id not like 'preview:%'")).rowCount, 0, "previews never spend the live change budget");
+  for (const table of ["bot_server_commands", "server_command_syncs", "bot_changes"]) {
     assert.equal((await db.query(`select 1 from ${table}`)).rowCount, 0, `${table} stays untouched by previews`);
   }
 });

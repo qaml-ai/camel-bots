@@ -2,9 +2,26 @@ import { mergeServerCommands, serverCommand } from "../discord/commands.ts";
 import { isDeepStrictEqual } from "node:util";
 import { transaction, type Db } from "../db.ts";
 import type { BotManifest } from "../types.ts";
-import { cleanServerCommandText, checkServerCommands, checkServerFormRemoval, checkServerForms, type ServerCommandSet } from "../discord/server-commands.ts";
+import { chargeServerCommandChange, cleanServerCommandText, checkServerCommands, checkServerFormRemoval, checkServerForms, refuseServerCommandChanges, SERVER_COMMAND_LIMITS, type ServerCommandSet } from "../discord/server-commands.ts";
 
 export type PreviewCommandWriter = (guild: string, kind: "commands" | "forms", value: unknown) => Promise<ServerCommandSet & { changed: boolean }>;
+
+/** Preview hosts without a persistent store still share an allowance across events and generations. */
+export class PreviewCommandLimiter {
+  private readonly changes = new Map<string, number[]>();
+  private sweepAt = 0;
+  take(bot: string, guild: string, now = Date.now()): void {
+    if (now >= this.sweepAt) {
+      for (const [key, times] of this.changes) if (times.at(-1)! <= now - 3_600_000) this.changes.delete(key);
+      this.sweepAt = now + 60_000;
+    }
+    const key = JSON.stringify([bot, guild]);
+    const recent = (this.changes.get(key) ?? []).filter(at => at > now - 3_600_000);
+    if (recent.length >= SERVER_COMMAND_LIMITS.changes) refuseServerCommandChanges(bot, Math.max(1, Math.ceil((recent[0]! + 3_600_000 - now) / 60_000)));
+    this.changes.set(key, [...recent, now]);
+  }
+}
+export const previewCommandLimiter = new PreviewCommandLimiter();
 
 /** Same validation as live; preview changes never spend a live rate budget or enter the Discord queue. */
 export function previewCommandChange(before: ServerCommandSet, kind: "commands" | "forms", value: unknown,
@@ -30,10 +47,11 @@ export class PreviewServerCommands {
 
   writer(bot: string, generation: number, manifest: Pick<BotManifest, "commands" | "modals">): PreviewCommandWriter {
     return (guild, kind, value) => transaction(this.db, async sql => {
-      await sql.query("select pg_advisory_xact_lock(hashtextextended($1, 0))", [JSON.stringify(["preview_server_commands", bot, generation, guild])]);
+      await sql.query("select pg_advisory_xact_lock(hashtextextended($1, 0))", [JSON.stringify(["preview_server_commands", bot, guild])]);
       const before = (await sql.query<ServerCommandSet>("select commands, forms from preview_server_commands where bot_id = $1 and generation = $2 and guild_id = $3", [bot, generation, guild])).rows[0]
         ?? { commands: [], forms: {} };
       const result = previewCommandChange(before, kind, value, manifest, bot);
+      if (result.changed) await chargeServerCommandChange(sql, bot, `preview:${guild}`);
       if (result.changed) await sql.query(`insert into preview_server_commands (bot_id, generation, guild_id, commands, forms) values ($1, $2, $3, $4, $5)
         on conflict (bot_id, generation, guild_id) do update set commands = excluded.commands, forms = excluded.forms,
           revision = nextval('bot_server_commands_revision')`, [bot, generation, guild, JSON.stringify(result.commands), JSON.stringify(result.forms)]);
