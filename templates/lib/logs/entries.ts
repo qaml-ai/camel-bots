@@ -22,6 +22,22 @@ export const GROUP_CHANNEL = { messages: "messagesChannel", joins: "joinsChannel
 /** core.post's purposes: the server log's, and a group's own channel's, so one channel's refusals don't stop the others. */
 export const PURPOSES = ["log", ...GROUPS.map(group => `log-${group}`)] as const;
 
+/**
+ * After a settings change, from /settings or the dashboard (the same function): kept text's expiry moves with Keep
+ * message text for, and a log channel moved, cleared or set clears the log's problems.
+ */
+export async function settingsChanged(guild: string, changed: readonly string[], ctx: Ctx, core: LogsCore): Promise<void> {
+  if (changed.includes("keepText")) {
+    // Kept text now lasts for the new time from when it was sent.
+    await ctx.sql.exec("update logs_messages set until = at + ? where guild_id = ?", (await core.settings(guild)).keepText, guild);
+  }
+  if (changed.includes("logChannel") || Object.values(GROUP_CHANNEL).some(key => changed.includes(key))) {
+    // Each problem was about the channel its purpose had. Moving a group can leave a purpose unused and its problem
+    // in /settings for good. The next entry tries the new channel and records a new problem if it refuses too.
+    for (const purpose of PURPOSES) await core.problem(guild, purpose, null);
+  }
+}
+
 export interface Logged { id: string; user: string; name: string; text: string; at: number }
 
 /** Buffer an entry of a group; the flush timer posts it within 5 seconds. */
@@ -245,13 +261,24 @@ export async function waiting(ctx: Ctx, guild: string): Promise<{ count: number;
 }
 
 /**
- * Post them now (the dashboard): each log channel's stop cleared, as /settings' Recheck clears it, then a flush, as
- * the next entry's timer would run it. What it did, and how many still wait.
+ * Post them now (the dashboard, every log channel) and /settings' Recheck (its one channel): the stops cleared, as
+ * Recheck clears them, then the flush the next entry's timer would run. What it did, and how many still wait.
  */
-export async function postWaiting(ctx: Ctx, core: LogsCore, guild: string): Promise<Flushed & { left: number }> {
-  for (const purpose of PURPOSES) await core.problem(guild, purpose, null);
+export async function postWaiting(ctx: Ctx, core: LogsCore, guild: string, purposes: readonly string[] = PURPOSES): Promise<Flushed & { left: number }> {
+  for (const purpose of purposes) await core.problem(guild, purpose, null);
   const result = await flush(ctx, core, guild);
   return { ...result, left: (await waiting(ctx, guild)).count };
+}
+
+/** /settings' Recheck posts waiting entries at once. Without a server log, leave the buffer for later. */
+export async function recheckLog(ctx: Ctx, core: LogsCore, guild: string, purpose: string): Promise<string | undefined> {
+  if (!PURPOSES.some(known => known === purpose) || !(await core.settings(guild)).logChannel) return;
+  const result = await postWaiting(ctx, core, guild, [purpose]);
+  if (result.refused.some(r => r.purpose === purpose)) return LOG.recheck.still;
+  if (result.posted > 0) return LOG.recheck.posted(result.posted, result.left);
+  if (result.busy) return LOG.recheck.busy;
+  if (result.dropped > 0) return LOG.recheck.dropped;
+  return LOG.recheck.none;
 }
 
 /**

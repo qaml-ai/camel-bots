@@ -16,6 +16,7 @@ export default (
 
     <Section tone="danger" when={bot.data("logs_overview").waiting_line}>
       <Text>{bot.data("logs_overview").waiting_line}</Text>
+      <Text when={bot.data("logs_overview").problem_line}>{bot.data("logs_overview").problem_line}</Text>
       <Button action={bot.method("logs_post")} args={{ action: "now" }} label="Post them now" />
     </Section>
 

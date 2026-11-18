@@ -6,7 +6,7 @@
 import type { Manifest } from "camel-bots";
 import { defineModule } from "../core/index.ts";
 import { SETTINGS } from "./settings.ts";
-import { flush, logAudit, logDeleted, logEdited, logMember, logged } from "./entries.ts";
+import { flush, logAudit, logDeleted, logEdited, logMember, logged, recheckLog, settingsChanged } from "./entries.ts";
 import { dashboardUi } from "./dashboard.ts";
 
 const MIGRATIONS = [
@@ -30,6 +30,8 @@ export default defineModule({
   migrations: MIGRATIONS,
   settings: SETTINGS,
   manifest: MANIFEST,
+  settingsChanged,
+  recheck: (guild, purpose, ctx, core) => recheckLog(ctx, core, guild, purpose),
 
   // A log reads every person's message on purpose (those for other camel bots too), only to keep its text for a day:
   // it answers none. With moderation in the bot, moderation keeps them.

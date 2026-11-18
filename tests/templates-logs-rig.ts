@@ -59,7 +59,7 @@ export async function rigWith(ids: string[] | Record<string, string> = ["logs"])
 
 export const ok = (run: Run) => assert.equal(run.outcome.ok, true, `${run.outcome.reason ?? ""}: ${run.outcome.error ?? ""}\n${run.logs.join("\n")}`);
 export type Overview = {
-  ready: boolean; waiting: number; logChannel?: string; unset_line?: string; waiting_line?: string;
+  ready: boolean; waiting: number; logChannel?: string; unset_line?: string; waiting_line?: string; problem_line?: string;
   logDeletes: boolean; logEdits: boolean; logRoles: boolean; logServer: boolean;
   logJoins: "new" | "all" | "off"; logSkip: string[]; keepText: number; keep_shown: boolean; keep_line?: string;
   messages_to: "log" | "own"; joins_to: "log" | "own"; roles_to: "log" | "own"; server_to: "log" | "own";
@@ -77,13 +77,20 @@ function remember(run: Run): void {
   }
 }
 
-/** The overview as camel calls it. A successful read asks Discord nothing. */
+/** The overview as camel calls it. Only stuck entries may need one channel list to explain a problem. */
 export async function read(rig: TemplateRig, args: Record<string, unknown> = {}, who: PagePerson = "owner", as: PageAs = {}): Promise<Overview> {
   const run = await rig.pageAs(who, "data", "logs_overview", args, as);
   ok(run);
-  assert.deepEqual(run.calls, [], "the overview is SQL only");
+  const overview = run.outcome.result as Overview;
+  if (overview.waiting_line) {
+    assert.ok(run.calls.length <= 1);
+    for (const call of run.calls) assert.equal(call.method, "listChannels");
+  } else {
+    assert.deepEqual(run.calls, [], "the overview is SQL only");
+    assert.ok(!run.sql.some(sql => /\bcore_problems\b/i.test(sql)), "only stuck entries need a problem lookup");
+  }
   remember(run);
-  return run.outcome.result as Overview;
+  return overview;
 }
 
 /** A method's run, including refusals, for its effects and exact words. */

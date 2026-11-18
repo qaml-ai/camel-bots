@@ -26,6 +26,14 @@ export const LOG = {
   ownChannels: "Nothing else posts here now. Each kind that's on has its own channel.",
   allOff: "Nothing is logged now. Every kind is switched off.",
   group: { messages: "deleted and edited messages", joins: "joins and leaves", roles: "role changes and staff actions", server: "server changes" },
+  // /settings' Recheck on a log channel's problem: it posts what waited, as the dashboard's Post them now does.
+  recheck: {
+    posted: (n: number, left: number) => `Posted ${plural(n, "waiting entry", "waiting entries")}.${left ? ` ${plural(left, "entry is", "entries are")} still waiting.` : ""}`,
+    still: "It still can't post there. Fix what the problem says, then press Recheck again.",
+    busy: "Discord asked the bot to wait, so the waiting entries post in a minute.",
+    dropped: "Discord refused the waiting entries as they were written, so they were dropped.",
+    none: "Cleared. The next entry tries again.",
+  },
 };
 
 /** Staff's own actions in Discord, by audit action. */

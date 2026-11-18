@@ -5,6 +5,7 @@ import { assembleTemplate } from "../src/templates/assemble.ts";
 import { jsonValueProblem } from "../src/shared/bot-ui.ts";
 import { isPageNode, prunePage, type PageNode, type PageProp, type PageItemAccess } from "../src/shared/pages/tree.ts";
 import { checkBotClean, IDS, PAGE_BUDGET, pageBudgetProblems, TemplateRig } from "./template-harness.ts";
+import replay from "./page-replay-seeds/logs.ts";
 import { PAGE } from "../templates/lib/logs/copy.ts";
 import { SETTINGS } from "../templates/lib/logs/settings.ts";
 import { GROUPS, GROUP_CHANNEL } from "../templates/lib/logs/entries.ts";
@@ -37,6 +38,8 @@ test("logs alone and with moderation check with no problems or warnings and fit 
   assert.deepEqual(problems, []);
   const together = await checkBotClean(files, { pool });
   for (const found of [checked, together]) assert.deepEqual([found.problems, found.warnings], [[], []]);
+  assert.equal(checked.manifest!.roles, undefined);
+  assert.equal(checked.manifest!.moderation, undefined);
   const ui = checked.manifest!.ui!;
   assert.deepEqual(Object.keys(ui.data), ["logs_overview"]);
   assert.deepEqual(Object.keys(ui.methods).sort(), ["logs_post", "logs_settings"]);
@@ -50,8 +53,8 @@ test("the compiled page has its fixed parts, one overview fetch and the two meth
   assert.deepEqual([page.access, lit(page.title), page.refresh, page.order], ["guildAdmin", "Server log", "live", 12]);
   const parts: Record<string, number> = {};
   for (const node of nodes(page.root)) parts[node.t] = (parts[node.t] ?? 0) + 1;
-  assert.deepEqual(parts, { Page: 1, Text: 15, Section: 13, Button: 4, Field: 16, Tabs: 1, Tab: 2, Switch: 4, Form: 6, Message: 4 });
-  assert.equal(Object.values(parts).reduce((sum, count) => sum + count, 0), 66);
+  assert.deepEqual(parts, { Page: 1, Text: 16, Section: 13, Button: 4, Field: 16, Tabs: 1, Tab: 2, Switch: 4, Form: 6, Message: 4 });
+  assert.equal(Object.values(parts).reduce((sum, count) => sum + count, 0), 67);
   assert.deepEqual(page.data, [{ name: "logs_overview", args: {} }]);
   assert.deepEqual([...page.methods].sort(), ["logs_post", "logs_settings"]);
 });
@@ -89,12 +92,61 @@ test("the busy server overview gives every setting, destination and waiting line
       logDeletes: true, logEdits: true, logRoles: true, logServer: true, logJoins: "new", logSkip: [B, C], keepText: 2 * HOUR,
       keep_shown: true, messages_to: "own", joins_to: "log", roles_to: "log", server_to: "log", messagesChannel: A,
       waiting_line: PAGE.waiting(14, "20 minutes ago"),
+      problem_line: PAGE.why("no_permission", "log-messages"),
     });
     assert.deepEqual(Object.keys(samples), ["messages", "joins", "roles", "server"]);
     assert.equal(jsonValueProblem(rig.version.manifest.ui!.data.logs_overview!.output!, { ...overview, samples }), null);
     const run = rig.runs.at(-1)!;
     assert.ok(run.sql.every(sql => /^select\b/i.test(sql)), run.sql.join("\n"));
     assert.ok(!run.sql.some(sql => /select[^;]*\bdata\b[^;]*from logs_buffer/i.test(sql)), "no entry contents are read");
+  } finally { rig.close(); }
+});
+
+test("the replay seed's three presses give the page's done words", options, async () => {
+  const rig = await TemplateRig.start([replay.module], pool);
+  try {
+    const { press } = await replay.seed(rig);
+    const answers = [];
+    for (const { method, args } of press) {
+      const run = await rig.pageAs("owner", "method", method, args);
+      ok(run);
+      answers.push(run.outcome.result);
+    }
+    assert.deepEqual(answers, [
+      { done: PAGE.testSome(1, 2, PAGE.why("no_permission", "log-messages")) },
+      { done: PAGE.off(PAGE.switched.logEdits!) },
+      { done: PAGE.saved("joins", false) },
+    ]);
+  } finally { rig.close(); }
+});
+
+test("stuck entries show only current log channel problems, newest first", options, async () => {
+  const rig = await rigWith();
+  try {
+    setModule(rig, "logs", { logChannel: LOG, messagesChannel: A });
+    const id = snowflake();
+    ok(await message(rig, "There's a spot on the team.", { id }));
+    ok(await deleted(rig, [id]));
+    ok(await audit(rig, { action: "channelCreate", target: C, changes: [{ key: "name", new: "game-night" }] }));
+    rig.exec("update logs_buffer set at = ? where guild_id = ?", Date.now() - 90_000, IDS.guildA);
+    const waiting = await read(rig);
+    assert.equal(waiting.waiting_line, PAGE.waiting(2, "1 minute ago"));
+    assert.ok(!Object.hasOwn(waiting, "problem_line"));
+    assert.deepEqual(rig.runs.at(-1)!.calls, []);
+
+    for (const [purpose, channel, kind] of [["log-joins", B, "no_access"], ["log-messages", A, "invalid"]] as const) {
+      rig.exec("insert into core_problems (guild, module, purpose, channel_id, failures, kind, detail, at) values (?, 'logs', ?, ?, 1, ?, 'Old refusal', ?)",
+        IDS.guildA, purpose, channel, kind, Date.now());
+    }
+    assert.ok(!Object.hasOwn(await read(rig), "problem_line"));
+
+    rig.refuse.set(A, "Missing Permissions (50013)");
+    rig.refuse.set(LOG, "Missing Access (50001)");
+    await flushRun(rig);
+    // Give the two refusals distinct times, with messages newest.
+    rig.exec("update core_problems set at = ? where guild = ? and module = 'logs' and purpose = 'log'", Date.now() - 60_000, IDS.guildA);
+    assert.equal((await read(rig)).problem_line, [PAGE.why("no_permission", "log-messages"), PAGE.why("no_access", "log")].join(" "));
+    assert.deepEqual(rig.runs.at(-1)!.calls.map(call => call.method), ["listChannels"]);
   } finally { rig.close(); }
 });
 

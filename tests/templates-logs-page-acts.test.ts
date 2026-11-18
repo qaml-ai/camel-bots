@@ -1,7 +1,7 @@
 // Each page action beside /settings or the timer, then its refusals and returned words.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { IDS, type Run, type TemplateRig } from "./template-harness.ts";
+import { IDS, lastMessage, textOf, type Run, type TemplateRig } from "./template-harness.ts";
 import { PAGE, LOG as WORDS } from "../templates/lib/logs/copy.ts";
 import { GROUPS, GROUP_CHANNEL, PURPOSES } from "../templates/lib/logs/entries.ts";
 import { SETTINGS } from "../templates/lib/logs/settings.ts";
@@ -46,19 +46,26 @@ function events() {
 }
 type Args = Record<string, unknown>;
 type Click = { id: string; values?: string[]; fields?: Record<string, string>; modal?: string };
-async function twins(initial: Args, args: Args, clicks: Click[], words: string) {
+async function twins(initial: Args, args: Args, clicks: Click[], words: string, prepare?: (rig: TemplateRig) => void | Promise<void>) {
   const happen = events();
-  const results: Array<{ row: Args; posted: unknown[][] }> = [];
+  const results = [];
   for (const surface of ["panel", "page"]) {
     const rig = await rigWith();
     try {
       setModule(rig, "logs", initial);
+      await prepare?.(rig);
       if (surface === "page") done(await act(rig, "settings", args), words);
       else for (const { id, ...options } of clicks) ok(await rig.click(`core:s:${id}`, options));
-      results.push({ row: settingsRow(rig), posted: await happen(rig) });
+      results.push({
+        row: settingsRow(rig),
+        kept: rig.query("select message_id, at, until from logs_messages where guild_id = ? order by message_id", IDS.guildA),
+        problems: rig.query("select purpose from core_problems where guild = ? and module = 'logs' order by purpose", IDS.guildA),
+        posted: await happen(rig),
+      });
     } finally { rig.close(); }
   }
-  assert.deepEqual(results[1], results[0], "the same stored row and the same posts after it");
+  assert.deepEqual(results[1], results[0], "the same settings, kept messages, problems and subsequent posts");
+  return results[0]!;
 }
 
 for (const key of ["logDeletes", "logEdits", "logRoles", "logServer"] as const) {
@@ -88,6 +95,16 @@ test("joins choices, skipped channels and two-hour retention match the settings 
     [{ id: "ask:logs:keepText", modal: "core-value", fields: { value: "2h" } }], PAGE.saved("messages", false));
 });
 
+for (const hours of [48, 1]) test(`Keep message text for ${hours}h moves kept text's expiry from when it was sent on both surfaces`, options, async () => {
+  const id = snowflake(), at = Date.now() - 20 * 60_000;
+  const { kept } = await twins({ logChannel: LOG }, { action: "save", group: "messages", post: "log", logs_keepText: hours * HOUR },
+    [{ id: "ask:logs:keepText", modal: "core-value", fields: { value: `${hours}h` } }], PAGE.saved("messages", false), async rig => {
+      ok(await message(rig, "The next round starts at nine.", { id, at }));
+      assert.deepEqual(rig.query("select until from logs_messages where message_id = ?", id), [{ until: at + DAY }]);
+    });
+  assert.deepEqual(kept, [{ message_id: id, at, until: at + hours * HOUR }]);
+});
+
 test("starting, moving and stopping the server log match its settings picker and No log", options, async () => {
   await twins({}, { action: "save", group: "log", logs_logChannel: LOG }, [{ id: "set:logs:logChannel", values: [LOG] }], PAGE.logStarted);
   await twins({ logChannel: LOG }, { action: "save", group: "log", logs_logChannel: A }, [{ id: "set:logs:logChannel", values: [A] }], PAGE.logMoved);
@@ -97,9 +114,10 @@ test("starting, moving and stopping the server log match its settings picker and
 test("saving unchanged values and an already-on switch write no settings rows", options, async () => {
   const rig = await rigWith();
   try {
+    setModule(rig, "logs", { logChannel: LOG, logSkip: [B, C] });
     for (const [args, words] of [
       [{ action: "save", group: "log", logs_logChannel: LOG }, PAGE.nothing],
-      [{ action: "save", group: "messages", post: "log", logs_logSkip: [], logs_keepText: DAY }, PAGE.nothing],
+      [{ action: "save", group: "messages", post: "log", logs_logSkip: [B, C, B], logs_keepText: DAY }, PAGE.nothing],
       [{ action: "switch", key: "logDeletes", on: true }, PAGE.on(PAGE.switched.logDeletes!, true)],
     ] as Array<[Args, string]>) {
       const before = settingsRow(rig), run = await act(rig, "settings", args);
@@ -114,6 +132,20 @@ test("saving unchanged values and an already-on switch write no settings rows", 
 function stop(rig: TemplateRig, purpose: string, channel: string) {
   rig.exec("insert into core_problems (guild, module, purpose, channel_id, failures, kind, detail, at) values (?, 'logs', ?, ?, 3, 'no_permission', 'Missing Permissions (50013)', ?)", IDS.guildA, purpose, channel, Date.now());
 }
+
+test("moving messages back to the server log and stopping logging clear both channel problems on both surfaces", options, async () => {
+  const initial = { logChannel: LOG, messagesChannel: A };
+  const stops = (rig: TemplateRig) => {
+    stop(rig, "log", LOG);
+    stop(rig, "log-messages", A);
+  };
+  const moved = await twins(initial, { action: "save", group: "messages", post: "log" },
+    [{ id: "set:logs:messagesChannel" }], PAGE.saved("messages", false), stops);
+  assert.deepEqual(moved.problems, []);
+  const off = await twins(initial, { action: "off" }, [{ id: "set:logs:logChannel" }], PAGE.stopped, stops);
+  assert.deepEqual(off.problems, []);
+});
+
 async function queue(rig: TemplateRig, count = 1) {
   for (let i = 0; i < count; i++) {
     const id = snowflake();
@@ -122,7 +154,15 @@ async function queue(rig: TemplateRig, count = 1) {
   }
 }
 
-test("Post them now clears actual stops and sends what Recheck followed by the next flush sends", options, async () => {
+/** Recheck's notice is a quoted line in the panel's heading. */
+async function recheck(rig: TemplateRig, purpose: string, words: string) {
+  const run = await rig.click(`core:s:recheck:logs:${purpose}`);
+  ok(run);
+  assert.deepEqual(textOf(lastMessage(run)).split("\n").filter(line => line.startsWith("> ")), [`> ${words}`]);
+  return run;
+}
+
+test("Post them now and Recheck send the same stopped entries in the presses themselves", options, async () => {
   const id = snowflake(), at = Date.now(), results: unknown[] = [];
   for (const surface of ["panel", "page"]) {
     const rig = await rigWith();
@@ -135,21 +175,75 @@ test("Post them now clears actual stops and sends what Recheck followed by the n
       for (let i = 0; i < 3; i++) { armFlush(rig); await flushRun(rig); }
       assert.deepEqual(rig.query("select purpose, failures from core_problems order by purpose"), [{ purpose: "log", failures: 3 }, { purpose: "log-messages", failures: 3 }]);
       rig.refusals.delete("send");
-      let run: Run;
       if (surface === "page") {
-        run = await act(rig, "post", { action: "now" });
+        const run = await act(rig, "post", { action: "now" });
         done(run, PAGE.posted(2));
+        results.push(posts(run));
       } else {
-        for (const purpose of ["log", "log-messages"]) ok(await rig.click(`core:s:recheck:logs:${purpose}`));
-        armFlush(rig);
-        run = await flushRun(rig);
+        const messages = await recheck(rig, "log-messages", WORDS.recheck.posted(1, 1));
+        assert.deepEqual(posts(messages).map(args => args[0]), [A]);
+        const server = await recheck(rig, "log", WORDS.recheck.posted(1, 0));
+        assert.deepEqual(posts(server).map(args => args[0]), [LOG]);
+        results.push([...posts(messages), ...posts(server)]);
       }
-      results.push(posts(run));
       assert.equal(bufferRows(rig), 0);
       assert.deepEqual(rig.query("select * from core_problems"), []);
     } finally { rig.close(); }
   }
   assert.deepEqual(results[1], results[0]);
+});
+
+for (const [what, count, error, words, left] of [
+  ["posts every waiting entry", 2, null, WORDS.recheck.posted(2, 0), 0],
+  ["keeps the entries when Discord is busy", 2, BUSY, WORDS.recheck.busy, 2],
+  ["drops entries Discord calls invalid", 2, "invalid message: too many embeds", WORDS.recheck.dropped, 0],
+  ["clears the stop when nothing is waiting", 0, null, WORDS.recheck.none, 0],
+] as const) test(`Recheck ${what} and shows the result in /settings`, options, async () => {
+  const rig = await rigWith();
+  try {
+    await queue(rig, count);
+    stop(rig, "log", LOG);
+    if (error) rig.refuse.set(LOG, error);
+    const run = await recheck(rig, "log", words);
+    assert.equal(embeds(sentTo(run, LOG)).length, count);
+    assert.equal(bufferRows(rig), left);
+    assert.deepEqual(rig.query("select purpose from core_problems"), []);
+  } finally { rig.close(); }
+});
+
+for (const [what, purpose, channel, words] of [
+  ["counts the entries still waiting on another channel", "log", LOG, WORDS.recheck.posted(1, 2)],
+  ["reports that its channel still refuses even when another posts", "log-messages", A, WORDS.recheck.still],
+] as const) test(`Recheck ${what}`, options, async () => {
+  const rig = await rigWith();
+  try {
+    setModule(rig, "logs", { logChannel: LOG, messagesChannel: A });
+    await queue(rig, 2);
+    ok(await audit(rig, { action: "channelCreate", target: B, changes: [{ key: "name", new: "announcements" }] }));
+    stop(rig, purpose, channel);
+    rig.refuse.set(A, NO_PERMISSION);
+    const run = await recheck(rig, purpose, words);
+    assert.deepEqual(run.actions.filter(action => action.type === "send").map(action => action.channel), [LOG]);
+    assert.equal(bufferRows(rig), 2);
+    assert.deepEqual(rig.query("select purpose, kind from core_problems"), [{ purpose: "log-messages", kind: "no_permission" }]);
+  } finally { rig.close(); }
+});
+
+test("Recheck for an unknown purpose or without a server log leaves the waiting entries alone", options, async () => {
+  const rig = await rigWith();
+  try {
+    await queue(rig, 2);
+    const before = stateOf(rig).buffer;
+    assert.equal(before.length, 2);
+    for (const purpose of ["unrelated", "log"]) {
+      if (purpose === "log") setModule(rig, "logs", { logChannel: null });
+      stop(rig, purpose, LOG);
+      const run = await recheck(rig, purpose, "Cleared: the bot tries again now.");
+      assert.deepEqual(posts(run), []);
+      assert.deepEqual(stateOf(rig).buffer, before);
+      assert.deepEqual(rig.query("select purpose from core_problems"), []);
+    }
+  } finally { rig.close(); }
 });
 
 test("test entries clear every purpose's stop and send one embed to the server log and every on group's own channel", options, async () => {
@@ -285,9 +379,10 @@ test("missing picks, already off, no log and rejected setting values use the exa
       [{ action: "save", group: "log", logs_logChannel: "not-a-channel" }, PAGE.refusal.value(SETTINGS.logChannel.label)],
       [{ action: "save", group: "messages", post: "own", logs_messagesChannel: A, logs_logSkip: ["bad"] }, PAGE.refusal.value(SETTINGS.logSkip.label)],
     ] as Array<[Args, string]>) {
-      const before = stateOf(rig);
-      refused(await act(rig, "settings", args), words);
-      assert.deepEqual(stateOf(rig), before, "a later invalid value undoes the earlier channel write too");
+      const before = stateOf(rig), run = await act(rig, "settings", args);
+      refused(run, words);
+      assert.ok(!run.sql.some(sql => /^(insert|update|delete).*core_settings/i.test(sql)), "every value is checked before any setting is written");
+      assert.deepEqual(stateOf(rig), before);
     }
     done(await act(rig, "settings", { action: "off" }), PAGE.stopped);
     const before = stateOf(rig);
@@ -339,15 +434,20 @@ test("bad actions, keys, groups, destinations and nonboolean switches are reject
 test("all returned refusals, done words and notice lines are short complete sentences with no Discord mentions or bare ids", options, async () => {
   const rig = await rigWith();
   try {
+    setModule(rig, "logs", { logChannel: LOG, messagesChannel: A });
     await queue(rig);
+    rig.refuse.set(A, NO_PERMISSION);
+    await flushRun(rig);
     rig.exec("update logs_buffer set at = ?", Date.now() - 20 * 60_000);
-    assert.equal((await read(rig)).waiting_line, PAGE.waiting(1, "20 minutes ago"));
+    const overview = await read(rig);
+    assert.equal(overview.waiting_line, PAGE.waiting(1, "20 minutes ago"));
+    assert.equal(overview.problem_line, PAGE.why("no_permission", "log-messages"));
   } finally { rig.close(); }
   // Samples are exempt: Message previews deliberately carry Discord's own markup.
   for (const expected of [
     ...Object.values(PAGE.refusal).filter((value): value is string => typeof value === "string"),
     PAGE.refusal.value(SETTINGS.logChannel.label), PAGE.refusal.value(SETTINGS.logSkip.label),
-    PAGE.unset, PAGE.keepModeration, PAGE.waiting(1, "20 minutes ago"),
+    PAGE.unset, PAGE.keepModeration, PAGE.waiting(1, "20 minutes ago"), PAGE.why("no_permission", "log-messages"),
     PAGE.logStarted, PAGE.logMoved, PAGE.stopped, PAGE.nothing, PAGE.savedOff, PAGE.nothingWaiting, PAGE.droppedAll,
     PAGE.posted(2), PAGE.postedMore(50), PAGE.postedSome(1, 2, PAGE.why("no_permission", "log-messages")),
     PAGE.testSent(1), PAGE.testSent(2), PAGE.testSome(1, 2, PAGE.refusal.busy),

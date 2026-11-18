@@ -19,7 +19,13 @@ deleted message it didn't see.
 - **Alone**, it keeps what people say for "Keep message text for" (24 hours) in `logs_messages`, only while a log
   channel is set: without one, a message costs nothing here.
 - Joins and leaves need Discord's Server Members intent (`members`); role, staff and server changes need View Audit
-  Log (`audit`). It reads nothing else and sends only to the log's channels (`core.post`).
+  Log (`audit`). It reads nothing else and sends only to the log's channels (`core.post`): no DMs, kicks or bans, so
+  Camel's app limits (`docs/operations/camel-app-rules.md`) never refuse it.
+- **After a settings change** (`settingsChanged` in `entries.ts`, run by /settings and by the dashboard): a new Keep
+  message text for moves the kept messages' `until` (from when each was sent), and a log channel moved, cleared or
+  set clears the log's problems (each was about the channel it had; the next entry tries the new one).
+- **Recheck** on a log channel's problem in /settings posts what waited at once (`recheckLog`, the dashboard's Post
+  them now for that channel).
 
 ## Where to change what
 
@@ -39,7 +45,8 @@ permissions, and the page never shows what a message said or a staff reason. Vol
 keep reading the channel.
 
 From the top: a line saying so; a notice while there's no log channel, with Pick a log channel; a notice while
-entries are stuck waiting to post (the oldest over a minute old), with Post them now; then two tabs.
+entries are stuck waiting to post (the oldest over a minute old), with why for each log channel that refused, and Post
+them now; then two tabs.
 
 - **What's logged**: a card per group. Messages: the deleted and edited switches, then Post in (The server log, or
   Its own channel and its picker), Channels the log skips, and Keep message text for (alone only: with moderation, a
@@ -52,14 +59,16 @@ entries are stuck waiting to post (the oldest over a minute old), with Post them
 Before the module's tables exist (no event since logs was added) the page gets `empty` and says the settings show
 once the bot has seen something happen in the server.
 
-Data (read-only, SQL only, no Discord call; a field that doesn't apply is left out, never null):
+Data (read-only; a field that doesn't apply is left out, never null). It asks Discord nothing, except while entries
+are stuck: then `core.problems` may read the server's channel list once.
 
 - `logs_overview`: no args. `ready`, `waiting` (entries in the buffer), every setting the page edits (`logChannel?`,
   `logDeletes logEdits logRoles logServer logJoins logSkip keepText`, each group's own channel `messagesChannel?
   joinsChannel? rolesChannel? serverChannel?`), where each group posts (`messages_to joins_to roles_to server_to`:
   `log` or `own`), `keep_shown` (logs alone) or `keep_line`, `unset_line?` (no log channel), `waiting_line?` (the
-  oldest entry waited over a minute), and `samples` (`messages joins roles server`: each a message as `core.post`
-  sends it, for `<Message>`). `empty`: `{ ready: false, waiting: 0 }`.
+  oldest entry waited over a minute), `problem_line?` (with `waiting_line` only: why each log channel the log posts
+  in now refused, from `core.problems`, in `PAGE.why` words, newest first), and `samples` (`messages joins roles
+  server`: each a message as `core.post` sends it, for `<Message>`). `empty`: `{ ready: false, waiting: 0 }`.
 
 Methods (both `needs` Manage Server, asked of Discord on every press; a timed-out manager is told so by camel, as
 Discord leaves them no Manage Server). Logs' settings are Manage Server's, as /settings: there's no staff level, so
@@ -74,12 +83,12 @@ every manager may change them. Done answers `{ done }`:
     changed keys are written. The forms.
   - `off`: the server log set to none. Stop logging.
 
-  Each key goes through `core.setSetting`, the write /settings makes, with its check (a value that doesn't fit is
-  refused in `PAGE` words, undoing the call's writes). Picker fields are named `logs_<key>` (one type per name across
-  a bot's pages); the method maps them back. Logs has no `settingsChanged`, and /settings runs none for these keys:
-  if one is added, call it here with the changed keys.
+  As /settings: every value checked with `core.checkSetting` first (one that doesn't fit is refused in `PAGE` words,
+  and nothing is written), each changed key written with `core.setSetting`, then logs' `settingsChanged` with the
+  changed keys, the function /settings calls. Picker fields are named `logs_<key>` (one type per name across a bot's
+  pages); the method maps them back.
 - `logs_post`: `action` `now` (Post them now: each log channel's stop cleared, as /settings' Recheck clears it, then
-  the flush the next entry would run: `postWaiting` in `entries.ts`) or `test` (Send a test entry: one to the server
+  the flush the next entry would run: `postWaiting` in `entries.ts`, which Recheck runs too) or `test` (Send a test entry: one to the server
   log and to each on group's own channel, each stop cleared first: `sendTest`). Both need a log channel. When nothing
   posted, the press is refused and every write undone (the stops and their counts stay as they were); when some did,
   the done words name what still waits and why, in `PAGE.why` (never Discord's or core's own words).
@@ -89,8 +98,9 @@ tabs, the sample words (`PAGE.sample`), and the words in `PAGE`.
 
 Not safe to change, as bots keep old copies of the page: a released handler's name, args and fields (add-only: new
 names, optional args and fields are free); `needs` (only grows); `guild_id = ?` on every read; data stays read-only
-and asks Discord nothing (a busy server's live tab reads it every 2 seconds); the settings method writes through
-`core.setSetting`, never core's tables; a refusal goes through `who.refuse` with `PAGE` words. The names
+and asks Discord nothing beyond `core.problems` while entries are stuck (a busy server's live tab reads it every 2
+seconds); the settings method checks with `core.checkSetting`, writes with `core.setSetting` and runs
+`settingsChanged`, never core's tables; a refusal goes through `who.refuse` with `PAGE` words. The names
 `logs_events` and `logs_person` are kept for a later event index (recent entries and one person's, with the tabs in
 front of these): don't use them for anything else.
 
