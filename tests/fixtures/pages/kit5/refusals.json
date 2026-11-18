@@ -190,9 +190,17 @@
       }
     }
   },
-  "refuse-field-list-51": {
+  "refuse-field-list-26": {
     "code": "prop_integer",
     "part": "FieldList"
+  },
+  "refuse-modal-fetch": {
+    "code": "modal_fetch",
+    "part": "Modal"
+  },
+  "refuse-modal-source": {
+    "code": "modal_source",
+    "part": "Modal"
   },
   "refuse-live-fetches": {
     "code": "live_fetches",

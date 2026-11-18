@@ -366,12 +366,13 @@ export function formPreviewArgs(form: PageNode): { args: Record<string, PageValu
   return { args, names };
 }
 
-/** Data reads belonging to one live leaf, including Text words and every Tag prop. */
+/** Only a live part's own words re-read with its Form; conditions and Message time stay shared. */
 export function livePartFetches(node: PageNode): Set<number> {
   const found = new Set<number>();
   if (!["Message", "Modal", "Text", "Tag"].includes(node.t) || !(node.p?.live && "lit" in node.p.live && node.p.live.lit === true)) return found;
-  for (const value of Object.values(node.p ?? {})) if ("data" in value) found.add(value.data);
-  for (const value of node.c ?? []) if (!isPageNode(value) && "data" in value) found.add(value.data);
+  const keys = node.t === "Text" ? ["zone"] : node.t === "Tag" ? ["text", "tone"] : ["of"];
+  for (const key of keys) { const value = node.p?.[key]; if (value && "data" in value) found.add(value.data); }
+  if (node.t === "Text") for (const value of node.c ?? []) if (!isPageNode(value) && "data" in value) found.add(value.data);
   return found;
 }
 

@@ -412,7 +412,7 @@ export class PageRoutes {
       ...(loaded.build.generation !== undefined ? { generation: loaded.build.generation, savedHash: loaded.build.savedHash } : {}),
       ...(scope.preview && loaded.rights !== "owner" ? { viewAs: { owner: session.user.id, rights: loaded.rights } } : {}) };
     const fields = checks.flatMap(check => pageFieldValues(check.fields, args));
-    if (loaded.rights === "member" && fields.some(({ field }) => serverPicker(field))) throw new ApiError(403, "page_forbidden", "You no longer have access.");
+    if (loaded.rights === "member" && fields.some(({ field }) => serverPicker(field) || field.type === "picture")) throw new ApiError(403, "page_forbidden", "You no longer have access.");
     // Data naming needs only this handler's name fields, not the build or all of its trees.
     const naming = { nameFields: op === "data" ? loaded.nameFields.filter(field => field.name === name) : [], level: loaded.level, guild: loaded.guild,
       live: op === "data" && pageLiveData(loaded.all, name) };

@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { compilePage, type PageContext } from "../src/shared/pages/compile.ts";
 import { compilePages } from "../src/api/pages.ts";
-import { PAGE_KIT, formActions, isPageNode, prunePage, type PageNode } from "../src/shared/pages/tree.ts";
+import { PAGE_KIT, formActions, livePartFetches, isPageNode, prunePage, type PageNode } from "../src/shared/pages/tree.ts";
 import type { BotManifest } from "../src/types.ts";
 
 const fixture = (name: string) => readFileSync(new URL(`./fixtures/pages/kit5/${name}.tsx.txt`, import.meta.url), "utf8");
@@ -210,6 +210,85 @@ test("live parts share two private fetches, receive Form defaults and remain sep
   assert.ok(!invalid.ok && invalid.problems.some(problem => problem.code === "live_defaults" && problem.part === "Tag"));
 });
 
+test("only live words, Tag tone and Text zone use the Form's private fetches", async () => {
+  const { pageLiveMethods } = await import("../src/api/page-fields.ts");
+  for (const condition of ["when", "unless"]) for (const display of [
+    '<Message live of={bot.data("preview")} time={bot.data("clock").at} CONDITION />',
+    '<Modal live of={bot.data("preview")} CONDITION />',
+    '<Tag live text={bot.data("preview").label} tone={bot.data("tone").value} CONDITION />',
+    '<Text live format="datetime" zone={bot.data("preview").tz} CONDITION>{bot.data("preview").at}</Text>',
+  ]) {
+    const tree = compiled(page(form('<Field name="text" label="Text" type="text" default="Hello" />' + display.replace("CONDITION", `${condition}={bot.data("guard").visible}`)))).tree;
+    const part = parts(tree.root).find(node => node.p?.live)!;
+    const live = livePartFetches(part);
+    assert.deepEqual([...live].map(index => tree.data[index]!.name).sort(), part.t === "Tag" ? ["preview", "tone"] : ["preview"]);
+    for (const fetch of tree.data) {
+      const words = fetch.name === "preview" || fetch.name === "tone";
+      assert.deepEqual(fetch.args, words ? {text:{lit:"Hello"}} : {});
+      assert.deepEqual(pageLiveMethods([tree], fetch.name), words ? ["save"] : []);
+    }
+    assert.deepEqual(prunePage(tree, "owner")!.data, tree.data);
+  }
+  // The same data name in words and conditions still needs separate fetches, in either prop order.
+  for (const attrs of ['live when={bot.data("preview").visible}', 'when={bot.data("preview").visible} live']) {
+    const tree = compiled(page(form(`<Text ${attrs}>{bot.data("preview").answer}</Text>`))).tree;
+    assert.equal(tree.data.length, 2);
+    const text = parts(tree.root).find(node => node.t === "Text")!;
+    assert.deepEqual([...livePartFetches(text)], [1]);
+    assert.deepEqual(text.p!.when, {data:0,path:["visible"]});
+  }
+  const conditionOnly = compilePage("ui/index.tsx", page(form('<Text live when={bot.data("guard").visible}>Fixed words</Text>')));
+  assert.ok(!conditionOnly.ok && conditionOnly.problems.some(problem => problem.code === "live_data"));
+});
+
+test("a hidden Submit never blocks a manager's or member's checked live preview", async () => {
+  const { pageLiveMethods, offeredFields, pageFieldValues, pagePickerProblem, pageBoundedArgs } = await import("../src/api/page-fields.ts");
+  for (const level of ["guildAdmin", "member"] as const) for (const display of [
+    '<Message live of={bot.data("preview")} />', '<Modal live of={bot.data("preview")} />',
+    '<Text live>{bot.data("preview").answer}</Text>', '<Tag live text={bot.data("preview").label} />',
+  ]) {
+    const tree = {...compiled(page(form(fields + display + submit))).tree, access: level};
+    const visible = prunePage(tree, level, {data:{preview:level},methods:{save:level,post:"owner"}})!;
+    assert.ok(!parts(visible.root).some(node => node.t === "Submit"));
+    const methods = pageLiveMethods([tree], "preview");
+    assert.deepEqual(methods, ["save"]);
+    for (const method of methods) {
+      const checks = offeredFields([tree], [visible], method), args = {color:123,questions:[{label:"Hello"}]};
+      assert.equal(pageBoundedArgs(checks, args), null);
+      for (const {field,value} of pageFieldValues(checks, args)) assert.equal(pagePickerProblem(field, value), null);
+      assert.equal(pagePickerProblem(checks.find(field => field.type === "color")!, "bad"), "Pick a colour.");
+    }
+    assert.ok(offeredFields([tree], [visible], "post").every(field => field.offered === false));
+  }
+  const trees = [compiled(page(form('<Text live>{bot.data("preview").answer}</Text>') + '<Form action={bot.method("other")}><Tag live text={bot.data("preview").label} /></Form>')).tree];
+  assert.deepEqual(pageLiveMethods(trees, "preview"), ["save", "other"], "each Form's own action still supplies checks");
+});
+
+test("non-live Modals reuse a page or Window read, independent of source order", () => {
+  const modal = '<Modal of={bot.data("dialog")} />', words = '<Text>{bot.data("dialog").title}</Text>';
+  const window = (body: string) => `<List of={bot.data("rows")} opens="edit">{(row) => <Text>{row.name}</Text>}</List><Window id="edit" title="Edit">{(row) => <Section>${body}</Section>}</Window>`;
+  for (const body of [modal + words, words + modal]) {
+    assert.equal(compiled(page(body)).tree.data.length, 1);
+    assert.equal(compiled(page(window(body))).tree.data.length, 2);
+    assert.equal(compiled(page(window(body.replaceAll('bot.data("dialog")', 'bot.data("dialog", {id:row.id})')))).tree.data.length, 2);
+  }
+  assert.ok(compiled(page(window('<Modal of={row.dialog} />'))).ok);
+  for (const body of [
+    modal, modal + modal, modal + words.replace('"dialog"', '"other"'),
+    modal + words.replace('bot.data("dialog")', 'bot.data("dialog", {kind:"other"})'),
+    modal + '<Text when={bot.data("dialog").visible}>Fixed words</Text>',
+    modal + window(words), words + window(modal),
+    modal + form('<Text live>{bot.data("dialog").title}</Text>'),
+  ]) {
+    const result = compilePage("ui/index.tsx", page(body));
+    assert.ok(!result.ok && result.problems.some(problem => problem.code === "modal_fetch" && problem.part === "Modal"), JSON.stringify(result));
+  }
+  for (const source of ['of={config.dialog}', 'of="dialog"']) {
+    const result = compilePage("ui/index.tsx", page(`<Modal ${source} />`));
+    assert.ok(!result.ok && result.problems.some(problem => problem.code === "modal_source" && problem.part === "Modal"));
+  }
+});
+
 test("pruning live displays drops their fetches and defaults with unavailable controls", () => {
   const body = '<Field name="on" label="On" type="select" choices={bot.data("private").choices} default="yes" /><Text showIf={{key:"on",equals:"yes"}}>Help</Text><Text live showIf={{key:"on",equals:"yes"}}>{bot.data("preview").answer}</Text><Modal live of={bot.data("dialog")} />';
   // The controller needs literal choices, so use its data-bound default to test access pruning.
@@ -220,13 +299,13 @@ test("pruning live displays drops their fetches and defaults with unavailable co
   assert.deepEqual(kept.data[0]!.args, {});
 });
 
-test("live fetches from every kind of part get every Form action's field checks", async () => {
+test("live fetches from every kind of part get only their Form's own action's field checks", async () => {
   const { pageLiveMethods, pagePickerFields, pageVisibleArgs, pageNormalizedArgs, pageMessagePaths } = await import("../src/api/page-fields.ts");
   const tree = compiled(fixture("live-parts")).tree;
-  for (const name of ["preview", "dialog"]) assert.deepEqual(pageLiveMethods([tree], name), ["save", "test"]);
+  for (const name of ["preview", "dialog"]) assert.deepEqual(pageLiveMethods([tree], name), ["save"]);
   const body = '<Field name="color" label="Colour" type="color" /><Field name="on" label="On" type="boolean" /><Text showIf={{key:"on",equals:true}}>Help</Text><Text live>{bot.data("answer").text}</Text><Tag live text={bot.data("answer").label} tone={bot.data("tone").value} /><Submit action={bot.method("post")} label="Post" />';
   const trees = [compiled(page(form(body))).tree];
-  for (const name of ["answer", "tone"]) assert.deepEqual(pageLiveMethods(trees, name), ["save", "post"]);
+  for (const name of ["answer", "tone"]) assert.deepEqual(pageLiveMethods(trees, name), ["save"]);
   assert.deepEqual(pagePickerFields(trees, "post").map(field => field.name), ["color"]);
   const args = {on:false,color:"#abcdef"};
   assert.deepEqual(pageVisibleArgs(trees, "post", args), args, "showIf on a display part does not drop arguments");
@@ -234,16 +313,24 @@ test("live fetches from every kind of part get every Form action's field checks"
   assert.deepEqual(pageMessagePaths([compiled(fixture("modal")).tree], "dialog"), []);
 });
 
-test("the server keeps the explicit FieldList maximum of 50 and the default of 25", async () => {
-  const { pagePickerFields, pagePickerProblem } = await import("../src/api/page-fields.ts");
-  for (const [source, max] of [[fixture("large-field-list"), 50], [fixture("large-field-list").replace(' max={50}', ''), 25]] as const) {
+test("FieldLists cap explicit, default and stored maxima at 25 rows", async () => {
+  const { pagePickerFields, pagePickerProblem, pageBoundedArgs } = await import("../src/api/page-fields.ts");
+  for (const source of [fixture("large-field-list"), fixture("large-field-list").replace(' max={25}', '')]) {
     const tree = compiled(source).tree;
-    const list = pagePickerFields([tree], "save").find(field => field.type === "list")!;
-    assert.equal(list.max, max);
-    assert.equal(pagePickerProblem(list, Array.from({length:max}, () => ({name:"Item"}))), null);
-    assert.ok(pagePickerProblem(list, Array.from({length:max+1}, () => ({name:"Item"}))));
-    assert.equal(tree.kit, max === 50 ? 5 : 4);
+    // Stored declarations are untrusted, even if an earlier compiler accepted a larger max.
+    const stored = structuredClone(tree);
+    parts(stored.root).find(node => node.t === "FieldList")!.p!.max = {lit:100};
+    for (const candidate of [tree, stored]) for (const method of ["save", "post"]) {
+      const fields = pagePickerFields([candidate], method), list = fields.find(field => field.type === "list")!;
+      assert.equal(list.max, 25);
+      assert.equal(pagePickerProblem(list, Array.from({length:25}, () => ({name:"Item"}))), null);
+      assert.ok(pagePickerProblem(list, Array.from({length:26}, () => ({name:"Item"}))));
+      assert.equal(pageBoundedArgs(fields, {items:Array.from({length:26}, () => ({name:"Item"}))})?.field, "items");
+    }
   }
+  const refused = compilePage("ui/index.tsx", fixture("refuse-field-list-26"));
+  assert.ok(!refused.ok);
+  assert.match(refused.problems.find(problem => problem.code === "prop_integer")!.message, /at most 25 rows.*Write max=\{25\}/);
 });
 
 test("round 1 kit 5 fixtures retain their exact bytes", async () => {
@@ -324,8 +411,8 @@ test("picture declarations agree by method and field path across pages and Submi
   assert.deepEqual(compilePages({ "ui/index.tsx": page(paths) }, manifest).problems, [], "top-level and row-cell names are independent");
 });
 
-test("the server records picture declarations for each method and preserves submitted string values", async () => {
-  const { pagePickerFields, pageFieldValues, pageNormalizedArgs, pageVisibleArgs, pageBoundedArgs, pagePickerProblem, serverPicker } = await import("../src/api/page-fields.ts");
+test("the server checks every picture value and refuses non-empty values until ids can be verified", async () => {
+  const { pagePickerFields, pageFieldValues, pageNormalizedArgs, pageVisibleArgs, pageBoundedArgs, pagePickerProblem, pagePictureProblem, serverPicker } = await import("../src/api/page-fields.ts");
   const id = "pic_0123456789abcdefghjkmnpqrst";
   for (const method of ["save", "post"]) {
     const trees = [compiled(fixture("picture-form")).tree];
@@ -343,7 +430,11 @@ test("the server records picture declarations for each method and preserves subm
     for (const { field, value } of values) {
       assert.equal(field.multiple, false);
       assert.equal(serverPicker(field), false, "picture ids are not Discord ids");
-      assert.equal(pagePickerProblem(field, value), null);
+      assert.equal(pagePickerProblem(field, value), value === "" ? null : "Pick a picture again.");
+      assert.equal(pagePictureProblem(value), value === "" ? null : "refuse");
+      for (const bad of [id, "https://evil.example/x.png", "pic_other_server", " ", null, 123, false, [], {}]) {
+        assert.equal(pagePickerProblem(field, bad), "Pick a picture again.");
+      }
     }
   }
   const trees = [compiled(fixture("picture-list")).tree];
@@ -359,6 +450,9 @@ test("the server records picture declarations for each method and preserves subm
     assert.deepEqual(pageFieldValues(fields, visible).filter(({ field }) => field.type === "picture").map(({ field, value }) => [field.name, field.list, field.key, value]), [
       ["pictures.0.banner", "pictures", "banner", id], ["pictures.2.banner", "pictures", "banner", ""],
     ]);
+    for (const {field, value} of pageFieldValues(fields, visible).filter(({field}) => field.type === "picture")) {
+      assert.equal(pagePickerProblem(field, value), value === "" ? null : "Pick a picture again.");
+    }
   }
   for (const name of ["picture-button", "picture-window"]) {
     const tree = compiled(fixture(name)).tree;
