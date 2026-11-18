@@ -44,6 +44,13 @@ A jump across a fifth level or a reward level qualifies for that announcement ch
 - A level-up or staff XP change makes at most 5 role changes directly. Busy changes, overflow and raid holds use one
   `heal` timer per member, 60-120 seconds later. It reads their current level and real roles. During a raid it waits
   5 minutes. A refused give leaves their old reward in place and shows Reward roles on /settings.
+- A role Discord refuses to give or take is asked for once: the refusal ends that member's role work as "refused"
+  (no heal timer, and the walk stops), and the role is marked for 10 minutes (`REFUSED_MS`) in
+  `leveling:refused:<guild>` (`{ role: time }`). Until then no level-up, heal, staff XP change or walk asks Discord for
+  it: it counts as refused, the member's other roles still go and their takes wait. Check reward roles (or /settings'
+  Recheck) clears every mark; a change of a reward clears its old and new role's. So a server whose bot role slipped
+  below its rewards asks Discord at most once per reward role every 10 minutes, not on every message, heal and walk
+  step. A reward role at or above the bot's own role (`ctx.discord.botRole`, as economy's shop reads it) can't be picked.
 - A reward change, a rewardMode change, or Recheck starts a server walk. It reads members in pages, with no total
   cap. Each run makes at most 20 role changes or 150 member reads, with call and time budgets too, then waits a minute.
   It stops starting work 8 seconds into the event. A very large server's Recheck can take a day or two.
@@ -86,12 +93,14 @@ with none or who left, as `/rank` says. Then two tabs:
 
 Staff (Manage Server) also get, on the same page:
 
-- **Rewards**: one Change button on each row (give a different role, or remove the reward), Add a reward, the "Keep
+- **Rewards**: one Change button on each row (its window shows the role it gives now and how many reached it; change
+  its role, move it to another level, or remove it), Add a reward, the "Keep
   only the highest reward role" switch, the walk's state while it runs, and Check reward roles. Changing rewards takes Manage Roles too; without it the tab says so in one line, and
   when Discord doesn't answer (a rate limit, say) it says the bot couldn't check, to reload in a minute.
 - **XP**: three tiles (members with XP, active this week: members who earned XP, and those who left the server, their
-  XP kept), Change someone's XP (pick a member, give, take, set or reset), the Earning XP settings, and Reset everyone's
-  XP, whose line starts from the first tile's count.
+  XP kept), a Change someone's XP button (its window: pick a member, give, take, set or reset), the Earning XP
+  settings, and Reset everyone's XP, whose line starts from the first tile's count; its window says who it resets
+  (`reset_who`: those who left included).
 - **Level-up messages**: a warning when Discord refused the last level-up message (/settings' own words, from
   `core.problems`), the on/off switch, which levels get a message, the message, the channel, and a live preview of the
   message as the bot would post it for the viewer.
@@ -104,17 +113,19 @@ Data (read-only, `guild_id = ?` on every query, in both storage modes; a field t
 
 - `leveling_board` (needs nothing): `view` card or top.
   - `card`: the caller's own, never anyone else's (it takes no member). `user_id name avatar has_xp level xp into
-    needed progress_label how_line`, `rank_label rank_line` (with XP) or `none_line` (without), `next_line`,
-    `rewards_line`, and `rewards` (`id level role reached tag tone`; `role` is the role's mention). Two counts and one grouped count, no Discord
-    call. Someone who left has no rank, as on `/rank`.
+    needed progress_label how_line`, `rank_label rank_line` (with XP) or `none_line` (without), `next_line` (markdown:
+    the role's name in bold), `rewards_line`, and `rewards` (`id level role role_id reached change_line tag tone`; `role`
+    is the role's mention, `change_line` the Change window's markdown line). `progress_label` is "1,420 XP to level 23".
+    Two counts and one grouped count, no Discord call. Someone who left has no rank, as on `/rank`.
   - `top`: `page` (1,000 at most), `limit` (25 at most), `q` (100 characters; `%` and `_` are letters). `rows` (`id
-    user_id place place_label name avatar level xp into needed progress_label next_line`) and `total`. Names are the
+    user_id place place_label name row_name avatar level xp into needed progress_label next_line`) and `total`;
+    `row_name` is the table's, the viewer's own ending in " (you)". Names are the
     table's (rewritten on each XP message), cleaned of control and direction characters, 100 characters at most, or
     "Member …1234" when none was kept. No last XP time, role flags, or anyone who left.
 - `leveling_admin` (Manage Server): `view` settings (every setting's value, `channels_line`, `announce_line`,
   `problem_line`: one SQL read, and one channel list only when a problem names a channel; `was.earning` and
   `was.messages`, each form's settings, which it sends back), stats
-  (`members active_week left_kept reset_line can_reset`), rewards (`can_edit`, asked from Discord once, `full`,
+  (`members active_week left_kept reset_line reset_who can_reset`), rewards (`can_edit`, asked from Discord once, `full`,
   `replace` (the switch: only the highest reward role is kept), `missing_line` when Discord says no, `check_line` when
   it didn't answer, `full_line walk_line recheck_line can_recheck`), member (`member`: `last_at flags_line`), preview (the level-up form's
   values: `what announceLevels message leveling_channel`, and its `was`, unread; `preview.content`, filled as `earn.ts`
@@ -123,15 +134,19 @@ Data (read-only, `guild_id = ?` on every query, in both storage modes; a field t
 Methods (each asks Discord fresh on every press, owner and editors too; done answers `{ done }`; a refusal says why in
 plain words with names, never mentions):
 
-- `leveling_xp` (Manage Server): `action` (give, take, set, reset, everyone) with the window's `target`, or the XP
-  form's `change` with its picked `leveling_member`; `amount` (10,000,000 at most). Reads the member once (in the
+- Each press of `leveling_xp`, `leveling_reward` and Check reward roles takes a 3-second gap per person
+  (`core.cooldown`, `PRESS_GAP_MS`): "One at a time. Try again in a few seconds." A refusal undoes it.
+- `leveling_xp` (Manage Server): `action` (give, take, set, reset, everyone) with the window's `target`, or the Change
+  someone's XP window's `change` with its picked `leveling_member`; `amount` (10,000,000 at most). Reads the member once (in the
   server, not a bot), then `changeXp` in `admin.ts`, what `/xp` calls. `everyone` is `resetEveryone`, what the card's
   Reset everyone calls: the first 20,000 rows now, the rest and the reward roles by the walk.
 - `leveling_reward` (Manage Server and Manage Roles): `action` (add, change, remove) or `what` (change, remove), one
-  of the two; `level`, `leveling_role`. Add a reward sends `action` "add"; a row's Change sends its `level` and its "What
-  to do" pick as `what`, and the role only with change ("Pick a role." without it).
-  `setLevelReward`, what `/level-reward` calls, with every check it makes (the role below the presser's highest, not a
-  bot's, no staff powers, not a staff or Verified role, not another level's). A row's Change on a reward removed since is
+  of the two; `level`, `leveling_role`, `new_level`. Add a reward sends `action` "add"; a row's Change sends its `level`
+  and its "What to do" pick as `what`, and the role and `new_level` only with change ("Pick a role." without it).
+  `setLevelReward`, what `/level-reward` calls, with every check it makes (the role below the bot's role and the
+  presser's highest, not a bot's, no staff powers, not a staff or Verified role, not another level's). A `new_level`
+  other than the row's moves the reward: `setLevelReward` with no role at the old level, then with the role at the new
+  one, each with every check; a refusal of the second undoes the first. A row's Change on a reward removed since is
   refused, never made again.
 - `leveling_settings` (Manage Server): `what` (earning, messages, announce, rewards) saves that form's or switch's
   settings only: each value through `core.checkSetting` (/settings' own checks; least XP above most is allowed, as

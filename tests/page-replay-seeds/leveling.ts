@@ -47,7 +47,15 @@ function serverOf(rig: TemplateRig) {
   host.listRoles = async function (guild) {
     const own = await listRoles.call(this, guild);
     if (guild !== GUILD) return own;
-    return [...own, ...ROLES.map((role, i): GuildRole => ({ ...role, position: 3 + i, managed: false, permissions: [], mentionable: false, hoist: false }))];
+    // Below the bot's role (the test server's is at 10), as a reward's role must be.
+    return [...own, ...ROLES.map((role, i): GuildRole => ({ ...role, position: 1 + i, managed: false, permissions: [], mentionable: false, hoist: false }))];
+  };
+  // The page keeps a 3-second gap between one person's XP changes, reward changes and Check reward roles. The
+  // recording presses them back to back, so each press starts as if those seconds had passed.
+  const pageAs = rig.pageAs.bind(rig);
+  rig.pageAs = (who, op, name, args, as) => {
+    if (op === "method") rig.exec("delete from core_cooldowns where guild = ? and module = 'leveling'", GUILD);
+    return pageAs(who, op, name, args, as);
   };
 }
 
@@ -78,6 +86,7 @@ const replay: ReplaySeed = {
         { method: "leveling_xp", args: { change: "set", leveling_member: IDS.bo, amount: 1_300 } },
         { method: "leveling_xp", args: { action: "reset", target: second!.user_id } },
         { method: "leveling_reward", args: { action: "add", level: 15, leveling_role: NIGHT_OWL } },
+        { method: "leveling_reward", args: { what: "change", level: 15, new_level: 25, leveling_role: NIGHT_OWL } },
         { method: "leveling_reward", args: { what: "change", level: 10, leveling_role: CHATTERBOX } },
         { method: "leveling_reward", args: { what: "remove", level: 1 } },
         { method: "leveling_settings", args: {

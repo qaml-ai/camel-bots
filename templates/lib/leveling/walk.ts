@@ -3,7 +3,7 @@ import type { Ctx } from "camel-bots";
 import { MIN_CALLS_LEFT, MIN_TIME_LEFT_MS, RAID_WAIT_MS, RESET_BATCH, RESET_BATCHES_A_RUN, TEXT, WALK_MS, WALK_READS_A_RUN, WALK_ROLES_A_RUN, WALK_START_MS, say } from "./config.ts";
 import type { LevelingCore } from "./settings.ts";
 import { cleanBatch, countXp, listRewards, setLeft, walkPage, zeroBatch } from "./store.ts";
-import { applyRoles, leftGuild, ROLE_PROBLEM, saysWait } from "./rewards.ts";
+import { applyRoles, forgetRefused, leftGuild, roleRun, ROLE_PROBLEM, saysWait } from "./rewards.ts";
 
 export type Walk = { phase: "zero" | "walk" | "clean"; reset: boolean; from: number; take: string[]; after: string };
 const key = (guild: string) => `leveling:walk:${guild}`;
@@ -29,12 +29,13 @@ export async function settingsChanged(guild: string, changed: readonly string[],
   if (rewards.length) await startWalk(ctx, core, guild, { from: rewards[0]!.level, take: [] });
 }
 
-/** Recheck on the Reward roles problem (/settings', or the page's Check reward roles): walk everyone again. */
+/** Recheck on the Reward roles problem (/settings', or the page's Check reward roles): ask for every role again, and walk everyone. */
 export async function recheck(guild: string, purpose: string, ctx: Ctx, core: LevelingCore): Promise<string> {
   if (purpose !== ROLE_PROBLEM && purpose !== "timer:walk") return TEXT.recheckPost;
   const rewards = await listRewards(ctx, guild);
   const stopped = await ctx.kv.get<Walk>(key(guild));
   await ctx.kv.delete(`leveling:role-problem:${guild}`);
+  await forgetRefused(ctx, guild);
   if (!rewards.length && !stopped) return TEXT.recheckPost;
   await startWalk(ctx, core, guild, { from: rewards[0]?.level ?? stopped!.from, take: [] });
   return say(TEXT.recheckWalk, { rate: WALK_ROLES_A_RUN });
@@ -71,6 +72,8 @@ export async function walk(ctx: Ctx, core: LevelingCore, guild: string): Promise
   const rewards = await listRewards(ctx, guild);
   const settings = await core.settings(guild);
   const verified = await core.module("verification")?.verifiedRole(guild);
+  // The roles Discord refused lately, read once for the run: a member who needs one holds the walk without asking again.
+  const run = await roleRun(ctx, guild);
   let reads = 0, changes = 0;
   while (reads < WALK_READS_A_RUN && changes < WALK_ROLES_A_RUN && hasRoom(core)) {
     const rows = await walkPage(ctx, guild, state.after, state.from, WALK_READS_A_RUN - reads);
@@ -92,7 +95,7 @@ export async function walk(ctx: Ctx, core: LevelingCore, guild: string): Promise
         if (!member) await setLeft(ctx, guild, row.user_id, Date.now());
         else if (verified && !state.reset && !member.roles.includes(verified)) { /* A reward must not get round the gate. */ }
         else {
-          const result = await applyRoles(ctx, core, guild, row.user_id, row.level, settings.rewardMode, rewards, member.roles, state.take, WALK_ROLES_A_RUN - changes);
+          const result = await applyRoles(ctx, core, guild, row.user_id, row.level, settings.rewardMode, rewards, member.roles, state.take, WALK_ROLES_A_RUN - changes, run);
           changes += result.changed;
           if (result.status === "refused") {
             // Leave the state for Recheck, but no timer that would repeat the refusal.

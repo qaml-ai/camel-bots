@@ -38,8 +38,8 @@ async function finishWalk(rig: TemplateRig) {
  * Guild A with real reward roles: Bronze at 1, Silver at 3, Gold at 5. Ada is level 6 with all three, Bo level 1 with
  * Bronze; Cy has no XP. Both rigs get it.
  */
-async function twin(): Promise<TemplateRig> {
-  const rig = await rigWith();
+async function twin(options: { gap?: boolean } = {}): Promise<TemplateRig> {
+  const rig = await rigWith("server", ["leveling"], options);
   opened.push(rig);
   ok(await rig.message("hi"));
   rig.exec("delete from leveling_members where guild_id = ?", A);
@@ -156,6 +156,57 @@ test("Add a reward and a row's Change (a different role, or remove the reward) d
   assert.deepEqual(held(page, IDS.ada), [ROLES.gold.id, ROLES.helper.id, ROLES.high.id].sort(), "Ada, level 6: Helper and Above Helper added, Silver taken back, Bronze's reward gone");
 });
 
+test("a row's Change moves its reward to another level as /level-reward with no role at the old level, then with the role at the new one, does: the same rewards, walk and roles; a move the second step refuses changes nothing", options, async () => {
+  const [card, page] = await twins();
+  const walking = PAGE.rewardWalk.replace("{rate}", String(WALK_ROLES_A_RUN));
+  // Silver from level 3 to level 6: Ada (level 6) keeps it, and Bo (level 1) never had it.
+  ok(await card.command("level-reward", { level: 3 }));
+  ok(await card.command("level-reward", { level: 6, role: ROLES.silver.id }));
+  const { done } = await act(page, "reward", { what: "change", level: 3, new_level: 6, leveling_role: ROLES.silver.id });
+  assert.equal(done, `Silver is the reward for level 6 now, not level 3. ${walking} ${PAGE.keepAbove}`);
+  plainWords(done, "moved");
+  same(card, page, "moved");
+  await finishWalk(card);
+  await finishWalk(page);
+  same(card, page, "after the walks");
+  assert.deepEqual(rewardRows(page), [
+    { level: 1, role_id: ROLES.bronze.id, role_name: "Bronze" }, { level: 5, role_id: ROLES.gold.id, role_name: "Gold" }, { level: 6, role_id: ROLES.silver.id, role_name: "Silver" },
+  ]);
+  // Level 5's reward to level 7 with a bot's role: the second step's check refuses, and the first step is undone.
+  const before = stateOf(page);
+  refused(await page.pageAs("owner", "method", "leveling_reward", { what: "change", level: 5, new_level: 7, leveling_role: ROLES.managed.id }),
+    "Some Bot belongs to Discord or a bot. Nobody can give it, so pick another role.");
+  assert.equal(stateOf(page), before, "nothing changed");
+});
+
+test("the page keeps a 3-second gap between one person's XP changes, reward changes and Check reward roles: a press inside it is refused in plain words and changes nothing, a refusal leaves no gap, and another person has their own", options, async () => {
+  const page = await twin({ gap: true });
+  const gapOver = () => page.exec("update core_cooldowns set until = 0 where guild = ? and module = 'leveling'", A);
+  const give = { action: "give", target: IDS.bo, amount: 5 };
+  await act(page, "xp", give);
+  let before = stateOf(page);
+  refused(await page.pageAs("owner", "method", "leveling_xp", give), PAGE.oneAtATime);
+  assert.equal(stateOf(page), before, "the second XP change changed nothing");
+  plainWords(PAGE.oneAtATime, "the gap's words");
+  // Bo (Manage Server) has his own gap.
+  await act(page, "xp", { action: "give", target: IDS.ada, amount: 5 }, "manager");
+  // A refusal takes no gap: Ada's next press goes through at once.
+  gapOver();
+  BOTS.add("300000000000000078");
+  try { refused(await page.pageAs("owner", "method", "leveling_xp", { action: "set", amount: 5, target: "300000000000000078" }), TEXT.botsNoXp); }
+  finally { BOTS.clear(); }
+  await act(page, "xp", give);
+  // Reward changes and Check reward roles keep a gap of their own each.
+  await act(page, "reward", { action: "add", level: 7, leveling_role: ROLES.green.id });
+  before = stateOf(page);
+  refused(await page.pageAs("owner", "method", "leveling_reward", { action: "add", level: 8, leveling_role: ROLES.helper.id }), PAGE.oneAtATime);
+  assert.equal(stateOf(page), before, "the second reward change changed nothing");
+  await act(page, "settings", { what: "recheck" });
+  refused(await page.pageAs("owner", "method", "leveling_settings", { what: "recheck" }), PAGE.oneAtATime);
+  gapOver();
+  await act(page, "settings", { what: "recheck" });
+});
+
 test("a reward's refusals, each in the card's words with the role's name: the everyone role, one that is another level's, a bot's role, staff powers, a role that's gone, Discord busy, too many; and a row's reward removed since", options, async () => {
   const [card, page] = await twins();
   const tries: Array<[string, Record<string, unknown>, string, Record<string, string | number> | null]> = [
@@ -164,6 +215,8 @@ test("a reward's refusals, each in the card's words with the role's name: the ev
     ["a bot's role", { action: "add", level: 7, leveling_role: ROLES.managed.id }, "Some Bot belongs to Discord or a bot. Nobody can give it, so pick another role.", { level: 7, role: ROLES.managed.id }],
     ["staff powers", { action: "add", level: 7, leveling_role: ROLES.powers.id }, "Mods has staff powers, so chatting shouldn't earn it. Pick another role.", { level: 7, role: ROLES.powers.id }],
     ["a role that's gone", { action: "add", level: 7, leveling_role: "400000000000000099" }, TEXT.roleMissing, { level: 7, role: "400000000000000099" }],
+    // Discord would refuse to give a role at or above the bot's own.
+    ["above the bot's role", { action: "add", level: 7, leveling_role: ROLES.top.id }, "Above the bot isn't below the bot's role, so the bot can't give it. Move the bot's role above it in Server Settings, or pick a lower role.", { level: 7, role: ROLES.top.id }],
     ["removed since", { action: "remove", level: 7 }, PAGE.rewardGone, null],
     ["changed since", { action: "change", level: 7, leveling_role: ROLES.helper.id }, PAGE.changeGone, null],
     // A row's Change with "Give a different role" picked and no role.
@@ -172,6 +225,9 @@ test("a reward's refusals, each in the card's words with the role's name: the ev
     // A row's Change sends its pick as `what`, Add a reward its `action`: never both, never neither.
     ["both", { action: "add", what: "remove", level: 1 }, PAGE.reload, null],
     ["neither", { level: 1 }, PAGE.reload, null],
+    // A new level comes only with a row's "Change its role or level".
+    ["a new level with remove", { what: "remove", level: 1, new_level: 2 }, PAGE.reload, null],
+    ["a new level with add", { action: "add", level: 7, new_level: 8, leveling_role: ROLES.green.id }, PAGE.reload, null],
   ];
   const before = stateOf(page);
   const names: Record<string, string> = Object.fromEntries(Object.values(ROLES).map(role => [role.id, role.name]));

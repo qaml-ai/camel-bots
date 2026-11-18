@@ -5,7 +5,7 @@ import { COLORS, card, formatNumber, isBusy, plural, privately, roleMention, use
 import { MAX_REWARDS, MAX_XP, MIN_CALLS_LEFT, MIN_TIME_LEFT_MS, POWERS, RESET_BATCH, TEXT, WALK_ROLES_A_RUN, say } from "./config.ts";
 import type { LevelingCore } from "./settings.ts";
 import { cleanBatch, countXp, getMember, listRewards, setReward, setXp, zeroBatch } from "./store.ts";
-import { saysWait, syncMember } from "./rewards.ts";
+import { forgetRefused, saysWait, syncMember } from "./rewards.ts";
 import { startWalk, type Walk } from "./walk.ts";
 import { levelFor } from "./xp.ts";
 
@@ -107,9 +107,12 @@ export async function resetAll(event: InteractionEvent, ctx: Ctx, core: Leveling
 }
 
 /** Why a role can't be a reward, as TEXT names each (its words take the role). */
-export type RoleProblem = "roleMissing" | "managedRole" | "belowYours" | "powersRole" | "staffRole" | "verifiedRole";
+export type RoleProblem = "roleMissing" | "managedRole" | "aboveBot" | "belowYours" | "powersRole" | "staffRole" | "verifiedRole";
 
-/** One role list and the same hierarchy and gate checks as welcome's picks. */
+/**
+ * One role list and the same hierarchy and gate checks as welcome's picks, and the bot's own role read as economy's
+ * roleProblem reads it (ctx.discord.botRole): a role at or above it is one Discord would refuse to give.
+ */
 async function checkReward(ctx: Ctx, core: LevelingCore, guild: string, asker: string, id: string): Promise<{ name: string; problem: RoleProblem | null }> {
   const roles = await ctx.discord.listRoles(guild);
   const owner = (await ctx.discord.getServer(guild)).owner === asker;
@@ -118,8 +121,10 @@ async function checkReward(ctx: Ctx, core: LevelingCore, guild: string, asker: s
   const staff = await core.staffRoles(guild);
   const verified = await core.module("verification")?.verifiedRole(guild);
   const role = roles.find(role => role.id === id);
+  const mine = role && !role.managed ? await ctx.discord.botRole(guild).catch(() => null) : null;
   const problem: RoleProblem | null = !role ? "roleMissing"
     : role.managed ? "managedRole"
+    : mine && role.position >= mine.position ? "aboveBot"
     : !owner && role.position >= top ? "belowYours"
     : role.permissions.some(permission => POWERS.includes(permission)) ? "powersRole"
     : staff.includes(id) ? "staffRole"
@@ -174,7 +179,11 @@ export async function setLevelReward(ctx: Ctx, core: LevelingCore, guild: string
   await setReward(ctx, guild, level, role, name);
   const old = before.find(reward => reward.level === level);
   const changed = (old?.role_id ?? null) !== role;
-  if (changed) await startWalk(ctx, core, guild, { from: level, take: old ? [old.role_id] : [] });
+  if (changed) {
+    // A changed reward asks Discord for its roles again, even one it refused in the last 10 minutes.
+    await forgetRefused(ctx, guild, [role, old?.role_id].filter((id): id is string => Boolean(id)));
+    await startWalk(ctx, core, guild, { from: level, take: old ? [old.role_id] : [] });
+  }
   return { ok: true, level, role, name, changed };
 }
 

@@ -129,7 +129,7 @@ describe("leveling page at 250,000 members", { skip, timeout: 300_000 }, () => {
     assert.deepEqual([members, gone], [MEMBERS, LEFT]);
     assert.ok(week > 0 && week < members);
     assert.deepEqual(await measured("admin", { view: "stats" }), { members, active_week: week, left_kept: gone, can_reset: true,
-      reset_line: "250,000 members have XP, and 5,000 people who left keep theirs." });
+      reset_line: "250,000 members have XP, and 5,000 people who left keep theirs.", reset_who: "This resets 250,000 members and 5,000 people who left." });
     assert.deepEqual(await measured("admin", { view: "rewards" }), { can_edit: true, full: true, full_line: say(PAGE.full, { max: 50 }),
       replace: false, can_recheck: true, recheck_line: PAGE.recheckLine });
     assert.deepEqual(await measured("admin", { view: "member", member: memberId(1) }), { last_at: lastAt, flags_line: PAGE.bonusRole });

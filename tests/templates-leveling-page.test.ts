@@ -159,8 +159,8 @@ test("the settings forms say what /settings says: each Field's label and hint ar
   const toggle = switches.find(node => lit(node.p?.name) === "announce")!;
   assert.deepEqual([lit(toggle.p?.label), lit(toggle.p?.hint), lit(toggle.p?.name)], [SETTINGS.announce.label, SETTINGS.announce.help, "announce"]);
   const mode = switches.find(node => lit(node.p?.name) === "replace")!;
-  assert.deepEqual([lit(mode.p?.label), lit(mode.p?.hint), switches.length], ["Keep only the highest reward role", "When it's off, members keep every reward role they reach.", 2]);
-  // Every picker, duration and multiple Field on the page (the XP form's member too) is named for the module.
+  assert.deepEqual([lit(mode.p?.label), lit(mode.p?.hint), switches.length], ["Keep only the highest reward role", "On: members lose a reward role when they reach the next one.", 2]);
+  // Every picker, duration and multiple Field on the page (the XP window's member too) is named for the module.
   for (const field of fieldsOf(page)) {
     const type = String(lit(field.p?.type));
     if (["channel", "role", "member", "duration", "date", "datetime"].includes(type) || field.p?.multiple) {
@@ -205,17 +205,24 @@ test("the viewer's card: Ada's level, rank among those on the board, XP and bar,
   assert.equal(level, 22);
   assert.deepEqual(card, {
     user_id: IDS.ada, name: "Ada", avatar: `https://cdn.discordapp.com/embed/avatars/${Number((BigInt(IDS.ada) >> 22n) % 6n)}.png`, has_xp: true,
-    level: 22, xp: ADA_XP, into: ADA_BAR.into, needed: ADA_BAR.needed, progress_label: "Level 22 to 23",
+    level: 22, xp: ADA_XP, into: ADA_BAR.into, needed: ADA_BAR.needed, progress_label: "1,420 XP to level 23",
     how_line: "Each message earns 15 to 25 XP, at most once a minute. Members with a bonus role earn 2 times as much. Messages in some channels earn none.",
     rank_label: `#${above + 1}`, rank_line: `of ${ON_BOARD} members`,
     // The role's whole name: the line wraps, so it isn't cut.
-    next_line: `The next reward is ${REWARDS[4].role_name}, at level 35.`,
+    next_line: `The next reward is **${REWARDS[4].role_name}**, at level 35.`,
     rewards_line: "Members keep every reward role they reach.",
-    rewards: REWARDS.map(reward => ({
-      id: reward.level, level: reward.level, role: `<@&${reward.role_id}>`, reached: expectedReached(rig, reward.level),
-      ...(reward.level <= 22 ? { tag: "Reached", tone: "success" } : { tag: `${reward.level - 22} levels to go`, tone: "muted" }),
-    })),
+    rewards: REWARDS.map(reward => {
+      const reached = expectedReached(rig, reward.level), role = `<@&${reward.role_id}>`;
+      const members = reached === 0 ? "No member has" : reached === 1 ? "1 member has" : `${reached} members have`;
+      return {
+        id: reward.level, level: reward.level, role, role_id: reward.role_id, reached,
+        change_line: `It gives ${role} now. ${members} reached level ${reward.level}.`,
+        ...(reward.level <= 22 ? { tag: "Reached", tone: "success" } : { tag: `${reward.level - 22} levels to go`, tone: "muted" }),
+      };
+    }),
   });
+  const veteran = card.rewards.find((row: Answer) => row.level === 20);
+  assert.deepEqual([veteran.role_id, veteran.change_line], ["400000000000000014", "It gives <@&400000000000000014> now. 26 members have reached level 20."]);
   assert.ok(card.rewards.every((row: Answer, i: number) => i === 0 || row.reached <= card.rewards[i - 1].reached), "fewer reach each higher reward");
   assert.equal(card.rewards[0].reached, ON_BOARD - Number(rig.query<{ n: number }>("select count(*) as n from leveling_members where guild_id = ? and left_at = 0 and xp > 0 and xp < 100", GUILD)[0]!.n));
 });
@@ -223,7 +230,7 @@ test("the viewer's card: Ada's level, rank among those on the board, XP and bar,
 test("the card says what /rank says: a member with no XP yet (Cy), and someone who left, have no rank and every reward still to go", options, async () => {
   const rig = await seeded();
   const cy = await read(rig, "board", { view: "card" }, "member");
-  assert.deepEqual([cy.has_xp, cy.level, cy.xp, cy.none_line, "rank_label" in cy, cy.next_line], [false, 0, 0, "No XP yet. Chatting in this server earns it.", false, "The next reward is Newcomer, at level 1."]);
+  assert.deepEqual([cy.has_xp, cy.level, cy.xp, cy.none_line, "rank_label" in cy, cy.next_line], [false, 0, 0, "No XP yet. Chatting in this server earns it.", false, "The next reward is **Newcomer**, at level 1."]);
   assert.deepEqual(cy.rewards.map((row: Answer) => row.tag), ["1 level to go", "5 levels to go", "10 levels to go", "20 levels to go", "35 levels to go", "50 levels to go"]);
   const rank = await rig.command("rank", {}, { user: { id: IDS.cy, name: "Cy" } });
   assert.match(JSON.stringify(rank.actions), /No XP yet\. Chatting in this server earns it\./, "the /rank card says the same");
@@ -243,19 +250,21 @@ test("the board: /leaderboard's order (XP, then id), 25 a page with each place, 
   const xp = Number(rig.query<{ xp: number }>("select xp from leveling_members where guild_id = ? and user_id = ?", GUILD, top.user_id)[0]!.xp);
   const p = progress(xp);
   assert.deepEqual(top, {
-    id: top.user_id, user_id: top.user_id, place: 1, place_label: "#1", name: top.name, avatar: `https://cdn.discordapp.com/embed/avatars/${Number((BigInt(top.user_id) >> 22n) % 6n)}.png`,
-    level: p.level, xp, into: p.into, needed: p.needed, progress_label: `Level ${p.level} to ${p.level + 1}`,
-    ...(p.level < 50 ? { next_line: "The next reward is Hall of Fame, at level 50." } : {}),
+    id: top.user_id, user_id: top.user_id, place: 1, place_label: "#1", name: top.name, row_name: top.name, avatar: `https://cdn.discordapp.com/embed/avatars/${Number((BigInt(top.user_id) >> 22n) % 6n)}.png`,
+    level: p.level, xp, into: p.into, needed: p.needed, progress_label: `${(p.needed - p.into).toLocaleString("en-US")} XP to level ${p.level + 1}`,
+    ...(p.level < 50 ? { next_line: "The next reward is **Hall of Fame**, at level 50." } : {}),
   });
   const last = await read(rig, "board", { view: "top", page: 14, limit: 25 }, "member");
   assert.deepEqual([last.rows.length, last.rows[0].place, last.total], [ON_BOARD - 13 * 25, 13 * 25 + 1, ON_BOARD]);
   assert.deepEqual(last.rows.map((row: Answer) => row.user_id), order.slice(13 * 25));
   assert.deepEqual(await read(rig, "board", { view: "top", page: 15, limit: 25 }, "member"), { rows: [], total: ON_BOARD });
-  // Nobody who left is on any page.
-  const all: string[] = [];
-  for (let page = 1; page <= 14; page++) all.push(...(await read(rig, "board", { view: "top", page, limit: 25 }, "member")).rows.map((row: Answer) => row.user_id));
-  assert.deepEqual(all, order);
-  assert.equal(all.filter(id => id.startsWith("7000")).length, 0, `the ${LEFT} who left`);
+  // Ada sees the same board, with her own row marked.
+  const all: Answer[] = [];
+  for (let page = 1; page <= 14; page++) all.push(...(await read(rig, "board", { view: "top", page, limit: 25 }, "owner")).rows);
+  assert.deepEqual(all.map(row => row.user_id), order);
+  assert.equal(all.filter(row => row.user_id.startsWith("7000")).length, 0, `the ${LEFT} who left`);
+  assert.equal(all.find(row => row.user_id === IDS.ada)?.row_name, "Ada (you)");
+  for (const row of all.filter(row => row.user_id !== IDS.ada)) assert.equal(row.row_name, row.name);
   // The /leaderboard card's first page: the same members' XP, in the same order.
   const card = await rig.command("leaderboard");
   const xps = [...JSON.stringify(card.actions).matchAll(/· ([\d,]+) XP/g)].map(match => Number(match[1]!.replace(/,/g, "")));
@@ -305,8 +314,8 @@ test("the staff reads: the settings with their values, the XP tiles, Rewards (Ma
   const week = Number(rig.query<{ n: number }>("select count(*) as n from leveling_members where guild_id = ? and left_at = 0 and xp > 0 and no_xp = 0 and last_at > ?", GUILD, Date.now() - 7 * 86_400_000)[0]!.n);
   assert.deepEqual(await read(rig, "admin", { view: "stats" }), {
     members: ON_BOARD, active_week: week, left_kept: LEFT, can_reset: true,
-    // From the Members with XP tile's number, then those who left.
     reset_line: `${ON_BOARD} members have XP, and ${LEFT} people who left keep theirs.`,
+    reset_who: "This resets 340 members and 12 people who left.",
   });
   const rewards = await rig.pageAs("owner", "data", "leveling_admin", { view: "rewards" });
   assert.deepEqual(rewards.outcome.result, { can_edit: true, full: false, replace: false, can_recheck: true, recheck_line: PAGE.recheckLine });
@@ -349,7 +358,7 @@ test("the preview is what the bot posts: a new member's first level-up message, 
   assert.equal(preview, `<@${newbie.id}> is New\\_bie, now level 1`);
 });
 
-test("every answer fits its output's schema, and every word it shows is plain: no Discord markup, no bare id", options, async () => {
+test("every answer fits its output's schema, and every word it shows is plain (no Discord markup, no bare id), but for the next reward's bold name and the rewards' role mentions", options, async () => {
   const rig = await seeded();
   const ui = rig.version.manifest.ui!;
   const calls: Array<[string, Record<string, unknown>]> = [
@@ -359,10 +368,19 @@ test("every answer fits its output's schema, and every word it shows is plain: n
   for (const [name, args] of calls) {
     const answer = await read(rig, name, args);
     assert.equal(jsonValueProblem(ui.data[`leveling_${name}`]!.output!, answer), null, `${name} ${JSON.stringify(args)}`);
-    for (const [key, value] of Object.entries(answer).filter(([key]) => key.endsWith("_line") || key.endsWith("_label"))) plainWords(String(value), `${name}.${key}`);
+    const checkWords = (key: string, value: string) => {
+      if (key === "next_line") value = value.replace(/\*\*(.+?)\*\*/, "$1");
+      if (key === "role" || key === "change_line") value = value.replace(/<@&\d+>/, "role");
+      plainWords(value, `${name}.${key}`);
+    };
+    for (const [key, value] of Object.entries(answer)) {
+      if (key.endsWith("_line") || key.endsWith("_label") || key === "reset_who") checkWords(key, value);
+    }
     for (const row of [...(answer.rows ?? []), ...(answer.rewards ?? [])] as Answer[]) {
       assert.ok(row.id !== undefined, "every row has an id");
-      for (const key of ["name", "tag", "next_line", "progress_label", "place_label"]) if (row[key] !== undefined) plainWords(String(row[key]), `${name} row.${key}`);
+      for (const key of ["name", "row_name", "tag", "next_line", "progress_label", "place_label", "role", "change_line"]) {
+        if (row[key] !== undefined) checkWords(key, row[key]);
+      }
     }
   }
 });

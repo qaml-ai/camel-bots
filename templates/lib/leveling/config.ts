@@ -13,6 +13,10 @@ export const WALK_MS = 60_000;
 export const WALK_START_MS = 1_000;
 export const MIN_CALLS_LEFT = 100;
 export const MIN_TIME_LEFT_MS = 16_000;
+/** How long a reward role Discord refused is skipped, never asked again (Check reward roles or a change of that reward asks sooner). */
+export const REFUSED_MS = 10 * 60_000;
+/** The page's gap between one person's XP changes, Check reward roles or reward changes. */
+export const PRESS_GAP_MS = 3_000;
 export const PAGE_SIZE = 10;
 export const POWERS: readonly string[] = ["administrator", "manageServer", "manageRoles", "manageChannels", "manageMessages", "kick", "ban", "timeout", "mentionEveryone", "manageNicknames", "manageThreads"];
 
@@ -38,6 +42,7 @@ export const TEXT = {
   tooManyRewards: "A server can have {max} role rewards. Remove one first.",
   belowYours: "You can only pick roles below your own highest role.",
   managedRole: "{role} belongs to Discord or a bot. Nobody can give it, so pick another role.",
+  aboveBot: "{role} isn't below the bot's role, so the bot can't give it. Move the bot's role above it in Server Settings, or pick a lower role.",
   powersRole: "{role} has staff powers, so chatting shouldn't earn it. Pick another role.",
   staffRole: "{role} is a staff role, so chatting shouldn't earn it. Pick another role.",
   verifiedRole: "{role} is the Verified role, so chatting shouldn't earn it. Pick another role.",
@@ -98,11 +103,16 @@ export const say = (text: string, values: Record<string, string | number>) => te
 export const PAGE = {
   noXp: `${TEXT.noRank}. ${TEXT.noXpYet}`,
   rankOf: "of {members}",
-  progress: "Level {level} to {next}",
-  nextReward: "The next reward is {name}, at level {level}.",
+  progress: "{xp} XP to level {next}",
+  // Markdown: the role's name in bold, escaped (the page's Text shows it as markdown).
+  nextReward: "The next reward is **{name}**, at level {level}.",
   nextRewardUnnamed: "The next reward is at level {level}.",
   reached: "Reached",
   toGo: "{levels} to go",
+  // A board row's name when it is the viewer's.
+  you: "{name} (you)",
+  // A reward's Change window (markdown: the role is its mention, drawn as Discord draws it).
+  changeLine: "It gives {role} now. {members} reached level {level}.",
   stack: "Members keep every reward role they reach.",
   replace: "Members keep only their highest reward role.",
   // How XP is earned, from the server's settings.
@@ -126,6 +136,10 @@ export const PAGE = {
   // The stat's own count first, then the people who left ("12 people who left keep theirs").
   resetCount: "{members} XP.",
   resetLeft: "{members} XP, and {left} who left {keep} theirs.",
+  // The reset window's line: who it resets, those who left included.
+  resetWho: "This resets {members} and {left} who left.",
+  resetWhoAll: "This resets {members}.",
+  resetWhoLeft: "This resets {left} who left.",
   noReset: "Nobody has XP to reset.",
   noXpRole: "They had a no-XP role at their last message, so it earned nothing.",
   bonusRole: "They had a bonus XP role at their last message.",
@@ -133,6 +147,7 @@ export const PAGE = {
   xpDone: "{name} now has {xp} XP. That's level {level}.",
   them: "They",
   rewardSet: "Level {level} gives {name} now.",
+  rewardMoved: "{name} is the reward for level {level} now, not level {from}.",
   rewardCleared: TEXT.rewardCleared,
   rewardWalk: "Members past it are updated at about {rate} roles a minute.",
   keepAbove: "The bot's role must stay above it in Server Settings > Roles.",
@@ -150,4 +165,5 @@ export const PAGE = {
   pickMember: "Pick a member.",
   pickRole: "Pick a role.",
   reload: "That didn't work. Reload the page and try again.",
+  oneAtATime: "One at a time. Try again in a few seconds.",
 } as const;

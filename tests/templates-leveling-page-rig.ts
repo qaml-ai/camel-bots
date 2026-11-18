@@ -16,23 +16,39 @@ test.after(() => pool.close());
 export type Storage = "bot" | "server";
 export type Answer = Record<string, any>;
 
-/** A leveling bot (or leveling beside other modules), with its page, in one storage mode. */
-export async function rigWith(storage: Storage = "server", ids: string[] = ["leveling"]): Promise<TemplateRig> {
+/**
+ * A leveling bot (or leveling beside other modules), with its page, in one storage mode. The page keeps a 3-second gap
+ * between one person's XP changes, reward changes and Check reward roles (core's cooldown, PRESS_GAP_MS); these tests
+ * press back to back, so each method call starts as if those seconds had passed, unless `gap` keeps it (the gap's own
+ * test, in -page-acts).
+ */
+export async function rigWith(storage: Storage = "server", ids: string[] = ["leveling"], options: { gap?: boolean } = {}): Promise<TemplateRig> {
   const { files, modules } = await assembleTemplate(ids);
-  return TemplateRig.start({ ...files, "bot.ts": botTs(modules, true, storage) }, pool);
+  const rig = await TemplateRig.start({ ...files, "bot.ts": botTs(modules, true, storage) }, pool);
+  if (options.gap) return rig;
+  const page = rig.page.bind(rig);
+  rig.page = (op, name, args, as) => {
+    // Before core's first event there is no gap to clear (no table yet).
+    if (op === "method") for (const guild of [IDS.guildA, IDS.guildB]) {
+      if (rig.queryIn(guild, "select 1 from sqlite_master where name = 'core_cooldowns'").length) rig.execIn(guild, "delete from core_cooldowns where module = 'leveling'");
+    }
+    return page(op, name, args, as);
+  };
+  return rig;
 }
 
 const role = (id: string, name: string, position: number, extra: Partial<GuildRole> = {}): GuildRole =>
   ({ id, name, position, color: 0, managed: false, permissions: [], mentionable: false, hoist: false, ...extra });
 /**
- * The server's roles beside the test server's own (the bot's role is at 10): rewards to pick, a role above the bot,
- * a bot's own role, one with staff powers, and one above Bo's (Bo holds `Helper`, at 6).
+ * The server's roles beside the test server's own (the bot's role is at 10): rewards to pick, a bot's own role, one
+ * with staff powers, one above Bo's (Bo holds `Helper`, at 6), and one above the bot's.
  */
 export const ROLES = {
   bronze: role(IDS.roleA, "Bronze", 3), silver: role(IDS.roleB, "Silver", 4), gold: role(IDS.roleC, "Gold", 5),
   helper: role("400000000000000021", "Helper", 6), high: role("400000000000000022", "Above Helper", 7),
   managed: role("400000000000000023", "Some Bot", 8, { managed: true }), powers: role("400000000000000024", "Mods", 2, { permissions: ["kick"] }),
   green: role("400000000000000025", "Green", 1),
+  top: role("400000000000000026", "Above the bot", 11),
 } as const;
 /** People the host answers as bots, and people it says aren't in the server. */
 export const BOTS = new Set<string>(), ABSENT = new Set<string>();
