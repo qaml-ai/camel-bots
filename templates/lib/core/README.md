@@ -123,7 +123,9 @@ ui: {
   Any other read is asked from Discord. So a page whose reads need `["manageServer"]` opens without asking Discord,
   and each press asks once.
   `await who.can("ban")` asks about more inside `run` (Discord is asked once per call, and nothing is kept for the
-  next). In a read, `who.can("manageServer")` for someone camel calls a manager asks nothing, as the gate doesn't.
+  next). In a read, `who.can("manageServer")` for someone camel calls a manager is yes and for someone it calls a
+  member is no, both asking nothing: camel read them in that server for the call. A member just made a manager reads
+  as a member until camel reads them again. Methods and the bot's owner and editors still ask.
   `needs` takes no manifest flag: camel lets a page call read its own caller's permissions in its own server, so a
   page-only module never asks for Manage Roles (`who.can` reads no channel). Read in one of the server's channels,
   it still needs a server reached by a public link to have allowed roles or moderation: a module that filters by
