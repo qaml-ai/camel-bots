@@ -970,6 +970,13 @@ retry, "Too many updates; trying again in 1 s" (a fetch asks once more by itself
 leaves no event row. A method's writes are rolled back as for any failure; what it did in Discord before the refusal
 stays done.
 
+A page call's other caps are held to half the same way (`#pageRoom` in `src/discord/host.ts`): its creates (100 per
+20 s), moderation and role actions (the bot's rate, 120 a minute unless its owner changed it), deletes of others'
+messages (60 a minute), DMs (10 a minute) and people added to servers (10 a minute). Each takes room only while that
+cap's window, the bot's own uses included, holds fewer than half, and never waits for room. Past it the call gets the
+same busy refusal at once, so a page call never holds the bot's turn waiting on a cap its own events need. Camel's
+app's lasting counts (kicks and bans 10 an hour and 30 a day, DMs 20 an hour per bot) stay bot-wide, as they were.
+
 ### Message
 
 `<Message of={bot.data("welcome")} />` takes what `ctx.discord.send` takes (`Message` in `src/runtime/bot-sdk.d.ts`):

@@ -11,7 +11,7 @@ import assert from "node:assert/strict";
 import type { BotEvent, MessageEvent, PageEvent } from "../src/types.ts";
 import { ALL_CHANNELS, MemoryBotDirectory, type CreatedChannel } from "../src/discord/directory.ts";
 import {
-  DiscordBotHost, HostError, PAGE_CHANNEL_ELSEWHERE, PAGE_DM_ELSEWHERE, PAGE_DM_LINKED, PAGE_ELSEWHERE, PAGE_LOOKUP_SHARE, PAGE_UNCHECKED, SendLimiter,
+  DiscordBotHost, HostError, PAGE_CHANNEL_ELSEWHERE, PAGE_DM_ELSEWHERE, PAGE_DM_LINKED, PAGE_ELSEWHERE, PAGE_LOOKUP_SHARE, PAGE_UNCHECKED, SendLimiter, dmLimiter,
   type DiscordHostOptions,
 } from "../src/discord/host.ts";
 import { TOOL_NAMES } from "../src/runtime/run.ts";
@@ -841,4 +841,40 @@ test("13. every discord_ and voice_ tool is classified here, so a new one can't 
     "then name the tool and that test in COVERAGE; a tool that reaches no server gets \"no server: <why>\".");
   const gone = Object.keys(COVERAGE).filter(name => !tools.includes(name));
   assert.deepEqual(gone, [], `In COVERAGE but no longer in TOOL_NAMES (src/runtime/run.ts): ${gone.join(", ")}. Take them out of COVERAGE.`);
+});
+
+test("14. a page call takes the bot's other caps (DMs, moderation and roles) only up to half, never waiting: past it the busy refusal at once, and the bot's own events keep the other half", async (t) => {
+  // A shared-app bot of its own here, so the DMs earlier tests sent don't count toward its hour on Camel's app.
+  await directory.upsertBot({ id: "caps1", name: "caps" });
+  await directory.recordChoice("caps1", ANA, Date.now());
+  await directory.bind("caps1", GUILD, [BOUND]);
+  const CAPS: Bot = { kind: "shared", label: "a shared-app bot", bot: "caps1", options: {} };
+  for (const b of [CAPS, OWN]) {
+    await t.test(b.label, async () => {
+      await reset();
+      // The node's DM rate (10 a minute) and a moderation rate of 10 a minute, shared by the bot's page calls and its own events.
+      const dms = dmLimiter(), roles = new SendLimiter({ limit: 10, windowMs: 60_000, what: "moderation and role actions" });
+      const caps = { dmLimiter: dms, moderationLimiter: roles };
+      const halfDms = Math.floor(dms.limit * PAGE_LOOKUP_SHARE), halfRoles = Math.floor(roles.limit * PAGE_LOOKUP_SHARE);
+      // A member pressing a DM button and a role button over and over: each press a page call of its own, with the
+      // share every page call's host gets and a page call's 30 s, which a wait for room would use.
+      const press = () => host(b, page(b.bot, "member"), { ...caps, share: { most: 500, name: "page_actions" }, deadline: Date.now() + 30_000 });
+      for (let i = 0; i < halfDms; i++) assert.ok((await press().dm(ANA, "hi")).id, `page DM ${i + 1}`);
+      for (let i = 0; i < halfRoles; i++) await press().addRole(GUILD, ANA, ROLE, {});
+      // Past half: the busy refusal, at once (no wait for the minute), with nothing sent.
+      for (const [label, past] of [["a DM", (h: DiscordBotHost) => h.dm(ANA, "hi")], ["a role", (h: DiscordBotHost) => h.addRole(GUILD, ANA, ROLE, {})]] as const) {
+        fake.requests.length = 0;
+        const h = press(), started = Date.now();
+        await assert.rejects(past(h), /slow down: the bot's own Discord actions come first/, label);
+        assert.ok(Date.now() - started < 1_000, `${label}: refused at once, not after waiting ${Date.now() - started} ms`);
+        assert.equal(h.pastShare, true, label);
+        assert.deepEqual(fake.requests.filter(r => r.method !== "GET").map(said), [], `${label}: nothing sent`);
+      }
+      // The bot's own events: the other half, all of it, none refused (with no time to wait, a shortfall would be).
+      for (let i = 0; i < dms.limit - halfDms; i++) assert.ok((await host(b, message(b.bot), caps).dm(ANA, "hi")).id, `own DM ${i + 1}`);
+      for (let i = 0; i < roles.limit - halfRoles; i++) await host(b, message(b.bot), caps).addRole(GUILD, ANA, ROLE, {});
+      // And that was each whole rate.
+      assert.deepEqual([dms.tryTake(b.bot), roles.tryTake(b.bot)], [false, false]);
+    });
+  }
 });

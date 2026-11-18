@@ -756,12 +756,26 @@ export class DiscordBotHost implements DiscordHost {
     if (!this.#limiter.tryTake(key, this.#share?.most)) this.#noRoom(key);
   }
 
-  /** The window's refusal: the limiter's, or this host's share's. */
-  #noRoom(key: string): never {
+  /** The window's refusal: the limiter's, or this host's share's (`most`: what it was held to, the window's by default). */
+  #noRoom(key: string, most = this.#share?.most): never {
     if (!this.#share) return this.#limiter.refuse(key);
-    limitHit(this.#share.name, this.#bot, null, this.#share.most);
+    limitHit(this.#share.name, this.#bot, null, most ?? null);
     this.#pastShare = true;
     throw new HostError("slow down: the bot's own Discord actions come first. Try again in a few seconds");
+  }
+
+  /**
+   * A page call's room in one of the bot's other caps (creates, moderation and roles, deletes, DMs, people added), when
+   * this host has a share (every page call): taken only while the cap's window, the bot's own uses included, holds fewer
+   * than PAGE_LOOKUP_SHARE of `limit`, else refused as the action window's share is (`#noRoom`). Never waited for, so a
+   * page call doesn't hold the bot's turn for room its own events need. False, with nothing taken, for any other host.
+   */
+  async #pageRoom(limiter: SendLimiter, limit = limiter.limit): Promise<boolean> {
+    if (!this.#share) return false;
+    const key = await this.#rateKey();
+    const most = Math.floor(limit * PAGE_LOOKUP_SHARE);
+    if (!limiter.tryTake(key, most)) this.#noRoom(key, most);
+    return true;
   }
 
   /** Channel lookups out now (`#lookupRoom`), counted against the event's actions while they are. */
@@ -801,9 +815,10 @@ export class DiscordBotHost implements DiscordHost {
 
   /**
    * Room for one more create: at once, or once the bot's creates' window lets it while the handler has time (5 s kept
-   * for the rest), and as long as `rateWaitMs` lets it wait.
+   * for the rest), and as long as `rateWaitMs` lets it wait. A page call's never waits (`#pageRoom`).
    */
   async #roomToCreate(): Promise<void> {
+    if (await this.#pageRoom(this.#createLimiter)) return;
     const deadline = this.#deadline;
     const started = performance.now();
     try { await this.#createLimiter.wait(await this.#rateKey(), () => (deadline === null ? 0 : Math.min(deadline() - Date.now() - 5_000, this.#rateWaitMs()))); }
@@ -2036,9 +2051,11 @@ export class DiscordBotHost implements DiscordHost {
 
   /**
    * A DM takes its place in the bot's DM rate, once the minute lets it while the handler has time (5 s kept for the rest)
-   * and `rateWaitMs` lets it wait, as a create does: the rate holds, and a batch goes on at its pace rather than failing.
+   * and `rateWaitMs` lets it wait, as a create does: the rate holds, and a batch goes on at its pace rather than failing. A
+   * page call's never waits (`#pageRoom`).
    */
   async #dmRoom(): Promise<void> {
+    if (await this.#pageRoom(this.#dmLimiter)) return;
     const left = this.#deadline === null ? 0 : this.#deadline() - Date.now() - 5_000;
     const started = performance.now();
     try { await this.#dmLimiter.wait(await this.#rateKey(), Math.max(0, Math.min(left, this.#rateWaitMs()))); }
@@ -2049,7 +2066,7 @@ export class DiscordBotHost implements DiscordHost {
    * Room for one more moderation or role action, at the bot's rate (its owner's, when raised, held to its app's ceiling;
    * never below the node's): at once, or with "wait" on (the default) once the minute lets it while the handler has time
    * (5 s kept for the rest) and `moderationWaitMs` lets it wait, both asked again as it waits: it holds its bot's turn,
-   * and every event behind it. Past that, the limiter's refusal.
+   * and every event behind it. Past that, the limiter's refusal. A page call's never waits (`#pageRoom`).
    */
   async #moderationRoom(guild: string | null): Promise<void> {
     const own = await this.#ownLimits(guild);
@@ -2058,6 +2075,7 @@ export class DiscordBotHost implements DiscordHost {
     const rate = other ? SAFETY_DEFAULTS.moderationPerMinute
       : moderationRate(own?.moderationPerMinute ?? 0, this.#ownApp, this.#moderationLimiter.limit);
     const more = other ? ". Other servers use the default limits. Try again in a later event." : moderationRefusal(rate, queue, this.#ownApp);
+    if (await this.#pageRoom(this.#moderationLimiter, rate)) return;
     if (!queue) return this.#moderationLimiter.take(await this.#rateKey(), rate, more);
     const deadline = this.#deadline;
     const started = performance.now();
@@ -2078,7 +2096,7 @@ export class DiscordBotHost implements DiscordHost {
     // Its key from its place among the handler's calls, before any wait for room can reorder them.
     const key = this.#actionKey();
     if (options.limiter === this.#dmLimiter) await this.#dmRoom();
-    else if (options.limiter) options.limiter.take(await this.#rateKey());
+    else if (options.limiter) { if (!await this.#pageRoom(options.limiter)) options.limiter.take(await this.#rateKey()); }
     else await this.#moderationRoom(entry.guild);
     const other = await publicPermissions(this.#publicConsent, entry.guild) !== undefined;
     const prior = await this.#directory.startAction(this.#bot, key, { ...entry, publicServer: other, camelLimited: entry.camelLimited ?? (!this.#ownApp && (entry.action === "kick" || entry.action === "ban")) });
