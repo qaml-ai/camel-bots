@@ -6,14 +6,16 @@ export default (
       <Stat label="Waiting on staff" value={bot.data("tickets_overview", { part: "top" }).waiting} format="number" />
       <Stat label="Unclaimed" value={bot.data("tickets_overview", { part: "top" }).unclaimed} format="number" />
       <Stat label="Closed today" value={bot.data("tickets_overview", { part: "top" }).closed_today} format="number" />
-      <Stat label="First answer" value={bot.data("tickets_overview", { part: "top" }).first_half} format="duration"
-        hint="Half got one within this, last 7 days" />
+      <Stat label="First answer" value={bot.data("tickets_overview", { part: "top" }).first_answer}
+        hint="Half of those answered, 7 days" />
     </Section>
-    <Text tone="muted">{bot.data("tickets_overview", { part: "top" }).intro_line}</Text>
+    <Text tone="muted">Staff keep handling tickets in Discord with the staff cards. Only people with Manage Server see this page.</Text>
 
     <Tabs>
       <Tab title="Open" count={bot.data("tickets_overview", { part: "top" }).waiting}>
+        <Text when={bot.data("tickets_overview", { part: "top" }).start_line}>{bot.data("tickets_overview", { part: "top" }).start_line}</Text>
         <Table of={bot.data("tickets_tickets", { view: "open" }).rows} paged limit={10} opens="ticket"
+          when={!bot.data("tickets_overview", { part: "top" }).start_line}
           search="Search by name, ID or ticket number"
           filters={[
             { name: "show", label: "Show", choices: [
@@ -24,17 +26,19 @@ export default (
           ]}
           columns={[
             { key: "ref", label: "Ticket" },
-            { key: "type_name", label: "Type" },
-            { key: "name", label: "Member", avatar: "avatar" },
             { key: "stands", label: "Where it stands", tag: "stands_tone" },
+            { key: "name", label: "Member", avatar: "avatar" },
             { key: "priority", label: "Priority", tag: "priority_tone" },
             { key: "claimer_id", label: "Has it", format: "user" },
+            { key: "type_name", label: "Type" },
           ]}
-          empty="No open tickets here." />
+          empty="No open tickets here. New ones show up as members open them." />
       </Tab>
 
       <Tab title="Closed">
+        <Text when={bot.data("tickets_overview", { part: "top" }).start_line}>{bot.data("tickets_overview", { part: "top" }).start_line}</Text>
         <Table of={bot.data("tickets_tickets", { view: "closed" }).rows} paged limit={10} opens="ticket"
+          when={!bot.data("tickets_overview", { part: "top" }).start_line}
           search="Search by name, ID or ticket number"
           filters={[
             { name: "when", label: "Closed", choices: [
@@ -46,40 +50,50 @@ export default (
           ]}
           columns={[
             { key: "ref", label: "Ticket" },
-            { key: "type_name", label: "Type" },
-            { key: "name", label: "Member", avatar: "avatar" },
             { key: "closed_at", label: "Closed", format: "relative" },
+            { key: "name", label: "Member", avatar: "avatar" },
+            { key: "stars", label: "Rating" },
             { key: "closed_by", label: "Closed by", format: "user" },
             { key: "took", label: "Took", format: "duration" },
-            { key: "stars", label: "Rating" },
+            { key: "type_name", label: "Type" },
           ]}
           empty="No closed tickets here." />
       </Tab>
 
       <Tab title="Stats">
-        <Table of={bot.data("tickets_overview", { part: "stats" }).periods}
-          columns={[
-            { key: "label", label: "When" },
-            { key: "opened", label: "Opened", format: "number", align: "end" },
-            { key: "closed", label: "Closed", format: "number", align: "end" },
-            { key: "first_half", label: "Half answered within", format: "duration" },
-            { key: "first_most", label: "Nine in ten answered within", format: "duration" },
-            { key: "close_half", label: "Half closed within", format: "duration" },
-            { key: "rating", label: "Rating" },
-          ]} />
-        <Text size="sm" tone="muted" when={bot.data("tickets_overview", { part: "stats" }).ai_line}>{bot.data("tickets_overview", { part: "stats" }).ai_line}</Text>
-        <Text size="sm" tone="muted">Answer times count from when staff were asked.</Text>
+        <Text tone="muted" when={bot.data("tickets_overview", { part: "stats" }).stats_line}>{bot.data("tickets_overview", { part: "stats" }).stats_line}</Text>
+        <Section title="Tickets and answer times" description="Answer times start when a ticket reached staff, after the AI if it answered first."
+          when={!bot.data("tickets_overview", { part: "stats" }).stats_line}>
+          <Table of={bot.data("tickets_overview", { part: "stats" }).periods}
+            columns={[
+              { key: "label", label: "When" },
+              { key: "opened", label: "Opened", format: "number", align: "end" },
+              { key: "closed", label: "Closed", format: "number", align: "end" },
+              { key: "first_half", label: "Half answered in", format: "duration", align: "end" },
+              { key: "first_most", label: "9 in 10 answered in", format: "duration", align: "end" },
+              { key: "close_half", label: "Half closed in", format: "duration", align: "end" },
+              { key: "rating", label: "Rating", align: "end" },
+            ]} />
+          <Text size="sm" tone="muted" when={bot.data("tickets_overview", { part: "stats" }).ai_line}>{bot.data("tickets_overview", { part: "stats" }).ai_line}</Text>
+        </Section>
         <Chart of={bot.data("tickets_overview", { part: "stats" }).days} kind="bar" x="day" y={["opened", "closed"]}
-          names={{ opened: "Opened", closed: "Closed" }} label="Tickets a day, last 30 days" />
-        <Chart of={bot.data("tickets_overview", { part: "stats" }).by_type} kind="bar" x="type" y="open"
-          names={{ open: "Open" }} label="Open now, by type" />
-        <Section title="Staff, last 30 days">
+          names={{ opened: "Opened", closed: "Closed" }} label="Tickets a day, last 30 days" when={!bot.data("tickets_overview", { part: "stats" }).stats_line} />
+        <Section title="Open now, by type" when={!bot.data("tickets_overview", { part: "stats" }).stats_line}>
+          <Table of={bot.data("tickets_overview", { part: "stats" }).by_type}
+            columns={[
+              { key: "type", label: "Type" },
+              { key: "open", label: "Open", format: "number", align: "end" },
+              { key: "waiting", label: "Waiting on staff", format: "number", align: "end" },
+              { key: "unclaimed", label: "Unclaimed", format: "number", align: "end" },
+            ]} />
+        </Section>
+        <Section title="Staff, last 30 days" when={!bot.data("tickets_overview", { part: "stats" }).stats_line}>
           <Table of={bot.data("tickets_overview", { part: "stats" }).staff}
             columns={[
               { key: "user_id", label: "Staff", format: "user" },
               { key: "helped", label: "Helped with", format: "number", align: "end" },
               { key: "closed", label: "Closed", format: "number", align: "end" },
-              { key: "rating", label: "Rating" },
+              { key: "rating", label: "Rating", align: "end" },
             ]}
             empty="No staff wrote in a ticket in the last 30 days." />
           <Text size="sm" tone="muted">A rating counts for whoever had the ticket, else the first to answer it.</Text>
@@ -108,17 +122,17 @@ export default (
           <Text tone="muted" when={bot.data("tickets_overview", { part: "setup" }).no_ping_line}>{bot.data("tickets_overview", { part: "setup" }).no_ping_line}</Text>
         </Section>
 
-        <Section title="Who handles tickets" description="The server's owner and General's staff roles can handle every ticket too.">
+        <Section title="Who handles tickets" description="The server's owner and the staff roles in General settings can handle every ticket too.">
           <Form action={bot.method("tickets_setup")} args={{ action: "settings", form: "staff" }} submit="Save">
             <Field name="tickets_staffRoles" label="Ticket staff" type="role" multiple max={10}
               default={bot.data("tickets_overview", { part: "setup" }).staffRoles}
               hint="They can join, claim, close and add people." />
             <Field name="tickets_logChannel" label="Staff channel" type="channel" channelTypes={["text"]}
               default={bot.data("tickets_overview", { part: "setup" }).logChannel}
-              hint="Keep it staff-only. New tickets show up here with buttons to join them. Empty: pinged staff are added to each ticket." />
+              hint="Keep it staff-only. New tickets show up here with buttons to join them. If it's empty, pinged staff are added to each ticket." />
             <Field name="tickets_transcriptChannel" label="Transcripts channel" type="channel" channelTypes={["text"]}
               default={bot.data("tickets_overview", { part: "setup" }).transcriptChannel}
-              hint="Keep it staff-only. Empty: the staff channel." />
+              hint="Keep it staff-only. If it's empty, transcripts go to the staff channel." />
           </Form>
         </Section>
 
@@ -129,7 +143,6 @@ export default (
               { key: "form_line", label: "Form" },
               { key: "handled_by", label: "Handled by", format: "markdown" },
               { key: "pinged", label: "Pinged", format: "markdown" },
-              { key: "open", label: "Open now", format: "number", align: "end" },
             ]}>
             {(row) => (
               <Button action={bot.method("tickets_setup")} args={{ action: "team", type: row.id }} label="Change team"
@@ -142,7 +155,7 @@ export default (
           <Text tone="muted">To add a ticket type or change its questions, ask camel-builder.</Text>
         </Section>
 
-        <Section title="Panels" description="Members open tickets from a panel.">
+        <Section title="Panels" description="Members press a button on a panel to open a ticket. Post it in a channel they can see.">
           <List of={bot.data("tickets_overview", { part: "setup" }).panels}>
             {(row) => (
               <Section>
@@ -150,37 +163,39 @@ export default (
                 <Text size="sm" tone="muted">{row.offers_line}</Text>
                 <Button action={bot.method("tickets_setup")} args={{ action: "panel", panel: row.id }} label="Post this panel"
                   confirm="If it's in that channel already, it's updated instead." submit="Post it">
-                  <Text title>Post {row.title}?</Text>
+                  <Text title>Post this panel?</Text>
+                  <Text>{row.title}</Text>
                   <Field name="tickets_channel" label="Channel" type="channel" channelTypes={["text"]} required />
                 </Button>
               </Section>
             )}
           </List>
-          <Section title="Posted">
-            <List of={bot.data("tickets_overview", { part: "setup" }).posted} empty="No panel is posted yet.">
-              {(row) => (
-                <Section>
-                  <Text format="channel">{row.channel_id}</Text>
-                  <Text size="sm" tone="muted">{row.panel_title}</Text>
-                  <Text size="sm" tone="muted" format="relative">{row.posted_at}</Text>
-                  <Tag text="Out of date" tone="warning" when={row.stale} />
-                  <DiscordLink channel={row.channel_id} message={row.message_id} label="Go to the panel" />
-                  <Button action={bot.method("tickets_setup")} args={{ action: "panel", message: row.message_id }} label="Update panel"
-                    when={row.stale} />
-                </Section>
-              )}
-            </List>
-          </Section>
+        </Section>
+
+        <Section title="Posted panels">
+          <List of={bot.data("tickets_overview", { part: "setup" }).posted} empty="No panel is posted yet. Post one above.">
+            {(row) => (
+              <Section>
+                <Text format="channel">{row.channel_id}</Text>
+                <Text size="sm" tone="muted">{row.panel_title}</Text>
+                <Text size="sm" tone="muted" format="relative">{row.posted_at}</Text>
+                <Tag text="Out of date" tone="warning" when={row.stale} />
+                <DiscordLink channel={row.channel_id} message={row.message_id} label="Go to the panel" />
+                <Button action={bot.method("tickets_setup")} args={{ action: "panel", message: row.message_id }} label="Update panel"
+                  when={row.stale} />
+              </Section>
+            )}
+          </List>
         </Section>
 
         <Section title="Where tickets open">
           <Form action={bot.method("tickets_setup")} args={{ action: "settings", form: "opening" }} submit="Save">
             <Field name="where" label="Tickets are" type="select" default={bot.data("tickets_overview", { part: "setup" }).where}
               choices={[{ label: "Private threads in the panel's channel", value: "thread" }, { label: "Private channels", value: "channel" }]}
-              hint="Open tickets keep their own." />
+              hint="Changing this doesn't move tickets already open." />
             <Field name="tickets_category" label="Category for ticket channels" type="channel" channelTypes={["category"]}
               default={bot.data("tickets_overview", { part: "setup" }).category} showIf={{ key: "where", equals: "channel" }}
-              hint="Empty: at the top of the channel list." />
+              hint="If it's empty, they go at the top of the channel list." />
             <Field name="tickets_deleteAfter" label="Delete closed channels after" type="duration" min={3600000} max={2592000000}
               default={bot.data("tickets_overview", { part: "setup" }).deleteAfter} showIf={{ key: "where", equals: "channel" }} required
               hint="Until then they can reopen it, rate it or get a copy." />
@@ -221,24 +236,24 @@ export default (
             action={bot.method("tickets_setup")} args={{ action: "settings", form: "transcripts" }} name="transcripts" />
         </Section>
 
-        <Section title="AI">
+        <Section title="AI" description="The AI reads new tickets. It answers only from your FAQ, and a person is always one press away.">
           <Form action={bot.method("tickets_setup")} args={{ action: "settings", form: "ai" }} submit="Save">
-            <Field name="ai" label="AI" type="select" default={bot.data("tickets_overview", { part: "setup" }).ai}
+            <Field name="ai" label="What the AI does" type="select" default={bot.data("tickets_overview", { part: "setup" }).ai}
               choices={[{ label: "Off", value: "off" }, { label: "Sorts by urgency and sums up closed tickets", value: "sort" },
-                { label: "Also answers first from your FAQ", value: "answer" }]}
-              hint="It answers only from your FAQ, and a person is always one press away." />
+                { label: "Also answers first from your FAQ", value: "answer" }]} />
           </Form>
-          <Section when={bot.data("tickets_overview", { part: "setup" }).faq_here}>
-            <Form action={bot.method("tickets_setup")} args={{ action: "faq" }} submit="Save FAQ">
-              <Field name="faq" label="Your FAQ" type="text" multiline max={4000}
-                default={bot.data("tickets_overview", { part: "setup" }).faq_text}
-                hint="The AI answers only from this. Write it as you'd tell a new member." />
-              <Field name="tickets_faqChannel" label="FAQ channel" type="channel" channelTypes={["text"]}
-                default={bot.data("tickets_overview", { part: "setup" }).faqChannel}
-                hint="The AI also reads its newest 50 messages. Add the bot to it. Embeds can't be read." />
-            </Form>
-          </Section>
           <Text tone="muted" when={bot.data("tickets_overview", { part: "setup" }).helpdesk_line}>{bot.data("tickets_overview", { part: "setup" }).helpdesk_line}</Text>
+        </Section>
+
+        <Section title="Your FAQ" description="The AI answers only from this. Write it as you'd tell a new member."
+          when={bot.data("tickets_overview", { part: "setup" }).faq_here}>
+          <Form action={bot.method("tickets_setup")} args={{ action: "faq" }} submit="Save FAQ">
+            <Field name="faq" label="Questions and answers" type="text" multiline max={4000}
+              default={bot.data("tickets_overview", { part: "setup" }).faq_text} />
+            <Field name="tickets_faqChannel" label="FAQ channel" type="channel" channelTypes={["text"]}
+              default={bot.data("tickets_overview", { part: "setup" }).faqChannel}
+              hint="The AI also reads its newest 50 messages. Add the bot to it. Embeds can't be read." />
+          </Form>
         </Section>
       </Tab>
     </Tabs>
@@ -249,16 +264,19 @@ export default (
           <Text title>{row.title}</Text>
           <Person name={row.name} avatar={row.avatar} time={row.opened_at} detail="Opened it" />
           <Tag text="Type removed" tone="muted" when={row.removed} />
-          <Tag text={bot.data("tickets_ticket", { number: row.number }).state} tone={bot.data("tickets_ticket", { number: row.number }).state_tone} />
-          <Tag text={bot.data("tickets_ticket", { number: row.number }).priority_tag} tone={bot.data("tickets_ticket", { number: row.number }).priority_tone}
-            when={bot.data("tickets_ticket", { number: row.number }).priority_tag} />
-          <Section columns={1}>
+          <Section columns={1} when={bot.data("tickets_ticket", { number: row.number }).stands_line}>
             <Section title="Where it stands" fact>
               <Text>{bot.data("tickets_ticket", { number: row.number }).stands_line}</Text>
             </Section>
           </Section>
+          <Section title="Priority" fact when={bot.data("tickets_ticket", { number: row.number }).priority_tag}>
+            <Tag text={bot.data("tickets_ticket", { number: row.number }).priority_tag} tone={bot.data("tickets_ticket", { number: row.number }).priority_tone} />
+          </Section>
           <Section title="Has it" fact when={bot.data("tickets_ticket", { number: row.number }).claimer_id}>
             <Text format="user">{bot.data("tickets_ticket", { number: row.number }).claimer_id}</Text>
+          </Section>
+          <Section title="Has it" fact when={bot.data("tickets_ticket", { number: row.number }).has_line}>
+            <Text>{bot.data("tickets_ticket", { number: row.number }).has_line}</Text>
           </Section>
           <Section title="First answer" fact>
             <Text>{bot.data("tickets_ticket", { number: row.number }).first_line}</Text>
@@ -266,38 +284,6 @@ export default (
           <DiscordLink channel={bot.data("tickets_ticket", { number: row.number }).channel_id} label="Go to the ticket"
             when={bot.data("tickets_ticket", { number: row.number }).channel_id} />
           <Text tone="muted" when={bot.data("tickets_ticket", { number: row.number }).gone_line}>{bot.data("tickets_ticket", { number: row.number }).gone_line}</Text>
-
-          <Section title="What they wrote" when={bot.data("tickets_ticket", { number: row.number }).wrote}>
-            <Text size="sm" tone="muted" when={bot.data("tickets_ticket", { number: row.number }).heading}>{bot.data("tickets_ticket", { number: row.number }).heading}</Text>
-            <List of={bot.data("tickets_ticket", { number: row.number }).answers}>
-              {(answer) => (
-                <Section title={answer.label}>
-                  <Text quote>{answer.value}</Text>
-                </Section>
-              )}
-            </List>
-            <List of={bot.data("tickets_ticket", { number: row.number }).lines}>
-              {(line) => <Text>{line.text}</Text>}
-            </List>
-            <Text size="sm" tone="muted" when={bot.data("tickets_ticket", { number: row.number }).files_line}>{bot.data("tickets_ticket", { number: row.number }).files_line}</Text>
-          </Section>
-
-          <Section title="Notes for staff">
-            <Text size="sm" tone="muted" when={bot.data("tickets_ticket", { number: row.number }).notes_line}>{bot.data("tickets_ticket", { number: row.number }).notes_line}</Text>
-            <List of={bot.data("tickets_ticket", { number: row.number }).notes} empty="No notes. The member never sees notes.">
-              {(note) => (
-                <Section>
-                  <Person name={note.name} avatar={note.avatar} time={note.at} />
-                  <Text quote>{note.text}</Text>
-                </Section>
-              )}
-            </List>
-            <Button action={bot.method("tickets_act")} args={{ action: "note", number: row.number }} label="Add a note"
-              when={bot.data("tickets_ticket", { number: row.number }).can_note} confirm="The member never sees notes." submit="Save note">
-              <Text title>Note on ticket {row.ref}</Text>
-              <Field name="note" label="Your note" type="text" multiline max={1000} required />
-            </Button>
-          </Section>
 
           <Section title="How it ended" when={bot.data("tickets_ticket", { number: row.number }).closed_at}>
             <Section title="Closed" fact>
@@ -307,7 +293,7 @@ export default (
               <Text format="user">{bot.data("tickets_ticket", { number: row.number }).closed_by}</Text>
             </Section>
             <Section title="Took" fact>
-              <Text format="duration">{bot.data("tickets_ticket", { number: row.number }).took}</Text>
+              <Text>{bot.data("tickets_ticket", { number: row.number }).took_line}</Text>
             </Section>
             <Section title="Rating" fact when={bot.data("tickets_ticket", { number: row.number }).rating_line}>
               <Text>{bot.data("tickets_ticket", { number: row.number }).rating_line}</Text>
@@ -331,9 +317,41 @@ export default (
             <Text size="sm" tone="muted" when={bot.data("tickets_ticket", { number: row.number }).transcript_line}>{bot.data("tickets_ticket", { number: row.number }).transcript_line}</Text>
           </Section>
 
+          <Section title="What they wrote" when={bot.data("tickets_ticket", { number: row.number }).wrote}>
+            <Text size="sm" tone="muted" when={bot.data("tickets_ticket", { number: row.number }).heading}>{bot.data("tickets_ticket", { number: row.number }).heading}</Text>
+            <List of={bot.data("tickets_ticket", { number: row.number }).answers} when={bot.data("tickets_ticket", { number: row.number }).answers}>
+              {(answer) => (
+                <Section title={answer.label}>
+                  <Text>{answer.value}</Text>
+                </Section>
+              )}
+            </List>
+            <List of={bot.data("tickets_ticket", { number: row.number }).lines} when={bot.data("tickets_ticket", { number: row.number }).lines}>
+              {(line) => <Text>{line.text}</Text>}
+            </List>
+            <Text size="sm" tone="muted" when={bot.data("tickets_ticket", { number: row.number }).files_line}>{bot.data("tickets_ticket", { number: row.number }).files_line}</Text>
+          </Section>
+
+          <Section title="Notes for staff">
+            <Text size="sm" tone="muted" when={bot.data("tickets_ticket", { number: row.number }).notes_line}>{bot.data("tickets_ticket", { number: row.number }).notes_line}</Text>
+            <List of={bot.data("tickets_ticket", { number: row.number }).notes} empty="No notes. The member never sees notes.">
+              {(note) => (
+                <Section>
+                  <Person name={note.name} avatar={note.avatar} time={note.at} />
+                  <Text>{note.text}</Text>
+                </Section>
+              )}
+            </List>
+            <Button action={bot.method("tickets_act")} args={{ action: "note", number: row.number }} label="Add a note"
+              when={bot.data("tickets_ticket", { number: row.number }).can_note} confirm="The member never sees notes." submit="Save note">
+              <Text title>Note on ticket {row.ref}</Text>
+              <Field name="note" label="Your note" type="text" multiline max={1000} required />
+            </Button>
+          </Section>
+
           <Section title="Messages" fold>
             <Text size="sm" tone="muted">{bot.data("tickets_ticket", { number: row.number, part: "messages" }).messages_line}</Text>
-            <List of={bot.data("tickets_ticket", { number: row.number, part: "messages" }).messages}>
+            <List of={bot.data("tickets_ticket", { number: row.number, part: "messages" }).messages} when={bot.data("tickets_ticket", { number: row.number, part: "messages" }).messages}>
               {(message) => (
                 <Section>
                   <Person name={message.name} avatar={message.avatar} time={message.at} detail={message.detail} />
@@ -351,8 +369,9 @@ export default (
                   <Text format="user">{person.user_id}</Text>
                   <Text size="sm" tone="muted">{person.role_line}</Text>
                   <Button action={bot.method("tickets_act")} args={{ action: "remove", number: person.number, member: person.member }}
-                    label="Remove from ticket" when={person.can_remove} confirm="They can't see the ticket any more. It says so in the ticket.">
-                    <Text title>Remove them from ticket {person.ref}?</Text>
+                    label="Remove from ticket" tone="danger" when={person.can_remove} confirm="They can't see the ticket any more. It says so in the ticket." submit="Remove">
+                    <Text title>Remove this person from ticket {person.ref}?</Text>
+                    <Text format="user">{person.user_id}</Text>
                   </Button>
                 </Section>
               )}
@@ -378,37 +397,37 @@ export default (
           </Section>
 
           <Text tone="muted" when={bot.data("tickets_ticket", { number: row.number }).missing_line}>{bot.data("tickets_ticket", { number: row.number }).missing_line}</Text>
-          <Button action={bot.method("tickets_act")} args={{ action: "join", number: row.number }} label="Join ticket"
+          <Button action={bot.method("tickets_act")} args={{ action: "join", number: row.number }} label="Join"
             when={bot.data("tickets_ticket", { number: row.number }).can_join} />
-          <Button action={bot.method("tickets_act")} args={{ action: "claim", number: row.number }} label="Claim ticket"
+          <Button action={bot.method("tickets_act")} args={{ action: "claim", number: row.number }} label="Claim"
             when={bot.data("tickets_ticket", { number: row.number }).can_claim} />
           <Button action={bot.method("tickets_act")} args={{ action: "take", number: row.number }} label="Take it over"
             when={bot.data("tickets_ticket", { number: row.number }).can_take} confirm="You'll have it instead." submit="Take it over">
             <Text title>Take over ticket {row.ref}?</Text>
             <Text>{bot.data("tickets_ticket", { number: row.number }).take_line}</Text>
           </Button>
-          <Button action={bot.method("tickets_act")} args={{ action: "unclaim", number: row.number }} label="Unclaim ticket"
+          <Button action={bot.method("tickets_act")} args={{ action: "unclaim", number: row.number }} label="Unclaim"
             when={bot.data("tickets_ticket", { number: row.number }).can_unclaim} />
-          <Button action={bot.method("tickets_act")} args={{ action: "priority", number: row.number }} label="Change priority"
+          <Button action={bot.method("tickets_act")} args={{ action: "priority", number: row.number }} label="Priority"
             when={bot.data("tickets_ticket", { number: row.number }).can_priority} confirm="Reminders follow the priority." submit="Save">
             <Text title>Priority of ticket {row.ref}</Text>
             <Field name="priority" label="Priority" type="select" default={bot.data("tickets_ticket", { number: row.number }).priority}
               choices={[{ label: "Low", value: 0 }, { label: "Normal", value: 1 }, { label: "High", value: 2 }, { label: "Urgent", value: 3 }]} />
           </Button>
-          <Button action={bot.method("tickets_act")} args={{ action: "move", number: row.number }} label="Move to another type"
+          <Button action={bot.method("tickets_act")} args={{ action: "move", number: row.number }} label="Move"
             when={bot.data("tickets_ticket", { number: row.number }).can_move} confirm="That type's team takes it over and is pinged." submit="Move it">
             <Text title>Move ticket {row.ref}?</Text>
             <Field name="to" label="Move it to" type="select" choices={bot.data("tickets_ticket", { number: row.number }).move_choices} required />
           </Button>
-          <Button action={bot.method("tickets_act")} args={{ action: "close", number: row.number }} label="Close ticket" tone="danger"
+          <Button action={bot.method("tickets_act")} args={{ action: "close", number: row.number }} label="Close" tone="danger"
             when={bot.data("tickets_ticket", { number: row.number }).can_close} confirm="Everyone in the ticket sees the reason." submit="Close it">
             <Text title>Close ticket {row.ref}?</Text>
             <Text>{bot.data("tickets_ticket", { number: row.number }).close_line}</Text>
             <Field name="how" label="When" type="select" default="now" choices={bot.data("tickets_ticket", { number: row.number }).close_choices} />
-            <Field name="reason" label="Reason (they'll see it)" type="text" max={200} />
+            <Field name="reason" label="Reason" type="text" max={200} />
           </Button>
-          <Button action={bot.method("tickets_act")} args={{ action: "reopen", number: row.number }} label="Reopen ticket"
-            when={bot.data("tickets_ticket", { number: row.number }).can_reopen} confirm="It waits on staff again." submit="Reopen it">
+          <Button action={bot.method("tickets_act")} args={{ action: "reopen", number: row.number }} label="Reopen"
+            when={bot.data("tickets_ticket", { number: row.number }).can_reopen} confirm="It waits on staff again, and they're told." submit="Reopen it">
             <Text title>Reopen ticket {row.ref}?</Text>
             <Text>{bot.data("tickets_ticket", { number: row.number }).reopen_line}</Text>
           </Button>

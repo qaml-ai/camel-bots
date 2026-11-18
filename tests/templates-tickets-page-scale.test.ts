@@ -286,13 +286,13 @@ test("period counts include all tickets and sampled durations and staff use each
     assert.equal(got.days.length, 30);
     const top = await fetch(guild, "overview", { part: "top" });
     assert.deepEqual(
-      [top.waiting, top.unclaimed, top.mine],
-      ["staff", "unclaimed", "mine"].map((show) => expected(ours, { view: "open", show }, guild, now).length),
+      [top.waiting, top.unclaimed],
+      ["staff", "unclaimed"].map((show) => expected(ours, { view: "open", show }, guild, now).length),
     );
-    const setup = await fetch(guild, "overview", { part: "setup" });
+    // Stats' Open now, by type: every type of the bot in its order, with the queue's own Waiting on staff and Unclaimed.
     assert.deepEqual(
-      setup.types.map((s: Args) => s.open),
-      TICKET_TYPES.map((t) => ours.filter((r) => r.type === t.id && r.status === "open").length),
+      got.by_type.slice(0, TICKET_TYPES.length).map((s: Args) => [s.id, s.open, s.waiting, s.unclaimed]),
+      TICKET_TYPES.map((t) => [t.id, ...["all", "staff", "unclaimed"].map((show) => expected(ours, { view: "open", show, type: t.id }, guild, now).length)]),
     );
   }
 });
