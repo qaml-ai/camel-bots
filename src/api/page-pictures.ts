@@ -30,7 +30,7 @@ export async function scanPicture(bytes: Uint8Array, scanner = new PictureScanne
   if (result.status === "refused") throw Object.assign(new ApiError(400, "picture_refused", PICTURE_WORDS.refused), {
     moderation_id: result.moderation.id, moderation_sexual: result.moderation.category_scores.sexual,
   });
-  if (result.status !== "ok") throw Object.assign(new ApiError(503, "picture_check_unavailable", PICTURE_WORDS.scan), {
+  if (result.status === "unavailable") throw Object.assign(new ApiError(503, "picture_check_unavailable", PICTURE_WORDS.scan), {
     reason: result.timeoutMs === undefined ? "picture_check_unavailable" : "picture_scan_timeout",
     moderation_id: null, moderation_sexual: null,
   });
