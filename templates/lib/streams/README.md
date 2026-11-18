@@ -217,9 +217,8 @@ Data (read-only; a field that doesn't apply is left out, never null):
 
 Methods (all `needs` Manage Server; done words in `{ done }`, refusals in `PAGE`'s words):
 
-- `streams_add`: `links`, `streams_where`, `streams_ping`. The card's Add channels (`addMany` in setup.ts); the
-  channel must be a text or announcement channel of this server and the role one of its roles (not @everyone, not a
-  bot's), read from Discord. Nothing added is refused with each line's reason, as the card says them.
+- `streams_add`: `links`, `streams_where`, `streams_ping`. The card's Add channels (`addMany` in setup.ts). Nothing
+  added is refused with each line's reason, as the card says them.
 - `streams_edit`: `id`, `streams_where`, `streams_ping`, `message`. New, with no card: one channel's own place, ping
   role and message (300 characters; `{ping} {name} {platform} {title} {game}`, or for YouTube `{title} {url}`). A field
   left out is cleared (the alerts channel, the server's ping role, the server's message). Not on a member's channel.
@@ -227,15 +226,19 @@ Methods (all `needs` Manage Server; done words in `{ done }`, refusals in `PAGE`
 - `streams_run`: `action` test (the card's Test alert, 10 seconds apart a person) or make_role (Make a ping role;
   refused while the role it made is still in the server, which the card would make twice).
 - `streams_settings`: `part` (alerts, members) and that form's fields. What /settings does: each value checked as
-  /settings checks it (`core.checkSetting`), a changed channel or role as this server's (`core.checkSettingIn`) and
-  for its kind (a text or announcement channel; not @everyone or a bot's role), `core.setSetting` for each
-  one that changed, then `onSettingsChanged` (the module's `settingsChanged`). An emptied text is its default, an
-  emptied channel or role none. The members' four stay as they are while Members link their own is off.
+  /settings checks it (`core.checkSetting`), `core.setSetting` for each one that changed, then `onSettingsChanged` (the
+  module's `settingsChanged`). An emptied text is its default, an emptied channel or role none. The members' four stay
+  as they are while Members link their own is off.
+
+Every channel and role a method takes is a picker Field's (each channel picker with its setting's `channelTypes`, text
+or announcement), and camel checks picker values on every call before the method runs: this server's, of those kinds.
+So the methods read nothing from Discord about them and refuse only a role that is @everyone (rulings, A). The tests'
+rig calls methods directly and doesn't run that check: another server's channel or role is refused by the platform,
+not the module.
 
 Picker, duration and other checked field names start with `streams_` (one type per field name across a bot's pages).
 With `NOTIFY_ME` off the bot asks for no Manage Roles and the page still works (core 6 reads the presser's own
-permissions with no flag); the role checks against Discord are then skipped and the page's own picker check stands, and
-Make a ping role says to pick a Ping role instead.
+permissions with no flag), and Make a ping role says to pick a Ping role instead.
 
 Safe to change: the page's layout and fixed words (keep each true for every row it shows on), which tabs show,
 page sizes, and the words in `PAGE`. Not safe to change, as bots keep old copies of the page: a released handler's name,

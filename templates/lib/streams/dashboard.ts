@@ -1,5 +1,5 @@
 // The dashboard reads only this server's rows. Its actions share the setup card's plain functions.
-import type { ChannelInfo, Ctx, GuildRole, JsonSchema } from "camel-bots";
+import type { Ctx, JsonSchema } from "camel-bots";
 import { fitText, roleMention, type ModuleUi, type PageCaller } from "../core/index.ts";
 import { LIMITS, MEMBERS_START_ON, NOTIFY_ME, PING_EVERYONE, TWITCH } from "./config.ts";
 import { SETTINGS, type StreamsCore, type StreamsSettings } from "./settings.ts";
@@ -260,33 +260,17 @@ async function preview(args: Args, who: PageCaller, ctx: Ctx, core: StreamsCore)
 }
 const ping = (role: string | null) => role ? roleMention(role) : PING_EVERYONE ? "@everyone" : "";
 
-/** Pickers are checked once per kind, only for the values this action changes. */
-async function checkPicks(ctx: Ctx, who: PageCaller, channelIds: string[], roleIds: string[]) {
-  const guild = who.guild.id;
-  let channels: ChannelInfo[] = [], roles: GuildRole[] = [];
-  if (channelIds.length) {
-    try { channels = await ctx.discord.listChannels(guild); } catch { who.refuse(PAGE.checkLater); }
-    if (channelIds.some(id => !channels.some(channel => channel.id === id && ["text", "announcement"].includes(channel.type)))) who.refuse(PAGE.pickChannel);
-  }
-  if (roleIds.includes(guild)) who.refuse(PAGE.pickRole);
-  if (roleIds.length && NOTIFY_ME) {
-    try { roles = await ctx.discord.listRoles(guild); } catch { who.refuse(PAGE.checkLater); }
-    if (roleIds.some(id => !roles.some(role => role.id === id && !role.managed))) who.refuse(PAGE.pickRole);
-  }
-  return { channels, roles };
-}
+// Channels and roles come from the page's picker Fields, which camel checks on every call before a method runs (this
+// server's, of the Field's channelTypes): a method checks only what a picker can't say, that a role isn't @everyone.
 async function add(args: Args, who: PageCaller, ctx: Ctx, core: StreamsCore) {
   if (typeof args.links !== "string" || args.links.length > 1_500) who.refuse(PAGE.reload);
   const links = args.links.split("\n").map(line => line.trim()).filter(Boolean);
   if (!links.length) who.refuse(PAGE.noLinks);
   const where = snowflake(args.streams_where, who) ?? null, role = snowflake(args.streams_ping, who) ?? null;
-  const { channels, roles } = await checkPicks(ctx, who, where ? [where] : [], role ? [role] : []);
-  const settings = await core.settings(who.guild.id), roleName = (id: string) => roles.find(role => role.id === id)?.name;
-  const result = await addMany(ctx, core, { guild: who.guild.id, user: who.user.id, links, where, ping: role, here: null, roleName });
-  const words = plain(result.text, id => {
-    const channel = channels.find(channel => channel.id === id);
-    return channel ? `#${outside(channel.name, 60)}` : id === settings.channel ? "the alerts channel" : "the channel you picked";
-  }, id => roleName(id) ? `@${outside(roleName(id), 60)}` : "the role you picked");
+  if (role === who.guild.id) who.refuse(PAGE.pickRole);
+  const settings = await core.settings(who.guild.id);
+  const result = await addMany(ctx, core, { guild: who.guild.id, user: who.user.id, links, where, ping: role, here: null });
+  const words = plain(result.text, id => (id === settings.channel ? "the alerts channel" : "the channel you picked"));
   if (!result.saved) who.refuse(words || PAGE.noLinks);
   return { done: words };
 }
@@ -295,11 +279,9 @@ async function edit(args: Args, who: PageCaller, ctx: Ctx, core: StreamsCore) {
   if (!row || row.state === "blocked") who.refuse(PAGE.notListed);
   if (row.source === "member") who.refuse(PAGE.memberRow);
   const channel = snowflake(args.streams_where, who) ?? null, role = snowflake(args.streams_ping, who) ?? null, message = messageArg(args.message, who);
-  const { roles } = await checkPicks(ctx, who, channel && channel !== row.post_channel ? [channel] : [], role && role !== row.ping_role ? [role] : []);
+  if (role === who.guild.id) who.refuse(PAGE.pickRole);
   await saveRow(ctx, { ...row, post_channel: channel, ping_role: role, message });
-  const picked = roles.find(found => found.id === role);
-  return { done: [PAGE.savedChannel(plain(outside(row.name || row.key, 60))),
-    picked && !picked.mentionable ? PAGE.notMentionable(plain(outside(picked.name, 60))) : ""].filter(Boolean).join(" ") };
+  return { done: PAGE.savedChannel(plain(outside(row.name || row.key, 60))) };
 }
 async function remove(args: Args, who: PageCaller, ctx: Ctx, core: StreamsCore) {
   const id = idArg(args.id, who), text = await removeChannel(ctx, core, who.guild.id, rowId(id));
@@ -344,16 +326,8 @@ async function settings(args: Args, who: PageCaller, ctx: Ctx, core: StreamsCore
     if (!checked.ok) who.refuse(plain(checked.words) || PAGE.settingBad(setting.label));
     if (JSON.stringify(checked.value) !== JSON.stringify(current[key])) { values[key] = checked.value; changed.push(key); }
   }
-  // A changed channel or role is this server's (core.checkSettingIn: a channel the bot can see, of the setting's kinds),
-  // and a role isn't @everyone or a bot's (ours, as Add channels checks a ping role).
-  for (const key of changed) {
-    if ((SETTINGS[key].kind !== "channel" && SETTINGS[key].kind !== "role") || values[key] === null) continue;
-    if (values[key] === guild) who.refuse(PAGE.pickRole);
-    const found = await core.checkSettingIn(guild, key, values[key]);
-    if (!found.ok) who.refuse(plain(found.words) || PAGE.settingBad(SETTINGS[key].label));
-  }
-  await checkPicks(ctx, who, [], changed.filter(key => SETTINGS[key].kind === "role" && values[key] !== null)
-    .map(key => snowflake(values[key], who) ?? who.refuse(PAGE.reload)));
+  // Every channel and role here is a picker Field's, which camel checks before the method runs; a role isn't @everyone.
+  if (changed.some(key => SETTINGS[key].kind === "role" && values[key] === guild)) who.refuse(PAGE.pickRole);
   for (const key of changed) {
     try { await core.setSetting(guild, key, values[key] as StreamsSettings[SettingKey]); }
     catch { who.refuse(PAGE.settingBad(SETTINGS[key].label)); }

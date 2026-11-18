@@ -6,7 +6,7 @@ import { RecordingDiscordHost } from "../src/app/preview.ts";
 import { SETTINGS } from "../templates/lib/streams/settings.ts";
 import { logPrefix, LOG_KEEP, type LogEntry } from "../templates/lib/streams/history.ts";
 import {
-  addChannels, addRow, ALERTS, call, DAY, HOUR, IDS, kv, logEntry, logRows, logs, MEMBERS, ok, OTHER_ALERTS, OTHER_MEMBERS, OTHER_PING, PAGE,
+  addChannels, addRow, ALERTS, call, DAY, HOUR, IDS, kv, logEntry, logRows, logs, MEMBERS, ok, PAGE,
   pageBot, PING, pool, problems, putKv, QUIET, read, refused, rowFor, rows, seedServer, sent, sends, setStreams,
   setup, skip, streamsSettings, sweep, TemplateRig, UC, YT, YT_SHORTS, type Args, type Run,
 } from "./templates-streams-page-rig.ts";
@@ -76,7 +76,8 @@ test("Add channels accepts names, links and YouTube ids exactly as the card does
     { links: ["sam_plays"], done: "Following Sam Plays on Twitch. I'll post in the alerts channel when they go live." },
     { links: ["https://www.twitch.tv/kimcooks"], done: "Following Kim Cooks on Twitch. I'll post in the alerts channel when they go live." },
     { links: [UC], done: "Following Pixel Workshop on YouTube. New videos go to the alerts channel, usually within 15 minutes." },
-    { links: ["sam_plays"], where: IDS.general, ping: PING, done: "Following Sam Plays on Twitch. I'll post in #general when they go live. Their alerts ping @Moderator." },
+    // The page names no picked channel or role in its words: it reads neither from Discord (ruling A).
+    { links: ["sam_plays"], where: IDS.general, ping: PING, done: "Following Sam Plays on Twitch. I'll post in the channel you picked when they go live. Their alerts ping the role you picked." },
   ]) {
     const result = await twins(() => {}, async ({ rig }) => { const { id } = await setup(rig); return addChannels(rig, example.links, { ...example, messageId: id }); },
       ({ rig }) => method(rig, "add", { links: example.links.join("\n"), ...(example.where ? { streams_where: example.where, streams_ping: example.ping } : {}) }));
@@ -219,42 +220,24 @@ test("Settings resets empty and whitespace messages, clears emptied channels and
   assert.equal(streamsSettings(bot.rig).memberRole, null);
 });
 
-test("Settings validates a channel's value and kind and rejects everyone and managed roles before saving", options, async t => {
-  const bot = await start(); await base(bot);
-  await no(bot.rig, "settings", { part: "alerts", streams_channel: "abc" }, "Alerts channel takes a channel, or none.");
-  const channels = RecordingDiscordHost.prototype.listChannels;
-  t.mock.method(RecordingDiscordHost.prototype, "listChannels", async function(this: RecordingDiscordHost, guild: string | null) {
-    return (await channels.call(this, guild)).map(channel => channel.id === IDS.general ? { ...channel, type: "voice" as const } : channel);
-  });
-  setStreams(bot.rig, { channel: ALERTS });
-  // core.checkSettingIn's words: the server's own channels the bot can see, of the setting's kinds, and its roles.
-  const inServer = (label: string, what: string) => `${label} takes ${what}, or none.`;
-  const textChannel = "a channel of this server that the bot can see (text or announcement)";
-  await no(bot.rig, "settings", { part: "alerts", streams_channel: IDS.general }, inServer("Alerts channel", textChannel));
-  await no(bot.rig, "settings", { part: "alerts", streams_ping_role: IDS.guildA }, PAGE.pickRole);
-  const roles = RecordingDiscordHost.prototype.listRoles;
-  t.mock.method(RecordingDiscordHost.prototype, "listRoles", async function(this: RecordingDiscordHost, guild: string) {
-    return (await roles.call(this, guild)).map(role => role.id === QUIET ? { ...role, managed: true } : role);
-  });
-  await no(bot.rig, "settings", { part: "alerts", streams_ping_role: QUIET }, PAGE.pickRole);
-});
-
-test("another server's channel or role is refused by every method that takes one, and nothing is saved", options, async () => {
+// Ruling A: every channel and role these methods take is a picker Field's, which the page API checks on every call
+// before the method runs (this server's, of the Field's channelTypes). The rig calls the methods directly and doesn't run
+// that check, so another server's channel or role in Settings, Add channels or Edit is refused by the platform, not the
+// module: these tests prove what the module itself still refuses.
+test("a channel or role the module can judge alone is refused by Settings, Add channels and Edit, and nothing is saved: an id that isn't one, and @everyone", options, async () => {
   const bot = await start(); await base(bot); const { rig } = bot;
   setStreams(rig, { channel: ALERTS, memberAdds: true, memberChannel: MEMBERS });
-  const inServer = (label: string, what: string) => `${label} takes ${what}, or none.`;
-  const textChannel = "a channel of this server that the bot can see (text or announcement)";
-  // OTHER_ALERTS and OTHER_MEMBERS are guild B's text channels; OTHER_PING is no role of guild A's.
-  await no(rig, "settings", { part: "alerts", streams_channel: OTHER_ALERTS }, inServer("Alerts channel", textChannel));
-  await no(rig, "settings", { part: "alerts", streams_channel: ALERTS, streams_ping_role: OTHER_PING }, inServer("Ping role", "a role of this server"));
-  await no(rig, "settings", { part: "members", memberAdds: true, streams_member_channel: OTHER_MEMBERS }, inServer("Members' alerts channel", textChannel));
-  await no(rig, "settings", { part: "members", memberAdds: true, streams_member_channel: MEMBERS, streams_member_role: OTHER_PING }, inServer("Who may link their own", "a role of this server"));
+  // core.checkSetting's words: a channel or role setting takes an id.
+  await no(rig, "settings", { part: "alerts", streams_channel: "abc" }, "Alerts channel takes a channel, or none.");
+  await no(rig, "settings", { part: "members", memberAdds: true, streams_member_channel: "abc" }, "Members' alerts channel takes a channel, or none.");
+  await no(rig, "settings", { part: "alerts", streams_channel: ALERTS, streams_ping_role: IDS.guildA }, PAGE.pickRole);
+  await no(rig, "settings", { part: "members", memberAdds: true, streams_member_channel: MEMBERS, streams_member_role: IDS.guildA }, PAGE.pickRole);
   bot.twitch.know("tess_tinkers", { name: "Tess Tinkers" });
-  await no(rig, "add", { links: "tess_tinkers", streams_where: OTHER_ALERTS }, PAGE.pickChannel);
-  await no(rig, "add", { links: "tess_tinkers", streams_ping: OTHER_PING }, PAGE.pickRole);
+  await no(rig, "add", { links: "tess_tinkers", streams_ping: IDS.guildA }, PAGE.pickRole);
   addRow(rig, { platform: "twitch", key: "sam_plays", name: "Sam Plays" });
-  await no(rig, "edit", { id: "twitch:sam_plays", streams_where: OTHER_ALERTS }, PAGE.pickChannel);
-  await no(rig, "edit", { id: "twitch:sam_plays", streams_ping: OTHER_PING }, PAGE.pickRole);
+  await no(rig, "edit", { id: "twitch:sam_plays", streams_ping: IDS.guildA }, PAGE.pickRole);
+  // None of them asks Discord about a picked channel or role.
+  assert.deepEqual(rig.runs.flatMap(run => run.calls.filter(call => ["listChannels", "listRoles", "getChannel", "getRole"].includes(call.method))), []);
 });
 
 test("Edit previews Kim's next real alert and saves its destination, role and line, with clear refusals for rows it cannot edit", options, async () => {
@@ -273,7 +256,7 @@ test("Edit previews Kim's next real alert and saves its destination, role and li
   const before = state(rig), tooLong = await method(rig, "edit", { id: seed.ids.kim, message: "x".repeat(301) });
   assert.equal(tooLong.outcome.reason, "request", "301 characters are rejected by the input schema before PAGE.messageLong");
   assert.deepEqual([tooLong.sql, tooLong.calls], [[], []]); assert.equal(state(rig), before);
-  await done(rig, "edit", { id: seed.ids.kim, streams_ping: QUIET }, `${PAGE.savedChannel("Kim Cooks")} ${PAGE.notMentionable("Member")}`);
+  await done(rig, "edit", { id: seed.ids.kim, streams_ping: QUIET }, PAGE.savedChannel("Kim Cooks"));
 });
 
 test("real live, ended, failed, held, renamed, gone, back and video events write the server's History", options, async () => {

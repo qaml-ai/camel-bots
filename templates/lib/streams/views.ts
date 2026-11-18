@@ -313,7 +313,6 @@ export const PAGE = {
   /** Done words. */
   saved: "Saved.",
   savedChannel: (name: string) => `Saved. The next alert for ${name} uses it.`,
-  notMentionable: (role: string) => `Bots can't ping @${role} yet. In Server Settings, Roles, ${role}, turn on Allow anyone to @mention this role.`,
   /** Test alert's done words: short, since the page cuts them at 200 characters (the notice box has the details). */
   tested: (members: boolean) => `Posted a test in the alerts channel${members ? " and the members' one" : ""}.`,
   testedRole: {
@@ -327,8 +326,7 @@ export const PAGE = {
   reload: "That didn't work. Reload the page and try again.",
   notListed: "That channel isn't on the list any more.",
   memberRow: "A member's channel can't be changed here. Remove it, or pick the Members' alerts channel in Settings.",
-  pickChannel: "Pick a text or announcement channel in this server.",
-  pickRole: "Pick a role in this server. It can't be @everyone or a bot's role.",
+  pickRole: "Pick a role in this server. It can't be @everyone.",
   noLinks: "Paste a Twitch or YouTube channel, one a line.",
   messageLong: "Keep the message to 300 characters.",
   testFailed: (why: string) => `The test didn't post. ${whyNot(why, "it")}`,
@@ -337,7 +335,6 @@ export const PAGE = {
   roleFailed: "The bot couldn't make the role. It needs Manage Roles.",
   noMakeRole: "Pick a Ping role in Settings.",
   settingBad: (label: string) => `${label} doesn't fit. Check it and try again.`,
-  checkLater: "Couldn't check that just now. Try again in a minute.",
   /** Add channels, while the server follows as many as it can. */
   full: "The list is full. Remove a channel to add another.",
   /** The line over the Members table: how members link theirs, or that they can't. */

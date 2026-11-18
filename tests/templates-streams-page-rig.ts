@@ -3,8 +3,6 @@
 import assert from "node:assert/strict";
 import { assembleTemplate, botTs } from "../src/templates/assemble.ts";
 import { jsonValueProblem } from "../src/shared/bot-ui.ts";
-import { RecordingDiscordHost } from "../src/app/preview.ts";
-import type { ChannelInfo } from "../src/types.ts";
 import { logEvent, logPrefix, type LogEntry } from "../templates/lib/streams/history.ts";
 import { IDS, TemplateRig, type PageAs, type PagePerson } from "./template-harness.ts";
 import { addRow, ALERTS, DAY, FakeFeeds, FakeTwitch, HOUR, MEMBERS, ok, PING, pool, QUIET, setStreams, UC, type Row } from "./templates-streams-rig.ts";
@@ -20,22 +18,8 @@ export const OTHER_PING = "400000000000000003";
 export const DATA: Array<[string, Args]> = [["overview", {}], ["channels", { scope: "server" }],
   ["channels", { scope: "members" }], ["history", {}], ["preview", { part: "alerts" }]];
 
-/**
- * The text channels these tests post in. The harness's test server lists none of its own (its `server.state` has no
- * channels), and the page's methods check a picked channel against the server's list, as the live server's would
- * hold it: so listChannels names these too, each in its own server, once, for every rig made after this file loads.
- */
+/** The text channels these tests post in, by name: the replay seed's names for the mock's channel pickers and pills. */
 export const TEXT_CHANNELS: Readonly<Record<string, string>> = { [IDS.general]: "general", [ALERTS]: "stream-alerts", [MEMBERS]: "member-streams" };
-export const OTHER_TEXT_CHANNELS: Readonly<Record<string, string>> = { [OTHER_ALERTS]: "b-alerts", [OTHER_MEMBERS]: "b-members" };
-const listed = RecordingDiscordHost.prototype.listChannels;
-RecordingDiscordHost.prototype.listChannels = async function (this: RecordingDiscordHost, guild: string | null) {
-  const found = await listed.call(this, guild);
-  const own = guild === IDS.guildB ? OTHER_TEXT_CHANNELS : TEXT_CHANNELS;
-  const more = Object.entries(own).filter(([id]) => !found.some(channel => channel.id === id)).map(([id, name], i): ChannelInfo => ({
-    id, guild: guild ?? IDS.guildA, name, type: "text", topic: null, category: null, slowmode: 0, nsfw: false, position: found.length + i, overwrites: [],
-  }));
-  return [...found, ...more];
-};
 
 export async function pageBot(storage: "server" | "bot" = "server") {
   const { files, modules } = await assembleTemplate(["streams"]);
