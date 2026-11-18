@@ -14,7 +14,7 @@
 //
 // The test server names no channels, so a channel's view is answered here: memberPermissions(guild, user, channel)
 // is the server's answer, without View Channel for whom HIDDEN names. The harness's `inServer` overrides it (a
-// PAGE_PEOPLE person): give that person "view" to see the lists.
+// PAGE_PEOPLE person): give that person "view" to see the lists. listChannels lists the seed's channels too.
 import { RecordingDiscordHost } from "../src/app/preview.ts";
 import { IDS, type Run, type TemplateRig } from "./template-harness.ts";
 
@@ -54,6 +54,17 @@ host.memberPermissions = async function (this: unknown, ...args: unknown[]) {
   // The host's own checks (the page caller, the manifest), and its answer for the server.
   const held = (await serverPermissions.call(this, guild, user, null)) as string[];
   return channel && HIDDEN.get(channel)?.has(user) ? held.filter(permission => permission !== "view") : held;
+};
+
+// The seed's channels are the server's text channels too (as listChannels lists them), so a page's settings save can
+// check a channel is this server's (core.checkSettingIn).
+const serverChannels = host.listChannels!;
+host.listChannels = async function (this: unknown, ...args: unknown[]) {
+  const listed = (await serverChannels.apply(this, args)) as Array<{ id: string }>;
+  const ours = Object.entries(CHANNEL_NAMES).filter(([id]) => !listed.some(channel => channel.id === id)).map(([id, name], at) => ({
+    id, guild: String(args[0]), name, type: "text", topic: null, category: null, slowmode: 0, nsfw: false, position: 100 + at, overwrites: [],
+  }));
+  return [...listed, ...ours];
 };
 
 /** The staff room, hidden from everyone but Ada (the owner) and Dee (PAGE_PEOPLE's staff). */

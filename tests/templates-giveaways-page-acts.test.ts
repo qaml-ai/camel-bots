@@ -11,7 +11,7 @@ import { assembleTemplate } from "../src/templates/assemble.ts";
 import { PAGE } from "../templates/lib/giveaways/config.ts";
 import { SETTINGS } from "../templates/lib/giveaways/settings.ts";
 import type { Giveaway, Winner } from "../templates/lib/giveaways/store.ts";
-import { components, TemplateRig, textOf, type PageAs, type Run } from "./template-harness.ts";
+import { components, IDS, TemplateRig, textOf, type PageAs, type Run } from "./template-harness.ts";
 import { ADA, BO, CY, CHANNELS, DAY, GUILD, P, ROLES, fireUntil, seed, setSettings, type Person } from "./templates-giveaways-page-seed.ts";
 
 const skip = !existsSync(v8ExecBinary()) && !process.env.CI && "v8-exec is not built (npm run build:v8-exec)";
@@ -338,6 +338,30 @@ test("Settings refuses an invalid bonus or a hidden role without writing and res
     assert.deepEqual(settings(page), expected);
     assert.deepEqual(settings(card), expected);
   }
+});
+
+test("Settings saves a channel or role only when it is this server's, of the setting's kinds, and reads the server only for one that changes", options, async t => {
+  const page = (await busyServer(t)).rig;
+  const before = settings(page);
+  const kept = { giveaways_channel: CHANNELS.giveaways, giveaways_log_channel: CHANNELS.log, giveaways_blocked_roles: [ROLES.muted], giveaways_bonus_roles: [ROLES.booster] };
+  // The same channels and roles as saved: nothing to check, so no read of the server.
+  const same = await save(page, kept);
+  done(same, "Nothing changed.");
+  assert.deepEqual(same.calls.filter(call => call.method === "listChannels" || call.method === "listRoles"), []);
+  // Another server's channel, a voice channel, and a role that isn't the server's: each refused with /settings' words.
+  for (const [change, words] of [
+    [{ giveaways_channel: IDS.otherGeneral }, "Giveaway channel: a channel of this server that the bot can see (text or announcement), or none."],
+    [{ giveaways_log_channel: IDS.lounge }, "Staff log: a channel of this server that the bot can see (text), or none."],
+    [{ giveaways_bonus_roles: ["400000000000000099"] }, "Roles with extra entries: up to 10 roles of this server."],
+  ] as const) {
+    refused(await save(page, { ...kept, ...change }), words);
+    assert.deepEqual(settings(page), before);
+  }
+  // A channel of this server that changes: one read of its channels, then saved.
+  const moved = await save(page, { ...kept, giveaways_channel: CHANNELS.events });
+  done(moved, "Saved: Giveaway channel.");
+  assert.equal(moved.calls.filter(call => call.method === "listChannels").length, 1);
+  assert.deepEqual(settings(page), { ...before, channel: CHANNELS.events });
 });
 
 /** A fresh two-person draw makes every DM, announcement, log and claim in this rig belong to this giveaway. */

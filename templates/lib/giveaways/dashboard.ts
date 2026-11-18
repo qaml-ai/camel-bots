@@ -9,7 +9,7 @@
 // need come from core's member read at the page's door, which core shares. Manage Server reads `admin` and `preview`
 // and runs `run` and `settings`.
 import type { Ctx, JsonSchema } from "camel-bots";
-import { errorText, fitText, plural, type ModuleUi, type PageCaller } from "../core/index.ts";
+import { errorText, fitText, isBusy, plural, type ModuleUi, type PageCaller } from "../core/index.ts";
 import {
   ENTRIES_KEPT_MS, GIVEAWAYS_DM, LATE_NOTE_MS, LEVEL_RULE, MAX_ABOUT, MAX_DURATION, MAX_PRIZE, MAX_RUNNING, MAX_TRIES, MAX_WINNERS, MIN_DURATION,
   NEW_ACCOUNT_WARN_MS, NEW_MEMBER_WARN_MS, PAGE, ROLE_PINGS, TEXT,
@@ -586,9 +586,21 @@ async function saveSettings(args: Args, who: PageCaller, ctx: Ctx, core: Giveawa
       else if (key === "message") value = SETTINGS.message.default;
       else continue;
     } else if (key === "message" && typeof value === "string" && !value.trim()) value = SETTINGS.message.default;
-    const checked = core.checkSetting(key, value);
+    let checked = core.checkSetting(key, value);
     if (!checked.ok) return who.refuse(checked.words);
-    if (JSON.stringify(checked.value) !== JSON.stringify(now[key])) changes.push([key, checked.value]);
+    if (JSON.stringify(checked.value) === JSON.stringify(now[key])) continue;
+    // A channel or role that changes must be this server's, of the setting's kinds, as /settings' pickers offer (one
+    // read of its channels or roles each; a setting left as it is costs none).
+    if (kind === "channel" || kind === "role" || kind === "roles") {
+      try {
+        checked = await core.checkSettingIn(guild, key, value);
+      } catch (error) {
+        if (isBusy(error)) return who.refuse(PAGE.postProblem.busy!);
+        throw error;
+      }
+      if (!checked.ok) return who.refuse(checked.words);
+    }
+    changes.push([key, checked.value]);
   }
   for (const [key, value] of changes) await core.setSetting(guild, key, value as never);
   return { done: changes.length ? PAGE.saved(changes.map(([key]) => SETTINGS[key].label)) : PAGE.nothingChanged };

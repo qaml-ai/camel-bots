@@ -19,7 +19,7 @@ const seed: ReplaySeed = {
     await seedServer(rig);
     return {
       extra: [
-        { name: "giveaways_board", args: { view: "ended", page: 1, limit: 10, q: "nitro" } },
+        { name: "giveaways_board", args: { view: "ended", page: 1, limit: 10, q: "steam" } },
         { name: "giveaways_admin", args: { view: "list", show: "all", page: 1, limit: 10, q: "steam" } },
         { name: "giveaways_preview", args: { action: "start", prize: "Discord Nitro, 3 months", about: "For the server's **2,000th** member.", winners: 3, giveaways_runs_for: 3 * DAY, giveaways_post_channel: CHANNELS.giveaways } },
       ],

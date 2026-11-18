@@ -99,7 +99,8 @@ Discord reads, per call: Running and Results up to 10 each (one per channel), Yo
 member's Join costs one read in all when it is refused on a free check (gone, cancelled, ended, being drawn, already
 in, account too new: the gate's own member read, which core shares), and two when it gets further (that read, then
 their view of the giveaway's channel; the rules use the member core already read). Leave and Claim make only the
-gate's read. Start makes one more (the presser's permissions in the picked channel).
+gate's read. Start makes one more (the presser's permissions in the picked channel), and a settings save one for each
+channel or role setting it changes (`core.checkSettingIn`).
 
 Camel's app (`docs/operations/camel-app-rules.md`). With `GIVEAWAYS_DM` on, a winner's DM goes only to someone who
 used the bot in the last 7 days. A press in Discord counts (Join on the post, Claim); a Join on this page doesn't, and
@@ -150,8 +151,9 @@ refusal is `who.refuse` with `PAGE` words; done answers `{ done }`):
   Cancel giveaway (`cancelNow`, which keeps who cancelled in `ended_by`).
 - `giveaways_settings` (`needs: ["manageServer"]`): the fields `giveaways_channel giveaways_log_channel
   giveaways_ping_role giveaways_account_age giveaways_member_age giveaways_blocked_roles giveaways_bonus_roles
-  bonus_entries giveaways_claim_time message`, all optional. What /settings does: `core.checkSetting` for each, then
-  `core.setSetting` for each that changed. A channel picker left empty clears it (the form always holds both); an
+  bonus_entries giveaways_claim_time message`, all optional. What /settings does: `core.checkSetting` for each, and
+  for a channel or role that changes `core.checkSettingIn` (it must be this server's, of the setting's kinds: one read
+  of the server's channels or roles each), then `core.setSetting` for each that changed. A channel picker left empty clears it (the form always holds both); an
   empty Winner message is the default. Giveaways has no `settingsChanged`. Ping a role is refused while `ROLE_PINGS`
   is off.
 
