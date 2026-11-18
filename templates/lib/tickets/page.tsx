@@ -93,6 +93,7 @@ export default (
             {(problem) => (
               <Section>
                 <Text tone="warning">{problem.text}</Text>
+                <Text format="channel" when={problem.channel}>{problem.channel}</Text>
                 <Text size="sm" tone="muted" format="relative">{problem.at}</Text>
               </Section>
             )}

@@ -145,7 +145,9 @@ async function overview(args: Args, who: PageCaller, ctx: Ctx, core: TicketsCore
   }
   const posted = await listPanels(ctx, guild);
   // The module's problems as /settings shows them at the top of its page (core's plain words).
-  const problems = (await core.problems(guild)).map(problem => ({ id: problem.purpose, text: words(problem.text, 300), at: problem.at }));
+  // A problem about a channel says "the channel" and carries its id (core-helpers' newer core), shown as a mention.
+  const problems = (await core.problems(guild)).map((problem: { purpose: string; text: string; at: number; channel?: string }) =>
+    ({ id: problem.purpose, text: words(problem.text, 300), at: problem.at, ...(problem.channel ? { channel: problem.channel } : {}) }));
   return { problems, staffRoles: s.staffRoles, where: s.where, maxOpen: s.maxOpen, ai: s.ai, remindStaff: s.remindStaff, quietClose: s.quietClose, deleteAfter: s.deleteAfter,
     ratings: s.ratings, transcripts: s.transcripts, role_pings: ROLE_PINGS, faq_here: !helpdesk, can_ping: types.length > 0, pinged,
     ...Object.fromEntries((["logChannel", "transcriptChannel", "category", "blockedRole", "pingRole", "faqChannel"] as const).filter(key => s[key] !== null).map(key => [key, s[key]])),
@@ -419,6 +421,18 @@ const SETTING_FORMS = {
 /** Shown only while tickets are private channels: the server drops them from a form that hides them. */
 const CHANNEL_ONLY: readonly SettingKey[] = ["category", "deleteAfter"];
 
+type Check = { ok: true; value: unknown } | { ok: false; words: string };
+/**
+ * One value checked as /settings checks it: a channel or role setting also as being in this server
+ * (core.checkSettingIn, in core-helpers' newer core; until this branch is on it, core.checkSetting's shape check).
+ */
+async function checkValue(core: TicketsCore, guild: string, key: SettingKey, value: unknown): Promise<Check> {
+  const kind = SETTINGS[key].kind;
+  const checkIn = (core as unknown as { checkSettingIn?: (guild: string, key: string, value: unknown) => Promise<Check> }).checkSettingIn;
+  if ((kind === "channel" || kind === "role" || kind === "roles") && typeof checkIn === "function") return checkIn.call(core, guild, key, value);
+  return core.checkSetting(key, value);
+}
+
 /**
  * Save settings as /settings does: each value checked by core.checkSetting (its words when one doesn't fit, and nothing
  * saved), the module's hidden settings refused, then core.setSetting for each that changed and the module's own
@@ -428,7 +442,7 @@ async function saveSettings(who: PageCaller, ctx: Ctx, core: TicketsCore, values
   const guild = who.guild.id, unused = hidden(guild, ctx, core), current = await core.settings(guild), checked: Array<[SettingKey, unknown]> = [];
   for (const [key, value] of Object.entries(values) as Array<[SettingKey, unknown]>) {
     if (unused.includes(key)) who.refuse(PAGE.refusal.hidden);
-    const check = core.checkSetting(key, value);
+    const check = await pageBusy(who, checkValue(core, guild, key, value));
     if (!check.ok) who.refuse(check.words);
     checked.push([key, check.value]);
   }
@@ -522,7 +536,7 @@ const overviewOutput = object({
   staff: list(object({ id: string, user_id: string, ...fields(integer, "helped closed"), rating: string })),
   ...fields(string, "ai_line cap_line"),
   // setup: the module's problems (core's words), then the settings' values as the Forms' defaults (a channel or role left out when none)
-  problems: list(object({ id: string, text: string, at: number })),
+  problems: list(object({ id: string, text: string, at: number, channel: string }, ["id", "text", "at"])),
   staffRoles: ids, ...fields(string, "logChannel transcriptChannel where category blockedRole pingRole ai faqChannel"),
   ...fields(integer, "maxOpen remindStaff quietClose deleteAfter"), ...fields(boolean, "ratings transcripts role_pings faq_here can_ping pinged"),
   ...fields(string, "faq_text helpdesk_line ping_line no_ping_line ping_role_line"),
