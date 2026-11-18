@@ -108,7 +108,7 @@ members' streams about, Members' 18+ streams. The four members' settings hide wh
   and one `ctx.decide` call per members' go-live (about 0.3 s and about $0.00001; it has its own $0.25 a day first,
   then the bot's AI budget). Out of budget, busy, or no answer: the alert posts without the title, the topic check
   passes, and the log says which. Alerts never wait for the AI.
-- **Size**: the module's own code is **124.9 KB** (127,848 bytes, about 44 KB of it the dashboard and its log) bundled with every
+- **Size**: the module's own code is **126.1 KB** (129,128 bytes, about 45 KB of it the dashboard and its log) bundled with every
   core helper, against the tier-3 target of 120 KB and the 300 KB ceiling (streams.md section 14 says what to cut
   first: the topic check, `YOUTUBE_KEY` @names, Shorts, members' channels).
 
@@ -159,15 +159,17 @@ reads started failing.
 `page.tsx` is a bot's `ui/streams.tsx`. Server managers open it (`access="guildAdmin"`, and every handler needs
 `manageServer`, asked of Discord fresh on each press; an Administrator has it). Members keep the Discord panel; there
 is no member page. From the top: four tiles (Following, Live now, Members' channels, Needs a look), a Needs a look
-list while something does (one line each, with the channel it is about, then Test alert), the channels live now, and
-four tabs.
+list while something does (one line each, with the channel it is about, and Test alert when one is about posting, which
+a test can prove fixed), the channels live now, and four tabs.
 
-- **Channels**: Add channels (the card's form: links one a line, Post their alerts in, Ping for these), and a table of
-  the server's own channels (where each posts, whom it pings, its last alert, its status), paged, searched and
-  filtered. A row opens its window: what needs a look, the last alert as Discord shows it, its own channel, ping role
-  and message with a live preview of the next alert, and Remove channel.
-- **Members**: members' linked channels (posting, held back and why, blocked). A row opens its window: why it was held
-  back, and Remove and block.
+- **Channels**: Add channels (the card's form: links one a line, Post their alerts in, Ping for these; greyed, with a
+  line saying so, while the server follows 25), and a table of the server's own channels (status, last alert, where
+  each posts, whom it pings, platform), what needs a look first, then who is live, then by name; paged, searched and
+  filtered. A row opens its window: what needs a look, where it posts and whom it pings, its own channel, ping role and
+  message with a live preview of the next alert, the last alert as Discord shows it, and Remove channel.
+- **Members**: how members link theirs (or that they can't, while Members link their own is off), and their linked
+  channels (posting, held back and why: "Held: off topic", blocked), held ones first. A row opens its window: why it was
+  held back and what to change in Settings, who it is, and Remove and block.
 - **History**: each go-live, end, video, held-back stream, failed post, rename and Twitch "can't find it", newest first,
   from the log below.
 - **Settings**: every server setting of the module (two forms: alerts, and members' channels with the four member
@@ -199,12 +201,12 @@ Data (read-only; a field that doesn't apply is left out, never null):
   many things need a look), `own_trouble` (the server's own channels with one: the Channels tab's count),
   `notices` (`id line channel_id?`: core's problems by purpose first, then each channel's own, six channels' at most
   and then "And n more in Channels."),
-  `twitch_on member_adds can_make_role`, `role_line`, `panel_line`, `live_now` (`id name detail title? game?
+  `twitch_on member_adds can_make_role can_test full`, `role_line`, `panel_line`, `full_line`, `members_line`, `live_now` (`id name detail title? game?
   started_at alert_channel? alert_id?`), and `settings` (each setting's value under its key; the forms' defaults).
 - `streams_channels`: `scope` (server, members), `q`, `show` (server: all, twitch, youtube, trouble; members: all,
   held, blocked), `page`, `limit` (50 at most). `rows` and `total`. Each row: `id key name platform platform_name
   handle_line status status_tone`, and as they apply `post_channel ping_role last_at trouble_line live alert_channel
-  alert_id title game last_title message_hint remove_line`; a member's also `member member_id held_line blocked_line
+  alert_id title game last_title message_hint`; a member's also `member member_id held_line blocked_line
   blocked` (`member` is the id the table names with `format="user"`; `member_id` stays the id).
 - `streams_history`: `q`, `show` (all, lives, videos, held, problems), `page`, `limit`. Rows `id at kind tag tone name
   detail line title? channel_id? alert_channel? alert_id?`.
