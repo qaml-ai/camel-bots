@@ -3,8 +3,11 @@ import { test } from "node:test";
 import { Readable } from "node:stream";
 import { S3Client } from "@aws-sdk/client-s3";
 import { S3ObjectStore } from "../src/storage/object-store.ts";
-import { checkPicture, checkPictureId, newPictureId, PICTURE_ID, pictureKey, scanPicture } from "../src/api/page-pictures.ts";
+import { checkPictureId, newPictureId, PICTURE_ID, pictureKey, scanPicture } from "../src/api/page-pictures.ts";
 import { checkPictureInput, pictureBodyLimit, pictureContentType, pictureType, PICTURE_LIMITS, PICTURE_WORDS } from "../src/runtime/picture.ts";
+import { CamelRun } from "../src/app/camelrun.ts";
+import { PictureScanner } from "../src/runtime/picture-scan.ts";
+import { pictureModeration } from "./fixtures/picture-moderation.ts";
 import { nodeListener } from "../src/discord/http.ts";
 
 test("refusals keep the spec's words", () => {
@@ -14,14 +17,15 @@ test("refusals keep the spec's words", () => {
   assert.equal(PICTURE_WORDS.refused, "This picture can't be used here.");
 });
 
-test("scan defaults closed; refused, unavailable, throws and timeout keep the exact words", async () => {
-  const bytes = new Uint8Array([1, 2, 3]);
-  assert.equal(await checkPicture(bytes), "unavailable");
+test("scan defaults closed and keeps the exact refusal words", async () => {
+  const bytes = new Uint8Array([255, 216, 255]);
+  const scanner = (fetch: typeof globalThis.fetch) => new PictureScanner(new CamelRun({ url: "https://camelrun.example", apiKey: "test", fetch }));
+  assert.equal(await new PictureScanner().checkPicture(bytes), "unavailable");
   await assert.rejects(scanPicture(bytes), { status: 503, code: "picture_check_unavailable", message: PICTURE_WORDS.scan });
-  await scanPicture(bytes, async () => "ok");
-  await assert.rejects(scanPicture(bytes, async () => "refused"), { status: 400, message: PICTURE_WORDS.refused });
-  await assert.rejects(scanPicture(bytes, async () => { throw new Error("scan failed"); }), { status: 503, message: PICTURE_WORDS.scan });
-  await assert.rejects(scanPicture(bytes, () => new Promise(() => {}), 5), { status: 503, message: PICTURE_WORDS.scan });
+  assert.deepEqual(await scanPicture(bytes, scanner(async () => Response.json(pictureModeration()))), pictureModeration());
+  await assert.rejects(scanPicture(bytes, scanner(async () => Response.json(pictureModeration({ categories: { sexual: true } })))),
+    { status: 400, message: PICTURE_WORDS.refused });
+  await assert.rejects(scanPicture(bytes, scanner(async () => { throw new Error("scan failed"); })), { status: 503, message: PICTURE_WORDS.scan });
 });
 
 test("only the picture upload route and its image content types get 10 MB", () => {

@@ -1,8 +1,10 @@
 import { createHash, randomBytes } from "node:crypto";
 import { configGuild, configGuilds } from "../app/bot-config.ts";
+import type { CamelRun } from "../app/camelrun.ts";
 import { transaction, type Db, type Sql } from "../db.ts";
 import { limitHit } from "../ops/limit-hits.ts";
 import { PICTURE_LIMITS, PICTURE_WORDS, PictureError, checkPictureInput, type RedrawnPicture } from "../runtime/picture.ts";
+import { PictureScanner, type PictureModeration } from "../runtime/picture-scan.ts";
 import type { ObjectStore } from "../storage/object-store.ts";
 import type { Ownership, Claim } from "../storage/ownership.ts";
 import { recordChange } from "./bot-changes.ts";
@@ -15,23 +17,15 @@ export const PICTURE_URL_SECONDS = 600;
 export type PictureScope = { bot: string; guild: string; preview: boolean };
 export type PictureRow = { id: string; bot_id: string; guild_id: string; preview: boolean; uploader: string;
   bytes: number; width: number; height: number; format: "jpg" | "png"; sha256: string; created_at: Date;
+  moderation_id: string; moderation_model: string; moderation_sexual: string; moderation_result: PictureModeration;
   removed_at: Date | null; removed_by: string | null; removed_reason: string | null; detached_at: Date | null };
-export type PictureCheck = (bytes: Uint8Array) => Promise<"ok" | "refused" | "unavailable">;
-
-/** Scanning is not connected yet. There is deliberately no permissive production implementation. */
-export async function checkPicture(_bytes: Uint8Array): ReturnType<PictureCheck> { return "unavailable"; }
 
 /** A broken, unavailable or slow check must never authorize storage. */
-export async function scanPicture(bytes: Uint8Array, check: PictureCheck = checkPicture, timeoutMs = 5_000): Promise<void> {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  let result: Awaited<ReturnType<PictureCheck>>;
-  try {
-    result = await Promise.race([Promise.resolve().then(() => check(bytes)),
-      new Promise<"unavailable">(resolve => { timer = setTimeout(() => resolve("unavailable"), timeoutMs); })]);
-  } catch { result = "unavailable"; }
-  finally { clearTimeout(timer); }
-  if (result === "refused") throw new ApiError(400, "picture_refused", PICTURE_WORDS.refused);
-  if (result !== "ok") throw new ApiError(503, "picture_check_unavailable", PICTURE_WORDS.scan);
+export async function scanPicture(bytes: Uint8Array, scanner = new PictureScanner()): Promise<PictureModeration> {
+  const result = await scanner.checkPictureDetails(bytes);
+  if (result.status === "refused") throw new ApiError(400, "picture_refused", PICTURE_WORDS.refused);
+  if (result.status !== "ok") throw new ApiError(503, "picture_check_unavailable", PICTURE_WORDS.scan);
+  return result.moderation;
 }
 
 export const pictureKey = (row: Pick<PictureRow, "bot_id" | "guild_id" | "preview" | "id" | "format">) =>
@@ -71,7 +65,7 @@ type PictureOptions = {
   db: Db; objects: ObjectStore; host: string;
   sign: (key: string, contentType: string, expiresIn: number) => Promise<string>;
   redraw: (bytes: Uint8Array) => Promise<RedrawnPicture>;
-  check?: PictureCheck;
+  camelRun?: Pick<CamelRun, "moderateImage">;
   /** Tests exercise the same timeout path without waiting five seconds. */
   scanTimeoutMs?: number;
 };
@@ -79,7 +73,11 @@ type PictureOptions = {
 export class PagePictures {
   readonly host: string;
   private readonly options: PictureOptions;
-  constructor(options: PictureOptions) { this.options = options; this.host = options.host; }
+  private readonly scanner: PictureScanner;
+  constructor(options: PictureOptions) {
+    this.options = options; this.host = options.host;
+    this.scanner = new PictureScanner(options.camelRun, options.scanTimeoutMs);
+  }
 
   private async quota(sql: Pick<Sql, "query">, scope: PictureScope, user: string, bytes: number) {
     const { rows: [counts] } = await sql.query<{ count: number; bytes: number; hour: number; name: string }>(`
@@ -109,7 +107,7 @@ export class PagePictures {
     let picture: RedrawnPicture;
     try { picture = await this.options.redraw(input); } catch (error) { pictureFailure(error, scope.bot, user); }
     const sha256 = createHash("sha256").update(picture.bytes).digest("hex");
-    await scanPicture(picture.bytes, this.options.check, this.options.scanTimeoutMs);
+    const moderation = await scanPicture(picture.bytes, this.scanner);
     await authorize();
     const id = newPictureId();
     const row = { id, bot_id: scope.bot, guild_id: scope.guild, preview: scope.preview, format: picture.format };
@@ -135,9 +133,11 @@ export class PagePictures {
         await this.quota(sql, scope, user, picture.bytes.byteLength);
         put = true;
         await objects.put(key, picture.bytes);
-        await sql.query(`insert into page_pictures (id, bot_id, guild_id, preview, uploader, bytes, width, height, format, sha256)
-          values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`, [id, scope.bot, scope.guild, scope.preview, user,
-          picture.bytes.byteLength, picture.width, picture.height, picture.format, sha256]);
+        await sql.query(`insert into page_pictures (id, bot_id, guild_id, preview, uploader, bytes, width, height, format, sha256,
+          moderation_id, moderation_model, moderation_sexual, moderation_result)
+          values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)`, [id, scope.bot, scope.guild, scope.preview, user,
+          picture.bytes.byteLength, picture.width, picture.height, picture.format, sha256,
+          moderation.id, moderation.model, moderation.category_scores.sexual, moderation]);
         if (!scope.preview) await sql.query("select page_pictures_presence($1, $2)", [scope.bot, scope.guild]);
       });
     } catch (error) {

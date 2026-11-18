@@ -11,6 +11,11 @@ create table page_pictures (
   height integer not null check (height > 0 and height <= 2048),
   format text not null check (format in ('jpg', 'png')),
   sha256 text not null check (sha256 ~ '^[a-f0-9]{64}$'),
+  moderation_id text not null,
+  moderation_model text not null,
+  moderation_sexual numeric not null,
+  -- Keep all categories and their coverage for review; only sexual decides the upload policy.
+  moderation_result jsonb not null,
   created_at timestamptz not null default now(),
   removed_at timestamptz,
   removed_by text,

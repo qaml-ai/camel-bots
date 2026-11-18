@@ -1000,7 +1000,7 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
       pictureWorker = new PictureWorker();
       const worker = pictureWorker;
       started.push(() => { void worker.close(); });
-      pagePictures = new PagePictures({ db, objects, host: await objects.host(),
+      pagePictures = new PagePictures({ db, objects, host: await objects.host(), camelRun: builderCamelRun,
         sign: (key, type, seconds) => objects.signedGet(key, type, seconds), redraw: bytes => worker.redraw(bytes) });
       pictureCleanup = new PictureCleanup(pagePictures, ownership);
       pictureCleanup.start();

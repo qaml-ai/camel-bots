@@ -5,18 +5,19 @@ import sharp from "sharp";
 import { createApi } from "../src/api/api.ts";
 import { Bots, PREVIEW_GUILD } from "../src/api/bots.ts";
 import { GuildAccess } from "../src/api/guild-access.ts";
-import { CamelRunError } from "../src/app/camelrun.ts";
-import { checkPictureId, findPicture, newPictureId, PagePictures, pictureKey, PICTURE_RETENTION_MS, type PictureCheck, type PictureRow, type PictureScope } from "../src/api/page-pictures.ts";
+import { CamelRun } from "../src/app/camelrun.ts";
+import { checkPictureId, findPicture, newPictureId, PagePictures, pictureKey, PICTURE_RETENTION_MS, type PictureRow, type PictureScope } from "../src/api/page-pictures.ts";
 import { PICTURE_LIMITS, PICTURE_WORDS, PictureError } from "../src/runtime/picture.ts";
 import { MemoryObjectStore } from "../src/storage/object-store.ts";
 import { takeLimitHits } from "../src/ops/limit-hits.ts";
+import { pictureModeration } from "./fixtures/picture-moderation.ts";
 import { testDatabase } from "./storage-helpers.ts";
 
 const G = "100000000000000001", H = "100000000000000002";
 const U = "300000000000000001", E = "300000000000000002", M = "300000000000000003", MEMBER = "300000000000000004";
 const scope: PictureScope = { bot: "pictures", guild: G, preview: false };
 
-async function fixture() {
+async function fixture(configured = true) {
   const { pool } = await testDatabase(), db = pool();
   await db.query("insert into users (id, name) select u, u from unnest($1::text[]) u", [[U, E, M, MEMBER]]);
   await db.query("insert into discord_bots (bot, name) values ('pictures', 'Welcome Bot'), ('other', 'Other Bot')");
@@ -26,7 +27,7 @@ async function fixture() {
   await db.query("insert into bot_collaborators (bot, person) values ('pictures',$1)", [E]);
   const bytes = await sharp({ create: { width: 2, height: 3, channels: 4, background: { r: 1, g: 2, b: 3, alpha: 0.5 } } }).png().toBuffer();
   const objects = new MemoryObjectStore();
-  const state = { user: U as string | null, manages: true, inServer: true, check: (async () => "ok") as PictureCheck,
+  const state = { user: U as string | null, manages: true, inServer: true, moderate: (async () => Response.json(pictureModeration())) as typeof fetch,
     previewGuild: PREVIEW_GUILD, redrawError: undefined as PictureError | undefined, signed: [] as string[] };
   const auth = { session: async () => state.user ? { id: `session-${state.user}`, user: { id: state.user, name: state.user, avatarUrl: null } } : null,
     accessToken: async () => "test", discord: async () => state.inServer ? [{ id: G, name: "Server", permissions: state.user === M && state.manages ? "32" : "0" }] : [] };
@@ -35,7 +36,7 @@ async function fixture() {
   const access = new GuildAccess({ db, auth: auth as any, targets: bots });
   const pictures = new PagePictures({ db, objects, host: "pictures.s3.us-west-2.amazonaws.com", scanTimeoutMs: 5,
     sign: async (key, type, seconds) => { state.signed.push(key); assert.equal(seconds, 600); assert.equal(type, "image/png"); return `https://pictures.s3.us-west-2.amazonaws.com/${key}?expires=600`; },
-    redraw: async () => { if (state.redrawError) throw state.redrawError; return { bytes, width: 2, height: 3, format: "png" }; }, check: input => state.check(input) });
+    redraw: async () => { if (state.redrawError) throw state.redrawError; return { bytes, width: 2, height: 3, format: "png" }; }, camelRun: configured ? new CamelRun({ url: "https://camelrun.example", apiKey: "test", fetch: (url, init) => state.moderate(url, init) }) : undefined });
   const api = (options: { pagesEnabled?: boolean; off?: boolean } = {}) => createApi({ publicUrl: "https://example.test", auth, bots,
     guildAccess: access, pagePictures: options.off ? undefined : pictures, pagesEnabled: options.pagesEnabled } as any);
   const request = async (method: string, suffix = "", options: { guild?: string; bot?: string; body?: Uint8Array; type?: string; pagesEnabled?: boolean; off?: boolean } = {}) => {
@@ -46,15 +47,52 @@ async function fixture() {
   };
   const seed = async (n: number, options: { scope?: PictureScope; user?: string; ago?: string; removed?: boolean; bytes?: number } = {}) => {
     const where = options.scope ?? scope, ids = Array.from({ length: n }, newPictureId);
-    await db.query(`insert into page_pictures (id, bot_id, guild_id, preview, uploader, bytes, width, height, format, sha256, created_at, removed_at)
-      select id, $2, $3, $4, $5, $6, 2, 3, 'png', $7, now() - $8::interval, case when $9 then now() else null end from unnest($1::text[]) id`,
+    await db.query(`insert into page_pictures (id, bot_id, guild_id, preview, uploader, bytes, width, height, format, sha256, created_at, removed_at,
+      moderation_id, moderation_model, moderation_sexual, moderation_result)
+      select id, $2, $3, $4, $5, $6, 2, 3, 'png', $7, now() - $8::interval, case when $9 then now() else null end, $10, $11, $12, $13::jsonb from unnest($1::text[]) id`,
       [ids, where.bot, where.guild, where.preview, options.user ?? U, options.bytes ?? bytes.length,
-        createHash("sha256").update(bytes).digest("hex"), options.ago ?? "2 days", options.removed ?? false]);
+        createHash("sha256").update(bytes).digest("hex"), options.ago ?? "2 days", options.removed ?? false,
+        pictureModeration().id, pictureModeration().model, pictureModeration().category_scores.sexual, pictureModeration()]);
     for (const id of ids) await objects.put(pictureKey({ id, bot_id: where.bot, guild_id: where.guild, preview: where.preview, format: "png" }), bytes);
     return ids;
   };
   return { db, objects, bytes, state, access, bots, pictures, request, seed };
 }
+
+test("uploads scan the redrawn bytes and keep moderation fields and other categories on the row", async () => {
+  const w = await fixture();
+  const moderation = pictureModeration({ id: "mod_saved_picture", model: "image-moderation-saved", flagged: true,
+    categories: { sexual: false, "sexual/minors": true, violence: true },
+    category_scores: { sexual: 0.19, "sexual/minors": 1, violence: 0.99 } });
+  let calls = 0;
+  w.state.moderate = async (url, init) => {
+    calls++;
+    assert.equal(String(url), "https://camelrun.example/v1/moderations/images");
+    assert.equal(new Headers(init?.headers).get("content-type"), "image/png");
+    assert.deepEqual(init?.body, new Uint8Array(w.bytes));
+    return Response.json(moderation);
+  };
+  // The fixture redraws this original JPEG input to its fixed PNG before moderation or storage.
+  const uploaded = await w.request("POST", "", { type: "image/jpeg", body: new Uint8Array([255, 216, 255]) });
+  assert.equal(uploaded.status, 200);
+  assert.equal(calls, 1);
+  const row = await findPicture(w.db, scope, uploaded.body.id);
+  assert.ok(row);
+  assert.deepEqual([row.moderation_id, row.moderation_model, Number(row.moderation_sexual), row.moderation_result],
+    [moderation.id, moderation.model, 0.19, moderation]);
+  assert.deepEqual(await w.objects.get(pictureKey(row)), new Uint8Array(w.bytes));
+});
+
+test("without camelRun configured the route fails closed without storing anything", async () => {
+  const w = await fixture(false);
+  const result = await w.request("POST");
+  assert.deepEqual([result.status, result.body.error], [503, {
+    code: "picture_check_unavailable", message: "Couldn't check this picture. Try again in a few minutes.",
+  }]);
+  assert.equal(w.objects.objects.size, 0);
+  assert.equal((await w.db.query("select 1 from page_pictures")).rowCount, 0);
+  assert.deepEqual(w.state.signed, []);
+});
 
 test("picture routes: owner, editor and link-added server manager; never members or another server", async () => {
   const w = await fixture();
@@ -147,15 +185,28 @@ test("route gating and every processing refusal leave no object or row", async (
     assert.equal(result.status, ["busy", "worker"].includes(error) ? 503 : 400);
   }
   w.state.redrawError = undefined;
-  for (const check of [async () => "unavailable", async () => { throw new CamelRunError(404, "Not found"); },
-    async () => { throw new Error("failed"); }, () => new Promise(() => {})] as PictureCheck[]) {
-    w.state.check = check;
+  for (const moderate of [
+    ...[404, 429, 500].map(status => async () => new Response("unavailable", { status })),
+    async () => Response.json({}), async () => { throw new Error("failed"); },
+  ]) {
+    w.state.moderate = moderate;
     const result = await w.request("POST");
-    assert.deepEqual([result.status, result.body.error.message], [503, PICTURE_WORDS.scan]);
-    assert.equal(result.body.error.code, "picture_check_unavailable");
+    assert.deepEqual([result.status, result.body.error], [503, {
+      code: "picture_check_unavailable", message: "Couldn't check this picture. Try again in a few minutes.",
+    }]);
   }
-  w.state.check = async () => "refused";
-  assert.equal((await w.request("POST")).body.error.message, PICTURE_WORDS.refused);
+  const keepAlive = setInterval(() => {}, 1_000);
+  try {
+    w.state.moderate = () => new Promise(() => {});
+    assert.deepEqual((await w.request("POST")).body.error, {
+      code: "picture_check_unavailable", message: "Couldn't check this picture. Try again in a few minutes.",
+    });
+  } finally { clearInterval(keepAlive); }
+  for (const moderation of [pictureModeration({ categories: { sexual: true } }), pictureModeration({ category_scores: { sexual: 0.2 } })]) {
+    w.state.moderate = async () => Response.json(moderation);
+    const result = await w.request("POST");
+    assert.deepEqual([result.status, result.body.error], [400, { code: "picture_refused", message: "This picture can't be used here." }]);
+  }
   assert.equal(w.objects.objects.size, 0);
   assert.equal((await w.db.query("select * from page_pictures")).rowCount, 0);
   assert.equal(w.state.signed.length, 0);
@@ -167,10 +218,10 @@ test("rights are checked again after scanning", async () => {
   const w = await fixture();
   for (const user of [U, E, M]) {
     w.state.user = user; w.state.inServer = true; w.state.manages = true;
-    w.state.check = async () => {
+    w.state.moderate = async () => {
       if (user === M) w.state.manages = false;
       else w.state.inServer = false;
-      return "ok";
+      return Response.json(pictureModeration());
     };
     const result = await w.request("POST");
     assert.equal(result.status, 403);
@@ -183,7 +234,7 @@ test("rights are checked again after scanning", async () => {
 
 test("switching test servers during scanning does not store a picture in the old server", async () => {
   const w = await fixture();
-  w.state.check = async () => { w.state.previewGuild = H; return "ok"; };
+  w.state.moderate = async () => { w.state.previewGuild = H; return Response.json(pictureModeration()); };
   assert.equal((await w.request("POST", "?preview=true", { guild: PREVIEW_GUILD })).status, 404);
   assert.equal(w.objects.objects.size, 0);
   assert.equal((await w.db.query("select 1 from page_pictures")).rowCount, 0);
