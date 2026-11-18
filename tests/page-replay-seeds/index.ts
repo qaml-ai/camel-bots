@@ -9,4 +9,13 @@ export const SEEDS: Record<string, () => Promise<ReplaySeed>> = {
   "moderation-empty": async () => (await import("./moderation.ts")).empty,
   dice: async () => (await import("./dice.ts")).default,
   "dice-empty": async () => (await import("./dice.ts")).empty,
+  roblox: async () => (await import("./roblox.ts")).default,
+  "roblox-empty": async () => (await import("./roblox.ts")).empty,
+  "roblox-no-key": async () => (await import("./roblox.ts")).VARIANTS["no-key"]!,
+  "roblox-not-checked": async () => (await import("./roblox.ts")).VARIANTS["not-checked"]!,
+  "roblox-key-refused": async () => (await import("./roblox.ts")).VARIANTS["key-refused"]!,
+  "roblox-paused": async () => (await import("./roblox.ts")).VARIANTS.paused!,
+  "roblox-running": async () => (await import("./roblox.ts")).VARIANTS.running!,
+  "roblox-not-set-up": async () => (await import("./roblox.ts")).VARIANTS["not-set-up"]!,
+  "roblox-no-game": async () => (await import("./roblox.ts")).VARIANTS["no-game"]!,
 };

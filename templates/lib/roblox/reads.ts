@@ -34,7 +34,51 @@ export async function rolesBelowBot(ctx: Ctx, guild: string, roles: readonly Gui
   return bot ? roles.filter(role => role.position < bot.position) : [...roles];
 }
 
-const SECRET_NAME = /^[A-Z][A-Z0-9_]{0,63}$/;
+export const SECRET_NAME = /^[A-Z][A-Z0-9_]{0,63}$/;
+
+/** Keep when a key was seen or refused, never its value. Page reads have no secrets. */
+export async function markCounter(ctx: Ctx, guild: string, name: string): Promise<void> {
+  await ctx.sql.exec("insert into roblox_counters (guild_id, name, n) values (?, ?, ?) on conflict (guild_id, name) do update set n = excluded.n", guild, name, Date.now());
+}
+
+/**
+ * Whether the ranking key is saved under the Key name, recorded when that changes (one read, and a write only then):
+ * `key_seen:<NAME>` or `key_missing:<NAME>` holds when the bot found it so. The value is never read or kept.
+ */
+export async function noteKey(ctx: Ctx, guild: string, settings: Values): Promise<void> {
+  const name = settings.keyName.trim();
+  if (!RANKING || !SECRET_NAME.test(name)) return;
+  const now = ctx.secrets[name] !== undefined ? "key_seen" : "key_missing";
+  const rows = await ctx.sql.query<{ name: string; n: number }>(
+    "select name, n from roblox_counters where guild_id = ? and name in (?, ?)", guild, `key_seen:${name}`, `key_missing:${name}`);
+  const seen = rows.find(row => row.name === `key_seen:${name}`)?.n ?? 0, missing = rows.find(row => row.name === `key_missing:${name}`)?.n ?? 0;
+  const was = seen > missing ? "key_seen" : missing > seen ? "key_missing" : null;
+  if (was !== now) await markCounter(ctx, guild, `${now}:${name}`);
+}
+
+export interface KeyState {
+  state: "off" | "noGroup" | "badName" | "missing" | "unknown" | "paused" | "refused" | "ready";
+  name?: string; seenAt?: number; refusedAt?: number; pausedAt?: number; workedAt?: number;
+}
+
+/** The last observations from ordinary events: SQL only, safe in a page's data handler. */
+export async function keyState(ctx: Ctx, guild: string, settings: Values, now: number): Promise<KeyState> {
+  if (!RANKING) return { state: "off" };
+  if (settings.group <= 0) return { state: "noGroup" };
+  const name = settings.keyName.trim();
+  if (!SECRET_NAME.test(name)) return { state: "badName" };
+  const rows = await ctx.sql.query<{ name: string; n: number }>(
+    "select name, n from roblox_counters where guild_id = ? and name in (?, ?, 'key_refused', 'key_paused')", guild, `key_seen:${name}`, `key_missing:${name}`);
+  const at = (key: string) => rows.find(row => row.name === key)?.n;
+  const seenAt = at(`key_seen:${name}`), missingAt = at(`key_missing:${name}`), refusedAt = at("key_refused"), pausedAt = at("key_paused");
+  const [worked] = await ctx.sql.query<{ at: number | null }>("select max(at) as at from roblox_ranks where guild_id = ? and by <> ''", guild);
+  const workedAt = worked?.at ?? undefined;
+  const state: KeyState["state"] = (missingAt ?? 0) > (seenAt ?? 0) ? "missing"
+    : pausedAt !== undefined && now - pausedAt < 30 * 60_000 ? "paused"
+    : (refusedAt ?? 0) > (workedAt ?? 0) ? "refused" : seenAt !== undefined ? "ready" : "unknown";
+  return { state, name, ...(seenAt !== undefined ? { seenAt } : {}), ...(refusedAt !== undefined ? { refusedAt } : {}),
+    ...(pausedAt !== undefined ? { pausedAt } : {}), ...(workedAt !== undefined ? { workedAt } : {}) };
+}
 
 /** The bot secret holding this server's ranking key, when ranking is on and the owner saved it; else null. */
 export function rankingKey(ctx: Ctx, settings: Values): string | null {
