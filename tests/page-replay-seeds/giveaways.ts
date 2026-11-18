@@ -1,0 +1,36 @@
+// Giveaways' recorded page (tests/page-replay.ts): the dashboard tests' busy server (tests/templates-giveaways-page-seed.ts),
+// a few weeks of giveaways in #giveaways, #events and #staff-room. Twelve that ended over the last 45 days (claims, a
+// prize nobody claimed in time and its redraw, a skip, a late draw, an early end, one nobody entered, one whose entries
+// were cleared), five running (one for a role, a long prize, extra entries for boosters), two ended today with prizes
+// to claim, and a typo cancelled from the page. Recorded as the bot's owner (Ada), who sees every channel.
+// The test server names no channels and only its own roles, so this seed names them, and the members as they entered.
+// The presses: a Join, an End, a Reroll, a Start and a Settings save, whose done words the mock shows. Winner DMs are
+// off as the template ships (GIVEAWAYS_DM), so no press has a DM to refuse; End's words are the same either way, as the
+// DM goes later from the queue.
+import type { ReplaySeed } from "../page-replay.ts";
+import { ADA, BO, CHANNEL_NAMES, CHANNELS, CY, DAY, KAI, NEWBIE, P, PEOPLE, ROLE_NAMES, ROLES, seed as seedServer } from "../templates-giveaways-page-seed.ts";
+
+const users = Object.fromEntries([ADA, BO, CY, KAI, NEWBIE, ...PEOPLE].map(person => [person.id, person.name]));
+
+const seed: ReplaySeed = {
+  module: "giveaways",
+  names: { users, roles: ROLE_NAMES, channels: CHANNEL_NAMES },
+  async seed(rig) {
+    await seedServer(rig);
+    return {
+      extra: [
+        { name: "giveaways_board", args: { view: "ended", page: 1, limit: 10, q: "nitro" } },
+        { name: "giveaways_admin", args: { view: "list", show: "all", page: 1, limit: 10, q: "steam" } },
+        { name: "giveaways_preview", args: { action: "start", prize: "Discord Nitro, 3 months", about: "For the server's **2,000th** member.", winners: 3, giveaways_runs_for: 3 * DAY, giveaways_post_channel: CHANNELS.giveaways } },
+      ],
+      press: [
+        { method: "giveaways_entry", args: { action: "join", giveaway: 13 } },
+        { method: "giveaways_run", args: { action: "end", giveaway: 14 } },
+        { method: "giveaways_run", args: { action: "reroll", giveaway: 4, member: P.tov.id } },
+        { method: "giveaways_run", args: { action: "start", prize: "Discord Nitro, 3 months", about: "", winners: 3, giveaways_runs_for: 3 * DAY, giveaways_post_channel: CHANNELS.giveaways } },
+        { method: "giveaways_settings", args: { giveaways_channel: CHANNELS.giveaways, giveaways_log_channel: CHANNELS.log, giveaways_account_age: 3 * DAY, giveaways_member_age: 0, giveaways_blocked_roles: [ROLES.muted], giveaways_bonus_roles: [ROLES.booster], bonus_entries: 2, giveaways_claim_time: 2 * DAY, message: "" } },
+      ],
+    };
+  },
+};
+export default seed;

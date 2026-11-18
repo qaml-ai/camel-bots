@@ -602,8 +602,8 @@ const object = (properties: Record<string, JsonSchema>, required = Object.keys(p
 const array = (items: JsonSchema): JsonSchema => ({ type: "array", items });
 const oneOf = (...choices: string[]): JsonSchema => ({ type: "string", enum: choices });
 const giveaway: JsonSchema = { type: "integer", minimum: 1 }, id: JsonSchema = { type: "string", maxLength: 21 };
-/** The most pages a list has: 50,000 entries at 50 a page (a page past SQLite's offset would be its error, not a no). */
-const paging = { page: { type: "integer", minimum: 1, maximum: 1_000 } as JsonSchema, limit: { type: "integer", minimum: 1 } as JsonSchema, q: { type: "string", maxLength: 200 } as JsonSchema };
+/** The most pages a list has: 50,000 entries at 10 a page, as the page shows them (a bound, so an offset stays small). */
+const paging = { page: { type: "integer", minimum: 1, maximum: 5_000 } as JsonSchema, limit: { type: "integer", minimum: 1 } as JsonSchema, q: { type: "string", maxLength: 200 } as JsonSchema };
 const roleRow = object({ id: string });
 
 const boardRow = object({

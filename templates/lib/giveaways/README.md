@@ -111,7 +111,7 @@ window's Who was drawn says so in one line (`dm_line`). Giveaways sends no other
 
 Data (read-only, `guild_id = ?` first; a field that doesn't apply is left out, never null):
 
-- `giveaways_board` (`needs: []`): `view` (home, mine, ended), `page`, `limit` (25 at most), `q` (ended). Home (no
+- `giveaways_board` (`needs: []`): `view` (home, mine, ended), `page` (5,000 at most), `limit` (25 at most), `q` (ended). Home (no
   view): `running_count mine to_claim wins`, `claim_giveaway claim_label claim_line` (the prize soonest to run out),
   `running` (cards: `id number prize about? ends_at? winners entries entered_line host channel_id message_id role_id?
   level? in can_join can_leave chance_line? closed_line? cant_line?`), and the rules `account_line? member_line?
