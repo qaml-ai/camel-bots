@@ -42,7 +42,7 @@ export const SECRET_NAME = /^[A-Z][A-Z0-9_]{0,63}$/;
 export const validKeyName = (name: string) => SECRET_NAME.test(name) && /^ROBLOX_[A-Z0-9_]+$/.test(name);
 
 /** A server that reached the bot through its public link: ranking works only where the bot's owner added it. */
-export const viaPublicLink = (ctx: Ctx) => (ctx as { addedByPublicLink?: boolean }).addedByPublicLink === true;
+export const viaPublicLink = (ctx: Ctx) => ctx.addedByPublicLink;
 
 /** Keep when a key was seen or refused, never its value. Page reads have no secrets. */
 export async function markCounter(ctx: Ctx, guild: string, name: string): Promise<void> {
