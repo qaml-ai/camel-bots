@@ -276,6 +276,12 @@ export const PAGE_UNCHECKED = "Couldn't check which server that channel is in. T
  */
 export const PAGE_LOOKUP_SHARE = 0.5;
 /**
+ * The part of that share one viewer may fill, lookups and calls together (`#shareRoom`): a third, 33 of its 100 per
+ * 10 s. Measured on moderation's dashboard (2026-11-18): a load, a member's window, a timeout and the refetch after it
+ * take an owner about 22 actions; clearing open cases at one every 3 s about 30. A quarter (25) runs out at that pace.
+ */
+export const PAGE_VIEWER_SLICE = 1 / 3;
+/**
  * What an action past a page's share is told (`#noRoom`, `#pageLookupRoom`), in these words only: a page call whose
  * handler fails with them, uncaught, is the page's busy answer (src/app/dispatcher.ts `pageBusy`).
  */
@@ -635,7 +641,7 @@ export class DiscordBotHost implements DiscordHost {
   async #pageLookupRoom(): Promise<void> {
     this.#take();
     const most = Math.floor(this.#limiter.limit * PAGE_LOOKUP_SHARE);
-    if (this.#limiter.tryTake(await this.#rateKey(), most)) return;
+    if (this.#shareRoom(await this.#rateKey(), most)) return;
     limitHit("page_lookups", this.#bot, null, most);
     this.#pastShare = true;
     throw new HostError(PAGE_BUSY);
@@ -758,7 +764,27 @@ export class DiscordBotHost implements DiscordHost {
 
   async #actionRoom(): Promise<void> {
     const key = await this.#rateKey();
-    if (!this.#limiter.tryTake(key, this.#share?.most)) this.#noRoom(key);
+    if (!this.#room(key)) this.#noRoom(key);
+  }
+
+  /** A slot in the bot's window: within this host's share when it has one (`#shareRoom`). Its release, or null past it. */
+  #room(key: string): (() => void) | null {
+    return this.#share ? this.#shareRoom(key, this.#share.most) : this.#limiter.reserve(key);
+  }
+
+  /**
+   * A slot of pages' share of the bot's window (`most` of key `key`), taken first from its viewer's slice of it
+   * (PAGE_VIEWER_SLICE, keyed `<key>:viewer:<call.user.id>`: the call's own viewer, never what the page sent), so no one
+   * viewer fills the share for everyone else. The viewer's slot goes back when the share is full. The release gives
+   * both back; null, with nothing taken, past either.
+   */
+  #shareRoom(key: string, most: number): (() => void) | null {
+    const event = this.#event;
+    const viewer = event.kind === "page" ? this.#limiter.reserve(`${key}:viewer:${event.call.user.id}`, Math.floor(most * PAGE_VIEWER_SLICE)) : () => {};
+    if (!viewer) return null;
+    const shared = this.#limiter.reserve(key, most);
+    if (!shared) { viewer(); return null; }
+    return () => { shared(); viewer(); };
   }
 
   /** The window's refusal: the limiter's, or this host's share's (`most`: what it was held to, the window's by default). */
@@ -799,11 +825,11 @@ export class DiscordBotHost implements DiscordHost {
     if (paid) return refusal => {
       if (!refusal) return;
       this.#take();
-      if (!this.#limiter.tryTake(key, this.#share?.most)) this.#noRoom(key);
+      if (!this.#room(key)) this.#noRoom(key);
     };
     // Checked and taken with no await between: lookups made at once each see the others.
     if (this.#actions + this.#lookupsOut >= this.#maxActions) throw new HostError(`a handler can make at most ${this.#maxActions} Discord actions per event`);
-    const release = this.#limiter.reserve(key, this.#share?.most);
+    const release = this.#room(key);
     if (!release) return this.#noRoom(key);
     this.#lookupsOut++;
     return refusal => {

@@ -622,8 +622,10 @@ test("10. cost: ids outside the page's server are read at most once by id per ev
       unknownInOther.add(second!);
       const h = host(b, page(b.bot, "member"), { limiter });
       await assert.rejects(h.send(first!, "hi"), { message: PAGE_CHANNEL_ELSEWHERE });
-      // That read took the window to half: the next waits for the bot's own events.
-      await assert.rejects(h.send(second!, "hi"), /slow down: the bot's own Discord actions come first/);
+      // That read took the window to half: the next waits for the bot's own events, whoever's page asks (another
+      // viewer here, with room left in their own slice of the share).
+      const other = host(b, page(b.bot, "member", { user: { id: ANA, name: "Ana" } }), { limiter });
+      await assert.rejects(other.send(second!, "hi"), /slow down: the bot's own Discord actions come first/);
       assert.deepEqual([reads(first!), reads(second!)], [1, 0]);
       // A channel its listing has needs no read of its own.
       await h.requirePublicChannelCapability("history", UNLISTED);
