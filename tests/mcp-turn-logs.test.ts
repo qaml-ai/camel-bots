@@ -26,7 +26,7 @@ async function reply(record: Record<string, unknown>) {
     db, publicUrl: "https://bots.example", turnWaitMs: 1000,
     oauth: { authenticate: async () => ({ owner: "ana", client: "ChatGPT" }), counts: { count() {} } },
     camelRun: { request: async () => ended, requestOrNull: async () => ended },
-    bots: {}, builder: { limits: { dailyUsd: 1 }, managers: { sentBy: async () => [] } },
+    bots: {}, builder: { limits: { dailyUsd: 1 }, managers: { sentBy: async () => [] }, v2ByAgent: new Map() },
     paidCredits: { applicationId: "500000000000000001" },
     installLink: async () => "",
   } as unknown as McpConfig);
