@@ -91,9 +91,11 @@ test("the member window: each hold, staff exception, kept unlink and ordinary me
     const rank = p.rank ? PAGE.rank(rankName(p.rank), p.rank) : PAGE.notIn("Ace Military");
     const choices = [200, 60, 50, 40, 10, 1].filter(n => n !== p.rank).map(value => ({ label: PAGE.rank(rankName(value), value), value }));
     const detail: Answer = { account: PAGE.account(p.display, p.username), rank_line: rank,
-      can_update: true, can_let_in: Boolean(isHeld(p)), can_rank: p.rank > 0,
+      can_update: true, can_let_in: Boolean(isHeld(p)), can_rank: p.rank > 0 && p.flag !== "unlinked",
       linked_at: p.linkedAt, checked_at: p.checkedAt, made_at: p.madeAt };
-    if (p.rank) Object.assign(detail, { rank_choices: choices, rank_now_line: PAGE.rankNow(p.name, rank, "Ace Military") });
+    // Someone who unlinked has no account to rank: no Change rank, and their why_line says they unlinked.
+    if (p.flag === "unlinked") { /* nothing about ranks */ }
+    else if (p.rank) Object.assign(detail, { rank_choices: choices, rank_now_line: PAGE.rankNow(p.name, rank, "Ace Military") });
     else detail.missing_line = PAGE.cantRank.notIn(p.name, "Ace Military");
     if (isHeld(p)) {
       const from = new Date(p.madeAt + 30 * DAY).toLocaleDateString("en-US", { month: "long", day: "numeric", timeZone: "UTC" });
@@ -284,8 +286,8 @@ test("preview and pruning: owner and manager read every fetch and keep every met
   const access = { data: Object.fromEntries(Object.entries(ui.data!).map(([n, s]) => [n, s.access])), methods: Object.fromEntries(Object.entries(ui.methods!).map(([n, s]) => [n, s.access])) };
   assert.equal(prunePage(page, "member", access), null);
   const argsUsed: Record<string, unknown>[] = [];
-  for (const who of ["owner", "manager"] as const) {
-    const visible = prunePage(page, who, access); assert.ok(visible);
+  for (const [who, viewer] of [["owner", "owner"], ["manager", "guildAdmin"]] as const) {
+    const visible = prunePage(page, viewer, access); assert.ok(visible);
     assert.deepEqual([visible.data, visible.methods], [page.data, page.methods]);
     let row: unknown;
     for (const [i, fetch] of page.data.entries()) {

@@ -293,14 +293,14 @@ async function ranks(args: Args, who: PageCaller, ctx: Ctx, core: RobloxCore): P
   const guild = who.guild.id, settings = await core.settings(guild), { limit, offset } = pageOf(args);
   const show = choice(args.show, ["all", "up", "down", "staff", "apps", "roblox"], who, "all"), q = textArg(args.q, who).trim().slice(0, 100);
   // The list and its count share every condition and bound value; the SQL text is fixed (draft-lint).
-  const values = [guild, show, show, show, show, show, show, q, like(q), q, /^\d+$/.test(q) ? q : -1, guild, like(q), like(q), like(q)];
+  const values = [guild, show, show, show, show, show, show, q, like(q), q, /^\d+$/.test(q) ? q : -1, guild, like(q), like(q), like(q), guild, like(q), like(q), like(q)];
   const [count] = await ctx.sql.query<{ n: number }>(
     `select count(*) as n from roblox_ranks r where r.guild_id = ?
        and (? = 'all' or (? = 'up' and r.to_rank > r.from_rank) or (? = 'down' and r.to_rank < r.from_rank)
          or (? = 'staff' and r.by <> '' and r.by not glob '*[^0-9]*') or (? = 'apps' and r.by like 'applications:%') or (? = 'roblox' and r.by = ''))
-       and (? = '' or r.reason like ? escape '\\' collate nocase or r.user_id = ? or r.roblox_id = ? or exists (
-         select 1 from roblox_people p where p.guild_id = ? and (p.user_id = r.user_id or p.roblox_id = r.roblox_id)
-           and (p.dname like ? escape '\\' collate nocase or p.roblox_name like ? escape '\\' collate nocase or p.display_name like ? escape '\\' collate nocase)))`, ...values);
+       and (? = '' or r.reason like ? escape '\\' collate nocase or r.user_id = ? or r.roblox_id = ?
+         or r.user_id in (select user_id from roblox_people where guild_id = ? and (dname like ? escape '\\' collate nocase or roblox_name like ? escape '\\' collate nocase or display_name like ? escape '\\' collate nocase))
+         or r.roblox_id in (select roblox_id from roblox_people where guild_id = ? and (dname like ? escape '\\' collate nocase or roblox_name like ? escape '\\' collate nocase or display_name like ? escape '\\' collate nocase)))`, ...values);
   // An account can have several holders. Pick one for a log without a Discord id, so a change stays one row.
   const found = await ctx.sql.query<RankRow & { dname: string | null; roblox_name: string | null }>(
     `select r.*, p.dname, p.roblox_name from roblox_ranks r left join roblox_people p on p.guild_id = ? and p.user_id =
@@ -308,9 +308,9 @@ async function ranks(args: Args, who: PageCaller, ctx: Ctx, core: RobloxCore): P
      where r.guild_id = ?
        and (? = 'all' or (? = 'up' and r.to_rank > r.from_rank) or (? = 'down' and r.to_rank < r.from_rank)
          or (? = 'staff' and r.by <> '' and r.by not glob '*[^0-9]*') or (? = 'apps' and r.by like 'applications:%') or (? = 'roblox' and r.by = ''))
-       and (? = '' or r.reason like ? escape '\\' collate nocase or r.user_id = ? or r.roblox_id = ? or exists (
-         select 1 from roblox_people p where p.guild_id = ? and (p.user_id = r.user_id or p.roblox_id = r.roblox_id)
-           and (p.dname like ? escape '\\' collate nocase or p.roblox_name like ? escape '\\' collate nocase or p.display_name like ? escape '\\' collate nocase)))
+       and (? = '' or r.reason like ? escape '\\' collate nocase or r.user_id = ? or r.roblox_id = ?
+         or r.user_id in (select user_id from roblox_people where guild_id = ? and (dname like ? escape '\\' collate nocase or roblox_name like ? escape '\\' collate nocase or display_name like ? escape '\\' collate nocase))
+         or r.roblox_id in (select roblox_id from roblox_people where guild_id = ? and (dname like ? escape '\\' collate nocase or roblox_name like ? escape '\\' collate nocase or display_name like ? escape '\\' collate nocase)))
      order by r.n desc limit ? offset ?`, guild, guild, ...values, limit, offset);
   const staff = await ctx.sql.query<{ user_id: string; dname: string }>(
     "select user_id, dname from roblox_people where guild_id = ? and user_id in (select value from json_each(?))",
