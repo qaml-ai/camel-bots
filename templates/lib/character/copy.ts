@@ -142,6 +142,11 @@ export const PAGE = {
   noNotesHere: "It keeps no notes in this server.",
   noPictures: "This bot doesn't make pictures. The bot's owner can turn them on by asking camel-builder.",
   /** A value /settings wouldn't take, by setting (an old tab's text box can send one); any other is `reload`. */
+  /** A channel that isn't this server's, or one the bot can't see. */
+  notHere: {
+    chatChannels: "Pick chat channels from this server that the bot can see.",
+    quietChannels: "Pick quiet channels from this server that the bot can see.",
+  },
   notTaken: {
     chatChannels: "Pick at most 10 chat channels.",
     quietChannels: "Pick at most 25 quiet channels.",

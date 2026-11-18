@@ -156,9 +156,6 @@ async function person(args: Args, who: PageCaller, ctx: Ctx, core: CharacterCore
   };
 }
 
-const shapeCheck = (core: CharacterCore, key: Key, value: unknown) => core.checkSetting(key, value);
-/** core.checkSettingIn's shape (thread A's next core tip): checkSetting, and a channel or role id must be in `guild`. */
-declare function checkIn(guild: string, key: Key, value: unknown): Promise<ReturnType<typeof shapeCheck>>;
 const inputName = (key: Key) => ["channel", "channels", "role", "roles", "duration"].includes(SETTINGS[key].kind) ? `character_${key}` : key;
 const safeWords = (words: string, fallback: string) => !words || words.length > 200 || !words.endsWith(".") || /<@|<#|<t:|<\/|\d{15,}/.test(words) ? fallback : words;
 
@@ -170,12 +167,16 @@ async function set(args: Args, who: PageCaller, ctx: Ctx, core: CharacterCore): 
   const before = JSON.parse(JSON.stringify(await core.settings(guild))) as Row;
   for (const key of given) {
     const value = args[inputName(key)];
-    // Channels are also checked to be in this server (core.checkSettingIn). Until core's next tip has it, the shape check.
-    const inServer = (core as unknown as { checkSettingIn?: typeof checkIn }).checkSettingIn;
-    const checked = SETTINGS[key].kind === "channels" && inServer ? await inServer.call(core, guild, key, value) : core.checkSetting(key, value);
+    // A form sends all its fields: one that didn't change isn't checked or saved again (a thread picked in /settings
+    // stays, though Discord's channel list, which checkSettingIn reads, has no threads).
+    if (JSON.stringify(value) === JSON.stringify(before[key])) continue;
+    // Channels are also checked to be this server's (one listChannels read).
+    const checked = SETTINGS[key].kind === "channels" ? await core.checkSettingIn(guild, key, value) : core.checkSetting(key, value);
     if (!checked.ok) {
       if (key === "chatChannels" || key === "quietChannels") {
-        who.refuse(Array.isArray(value) && new Set(value).size > SETTINGS[key].max ? PAGE.notTaken[key]! : PAGE.reload);
+        const many = Array.isArray(value) && new Set(value).size > SETTINGS[key].max;
+        const ids = Array.isArray(value) && value.every(id => typeof id === "string" && /^\d{17,20}$/.test(id));
+        who.refuse(many ? PAGE.notTaken[key]! : ids ? PAGE.notHere[key] : PAGE.reload);
       }
       who.refuse(PAGE.notTaken[key] ?? safeWords(checked.words, PAGE.reload));
     }

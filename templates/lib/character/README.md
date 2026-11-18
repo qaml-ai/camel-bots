@@ -122,8 +122,11 @@ Data (read-only, `guild_id = ?` first; a field that doesn't apply is left out, n
 Methods (both `needs: ["manageServer"]`):
 
 - `character_set`: any of the settings, by their keys (the channel pickers as `character_chatChannels` and
-  `character_quietChannels`, since a picker's name is held to one type across a bot's pages). Each is checked as
-  /settings checks it and stored with `core.setSetting`; then `settingsChanged` in `settings.ts` runs for the keys
+  `character_quietChannels`, since a picker's name is held to one type across a bot's pages). Each that changed is
+  checked as /settings checks it (`core.checkSetting`; channels with `core.checkSettingIn`, so they are this server's
+  and ones the bot can see) and stored with `core.setSetting`. A value sent unchanged isn't checked again, so a thread
+  picked in /settings stays though Discord's channel list has no threads. Then `settingsChanged` in `settings.ts` runs
+  for the keys
   that changed, the same function /settings calls (Memory off notes the day for the sweep and tells DMs again; chat
   channels or Starts conversations arm the starter). Pictures is refused while `PICTURES` is off. Matches /settings.
 - `character_forget`: `scope` person (with `member`) or server, and `count`, what its window showed. Person:

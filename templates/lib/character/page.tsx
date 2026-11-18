@@ -101,7 +101,6 @@ export default (
             { key: "notes", label: "Notes", format: "number" },
             { key: "days", label: "Days talked", format: "number" },
             { key: "last_at", label: "Last talked", format: "relative" },
-            { key: "memory", label: "Memory", tag: "memory_tone" },
           ]}
           empty="Nobody to show here." />
         <Section tone="danger" when={bot.data("character_overview").notes_kept}>

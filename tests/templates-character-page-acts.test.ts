@@ -7,7 +7,7 @@ import type { Ctx } from "camel-bots";
 import type { PageCaller } from "../templates/lib/core/index.ts";
 import { cleanValue } from "../templates/lib/core/settings.ts";
 import { IDS, PAGE_PEOPLE, type Run, type TemplateRig } from "./template-harness.ts";
-import { act, characterRig, noteRows, notes, ok, options, person, read, ready, readyDms, revisions, storedSettings, UNKNOWN } from "./templates-character-page-rig.ts";
+import { act, characterRig, noteRows, notes, ok, options, person, read, ready, readyDms, revisions, setStored, storedSettings, UNKNOWN } from "./templates-character-page-rig.ts";
 import { PAGE } from "../templates/lib/character/copy.ts";
 import { SETTINGS, type CharacterCore } from "../templates/lib/character/settings.ts";
 import { dashboardUi } from "../templates/lib/character/dashboard.ts";
@@ -94,6 +94,21 @@ for (const storage of ["bot", "server"] as const) describe(`character page actio
     } finally { rig.close(); }
   });
 
+  test("a thread picked as a chat channel in /settings stays when the page saves its channels unchanged; a quiet channel added beside it is checked", options, async () => {
+    const rig = await characterRig(storage);
+    try {
+      await ready(rig);
+      // A thread: /settings' picker offers threads (channelTypes), Discord's channel list (checkSettingIn's) has none.
+      const THREAD = "200000000000000099";
+      setStored(rig, { chatChannels: [THREAD] });
+      const saved = await act(rig, "set", { character_chatChannels: [THREAD], character_quietChannels: [IDS.spam] });
+      ok(saved);
+      assert.deepEqual(saved.outcome.result, { done: PAGE.saved });
+      assert.deepEqual([storedSettings(rig).chatChannels, storedSettings(rig).quietChannels], [[THREAD], [IDS.spam]]);
+      assert.equal((await read(rig, "overview")).changes[0].what, PAGE.log.changed([SETTINGS.quietChannels.label]));
+    } finally { rig.close(); }
+  });
+
   test("bad settings say why without keeping any change", options, async () => {
     const rig = await characterRig(storage);
     try {
@@ -102,6 +117,9 @@ for (const storage of ["bot", "server"] as const) describe(`character page actio
       const cases: Array<[Record<string, unknown>, string]> = [
         [{ dailyReplies: 5 }, PAGE.notTaken.dailyReplies!], [{ serverNotes: "x".repeat(1001) }, PAGE.notTaken.serverNotes!],
         [{ character_chatChannels: ["abc"] }, PAGE.reload], [{}, PAGE.reload],
+        // Another server's channel (core.checkSettingIn reads this server's channels).
+        [{ character_chatChannels: [IDS.otherGeneral] }, PAGE.notHere.chatChannels],
+        [{ character_quietChannels: [IDS.general, IDS.otherGeneral] }, PAGE.notHere.quietChannels],
         // Memory is written first. The later refusal must roll that write back too.
         [{ memory: false, dailyReplies: 5 }, PAGE.notTaken.dailyReplies!],
       ];
@@ -218,6 +236,8 @@ test("the core checker uses PAGE's setting refusals and only passes safe words f
     const checked: unknown[][] = [];
     const core = { settings: async () => ({}), setSetting: async () => { assert.fail("a refused setting cannot be stored"); },
       checkSetting: (key: string, value: unknown) => { checked.push([key, value]); return { ok: false, words }; },
+      // Channels are checked against the server (core 6's checkSettingIn); the rest by shape.
+      checkSettingIn: async (_guild: string, key: string, value: unknown) => { checked.push([key, value]); return { ok: false, words }; },
     } as unknown as CharacterCore;
     const input = key === "chatChannels" || key === "quietChannels" ? `character_${key}` : key;
     await assert.rejects(async () => handler({ [input]: value }, who, {} as Ctx, core), error => error instanceof Error && error.message === expected);
@@ -234,7 +254,8 @@ test("the core checker uses PAGE's setting refusals and only passes safe words f
     const ids = Array.from({ length: SETTINGS[key].max + 1 }, (_, n) => String(400000000000000001n + BigInt(n)));
     await refused(key, ids, "Please choose fewer channels.", PAGE.notTaken[key]!);
     await refused(key, ["abc"], "Please choose a channel.", PAGE.reload);
-    await refused(key, ids.map(() => IDS.general), "Please choose a channel.", PAGE.reload);
+    // Good ids core refused: not this server's (or not ones the bot can see).
+    await refused(key, ids.map(() => IDS.general), "Please choose a channel.", PAGE.notHere[key]);
   }
 });
 
