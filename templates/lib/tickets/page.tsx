@@ -88,6 +88,17 @@ export default (
       </Tab>
 
       <Tab title="Settings">
+        <Section title="Needs fixing" when={bot.data("tickets_overview", { part: "setup" }).problems}>
+          <List of={bot.data("tickets_overview", { part: "setup" }).problems}>
+            {(problem) => (
+              <Section>
+                <Text tone="warning">{problem.text}</Text>
+                <Text size="sm" tone="muted" format="relative">{problem.at}</Text>
+              </Section>
+            )}
+          </List>
+        </Section>
+
         <Section title="Your pings">
           <Switch label="Ping me for new tickets" value={bot.data("tickets_overview", { part: "setup" }).pinged}
             hint={bot.data("tickets_overview", { part: "setup" }).ping_line}

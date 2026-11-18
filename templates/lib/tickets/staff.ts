@@ -1,6 +1,6 @@
 // Staff's side: who counts as staff (isTicketStaff), who is pinged for a ticket, telling staff about one, and what
-// staff do on it: Join, Claim, Take it over, Unclaim, Note, Move, Priority, add and remove members, and Ping me. Who may
-// may act is shared with the page: ticketAccess and staffTicket check again for each call.
+// staff do on it: Join, Claim, Take it over, Unclaim, Note, Move, Priority, add and remove members, and Ping me. Each
+// action is a plain function the cards and the page share, and checks who may act itself (staffTicket), fresh.
 import type { ChannelPermissions, CommandEvent, Ctx, InteractionEvent, Message } from "camel-bots";
 import { card, channelMention, errorText, escapeMarkdown, fitText, hasAnyRole, isBusy, joinList, roleMention, userMention } from "../core/index.ts";
 import { CLAIM_LOCKS, MEMBERS_MAY_ADD, NAME_FORMAT, OWNER_FALLBACK, PING_MAX, PING_USERS, PRIORITIES, ROLE_PINGS, TEXT, TICKET_TYPES } from "./config.ts";
@@ -30,7 +30,9 @@ export async function typesHandled(ctx: Ctx, core: TicketsCore, guild: string, u
   const mine = among.filter(type => hasAnyRole(member.roles, handlersOf(s, type)));
   if (mine.length || s.staffRoles.length) return mine;
   if ((await getState(ctx, guild)).setup_by !== user) return [];
-  return (await ctx.discord.memberPermissions(guild, user).catch(() => null))?.includes("manageServer") ? [...among] : [];
+  // The poster's power lasts only while Discord says they still have Manage Server. A failed read is no; a busy one throws.
+  const held = await ctx.discord.memberPermissions(guild, user).catch(error => { if (isBusy(error)) throw error; return null; });
+  return held?.includes("manageServer") ? [...among] : [];
 }
 
 /** Whether someone may act as staff on a ticket of `type` (of any type when left out). */
@@ -48,9 +50,13 @@ export type Result<T = unknown> = ({ ok: true; said: string; text: string } & T)
 export const refuse = (why: Why, said: string, text: string): Refused => ({ ok: false, why, said, text });
 const done = (said: string, text = ""): Result => ({ ok: true, said, text });
 
+/** Whether Discord has someone timed out now (their member, read once per event). */
+const timedOut = async (core: TicketsCore, guild: string, user: string) => ((await core.member(guild, user))?.timedOutUntil ?? 0) > Date.now();
+
+/** Staff for the type right now: "no" when they aren't, "timedOut" when they are but Discord has them timed out. */
 export async function staffNow(ctx: Ctx, core: TicketsCore, guild: string, user: string, type: string): Promise<"yes" | "no" | "timedOut"> {
   if (!(await typesHandled(ctx, core, guild, user, [type])).length) return "no";
-  return ((await core.member(guild, user))?.timedOutUntil ?? 0) > Date.now() ? "timedOut" : "yes";
+  return (await timedOut(core, guild, user)) ? "timedOut" : "yes";
 }
 
 export type TicketWho = "staff" | "opener" | "openerOrStaff" | "inIt";
@@ -398,9 +404,7 @@ export async function memberCommand(event: CommandEvent, ctx: Ctx, core: Tickets
 export async function setMyPings(ctx: Ctx, core: TicketsCore, guild: string, user: string, on: boolean): Promise<Result<{ types: string[] }>> {
   const types = await typesHandled(ctx, core, guild, user);
   if (!types.length) return refuse("staff", "noTypes", TEXT.noTypes);
-  const may = await staffNow(ctx, core, guild, user, types[0]!);
-  if (may === "no") return refuse("staff", "noTypes", TEXT.noTypes);
-  if (may === "timedOut") return refuse("timedOut", "timedOut", TEXT.timedOutStaff);
+  if (await timedOut(core, guild, user)) return refuse("timedOut", "timedOut", TEXT.timedOutStaff);
   await setPings(ctx, guild, user, types, on);
   const names = (ids: readonly string[]) => joinList(ids.map(id => typeOf(id)?.name ?? id));
   if (on) return { ok: true, said: "pingOn", text: fill(TEXT.pingOn, { types: names(types) }), types };

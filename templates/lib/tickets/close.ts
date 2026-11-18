@@ -1,14 +1,15 @@
 // Closing a ticket (the opener or staff, a quiet or left ticket's timer, another module), then what follows while its
 // window lasts: a rating with a comment, Reopen, Get a copy. Closing writes its state first, so a second click finds it
 // closed; then the cards, the thread locked (or the channel read-only), the `after` timer, the transcript job, and
-// `tickets:closed` on the bus. Who may press each button is checked in index.ts (ACTIONS).
+// `tickets:closed` on the bus. Who may press each button is index.ts's ACTIONS table; the plain functions here (closeNow,
+// askToCloseTicket, reopenTicket), which the page shares, check it again themselves.
 import type { CommandEvent, Ctx, InteractionEvent } from "camel-bots";
 import { card, channelMention, fitText, privately, timestamp, userMention, type Timer } from "../core/index.ts";
 import { CLOSED_WINDOW, MAX_REOPENS, TEXT } from "./config.ts";
 import type { TicketsCore } from "./settings.ts";
 import { getTicket, info, save, ticketIn, type Ticket } from "./store.ts";
 import { closedCard, closesAt, fill, inWindow, logCard, named, orNull, quietly, refreshCards, sendIn, tell, typeName } from "./cards.ts";
-import { notify, notifyAfter, refuse, saying, staffNow, staffTicket, type Actor, type Again, type Result } from "./staff.ts";
+import { notify, notifyAfter, refuse, saying, staffNow, staffTicket, type Actor, type Again, type Result, type TicketWho } from "./staff.ts";
 import { askToClose, setCheck } from "./timers.ts";
 import { copyFile } from "./transcript.ts";
 
@@ -81,9 +82,12 @@ export async function closeCommand(event: CommandEvent, ctx: Ctx, core: TicketsC
   await closeTicket(ctx, core, t, { by: event.user.id, reason: String(event.options.reason ?? "").trim(), reply: true });
 }
 
-/** Close from staff's card or the page; the welcome card still closes with its own reply. */
-export async function closeNow(ctx: Ctx, core: TicketsCore, guild: string, actor: Actor, number: number, reason: string): Promise<Result> {
-  const checked = await staffTicket(ctx, core, guild, actor.id, number, "open", "onlyStaff");
+/**
+ * Close from staff's card (staff only) or the page, where the opener may close their own ticket as `/ticket close` and
+ * the welcome card let them (`who` "openerOrStaff"). The welcome card still closes with its own reply.
+ */
+export async function closeNow(ctx: Ctx, core: TicketsCore, guild: string, actor: Actor, number: number, reason: string, who: TicketWho = "staff"): Promise<Result> {
+  const checked = await staffTicket(ctx, core, guild, actor.id, number, "open", "onlyStaff", who);
   if (!checked.ok) return checked;
   return await closeTicket(ctx, core, checked.t, { by: actor.id, reason })
     ? { ok: true, said: "closed", text: TEXT.closedPrivately } : refuse("state", "alreadyClosed", "");

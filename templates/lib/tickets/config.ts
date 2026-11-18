@@ -465,7 +465,7 @@ export const PAGE = {
   // Why a button is missing (one line)
   notStaff: (type: string) => `You can read this ticket. Only ${type} staff can handle it. Add yourself under Settings.`,
   timedOut: "You're timed out in this server, so you can't handle tickets until it ends.",
-  own: "You opened this ticket, so someone else on the staff handles it.",
+  own: (type: string, open: boolean) => `You opened this ticket, so you can ${open ? "close" : "reopen"} it, as in Discord. Only ${type} staff can handle the rest.`,
   closedForGood: "It's closed for good. They can open a new one from the panel.",
 
   // What a press did
@@ -504,7 +504,6 @@ export const PAGE = {
     gone: "That ticket isn't here any more. Reload the page.",
     staff: (type: string) => `Only ${type} staff can handle this ticket. Add yourself under Settings.`,
     timedOut: "You're timed out in this server, so you can't do that until it ends.",
-    own: "You opened this ticket, so someone else on the staff handles it.",
     closed: "This ticket is closed now. Reload the page.",
     open: "This ticket is open again. Reload the page.",
     alreadyClosed: "This ticket is already closed.",

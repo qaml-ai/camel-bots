@@ -2,11 +2,11 @@
 // Cards and pages share staff.ts, close.ts and setup.ts. Only PAGE supplies the page's words.
 import type { Ctx, FetchedMessage, JsonSchema } from "camel-bots";
 import { fitText, formatNumber, isBusy, joinList, localDate, roleMention, userMention, zonedParts, zonedTime, type ModuleUi, type PageCaller } from "../core/index.ts";
-import { CLOSED_WINDOW, MAX_REOPENS, PAGE, PANELS, PING_USERS, ROLE_PINGS, TEXT, TICKET_TYPES, type Panel } from "./config.ts";
-import { teamKey, teamOf, type SETTINGS, type TicketSettings, type TicketsCore } from "./settings.ts";
-import { getFaq, getTicket, listPanels, pingList, pingRows, statsRows, type Ticket } from "./store.ts";
+import { CLOSED_WINDOW, MAX_REOPENS, MEMBERS_MAY_ADD, PAGE, PANELS, PING_USERS, ROLE_PINGS, TEXT, TICKET_TYPES, type Panel } from "./config.ts";
+import { SETTINGS, teamKey, teamOf, type TicketSettings, type TicketsCore } from "./settings.ts";
+import { getFaq, getTicket, listPanels, pingList, pingRows, type Ticket } from "./store.ts";
 import { closesAt, firstAnswer, inWindow, panelVersion, span, typeName, typeOf, waitsOnStaff } from "./cards.ts";
-import { changeMember, claimTicket, joinTicket, moveTicket, noteTicket, prioritizeTicket, rolePing, setMyPings, staffNow, takeTicket, typesHandled, unclaimTicket, type Result } from "./staff.ts";
+import { changeMember, claimTicket, joinTicket, moveTicket, noteTicket, prioritizeTicket, rolePing, setMyPings, staffNow, takeTicket, ticketAccess, typesHandled, unclaimTicket, type Result, type TicketWho } from "./staff.ts";
 import { askToCloseTicket, closeNow, reopenTicket } from "./close.ts";
 import { hidden, postPanelNow, saveFaqText, settingsChanged } from "./setup.ts";
 import { statsOf, type Stats } from "./queue.ts";
@@ -39,7 +39,8 @@ function textArg(value: unknown, who: PageCaller): string {
   if (typeof value !== "string") who.refuse(PAGE.refusal.reload);
   return value;
 }
-function memberArg(value: unknown, who: PageCaller): string {
+/** A Discord id the page sent (a member, a channel, a message). */
+function idArg(value: unknown, who: PageCaller): string {
   if (typeof value !== "string" || !/^\d{15,21}$/.test(value) || BigInt(value) >= 2n ** 64n) who.refuse(PAGE.refusal.reload);
   return value;
 }
@@ -88,34 +89,40 @@ async function overview(args: Args, who: PageCaller, ctx: Ctx, core: TicketsCore
   const part = choice(args.part, ["top", "stats", "setup"], who, "top"), guild = who.guild.id, now = Date.now();
   if (part === "top") {
     const today = midnight(await core.timezone(guild), now);
-    const [counts] = await ctx.sql.query<{ waiting: number; unclaimed: number; mine: number; closed_today: number }>(
-      `select count(case when ${STAFF} then 1 end) as waiting, count(case when ${UNCLAIMED} then 1 end) as unclaimed,
+    // Only the fixed fragments above are built into the statement; every value is a parameter.
+    const statement = `select count(case when ${STAFF} then 1 end) as waiting, count(case when ${UNCLAIMED} then 1 end) as unclaimed,
         count(case when ${MINE} then 1 end) as mine, count(case when status = 'closed' and closed_at >= ? then 1 end) as closed_today
-       from tickets_tickets where guild_id = ?`, who.user.id, today, guild);
+       from tickets_tickets where guild_id = ?`;
+    const [counts] = await ctx.sql.query<{ waiting: number; unclaimed: number; mine: number; closed_today: number }>(statement, who.user.id, today, guild);
     const answered = await ctx.sql.query<Pick<Ticket, "first_reply_at" | "asked_at" | "opened_at">>(
       "select first_reply_at, asked_at, opened_at from tickets_tickets where guild_id = ? and opened_at >= ? and first_reply_at > 0 order by number desc limit 5000", guild, now - 7 * DAY);
     const firsts = answered.map(firstAnswer).sort((a, b) => a - b);
     return { ...counts, ...(firsts.length ? { first_half: firsts[Math.ceil(firsts.length / 2) - 1]! } : {}), intro_line: PAGE.intro(`/${core.command("queue", "ticket")}`) };
   }
   if (part === "stats") {
-    const rows = await statsRows(ctx, guild, 0);
-    const week = await statsOf(ctx, core, guild, null, 7, rows), month = await statsOf(ctx, core, guild, null, 30, rows), all = await statsOf(ctx, core, guild, null, 0, rows);
+    // Each period reads as /ticket queue's Stats does, so the page and the card agree.
+    const week = await statsOf(ctx, core, guild, null, 7), month = await statsOf(ctx, core, guild, null, 30), all = await statsOf(ctx, core, guild, null, 0);
     const period = (id: string, label: string, count: Stats) => ({ id, label, opened: count.opened, closed: count.closed, rating: ratingCell(count),
       ...(count.first_half === undefined ? {} : { first_half: count.first_half, first_most: count.first_most! }),
       ...(count.close_half === undefined ? {} : { close_half: count.close_half }) });
-    // Calendar days, including today. Construct local midnights separately so DST days need not have 24 hours.
-    const zone = await core.timezone(guild), date = localDate(now, zone), dayZero = Date.parse(`${date}T00:00:00Z`);
-    const bounds = Array.from({ length: 31 }, (_, i) => {
+    // The last 30 calendar days in the server's time zone, today included. Each midnight is its own, so a day when the
+    // clocks change needn't have 24 hours.
+    const zone = await core.timezone(guild), dayZero = Date.parse(`${localDate(now, zone)}T00:00:00Z`);
+    const starts = Array.from({ length: 31 }, (_, i) => {
       const day = new Date(dayZero + (i - 29) * DAY).toISOString().slice(0, 10);
       const [year, month, date] = day.split("-").map(Number);
       return { day, at: zonedTime({ year: year!, month: month!, day: date!, hour: 0, minute: 0 }, zone) };
     });
-    const ranges = bounds.slice(0, -1).map((start, i) => ({ day: start.day, start: start.at, end: bounds[i + 1]!.at }));
-    const days = await ctx.sql.query<{ id: string; day: string; opened: number; closed: number }>(
-      `select json_extract(value, '$.day') as id, json_extract(value, '$.day') as day,
-        (select count(*) from tickets_tickets where guild_id = ? and opened_at >= json_extract(days.value, '$.start') and opened_at < json_extract(days.value, '$.end')) as opened,
-        (select count(*) from tickets_tickets where guild_id = ? and status = 'closed' and closed_at >= json_extract(days.value, '$.start') and closed_at < json_extract(days.value, '$.end')) as closed
-       from json_each(?) as days order by key`, guild, guild, JSON.stringify(ranges));
+    const days = starts.slice(0, 30).map(start => ({ id: start.day, day: start.day, opened: 0, closed: 0 }));
+    const dayOf = (at: number) => days.findIndex((_, i) => at >= starts[i]!.at && at < starts[i + 1]!.at);
+    for (const { at } of await ctx.sql.query<{ at: number }>("select opened_at as at from tickets_tickets where guild_id = ? and opened_at >= ?", guild, starts[0]!.at)) {
+      const i = dayOf(at);
+      if (i >= 0) days[i]!.opened++;
+    }
+    for (const { at } of await ctx.sql.query<{ at: number }>("select closed_at as at from tickets_tickets where guild_id = ? and status = 'closed' and closed_at >= ?", guild, starts[0]!.at)) {
+      const i = dayOf(at);
+      if (i >= 0) days[i]!.closed++;
+    }
     const byType = await ctx.sql.query<{ type: string; type_name: string; open: number }>(
       "select type, substr(max(type_name), 1, 100) as type_name, count(*) as open from tickets_tickets where guild_id = ? and status = 'open' group by type order by type", guild);
     const s = await core.settings(guild);
@@ -126,7 +133,7 @@ async function overview(args: Args, who: PageCaller, ctx: Ctx, core: TicketsCore
       ...(s.ai === "answer" ? { ai_line: PAGE.aiSolved(formatNumber(month.solved), formatNumber(month.opened)) } : {}),
       ...(all.capped ? { cap_line: PAGE.capped } : {}) };
   }
-  const s = await core.settings(guild), helpdesk = core.module("helpdesk"), types = await typesHandled(ctx, core, guild, who.user.id);
+  const s = await core.settings(guild), helpdesk = core.module("helpdesk"), types = await pageBusy(who, typesHandled(ctx, core, guild, who.user.id));
   const pinged = (await pingRows(ctx, guild, who.user.id)).some(found => found.on === 1 && types.includes(found.type));
   const open = await ctx.sql.query<{ type: string; n: number }>("select type, count(*) as n from tickets_tickets where guild_id = ? and status = 'open' group by type", guild);
   const typeRows: Row[] = [];
@@ -137,7 +144,9 @@ async function overview(args: Args, who: PageCaller, ctx: Ctx, core: TicketsCore
       pinged: pinged.length ? pinged.map(userMention).join(" ") : PAGE.ownerPinged, open: open.find(row => row.type === type.id)?.n ?? 0, team });
   }
   const posted = await listPanels(ctx, guild);
-  return { staffRoles: s.staffRoles, where: s.where, maxOpen: s.maxOpen, ai: s.ai, remindStaff: s.remindStaff, quietClose: s.quietClose, deleteAfter: s.deleteAfter,
+  // The module's problems as /settings shows them at the top of its page (core's plain words).
+  const problems = (await core.problems(guild)).map(problem => ({ id: problem.purpose, text: words(problem.text, 300), at: problem.at }));
+  return { problems, staffRoles: s.staffRoles, where: s.where, maxOpen: s.maxOpen, ai: s.ai, remindStaff: s.remindStaff, quietClose: s.quietClose, deleteAfter: s.deleteAfter,
     ratings: s.ratings, transcripts: s.transcripts, role_pings: ROLE_PINGS, faq_here: !helpdesk, can_ping: types.length > 0, pinged,
     ...Object.fromEntries((["logChannel", "transcriptChannel", "category", "blockedRole", "pingRole", "faqChannel"] as const).filter(key => s[key] !== null).map(key => [key, s[key]])),
     ...(helpdesk ? { helpdesk_line: PAGE.helpdesk(await helpdesk.noteCount(guild)) } : { faq_text: words((await getFaq(ctx, guild)).text, 4000) }),
@@ -187,13 +196,15 @@ async function tickets(args: Args, who: PageCaller, ctx: Ctx, core: TicketsCore)
     if (rating !== "all") conditions.push(rating === "rated" ? "rating > 0" : "rating in (1, 2)");
     columns += ", closed_at, closed_by, rating"; order = "closed_at desc, number desc";
   } else {
-    conditions.push("opener_id = ?"); params.push(memberArg(args.member, who));
+    conditions.push("opener_id = ?"); params.push(idArg(args.member, who));
     if (args.except !== undefined) { conditions.push("number <> ?"); params.push(numberArg(args.except, who)); }
     columns += `, ${LIST_STATE}`; order = "opened_at desc, number desc";
   }
+  // Only fixed fragments (the conditions, columns and order above) are built into the statements; values are parameters.
   const where = conditions.join(" and ");
-  const [count] = await ctx.sql.query<{ total: number }>(`select count(*) as total from tickets_tickets where ${where}`, ...params);
-  const read = await ctx.sql.query<ListTicket>(`select ${columns} from tickets_tickets where ${where} order by ${order} limit ? offset ?`, ...params, limit, offset);
+  const counting = `select count(*) as total from tickets_tickets where ${where}`, listing = `select ${columns} from tickets_tickets where ${where} order by ${order} limit ? offset ?`;
+  const [count] = await ctx.sql.query<{ total: number }>(counting, ...params);
+  const read = await ctx.sql.query<ListTicket>(listing, ...params, limit, offset);
   const s = view === "open" ? await core.settings(guild) : null;
   const rows = read.map(t => ({ ...listHead(t), ...(view === "open" ? {
     stands: stands(t, s!, now), stands_tone: tone(state(t)), priority: PAGE.priority[t.priority] ?? PAGE.priority[1], priority_tone: PRIORITY_TONES[t.priority] ?? "default",
@@ -249,8 +260,10 @@ async function ticket(args: Args, who: PageCaller, ctx: Ctx, core: TicketsCore):
         ...(text || card ? { text: text || PAGE.card } : {}), ...(message.attachments?.length ? { files_line: PAGE.attached(message.attachments.length) } : {}) };
     }), messages_line: PAGE.messages(messages.length) };
   }
-  const staff = await staffNow(ctx, core, guild, who.user.id, t.type), may = staff === "yes" && who.user.id !== t.opener_id, open = t.status === "open";
-  const can = open && may, otherTypes = TICKET_TYPES.filter(type => type.id !== t.type), standing = state(t);
+  // The cards' rules (ruleOf): staff for its type for most; the opener also closes or reopens their own, and adds people
+  // with MEMBERS_MAY_ADD. A flag only hides a button: act checks again.
+  const staff = await pageBusy(who, staffNow(ctx, core, guild, who.user.id, t.type)), may = staff === "yes", opener = who.user.id === t.opener_id, open = t.status === "open";
+  const can = open && may, adds = open && (may || (opener && MEMBERS_MAY_ADD)), otherTypes = TICKET_TYPES.filter(type => type.id !== t.type), standing = state(t);
   const people = new Map<string, string[]>();
   const person = (id: string, role: string) => { if (id) { const roles = people.get(id) ?? []; if (!roles.includes(role)) roles.push(role); people.set(id, roles); } };
   person(t.opener_id, PAGE.role.opener);
@@ -262,8 +275,8 @@ async function ticket(args: Args, who: PageCaller, ctx: Ctx, core: TicketsCore):
   const first = t.first_reply_at ? PAGE.firstAfter(span(firstAnswer(t))) : "";
   const result: Row = { can_join: can && !t.joined.includes(who.user.id) && !t.helpers.includes(who.user.id), can_claim: can && !t.claimed_by,
     can_take: can && !!t.claimed_by && t.claimed_by !== who.user.id, can_unclaim: can && !!t.claimed_by,
-    can_note: can, can_priority: can, can_move: can && otherTypes.length > 0, can_close: can, can_add: can,
-    can_reopen: !open && may && inWindow(t, s, now) && !t.extra.gone && t.reopens < MAX_REOPENS,
+    can_note: can, can_priority: can, can_move: can && otherTypes.length > 0, can_close: open && (may || opener), can_add: adds,
+    can_reopen: !open && (may || opener) && inWindow(t, s, now) && !t.extra.gone && t.reopens < MAX_REOPENS,
     state: PAGE.state[standing], state_tone: tone(standing), stands_line: stands(t, s, now, true, words(t.opener_name, 100)),
     ...(open ? { priority: t.priority, priority_tag: PAGE.priority[t.priority] ?? PAGE.priority[1], priority_tone: PRIORITY_TONES[t.priority] ?? "default",
       ...(t.claimed_by ? { claimer_id: t.claimed_by } : {}) } : {}),
@@ -274,9 +287,9 @@ async function ticket(args: Args, who: PageCaller, ctx: Ctx, core: TicketsCore):
     lines: (t.extra.lines ?? []).map((line, i) => ({ id: String(i), text: words(line, 300) })), ...(files ? { files_line: files } : {}),
     wrote: !!(t.answers.length || t.extra.lines?.length || t.extra.heading || files),
     notes: t.notes.map((note, i) => ({ id: String(i), name: words(note.name, 100), avatar: avatarOf(note.by), at: note.at, text: words(note.text, 1000) })),
-    people: [...people].map(([id, roles]) => ({ id, number, ref: `#${number}`, user_id: id, member: id, role_line: roles.join(" · "), can_remove: can && id !== t.opener_id && t.members.includes(id) })),
+    people: [...people].map(([id, roles]) => ({ id, number, ref: `#${number}`, user_id: id, member: id, role_line: roles.join(" · "), can_remove: adds && id !== t.opener_id && t.members.includes(id) })),
     move_choices: otherTypes.map(type => ({ label: words(`${type.emoji} ${type.name}`, 120), value: type.id })),
-    close_choices: [{ label: PAGE.closeNow, value: "now" }, { label: PAGE.closeAsk(span(s.quietClose ? s.quietClose / 2 : DAY)), value: "ask" }],
+    close_choices: [{ label: PAGE.closeNow, value: "now" }, ...(may ? [{ label: PAGE.closeAsk(span(s.quietClose ? s.quietClose / 2 : DAY)), value: "ask" }] : [])],
     close_line: PAGE.closeLine(span(t.kind === "channel" ? s.deleteAfter : CLOSED_WINDOW), s.ratings && t.rating >= 0),
     reopen_line: PAGE.reopenLine(Math.max(0, MAX_REOPENS - t.reopens)), take_line: t.staff_channel_id ? PAGE.takeLine : PAGE.takeLineQuiet };
   if (!open) Object.assign(result, { closed_at: t.closed_at, ...(t.closed_by ? { closed_by: t.closed_by } : {}), took: Math.max(0, t.closed_at - t.opened_at),
@@ -289,8 +302,9 @@ async function ticket(args: Args, who: PageCaller, ctx: Ctx, core: TicketsCore):
     if (channel) result.transcript_channel = channel;
   } else if (!open) result.transcript_line = !s.transcripts ? PAGE.noTranscriptOff : !s.transcriptChannel && !t.staff_message_id ? PAGE.noTranscriptPlace : PAGE.noTranscriptYet;
   if (open || (!t.extra.gone && t.reopens < MAX_REOPENS)) {
-    const missing = staff === "timedOut" ? PAGE.timedOut : who.user.id === t.opener_id ? PAGE.own : staff !== "yes" ? PAGE.notStaff(words(typeName(t), 100))
-      : !open && !inWindow(t, s, now) ? PAGE.closedForGood : "";
+    const type = words(typeName(t), 100);
+    const missing = staff === "timedOut" ? PAGE.timedOut : !open && !inWindow(t, s, now) ? PAGE.closedForGood
+      : staff === "yes" ? "" : opener ? PAGE.own(type, open) : PAGE.notStaff(type);
     if (missing) result.missing_line = missing;
   }
   return result;
@@ -303,6 +317,7 @@ function pageResult(result: Result, who: PageCaller, type = "", action = ""): { 
     if (result.why === "timedOut") who.refuse(PAGE.refusal.timedOut);
     if (result.why === "staff") who.refuse(result.said === "noTypes" ? PAGE.refusal.noTypes : PAGE.refusal.staff(type));
     if (result.why === "discord") who.refuse(result.said === "cantAdd" && action === "add" ? PAGE.refusal.cantAddThread : PAGE.refusal.cantChange);
+    if (result.said === "closed" && action === "close") who.refuse(PAGE.refusal.alreadyClosed);
     const refused: Record<string, string> = { closed: PAGE.refusal.closed, open: PAGE.refusal.open, alreadyClosed: PAGE.refusal.alreadyClosed,
       closedForGood: PAGE.refusal.closedForGood, noReopenGone: PAGE.refusal.noReopenGone, noMoreReopens: PAGE.refusal.noMoreReopens,
       hasIt: PAGE.refusal.hasIt, writeNote: PAGE.refusal.writeNote, pickPriority: PAGE.refusal.reload, pickType: PAGE.refusal.pickType, bot: PAGE.refusal.bot, isOpener: PAGE.refusal.isOpener };
@@ -321,6 +336,15 @@ async function pageBusy<T>(who: PageCaller, work: Promise<T>): Promise<T> {
     throw error;
   }
 }
+/**
+ * Who may do each action, as the card or command it matches: the staff card's rule (staff for the ticket's type) for
+ * most; Close it now and Reopen also the opener (`/ticket close`, the welcome card, the closed card); Add and Remove the
+ * opener too with MEMBERS_MAY_ADD (`/ticket add-member`). No page-only rule: the page answers as Discord does.
+ */
+function ruleOf(action: string, how: string): TicketWho {
+  if ((action === "close" && how === "now") || action === "reopen") return "openerOrStaff";
+  return (action === "add" || action === "remove") && MEMBERS_MAY_ADD ? "openerOrStaff" : "staff";
+}
 async function act(args: Args, who: PageCaller, ctx: Ctx, core: TicketsCore): Promise<{ done: string }> {
   const action = choice(args.action, ["join", "claim", "take", "unclaim", "note", "priority", "move", "close", "reopen", "add", "remove", "pings"], who), guild = who.guild.id;
   if (action === "pings") {
@@ -331,13 +355,15 @@ async function act(args: Args, who: PageCaller, ctx: Ctx, core: TicketsCore): Pr
   }
   const number = numberArg(args.number, who), t = await getTicket(ctx, guild, number);
   if (!t) who.refuse(PAGE.refusal.gone);
-  if (t.opener_id === who.user.id) who.refuse(PAGE.refusal.own);
+  const how = action === "close" ? choice(args.how, ["now", "ask"], who, "now") : "now", type = words(typeName(t), 100);
+  // Who may and the ticket's state first, so a refusal names the real reason; the plain function checks both again.
+  const refused = await pageBusy(who, ticketAccess(ctx, core, t, who.user.id, action === "reopen" ? "closed" : "open", "", ruleOf(action, how)));
+  if (refused) return pageResult(refused, who, type, action);
   let result: Result;
   if (action === "join") result = await pageBusy(who, joinTicket(ctx, core, guild, who.user, number));
-  else if (action === "claim") {
-    if (t.claimed_by && t.claimed_by !== who.user.id) who.refuse(PAGE.refusal.hasIt);
-    result = await pageBusy(who, claimTicket(ctx, core, guild, who.user, number));
-  } else if (action === "take") {
+  else if (action === "claim") result = await pageBusy(who, claimTicket(ctx, core, guild, who.user, number));
+  else if (action === "take") {
+    // The window showed someone else had it: if it's theirs now, there's nothing to take.
     if (t.claimed_by === who.user.id) who.refuse(PAGE.refusal.yoursAlready);
     result = await pageBusy(who, takeTicket(ctx, core, guild, who.user, number));
   } else if (action === "unclaim") {
@@ -356,86 +382,108 @@ async function act(args: Args, who: PageCaller, ctx: Ctx, core: TicketsCore): Pr
     result = await pageBusy(who, moveTicket(ctx, core, guild, who.user, number, to.id));
     if (result.ok && result.said === "moved") return { done: PAGE.done.moved(words(to.name, 100)) };
   } else if (action === "close") {
-    const how = choice(args.how, ["now", "ask"], who, "now"), reason = textArg(args.reason, who).trim();
+    const reason = textArg(args.reason, who).trim();
     if (how === "ask") {
       if (t.close_asked_at) who.refuse(PAGE.refusal.askedAlready);
       const asked = await pageBusy(who, askToCloseTicket(ctx, core, guild, who.user, number, reason));
       if (asked.ok) return { done: PAGE.done.asked(span(Math.max(0, asked.at - Date.now()))) };
       result = asked;
-    } else result = await pageBusy(who, closeNow(ctx, core, guild, who.user, number, reason));
-  } else if (action === "reopen") {
-    if (t.status === "open") who.refuse(PAGE.refusal.open);
-    result = await pageBusy(who, reopenTicket(ctx, core, guild, who.user, number, null));
-  } else {
-    const adding = action === "add", member = memberArg(adding ? args.tickets_member : args.member, who);
+    } else result = await pageBusy(who, closeNow(ctx, core, guild, who.user, number, reason, ruleOf(action, how)));
+  } else if (action === "reopen") result = await pageBusy(who, reopenTicket(ctx, core, guild, who.user, number, null));
+  else {
+    // The free checks first, then one Discord read for the person (in the server, a bot, their name for the ticket's line).
+    const adding = action === "add", member = idArg(adding ? args.tickets_member : args.member, who);
     if (!adding && member === t.opener_id) who.refuse(PAGE.refusal.isOpener);
     if (!adding && !t.members.includes(member)) who.refuse(PAGE.refusal.notIn);
+    if (adding && (t.opener_id === member || t.members.includes(member))) who.refuse(PAGE.refusal.inAlready);
     const found = await pageBusy(who, core.member(guild, member));
     if (adding && !found) who.refuse(PAGE.refusal.notInServer);
     if (adding && found?.bot) who.refuse(PAGE.refusal.bot);
-    if (adding && (t.opener_id === member || t.members.includes(member))) who.refuse(PAGE.refusal.inAlready);
-    result = await pageBusy(who, changeMember(ctx, core, guild, who.user, number, member, adding, { reply: false, bot: adding ? found?.bot : undefined, name: found?.name }));
+    result = await pageBusy(who, changeMember(ctx, core, guild, who.user, number, member, adding,
+      { reply: false, openerMay: MEMBERS_MAY_ADD, bot: adding ? found?.bot : undefined, name: found?.name }));
   }
-  return pageResult(result, who, words(typeName(t), 100), action);
+  return pageResult(result, who, type, action);
 }
 
 type SettingKey = keyof typeof SETTINGS;
-/**
- * A form clears an omitted channel/role (null) or roles ([]). Category and deleteAfter stay when where (sent or
- * current) isn't channel: the page hides them. Missing numbers, durations, choices and toggles stay unchanged.
- * Team uses teamKey(type) for tickets_team; its roles list is empty when omitted.
- */
+/** Each settings Form on the page: the settings it saves, by the field that sends each (pickers and durations are tickets_). */
 const SETTING_FORMS = {
-  fields: { tickets_staffRoles: "staffRoles", tickets_logChannel: "logChannel", tickets_transcriptChannel: "transcriptChannel",
-    tickets_category: "category", tickets_blockedRole: "blockedRole", tickets_pingRole: "pingRole", tickets_faqChannel: "faqChannel",
-    tickets_remindStaff: "remindStaff", tickets_quietClose: "quietClose", tickets_deleteAfter: "deleteAfter", tickets_team: teamKey,
-    where: "where", maxOpen: "maxOpen", ai: "ai", ratings: "ratings", transcripts: "transcripts" },
-  forms: { staff: ["staffRoles", "logChannel", "transcriptChannel"], opening: ["where", "category", "deleteAfter", "maxOpen", "blockedRole"],
-    ping: ["pingRole"], quiet: ["remindStaff", "quietClose"], ratings: ["ratings"], transcripts: ["transcripts"], ai: ["ai"] },
-} as const;
+  staff: { staffRoles: "tickets_staffRoles", logChannel: "tickets_logChannel", transcriptChannel: "tickets_transcriptChannel" },
+  opening: { where: "where", category: "tickets_category", deleteAfter: "tickets_deleteAfter", maxOpen: "maxOpen", blockedRole: "tickets_blockedRole" },
+  ping: { pingRole: "tickets_pingRole" },
+  quiet: { remindStaff: "tickets_remindStaff", quietClose: "tickets_quietClose" },
+  ratings: { ratings: "ratings" },
+  transcripts: { transcripts: "transcripts" },
+  ai: { ai: "ai" },
+} as const satisfies Record<string, Partial<Record<SettingKey, string>>>;
+/** Shown only while tickets are private channels: the server drops them from a form that hides them. */
+const CHANNEL_ONLY: readonly SettingKey[] = ["category", "deleteAfter"];
 
+/**
+ * Save settings as /settings does: each value checked by core.checkSetting (its words when one doesn't fit, and nothing
+ * saved), the module's hidden settings refused, then core.setSetting for each that changed and the module's own
+ * settingsChanged once with them. The keys that changed.
+ */
 async function saveSettings(who: PageCaller, ctx: Ctx, core: TicketsCore, values: Partial<Record<SettingKey, unknown>>): Promise<SettingKey[]> {
-  const guild = who.guild.id, unused = hidden(guild, ctx, core), current = await core.settings(guild), changed: SettingKey[] = [];
-  for (const key of Object.keys(values) as SettingKey[]) if (unused.includes(key)) who.refuse(PAGE.refusal.hidden);
-  for (const key of Object.keys(values) as SettingKey[]) {
-    const value = values[key];
+  const guild = who.guild.id, unused = hidden(guild, ctx, core), current = await core.settings(guild), checked: Array<[SettingKey, unknown]> = [];
+  for (const [key, value] of Object.entries(values) as Array<[SettingKey, unknown]>) {
+    if (unused.includes(key)) who.refuse(PAGE.refusal.hidden);
+    const check = core.checkSetting(key, value);
+    if (!check.ok) who.refuse(check.words);
+    checked.push([key, check.value]);
+  }
+  const changed: SettingKey[] = [];
+  for (const [key, value] of checked) {
     if (JSON.stringify(current[key]) === JSON.stringify(value)) continue;
-    try { await core.setSetting(guild, key, value as TicketSettings[SettingKey]); }
-    catch (error) {
-      if (error instanceof Error && error.message.includes(": that value doesn't fit")) who.refuse(PAGE.refusal.reload);
-      throw error;
-    }
+    await core.setSetting(guild, key, value as never);
     changed.push(key);
   }
-  await settingsChanged(guild, changed, ctx, core);
+  if (changed.length) await settingsChanged(guild, changed, ctx, core);
   return changed;
 }
+
+/**
+ * One settings Form. A picker left empty isn't sent, so in a form that shows it that means none. A number, duration,
+ * choice or switch not sent stays as it is, and so do the channel-only fields while tickets are threads.
+ */
+function formValues(form: keyof typeof SETTING_FORMS, args: Args, where: unknown): Partial<Record<SettingKey, unknown>> {
+  const values: Partial<Record<SettingKey, unknown>> = {};
+  for (const [key, field] of Object.entries(SETTING_FORMS[form]) as Array<[SettingKey, string]>) {
+    if (CHANNEL_ONLY.includes(key) && where !== "channel") continue;
+    const kind = SETTINGS[key].kind;
+    if (args[field] !== undefined) values[key] = args[field];
+    else if (kind === "channel" || kind === "role") values[key] = null;
+    else if (kind === "roles") values[key] = [];
+  }
+  return values;
+}
+
 async function setup(args: Args, who: PageCaller, ctx: Ctx, core: TicketsCore): Promise<{ done: string }> {
   const action = choice(args.action, ["settings", "team", "panel", "faq"], who), guild = who.guild.id;
   if (action === "settings") {
-    // TODO(core.checkSetting): use SETTING_FORMS to validate the whole form before saving any key.
-    who.refuse(PAGE.refusal.reload);
+    const form = choice(args.form, Object.keys(SETTING_FORMS) as Array<keyof typeof SETTING_FORMS>, who);
+    const where = args.where ?? (await core.settings(guild)).where;
+    const changed = await saveSettings(who, ctx, core, formValues(form, args, where));
+    return { done: changed.length ? PAGE.done.saved(joinList(changed.map(key => SETTINGS[key].label))) : PAGE.done.nothing };
   }
   if (action === "team") {
     const type = typeOf(textArg(args.type, who));
     if (!type) who.refuse(PAGE.refusal.typeGone);
-    const team = args.tickets_team === undefined ? [] : args.tickets_team;
-    if (!Array.isArray(team)) who.refuse(PAGE.refusal.reload);
-    const roles = team.map(value => memberArg(value, who));
-    await saveSettings(who, ctx, core, { [SETTING_FORMS.fields.tickets_team(type.id)]: roles });
-    return { done: roles.length ? PAGE.done.team(words(type.name, 100)) : PAGE.done.teamStaff(words(type.name, 100)) };
+    // An empty role picker sends []: Ticket staff handle the type again.
+    const roles = args.tickets_team ?? [];
+    await saveSettings(who, ctx, core, { [teamKey(type.id)]: roles });
+    return { done: Array.isArray(roles) && roles.length ? PAGE.done.team(words(type.name, 100)) : PAGE.done.teamStaff(words(type.name, 100)) };
   }
   if (action === "faq") {
     if (core.module("helpdesk")) who.refuse(PAGE.refusal.helpdesk);
-    const text = fitText(textArg(args.faq, who).trim(), 4000), channel = args.tickets_faqChannel === undefined ? null : memberArg(args.tickets_faqChannel, who);
-    const result = await saveFaqText(ctx, guild, text);
-    await saveSettings(who, ctx, core, { [SETTING_FORMS.fields.tickets_faqChannel]: channel });
+    await saveSettings(who, ctx, core, { faqChannel: args.tickets_faqChannel ?? null });
+    const text = fitText(textArg(args.faq, who).trim(), 4000), result = await saveFaqText(ctx, guild, text);
     return { done: result.said === "faqSaved" ? PAGE.done.faqSaved(formatNumber(text.length)) : PAGE.done.faqCleared };
   }
   let channel: string, panel: Panel | undefined;
   if (args.message !== undefined) {
     if (args.panel !== undefined || args.tickets_channel !== undefined) who.refuse(PAGE.refusal.reload);
-    const message = memberArg(args.message, who), posted = (await listPanels(ctx, guild)).find(row => row.message_id === message);
+    const message = idArg(args.message, who), posted = (await listPanels(ctx, guild)).find(row => row.message_id === message);
     if (!posted) who.refuse(PAGE.refusal.panelGone);
     panel = PANELS.find(panel => panel.id === posted.panel_id);
     if (!panel) who.refuse(PAGE.refusal.panelGone);
@@ -443,7 +491,7 @@ async function setup(args: Args, who: PageCaller, ctx: Ctx, core: TicketsCore): 
   } else {
     panel = PANELS.find(panel => panel.id === textArg(args.panel, who));
     if (!panel) who.refuse(PAGE.refusal.reload);
-    channel = memberArg(args.tickets_channel, who);
+    channel = idArg(args.tickets_channel, who);
   }
   const result = await pageBusy(who, postPanelNow(ctx, core, guild, channel, who.user.id, panel));
   if (!result.ok) who.refuse(result.said === "notText" ? PAGE.refusal.notText : PAGE.refusal.cantPost);
@@ -473,7 +521,8 @@ const overviewOutput = object({
   by_type: list(object({ id: string, type: string, open: integer })),
   staff: list(object({ id: string, user_id: string, ...fields(integer, "helped closed"), rating: string })),
   ...fields(string, "ai_line cap_line"),
-  // setup: the settings' values as the Forms' defaults (a channel or role left out when none)
+  // setup: the module's problems (core's words), then the settings' values as the Forms' defaults (a channel or role left out when none)
+  problems: list(object({ id: string, text: string, at: number })),
   staffRoles: ids, ...fields(string, "logChannel transcriptChannel where category blockedRole pingRole ai faqChannel"),
   ...fields(integer, "maxOpen remindStaff quietClose deleteAfter"), ...fields(boolean, "ratings transcripts role_pings faq_here can_ping pinged"),
   ...fields(string, "faq_text helpdesk_line ping_line no_ping_line ping_role_line"),
@@ -513,7 +562,8 @@ const ticketOutput = object({
 /** One method per permission boundary: `act` is ticket staff's (each action checks staff for that ticket's type), `setup` the server's settings. */
 const actInput = object({
   action: oneOf("join", "claim", "take", "unclaim", "note", "priority", "move", "close", "reopen", "add", "remove", "pings"),
-  number: ticketNumber, note: string, priority: { type: "integer", minimum: 0, maximum: 3 }, to: string, how: oneOf("now", "ask"), reason: string,
+  number: ticketNumber, note: { type: "string", maxLength: 1000 }, priority: { type: "integer", minimum: 0, maximum: 3 }, to: string, how: oneOf("now", "ask"),
+  reason: { type: "string", maxLength: 200 },
   tickets_member: id, member: id, on: boolean,
 }, ["action"]);
 
@@ -532,7 +582,7 @@ export const dashboardUi: ModuleUi<typeof SETTINGS> = {
   data: {
     overview: {
       needs, run: overview, output: overviewOutput, input: object({ part: oneOf("top", "stats", "setup") }, []),
-      empty: { waiting: 0, unclaimed: 0, mine: 0, closed_today: 0, periods: [], days: [], by_type: [], staff: [], types: [], panels: [], posted: [] },
+      empty: { waiting: 0, unclaimed: 0, mine: 0, closed_today: 0, periods: [], days: [], by_type: [], staff: [], problems: [], types: [], panels: [], posted: [] },
     },
     tickets: {
       needs, run: tickets, empty: { rows: [], total: 0, type_choices: [] },
