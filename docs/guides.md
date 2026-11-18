@@ -292,8 +292,8 @@ channel) or a private channel (`createChannel` with `members`, `roles`, `permiss
   name, and answer from it.
 - `await ctx.discord.setServerForms({ "ticket-support": { title: "Support", fields: [...] } })` replaces this server's
   forms (at most 10, the manifest's form shape). Buttons and selects open one with `modal: "ticket-support"`; a name
-  the manifest also has means this server's version. Set forms before what names them; a form a command opens stays
-  until that command changes.
+  the manifest also has means this server's version, so name forms in code (`ticket-<id>`), never with words a
+  manager typed. Set forms before what names them; a form a command opens stays until that command changes.
 - Only in a method, always for `call.guild.id`. Save your rows, then call. An unchanged set costs nothing; at most 20
   changes an hour a server. Discord may say "This command is outdated" until people reload.
 - The manifest's commands always win: a page command with one of their names, or past Discord's room, is left out.
