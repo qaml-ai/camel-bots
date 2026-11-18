@@ -5,18 +5,23 @@ import { expect, test, type Locator, type Page } from "@playwright/test";
 /**
  * Pictures of a template module's dashboard page, answered by its real handlers' recorded answers
  * (`?mockPages=replay-<name>`, src/api/mock/pages-replay.ts; templates/README.md, "Pictures of a module's page").
- * `REPLAY=<name>` picks the recording: a module (moderation, by default) or a variant of it (moderation-empty). For
+ * `REPLAY=<name>` picks the recording: a module (moderation, by default) or a variant of it (moderation-empty); several,
+ * comma-separated, are pictured in one run. `REPLAY_AS=member` or `admin` pictures it as that viewer sees it (the owner's
+ * preview, pruned for them; `-as-<who>` in the file names). Times read in New York's. A page with no Tabs showing (one
+ * Section, its Tabs hidden by `unless`) is pictured as one "page" picture, and its windows as usual. For
  * each width (1920, 1440, 1100, 390) and language (en, fr, ja), dark as the app is: every Tab, whole; the confirm
  * window of each Button with one that sits in the Tab outside any list's rows; the first row's Window of each list that
  * opens one; the confirm window of each Button with one that the first rows show, and each a Window shows; and each
  * word the seed searched (`search`), typed into every list's search box. Into SHOTS_DIR (default
- * web/test-results/replay/<name>/) as <name>-<tab or window>-<width>-<locale>.png, with INDEX.md there, one line each. What to click comes from the recorded tree. Run with
+ * web/replay-shots/<name>/, which Playwright's start-of-run wipe of test-results leaves alone) as <name>-<tab or window>-<width>-<locale>.png, with INDEX.md there, one line each. What to click comes from the recorded tree. Run with
  * `SHOTS=1 REPLAY=moderation npx playwright test --project=screenshots e2e/replay-screenshots.spec.ts`.
  * e2e/replay-page.spec.ts is the plain test that the recorded moderation page opens.
  */
 
-const NAME = process.env.REPLAY ?? "moderation";
-const DIR = process.env.SHOTS_DIR ?? fileURLToPath(new URL(`../test-results/replay/${NAME}/`, import.meta.url));
+const NAMES = (process.env.REPLAY ?? "moderation").split(",").map(name => name.trim()).filter(Boolean);
+/** `REPLAY_AS=member` (or `admin`): the page as the owner's preview shows it to that viewer, pruned for them. */
+const AS = process.env.REPLAY_AS === "member" || process.env.REPLAY_AS === "admin" ? process.env.REPLAY_AS : "";
+const dirOf = (name: string) => process.env.SHOTS_DIR ? (NAMES.length > 1 ? `${process.env.SHOTS_DIR}/${name}` : process.env.SHOTS_DIR) : fileURLToPath(new URL(`../replay-shots/${name}/`, import.meta.url));
 const WIDTHS = [1920, 1440, 1100, 390] as const;
 const LOCALES = { en: "English", fr: "French", ja: "Japanese" } as const;
 type Locale = keyof typeof LOCALES;
@@ -42,25 +47,36 @@ const confirms = (node: Node) => [...new Set(findAll(node, one => one.t === "But
 /** The labels of the Buttons that ask first and sit outside every list's rows (and Windows). */
 const confirmsOutsideRows = (node: Node) => [...new Set(findAll(node, one => one.t === "Button" && (text(one.p?.confirm) !== "" || (one.c ?? []).some(isNode)), false).map(one => text(one.p?.label)).filter(Boolean))];
 
-const replay = JSON.parse(readFileSync(new URL(`../src/api/mock/replay/${NAME}.json`, import.meta.url), "utf8")) as { module: string; search?: string[]; tree: { title: unknown; root: Node } };
-const MODULE = replay.module, WORDS = replay.search ?? [];
-const ROOT = replay.tree.root, TITLE = text(replay.tree.title);
-const WINDOWS = new Map<string, Node>();
-const findWindows = (node: Node) => {
-  if (node.t === "Window" && typeof lit(node.p?.id) === "string") WINDOWS.set(text(node.p?.id), node);
-  kids(node).forEach(findWindows);
-};
-findWindows(ROOT);
-/** The page's Tabs (or the page itself, without any), each with its lists: what each list's first row asks and opens. */
-const tabs = findAll(ROOT, node => node.t === "Tab", false);
-const PARTS = (tabs.length ? tabs : [ROOT]).map((node, index) => ({
-  index: tabs.length ? index : -1, name: tabs.length ? text(node.p?.title) : "page",
-  /** The Tab's own confirm Buttons, outside any list's rows (a list's own are its rows'). */
-  loose: confirmsOutsideRows(node),
-  lists: findAll(node, one => one.t === "List" || one.t === "Table", false).map(list => ({ confirms: list.row ? confirms(list.row) : [], opens: text(list.p?.opens), search: lit(list.p?.search) !== undefined && lit(list.p?.search) !== false })),
-}));
+/** A recording, read: its tree's Windows, and the parts to picture (each Tab, or the page itself when no Tab shows). */
+function recording(NAME: string) {
+  const replay = JSON.parse(readFileSync(new URL(`../src/api/mock/replay/${NAME}.json`, import.meta.url), "utf8")) as { module: string; search?: string[]; tree: { title: unknown; root: Node } };
+  const MODULE = replay.module, WORDS = replay.search ?? [];
+  const ROOT = replay.tree.root, TITLE = text(replay.tree.title);
+  const WINDOWS = new Map<string, Node>();
+  const findWindows = (node: Node) => {
+    if (node.t === "Window" && typeof lit(node.p?.id) === "string") WINDOWS.set(text(node.p?.id), node);
+    kids(node).forEach(findWindows);
+  };
+  findWindows(ROOT);
+  const partOf = (node: Node, index: number, name: string) => ({
+    index, name,
+    /** The part's own confirm Buttons, outside any list's rows (a list's own are its rows'). */
+    loose: confirmsOutsideRows(node),
+    lists: findAll(node, one => one.t === "List" || one.t === "Table", false).map(list => ({ confirms: list.row ? confirms(list.row) : [], opens: text(list.p?.opens), search: lit(list.p?.search) !== undefined && lit(list.p?.search) !== false })),
+  });
+  /** A subtree without its Tabs: what the page draws when they are hidden. */
+  const withoutTabs = (node: Node): Node => ({ ...node, ...(node.c ? { c: node.c.filter(one => !(isNode(one) && one.t === "Tab")).map(one => (isNode(one) ? withoutTabs(one) : one)) } : {}) });
+  const tabs = findAll(ROOT, node => node.t === "Tab", false);
+  return {
+    NAME, MODULE, WORDS, TITLE, WINDOWS, DIR: dirOf(NAME), hasTabs: tabs.length > 0,
+    /** The page's Tabs, each with its lists: what each list's first row asks and opens. */
+    TABS: tabs.map((node, index) => partOf(node, index, text(node.p?.title))),
+    /** The page itself, for when no Tab shows. */
+    PAGE: partOf(withoutTabs(ROOT), -1, "page"),
+  };
+}
 
-const dashboard = (locale: Locale) => `/bots/bot_mochi/dashboard?mock=seeded&fast&mockPages=replay-${NAME}&page=${MODULE}&lang=${locale}`;
+const dashboard = (NAME: string, MODULE: string, locale: Locale) => `/bots/bot_mochi/dashboard?mock=seeded&fast&mockPages=replay-${NAME}&page=${MODULE}&lang=${locale}${AS ? `&preview=true&as=${AS}` : ""}`;
 /** A viewport tall enough for the whole page, which scrolls inside the dashboard's frame. */
 const tall = (width: number) => (width < 600 ? 6400 : width < 1200 ? 4200 : 3600);
 const normal = (width: number) => ({ width, height: width < 600 ? 844 : 900 });
@@ -84,6 +100,8 @@ async function avatars(page: Page) {
 
 test.describe("pictures of a recorded page", () => {
   test.skip(!process.env.SHOTS, "set SHOTS=1 (and REPLAY=<module>) to take pictures");
+  // Times in the pictures read naturally, not in UTC.
+  test.use({ timezoneId: "America/New_York" });
 
   /**
    * INDEX.md from every test's own list. Workers share nothing but the folder, so no file is read, changed and written
@@ -91,7 +109,7 @@ test.describe("pictures of a recorded page", () => {
    * place), and each then assembles INDEX.md under its own temporary name until the fragments it read are all there
    * are (a later one reads them all, so the last to end writes the whole index).
    */
-  function writeIndex(me: string) {
+  function writeIndex(NAME: string, DIR: string, me: string) {
     const own = `${DIR}/.index`;
     let count = -1;
     while (true) {
@@ -99,20 +117,22 @@ test.describe("pictures of a recorded page", () => {
       if (files.length === count) return;
       count = files.length;
       const lines = files.flatMap(name => JSON.parse(readFileSync(`${own}/${name}`, "utf8")) as Array<[string, string]>).sort(([a], [b]) => a.localeCompare(b));
-      writeFileSync(`${DIR}/.INDEX.${me}.tmp`, `# ${NAME}'s page, recorded\n\n${lines.map(([file, what]) => `- \`${file}\`: ${what}`).join("\n")}\n`);
+      writeFileSync(`${DIR}/.INDEX.${me}.tmp`, `# ${NAME}'s page, recorded${AS ? `, as ${AS}` : ""}\n\n${lines.map(([file, what]) => `- \`${file}\`: ${what}`).join("\n")}\n`);
       renameSync(`${DIR}/.INDEX.${me}.tmp`, `${DIR}/INDEX.md`);
     }
   }
 
+  for (const NAME of NAMES) {
+  const { MODULE, WORDS, TITLE, WINDOWS, DIR, hasTabs, TABS, PAGE } = recording(NAME);
   for (const width of WIDTHS) {
     for (const locale of Object.keys(LOCALES) as Locale[]) {
-      test(`${NAME} at ${width} in ${locale}`, async ({ page }) => {
+      test(`${NAME}${AS ? ` as ${AS}` : ""} at ${width} in ${locale}`, async ({ page }) => {
         test.setTimeout(600_000);
         mkdirSync(`${DIR}/.index`, { recursive: true });
         const taken: Array<[string, string]> = [];
         const where = `${width} wide, in ${LOCALES[locale]}`;
         const shot = async (name: string, what: string, of?: Locator) => {
-          const file = `${NAME}-${name}-${width}-${locale}.png`;
+          const file = `${NAME}${AS ? `-as-${AS}` : ""}-${name}-${width}-${locale}.png`;
           if (of) await of.screenshot({ path: `${DIR}/${file}`, animations: "disabled" });
           else await page.screenshot({ path: `${DIR}/${file}`, fullPage: false, animations: "disabled" });
           taken.push([file, `${what}, ${where}`]);
@@ -129,14 +149,25 @@ test.describe("pictures of a recorded page", () => {
         };
         await avatars(page);
         await page.setViewportSize(normal(width));
-        await page.goto(dashboard(locale));
+        await page.goto(dashboard(NAME, MODULE, locale));
         await expect(page.locator("html")).toHaveAttribute("lang", locale);
         await expect(page.getByRole("heading", { name: TITLE, level: 2 })).toBeVisible();
         const pictured = new Set<string>();
-        for (const part of PARTS) {
+        // Tabs the page hides (`unless`, as on a new server) leave none to click: the page itself is the one picture.
+        let parts = [PAGE];
+        if (hasTabs) {
+          await page.locator(".dash-tabs-list").first().waitFor({ timeout: 5_000 }).catch(() => undefined);
+          if (await page.locator(".dash-tabs-list").getByRole("tab").count()) parts = TABS;
+        }
+        for (const part of parts) {
           const panel = part.index < 0 ? page.locator("body") : page.locator('.dash-tab-panel[data-state="active"]');
           await page.setViewportSize({ width, height: tall(width) });
-          if (part.index >= 0) await page.locator(".dash-tabs-list").getByRole("tab").nth(part.index).click();
+          if (part.index >= 0) {
+            // By name, a count badge allowed: a viewer's own page (REPLAY_AS) leaves out the tabs they may not see.
+            const tab = page.locator(".dash-tabs-list").getByRole("tab", { name: new RegExp(`^${part.name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(\\s*[\\d.,+kKmM]+)?\\s*$`) }).first();
+            if (!(await tab.count())) continue;
+            await tab.click();
+          }
           await loaded(panel);
           await page.waitForTimeout(400);
           await shot(slug(part.name), `the ${part.name} tab, whole`);
@@ -192,11 +223,12 @@ test.describe("pictures of a recorded page", () => {
             await expect(dialog).toHaveCount(0);
           }
         }
-        const mine = `${width}-${locale}`;
+        const mine = `${AS ? `as-${AS}-` : ""}${width}-${locale}`;
         writeFileSync(`${DIR}/.index/.${mine}.tmp`, JSON.stringify(taken));
         renameSync(`${DIR}/.index/.${mine}.tmp`, `${DIR}/.index/${mine}.json`);
-        writeIndex(mine);
+        writeIndex(NAME, DIR, mine);
       });
     }
+  }
   }
 });
