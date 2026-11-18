@@ -6,19 +6,19 @@ import { jsonValueProblem } from "../src/shared/bot-ui.ts";
 import { IDS, TemplateRig, type PageAs, type PagePerson, type Run } from "./template-harness.ts";
 import { localDate } from "../templates/lib/core/index.ts";
 import { parseNotation, roll, keptD20 } from "../templates/lib/dice/notation.ts";
-import { keepRoll, memoryKv, writeSaved, type Day, type Kv, type Logged, type Player, type SavedRoll } from "../templates/lib/dice/store.ts";
+import { keepRoll, memoryKv, readSaved, savedVersion, writeSaved, type Day, type Kv, type Logged, type Player, type SavedRoll } from "../templates/lib/dice/store.ts";
 
 export const DAY = 86_400_000;
 export const DATA = ["overview", "rolls", "people"] as const;
 export const METHODS = ["save", "try", "clear"] as const;
-export const EMPTY = { week: 0, n20: 0, n1: 0, saved_count: 0, saved: [], saved_rows: [], days: [] };
+export const EMPTY = { week: 0, n20: 0, n1: 0, saved_count: 0, saved: [], saved_rows: [], saved_version: savedVersion([]), days: [] };
 export const HELP = "Players roll a saved roll by typing its name, like /roll fireball, or by picking it from /rolls.";
 /** The overview of a server that has had an event and has nothing yet. */
 export const NOTHING = { ...EMPTY, help_line: HELP };
 /** Each list with nothing in it. */
 export const NO_ROLLS = { rows: [], total: 0 };
 export const NO_PLAYERS = { rows: [], total: 0 };
-export type Overview = { week: number; n20: number; n1: number; saved_count: number; help_line?: string; history?: number; n20_line?: string;
+export type Overview = { week: number; n20: number; n1: number; saved_count: number; saved_version: string; help_line?: string; history?: number; n20_line?: string;
   saved: Array<{ name: string; dice: string; note?: string }>; days: Array<{ id: string; day: string; other: number; n20: number; n1: number }> };
 export type RollRow = { id: string; name: string; avatar: string; at: number; what: string; tag?: string; tone?: string };
 export type PersonRow = { id: string; name: string; avatar: string; rolls: number; n20: number; n1: number; last: number };
@@ -62,8 +62,12 @@ export function done(rig: TemplateRig, name: string, run: Run): string {
   return (run.outcome.result as { done: string }).done;
 }
 
-export const kvRows = (rig: TemplateRig, guild: string = IDS.guildA) => rig.queryIn<{ key: string; value: string }>(guild, "select key, value from kv where key like 'dice:%' order by key");
+/** The server's dice keys, none while it has no kv table yet (nothing was ever kept). */
+export const kvRows = (rig: TemplateRig, guild: string = IDS.guildA) => rig.queryIn(guild, "select name from sqlite_schema where type = 'table' and name = 'kv'").length
+  ? rig.queryIn<{ key: string; value: string }>(guild, "select key, value from kv where key like 'dice:%' order by key") : [];
 export const kvOf = (rig: TemplateRig, guild: string = IDS.guildA): Kv => memoryKv(new Map(kvRows(rig, guild).map(row => [row.key, JSON.parse(row.value)])));
+/** The saved list's version as the page reads it (the overview's `saved_version`), which Save sends back. */
+export const savedVersionOf = async (rig: TemplateRig, guild: string = IDS.guildA): Promise<string> => savedVersion(await readSaved(kvOf(rig, guild), guild));
 
 /** Write the memory seed's exact values into the selected server's database. */
 export function putKv(rig: TemplateRig, map: Map<string, unknown>, guild: string = IDS.guildA): void {

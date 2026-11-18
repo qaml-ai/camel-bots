@@ -1,6 +1,6 @@
 {
   "module": "dice",
-  "recordedAt": 1795035081303,
+  "recordedAt": 1795037481269,
   "tree": {
     "v": 1,
     "kit": 4,
@@ -48,7 +48,7 @@
       "dice_clear"
     ],
     "configKeys": [],
-    "sourceHash": "40ce26dcdfa7b264",
+    "sourceHash": "4b0a4993cef20407",
     "root": {
       "t": "Page",
       "p": {
@@ -249,6 +249,16 @@
                       "p": {
                         "action": {
                           "lit": "dice_save"
+                        },
+                        "args": {
+                          "args": {
+                            "version": {
+                              "data": 0,
+                              "path": [
+                                "saved_version"
+                              ]
+                            }
+                          }
                         },
                         "submit": {
                           "lit": "Save rolls"
@@ -1015,6 +1025,7 @@
       "saved_count": 0,
       "saved": [],
       "saved_rows": [],
+      "saved_version": "0-741638a5",
       "days": []
     },
     "dice_people": {
@@ -1282,6 +1293,7 @@
             "note": "Take the better d20."
           }
         ],
+        "saved_version": "25-ad9a6723",
         "days": [
           {
             "id": "2026-11-01",
@@ -1428,28 +1440,28 @@
             "id": "319",
             "name": "Lyra",
             "avatar": "https://cdn.discordapp.com/avatars/300000000000000115/tabletop.png",
-            "at": 1795035081061,
+            "at": 1795037481023,
             "what": "Rolled a d20 and got **8**."
           },
           {
             "id": "318",
             "name": "Kaia",
             "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
-            "at": 1795027226516,
+            "at": 1795029626478,
             "what": "Rolled **shortbow** (d6+3) and got **4**."
           },
           {
             "id": "317",
             "name": "Indigo",
             "avatar": "https://cdn.discordapp.com/avatars/300000000000000136/tabletop.png",
-            "at": 1795019371970,
+            "at": 1795021771932,
             "what": "Rolled a d20 and got **2**."
           },
           {
             "id": "316",
             "name": "Hazel",
             "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
-            "at": 1795011517425,
+            "at": 1795013917387,
             "what": "Rolled a d20 and got **1**.",
             "tag": "Natural 1",
             "tone": "warning"
@@ -1458,147 +1470,147 @@
             "id": "315",
             "name": "Rook",
             "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
-            "at": 1795003662879,
+            "at": 1795006062841,
             "what": "Rolled **guidance** (d4) and got **4**."
           },
           {
             "id": "314",
             "name": "Rowan",
             "avatar": "https://cdn.discordapp.com/avatars/300000000000000100/tabletop.png",
-            "at": 1794995808334,
+            "at": 1794998208296,
             "what": "Rolled a d20 and got **6**."
           },
           {
             "id": "313",
             "name": "Quill",
             "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
-            "at": 1794987953788,
+            "at": 1794990353750,
             "what": "Rolled a d20 and got **2**."
           },
           {
             "id": "312",
             "name": "Rowan",
             "avatar": "https://cdn.discordapp.com/avatars/300000000000000100/tabletop.png",
-            "at": 1794980099243,
+            "at": 1794982499205,
             "what": "Rolled **wild\\-magic** (d100) and got **2**."
           },
           {
             "id": "311",
             "name": "Marigold",
             "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
-            "at": 1794972244697,
+            "at": 1794974644659,
             "what": "Rolled a d20 and got **3**."
           },
           {
             "id": "310",
             "name": "Kip",
             "avatar": "https://cdn.discordapp.com/avatars/300000000000000127/tabletop.png",
-            "at": 1794964390152,
+            "at": 1794966790114,
             "what": "Flipped a coin. **Tails**."
           },
           {
             "id": "309",
             "name": "Saoirse",
             "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
-            "at": 1794956535606,
+            "at": 1794958935568,
             "what": "Rolled **magic\\-missile** (3d4+3) and got **11**."
           },
           {
             "id": "308",
             "name": "Bramble",
             "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
-            "at": 1794948681061,
+            "at": 1794951081023,
             "what": "Rolled 2d6+3 and got **12**."
           },
           {
             "id": "307",
             "name": "Rook",
             "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
-            "at": 1794940826516,
+            "at": 1794943226478,
             "what": "Rolled a d20 and got **11**."
           },
           {
             "id": "306",
             "name": "Tamsin",
             "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
-            "at": 1794932971970,
+            "at": 1794935371932,
             "what": "Rolled **wild\\-magic** (d100) and got **73**."
           },
           {
             "id": "305",
             "name": "Ash",
             "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
-            "at": 1794925117425,
+            "at": 1794927517387,
             "what": "Rolled a d20 and got **2**."
           },
           {
             "id": "304",
             "name": "Wren",
             "avatar": "https://cdn.discordapp.com/avatars/300000000000000109/tabletop.png",
-            "at": 1794917262879,
+            "at": 1794919662841,
             "what": "Rolled a d20 and got **16**."
           },
           {
             "id": "303",
             "name": "Wren",
             "avatar": "https://cdn.discordapp.com/avatars/300000000000000109/tabletop.png",
-            "at": 1794909408334,
+            "at": 1794911808296,
             "what": "Rolled **smite** (2d8) and got **9**."
           },
           {
             "id": "302",
             "name": "Rook",
             "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
-            "at": 1794901553788,
+            "at": 1794903953750,
             "what": "Rolled a d20 and got **12**."
           },
           {
             "id": "301",
             "name": "Rook",
             "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
-            "at": 1794893699243,
+            "at": 1794896099205,
             "what": "Rolled 2d6+3 and got **12**."
           },
           {
             "id": "300",
             "name": "Kip",
             "avatar": "https://cdn.discordapp.com/avatars/300000000000000127/tabletop.png",
-            "at": 1794885844697,
+            "at": 1794888244659,
             "what": "Flipped a coin. **Tails**."
           },
           {
             "id": "299",
             "name": "kestrel",
             "avatar": "https://cdn.discordapp.com/avatars/300000000000000103/tabletop.png",
-            "at": 1794877990152,
+            "at": 1794880390114,
             "what": "Rolled a d20 and got **3**."
           },
           {
             "id": "298",
             "name": "Quill",
             "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
-            "at": 1794870135606,
+            "at": 1794872535568,
             "what": "Rolled a d20 and got **3**."
           },
           {
             "id": "297",
             "name": "Vesper",
             "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
-            "at": 1794862281061,
+            "at": 1794864681023,
             "what": "Rolled **longsword** (d8+3) and got **7**."
           },
           {
             "id": "296",
             "name": "Bramble",
             "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
-            "at": 1794854426516,
+            "at": 1794856826478,
             "what": "Rolled a d20 and got **15**."
           },
           {
             "id": "295",
             "name": "Tamsin",
             "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
-            "at": 1794846571970,
+            "at": 1794848971932,
             "what": "Rolled a d20 and got **18**."
           }
         ],
@@ -1620,7 +1632,7 @@
             "rolls": 7,
             "n20": 1,
             "n1": 0,
-            "last": 1794634499243
+            "last": 1794636899205
           },
           {
             "id": "300000000000000109",
@@ -1629,7 +1641,7 @@
             "rolls": 6,
             "n20": 1,
             "n1": 0,
-            "last": 1794917262879
+            "last": 1794919662841
           },
           {
             "id": "300000000000000126",
@@ -1638,7 +1650,7 @@
             "rolls": 4,
             "n20": 1,
             "n1": 0,
-            "last": 1794956535606
+            "last": 1794958935568
           },
           {
             "id": "300000000000000132",
@@ -1647,7 +1659,7 @@
             "rolls": 3,
             "n20": 1,
             "n1": 0,
-            "last": 1794838717425
+            "last": 1794841117387
           },
           {
             "id": "300000000000000110",
@@ -1656,7 +1668,7 @@
             "rolls": 9,
             "n20": 0,
             "n1": 0,
-            "last": 1794948681061
+            "last": 1794951081023
           },
           {
             "id": "300000000000000138",
@@ -1665,7 +1677,7 @@
             "rolls": 8,
             "n20": 0,
             "n1": 0,
-            "last": 1795027226516
+            "last": 1795029626478
           },
           {
             "id": "300000000000000102",
@@ -1674,7 +1686,7 @@
             "rolls": 8,
             "n20": 0,
             "n1": 0,
-            "last": 1794830862879
+            "last": 1794833262841
           },
           {
             "id": "300000000000000119",
@@ -1683,7 +1695,7 @@
             "rolls": 7,
             "n20": 0,
             "n1": 0,
-            "last": 1794932971970
+            "last": 1794935371932
           },
           {
             "id": "300000000000000103",
@@ -1692,7 +1704,7 @@
             "rolls": 7,
             "n20": 0,
             "n1": 0,
-            "last": 1794877990152
+            "last": 1794880390114
           },
           {
             "id": "300000000000000106",
@@ -1701,7 +1713,7 @@
             "rolls": 7,
             "n20": 0,
             "n1": 0,
-            "last": 1794665917425
+            "last": 1794668317387
           },
           {
             "id": "300000000000000123",
@@ -1710,7 +1722,7 @@
             "rolls": 6,
             "n20": 0,
             "n1": 0,
-            "last": 1795003662879
+            "last": 1795006062841
           },
           {
             "id": "300000000000000100",
@@ -1719,7 +1731,7 @@
             "rolls": 6,
             "n20": 0,
             "n1": 0,
-            "last": 1794995808334
+            "last": 1794998208296
           },
           {
             "id": "300000000000000128",
@@ -1728,7 +1740,7 @@
             "rolls": 6,
             "n20": 0,
             "n1": 0,
-            "last": 1794862281061
+            "last": 1794864681023
           },
           {
             "id": "300000000000000134",
@@ -1737,7 +1749,7 @@
             "rolls": 6,
             "n20": 0,
             "n1": 0,
-            "last": 1794823008334
+            "last": 1794825408296
           },
           {
             "id": "300000000000000136",
@@ -1746,7 +1758,7 @@
             "rolls": 5,
             "n20": 0,
             "n1": 0,
-            "last": 1795019371970
+            "last": 1795021771932
           },
           {
             "id": "300000000000000122",
@@ -1755,7 +1767,7 @@
             "rolls": 5,
             "n20": 0,
             "n1": 0,
-            "last": 1794972244697
+            "last": 1794974644659
           },
           {
             "id": "300000000000000131",
@@ -1764,7 +1776,7 @@
             "rolls": 5,
             "n20": 0,
             "n1": 0,
-            "last": 1794642353788
+            "last": 1794644753750
           },
           {
             "id": "300000000000000108",
@@ -1773,7 +1785,7 @@
             "rolls": 5,
             "n20": 0,
             "n1": 0,
-            "last": 1794603081061
+            "last": 1794605481023
           },
           {
             "id": "300000000000000133",
@@ -1782,7 +1794,7 @@
             "rolls": 5,
             "n20": 0,
             "n1": 0,
-            "last": 1794555953788
+            "last": 1794558353750
           },
           {
             "id": "300000000000000115",
@@ -1791,7 +1803,7 @@
             "rolls": 4,
             "n20": 0,
             "n1": 0,
-            "last": 1795035081061
+            "last": 1795037481023
           },
           {
             "id": "300000000000000120",
@@ -1800,7 +1812,7 @@
             "rolls": 4,
             "n20": 0,
             "n1": 0,
-            "last": 1794987953788
+            "last": 1794990353750
           },
           {
             "id": "300000000000000113",
@@ -1809,7 +1821,7 @@
             "rolls": 4,
             "n20": 0,
             "n1": 0,
-            "last": 1794925117425
+            "last": 1794927517387
           },
           {
             "id": "300000000000000130",
@@ -1818,7 +1830,7 @@
             "rolls": 4,
             "n20": 0,
             "n1": 0,
-            "last": 1794579517425
+            "last": 1794581917387
           },
           {
             "id": "300000000000000101",
@@ -1827,7 +1839,7 @@
             "rolls": 4,
             "n20": 0,
             "n1": 0,
-            "last": 1794155371970
+            "last": 1794157771932
           },
           {
             "id": "300000000000000137",
@@ -1836,7 +1848,7 @@
             "rolls": 3,
             "n20": 0,
             "n1": 0,
-            "last": 1794799444697
+            "last": 1794801844659
           }
         ],
         "total": 40
@@ -1855,91 +1867,91 @@
             "id": "294",
             "name": "Dorian",
             "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
-            "at": 1794838717425,
+            "at": 1794841117387,
             "what": "Rolled **inspiration** (d6) and got **1**."
           },
           {
             "id": "293",
             "name": "Theo the Bard",
             "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
-            "at": 1794830862879,
+            "at": 1794833262841,
             "what": "Rolled a d20 and got **5**."
           },
           {
             "id": "292",
             "name": "Gideon",
             "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
-            "at": 1794823008334,
+            "at": 1794825408296,
             "what": "Rolled a d20 and got **2**."
           },
           {
             "id": "291",
             "name": "Rowan",
             "avatar": "https://cdn.discordapp.com/avatars/300000000000000100/tabletop.png",
-            "at": 1794815153788,
+            "at": 1794817553750,
             "what": "Rolled **dagger** (d4+3) and got **7**."
           },
           {
             "id": "290",
             "name": "Dorian",
             "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
-            "at": 1794807299243,
+            "at": 1794809699205,
             "what": "Flipped a coin. **Tails**."
           },
           {
             "id": "289",
             "name": "Jasper",
             "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
-            "at": 1794799444697,
+            "at": 1794801844659,
             "what": "Rolled a d20 and got **18**."
           },
           {
             "id": "288",
             "name": "Isolde",
             "avatar": "https://cdn.discordapp.com/avatars/300000000000000118/tabletop.png",
-            "at": 1794791590152,
+            "at": 1794793990114,
             "what": "Rolled **thunderwave** (2d8) and got **9**."
           },
           {
             "id": "287",
             "name": "kestrel",
             "avatar": "https://cdn.discordapp.com/avatars/300000000000000103/tabletop.png",
-            "at": 1794783735606,
+            "at": 1794786135568,
             "what": "Rolled 2d6+3 and got **10**."
           },
           {
             "id": "286",
             "name": "Corvin",
             "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
-            "at": 1794775881061,
+            "at": 1794778281023,
             "what": "Rolled a d20 and got **3**."
           },
           {
             "id": "285",
             "name": "Indigo",
             "avatar": "https://cdn.discordapp.com/avatars/300000000000000136/tabletop.png",
-            "at": 1794768026516,
+            "at": 1794770426478,
             "what": "Rolled **thunderwave** (2d8) and got **5**."
           },
           {
             "id": "284",
             "name": "Kaia",
             "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
-            "at": 1794760171970,
+            "at": 1794762571932,
             "what": "Rolled a d20 and got **4**."
           },
           {
             "id": "283",
             "name": "Quill",
             "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
-            "at": 1794752317425,
+            "at": 1794754717387,
             "what": "Rolled a d20 and got **7**."
           },
           {
             "id": "282",
             "name": "Dorian",
             "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
-            "at": 1794744462879,
+            "at": 1794746862841,
             "what": "Rolled **lucky** (adv) and got **20**.",
             "tag": "Natural 20",
             "tone": "success"
@@ -1948,84 +1960,84 @@
             "id": "281",
             "name": "mossy",
             "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
-            "at": 1794736608334,
+            "at": 1794739008296,
             "what": "Rolled a d20 and got **5**."
           },
           {
             "id": "280",
             "name": "Captain Elowen Thistlewood of…",
             "avatar": "https://cdn.discordapp.com/avatars/300000000000000112/tabletop.png",
-            "at": 1794728753788,
+            "at": 1794731153750,
             "what": "Flipped a coin. **Tails**."
           },
           {
             "id": "279",
             "name": "Juniper",
             "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
-            "at": 1794720899243,
+            "at": 1794723299205,
             "what": "Rolled **guidance** (d4) and got **2**."
           },
           {
             "id": "278",
             "name": "Juniper",
             "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
-            "at": 1794713044697,
+            "at": 1794715444659,
             "what": "Rolled a d20 and got **6**."
           },
           {
             "id": "277",
             "name": "Vesper",
             "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
-            "at": 1794705190152,
+            "at": 1794707590114,
             "what": "Rolled a d20 and got **16**."
           },
           {
             "id": "276",
             "name": "Arlo",
             "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
-            "at": 1794697335606,
+            "at": 1794699735568,
             "what": "Rolled **chaos\\-bolt** (2d8+d6) and got **12**."
           },
           {
             "id": "275",
             "name": "Isolde",
             "avatar": "https://cdn.discordapp.com/avatars/300000000000000118/tabletop.png",
-            "at": 1794689481061,
+            "at": 1794691881023,
             "what": "Rolled a d20 and got **4**."
           },
           {
             "id": "274",
             "name": "Theo the Bard",
             "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
-            "at": 1794681626516,
+            "at": 1794684026478,
             "what": "Rolled a d20 and got **18**."
           },
           {
             "id": "273",
             "name": "Indigo",
             "avatar": "https://cdn.discordapp.com/avatars/300000000000000136/tabletop.png",
-            "at": 1794673771970,
+            "at": 1794676171932,
             "what": "Rolled **bless** (d4) and got **1**."
           },
           {
             "id": "272",
             "name": "Sable",
             "avatar": "https://cdn.discordapp.com/avatars/300000000000000106/tabletop.png",
-            "at": 1794665917425,
+            "at": 1794668317387,
             "what": "Rolled a d20 and got **6**."
           },
           {
             "id": "271",
             "name": "Ember",
             "avatar": "https://cdn.discordapp.com/avatars/300000000000000124/tabletop.png",
-            "at": 1794658062879,
+            "at": 1794660462841,
             "what": "Rolled a d20 and got **17**."
           },
           {
             "id": "270",
             "name": "Bramble",
             "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
-            "at": 1794650208334,
+            "at": 1794652608296,
             "what": "Flipped a coin. **Heads**."
           }
         ],
@@ -2045,7 +2057,7 @@
             "id": "282",
             "name": "Dorian",
             "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
-            "at": 1794744462879,
+            "at": 1794746862841,
             "what": "Rolled **lucky** (adv) and got **20**.",
             "tag": "Natural 20",
             "tone": "success"
@@ -2054,7 +2066,7 @@
             "id": "262",
             "name": "Wren",
             "avatar": "https://cdn.discordapp.com/avatars/300000000000000109/tabletop.png",
-            "at": 1794587371970,
+            "at": 1794589771932,
             "what": "Rolled a d20 and got **20**.",
             "tag": "Natural 20",
             "tone": "success"
@@ -2063,7 +2075,7 @@
             "id": "241",
             "name": "Saoirse",
             "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
-            "at": 1794422426516,
+            "at": 1794424826478,
             "what": "Rolled a d20 and got **20**.",
             "tag": "Natural 20",
             "tone": "success"
@@ -2072,7 +2084,7 @@
             "id": "144",
             "name": "Basil",
             "avatar": "https://cdn.discordapp.com/avatars/300000000000000121/tabletop.png",
-            "at": 1793660535606,
+            "at": 1793662935568,
             "what": "Rolled **lucky** (adv) and got **20**.",
             "tag": "Natural 20",
             "tone": "success"
@@ -2094,7 +2106,7 @@
             "id": "316",
             "name": "Hazel",
             "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
-            "at": 1795011517425,
+            "at": 1795013917387,
             "what": "Rolled a d20 and got **1**.",
             "tag": "Natural 1",
             "tone": "warning"
@@ -2103,7 +2115,7 @@
             "id": "233",
             "name": "Nyx",
             "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
-            "at": 1794359590152,
+            "at": 1794361990114,
             "what": "Rolled a d20 and got **1**.",
             "tag": "Natural 1",
             "tone": "warning"
@@ -2112,7 +2124,7 @@
             "id": "169",
             "name": "Hollis",
             "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
-            "at": 1793856899243,
+            "at": 1793859299205,
             "what": "Rolled a d20 and got **1**.",
             "tag": "Natural 1",
             "tone": "warning"
@@ -2121,7 +2133,7 @@
             "id": "166",
             "name": "mossy",
             "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
-            "at": 1793833335606,
+            "at": 1793835735568,
             "what": "Rolled a d20 and got **1**.",
             "tag": "Natural 1",
             "tone": "warning"
@@ -2143,140 +2155,140 @@
             "id": "310",
             "name": "Kip",
             "avatar": "https://cdn.discordapp.com/avatars/300000000000000127/tabletop.png",
-            "at": 1794964390152,
+            "at": 1794966790114,
             "what": "Flipped a coin. **Tails**."
           },
           {
             "id": "300",
             "name": "Kip",
             "avatar": "https://cdn.discordapp.com/avatars/300000000000000127/tabletop.png",
-            "at": 1794885844697,
+            "at": 1794888244659,
             "what": "Flipped a coin. **Tails**."
           },
           {
             "id": "290",
             "name": "Dorian",
             "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
-            "at": 1794807299243,
+            "at": 1794809699205,
             "what": "Flipped a coin. **Tails**."
           },
           {
             "id": "280",
             "name": "Captain Elowen Thistlewood of…",
             "avatar": "https://cdn.discordapp.com/avatars/300000000000000112/tabletop.png",
-            "at": 1794728753788,
+            "at": 1794731153750,
             "what": "Flipped a coin. **Tails**."
           },
           {
             "id": "270",
             "name": "Bramble",
             "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
-            "at": 1794650208334,
+            "at": 1794652608296,
             "what": "Flipped a coin. **Heads**."
           },
           {
             "id": "260",
             "name": "Tamsin",
             "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
-            "at": 1794571662879,
+            "at": 1794574062841,
             "what": "Flipped a coin. **Heads**."
           },
           {
             "id": "250",
             "name": "Ash",
             "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
-            "at": 1794493117425,
+            "at": 1794495517387,
             "what": "Flipped a coin. **Tails**."
           },
           {
             "id": "240",
             "name": "Marigold",
             "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
-            "at": 1794414571970,
+            "at": 1794416971932,
             "what": "Flipped a coin. **Tails**."
           },
           {
             "id": "230",
             "name": "Hollis",
             "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
-            "at": 1794336026516,
+            "at": 1794338426478,
             "what": "Flipped a coin. **Tails**."
           },
           {
             "id": "220",
             "name": "Bramble",
             "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
-            "at": 1794257481061,
+            "at": 1794259881023,
             "what": "Flipped a coin. **Heads**."
           },
           {
             "id": "210",
             "name": "Juniper",
             "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
-            "at": 1794178935606,
+            "at": 1794181335568,
             "what": "Flipped a coin. **Heads**."
           },
           {
             "id": "200",
             "name": "Lark",
             "avatar": "https://cdn.discordapp.com/avatars/300000000000000139/tabletop.png",
-            "at": 1794100390152,
+            "at": 1794102790114,
             "what": "Flipped a coin. **Heads**."
           },
           {
             "id": "190",
             "name": "Pip",
             "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
-            "at": 1794021844697,
+            "at": 1794024244659,
             "what": "Flipped a coin. **Heads**."
           },
           {
             "id": "180",
             "name": "Quill",
             "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
-            "at": 1793943299243,
+            "at": 1793945699205,
             "what": "Flipped a coin. **Tails**."
           },
           {
             "id": "170",
             "name": "Dorian",
             "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
-            "at": 1793864753788,
+            "at": 1793867153750,
             "what": "Flipped a coin. **Heads**."
           },
           {
             "id": "160",
             "name": "kestrel",
             "avatar": "https://cdn.discordapp.com/avatars/300000000000000103/tabletop.png",
-            "at": 1793786208334,
+            "at": 1793788608296,
             "what": "Flipped a coin. **Tails**."
           },
           {
             "id": "150",
             "name": "Calla",
             "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
-            "at": 1793707662879,
+            "at": 1793710062841,
             "what": "Flipped a coin. **Heads**."
           },
           {
             "id": "140",
             "name": "mossy",
             "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
-            "at": 1793629117425,
+            "at": 1793631517387,
             "what": "Flipped a coin. **Heads**."
           },
           {
             "id": "130",
             "name": "Esme",
             "avatar": "https://cdn.discordapp.com/avatars/300000000000000133/tabletop.png",
-            "at": 1793550571970,
+            "at": 1793552971932,
             "what": "Flipped a coin. **Tails**."
           },
           {
             "id": "120",
             "name": "Briar",
             "avatar": "https://cdn.discordapp.com/avatars/300000000000000130/tabletop.png",
-            "at": 1793472026516,
+            "at": 1793474426478,
             "what": "Flipped a coin. **Tails**."
           }
         ],
@@ -2298,7 +2310,7 @@
             "rolls": 3,
             "n20": 0,
             "n1": 0,
-            "last": 1794791590152
+            "last": 1794793990114
           },
           {
             "id": "300000000000000104",
@@ -2307,7 +2319,7 @@
             "rolls": 3,
             "n20": 0,
             "n1": 0,
-            "last": 1794720899243
+            "last": 1794723299205
           },
           {
             "id": "300000000000000124",
@@ -2316,7 +2328,7 @@
             "rolls": 3,
             "n20": 0,
             "n1": 0,
-            "last": 1794658062879
+            "last": 1794660462841
           },
           {
             "id": "300000000000000112",
@@ -2325,7 +2337,7 @@
             "rolls": 3,
             "n20": 0,
             "n1": 0,
-            "last": 1794461699243
+            "last": 1794464099205
           },
           {
             "id": "300000000000000105",
@@ -2334,7 +2346,7 @@
             "rolls": 3,
             "n20": 0,
             "n1": 0,
-            "last": 1794226062879
+            "last": 1794228462841
           },
           {
             "id": "300000000000000139",
@@ -2343,7 +2355,7 @@
             "rolls": 3,
             "n20": 0,
             "n1": 0,
-            "last": 1794061117425
+            "last": 1794063517387
           },
           {
             "id": "300000000000000117",
@@ -2352,7 +2364,7 @@
             "rolls": 3,
             "n20": 0,
             "n1": 0,
-            "last": 1793574135606
+            "last": 1793576535568
           },
           {
             "id": "300000000000000114",
@@ -2361,7 +2373,7 @@
             "rolls": 2,
             "n20": 0,
             "n1": 0,
-            "last": 1794775881061
+            "last": 1794778281023
           },
           {
             "id": "300000000000000129",
@@ -2370,7 +2382,7 @@
             "rolls": 2,
             "n20": 0,
             "n1": 0,
-            "last": 1794697335606
+            "last": 1794699735568
           },
           {
             "id": "300000000000000127",
@@ -2379,7 +2391,7 @@
             "rolls": 2,
             "n20": 0,
             "n1": 0,
-            "last": 1794398862879
+            "last": 1794401262841
           },
           {
             "id": "300000000000000107",
@@ -2388,7 +2400,7 @@
             "rolls": 2,
             "n20": 0,
             "n1": 0,
-            "last": 1793982571970
+            "last": 1793984971932
           },
           {
             "id": "300000000000000111",
@@ -2397,7 +2409,7 @@
             "rolls": 4,
             "n20": 0,
             "n1": 1,
-            "last": 1794524535606
+            "last": 1794526935568
           },
           {
             "id": "300000000000000125",
@@ -2406,7 +2418,7 @@
             "rolls": 3,
             "n20": 0,
             "n1": 1,
-            "last": 1793856899243
+            "last": 1793859299205
           },
           {
             "id": "300000000000000135",
@@ -2415,7 +2427,7 @@
             "rolls": 2,
             "n20": 0,
             "n1": 1,
-            "last": 1795011517425
+            "last": 1795013917387
           },
           {
             "id": "300000000000000116",
@@ -2424,7 +2436,7 @@
             "rolls": 2,
             "n20": 0,
             "n1": 1,
-            "last": 1794736608334
+            "last": 1794739008296
           }
         ],
         "total": 40
@@ -2444,98 +2456,98 @@
             "id": "315",
             "name": "Rook",
             "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
-            "at": 1795003662879,
+            "at": 1795006062841,
             "what": "Rolled **guidance** (d4) and got **4**."
           },
           {
             "id": "314",
             "name": "Rowan",
             "avatar": "https://cdn.discordapp.com/avatars/300000000000000100/tabletop.png",
-            "at": 1794995808334,
+            "at": 1794998208296,
             "what": "Rolled a d20 and got **6**."
           },
           {
             "id": "312",
             "name": "Rowan",
             "avatar": "https://cdn.discordapp.com/avatars/300000000000000100/tabletop.png",
-            "at": 1794980099243,
+            "at": 1794982499205,
             "what": "Rolled **wild\\-magic** (d100) and got **2**."
           },
           {
             "id": "307",
             "name": "Rook",
             "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
-            "at": 1794940826516,
+            "at": 1794943226478,
             "what": "Rolled a d20 and got **11**."
           },
           {
             "id": "302",
             "name": "Rook",
             "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
-            "at": 1794901553788,
+            "at": 1794903953750,
             "what": "Rolled a d20 and got **12**."
           },
           {
             "id": "301",
             "name": "Rook",
             "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
-            "at": 1794893699243,
+            "at": 1794896099205,
             "what": "Rolled 2d6+3 and got **12**."
           },
           {
             "id": "291",
             "name": "Rowan",
             "avatar": "https://cdn.discordapp.com/avatars/300000000000000100/tabletop.png",
-            "at": 1794815153788,
+            "at": 1794817553750,
             "what": "Rolled **dagger** (d4+3) and got **7**."
           },
           {
             "id": "235",
             "name": "Rook",
             "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
-            "at": 1794375299243,
+            "at": 1794377699205,
             "what": "Rolled a d20 and got **16**."
           },
           {
             "id": "229",
             "name": "Rowan",
             "avatar": "https://cdn.discordapp.com/avatars/300000000000000100/tabletop.png",
-            "at": 1794328171970,
+            "at": 1794330571932,
             "what": "Rolled a d20 and got **7**."
           },
           {
             "id": "211",
             "name": "Rowan",
             "avatar": "https://cdn.discordapp.com/avatars/300000000000000100/tabletop.png",
-            "at": 1794186790152,
+            "at": 1794189190114,
             "what": "Rolled a d20 and got **18**."
           },
           {
             "id": "204",
             "name": "Rowan",
             "avatar": "https://cdn.discordapp.com/avatars/300000000000000100/tabletop.png",
-            "at": 1794131808334,
+            "at": 1794134208296,
             "what": "Rolled **longsword** (d8+3) and got **6**."
           },
           {
             "id": "194",
             "name": "Rook",
             "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
-            "at": 1794053262879,
+            "at": 1794055662841,
             "what": "Rolled a d20 and got **3**."
           },
           {
             "id": "159",
             "name": "Nyx",
             "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
-            "at": 1793778353788,
+            "at": 1793780753750,
             "what": "Rolled **crossbow** (d8+2) and got **10**."
           },
           {
             "id": "156",
             "name": "Quill",
             "avatar": "https://cdn.discordapp.com/embed/avatars/0.png",
-            "at": 1793754790152,
+            "at": 1793757190114,
             "what": "Rolled **crossbow** (d8+2) and got **4**."
           }
         ],
@@ -2571,7 +2583,7 @@
             "rolls": 6,
             "n20": 0,
             "n1": 0,
-            "last": 1795003662879
+            "last": 1795006062841
           },
           {
             "id": "300000000000000100",
@@ -2580,7 +2592,7 @@
             "rolls": 6,
             "n20": 0,
             "n1": 0,
-            "last": 1794995808334
+            "last": 1794998208296
           }
         ],
         "total": 2
@@ -2713,7 +2725,8 @@
             "name": "lucky",
             "note": "Take the better d20."
           }
-        ]
+        ],
+        "version": "25-ad9a6723"
       },
       "done": "Saved 25 rolls."
     },
@@ -2722,14 +2735,14 @@
       "args": {
         "dice_roll": "4d6kh3"
       },
-      "done": "You rolled 4d6kh3 and got 16 (5 + 5 + 6; the 3 doesn't count)."
+      "done": "You rolled 4d6kh3 and got 14 (4 + 5 + 5; the 1 doesn't count)."
     },
     {
       "method": "dice_try",
       "args": {
         "dice_roll": "fireball"
       },
-      "done": "You rolled fireball (8d6) and got 37 (5 + 1 + 6 + 6 + 6 + 2 + 6 + 5)."
+      "done": "You rolled fireball (8d6) and got 32 (5 + 5 + 5 + 2 + 4 + 1 + 4 + 6)."
     },
     {
       "method": "dice_clear",
