@@ -77,6 +77,7 @@ function settingsRow(rig: TemplateRig, module: string, values: Args, guild: stri
     guild, module, JSON.stringify({ ...savedSettings(rig, module, guild), ...values }));
 }
 export const setSettings = (rig: TemplateRig, values: Args, guild: string = IDS.guildA) => settingsRow(rig, "helpdesk", values, guild);
+export const setGeneralSettings = (rig: TemplateRig, values: Args, guild: string = IDS.guildA) => settingsRow(rig, "core", values, guild);
 export function setStaff(rig: TemplateRig, user: Person, guild: string = IDS.guildA) {
   settingsRow(rig, "core", { staffRoles: [IDS.roleA] }, guild);
   rig.roles.set(user.id, new Set([IDS.roleA]));

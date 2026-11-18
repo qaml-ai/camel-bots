@@ -2,7 +2,9 @@
 // Each filtered list is checked against the seed's own ordered IDs, at both ends, with the real read and size limits.
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { fitText } from "../templates/lib/core/text.ts";
 import { PAGE } from "../templates/lib/helpdesk/config.ts";
+import { askedPrivately } from "../templates/lib/helpdesk/store.ts";
 import { IDS, type TemplateRig } from "./template-harness.ts";
 import {
   DAY, HELP, RULES, act, doneOf, emptyDay, inTransaction, isoDay, people, read, skip, start, writeRows,
@@ -111,7 +113,7 @@ test("the overview and question lists fit, count and page stably for every filte
   await ends(rig, "questions", { view: "waiting" }, oldest);
   await ends(rig, "questions", { view: "unanswered" }, unanswered);
   await ends(rig, "questions", { view: "unanswered", q: "ferry" }, unanswered.filter(q => q.text.includes("ferry")));
-  const all = newest.filter(q => q.message_id || q.handed_at || isOpen(q));
+  const all = newest.filter(q => !askedPrivately(q) || q.handed_at || isOpen(q));
   await ends(rig, "questions", { view: "all" }, all);
   for (const [what, list] of [
     ["answered", all.filter(q => q.status === "answered")], ["quoted", all.filter(q => q.status === "quoted")],
@@ -157,4 +159,34 @@ test("one Teach closes all fifty open questions of the same wording at the notes
   assert.deepEqual({ ...after }, { n: 50, answered: 50 });
   assert.equal((await timed(rig, "questions", { view: "unanswered", q: special })).total, 0);
   assert.equal((await timed(rig, "questions", { view: "unanswered" })).total, 599);
+});
+
+for (const escaped of [true, false]) test(`ten ${escaped ? "quote-and-newline" : "ordinary"} questions with full answers fit in every manager list`, options, async t => {
+  const rig = await start(); t.after(() => rig.close());
+  const notes = Array.from({ length: 12 }, (_, i) => ({ title: `Walk ${i} `.padEnd(100, "x"), body: "Meet the host at the gate." }));
+  const noteIds = writeRows(rig, guild, { notes }).notes;
+  const textFor = (i: number) => escaped ? `q${i}?` + '"\n'.repeat(995) : `Walk ${i}? `.padEnd(1_000, "When does the last walk leave? ");
+  const answer = escaped ? '"\n'.repeat(900) : "".padEnd(1_800, "The next walk leaves at noon. ");
+  const staff = escaped ? '\n"'.repeat(750) : "".padEnd(1_500, "Meet the host by the gate. ");
+  const presses = ["kai is on it.", "Answered by bo.", "Saved as a note."];
+  const questions = Array.from({ length: 10 }, (_, i) => ({
+    text: textFor(i), status: i % 2 ? "unsure" : "unknown", mode: "notes", handed_at: Date.now(),
+    answer, staff_answer: staff, notes: JSON.stringify(noteIds), card_lines: JSON.stringify(presses),
+  }));
+  const ids = writeRows(rig, guild, { questions }).questions;
+  const sources = notes.map(n => n.title).join(" · ");
+  for (const view of ["all", "unanswered", "waiting"]) {
+    const result = await read(rig, "questions", { view, page: 1, limit: 10 }, "manager");
+    const length = JSON.stringify(result).length;
+    assert.ok(length < 64_000, `${view}: ${length} characters`);
+    assert.equal(result.total, 10, view);
+    assert.deepEqual(result.rows.map((r: Id) => r.id).sort((a: number, b: number) => a - b), ids, view);
+    for (const row of result.rows) {
+      assert.ok(row.text.length <= 500 && row.text.endsWith("…"), view);
+      assert.equal(row.text, fitText(questions[ids.indexOf(row.id)]!.text, 500));
+      assert.deepEqual([row.said, row.staff_answer, row.sources_line, row.stands_line],
+        [fitText(answer, 500), fitText(staff, 500), fitText(sources, 300), presses.join(" ")]);
+      assert.ok(!Object.hasOwn(row, "question_md"));
+    }
+  }
 });

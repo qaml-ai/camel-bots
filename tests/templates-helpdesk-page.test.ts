@@ -1,18 +1,18 @@
 // The help desk's compiled page and every answer its readers see, including empty and preview servers,
-// private questions, plain text, and the only read that asks Discord for channel names.
+// private questions, plain text and the note window's related questions.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { assembleTemplate } from "../src/templates/assemble.ts";
 import { jsonValueProblem } from "../src/shared/bot-ui.ts";
-import { isPageNode, prunePage, type PageNode, type PageProp } from "../src/shared/pages/tree.ts";
+import { isPageNode, prunePage, resolveValue, type PageNode, type PageProp } from "../src/shared/pages/tree.ts";
 import { CHAT_MODULE, COPY, DAILY_ANSWERS, PAGE } from "../templates/lib/helpdesk/config.ts";
 import { SETTINGS } from "../templates/lib/helpdesk/settings.ts";
 import { dashboardUi } from "../templates/lib/helpdesk/dashboard.ts";
-import type { Note, Question } from "../templates/lib/helpdesk/store.ts";
+import { askedPrivately, type Note, type Question } from "../templates/lib/helpdesk/store.ts";
 import { checkBotClean, IDS, pageBudgetProblems, type TemplateRig } from "./template-harness.ts";
 import {
   ASKER, DAY, FAQ, HELP, KAI, RULES, STAFF, alsoVerify, distressWords, freshWords, isoDay, oldWords, pool, privateWords,
-  ok, read, requestProblem, seedBusy, setSettings, skip, start, writeRows, type Answer, type Args,
+  ok, read, refusalOf, requestProblem, seedBusy, setGeneralSettings, setSettings, skip, start, writeRows, type Answer, type Args,
 } from "./templates-helpdesk-page-rig.ts";
 
 const options = { skip, timeout: 300_000 };
@@ -38,8 +38,6 @@ function* nodes(node: PageNode): Generator<PageNode> {
   if (node.row) yield* nodes(node.row);
 }
 const literal = (p: PageProp | undefined) => p && "lit" in p ? p.lit : undefined;
-/** A question as the question window's markdown shows it: Discord's quote, line by line. */
-const md = (text: string) => text.split("\n").map(line => `> ${line}`).join("\n");
 const firstPage = { page: 1, limit: 10 };
 const fetches: Array<[string, Args]> = [
   ["helpdesk_overview", {}], ["helpdesk_questions", { view: "waiting", ...firstPage }],
@@ -54,15 +52,16 @@ test("the help desk bot, page and all, checks with no problems and no warnings",
   assert.deepEqual([problems, warnings], [[], []]);
 });
 
-test("the compiled page has its five fetches in tab order, four methods and the cards' button labels", options, async () => {
+test("the compiled page has its tab and note-window fetches, four methods and the cards' button labels", options, async () => {
   const bot = await compiled(), page = bot.pages!.find(p => p.id === "helpdesk")!;
   assert.deepEqual([page.access, literal(page.title)], ["guildAdmin", "Help desk"]);
   const tree = [...nodes(page.root)];
   const counts: Record<string, number> = {};
   for (const node of tree) counts[node.t] = (counts[node.t] ?? 0) + 1;
-  assert.deepEqual(counts, { Page: 1, Section: 33, Text: 70, Button: 16, Chart: 1, DiscordLink: 3, Field: 33, FieldList: 1, Form: 7,
-    List: 4, Person: 6, Progress: 1, Stat: 7, Switch: 1, Tab: 5, Table: 1, Tabs: 1, Tag: 3, Window: 2 });
-  assert.deepEqual(page.data.map(f => [f.name, Object.fromEntries(Object.entries(f.args).map(([k, v]) => [k, literal(v)]))]), fetches);
+  assert.deepEqual(counts, { Page: 1, Section: 35, Text: 77, Button: 16, Chart: 1, DiscordLink: 3, Field: 34, FieldList: 1, Form: 7,
+    List: 5, Person: 7, Progress: 1, Stat: 7, Switch: 1, Tab: 5, Table: 1, Tabs: 1, Tag: 3, Window: 2 });
+  assert.deepEqual(page.data.slice(0, -1).map(f => [f.name, Object.fromEntries(Object.entries(f.args).map(([k, v]) => [k, literal(v)]))]), fetches);
+  assert.deepEqual(page.data.at(-1), { name: "helpdesk_questions", args: { view: { lit: "rated" }, note: { row: ["id"] } } });
   const methods = ["helpdesk_add", "helpdesk_note", "helpdesk_question", "helpdesk_settings"];
   assert.deepEqual([...page.methods].sort(), methods);
   const ui = bot.manifest!.ui!;
@@ -92,18 +91,64 @@ test("the whole page survives pruning for managers and owners, and every preview
   for (const a of [...Object.values(access.data), ...Object.values(access.methods)]) assert.equal(a, "guildAdmin");
   assert.equal(prunePage(page, "member", access), null);
   for (const as of ["owner", "guildAdmin"] as const) assert.deepEqual(prunePage(page, as, access), page);
-  const { rig } = await board();
+  const { rig, seed } = await board();
   for (const fetch of page.data) {
-    const args = Object.fromEntries(Object.entries(fetch.args).map(([k, v]) => [k, literal(v)]));
+    const args = Object.fromEntries(Object.entries(fetch.args).map(([k, v]) => [k, resolveValue(v, { row: { id: seed.noteIds[1] } })]));
     for (const who of ["owner", "manager", "member"] as const) {
       const run = await rig.pageAs(who, "data", fetch.name, args, { preview: true });
       if (who === "member") assert.deepEqual([run.outcome.ok, run.outcome.reason, run.calls, run.sql], [false, "request", [], []]);
       else {
         assert.equal(run.outcome.ok, true, run.outcome.error);
+        assert.deepEqual(run.calls, []);
         assert.deepEqual(run.outcome.result, await read(rig, fetch.name.slice(9), args, who));
       }
     }
   }
+});
+
+test("the page binds the AI bar, staff form and question windows to their displayed values", options, async () => {
+  const page = (await compiled()).pages!.find(p => p.id === "helpdesk")!;
+  const tree = [...nodes(page.root)];
+  const part = (type: PageNode["t"], key: string, value: string) => tree.find(n => n.t === type && literal(n.p?.[key]) === value)!;
+  const progress = part("Progress", "label", "AI answers today");
+  assert.deepEqual([progress.p?.hint, progress.p?.tone], [{ data: 0, path: ["written_hint"] }, { data: 0, path: ["written_tone"] }]);
+  const recheck = part("Button", "label", "Check again");
+  assert.deepEqual([literal(recheck.p?.action), recheck.p?.args], ["helpdesk_settings", { args: { action: { lit: "recheck" } } }]);
+  const first = part("Tab", "title", "Waiting").c![0]!;
+  assert.ok(isPageNode(first) && first.t === "Text" && literal(first.p?.tone) === "muted" && !first.p?.when);
+  assert.deepEqual(first.c, [{ lit: "Oldest first. I'll take it tells the other staff you're on it." }]);
+
+  const section = part("Section", "title", "Staff and time zone");
+  const form = [...nodes(section)].find(n => n.t === "Form")!;
+  assert.deepEqual(form.p?.args, { args: { action: { lit: "save" }, part: { lit: "staff" } } });
+  const roles = [...nodes(form)].find(n => n.t === "Field" && literal(n.p?.name) === "helpdesk_staffRoles")!;
+  assert.deepEqual([literal(roles.p?.type), literal(roles.p?.multiple), literal(roles.p?.max), roles.p?.default],
+    ["role", true, 25, { data: 0, path: ["settings", "staffRoles"] }]);
+  assert.deepEqual(SETTINGS.whenUnknown.choices, { quiet: "Stay quiet, and save it for the staff", say: "Say so, and offer the staff" });
+  assert.deepEqual(literal(part("Field", "name", "whenUnknown").p?.choices),
+    Object.entries(SETTINGS.whenUnknown.choices).map(([value, label]) => ({ label, value })));
+
+  const question = part("Window", "id", "question");
+  const buttons = tree.filter(n => n.t === "Button" && ["Answer", "Teach me the answer"].includes(String(literal(n.p?.label))));
+  assert.equal(buttons.length, 4);
+  for (const key of ["text", "spoiler_text"]) {
+    const bound = { row: [key] };
+    const textIn = (children: PageNode["c"]) => children?.filter(isPageNode).find(n => n.t === "Text" && n.p?.when && "row" in n.p.when && n.p.when.row[0] === key);
+    const quote = textIn(question.row?.c)!;
+    assert.deepEqual([literal(quote.p?.quote), Boolean(literal(quote.p?.spoiler)), quote.c], [true, key === "spoiler_text", [bound]]);
+    for (const button of buttons) {
+      const text = textIn(button.c)!;
+      assert.deepEqual([Boolean(literal(text.p?.spoiler)), text.c], [key === "spoiler_text", [{ lit: "“" }, bound, { lit: "”" }]]);
+    }
+  }
+  for (const button of buttons.filter(n => literal(n.p?.label) === "Teach me the answer")) {
+    const tell = [...nodes(button)].find(n => n.t === "Field" && literal(n.p?.name) === "tell")!;
+    assert.deepEqual([tell.p?.when, literal(tell.p?.hint)], [{ row: ["tell_ok"] }, "I'll mention them where they asked, and nobody else."]);
+  }
+  const note = [...nodes(part("Window", "id", "note"))];
+  assert.deepEqual(note.find(n => n.t === "Section" && literal(n.p?.tone) === "warning")?.p?.when, { row: ["flag"] });
+  const rated = note.find(n => n.t === "Section" && literal(n.p?.title) === "Questions it didn't help with")!;
+  assert.deepEqual([...nodes(rated)].find(n => n.t === "List")?.p?.of, { data: page.data.length - 1, path: ["rows"] });
 });
 
 test("the overview counts the month's questions, ratings, notes and synced messages", options, async () => {
@@ -112,13 +157,15 @@ test("the overview counts the month's questions, ratings, notes and synced messa
   const total = (field: "asked" | "written" | "quoted" | "helpful" | "unhelpful") => week.reduce((n, d) => n + d[field], 0);
   const used = new Set(rig.query<Question>("select * from helpdesk_questions where guild_id = ? and asked_at >= ?", guild, seed.now - 7 * DAY)
     .flatMap(q => JSON.parse(q.notes) as number[]));
+  const [{ count }] = rig.query<{ count: number }>("select count(*) as count from helpdesk_questions where guild_id = ? and asked_at >= ? and status in ('unknown', 'unsure')",
+    guild, seed.now - 30 * DAY);
   const answer = await read(rig, "overview");
   assert.deepEqual(answer, {
     waiting: seed.waiting.length, unanswered: 3, asked: total("asked"), answered: total("written") + total("quoted"), helped: total("helpful"), unhelped: total("unhelpful"),
-    asked_hint: PAGE.askedOf(total("asked")), ...(total("unhelpful") ? { unhelped_hint: PAGE.saidNot(total("unhelpful")) } : {}),
-    written: seed.days.at(-1)!.written, daily_answers: 300, ping_on: false, notes: 40, notes_unit: PAGE.notesUnit(250), flagged: 2,
-    used_week: used.size, used_unit: PAGE.notesUnit(40), synced: [{ id: RULES, channel_id: RULES, notes_line: PAGE.syncedNotes(12) }],
-    files_line: PAGE.files("import-notes", "export-notes"), staff_roles_line: PAGE.staffRoles([IDS.roleA]), show_help_channels: true, show_ping_role: false, days_any: true,
+    asked_hint: PAGE.askedOf(total("asked")), unanswered_hint: PAGE.unansweredTimes(count), helped_hint: PAGE.helpedHint(total("unhelpful")),
+    written: seed.days.at(-1)!.written, written_hint: PAGE.written, daily_answers: 300, ping_on: false, notes: 40, notes_unit: PAGE.notesUnit(250), flagged: 2,
+    used_week: used.size, used_unit: PAGE.usedUnit(40), synced: [{ id: RULES, channel_id: RULES, notes_line: PAGE.syncedNotes(12) }],
+    files_line: PAGE.files("import-notes", "export-notes"), show_help_channels: true, show_ping_role: false, days_any: true,
     settings: { helpChannels: [HELP, FAQ], staffChannel: STAFF, answerAddressed: true, topic: "Lantern Club walks and open studios", confidence: "balanced",
       whenUnknown: "say", unknownToStaff: "each", dailyAnswers: 300, perPerson: 15, staffRoles: [IDS.roleA], timezone: "Europe/London" },
     days: seed.days.map(d => ({ id: d.day, label: new Date(d.day).toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" }),
@@ -151,7 +198,7 @@ test("waiting requests start with the oldest hand-off, and private and voice req
   const [claimed, publicRow, voice, privateRow, live] = waiting;
   assert.deepEqual([publicRow!.can_take, publicRow!.can_answer, publicRow!.stands_line], [true, true, PAGE.nobody]);
   const raw = question(rig, seed.claimed);
-  assert.deepEqual(claimed, { id: raw.id, at: raw.asked_at, name: raw.user_name, text: raw.text, question_md: md(raw.text), said: COPY.iDidntKnow, tag: PAGE.tag.handed,
+  assert.deepEqual(claimed, { id: raw.id, at: raw.asked_at, name: raw.user_name, text: raw.text, said: COPY.iDidntKnow, tag: PAGE.tag.handed,
     tone: "default", tell_ok: true, can_take: false, can_answer: true, can_done: true, can_teach: false, can_dismiss: false, save_default: true,
     title_default: raw.text, channel_id: HELP, message_id: raw.message_id, stands_line: "kai is on it." });
   assert.deepEqual([privateRow!.can_take, privateRow!.can_answer, privateRow!.can_done, privateRow!.missing_line, privateRow!.where_line, privateRow!.channel_id, privateRow!.message_id],
@@ -169,15 +216,14 @@ test("unanswered groups show their newest question, the number Teach and Dismiss
     const q = question(rig, group.at(-1)!), n = group.length;
     assert.ok(n > 1);
     // The count is the row's small line (one tag per row); Teach tells only this row's asker, and says so.
-    assert.deepEqual(rows[i], { id: q.id, at: q.asked_at, name: q.user_name, text: q.text, question_md: md(q.text), title_default: q.text, tag: PAGE.tag[q.status], tone: "warning",
+    assert.deepEqual(rows[i], { id: q.id, at: q.asked_at, name: q.user_name, text: q.text, title_default: q.text, tag: PAGE.tag[q.status], tone: "warning",
       said: PAGE.quiet, times: n, times_line: PAGE.timesLine(n), channel_id: HELP, message_id: q.message_id,
       can_take: false, can_done: false, can_answer: false, can_teach: true, can_dismiss: true, tell_ok: i !== 2, save_default: true,
-      teach_line: PAGE.teachLine(n, q.user_name), dismiss_line: PAGE.dismissLine(n), tell_line: i === 2 ? PAGE.tellOld : PAGE.tellOne(q.user_name, n - 1) });
+      teach_line: PAGE.teachLine(n, q.user_name), dismiss_line: PAGE.dismissLine(n), ...(i === 2 ? { tell_why: PAGE.tellOld } : {}) });
   }
   assert.equal(PAGE.timesLine(5), "Asked 5 times in 30 days.");
   assert.deepEqual([PAGE.teachLine(5, "tov"), PAGE.teachLine(5, ""), PAGE.teachLine(1, "tov"), PAGE.teachLine(1, "")],
-    ["It was asked 5 times like this, most recently by tov. Your answer covers all 5.", "It was asked 5 times like this. Your answer covers all 5.", "tov asked this.", ""]);
-  assert.equal(PAGE.tellOne("tov", 4), "I'll mention tov where they asked. Nobody is told about the other 4.");
+    ["Asked 5 times like this. This one is tov's, and your answer covers all 5.", "Asked 5 times like this. Your answer covers all 5.", "tov asked this.", ""]);
   assert.deepEqual([PAGE.dismissLine(2), PAGE.dismissLine(5)],
     ["The 1 other question worded like this leaves it too.", "The 4 other questions worded like this leave it too."]);
   assert.deepEqual(idsOf(await rowsOf(rig, "questions", { view: "unanswered", q: "folding easel" })), [groups[2]!.at(-1)]);
@@ -202,7 +248,7 @@ test("question filters, words, names and exact user IDs find only matching visib
   const quoted = visible.find(q => q.status === "quoted" && q.rating === -1)!;
   const [row] = (await read(rig, "questions", { view: "all", what: "quoted", rating: "unhelped" })).rows;
   const source = rig.query("select title from helpdesk_notes where guild_id = ? and id = ?", guild, JSON.parse(quoted.notes)[0])[0]!;
-  assert.deepEqual(row, { id: quoted.id, at: quoted.asked_at, text: quoted.text, question_md: md(quoted.text), title_default: quoted.text, name: quoted.user_name,
+  assert.deepEqual(row, { id: quoted.id, at: quoted.asked_at, text: quoted.text, title_default: quoted.text, name: quoted.user_name,
     channel_id: quoted.channel_id, message_id: quoted.message_id, sources_line: source.title, said: quoted.answer, tag: PAGE.tag.quoted, tone: "default",
     rating_tag: PAGE.rating.unhelped, rating_tone: "danger", tell_ok: Date.now() - quoted.asked_at < 7 * DAY,
     can_take: false, can_done: false, can_answer: false, can_teach: false, can_dismiss: false, save_default: true });
@@ -213,16 +259,54 @@ test("question filters, words, names and exact user IDs find only matching visib
   assert.ok(visible.some(q => q.text === oldWords));
 });
 
-test("a private question answered by the bot is never listed; one passed to the staff stays listed, as its card showed it to them", options, async t => {
+test("answers asked privately by mode or message stay hidden, and a private hand-off stays on the list", options, async t => {
   const rig = await start(); t.after(() => rig.close());
-  const [answered, handed] = writeRows(rig, guild, { questions: [
-    { text: privateWords, message_id: "", mode: "private", status: "answered" },
+  const [, , handed] = writeRows(rig, guild, { questions: [
+    { text: privateWords, mode: "private", status: "answered" },
+    { text: privateWords, message_id: "", mode: "notes", status: "answered" },
     { text: "Could a host move my booking?", message_id: "", mode: "private", status: "handed", handed_at: Date.now() - DAY, card_done: 1 },
   ] }).questions;
-  for (const args of [{}, { q: privateWords }, { what: "answered" }]) assert.ok(!(await read(rig, "questions", { view: "all", ...args })).rows.some((r: Answer) => r.id === answered), JSON.stringify(args));
+  const all = await read(rig, "questions", { view: "all" });
+  assert.deepEqual([all.total, idsOf(all.rows)], [1, [handed]]);
+  for (const args of [{ q: privateWords }, { what: "answered" }]) assert.deepEqual(await read(rig, "questions", { view: "all", ...args }), { rows: [], total: 0 });
   const listed = await read(rig, "questions", { view: "all", what: "handed" });
   assert.deepEqual([listed.total, listed.rows.map((r: Answer) => r.id)], [1, [handed]]);
   assert.ok(!("channel_id" in listed.rows[0]) && !("message_id" in listed.rows[0]));
+});
+
+test("a note lists its three newest public down-ratings and counts all of them in the last month", options, async t => {
+  const rig = await start(); t.after(() => rig.close());
+  const seed = await seedBusy(rig), note = seed.noteIds[1]!, now = Date.now();
+  const seeded = rig.query<Question>("select * from helpdesk_questions where guild_id = ? and rating = -1 order by asked_at desc, id desc", guild)
+    .filter(q => q.asked_at >= now - 30 * DAY && !askedPrivately(q) && JSON.parse(q.notes).includes(note));
+  assert.ok(seeded.length > 0);
+  const rated = async (args: Args) => {
+    const run = await rig.pageAs("manager", "data", "helpdesk_questions", { view: "rated", ...args });
+    assert.deepEqual(run.calls, []);
+    return run;
+  };
+  const check = async (args: Args, expected: number[]) => {
+    const run = await rated(args);
+    ok(run);
+    const { rows, total } = run.outcome.result as Answer;
+    assert.deepEqual([total, idsOf(rows)], [expected.length, expected.slice(0, 3)]);
+    for (const row of rows) assert.equal(row.rating_tag, PAGE.rating.unhelped);
+  };
+  await check({ note }, seeded.map(q => q.id));
+  const down = { rating: -1, notes: JSON.stringify([seed.noteIds[0], note]) };
+  const ids = writeRows(rig, guild, { questions: [
+    ...[2, 4, 1, 3].map(i => ({ ...down, text: `When is refund ${i} due?`, asked_at: now - i })),
+    { ...down, text: "My private refund", asked_at: now, mode: "private", message_id: "" },
+    { ...down, text: "Private by mode", asked_at: now, mode: "private" },
+    { ...down, text: "Private by message", asked_at: now, message_id: "" },
+    { ...down, text: "Last month's refund", asked_at: now - 31 * DAY },
+    { ...down, text: "This helped", asked_at: now, rating: 1 },
+    { ...down, text: "No rating", asked_at: now, rating: 0 },
+  ] }).questions;
+  const expected = [ids[2]!, ids[0]!, ids[3]!, ids[1]!, ...seeded.map(q => q.id)];
+  await check({ note, q: "no matching question", what: "removed", rating: "helped", page: 9, limit: 1 }, expected);
+  await check({ note: seed.noteIds.at(-1) }, []);
+  assert.equal(refusalOf(await rated({})), PAGE.refusal.reload);
 });
 
 test("note filters, sort orders and searches keep the source, detachment warning, ratings and recent use count", options, async () => {
@@ -261,7 +345,7 @@ test("note filters, sort orders and searches keep the source, detachment warning
     remove_line: PAGE.comesBack, detach_line: PAGE.detach, uses_line: PAGE.uses(synced.uses, recent, synced.helpful, synced.unhelpful) });
 });
 
-const markup = /<[@#]|<t:|<\/[^>]+:\d+>|\d{15,}/;
+const markup = /<[@#]|<t:|<\/[^>]+>|\d{15,}/;
 function inspect(value: unknown, path: string, problems: string[]) {
   if (Array.isArray(value)) { value.forEach(v => inspect(v, path + "[]", problems)); return; }
   if (value && typeof value === "object") {
@@ -272,17 +356,18 @@ function inspect(value: unknown, path: string, problems: string[]) {
   } else if (typeof value === "string") {
     // Tabs and line breaks are the person's own; any other control or direction character isn't kept.
     if (/[^\P{Cc}\t\n]|\p{Bidi_Control}|[\u200b-\u200d\u2060\ufeff]/u.test(value)) problems.push(path + " contains control, direction or zero-width characters");
-    const exempt = /\.(channel_id|message_id|source_channel|source_message|question_md|said|staff_answer|body|files_line|staff_roles_line)$|\.synced\[\]\.id$|\.settings\.(staffChannel|pingRole|staffRoles\[\]|helpChannels\[\])$/;
+    const exempt = /\.(channel_id|message_id|source_channel|source_message|said|staff_answer|body|files_line|setup_steps)$|\.synced\[\]\.id$|\.settings\.(staffChannel|pingRole|staffRoles\[\]|helpChannels\[\])$/;
     if (!exempt.test(path) && markup.test(value)) problems.push(path + " contains Discord markup or a bare ID");
   }
 }
 
 test("every page of all three handlers keeps control characters, direction characters and raw IDs out of display text", options, async () => {
-  const { rig } = await board(), problems: string[] = [];
+  const { rig, seed } = await board(), problems: string[] = [];
   inspect(await read(rig, "overview"), "overview", problems);
   for (const [name, args] of [["questions", { view: "all" }], ["questions", { view: "unanswered" }], ["questions", { view: "waiting" }], ["notes", {}]] as const) {
     inspect(await rowsOf(rig, name, args), name, problems);
   }
+  inspect(await read(rig, "questions", { view: "rated", note: seed.noteIds[1] }), "rated", problems);
   assert.deepEqual([...new Set(problems)], []);
 });
 
@@ -296,17 +381,35 @@ test("spoilers are concealed, long questions are cut, and a question about self-
   assert.equal(row(seed.spoiler).spoiler_text, question(rig, seed.spoiler).text);
   assert.ok(!("text" in row(seed.spoiler)));
   const full = question(rig, seed.long).text, cut = row(seed.long).text;
-  assert.ok(full.length > 1000 && cut.length <= 1000 && cut.endsWith("…") && full.startsWith(cut.slice(0, -1)));
-  // In a row, mentions read as plain words and a Discord time in the server's zone (Europe/London); the window's
-  // markdown keeps them for the page to draw with the server's names.
+  assert.ok(full.length > 1000 && cut.length <= 500 && cut.endsWith("…") && full.startsWith(cut.slice(0, -1)));
+  // The question is plain text in both the list and the window. The bot's answer keeps its markdown.
   assert.equal(row(seed.markup).text, "Did someone mean a channel at 2:00 PM?");
-  assert.equal(row(seed.markup).question_md, md(question(rig, seed.markup).text));
-  assert.match(row(seed.markup).question_md, new RegExp(`^> Did <@${KAI.id}> mean <#\\d+> at <t:1795010400:t>\\?$`));
+  for (const item of rows) assert.ok(!Object.hasOwn(item, "question_md"));
   assert.match(row(seed.markup).said, new RegExp(KAI.id));
   const q = question(rig, seed.distress);
-  assert.deepEqual(row(q.id), { id: q.id, at: q.asked_at, name: q.user_name, text: distressWords, question_md: md(distressWords), title_default: distressWords, said: q.answer,
+  assert.deepEqual(row(q.id), { id: q.id, at: q.asked_at, name: q.user_name, text: distressWords, title_default: distressWords, said: q.answer,
     tag: PAGE.tag.answered, tone: "success", channel_id: HELP, message_id: q.message_id, tell_ok: true,
     can_take: false, can_answer: false, can_done: false, can_teach: false, can_dismiss: false, save_default: true });
+});
+
+test("embedded and long bare IDs are replaced wherever they occur in the question", options, async t => {
+  const rig = await start(); t.after(() => rig.close());
+  writeRows(rig, guild, { questions: [{ text: "user_123456789012345678, id123456789012345678, 1234567890123456789012345?" }] });
+  const { rows: [row] } = await read(rig, "questions", { view: "all" });
+  assert.equal(row.text, "user_an ID, idan ID, an ID?");
+});
+
+test("a long spoiler uses only spoiler_text and explains a voice question's missing Tell switch in every view", options, async t => {
+  const rig = await start(); t.after(() => rig.close());
+  const [note] = writeRows(rig, guild, { notes: [{ title: "Final walk", body: "Meet at the gate." }] }).notes;
+  const text = "||Which gate?|| " + "x".repeat(800);
+  writeRows(rig, guild, { questions: [{ text, mode: "agent", status: "unknown", message_id: "", channel_id: "", user_id: "", user_name: "",
+    handed_at: Date.now(), rating: -1, notes: JSON.stringify([note]) }] });
+  for (const view of ["all", "waiting", "unanswered", "rated"]) {
+    const { rows: [row] } = await read(rig, "questions", view === "rated" ? { view, note } : { view });
+    assert.deepEqual([row.text, row.question_md, row.spoiler_text], [undefined, undefined, text.slice(0, 499) + "…"]);
+    assert.deepEqual([row.tell_ok, row.tell_why], [false, PAGE.tellNowhere]);
+  }
 });
 
 test("reads ask Discord nothing, a problem on the help requests channel included", options, async t => {
@@ -323,13 +426,17 @@ test("reads ask Discord nothing, a problem on the help requests channel included
     const overview = await read(rig, "overview", {}, who);
     assert.deepEqual(rig.runs.at(-1)!.calls, []);
     assert.equal(overview.down_line, PAGE.down);
-    assert.equal(overview.problems_line, "My role can't send messages in the channel.");
+    assert.equal(overview.problems_line, PAGE.problemWhy("no_permission", "request"));
     assert.equal(overview.problem_channel, STAFF);
     for (const [name, args] of fetches.slice(1)) {
       await read(rig, name.slice(9), args, who);
       assert.deepEqual(rig.runs.at(-1)!.calls, [], name);
     }
   }
+  rig.exec("delete from core_problems where guild = ? and module = 'helpdesk'", guild);
+  const overview = await read(rig, "overview");
+  assert.deepEqual([overview.down_line, overview.problems_line, overview.problem_channel], [PAGE.downUnknown, undefined, undefined]);
+  assert.deepEqual(rig.runs.at(-1)!.calls, []);
 });
 
 // With one database per server, a server the bot was never used in has no tables: each data gives its `empty`. With
@@ -337,7 +444,7 @@ test("reads ask Discord nothing, a problem on the help requests channel included
 for (const storage of ["server", "bot"] as const) test(`a new guild gets nothing in ${storage} storage: each data's empty, or an answer with nothing in it`, options, async t => {
   const rig = await start({ storage }); t.after(() => rig.close());
   const results = [], expected = [];
-  for (const [name, args] of fetches) {
+  for (const [name, args] of [...fetches, ["helpdesk_questions", { view: "rated", note: 1 }] as const]) {
     const run = await rig.pageAs("otherServer", "data", name, args);
     assert.equal(run.outcome.ok, true, run.outcome.error);
     assert.equal(jsonValueProblem(rig.version.manifest.ui!.data[name]!.output!, run.outcome.result), null);
@@ -349,23 +456,27 @@ for (const storage of ["server", "bot"] as const) test(`a new guild gets nothing
     const [overview, ...lists] = results.map(([, result]) => result as Answer);
     for (const list of lists) assert.deepEqual(list, { rows: [], total: 0 });
     const empty = expected[0]![1] as Answer;
-    for (const key of ["waiting", "unanswered", "asked", "answered", "helped", "unhelped", "written", "notes", "used_week", "flagged", "ping_on", "synced", "settings"]) {
+    for (const key of ["waiting", "unanswered", "unanswered_hint", "asked", "answered", "helped", "unhelped", "helped_hint", "written", "written_hint", "notes", "used_week", "flagged", "ping_on", "synced", "settings"]) {
       assert.deepEqual(overview[key], empty[key], key);
     }
-    assert.equal(overview.setup_line, PAGE.setupNotes);
+    assert.deepEqual([overview.setup_line, overview.setup_steps], [PAGE.setupNone, allSetupSteps]);
     assert.ok(overview.days.length === 30 && overview.days.every((d: Answer) => d.written + d.quoted + d.unknown + d.handed === 0));
   }
 });
 
-test("a new server's page shows the code's defaults and its first setup step, and hides the chart until a question", options, async () => {
+const allSetupSteps = `1. ${PAGE.setupNotes}\n2. ${PAGE.setupHelp}\n3. ${PAGE.setupRequests}`;
+
+test("a new server's page shows the defaults and all setup steps, and hides the chart until a question", options, async () => {
   const empty = dashboardUi.data!.overview!.empty as Answer;
   assert.deepEqual(empty.settings, {
     helpChannels: [], answerAddressed: !CHAT_MODULE, topic: SETTINGS.topic.default, confidence: SETTINGS.confidence.default,
     whenUnknown: SETTINGS.whenUnknown.default, unknownToStaff: SETTINGS.unknownToStaff.default, dailyAnswers: DAILY_ANSWERS,
     perPerson: SETTINGS.perPerson.default, staffRoles: [], timezone: "UTC",
   });
-  assert.deepEqual([empty.daily_answers, empty.notes, empty.setup_line, empty.files_line, empty.staff_roles_line, empty.days, empty.days_any, empty.written_off_line],
-    [DAILY_ANSWERS, 0, PAGE.setupNotes, PAGE.filesUnnamed, PAGE.staffRoles([]), [], undefined, undefined]);
+  assert.deepEqual([empty.daily_answers, empty.notes, empty.setup_line, empty.setup_steps, empty.files_line, empty.days, empty.days_any, empty.written_off_line],
+    [DAILY_ANSWERS, 0, PAGE.setupNone, allSetupSteps, PAGE.filesUnnamed, [], undefined, undefined]);
+  assert.deepEqual([empty.unanswered_hint, empty.helped_hint, empty.written_hint, empty.written_tone],
+    [PAGE.unansweredTimes(0), PAGE.helpedHint(0), PAGE.written, undefined]);
   assert.deepEqual(dashboardUi.data!.notes!.empty, { rows: [], total: 0 });
   // The page draws the setup notice from that answer, and the chart only once a day has a question.
   const page = (await compiled()).pages!.find(p => p.id === "helpdesk")!;
@@ -374,8 +485,64 @@ test("a new server's page shows the code's defaults and its first setup step, an
     return when && "data" in when && typeof when.data === "number" ? [page.data[when.data]!.name, ...when.path].join(".") : undefined;
   };
   const tree = [...nodes(page.root)];
-  assert.ok(tree.some(node => node.t === "Section" && literal(node.p?.tone) === "warning" && whenOf(node) === "helpdesk_overview.setup_line"));
-  assert.equal(whenOf(tree.find(node => node.t === "Chart")!), "helpdesk_overview.days_any");
+  const setup = tree.find(node => node.t === "Section" && literal(node.p?.tone) === "warning" && whenOf(node) === "helpdesk_overview.setup_line")!;
+  assert.deepEqual(setup.c?.filter(isPageNode).map(n => [n.t, literal(n.p?.format), n.c]), [
+    ["Text", undefined, [{ data: 0, path: ["setup_line"] }]],
+    ["Text", "markdown", [{ data: 0, path: ["setup_steps"] }]],
+  ]);
+  const chart = tree.find(node => node.t === "Chart")!;
+  assert.equal(whenOf(chart), "helpdesk_overview.days_any");
+  assert.deepEqual(literal(chart.p?.y), ["handed", "quoted", "written", "unknown"]);
+});
+
+test("setup numbers only the outstanding steps and disappears once the server is ready", options, async t => {
+  const rig = await start(); t.after(() => rig.close());
+  const check = async (line?: string, steps?: string) => {
+    const data = await read(rig, "overview");
+    assert.deepEqual([data.setup_line, data.setup_steps], [line, steps]);
+    const problems: string[] = [];
+    inspect(data, "overview", problems);
+    assert.deepEqual(problems, []);
+  };
+  await check(PAGE.setupNone, allSetupSteps);
+  writeRows(rig, guild, { notes: [{ title: "Walks", body: "Meet at the gate." }] });
+  await check(PAGE.setupLeft, `1. ${PAGE.setupHelp}\n2. ${PAGE.setupRequests}`);
+  setSettings(rig, { staffChannel: STAFF });
+  await check(PAGE.setupLeft, `1. ${PAGE.setupHelp}`);
+  setSettings(rig, { helpChannels: [HELP] });
+  await check();
+});
+
+test("a server that answers only when addressed has no help-channel setup step", options, async t => {
+  const rig = await start({ config: [["ADDRESSED_ONLY = false", "ADDRESSED_ONLY = true"]] }); t.after(() => rig.close());
+  const data = await read(rig, "overview");
+  assert.deepEqual([data.setup_line, data.setup_steps], [PAGE.setupNone, `1. ${PAGE.setupNotes}\n2. ${PAGE.setupRequests}`]);
+});
+
+test("pause times name midnight, UTC and cities with spaces", () => {
+  assert.equal(PAGE.pausedUntil("12:00 AM", "UTC"), "midnight UTC");
+  assert.equal(PAGE.pausedUntil("12:00 AM", "Europe/London"), "midnight, London time");
+  assert.equal(PAGE.pausedUntil("7:00 PM", "America/New_York"), "7:00 PM, New York time");
+  assert.equal(PAGE.pausedUntil("9:00 PM", "America/Argentina/Buenos_Aires"), "9:00 PM, Buenos Aires time");
+});
+
+for (const zone of ["Europe/London", "UTC", "America/New_York"]) test(`a pause lasts until the next UTC midnight in ${zone}`, options, async t => {
+  const rig = await start(); t.after(() => rig.close());
+  if (zone === "Europe/London") await seedBusy(rig);
+  else {
+    writeRows(rig, guild, {});
+    if (zone !== "UTC") setGeneralSettings(rig, { timezone: zone });
+  }
+  const today = isoDay(Date.now());
+  const midnight = Date.parse(today) + DAY;
+  const time = new Intl.DateTimeFormat("en-US", { timeStyle: "short", timeZone: zone }).format(midnight).replace(/\u202f/g, " ");
+  const check = async (day: string, hint: string, tone?: string) => {
+    rig.exec("update helpdesk_state set ai_off = ? where guild_id = ?", day, guild);
+    const data = await read(rig, "overview");
+    assert.deepEqual([data.settings.timezone, data.written_hint, data.written_tone], [zone, hint, tone]);
+  };
+  await check(today, PAGE.paused(PAGE.pausedUntil(time, zone)), "warning");
+  await check(isoDay(midnight - 2 * DAY), PAGE.written);
 });
 
 test("words people wrote reach the page with no control, direction or zero-width characters, and long lines are cut", options, async t => {
@@ -395,7 +562,7 @@ test("words people wrote reach the page with no control, direction or zero-width
   inspect(await rowsOf(rig, "notes", {}), "notes", problems);
   assert.deepEqual([...new Set(problems)], []);
   const [asked] = (await read(rig, "questions", { view: "unanswered" })).rows;
-  assert.deepEqual([asked.text, asked.question_md, asked.said, asked.staff_answer], ["Is the gate open to guests?", "> Is the gate open to guests?", "I didn't know.", "Ask Bo."]);
+  assert.deepEqual([asked.text, asked.said, asked.staff_answer], ["Is the gate open to guests?", "I didn't know.", "Ask Bo."]);
   // The stands line keeps the newest presses whole, under 400 characters, and says there were more.
   const [request] = (await read(rig, "questions", { view: "waiting" })).rows;
   assert.ok(request.stands_line.length <= 402 && request.stands_line.startsWith("… ") && request.stands_line.endsWith("Bo looked at it, time 60."), request.stands_line);
@@ -414,7 +581,7 @@ test("problem lines are the help desk's own words by kind, never Discord's or th
   for (const kind of ["not_added", "no_permission", "no_access", "gone", "invalid", "other", "anything"]) {
     for (const purpose of ["request", "answer"]) {
       const words = PAGE.problemWhy(kind, purpose);
-      assert.ok(words.endsWith(".") && words.length <= 120 && !/[<:]|\d{15,}/.test(words), words);
+      assert.ok(words.endsWith(".") && words.split(". ").every(sentence => sentence.length <= 120) && !/[<:]|\d{15,}/.test(words), words);
     }
   }
   // Discord's own refusal, as core keeps it, never reaches the page.
@@ -428,7 +595,7 @@ test("problem lines are the help desk's own words by kind, never Discord's or th
   overview = await read(rig, "overview");
   assert.deepEqual([overview.down_line, overview.problems_line, overview.problem_channel], [PAGE.answerProblem, PAGE.problemWhy("other", "answer"), HELP]);
   assert.doesNotMatch(JSON.stringify(overview), /Missing Permissions|50013/);
-  // Check the channel again clears it too.
+  // Check again clears the answer problem too.
   ok(await rig.pageAs("owner", "method", "helpdesk_settings", { action: "recheck" }));
   overview = await read(rig, "overview");
   assert.deepEqual([overview.down_line, overview.problems_line], [undefined, undefined]);
