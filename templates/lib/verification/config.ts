@@ -508,7 +508,8 @@ export const PAGE = {
     denied: "Turned away. They see your reason the next time they press Verify.",
     deniedRemoved: "Turned away and removed from the server.",
     deniedQueued: "Turned away. They're being removed from the server too.",
-    deniedNotRemoved: (used: string) => TEXT.deniedNotRemoved(used),
+    /** Shorter than the card's, so the toast stays under 200 characters with the limit's words (`used`). */
+    deniedNotRemoved: (used: string) => `Turned away, but not removed. ${used}`,
     deniedAll: (count: number, more: number, left: number) => `Turned away ${number(count)}.${more ? ` ${number(more)} more ${more === 1 ? "is" : "are"} still waiting. Press Deny all again.` : ""}${left ? ` ${people(left)} who started waiting since ${left === 1 ? "is" : "are"} still waiting.` : ""}`,
     verified: "Verified. They have the Verified role now.",
     verifyRefused: "The bot couldn't give the Verified role. In Server Settings > Roles, drag the bot's role above it.",

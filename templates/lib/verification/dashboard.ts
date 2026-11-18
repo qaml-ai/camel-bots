@@ -170,13 +170,13 @@ function quietOf(settings: VerificationSettings, young: number, staff: boolean) 
 
 /** What the Settings tab's fields start on: each setting under its field's name (a picker's or a duration's prefixed). */
 function fieldsOf(settings: VerificationSettings, staffRoles: readonly string[], hidden: ReadonlyArray<keyof typeof SETTINGS>) {
-  const initial: Record<string, string | number | boolean | readonly string[]> = {};
+  const initial: Record<string, string | number | boolean | string[]> = {};
   for (const name of Object.values(SETTINGS_PARTS).flat()) {
-    if (name === "verification_staffRoles") { initial[name] = staffRoles; continue; }
+    if (name === "verification_staffRoles") { initial[name] = [...staffRoles]; continue; }
     const key = name.replace(/^verification_/, "") as keyof typeof SETTINGS;
     if (hidden.includes(key)) continue;
     const value = settings[key], kind = SETTINGS[key].kind;
-    if (value !== null) initial[name] = typeof value === "string" && kind !== "role" && kind !== "channel" ? words(value) : value;
+    if (value !== null) initial[name] = typeof value === "string" && kind !== "role" && kind !== "channel" ? words(value) : Array.isArray(value) ? [...value] : value as string | number | boolean;
   }
   return initial;
 }

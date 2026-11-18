@@ -321,7 +321,7 @@ export default (
             confirm="They see your reason the next time they press Verify.">
             <Text title>Turn {row.name} away?</Text>
             <Field name="reason" label="Reason (they'll see it)" type="text" multiline max={200} hint="Without one, they're told staff couldn't let them in." />
-            <Field name="remove" label="Also remove them from the server" type="boolean" when={bot.data("verification_person", { member: row.user_id }).can_kick} hint="Someone removed gets no ping." />
+            <Field name="remove" label="Also remove them from the server" type="boolean" when={row.can_kick} hint="Someone removed gets no ping." />
           </Button>
           <Button action={bot.method("verification_act")} args={{ action: "verify", member: row.user_id }} label="Verify now"
             when={bot.data("verification_person", { member: row.user_id }).can_verify} />
