@@ -20,7 +20,7 @@ export const SETTINGS = {
   raid: { kind: "choice", label: "Raid protection", default: "act", choices: { act: "Alert and act", watch: "Alert staff only", off: "Off" } },
   raidJoins: { kind: "number", label: "Joins that start a raid", default: 10, min: 3, max: 500, integer: true, help: "In one minute, and 4 times the usual. Only when the bot can see joins." },
   newAccount: { kind: "duration", label: "New account means younger than", default: 7 * DAY, min: HOUR, max: 90 * DAY, help: "In a raid, new accounts are held and treated strictly." },
-  keepText: { kind: "duration", label: "Keep message text for", default: DAY, min: HOUR, max: 3 * DAY, help: "For logs, undo and context. Then it's deleted." },
+  keepText: { kind: "duration", label: "Keep message text for", default: DAY, min: HOUR, max: 3 * DAY, help: "For logs, undo and context. A message deleted or edited after this isn't logged." },
   allowedSites: { kind: "text", label: "Allowed sites", default: "youtube.com, youtu.be, tenor.com, giphy.com, twitch.tv, imgur.com, reddit.com, x.com, twitter.com, wikipedia.org, github.com, spotify.com", max: 1000, help: "For the links and invites checks. discord.gg/yourcode allows that invite." },
   blockedWords: { kind: "text", label: "This server's blocked words", default: "", max: 1000, help: "Comma-separated." },
   allowedWords: { kind: "text", label: "Words never blocked", default: "", max: 1000, help: "Takes a built-in word out for this server (a reclaimed word, a name)." },
