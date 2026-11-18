@@ -216,6 +216,7 @@ async function tickets(args: Args, who: PageCaller, ctx: Ctx, core: TicketsCore)
   return { rows, total: count?.total ?? 0, type_choices: [{ label: PAGE.everyType, value: "all" }, ...TICKET_TYPES.map(type => ({ label: words(type.name, 100), value: type.id }))] };
 }
 
+const NOTES_SHOWN = 15;
 const NO_ACTIONS = { can_join: false, can_claim: false, can_take: false, can_unclaim: false, can_note: false, can_priority: false, can_move: false, can_close: false, can_reopen: false, can_add: false };
 /** Discord's notation becomes words, with no markup or bare snowflakes in a message preview. */
 function messageWords(text: string, names: Map<string, string>, zone: string): string {
@@ -288,7 +289,9 @@ async function ticket(args: Args, who: PageCaller, ctx: Ctx, core: TicketsCore):
     answers: t.answers.map((answer, i) => ({ id: String(i), label: words(answer.label, 100), value: words(answer.value, 1000) })),
     lines: (t.extra.lines ?? []).map((line, i) => ({ id: String(i), text: words(line, 300) })), ...(files ? { files_line: files } : {}),
     wrote: !!(t.answers.length || t.extra.lines?.length || t.extra.heading || files),
-    notes: t.notes.map((note, i) => ({ id: String(i), name: words(note.name, 100), avatar: avatarOf(note.by), at: note.at, text: words(note.text, 1000) })),
+    // The newest NOTES_SHOWN notes, so a window stays under the result limit however many there are.
+    notes: t.notes.slice(-NOTES_SHOWN).map((note, i) => ({ id: String(t.notes.length - Math.min(t.notes.length, NOTES_SHOWN) + i), name: words(note.name, 100), avatar: avatarOf(note.by), at: note.at, text: words(note.text, 1000) })),
+    ...(t.notes.length > NOTES_SHOWN ? { notes_line: PAGE.notesMore(NOTES_SHOWN, t.notes.length) } : {}),
     people: [...people].map(([id, roles]) => ({ id, number, ref: `#${number}`, user_id: id, member: id, role_line: roles.join(" · "), can_remove: adds && id !== t.opener_id && t.members.includes(id) })),
     move_choices: otherTypes.map(type => ({ label: words(`${type.emoji} ${type.name}`, 120), value: type.id })),
     close_choices: [{ label: PAGE.closeNow, value: "now" }, ...(may ? [{ label: PAGE.closeAsk(span(s.quietClose ? s.quietClose / 2 : DAY)), value: "ask" }] : [])],
@@ -567,7 +570,7 @@ const ticketOutput = object({
   ...fields(string, "closed_by rating_line reason outcome rating_note summary transcript_channel transcript_message transcript_line"),
   people: list(object({ id: string, number: integer, ref: string, user_id: string, member: string, role_line: string, can_remove: boolean })),
   move_choices: list(choiceSchema), close_choices: list(choiceSchema),
-  ...fields(string, "close_line reopen_line take_line missing_line"),
+  ...fields(string, "close_line reopen_line take_line missing_line notes_line"),
   // part messages
   messages: list(object({ id: string, name: string, avatar: string, at: number, detail: string, text: string, files_line: string }, ["id", "name", "avatar", "at"])),
   messages_line: string,

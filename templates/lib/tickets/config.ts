@@ -442,6 +442,7 @@ export const PAGE = {
   files: (n: number) => n === 1 ? "1 file came with the form. It's on the ticket's first message." : `${n} files came with the form. They're on the ticket's first message.`,
   tooBig: (n: number) => n === 1 ? "1 file was too big to keep." : `${n} files were too big to keep.`,
   rating: (n: number) => `${"★".repeat(n)}${"☆".repeat(5 - n)}, ${n} of 5`,
+  notesMore: (shown: number, all: number) => `The newest ${shown} of its ${all} notes show here.`,
   notAsked: "Not asked, because they left the server.",
   noTranscriptOff: "Transcripts are off, so none was kept.",
   noTranscriptPlace: "No transcript was kept, because there's no Transcripts or staff channel.",

@@ -62,7 +62,10 @@ const ACTIONS: Record<string, { who: Who; state?: "open" | "closed"; refusal: st
   copy: { who: "inIt", refusal: TEXT.onlyStaff, run: getCopy },
 };
 
-/** Plain actions check through staffTicket; the other cards use that same permission and state check here. */
+/**
+ * A click on a ticket's button. A `plain` action is a function the page shares (staff.ts, close.ts), which checks its
+ * own rule (staffTicket: the same who and state as its row here; keep the two the same). The others are checked here.
+ */
 async function ticketClick(event: InteractionEvent, ctx: Ctx, core: TicketsCore, action: string, number: string, arg: string): Promise<void> {
   const rule = ACTIONS[action];
   const t = rule ? await getTicket(ctx, event.guild!, Number(number)) : null;

@@ -283,6 +283,7 @@ export default (
           </Section>
 
           <Section title="Notes for staff">
+            <Text size="sm" tone="muted" when={bot.data("tickets_ticket", { number: row.number }).notes_line}>{bot.data("tickets_ticket", { number: row.number }).notes_line}</Text>
             <List of={bot.data("tickets_ticket", { number: row.number }).notes} empty="No notes. The member never sees notes.">
               {(note) => (
                 <Section>
