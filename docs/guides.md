@@ -268,7 +268,7 @@ Compare with `listRoles` and `fetchMember` before moderating. On Camel's app, DM
   made-up go-live, no Twitch needed. Follows there are noted, never made; reads are real.
 
 ## Tickets
-<!-- index: channels: before threads/channels (tickets) or history -->
+<!-- index: channels: before threads/channels (tickets), history, page commands -->
 
 A ticket is a private thread in the bot's channel (`createThread`; one asked for in a thread is made in its
 channel) or a private channel (`createChannel` with `members`, `roles`, `permissions`);
@@ -279,6 +279,29 @@ channel) or a private channel (`createChannel` with `members`, `roles`, `permiss
   reaches its `message` handler. That is how a ticket reads plain messages.
 - Make a ticket one way, once: a private channel (`createChannel`) or a private thread (`createThread`); both hear
   everything. Don't switch between them.
+
+## Commands and forms a page sets
+
+- A dashboard action (a `ui.methods` handler run by a server manager or the owner) can set that server's own slash
+  commands and Discord forms: people make `/rules` on the page, and ticket questions edited on the page show as a
+  Discord form before the ticket opens.
+- `await ctx.discord.setServerCommands([{ name: "rules", description: "Read the rules", ephemeral: true }])` replaces
+  this server's commands and returns how people type each: `/mochi rules` on Camel's app, `/rules` on the bot's own
+  app. At most 10, no options; a name can't be one of the manifest's. `form: "apply"` opens that form instead.
+- They reach `command` like any other: `event.name` is "rules". Keep each one's reply in your own table by server and
+  name, and answer from it.
+- `await ctx.discord.setServerForms({ "ticket-support": { title: "Support", fields: [...] } })` replaces this server's
+  forms (at most 10, the manifest's form shape). Buttons and selects open one with `modal: "ticket-support"`; a name
+  the manifest also has means this server's version. Set forms before what names them; a form a command opens stays
+  until that command changes.
+- Only in a method, always for `call.guild.id`. Save your rows, then call. An unchanged set costs nothing; at most 20
+  changes an hour a server. Discord may say "This command is outdated" until people reload.
+- The manifest's commands always win: a page command with one of their names, or past Discord's room, is left out.
+- `<Modal of={bot.data("form", { id: row.id })} />` draws a form as Discord will; with `live` inside a Form it follows
+  the typing, like `<Message live>`.
+- Tickets: a panel's Window lists its categories (`opens="category"`); the category's Window edits its questions
+  (a FieldList and a live Modal). Saving calls `setServerForms` with every category's form, `ticket-<id>`; the panel's
+  buttons say `modal: "ticket-<id>"`, and the submit opens the channel with the answers.
 
 ## Outside APIs and their keys
 
@@ -661,37 +684,39 @@ On its own app, a bot with one database shows only its Settings in servers its o
 ## Pages
 <!-- index: pages: before a bot's web page: tables, charts, cards, windows -->
 A page is `ui/<id>.tsx` (`ui/index.tsx` first): only `@camel/ui` imports and `export default (<Page>…</Page>)`.
-Components: Page, Section, Text, Stat, Progress, Table, List, Chart, Form+Field, FieldList, Switch, Button, Tabs+Tab, Image, Settings, Person, Tag, DiscordLink, Window, Message.
+Components: Page, Section, Text, Stat, Progress, Table, List, Chart, Form+Field+Submit, FieldList, Switch, Button, Tabs+Tab, Image, Settings, Person, Tag, DiscordLink, Window, Message, Modal.
 Values are literals, `config.KEY`, `bot.data("name", args)` and its fields, or the row in `(row) => …` under List or Table. No other code: compute in the data handler, format with `format` (percent takes 0.25).
 Handlers: `export const ui = { data: { name: { access, input, output, run(args, ctx, call) } }, methods: { … } }`. `call` is trusted (`call.user`, `call.guild`, `call.rights`); filter every row by `call.guild.id`; `args` is untrusted.
 `access` on Page, data and methods: "owner" (default), "guildAdmin" (Manage Server), "member" (anyone in the server). A member method changes only `call.user.id`'s rows; member data shows only what any member may see, whatever `args` holds.
 Data handlers only read (no writes, `ctx.ai`, fetch or Discord actions); methods make changes, once per click.
 `<Person name avatar detail time>`, `<Tag text tone>`, `<DiscordLink channel message label>` or `user` (`name=` for a #mention). No web addresses. Table columns take `avatar`, `tag`, `channel`, `message` or `progress` (the max), each a row field, and `unit` words.
 Text and Table columns take `format="markdown"` (Discord markdown, mentions, `</command>` pills), `format="role"` (coloured role pill) or `format="channel"` (#channel pill). Store ids, not names.
-A page names at most 64 fields, 16 deep; return other names from the data handler.
-A List row starting with `<Person>` looks like a Discord message: `time`, `<Text quote>` (`spoiler` hides it), small Texts and links on one line, a Tag, Buttons.
+A page names at most 64 fields, 16 deep; return other names from data handlers.
+A List row starting with `<Person>` looks like a Discord message: `time`, `<Text quote>` (`spoiler` hides it), small Texts and links, a Tag, Buttons.
 `<Progress value max label />` is a bar. Chart `kind`: line, bar (`stacked`), donut; `names={{ warns: "Warnings" }}` names its `y`. `icon="trophy"` on Stat, Progress or a titled Section; `unit="coins"` (or `config.KEY`) on Stat and Progress.
 `<List columns={3}>` draws cards; `<Section columns={4}>` four tiles. `<Section title="Rules" fold>` opens on a click. `<Tab title="Appeals" count={bot.data("a").open}>` shows a red count. `<Message of={bot.data("x")} />` draws what `send` takes, as Discord will: build it with the code that posts it.
-Big lists: on Table or List write `paged`, `search="hint"`, `filters={[{ name, label, choices }]}`, `limit={10}`, and read `of={bot.data("x").rows}`. The handler declares `q`, `page` (from 1), `limit` and each filter's name in `input`, optional; checks `page` and `limit` are whole numbers, clamps `limit` to 200, and returns `{ rows, total }` of short rows with an `id`. `choices: "items"` reads its choices from the answer's `items`. Pass `q` to SQL as a value, never log it; check filter values.
-`<Window id="member" title="Member">{(row) => <Section>…</Section>}</Window>` in Page, opened by `opens="member"` on a Table or List. Only in a Window may `bot.data` take the row: `bot.data("person", { user: row.user_id })`. A Table row fits two Buttons; more go in its Window. Past about 5 columns plus buttons, words wrap: put details in the row's Window.
-`when={row.x}` hides a part while the value is false, 0, empty or missing, `when={!row.x}` while it isn't; the handler still checks. `<Section tone="danger" title="…">` is a red notice box (`warning` amber). `order={10}` on Page sorts pages.
-`<Section title="Joined" fact>` is a small label over one Text, Tag, DiscordLink or Person.
-Anything that changes things (forms, field types, lists of rows, switches, reordering, asking first, saying no): read_guide pages-forms.
+Big lists: on Table or List write `paged`, `search="hint"`, `filters={[{ name, label, choices }]}`, `limit={10}`, and read `of={bot.data("x").rows}`. The handler declares `q`, `page` (from 1), `limit` and each filter in `input`, checks `page` and `limit` are whole numbers, clamps `limit` to 200 and returns `{ rows, total }`, each row with an `id`. `choices: "items"` reads them from the answer's `items`. Pass `q` to SQL as a value, never log it; check filter values.
+`<Window id="member" title="Member">{(row) => <Section>…</Section>}</Window>` in Page, opened by `opens="member"` on a Table or List. Only in a Window may `bot.data` take the row: `bot.data("person", { user: row.user_id })`. A Table row fits two Buttons and about 5 columns; the rest goes in its Window. A list in a Window may open one more Window over it.
+`when={row.x}` hides a part while the value is false, 0, empty or missing, `when={!row.x}` while it isn't, and `disabled={!row.x}` fades a Button; the handler still checks. `<Section tone="danger" title="…">` is a red notice box (`warning` amber). `order={10}` on Page sorts pages.
+`<Section title="Joined" fact>` is a small label over one Text, Tag, DiscordLink or Person. `highlight="isMe"` (a row field) marks the viewer's row; `zone={config.tz}` shows dates in that zone.
+Forms, fields, second buttons, switches, reorder, pictures, asking first, saying no: read_guide pages-forms.
 One `<Settings />` per page or Tab. A bot without `ui/` gets a Settings page. After saving, run preview_ui as owner then member, fix problems, then point to its page on bots.camelai.com, and admins to Settings → Server settings.
 
 ## Page forms
 <!-- index: pages-forms: before a page that changes things: forms, switches, reorder -->
 `<Form action={bot.method("save")} args={{ id: row.id }} submit="Save">` holds `<Field>`s, sent beside `args`. A Field has `name`, `label`, `hint="help under it"`, `default`, `required`.
-`type`: text (`multiline`), number (`min`, `max`), boolean, select (`choices={[{ label, value }]}`, or from data: `choices={bot.data("shop").items}`), duration (ms), date (`YYYY-MM-DD`), datetime (UTC ISO), time (`"18:00"`), color (a number, as an embed's `color`), emoji (😀 or `<:name:id>`); and for guildAdmin methods channel, role, member (ids; `channelTypes={["text"]}`). `multiple` sends a list: several picks, or words as chips on text (at most `max`, up to 500; keep words short to fit the 32 KiB save).
-`zone={config.tz}` (a timezone setting) on date, datetime and time picks in that zone; say the zone in the `hint` too.
+`type`: text (`multiline`), number (`min`, `max`), boolean, select (`choices={[{ label, value }]}`, or from data: `choices={bot.data("shop").items}`), duration (ms), date (`YYYY-MM-DD`), datetime (UTC ISO), time (`"18:00"`), color (a number, as an embed's `color`), emoji (😀 or `<:name:id>`); and for guildAdmin methods channel, role, member (ids; `channelTypes={["text"]}`) and picture (a `pic_…` id: put it where an image URL goes in `send`). `multiple` sends a list: several picks, or words as chips on text (at most `max`, up to 500; keep words short to fit the 32 KiB save).
+`zone={config.tz}` (a timezone setting, or data: `bot.data("s").tz`) on date, datetime and time picks in that zone; say the zone in the `hint` too.
 `showIf={{ key: "action", equals: "timeout" }}` shows a Field only while an earlier Field has that value (`equals` may be a list). A hidden Field isn't sent; `required` counts only while shown.
 `<FieldList name="questions" label="Questions" add="Add a question" max={10}>` holds 1 to 5 Fields, only in a Form. People add, remove and drag rows; the method gets `questions: [{ … }]` in their order, `[]` when empty. To edit saved rows, use `default={bot.data("panel").questions}`.
-A Form that edits what's saved takes its defaults from data (`default={bot.data("panel", { id: row.id }).name}` in a Window), not the row, so it shows the saved values after a save.
-Live preview: `<Message of={bot.data("preview")} live />` inside a Form re-reads `preview` with the form's values as args while people type. Build it with the code that posts it, so `{user}` comes out as it will; declare the fields in its `input`.
-`<Switch label="Welcome new members" value={bot.data("w").on} action={bot.method("setWelcome")} />` saves when pressed; the method gets `{ ...args, on: true }` or `false` (`name="enabled"` renames it). In a row: `label={row.name} value={row.enabled} args={{ id: row.id }}`. Prefer it to an On/Off pair of Buttons.
+A Form that edits what's saved takes defaults from data (`default={bot.data("panel", { id: row.id }).name}`), not the row, so it shows what's saved after a save.
+Live preview: `<Message of={bot.data("preview")} live />` inside a Form re-reads `preview` with the form's values as args while people type. Build it with the code that posts it, so `{user}` comes out as it will; declare the fields in its `input`. `<Text live>{bot.data("test").answer}</Text>` and `<Tag live …>` do the same for a test answer; a Form may hold plain `<Text>` too, and `showIf` works on them.
+`<Submit action={bot.method("post")} label="Save and post" />` in a Form is a second button (2 at most): its method gets the same fields; `keep` leaves them as typed (a test).
+`<Switch label="Welcome new members" value={bot.data("w").on} action={bot.method("setWelcome")} />` saves when pressed; the method gets `{ ...args, on: true }` or `false` (`name="enabled"` renames it). In a row: `label={row.name} value={row.enabled} args={{ id: row.id }}`.
 A reorder method and a FieldList's method each serve only that list. Give Buttons and Switches their own methods.
-`reorder={bot.method("move")}` on a whole List or Table (up to 200 rows; no paged, search, filters, limit or cards) lets people drag rows; the method gets `ids` in the new order (plus `reorderArgs`), checks they are exactly the current rows, and saves the order.
+`reorder={bot.method("move")}` on a whole List or Table (up to 200 rows; no paged, search, filters, limit or cards) lets people drag rows; the method gets `ids` in the new order (plus `reorderArgs`: `{ panel: row.id }` in a Window), checks they are exactly the current rows, and saves the order.
 A Button's `label` may come from the row (`label={row.pauseLabel}`). Asking first: `confirm="They can join again with a new invite."` opens a window holding `<Text title>Ban {row.name}?</Text>`, Texts and up to 8 Fields; `submit="Ban"` names its button. Labels name the thing ("Close ticket").
 Saying no: `return call.refuse("You need Ban Members")` stops the handler, undoes its writes and shows those words to whoever pressed; returning `{ done: "Banned." }` shows its words after. Plain text, 200 characters, never an error's message. Check first, act after; anything else thrown is a crash.
-The server checks pickers, colours, emojis, times, chips and row lists before a method runs. Choices from data, filter values, reorder ids and everything in `args` are yours to check.
+Commands and Discord forms set on the page: read_guide channels.
+The server checks pickers, colours, emojis, times, chips, pictures and row lists before a method runs. Choices from data, filter values, reorder ids and everything in `args` are yours to check.
 Opened by anyone but the owner or an editor (and by them in a server that added the bot through its link), a handler's Discord calls reach only `call.guild.id`: another server's channels, threads, messages and roles throw, and `dm` goes only to that server's members.
