@@ -5,4 +5,5 @@ import type { ReplaySeed } from "../page-replay.ts";
 
 export const SEEDS: Record<string, () => Promise<{ default: ReplaySeed }>> = {
   moderation: () => import("./moderation.ts"),
+  roblox: () => import("./roblox.ts"),
 };
