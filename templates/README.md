@@ -265,12 +265,15 @@ try {
 
 The web mock shows a module's dashboard page answered by its real handlers, recorded on a seeded server:
 `?mockPages=replay-<module>` puts it on bot_mochi (`replay` puts every recorded page there). Nothing in it is written
-by hand (web/src/api/mock/pages-replay.ts reads web/src/api/mock/replay/<module>.json).
+by hand (web/src/api/mock/pages-replay.ts reads web/src/api/mock/replay/<name>.json). A module may have more recordings
+than its first: a seed file's other exports, each its own line in tests/page-replay-seeds/index.ts and its own file
+`<module>-<variant>.json` (`?mockPages=replay-<module>-<variant>`; `replay` shows only each module's own).
+tests/page-replay-seeds/moderation.ts has `empty`: a new server's page, nothing written yet.
 
 - **The seed**: tests/page-replay-seeds/<module>.ts, one default export (`ReplaySeed`, tests/page-replay.ts), and its
   line in tests/page-replay-seeds/index.ts. It makes a busy server on the rig, with events where they are cheap and
   `rig.exec` for bulk: about a page and a half of each list keeps the file to a few hundred KB. It can return `extra`
-  fetches (a search word) and `press`es, run after every read, whose `{ done }` words the mock answers with (any other
+  fetches (a search word), `search` words (each searchable list is recorded with that `q`, and the pictures type each into its search box, so a no-match word gets a picture) and `press`es, run after every read, whose `{ done }` words the mock answers with (any other
   press says "Done."; nothing changes after one). tests/page-replay-seeds/moderation.ts is one.
 - **Record it** on the pool (it needs v8-exec), and bring the file back:
 
@@ -278,12 +281,16 @@ by hand (web/src/api/mock/pages-replay.ts reads web/src/api/mock/replay/<module>
   scripts/sprite-test --dirty --artifacts=web/src/api/mock/replay --output=/tmp/replay HEAD npm run replay:record -- <module> && cp /tmp/replay/shard-1/<module>.json web/src/api/mock/replay/
   ```
 
+  A module id records every recording of it (variants too), `<module>-<variant>` one; the `cp` takes them all.
+
   It asks every fetch the page makes of the module's handlers, as camel calls them for the bot's owner: the page as it
   opens, each filter's choices at pages one and two, and each Window's fetches for every row of every list that opens
   it. Names the server adds (`format="user"`, mentions) come from the rig's people and the test server's roles, and
-  the seed's `names`.
-- **The pictures**: every Tab, each list's first-row Window, and the confirm window of each Button the first rows and
-  the Windows show, at 1920, 1440, 1100 and 390 wide, in English, French and Japanese, into
+  the seed's `names`. The recording also keeps the server's own lists (`server`: channels with their kinds, roles with
+  their colours, people, emojis, from `names`: `channels`, `kinds`, `roles`, `members`, `emojis`), which the mock's channel,
+  role, member and emoji pickers answer with while a recording is on, so a Form's recorded default id shows its name.
+- **The pictures**: every Tab, each list's first-row Window, the confirm window of each Button the first rows and
+  the Windows show and of each Button the Tab has outside its lists' rows, the searched words, at 1920, 1440, 1100 and 390 wide, in English, French and Japanese, into
   web/test-results/replay/<module>/ (or `SHOTS_DIR`) with an INDEX.md:
 
   ```sh

@@ -41,7 +41,7 @@ const ITEM_ACCESS = {
  */
 type KitPages = "kit2" | "fixtures" | "kit3" | "kit4-parts" | "kit4-forms" | "template" | `replay${string}`;
 const KIT_PAGES: readonly string[] = ["kit2", "fixtures", "kit3", "kit4-parts", "kit4-forms", "template"];
-function kitPages(): KitPages | null {
+export function kitPages(): KitPages | null {
   const asked = new URLSearchParams(globalThis.window?.location?.search ?? "").get("mockPages");
   const known = (kept: string | null) => (kept && (KIT_PAGES.includes(kept) || isReplaySet(kept)) ? kept as KitPages : null);
   try {

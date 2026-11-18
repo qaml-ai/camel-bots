@@ -89,11 +89,11 @@ const shifted = (value: unknown, by: number): unknown => JSON.parse(JSON.stringi
 /** A value with its times left out, to compare answers served at another moment. */
 const untimed = (value: unknown): unknown => JSON.parse(JSON.stringify(value), (_key, one) => (typeof one === "number" && one >= 1.5e12 && one <= 2.5e12 ? 0 : one));
 
-describe.each(Object.keys(REPLAYS))("the recorded %s page", module => {
-  const replay = REPLAYS[module]!;
+describe.each(Object.keys(REPLAYS))("the recorded %s page", name => {
+  const replay = REPLAYS[name]!, module = replay.module, base = name === module;
 
   test("is on bot_mochi as it compiled, and every fetch it makes as it opens, and in each Window for each row that opens one, answers without a miss", async () => {
-    await load(module);
+    await load(name);
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     expect((await api.botPages("bot_mochi", live)).map(page => page.id)).toContain(module);
     const view = await api.botPage("bot_mochi", module, live);
@@ -118,13 +118,14 @@ describe.each(Object.keys(REPLAYS))("the recorded %s page", module => {
     }
     expect(warn).not.toHaveBeenCalled();
     // Moderation's page opens windows from its lists: a recording of a page that has some must have rows for them.
-    if (byId.size) expect(windows).toBeGreaterThan(0);
+    if (byId.size && base) expect(windows).toBeGreaterThan(0);
   });
 
   test("moves every time in an answer on by how long ago it was recorded, and nothing else", async () => {
     vi.useFakeTimers({ toFake: ["Date"], now: replay.recordedAt + 3 * DAY });
-    await load(module);
+    await load(name);
     const answer = replay.answers.find(one => times(one.value).length > 0)!;
+    if (!base && !answer) return;
     expect(answer, "an answer with a time in it").toBeDefined();
     const [served] = values(await api.botPageData("bot_mochi", { ...live, version: 1, fetches: [{ name: answer.name, args: answer.args }] }));
     expect(times(served)).toEqual(times(answer.value).map(at => at + 3 * DAY));
@@ -132,7 +133,7 @@ describe.each(Object.keys(REPLAYS))("the recorded %s page", module => {
   });
 
   test("says each miss once: a search answers page 1, a fetch nothing was recorded for its empty answer", async () => {
-    await load(module);
+    await load(name);
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     const paged = replay.answers.find(one => one.args.page === 1 && one.args.q === undefined)!;
     expect(paged, "a recorded first page").toBeDefined();
@@ -148,7 +149,7 @@ describe.each(Object.keys(REPLAYS))("the recorded %s page", module => {
   });
 
   test("answers each recorded press with its words, and any other press of the page with Done.", async () => {
-    await load(module);
+    await load(name);
     let n = 0;
     const press = async (method: string, args: Record<string, unknown>) => (await api.botPageCall("bot_mochi", { ...live, version: 1, id: `replay-${n++}`, method, args })).result;
     for (const recorded of replay.done) expect(await press(recorded.method, recorded.args)).toEqual({ done: recorded.done });
@@ -156,8 +157,21 @@ describe.each(Object.keys(REPLAYS))("the recorded %s page", module => {
     for (const method of unpressed) expect(await press(method, {})).toEqual({ done: "Done." });
   });
 
+  test("answers its pickers (channels, roles, people, emojis) with the recorded server's, so a recorded id shows its name", async () => {
+    await load(name);
+    const guild = "900000000000000002";
+    expect(await api.serverBotChannels(guild, "bot_mochi")).toEqual(replay.server.channels);
+    expect(await api.serverBotRoles(guild, "bot_mochi")).toEqual(replay.server.roles);
+    expect(await api.serverBotEmojis(guild, "bot_mochi")).toEqual(replay.server.emojis);
+    expect(await api.previewConfigTargets("bot_mochi")).toMatchObject({ channels: replay.server.channels, roles: replay.server.roles, members: replay.server.members });
+    const person = replay.server.members[0]!;
+    expect(await api.serverBotMembers(guild, "bot_mochi", person.id)).toEqual([person]);
+    expect(await api.serverBotMembers(guild, "bot_mochi", person.name.slice(0, 2))).toContainEqual(person);
+    expect(await api.serverBotMembers(guild, "bot_mochi", "")).toEqual([]);
+  });
+
   test("is neither listed for nor answered to a member, as its access says", async () => {
-    await load(module);
+    await load(name);
     const pages = await api.botPages("bot_mochi", asMember);
     expect(pages.map(page => page.id).includes(module)).toBe(replay.tree.access === "member");
     const admin = Object.entries(replay.access.data).find(([, access]) => access !== "member");

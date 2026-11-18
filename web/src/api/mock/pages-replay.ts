@@ -1,6 +1,7 @@
 import { mayAccess, type PageAccess, type PageItemAccess, type PageTree, type PageViewer } from "@shared/pages";
 import { ApiError } from "../types";
 import type { PageMentions } from "../pages";
+import type { ConfigChannel, ConfigRole, ServerEmoji, ServerMember } from "../types";
 
 /**
  * Recorded pages, on bot_mochi beside its own (`?mockPages=replay-<module>`, or `replay` for every one): a template
@@ -22,25 +23,52 @@ import type { PageMentions } from "../pages";
  */
 
 interface Recorded {
+  /** The recording's name: its file's (`moderation`, or a variant's `moderation-empty`). `module` is the page's. */
+  name: string;
   module: string;
   modules?: string[];
   recordedAt: number;
   tree: PageTree;
   access: { data: Record<string, PageAccess>; methods: Record<string, PageAccess> };
+  /** The server's channels, roles, people and emojis, for the pickers. */
+  server: ReplayServer;
   empty: Record<string, unknown>;
   answers: Array<{ name: string; args: Record<string, unknown>; value: unknown; mentions?: PageMentions }>;
   done: Array<{ method: string; args: Record<string, unknown>; done: string }>;
 }
 
-const FILES = import.meta.glob<Recorded>("./replay/*.json", { eager: true, import: "default" });
-/** Every recording, by module id. */
-export const REPLAYS: Readonly<Record<string, Recorded>> = Object.fromEntries(Object.values(FILES).map(replay => [replay.module, replay]));
+const FILES = import.meta.glob<Omit<Recorded, "name">>("./replay/*.json", { eager: true, import: "default" });
+/** Every recording, by its file's name (a module's, or `<module>-<variant>` for another recording of it). */
+export const REPLAYS: Readonly<Record<string, Recorded>> = Object.fromEntries(Object.entries(FILES).map(([path, replay]) => {
+  const name = path.slice("./replay/".length, -".json".length);
+  return [name, { ...replay, name }];
+}));
 
-/** Whether `set` (a `?mockPages=` value) is recorded pages: `replay`, or `replay-<module>` for a module recorded. */
+/** Whether `set` (a `?mockPages=` value) is recorded pages: `replay` (each module's own recording), or `replay-<name>` for one recorded. */
 export const isReplaySet = (set: string | null | undefined): boolean =>
   set === "replay" ? Object.keys(REPLAYS).length > 0 : Boolean(set?.startsWith("replay-") && Object.hasOwn(REPLAYS, set.slice("replay-".length)));
 const replaysOf = (set: string | null | undefined): Recorded[] =>
-  !isReplaySet(set) ? [] : set === "replay" ? Object.values(REPLAYS) : [REPLAYS[set!.slice("replay-".length)]!];
+  !isReplaySet(set) ? [] : set === "replay" ? Object.values(REPLAYS).filter(replay => replay.name === replay.module) : [REPLAYS[set!.slice("replay-".length)]!];
+
+export interface ReplayServer {
+  channels: ConfigChannel[]; roles: ConfigRole[]; members: ServerMember[]; emojis: ServerEmoji[];
+}
+/** The recorded server's lists for `set`'s pickers (channels, roles, people, emojis), or undefined when `set` isn't recorded pages. */
+export function replayServer(set: string | null | undefined): ReplayServer | undefined {
+  const replays = replaysOf(set);
+  if (!replays.length) return undefined;
+  const merged = <K extends keyof ReplayServer>(key: K): ReplayServer[K] => [...new Map((replays.flatMap(replay => replay.server[key]) as Array<{ id: string }>).map(one => [one.id, one])).values()] as ReplayServer[K];
+  return structuredClone({ channels: merged("channels"), roles: merged("roles"), members: merged("members"), emojis: merged("emojis") });
+}
+/** The member search of a recorded server (`?q=`): an id finds that one person; else names and usernames that start with the words, then those that have them. */
+export function searchReplayPeople(members: readonly ServerMember[], q: string): ServerMember[] {
+  if (/^\d{17,20}$/.test(q.trim())) return members.filter(one => one.id === q.trim());
+  const typed = q.trim().toLowerCase().replace(/^@/, "");
+  if (!typed) return [];
+  const starts = members.filter(one => one.name.toLowerCase().startsWith(typed) || one.username.startsWith(typed));
+  const has = members.filter(one => !starts.includes(one) && (one.name.toLowerCase().includes(typed) || one.username.includes(typed)));
+  return [...starts, ...has].slice(0, 25);
+}
 
 /** The recorded pages of `set`, for bot_mochi's list. */
 export const replayTrees = (set: string | null | undefined): PageTree[] => replaysOf(set).map(replay => replay.tree);
@@ -77,7 +105,7 @@ const indexes = new Map<string, Index>();
 const shifts = new Map<string, number>();
 const warned = new Set<string>();
 function indexOf(replay: Recorded): Index {
-  let index = indexes.get(replay.module);
+  let index = indexes.get(replay.name);
   if (!index) {
     index = { exact: new Map(), first: new Map() };
     for (const answer of replay.answers) {
@@ -85,16 +113,16 @@ function indexOf(replay: Recorded): Index {
       // Page 1's answer without a search stands in for any page or search of the same fetch.
       if ((answer.args.page ?? 1) === 1 && answer.args.q === undefined) index.first.set(keyOf(answer.name, without(answer.args, "page")), answer);
     }
-    indexes.set(replay.module, index);
+    indexes.set(replay.name, index);
   }
   return index;
 }
 /** How far the recording's times move: from when it was recorded to when the mock first answered from it. */
 function shiftOf(replay: Recorded): number {
-  let shift = shifts.get(replay.module);
+  let shift = shifts.get(replay.name);
   if (shift === undefined) {
     shift = Date.now() - replay.recordedAt;
-    shifts.set(replay.module, shift);
+    shifts.set(replay.name, shift);
   }
   return shift;
 }
@@ -117,7 +145,7 @@ export function replayData(set: string | null | undefined, name: string, args: R
   const key = keyOf(name, args);
   if (!warned.has(key)) {
     warned.add(key);
-    console.warn(`replay: no recording for ${key} in ${replay.module}.json: ${near ? "page 1's answer without a search instead" : "its empty answer instead"}`);
+    console.warn(`replay: no recording for ${key} in ${replay.name}.json: ${near ? "page 1's answer without a search instead" : "its empty answer instead"}`);
   }
   if (near) return { value: moved(near.value, shift), ...(near.mentions ? { mentions: structuredClone(near.mentions) } : {}) };
   return { value: structuredClone(replay.empty[name] ?? null) };
