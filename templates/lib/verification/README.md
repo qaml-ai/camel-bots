@@ -112,7 +112,8 @@ can't act (the bot's owner or an editor without Manage Server) gets one line in 
   removed, by whom, the reason they see, Reset. **Activity**: got in, missed and waited for staff each day for 14 days
   (shown once anything happened), and every event of the last 30 days (the default), with What and When filters; a new
   account's age in Details. **Settings**: every verification setting this bot shows, a part per Form, the panel with a
-  live preview, Post the Verify button again, and the staff roles (General's, shared by the whole bot).
+  live preview, Post the Verify button again, and the staff roles read-only (General's, shared by the whole bot, changed
+  in /settings until core can check a page's staff roles as it checks a module's).
 - **Member** window (a click on any row): where they stand (and where they stopped, while that's kept), the account's
   and joining dates, their ID, when they agreed to the rules, Roblox and Minecraft, the reason they see when turned
   away, their answer and the question, why staff look, signals, misses and a break, and Approve, Deny, Verify now,
@@ -121,7 +122,8 @@ can't act (the bot's owner or an editor without Manage Server) gets one line in 
 Data (read-only, `guild_id = ?` first; a field that doesn't apply is left out, never null):
 
 - `verification_overview`: no args, or `part: "panel"` with `panelMessage` (the live preview: `panel` alone, the panel
-  as `panelCard` draws it with those words; one server read for its name and icon). Otherwise `waiting passed
+  as `panelCard` draws it with those words; one server read for its name and icon), or `part: "staff"` (`staff_line`
+  alone: General's staff roles by name, one roles read, when the Settings tab opens). Otherwise `waiting passed
   unfinished missed set_up`, `setup_line? panel_channel? oldest_line? newest_wait_at? help_line never_line?`,
   `problems?` (`id text channel?`), `deny_all_title? deny_all_line? deny_all_label?`, `raid?` (`started_line mode_line
   ends_line can_deny_all`) or `quiet` (`young raid_at hint_line? manual_line? start_line can_start`), `days` (`day
@@ -154,9 +156,11 @@ Methods (both need Manage Server, asked fresh; each answers `{ done }`, the word
   24 hours), `raid_end` and `raid_keep` are `/verify raid` and the raid alert's buttons; `post_panel` posts the Verify
   button again in the verify channel.
 - `verification_settings`: `part` (check, rules, staff, roles, panel, arrival, raid, roblox, minecraft, kicks,
-  channels) and that part's fields (`SETTINGS_PARTS` in `dashboard.ts`). Each field is checked as /settings checks it,
-  a Verified or Also give role with staff powers is refused before anything is saved, the changed ones are saved
-  (staff roles through General), then the module's `settingsChanged` runs once with the keys that changed. A part this
+  channels) and that part's fields (`SETTINGS_PARTS` in `dashboard.ts`). A Verified, Also give or Unverified role with
+  staff powers, that is a staff role or that an integration manages is refused first, in verification's words; then
+  each field is checked as /settings checks it (`core.checkSettingIn`, which also checks a channel or role is this
+  server's); the changed ones are saved, then the module's `settingsChanged` runs once with the keys that changed.
+  `verification_staffRoles` sent by hand is refused with nothing saved (staff roles are General's, set in /settings). A part this
   bot hides is refused. A picker, duration or list Field's name starts `verification_` so it can't clash with another
   module's page in an all-in-one bot.
 
