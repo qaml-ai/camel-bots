@@ -16,7 +16,7 @@ type Storage = "bot" | "server";
 type Args = Record<string, unknown>;
 const A = IDS.guildA, B = IDS.guildB;
 const noSuch = "There's no giveaway with that number.";
-const gone = "That giveaway isn't running.";
+const gone = "That giveaway isn't open to join.";
 const notWinner = "Only this giveaway's winners can claim it.";
 const notInServer = "Only people in Guild A can use this.";
 const manage = "You need Manage Server in this server to do that.";
@@ -239,7 +239,7 @@ for (const storage of ["bot", "server"] as const) describe(`giveaway page permis
       assert.deepEqual([numbers(home.running), home.running_count], [visible, visible.length]);
     }
     for (const [user, number, channel, words] of [
-      [CY, 16, CHANNELS.staff, "You can't see that giveaway's channel, so you can't join it."],
+      [CY, 16, CHANNELS.staff, "That giveaway isn't open to join."],
       [CY, 15, CHANNELS.giveaways, "You need this giveaway's role to enter."],
       [P.wren, 13, CHANNELS.giveaways, "You can't enter giveaways in this server."],
     ] as const) {
@@ -262,7 +262,7 @@ for (const storage of ["bot", "server"] as const) describe(`giveaway page permis
     assert.deepEqual(methods(first), channelRead);
     assert.deepEqual(first.calls[1]!.args, [A, CY.id, CHANNELS.events]);
     const before = giveawaysInA(rig);
-    for (const [number, words] of [[17, already], [18, "That giveaway has ended."], [20, "That giveaway was cancelled."], [999, gone]] as const) {
+    for (const [number, words] of [[17, already], [18, gone], [20, gone], [999, gone]] as const) {
       const run = await entry(rig, "join", number);
       refused(run, words);
       assert.deepEqual(methods(run), memberRead);

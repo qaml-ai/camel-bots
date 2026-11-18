@@ -283,7 +283,7 @@ export const LOG = {
   nobodyLeft: (olds: string[], n: number, stopped = false) => `${joinList(olds)} didn't claim giveaway #${n} in time${stopped ? "." : ", and there's nobody left to draw."}`,
   cancelled: (staff: string, n: number) => `🛑 ${staff} cancelled giveaway #${n}. Nobody won.`,
   deleted: (n: number) => `🗑️ Giveaway #${n}'s post was deleted, so it was cancelled.`,
-  dmClosed: (name: string) => `Couldn't DM ${name}. Their DMs are closed.`,
+  dmClosed: (name: string) => `Couldn't DM ${name}. They were mentioned in the channel.`,
 } as const;
 
 // ── The dashboard (page.tsx, dashboard.ts) ──
@@ -347,11 +347,13 @@ export const PAGE = {
   joined: TEXT.joined,
   joinedExtra: (tickets: number) => `You're in, with ${entries(tickets)} thanks to your roles. Good luck!`,
   already: TEXT.already,
+  // One answer for every giveaway a member can't join, seen or not: a page Join can name any number, and different
+  // words would tell them a giveaway in a channel they can't see exists, and how it stands. The page's lists say the rest.
   shut: {
-    gone: "That giveaway isn't running.", cancelled: "That giveaway was cancelled.", ended: "That giveaway has ended.",
-    drawing: "That giveaway has ended. The winners are being drawn.",
+    gone: "That giveaway isn't open to join.", cancelled: "That giveaway isn't open to join.", ended: "That giveaway isn't open to join.",
+    drawing: "That giveaway isn't open to join.",
   },
-  cantSee: "You can't see that giveaway's channel, so you can't join it.",
+  cantSee: "That giveaway isn't open to join.",
   cantCheck: "The bot can't check which channels you can see in this server, so join this one in Discord.",
   checkFailed: "I couldn't check that you can see that giveaway's channel. Try again in a minute.",
   accountSoonIn: (wait: string) => `Your Discord account is too new to enter yet. You can enter in ${wait}.`,

@@ -243,6 +243,7 @@ export async function checkBot(files: Record<string, string>, options: { pool: C
  */
 // Each batch adds its module's entries.
 export const MEMBER_METHODS: Readonly<Record<string, Readonly<Record<string, string>>>> = {
+  giveaways: { entry: "tests/templates-giveaways-page-who.test.ts: giveaways_entry acts only for the person pressing: Join, Leave and Claim change only their own rows, and another server's numbers act on nothing" },
   trivia: { notify: "tests/templates-trivia-page-who.test.ts: trivia_notify, the one method members may call, changes only the presser's own notify flag in this server" },
 };
 

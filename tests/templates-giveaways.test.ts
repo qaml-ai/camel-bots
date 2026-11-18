@@ -1048,7 +1048,7 @@ test("the entries file can't carry a formula; DMs Discord slowed down are tried 
     dm.refusals.set("dm", "Discord POST /users/@me/channels failed: 403 (50007) Cannot send messages to this user");
     dm.exec("update core_queue set not_before = 0");
     const closed = await fireUntil(dm, () => dm.query("select * from core_queue where module = 'giveaways'").length === 0);
-    assert.match(textOf(closed.flatMap(sends).map(send => send.message)), /Couldn't DM Bo\. Their DMs are closed\./);
+    assert.match(textOf(closed.flatMap(sends).map(send => send.message)), /Couldn't DM Bo\. They were mentioned in the channel\./);
   } finally { dm.close(); }
 });
 
@@ -1096,4 +1096,18 @@ test("tidying and switches: an edit refused backs off; the daily sweep keeps num
     assert.match(textOf(sends(run)[0]!.message), /^<@&400000000000000003>$/m);
     assert.doesNotMatch(said(run), /To ping a role|can't ping roles/);
   } finally { on.close(); }
+});
+
+test("a Winner message without {winners} still mentions the winners in the channel, on a line of its own", { skip, timeout: 120_000 }, async () => {
+  const rig = await TemplateRig.start(await files(), pool);
+  try {
+    setGiveaways(rig, { message: "We have a winner for **{prize}**!" });
+    const { post } = await start(rig, { duration: "2d" });
+    await rig.click("giveaways:join:1", { messageId: post, user: cy });
+    const end = await rig.command("giveaway end", { giveaway: 1 });
+    ok(end);
+    const announced = sends(end).map(send => textOf(send.message)).find(text => text.includes("We have a winner"));
+    assert.ok(announced, "the announcement was sent");
+    assert.match(announced, new RegExp(`We have a winner for \\*\\*Nitro\\*\\*!\\n<@${IDS.cy}>`));
+  } finally { rig.close(); }
 });
