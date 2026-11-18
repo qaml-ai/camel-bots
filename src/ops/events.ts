@@ -198,8 +198,13 @@ export async function flushLimitHits(db: Db, node: string | null = null): Promis
   if (hits.length) await opsEvent(db, "limit_hits", null, { hits }, node);
 }
 
+// An old node can renew a one-hour row without updating stopped_at. Its newest stop event is the current one.
+export const currentCamelPauseEvent = `select e.id from app_dm_stops s join ops_events e on e.subject = s.app and e.at >= s.stopped_at
+  where s.app = 'camel' and e.kind = 'app_dms_stopped' order by e.id desc limit 1`;
+
 export async function pruneOpsEvents(db: Db): Promise<void> {
-  await db.query(`delete from ops_events where at < now() - interval '${OPS_EVENTS_RETENTION_DAYS} days'`);
+  await db.query(`delete from ops_events e where at < now() - interval '${OPS_EVENTS_RETENTION_DAYS} days'
+    and not (e.id in (${currentCamelPauseEvent}) and detail->>'alert' is distinct from 'sent')`);
 }
 
 /**

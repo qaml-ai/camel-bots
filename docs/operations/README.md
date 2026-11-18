@@ -434,6 +434,10 @@ So do servers where no bot has a look (they show camelBot's own About me, one fo
 
 ## Protecting servers and owners
 
+- **Paused DMs.** `scripts/ops.ts dms` shows each active stop, who set it, why, what was being sent and when a timed stop ends.
+  `scripts/ops.ts dms pause <app> <reason...>` pauses until resumed. After investigating, use
+  `scripts/ops.ts dms resume <app> [note...]`. Use `camel` or an own app's id. The CLI records its author (`--as` to set it).
+  The ops connector has `dms`, `dm_pause` and `dm_resume`. Its writes record the signed-in operator.
 - **Bans** (bans.md): the team bans an account or a bot (`scripts/ops.ts ban user|bot <id>`, or the ops MCP's `ban`).
   A banned bot is paused, its public link is off and blocked, and it leaves every server. A banned account loses its
   sessions and MCP connections, can't sign in or build, and every bot it owns is banned. Paid credits are not touched.

@@ -5,7 +5,7 @@
 // Discord and camelRun faked.
 import { test, after } from "node:test";
 import { AppDmStops, AppDmsStopped } from "../src/discord/dm-stops.ts";
-import { expireDmStop } from "./discord/dm-stops.ts";
+import { resumeDmStop } from "./discord/dm-stops.ts";
 import assert from "node:assert/strict";
 import { createNode, Schedules, type BotsNode } from "../src/app/index.ts";
 import type { OutgoingMail } from "../src/api/issue-reports.ts";
@@ -28,7 +28,7 @@ import { templatesVersion } from "../src/templates/changelog.ts";
 import { assembleTemplate } from "../src/templates/assemble.ts";
 import { opsHandler } from "../src/ops/api.ts";
 import { fakeCamelRun } from "./camelrun.ts";
-import { FakeRest, ed25519 } from "./discord/fakes.ts";
+import { FakeRest, ed25519, until } from "./discord/fakes.ts";
 import { signIn as signInAt } from "./signin.ts";
 import { tempDir, testDatabase } from "./storage-helpers.ts";
 
@@ -269,20 +269,27 @@ test("an app-wide refusal counts as a failed owner notice and stops reward, refe
     const failed = { kind: "offline", channel: "dm", result: "failed" };
     assert.deepEqual(await ledger(down.app), [failed, failed]);
     assert.equal(dmsTo(USERS.cy.id).length, 1);
+    const { rows: [pause] } = await db.query("select until, trigger from app_dm_stops where app = 'camel'");
+    assert.equal(pause.until.getTime(), Date.UTC(9999, 11, 31));
+    assert.deepEqual(pause.trigger, { kind: "notice", notice: "offline", person: USERS.cy.id, code: 20026, message: "Refused" });
+    await until(() => sent.some(mail => mail.subject.startsWith("🚨")));
+    const [urgent] = sent.filter(mail => mail.subject.startsWith("🚨"));
+    assert.deepEqual(urgent.to, ["support@camelai.com"]);
+    assert.ok(urgent.text.includes(`What set it off: an owner notice (offline) to ${USERS.cy.id}`));
     const opens = discord.find("POST", "/users/@me/channels").length;
     for (const source of [node.rewards, node.referrals, node.creators]) {
       await assert.rejects(source.options.notices!.dm(USERS.bo.id, "Notice"), /Discord isn't letting Camel's app send DMs/);
     }
     assert.equal(discord.find("POST", "/users/@me/channels").length, opens);
     discord.handler = previous;
-    await expireDmStop(node.db);
+    await resumeDmStop(node.db);
     await notices.run();
     await notices.run();
     assert.deepEqual(await ledger(down.app), [failed, failed, { kind: "offline", channel: "dm", result: "sent" }]);
     assert.equal(dmsTo(USERS.cy.id).length, 2);
   } finally {
     discord.handler = previous;
-    await expireDmStop(node.db);
+    await resumeDmStop(node.db);
   }
 });
 
@@ -414,10 +421,10 @@ test("a bot's moderation breaker tripping: its owner gets one DM and one email p
   await assert.rejects(new AppDmStops(node.db, "camel").stop(40004), AppDmsStopped);
   await notices.run();
   assert.match((await state(anas)).notice, /Discord isn't letting Camel's app send DMs.*email: sent/);
-  await expireDmStop(node.db);
+  await resumeDmStop(node.db);
   assert.equal((await notices.run())?.sent, 0);
   assert.equal(dmsTo(USERS.ana.id).length, 1);
-  assert.equal(sent.length, 2);
+  assert.equal(sent.filter(mail => !mail.subject.startsWith("🚨")).length, 2);
   await me(cookies.bo, { notifyOffline: true });
   await db.query("delete from moderation_breakers");
 });

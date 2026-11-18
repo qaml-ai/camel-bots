@@ -414,7 +414,7 @@ test("a stopped creator approval takes effect and its DM is attempted once", asy
   let attempts = 0;
   f.service.options.notices!.dm = async () => {
     attempts++;
-    throw new AppDmsStopped("camel", 40004, new Date(Date.now() + 3_600_000));
+    throw new AppDmsStopped("camel", 40004, null);
   };
   await f.approve();
   await f.service.round();

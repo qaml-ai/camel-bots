@@ -167,7 +167,7 @@ export function createCamelHandler(options: {
     // Too slow to answer now: a private "thinking…", edited with the answer.
     void running.then(late => {
       const { flags: _flags, ...body } = message(late);
-      return options.rest.patch(`/webhooks/${interaction.application_id}/${interaction.token}/messages/@original`, { dm: !interaction.guild_id, auth: false, body });
+      return options.rest.patch(`/webhooks/${interaction.application_id}/${interaction.token}/messages/@original`, { dm: !interaction.guild_id, dmSource: { kind: "notice", notice: `camel_${sub.def.name}`, person: invocation.user.id }, auth: false, body });
     }).catch(onError);
     return json({ type: ResponseType.DEFERRED_CHANNEL_MESSAGE_WITH_SOURCE, data: { flags: MessageFlags.EPHEMERAL } });
   };

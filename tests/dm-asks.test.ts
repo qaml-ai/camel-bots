@@ -9,7 +9,7 @@ import type { Dispatched } from "../src/app/dispatcher.ts";
 import { Inbox } from "../src/app/inbox.ts";
 import { NOT_SENT, WHO_FOR, DmAsks, cantReadSent, pickOf } from "../src/discord/dm-asks.ts";
 import { AppDmStops, AppDmsStopped } from "../src/discord/dm-stops.ts";
-import { expireDmStop } from "./discord/dm-stops.ts";
+import { resumeDmStop } from "./discord/dm-stops.ts";
 import { DmChat, dmButtonRow } from "../src/discord/dm-chat.ts";
 import type { DmKind } from "../src/discord/dm-counts.ts";
 import { nameLine } from "../src/discord/dm-line.ts";
@@ -879,12 +879,32 @@ test("a held pick during a stop reaches neither destination until the ordinary r
     await a.asks.sweep();
     assert.equal(a.toBuilder.length, 0);
     assert.equal(a.events.length, 0);
-    await expireDmStop(pg!.db);
+    await resumeDmStop(pg!.db);
     for (const who of people) await pg!.db.query("update dm_held set picked_at = now() - interval '2 minutes' where user_id = $1", [who.id]);
     await a.asks.sweep();
     await a.asks.sweep();
     assert.deepEqual(a.toBuilder.map(message => message.content), ["hello"]);
     assert.deepEqual(contents(a.events), [[ARIA.id, "hello"]]);
     for (const who of people) assert.equal(await held(who), undefined);
-  } finally { await expireDmStop(pg!.db); }
+  } finally { await resumeDmStop(pg!.db); }
+});
+
+test("a refused routing question identifies the person and pauses further questions", { skip }, async () => {
+  const a = await node("ask-pause");
+  const who = person("ask-refused");
+  await a.says(who, ARIA, "Ready?");
+  const previous = fake.handler;
+  const path = `/channels/${who.dm}/messages`;
+  fake.handler = req => req.path === path && req.body?.content === WHO_FOR
+    ? { status: 403, body: { code: 20026, message: "DMs refused" } } : previous(req);
+  try {
+    await a.type(who, "yes");
+    const { rows: [stop] } = await pg!.db.query("select until, trigger from app_dm_stops where app = 'camel'");
+    assert.deepEqual(stop, { until: new Date("9999-12-31T00:00:00Z"), trigger: { kind: "notice", notice: "dm_ask", person: who.id, code: 20026, message: "DMs refused" } });
+    await a.asks.sweep();
+    assert.equal(fake.find("POST", path).filter(req => req.body?.content === WHO_FOR).length, 1);
+  } finally {
+    fake.handler = previous;
+    await resumeDmStop(pg!.db);
+  }
 });

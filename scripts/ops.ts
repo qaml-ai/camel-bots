@@ -1,7 +1,7 @@
 #!/usr/bin/env -S node --experimental-strip-types --disable-warning=ExperimentalWarning
 // The operator's view of production (docs/operations/observability.md): reads bots.camelai.com's /ops/ API with the
 // operator token and prints compact tables. Writes: reply, budget, referral void, reward block/unblock and code new/disable,
-// ban and unban.
+// ban, unban, dms pause and dms resume.
 // The token is read from ~/.config/camel-bots/ops-token (mode 0600; `login` writes it from Secrets Manager) and never printed.
 //
 //   scripts/ops.ts login                       fetch the token from Secrets Manager (camel-bots/OPS_TOKEN; AWS credentials)
@@ -45,7 +45,9 @@
 //   scripts/ops.ts inbox                       event inbox backlog, retries, oldest pending
 //   scripts/ops.ts health                      nodes, releases, gateway, drains, deploys
 //   scripts/ops.ts voice [--since 24h]         bots in voice calls: calls, failures, minutes, answers said aloud, latency p50/p95
-//   scripts/ops.ts dms [--days 30]             DMs with camelBot by UTC day: to camel-builder or to bots (and how), what
+//   scripts/ops.ts dms pause <app> <reason...> [--as <name>]   pause every DM from this app until resumed
+//   scripts/ops.ts dms resume <app> [note...] [--as <name>]    clear its DM stop
+//   scripts/ops.ts dms [--days 30]             active stops and DMs with camelBot by UTC day: to camel-builder or to bots (and how), what
 //                                              became of those sent to bots, and what bots sent there
 //   scripts/ops.ts test-servers [--days 30] [--team]  test channels that copy a real server, by UTC day: test runs on
 //                                              a copy or the made-up server, what they caught, camel-builder's question
@@ -544,8 +546,20 @@ const commands: Record<string, () => Promise<void> | void> = {
     })));
   },
   async dms() {
+    if (rest.length) {
+      const [action, app, ...words] = rest;
+      const text = words.join(" ").trim();
+      if (!app || (action !== "resume" && action !== "pause") || (action === "pause" && !text))
+        die("usage: scripts/ops.ts dms pause <app> <reason...> | dms resume <app> [note...]");
+      const result = await get(`dms/${action}`, { method: "POST", body: { app, author: author(), ...(action === "pause" ? { reason: text } : { note: text }) } });
+      return asJson ? console.log(JSON.stringify(result, null, 2)) : kv(result);
+    }
     const body = await get(`dms${days ? `?days=${encodeURIComponent(days)}` : ""}`);
     if (asJson) return void console.log(JSON.stringify(body, null, 2));
+    table("Apps with DMs stopped", body.stops.map((stop: any) => ({
+      app: stop.app, since: stop.stopped_at, by: stop.stopped_by ?? "Discord", code: stop.code,
+      until: stop.until ?? "until resumed", reason: stop.reason, trigger: stop.trigger && JSON.stringify(stop.trigger),
+    })), Infinity);
     // A column per kind, in DM_KINDS' order, then any this script doesn't know yet.
     const kinds = [...Object.keys(body.kinds), ...Object.keys(body.totals).filter(kind => !(kind in body.kinds))];
     const byDay = new Map<string, Record<string, unknown>>();

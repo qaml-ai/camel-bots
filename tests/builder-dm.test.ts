@@ -21,7 +21,7 @@ import { signIn as signInAt } from "./signin.ts";
 import { tempDir, testDatabase } from "./storage-helpers.ts";
 import { buyRow, parseCreditSkus, type PaidCredits } from "../src/app/credit-skus.ts";
 
-import { expireDmStop } from "./discord/dm-stops.ts";
+import { resumeDmStop } from "./discord/dm-stops.ts";
 import { AppDmStops, AppDmsStopped } from "../src/discord/dm-stops.ts";
 
 const APP = "500000000000000001";
@@ -2124,18 +2124,21 @@ test("a refused builder stream ends without a fallback, and a refused input card
     camelRun.end(agent.id, prompt.requestId, { reply: "Delivery test final" });
     await eventually(async () => (await turnOf(prompt.requestId))?.state === "ended");
     assert.equal(attempts, 1);
-    assert.equal((await node.db.query("select 1 from app_dm_stops where app = 'camel' and until > now()")).rowCount, 0);
+    assert.equal((await node.db.query("select 1 from app_dm_stops where app = 'camel'")).rowCount, 0);
     mode = "card";
     dm("delivery", "test card delivery");
     const next = await prompted("delivery", "test card delivery");
     camelRun.suspend(agent.id, next.requestId, [{ kind: "question", message: "Pick one", detail: { questions: [{ question: "Pick one", options: [{ label: "One" }, { label: "Two" }], multiSelect: false, allowOther: false }] } }]);
     await eventually(async () => (await turnOf(next.requestId))?.state === "ended", 8000);
     assert.equal((await turnOf(next.requestId)).lease_until, null);
+    const { rows: [paused] } = await node.db.query("select until, trigger from app_dm_stops where app = 'camel'");
+    assert.equal(paused.until.getTime(), Date.UTC(9999, 11, 31));
+    assert.deepEqual(paused.trigger, { kind: "camel-builder", person: USERS.delivery.id, code: 340002, message: "Cannot send" });
     await node.builderDm!.tick();
     assert.equal(attempts, 2);
   } finally {
     rest.handler = previous;
-    await expireDmStop(node.db);
+    await resumeDmStop(node.db);
   }
 });
 
@@ -2156,7 +2159,7 @@ test("during a stop incoming builder DMs spend no AI, hold nothing for Terms and
     assert.equal((await db.query("select 1 from builder_dm_turns where channel = $1", [channel])).rowCount, 0);
     assert.equal(log.mock.calls.filter(call => String(call.arguments[0]).includes('"type":"builder_dm_skipped"')).length, 1);
   } finally {
-    await expireDmStop(node.db);
+    await resumeDmStop(node.db);
   }
 });
 

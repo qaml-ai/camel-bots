@@ -1,3 +1,5 @@
+import { activeDmStops } from "../discord/dm-stops.ts";
+import { sendDmPauseAlert } from "./dm-pause-email.ts";
 import { backfillPages } from "./pages-backfill.ts";
 import type { Bots } from "../api/bots.ts";
 import { STORAGE_TOTALS_SQL } from "./storage-totals.ts";
@@ -379,13 +381,19 @@ export interface Finding {
 }
 
 export async function dmAlerts(db: Db): Promise<Finding[]> {
-  const { rows } = await db.query(`select id, kind, subject, detail from ops_events
-    where kind in ('camel_app_dm_ceiling','app_dms_stopped') and at > now() - interval '1 hour'`);
-  return rows.map(row => ({ key: `${row.kind}:${row.id}`, check: row.kind, once: true,
-    ...(row.kind === "app_dms_stopped" && row.subject !== "camel"
-      ? { severity: "warn" as const } : { severity: "critical" as const, class: "platform_fault" as const }),
-    summary: row.kind === "app_dms_stopped" ? `Discord refused DMs for app ${row.subject} (code ${row.detail.code}). DM sends stopped for an hour.`
-      : "Bots on Camel's app reached their shared hourly DM ceiling.", detail: { subject: row.subject, ...row.detail } }));
+  const { rows } = await db.query(`select id, subject, detail from ops_events
+    where kind = 'camel_app_dm_ceiling' and at > now() - interval '1 hour'`);
+  const findings: Finding[] = rows.map(row => ({ key: `camel_app_dm_ceiling:${row.id}`, check: "camel_app_dm_ceiling",
+    once: true, severity: "critical", class: "platform_fault", summary: "Bots on Camel's app reached their shared hourly DM ceiling.",
+    detail: { subject: row.subject, ...row.detail } }));
+  for (const stop of await activeDmStops(db)) {
+    const who = stop.stopped_by ? "An operator paused DMs" : `Discord refused DMs (code ${stop.code})`;
+    findings.push({ key: `app_dms_stopped:${stop.app}:${stop.stopped_at.toISOString()}`, check: "app_dms_stopped",
+      ...(stop.app === "camel" ? { severity: "critical", class: "platform_fault" } : { severity: "warn" }),
+      summary: `${who}. DMs from ${stop.app} are paused until ${stop.until?.toISOString() ?? "an operator resumes them"}.`,
+      detail: { subject: stop.app, code: stop.code, since: stop.stopped_at, until: stop.until } });
+  }
+  return findings;
 }
 
 /**
@@ -1560,7 +1568,7 @@ export async function notify(db: Db, mail: WatcherMail | undefined, publicUrl?: 
           and p.emailed_at > now() - make_interval(hours => $1))`, [REOPEN_EMAIL_HOURS]);
   const { rows: due } = await db.query(`
     select id, "check", severity, summary, detail, opened_at from ops_findings
-    where class = 'platform_fault' and emailed_at is null and resolved_at is null and notify_after <= now() and opened_at > now() - interval '1 day' order by severity = 'critical' desc, opened_at`);
+    where class = 'platform_fault' and "check" <> 'app_dms_stopped' and emailed_at is null and resolved_at is null and notify_after <= now() and opened_at > now() - interval '1 day' order by severity = 'critical' desc, opened_at`);
   if (due.length) {
     const critical = due.filter(row => row.severity === "critical").length;
     const lines = due.map(row => `- [${row.severity}] ${row.summary}\n    ${row.check}, since ${(row.opened_at as Date).toISOString()}${row.detail ? `\n    ${JSON.stringify(row.detail)}` : ""}`);
@@ -1594,6 +1602,7 @@ export function fixFor(check: string, detail: Record<string, unknown> | null): s
   switch (check) {
     case "bot_overloaded": case "bot_failures": case "silent_bot": case "mass_moderation": case "moderation_breaker": case "raised_safety_limits": case "missing_permissions": case "hidden_channels": case "bot_storage": return `scripts/ops.ts bot${about("bot")}`;
     case "app_status": case "app_gateway": case "app_loop": return "scripts/ops.ts apps";
+    case "app_dms_stopped": return "scripts/ops.ts dms";
     case "funnel_drop": case "signups_quiet": return "scripts/ops.ts signups";
     case "builder_budget": case "builder_refusals": case "paying_person_limited": return `scripts/ops.ts builder${about("user")}`;
     case "inbox_backlog": case "inbox_retries": case "inbox_dropped": return "scripts/ops.ts inbox";
@@ -1870,6 +1879,7 @@ export class OpsWatcher {
       if (!("claim" in taken)) return undefined;
       this.claim = taken.claim;
     }
+    const pauseSent = this.options.mail && await sendDmPauseAlert(db, this.options.mail);
     if (this.options.external) await refreshExternal(db, this.options.external);
     this.startBackfill();
     this.startSpendCapture();
@@ -1880,6 +1890,7 @@ export class OpsWatcher {
     let emailed = { opened: 0, resolved: 0 };
     try { emailed = await notify(db, this.options.mail, this.options.publicUrl); }
     catch (error) { console.error(JSON.stringify({ type: "ops_alert_email_failed", error: (error as Error).message })); }
+    if (pauseSent) emailed.opened++;
     const sentDigest = await sendDigest(db, this.options.mail, new Date(), this.options.publicUrl).catch(error => {
       console.error(JSON.stringify({ type: "ops_digest_failed", error: (error as Error).message }));
       return false;

@@ -1097,7 +1097,7 @@ export class OwnerNotices {
         if (channel === "email" && (!row.email || !mail)) continue;
         if (!row.notify_offline) { results.push(`${channel}: opted out`); continue; }
         try {
-          if (channel === "dm") await this.dm(row.owner, notice.text);
+          if (channel === "dm") await this.dm(row.owner, "moderation_breaker", notice.text);
           else await mail!.mailer.send({ to: [row.email], from: camelBotsFrom(mail!.from), subject: notice.subject, text: `${notice.text}\n`, html: notice.html }, AbortSignal.timeout(15_000));
           results.push(`${channel}: sent`);
           sent++;
@@ -1131,7 +1131,7 @@ export class OwnerNotices {
         if (channel === "email" && (!row.email || !mail)) continue;
         if (!row.notify_offline) { results.push(`${channel}: opted out`); continue; }
         try {
-          if (channel === "dm") await this.dm(row.owner, text);
+          if (channel === "dm") await this.dm(row.owner, "flood", text);
           else await mail!.mailer.send({ to: [row.email], from: camelBotsFrom(mail!.from), subject, text: `${text}\n`,
             html: userEmail({ title: subject, preheader: "Some messages were skipped.", publicUrl, body: [paragraph(text)], footer: noticeFooter(row.name, publicUrl) }) }, AbortSignal.timeout(15_000));
           results.push(`${channel}: sent`);
@@ -1256,7 +1256,7 @@ export class OwnerNotices {
         if (!rowCount || due.optedOut) continue;
         let result = "sent", detail: string | null = null;
         try {
-          if (via === "dm") await this.dm(due.owner, due.notice.text);
+          if (via === "dm") await this.dm(due.owner, `placement_${due.kind}`, due.notice.text);
           else await mail!.mailer.send({ to: [due.email!], from: camelBotsFrom(mail!.from), subject: due.notice.subject, text: `${due.notice.text}\n`, html: due.notice.html }, AbortSignal.timeout(15_000));
           sent++;
           console.log(JSON.stringify({ type: "owner_notice_sent", user: due.owner, bot: due.bot, kind: `placement_${due.kind}`, channel: via }));
@@ -1320,7 +1320,7 @@ export class OwnerNotices {
       const text = creditsLowNotice(balance, view.forecast.runsOutAt, view.resetsAt, now);
       let result = "sent", detail: string | null = null;
       try {
-        await this.dm(owner, text, [buyRow(paidCredits.skus)], `${text}\nBuy credits: ${storeUrl(paidCredits.applicationId)}`);
+        await this.dm(owner, "credits_low", text, [buyRow(paidCredits.skus)], `${text}\nBuy credits: ${storeUrl(paidCredits.applicationId)}`);
         sent++;
         console.log(JSON.stringify({ type: "owner_notice_sent", user: owner, kind: "credits_low", channel: "dm" }));
       } catch (error) {
@@ -1491,7 +1491,7 @@ export class OwnerNotices {
       if (skipped) continue;
       let result = "sent", detail: string | null = null;
       try {
-        if (via === "dm") await this.dm(owner, due.dm?.text ?? notice.text, due.dm?.components, due.dm?.plain);
+        if (via === "dm") await this.dm(owner, kind, due.dm?.text ?? notice.text, due.dm?.components, due.dm?.plain);
         else await mail!.mailer.send({ to: [email!], from: camelBotsFrom(mail!.from), subject: notice.subject, text: `${notice.text}\n`, html: notice.html }, AbortSignal.timeout(15_000));
         sent++;
         console.log(JSON.stringify({ type: "owner_notice_sent", user: owner, bot, kind, channel: via }));
@@ -1592,7 +1592,7 @@ export class OwnerNotices {
   /** Send one notice and record how it went. Whether it was sent. */
   private async attempt(incident: number, user: string, app: string, kind: "offline" | "recovered", channel: Channel, notice: Notice, email: string | null): Promise<boolean> {
     try {
-      if (channel === "dm") await this.dm(user, notice.text);
+      if (channel === "dm") await this.dm(user, kind, notice.text);
       else await this.options.mail!.mailer.send({ to: [email!], from: camelBotsFrom(this.options.mail!.from), subject: notice.subject, text: `${notice.text}\n`, html: notice.html }, AbortSignal.timeout(15_000));
       await this.record(incident, user, app, kind, channel, "sent", null);
       console.log(JSON.stringify({ type: "owner_notice_sent", user, app, kind, channel }));
@@ -1610,8 +1610,8 @@ export class OwnerNotices {
    * A DM to `user`: `text`, with `components` under it. Discord refusing the message with them (premiumRefused: buy
    * buttons whose SKU it won't show yet) sends `plain` instead, once, without them, so the notice still goes.
    */
-  private async dm(user: string, text: string, components?: unknown[], plain?: string) {
-    await ownerNoticeDm(this.options.rest, user, text, components, plain);
+  private async dm(user: string, kind: string, text: string, components?: unknown[], plain?: string) {
+    await ownerNoticeDm(this.options.rest, user, text, components, plain, kind);
   }
 
   /**
@@ -1735,10 +1735,11 @@ export const dmUnreachable = finalDmRefusal;
 const SUPPRESS_EMBEDS = 1 << 2;
 
 /** The shared camel app sends a private owner notice. */
-export async function ownerNoticeDm(rest: DiscordRest, user: string, text: string, components?: unknown[], plain?: string): Promise<void> {
-  const channel = (await rest.post<{ id: string }>("/users/@me/channels", { body: { recipient_id: user } })).id;
+export async function ownerNoticeDm(rest: DiscordRest, user: string, text: string, components?: unknown[], plain?: string, kind = "owner"): Promise<void> {
+  const dmSource = { kind: "notice" as const, notice: kind, person: user };
+  const channel = (await rest.post<{ id: string }>("/users/@me/channels", { dmSource, body: { recipient_id: user } })).id;
   const send = (content: string, rows?: unknown[]) =>
-    rest.post(`/channels/${channel}/messages`, { dm: true, body: { content, flags: SUPPRESS_EMBEDS, allowed_mentions: { parse: [] }, ...(rows?.length ? { components: rows } : {}) } });
+    rest.post(`/channels/${channel}/messages`, { dm: true, dmSource, body: { content, flags: SUPPRESS_EMBEDS, allowed_mentions: { parse: [] }, ...(rows?.length ? { components: rows } : {}) } });
   try {
     await send(text, components);
   } catch (error) {

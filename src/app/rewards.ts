@@ -15,7 +15,7 @@ import { microOfCredits } from "./credit-skus.ts";
 export interface RewardsOptions extends RewardsSettings {
   db: Db; credits: EndUserCredits; team: string[]; now?: () => Date; ownership?: Ownership;
   // A DM from camelBot only, never email: Discord's OAuth address cannot be used for this (as in referrals.ts).
-  notices?: { publicUrl: string; dm: (user: string, text: string) => Promise<void> };
+  notices?: { publicUrl: string; dm: (user: string, text: string, kind?: string) => Promise<void> };
 }
 interface Reward {
   key: string; user_id: string; kind: string; credits: number; bot: string | null; earned_at: Date;
@@ -277,7 +277,7 @@ export class Rewards {
       if (!claimed) continue;
       const text = claimed.kind === "maker" ? REWARD_COPY.maker(claimed.credits, link)
         : REWARD_COPY.friend_bot(claimed.credits, link, key.endsWith(":friend"));
-      try { await notices.dm(user, text); }
+      try { await notices.dm(user, text, `reward_${claimed.kind}`); }
       catch (error) { console.error(JSON.stringify({ type: "reward_notice_failed", owner: user, channel: "dm", error: clip(error) })); }
     }
     const pending = await db.query(`select distinct user_id from credit_rewards where kind in ('person','server') and granted_at is not null and notified_at is null`);
@@ -296,7 +296,7 @@ export class Rewards {
         return account.notify_referrals ? { first, credits: paid.rows.reduce((sum, row) => sum + row.credits, 0) } : null;
       });
       if (!claimed) continue;
-      try { await notices.dm(user, (claimed.first ? REWARD_COPY.first : REWARD_COPY.weekly)(claimed.credits, link)); }
+      try { await notices.dm(user, (claimed.first ? REWARD_COPY.first : REWARD_COPY.weekly)(claimed.credits, link), claimed.first ? "reward_first" : "reward_weekly"); }
       catch (error) { console.error(JSON.stringify({ type: "reward_notice_failed", owner: user, channel: "dm", error: clip(error) })); }
     }
   }

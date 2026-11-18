@@ -462,7 +462,7 @@ export class DiscordBotHost implements DiscordHost {
     const deadline = options.deadline;
     const eventEnd = deadline === undefined ? null : typeof deadline === "function" ? deadline : () => deadline;
     const waitBy = eventEnd && (() => eventEnd() - WAIT_ROOM_MS);
-    this.#rest = options.rest.within({ ...(options.rateWaitMs ? { maxWaitMs: options.rateWaitMs } : {}), ...(waitBy && eventEnd ? { waitBy, sendBy: () => eventEnd() - SEND_ROOM_MS } : {}), observe: this.#observe, who: this.#who });
+    this.#rest = options.rest.within({ dmSource: { kind: "bot", bot: options.event.bot, guild: options.event.guild }, ...(options.rateWaitMs ? { maxWaitMs: options.rateWaitMs } : {}), ...(waitBy && eventEnd ? { waitBy, sendBy: () => eventEnd() - SEND_ROOM_MS } : {}), observe: this.#observe, who: this.#who });
     this.#app = options.applicationId;
     this.#ownApp = options.ownApp === true;
     this.#directory = options.directory;
@@ -1399,9 +1399,10 @@ export class DiscordBotHost implements DiscordHost {
     let id: Snowflake | null = null;
     // A retried event's DM is asked again: its nonce gets the first one back rather than a second DM.
     await this.#act({ guild, action: "dm", target: member, reason: null, camelLimited: rules.limited }, `sent a DM to user ${member}`, async () => {
-      const channel = await this.#call("Send Messages", guild, () => this.#rest.post<{ id: Snowflake }>("/users/@me/channels", { body: { recipient_id: member } }));
+      const dmSource = { kind: "bot" as const, bot: this.#bot, guild };
+      const channel = await this.#call("Send Messages", guild, () => this.#rest.post<{ id: Snowflake }>("/users/@me/channels", { dmSource, body: { recipient_id: member } }));
       if (!isSnowflake(channel?.id)) throw new Error("Discord didn't return the DM channel");
-      const sent = await this.#call("Send Messages", guild, () => this.#dmPost(member, channel.id, payload, (body) => this.#rest.post<{ id: Snowflake }>(`/channels/${channel.id}/messages`, { dm: true, body: { ...body, ...nonce }, ...uploading(files) })));
+      const sent = await this.#call("Send Messages", guild, () => this.#dmPost(member, channel.id, payload, (body) => this.#rest.post<{ id: Snowflake }>(`/channels/${channel.id}/messages`, { dm: true, dmSource, body: { ...body, ...nonce }, ...uploading(files) })));
       // A reply to it goes to this bot when it chats in DMs (messages.ts dmRoute reads the ledger).
       id = await this.#record(channel.id, sent);
     }, undefined, { limiter: this.#dmLimiter, again: true });

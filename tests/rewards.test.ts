@@ -258,7 +258,7 @@ test("notices send the first paid reward, then a weekly sum, claim before sendin
 
 test("unpaid earnings send nothing; a stopped first DM is never retried", async () => {
   let sent = 0;
-  const f = await fixture({ monthlyCredits: 0, notices: { publicUrl: "https://bots.example", dm: async () => { sent++; throw new AppDmsStopped("camel", 40004, new Date(Date.now() + 3_600_000)); } } });
+  const f = await fixture({ monthlyCredits: 0, notices: { publicUrl: "https://bots.example", dm: async () => { sent++; throw new AppDmsStopped("camel", 40004, null); } } });
   await f.use(); await f.service.round(); assert.equal(sent, 0);
   f.service.options.monthlyCredits = 100; await f.service.round(); await f.service.round(); assert.equal(sent, 1);
 });

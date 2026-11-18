@@ -83,3 +83,27 @@ test("audit failure rolls back code creation", async () => {
   assert.equal((await rpc("reward_code_new", args({ code: "ROLLBACK_TEST" }))).body.result.isError, true);
   assert.equal((await db.query("select count(*)::int as n from reward_codes where code='ROLLBACK_TEST'")).rows[0].n, 0);
 });
+
+test("DM controls use the same operator allowlist and audit the signed-in person", async () => {
+  const app = "600000000000000123";
+  const pause = { app, reason: "Discord review" };
+  for (const [name, args] of [["dm_pause", pause], ["dm_resume", { app }]] as const) {
+    assert.equal((await rpc(name, args, handle, "operator-token")).status, 401);
+    who = reader;
+    assert.equal((await rpc(name, args)).body.result.isError, true);
+    who = person;
+    assert.equal((await rpc(name, { ...args, author: "spoof" })).body.result.isError, true);
+  }
+  assert.equal((await rpc("dm_pause", { app })).body.result.isError, true);
+  assert.equal((await rpc("dm_pause", pause)).body.result.structuredContent.changed, true);
+  const { stops: [stop] } = (await rpc("dms", {})).body.result.structuredContent;
+  assert.deepEqual([stop.app, stop.until, stop.reason, stop.stopped_by], [app, null, pause.reason, person]);
+  assert.equal((await rpc("dm_resume", { app, note: "cleared" })).body.result.structuredContent.changed, true);
+  assert.deepEqual((await rpc("dms", {})).body.result.structuredContent.stops, []);
+  const audit = await db.query(`select kind, node, detail->>'by' as by, detail->>'via' as via,
+    coalesce(detail->>'reason',detail->>'note') as why from ops_events where subject=$1 order by id`, [app]);
+  assert.deepEqual(audit.rows, [
+    { kind: "app_dms_stopped", node: config.node, by: person, via: "ops-mcp", why: "Discord review" },
+    { kind: "app_dms_resumed", node: config.node, by: person, via: "ops-mcp", why: "cleared" },
+  ]);
+});

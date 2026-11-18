@@ -517,8 +517,9 @@ export class FirstUsers {
     const { content, components } = this.card(draft);
     let result: "sent" | "unreachable" | "failed" = "sent", channel: string | null = null, message: string | null = null;
     try {
-      channel = await openDm(rest, recipient);
-      message = (await rest.post<{ id: Snowflake }>(`/channels/${channel}/messages`, { dm: true, body: { content, components, allowed_mentions: NONE, flags: MessageFlags.SUPPRESS_EMBEDS } })).id;
+      const dmSource = { kind: "notice" as const, notice: "hello", person: recipient };
+      channel = await openDm(rest, recipient, dmSource);
+      message = (await rest.post<{ id: Snowflake }>(`/channels/${channel}/messages`, { dm: true, dmSource, body: { content, components, allowed_mentions: NONE, flags: MessageFlags.SUPPRESS_EMBEDS } })).id;
       await this.options.recordSent?.(BUILDER, channel, message).catch(() => {});
     } catch (error) {
       result = finalDmRefusal(error) ? "unreachable" : "failed";
@@ -538,7 +539,7 @@ export class FirstUsers {
       const path = `/channels/${row.hello_dm_channel}/messages/${row.hello_dm_message}`;
       const current = await rest.get<{ content: string; components?: unknown[] }>(path, { dm: true });
       if (!current.components?.length) return;
-      await rest.patch(path, { dm: true, body: { content: `${current.content}\n${outcome}`, components: [], allowed_mentions: NONE } });
+      await rest.patch(path, { dm: true, dmSource: { kind: "notice", notice: "hello" }, body: { content: `${current.content}\n${outcome}`, components: [], allowed_mentions: NONE } });
     } catch (error) {
       console.error(JSON.stringify({ type: "hello_dm_settle_failed", bot, error: (error as Error).message }));
     }
@@ -581,14 +582,16 @@ export class FirstUsers {
   }
 
   private followUp(interaction: RawInteraction, content: string, ephemeral: boolean) {
+    const person = (interaction.member?.user ?? interaction.user)?.id;
     return this.options.rest.post(`/webhooks/${this.options.applicationId}/${interaction.token}`, {
-      dm: !interaction.guild_id, auth: false, body: { content, allowed_mentions: NONE, ...(ephemeral ? { flags: MessageFlags.EPHEMERAL } : {}) },
+      dm: !interaction.guild_id, dmSource: person ? { kind: "notice", notice: "hello", person } : undefined, auth: false, body: { content, allowed_mentions: NONE, ...(ephemeral ? { flags: MessageFlags.EPHEMERAL } : {}) },
     }).catch(error => console.error(JSON.stringify({ type: "hello_follow_up_failed", error: (error as Error).message })));
   }
 
   private settleCard(interaction: RawInteraction, outcome: string) {
     const content = `${interaction.message?.content ?? ""}\n${outcome}`.trim();
-    return this.options.rest.patch(`/webhooks/${this.options.applicationId}/${interaction.token}/messages/@original`, { dm: !interaction.guild_id, auth: false, body: { content, components: [], allowed_mentions: NONE } })
+    const person = (interaction.member?.user ?? interaction.user)?.id;
+    return this.options.rest.patch(`/webhooks/${this.options.applicationId}/${interaction.token}/messages/@original`, { dm: !interaction.guild_id, dmSource: person ? { kind: "notice", notice: "hello", person } : undefined, auth: false, body: { content, components: [], allowed_mentions: NONE } })
       .catch(error => console.error(JSON.stringify({ type: "hello_card_failed", error: (error as Error).message })));
   }
 

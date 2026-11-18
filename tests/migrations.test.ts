@@ -134,3 +134,35 @@ test("Camel app safety seeds observed choices and starts action counts at deploy
     [{ bot: "shared", user_id: "button", recent: true }, { bot: "shared", user_id: "command", recent: true }, { bot: "shared", user_id: "recent", recent: true }]);
   assert.deepEqual((await db.query("select key from discord_actions where camel_limited order by key")).rows, []);
 });
+
+test("upgrading preserves live Discord stops and does not reopen expired ones", async () => {
+  const { pool } = await testDatabase({ upTo: "202611171856_camel_app_safety.sql" });
+  const db = pool();
+  await db.query(`with stops as (insert into app_dm_stops (app,code,until) values
+    ('camel',20026,now() + interval '1 hour'), ('own',340002,now() + interval '30 minutes'), ('expired',40004,now() - interval '1 minute')
+    returning app,code)
+    insert into ops_events(kind,subject,detail) select 'app_dms_stopped', app, jsonb_build_object('code',code) from stops`);
+  const before = (await db.query("select app, until, until - interval '1 hour' as since from app_dm_stops order by app")).rows;
+  await migrate(db);
+  const after = (await db.query("select app, until, stopped_at as since from app_dm_stops order by app")).rows;
+  assert.deepEqual(after, before.map(row => row.app === "camel" ? { ...row, until: new Date("9999-12-31T00:00:00Z") } : row));
+  assert.equal((await db.query("select detail->>'alert' as alert from ops_events where subject='camel'")).rows[0].alert, "pending");
+  await assert.rejects(db.query("update app_dm_stops set until = null where app = 'camel'"), { code: "23502" });
+  // The old node's check and conflict update during a rolling deploy.
+  const { rows: [stop] } = await db.query("select until from app_dm_stops where app = 'camel' and until > now()");
+  assert.equal(stop.until.getTime(), Date.UTC(9999, 11, 31));
+  assert.equal((await db.query(`insert into app_dm_stops (app,code,until) values ('camel',40004,now() + interval '1 hour')
+    on conflict (app) do update set code = excluded.code, until = excluded.until where app_dm_stops.until <= now()`)).rowCount, 0);
+  assert.deepEqual((await db.query(`select column_name from information_schema.columns where table_schema = current_schema() and
+    (table_name, column_name) in (('discord_actions','dm_app'), ('bot_go_lives','hello_dm_recipient'))`)).rows, []);
+});
+
+test("upgrading deletes an expired Camel stop and keeps its history", async () => {
+  const { pool } = await testDatabase({ upTo: "202611171856_camel_app_safety.sql" });
+  const db = pool();
+  await db.query(`insert into app_dm_stops values ('camel',20026,now() - interval '1 minute');
+    insert into ops_events(kind, subject, detail, at) values ('app_dms_stopped','camel','{"code":20026}',now() - interval '61 minutes')`);
+  await migrate(db);
+  assert.equal((await db.query("select 1 from app_dm_stops")).rowCount, 0);
+  assert.deepEqual((await db.query("select detail from ops_events where subject = 'camel'")).rows, [{ detail: { code: 20026 } }]);
+});

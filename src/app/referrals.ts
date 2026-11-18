@@ -37,7 +37,7 @@ export interface ReferralsOptions {
    * The referrer's reward notice: a DM from camelBot only. Never an email: the address is Discord's (OAuth), and
    * Discord's Developer Policy bars contacting people off Discord with it for this (2026-10-30).
    */
-  notices?: { publicUrl: string; dm: (user: string, text: string) => Promise<void> };
+  notices?: { publicUrl: string; dm: (user: string, text: string, kind?: string) => Promise<void> };
   now?: () => Date; onReward?: (event: ReferralReward) => void;
   /** The node's existing lease helper. Tests may call round directly without it. */
   ownership?: Ownership;
@@ -343,7 +343,7 @@ export class Referrals {
       const late = row.qualified_at && monthOf(row.qualified_at) < monthOf(row.referrer_granted_at);
       const dm = (n === 10 ? copy.tenth(escapeMarkdown(row.friend_name), referralDate(next.toISOString().slice(0, 10)), row.credits)
         : copy.reward(escapeMarkdown(row.friend_name), n, row.credits)) + (late ? copy.late : "");
-      try { await notices.dm(row.referrer, dm); }
+      try { await notices.dm(row.referrer, dm, "referral_reward"); }
       catch (error) { console.error(JSON.stringify({ type: "referral_notice_failed", friend: row.friend, channel: "dm", error: clip(error) })); }
     }
   }

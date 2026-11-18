@@ -1,4 +1,4 @@
-import { AppDmStops } from "../discord/dm-stops.ts";
+import { AppDmStops, configureDmStops } from "../discord/dm-stops.ts";
 import { FREE_TIER } from "../shared/free-tier.ts";
 import { FreeTierAllowances } from "./free-tier.ts";
 import { PublicLinks } from "../api/public-links.ts";
@@ -468,6 +468,10 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
       .then(peers => { restPeers = peers; })
       .catch(error => console.error(JSON.stringify({ type: "rest_rates_failed", error: (error as Error).message })));
   };
+  const { mailer, from } = config.issueReports ?? {};
+  const alertTo = (config.ops?.alertTo ?? "support@camelai.com").split(",").map(address => address.trim()).filter(Boolean);
+  const alertMail = mailer && from && alertTo.length ? { mailer, from, to: alertTo } : undefined;
+  configureDmStops(db, [config.discord.applicationId, ...(config.web?.signin ? [config.web.signin.clientId] : [])], alertMail);
   const rest = new DiscordRest({
     dmStops: new AppDmStops(db, "camel"),
     token: config.discord.token, globalPerSecond: DISCORD_GLOBAL_PER_SECOND, globalAllowance: () => globalAllowance(DISCORD_GLOBAL_PER_SECOND, restPeers),
@@ -520,12 +524,12 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
   const credits: EndUserCredits = new EndUserCredits({ db, camelRun: camelRunConfig, builderDailyUsd: previewDailyUsd, botDailyUsd: dailyUsd, decideDailyUsd: config.camelRun.decideDailyUsd ?? 0.25, triageDailyUsd: TRIAGE_DAILY_USD, paid: config.paid !== undefined, creatorCovered: user => creators.covered(user) });
   const referrals = new Referrals({ db, credits, ownership, mode: config.referrals?.mode ?? "off",
     monthlyUsd: config.referrals?.monthlyUsd ?? DEFAULT_REFERRALS.monthlyUsd, team: config.ops?.mcpUsers ?? OPS_MCP_USERS,
-    ...(config.web ? { notices: { publicUrl: config.web.publicUrl, dm: (user, text) => ownerNoticeDm(rest, user, text) } } : {}) });
+    ...(config.web ? { notices: { publicUrl: config.web.publicUrl, dm: (user, text, kind = "referral") => ownerNoticeDm(rest, user, text, undefined, undefined, kind) } } : {}) });
   const rewards = new Rewards({ db, credits, ownership, ...(config.rewards ?? DEFAULT_REWARDS), team: config.ops?.mcpUsers ?? OPS_MCP_USERS,
-    ...(config.web ? { notices: { publicUrl: config.web.publicUrl, dm: (user, text) => ownerNoticeDm(rest, user, text) } } : {}) });
+    ...(config.web ? { notices: { publicUrl: config.web.publicUrl, dm: (user, text, kind = "reward") => ownerNoticeDm(rest, user, text, undefined, undefined, kind) } } : {}) });
   const creators = new Creators({ db, credits, ownership, mode: config.creators?.mode ?? DEFAULT_CREATORS_MODE, team: config.ops?.mcpUsers ?? OPS_MCP_USERS,
     role: { rest, guild: CREATOR_ROLE.guild, name: CREATOR_ROLE.name },
-    ...(config.web ? { notices: { publicUrl: config.web.publicUrl, dm: (user, text) => ownerNoticeDm(rest, user, text) } } : {}),
+    ...(config.web ? { notices: { publicUrl: config.web.publicUrl, dm: (user, text, kind = "creator") => ownerNoticeDm(rest, user, text, undefined, undefined, kind) } } : {}),
     onApplied: async application => {
       const { mailer, from } = config.issueReports ?? {};
       const to = (config.help?.to ?? HELP_TO_DEFAULT).split(",").map(value => value.trim()).filter(Boolean);
@@ -982,7 +986,6 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
 
   // The operator API and the watcher read camel-builder's histories in camelRun.
   const opsCamelRun = new CamelRun(camelRunConfig);
-  const { mailer, from } = config.issueReports ?? {};
   // First real users' tips (src/ops/first-user-notices.ts), sent in the owner notices' round: the idea in the first-user
   // notice is one small run on the bots' model.
   if (firstUsers && builderDm) firstUsers.builder = builderDm;
@@ -1004,7 +1007,6 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
   // The triage agent's tools: mounted only with its GitHub App's credentials (a malformed key leaves it off, and says so).
   if (config.triage && config.web) {
     try {
-      const alertTo = (config.ops?.alertTo ?? "support@camelai.com").split(",").map(address => address.trim()).filter(Boolean);
       triage = new Triage({
         db, team: config.ops?.mcpUsers ?? OPS_MCP_USERS, publicUrl: config.web.publicUrl, camelRun: opsCamelRun, github: new GitHubApp(config.triage.github),
         runtime: { url: config.camelRun.url, ...(config.camelRun.fetch ? { fetch: config.camelRun.fetch } : {}) },
@@ -1340,10 +1342,9 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
       .catch(error => console.error(JSON.stringify({ type: "smoke_error", error: (error as Error).message })));
   }, config.smoke.delayMs ?? 10_000) : undefined;
   // Every node runs one; the one holding its lease checks (src/ops/watcher.ts).
-  const alertTo = (config.ops?.alertTo ?? "support@camelai.com").split(",").map(address => address.trim()).filter(Boolean);
   const watcher = new OpsWatcher({
     db, ownership, camelRun: opsCamelRun, ...(botFiles ? { bots: botFiles } : {}), credits, paid: config.paid !== undefined, referrals: referrals.options, rewards: rewards.options, node: config.node, team: config.ops?.mcpUsers ?? OPS_MCP_USERS, ...(config.web ? { publicUrl: config.web.publicUrl } : {}),
-    ...(mailer && from && alertTo.length ? { mail: { mailer, from, to: alertTo } } : {}),
+    mail: alertMail,
     ...(config.ops?.intervalMs ? { intervalMs: config.ops.intervalMs } : {}),
     external: {
       // camelRun's meter per day and model, kept for the spend tool; the month's spend is summed from it.
