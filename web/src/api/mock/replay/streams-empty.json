@@ -1,6 +1,6 @@
 {
   "module": "streams",
-  "recordedAt": 1795033457848,
+  "recordedAt": 1795035390464,
   "tree": {
     "v": 1,
     "kit": 4,
@@ -101,7 +101,7 @@
       "streams_remove"
     ],
     "configKeys": [],
-    "sourceHash": "758419e12d86ab5f",
+    "sourceHash": "1e9d1e07b1b56277",
     "root": {
       "t": "Page",
       "p": {
@@ -711,16 +711,19 @@
                     "tone": {
                       "lit": "muted"
                     },
-                    "unless": {
+                    "when": {
                       "data": 0,
                       "path": [
-                        "member_adds"
+                        "members_line"
                       ]
                     }
                   },
                   "c": [
                     {
-                      "lit": "Members can't link their own Twitch channels here. Turn it on in Settings."
+                      "data": 0,
+                      "path": [
+                        "members_line"
+                      ]
                     }
                   ]
                 },
@@ -796,7 +799,7 @@
                       ]
                     },
                     "empty": {
-                      "lit": "No member has linked a channel. Members link theirs from the panel."
+                      "lit": "No member has linked a channel."
                     }
                   }
                 }
@@ -1228,7 +1231,9 @@
                           "p": {
                             "of": {
                               "data": 4,
-                              "path": []
+                              "path": [
+                                "preview"
+                              ]
                             },
                             "live": {
                               "lit": true
@@ -2400,6 +2405,7 @@
         "notices": [],
         "can_test": false,
         "full": false,
+        "members_line": "Members can't link their own Twitch channels here. Turn it on in Settings.",
         "role_line": "Alerts ping nobody. Pick a Ping role, or press Make a ping role.",
         "panel_line": "To post the members' panel, use /setup in Discord, in the channel where it should go, and press Post the panel.",
         "live_now": [],
@@ -2486,7 +2492,7 @@
                 },
                 {
                   "type": "text",
-                  "content": "-# Started <t:1795033458:R>"
+                  "content": "-# Started <t:1795035390:R>"
                 }
               ]
             }
@@ -2727,7 +2733,7 @@
                 },
                 {
                   "type": "text",
-                  "content": "-# Started <t:1795033458:R>"
+                  "content": "-# Started <t:1795035391:R>"
                 }
               ]
             }
