@@ -578,6 +578,15 @@ and closing after 10 min with a client reconnect.
     `as: "owner"|"manager"|"member"` to show what each persona would see.
   - It returns a screenshot, the pruned tree, data and call errors, and assertions.
   - It runs in previews only.
+  - It answers whoever may preview the bot, as the message `preview`, `preview_data` and the web's preview do: its
+    owner, its editors, and its manager agent in a brief's run, as that brief's person (`Bots.worked`). The test
+    server is the bot's one choice (`preview_copies`, by bot, whoever picked it), read as the person who asks, with
+    their roles there (`ServerCopies.read`, as the message preview reads it; a chosen server they don't manage and the
+    bot isn't in is the made-up one for them). The preview database is the bot's, and under `storage: "server"` that
+    server's. `preview_ui` makes no copy and changes no choice; "View as" only narrows what they see. Its page builds count
+    against the bot's owner's 30 a minute, as the web's do, whoever asks. Before #790 it asked for the owner
+    (`Bots.owned`), so the manager agent could not check a page in an editor's brief, nor an editor's camel-builder at
+    all. The v2 builder (`toolServerV2`) has none of the preview tools.
 
 Draft guide text (DRAFT: for Claude to finalize and measure):
 
