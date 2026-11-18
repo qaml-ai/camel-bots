@@ -385,7 +385,7 @@ test("every shown setting stores the value its Discord control stores", options,
 test("the settings forms check the money and ranges, save a toggle and clear an omitted channel", options, async () => {
   const { rig } = await start();
   const no = (args: Args, words: string) => refuses(rig, "settings", args, words);
-  await no({ dailyAmount: 1_000_001, casino: false }, "Daily coins: a whole number from 0 to 1,000,000.");
+  await no({ dailyAmount: 1_000_001, casino: false }, "Daily coins takes a whole number from 0 to 1,000,000.");
   await no({ currencyName: " " }, PAGE.nameLength);
   await no({ currencyName: "a".repeat(25) }, PAGE.nameLength);
   for (const size of [1,24]) assert.equal(done(await method(rig, "settings", { currencyName: "a".repeat(size) })), PAGE.saved);
@@ -399,13 +399,13 @@ test("the settings forms check the money and ranges, save a toggle and clear an 
 
 // A picked channel is this server's and of the setting's kind (core.checkSettingIn), even sent without the web picker
 // (templates-economy-page.test.ts, "the web picker …", checks it there first).
-const LOG_TAKES = "Log channel: a channel of this server that the bot can see (text), or none.";
-const NO_COINS_TAKES = "No-coin channels: up to 25 channels of this server that the bot can see.";
+const LOG_TAKES = "Log channel takes a channel of this server that the bot can see (text), or none.";
+const NO_COINS_TAKES = "No-coin channels takes up to 25 channels of this server that the bot can see.";
 for (const [where, args, words] of [
   ["the log channel refuses a channel of guild B", { economy_logChannel: IDS.otherGeneral }, LOG_TAKES],
   ["the log channel refuses a voice channel", { economy_logChannel: IDS.lounge }, LOG_TAKES],
   ["the channels form refuses guild B's channel beside one of this server's", { form: "channels", economy_logChannel: IDS.levels, economy_requestChannel: IDS.otherGeneral },
-    "Request channel: a channel of this server that the bot can see (text), or none."],
+    "Request channel takes a channel of this server that the bot can see (text), or none."],
   ["the no-coin channels refuse a channel of guild B among this server's", { economy_noCoinChannels: [IDS.general, IDS.otherGeneral] }, NO_COINS_TAKES],
 ] as const) test(`${where}, and nothing is saved`, options, async () => {
   const { rig } = await start();

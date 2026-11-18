@@ -402,7 +402,7 @@ test("All twelve page settings store the values their pickers, forms and switche
 
 test("An invalid setting refuses the entire form and turning the daily question back on requires a channel.", options, async t => {
   const { page, card } = await twins(t), panel = await cardId(card, "settings");
-  await refused(page, "settings", { answerMode: "typed", questions: 21, daily: "off" }, "Questions a round: a whole number from 3 to 20.");
+  await refused(page, "settings", { answerMode: "typed", questions: 21, daily: "off" }, "Questions a round takes a whole number from 3 to 20.");
   said(await method(page, "settings", { daily: "off" }), "Saved.");
   ok(await changePanel(card, panel, "dailyChannel", pick()));
   assert.deepEqual(stored(page), stored(card));
@@ -421,8 +421,8 @@ test("An invalid setting refuses the entire form and turning the daily question 
 test("A new channel must be one of this server's that the bot can see (core.checkSettingIn, one read); a channel left as it is asks Discord nothing", options, async t => {
   const page = await seeded(t);
   const elsewhere = "200000000000000099";
-  await refused(page, "settings", { daily: "on", trivia_dailyChannel: elsewhere }, "Daily question channel: a channel of this server that the bot can see (text or announcement), or none.");
-  await refused(page, "settings", { trivia_channels: [CHANNELS.night, elsewhere] }, "Trivia channels: up to 25 channels of this server that the bot can see.");
+  await refused(page, "settings", { daily: "on", trivia_dailyChannel: elsewhere }, "Daily question channel takes a channel of this server that the bot can see (text or announcement), or none.");
+  await refused(page, "settings", { trivia_channels: [CHANNELS.night, elsewhere] }, "Trivia channels takes up to 25 channels of this server that the bot can see.");
   const lists = (run: Run) => run.calls.filter(call => call.method === "listChannels").length;
   const moved = await method(page, "settings", { trivia_channels: [CHANNELS.night, CHANNELS.movies] });
   said(moved, "Saved.");

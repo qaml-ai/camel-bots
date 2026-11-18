@@ -350,9 +350,9 @@ test("Settings saves a channel or role only when it is this server's, of the set
   assert.deepEqual(same.calls.filter(call => call.method === "listChannels" || call.method === "listRoles"), []);
   // Another server's channel, a voice channel, and a role that isn't the server's: each refused with /settings' words.
   for (const [change, words] of [
-    [{ giveaways_channel: IDS.otherGeneral }, "Giveaway channel: a channel of this server that the bot can see (text or announcement), or none."],
-    [{ giveaways_log_channel: IDS.lounge }, "Staff log: a channel of this server that the bot can see (text), or none."],
-    [{ giveaways_bonus_roles: ["400000000000000099"] }, "Roles with extra entries: up to 10 roles of this server."],
+    [{ giveaways_channel: IDS.otherGeneral }, "Giveaway channel takes a channel of this server that the bot can see (text or announcement), or none."],
+    [{ giveaways_log_channel: IDS.lounge }, "Staff log takes a channel of this server that the bot can see (text), or none."],
+    [{ giveaways_bonus_roles: ["400000000000000099"] }, "Roles with extra entries takes up to 10 roles of this server."],
   ] as const) {
     refused(await save(page, { ...kept, ...change }), words);
     assert.deepEqual(settings(page), before);
