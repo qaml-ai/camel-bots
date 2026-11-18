@@ -959,10 +959,17 @@ them can make names and picks wait a few seconds in the others. The lookups of o
 servers once between them.
 
 A page call's own Discord actions (a data handler's reads, a method's posts, edits and role grants) are held to the same
-half (since 2026-11-18; `limit_hit` `page_actions`). Calls run on the node that owns the bot, in the same window as its
-own events, and an action takes room only while that window, the bot's own actions included, holds fewer than 100. So
-all its pages' calls and lookups together, every viewer's and every server's in that window, fill at most half of it:
-someone looping a page read or a button can't make the bot's own posts and role grants "slow down". The action past the
+half (since 2026-11-18; `limit_hit` `page_actions`). An action takes room only while the window, the bot's own actions
+included, holds fewer than 100. The share holds per node, since each node has its own windows. Calls run on the node
+that owns the bot, in the same window as its own events, with the lookups that node serves. A page's lookups count on
+the node that serves the page, which need not own the bot: there they are held to half of that node's window, and they
+never reach the owner's. So a bot's pages can ask Discord up to 100 times per 10 s on its owner and 100 more on each
+other web node serving them, and the bot's own events always keep at least 100 actions per 10 s on their node. That is
+the action window. The bot's other caps are held the same way (below), and page calls waiting for its turn never shed
+its events (§8, page admission). Three things a page can still do are outside the share. What a method starts (an
+alarm, an agent turn) runs later as the bot's own event, with the whole window. Every bot on Camel's app shares one
+Discord token, whose global rate (50 a second) is below what several bots' shares add up to. And a page read still
+passes the bot's background work in its turn, as a click does. The action past the
 share throws "slow down: the bot's own Discord actions come first. Try again in a few seconds" in the handler, without
 asking Discord. A handler that catches it goes on with what it has (moderation's dashboard shows fewer details). One
 that fails with it, uncaught (its error is those words, `PAGE_BUSY`, after the host refused one of its actions:
@@ -971,8 +978,8 @@ that fails with it, uncaught (its error is those words, `PAGE_BUSY`, after the h
 itself. A method, which is never tried again by itself, says "The bot is busy. Try again in a moment." (any 429 of a
 method's), and its kept record says busy too (`BUSY`, as `REFUSED` is), so a retry with its call id is told busy again.
 It is not the bot failing, so it leaves no event row. A handler that catches the refusal and then fails for a bug of its
-own is that bug, with its row, as are the same words thrown when nothing was refused. A method's writes are rolled back as for any failure; what it did in Discord before the refusal
-stays done.
+own is that bug, with its row, as are the same words thrown when nothing was refused. A method's writes are rolled
+back as for any failure; what it did in Discord before the refusal stays done.
 
 Each viewer gets a slice of that share: a third, 33 per 10 s, for their lookups and calls together (`PAGE_VIEWER_SLICE`,
 `#shareRoom` in `src/discord/host.ts`, since 2026-11-18). A slot is taken first under `<key>:viewer:<call.user.id>` (the
