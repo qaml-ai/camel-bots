@@ -1,7 +1,7 @@
 import { waitForLanguageSave } from "@/i18n/preference-save";
 import {
   createAgentChat, projectMessages, readsFrom,
-  type AgentChatOptions, type ChatSnapshot, type ProjectInput, type ProjectMemo,
+  type AgentChatOptions, type ChatError, type ChatSnapshot, type ProjectInput, type ProjectMemo,
 } from "@camelai/run/chat";
 import type { BuilderChat, BuilderSnapshot } from "./contract";
 
@@ -24,6 +24,8 @@ export function builderChat(options: AgentChatOptions): BuilderChat {
   let started = false;
   let loadingOlder = false;
   let readHistory: ((query: string) => Promise<HistoryPage>) | undefined;
+  const failedRequests = new Set<string>();
+  let runError: ChatError | null = null;
 
   function publish() {
     version++;
@@ -79,7 +81,17 @@ export function builderChat(options: AgentChatOptions): BuilderChat {
     return response;
   };
   // Workers' progress (work_on_bot's sub-agents) as `part.subagent`, for their lines in the chat.
-  const chat = createAgentChat({ ...options, fetch, watch: { ...options.watch, subagents: true } });
+  const chat = createAgentChat({
+    ...options, fetch, watch: { ...options.watch, subagents: true },
+    onEvent(event) {
+      options.onEvent?.(event);
+      const notice = event as { type: string; requestId?: string };
+      if (notice.type !== "builder_run_failed" || !notice.requestId || failedRequests.has(notice.requestId)) return;
+      failedRequests.add(notice.requestId);
+      runError = { code: "builder_run_failed", message: "Camel-builder couldn't finish this reply. Please send your message again." };
+      publish();
+    },
+  });
 
   let source: ChatSnapshot | undefined;
   let snapshot: BuilderSnapshot;
@@ -105,12 +117,16 @@ export function builderChat(options: AgentChatOptions): BuilderChat {
       indexes, partial: null, running: false,
     }, memo);
     olderFromPre = !base.loaded || indexes.length > 0;
+    const pending = base.messages.filter(message => message.role === "user" && message.index === undefined && message.status !== "failed");
+    const failedSend = pending.length > 0 && pending.every(message => failedRequests.has(message.id));
     snapshot = {
       ...base,
       loaded: base.loaded || pre.read,
       messages: prefix.length ? [...prefix, ...base.messages] : base.messages,
       hasOlder: olderFromPre ? pre.next !== null : base.hasOlder,
-      status: base.status === "connecting" && pre.read && pre.running ? "submitted" : base.status,
+      status: base.status === "submitted" && failedSend ? "ready"
+        : base.status === "connecting" && pre.read && pre.running ? "submitted" : base.status,
+      error: runError ?? base.error,
     };
     source = base;
     projectedVersion = version;
@@ -127,7 +143,11 @@ export function builderChat(options: AgentChatOptions): BuilderChat {
         unsubscribe();
       };
     },
-    send: async (text, options) => { await waitForLanguageSave(); return chat.send(text, options); },
+    async send(text, options) {
+      await waitForLanguageSave();
+      if (runError) { runError = null; publish(); }
+      return chat.send(text, options);
+    },
     answer: async (input, value) => { await waitForLanguageSave(); return chat.answer(input, value); },
     decline: async (input) => { await waitForLanguageSave(); return chat.decline(input); },
     retry: async (messageId) => { await waitForLanguageSave(); return chat.retry(messageId); },

@@ -118,3 +118,28 @@ test("the v2 browser bridge preserves imported messages and pins attachments to 
   assert.deepEqual(await v2.history("latest", 50), { next: 42, entries: [{ index: 42, message: previous }] });
   assert.equal((await v2.send({ text: "read it", files: [file], requestId: "cm_with_attachment" })).state, "running");
 });
+
+test("the v2 browser bridge starts a streaming reply and signals a failed run", async () => {
+  const runId = "run_v2";
+  const requestId = "cm_failed";
+  const v2 = new BuilderV2(config, async input => {
+    const path = new URL(String(input)).pathname;
+    if (path.endsWith("/runs/" + runId)) return Response.json({ id: runId, idempotencyKey: requestId });
+    assert.ok(path.endsWith("/events"));
+    return Response.json({ nextAfter: 6, events: [
+      { seq: 2, runId, type: "run_started", createdAt: 1000, data: {} },
+      { seq: 3, runId, type: "text_delta", createdAt: 1001, data: { delta: "working" } },
+      { seq: 4, runId, type: "tool_call_start", createdAt: 1002, data: { callId: "call_1", name: "bot__list_bots" } },
+      { seq: 5, runId, type: "tool_call_end", createdAt: 1003, data: { callId: "call_1", name: "bot__list_bots", ok: true } },
+      { seq: 6, runId, type: "run_failed", createdAt: 1004, data: { error: { message: "test failure" } } },
+    ] });
+  });
+  const { events } = await v2.events("1", 0);
+  assert.deepEqual(events[0]?.data.turn.partial.content, []);
+  assert.equal(events[0]?.data.turn.partial.role, "assistant");
+  assert.equal(events[1]?.data.event.assistantMessageEvent.delta, "working");
+  assert.deepEqual(events.slice(2).map(({ data }) => data.event?.type ?? data.type), [
+    "tool_execution_start", "snapshot", "tool_execution_end", "snapshot", "builder_run_failed", "response",
+  ]);
+  assert.deepEqual(events.at(-2)?.data.event, { type: "builder_run_failed", requestId });
+});
