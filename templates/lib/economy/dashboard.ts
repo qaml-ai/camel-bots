@@ -17,7 +17,7 @@ import {
   BOOST_LENGTHS, BOOSTS, DURATIONS, EMOJI, PAYS, applyChange, boostStart, changeItem, changeProblem, deleteItem, deleteJob, endBoost, roleProblem, saveItem, saveJob, setPay,
   type ItemChange,
 } from "./manage.ts";
-import { LOG_TEXT, boardRows, dayLabel, dayWords, lastDays, placeOf } from "./views.ts";
+import { boardRows, dayLabel, dayWords, lastDays, placeOf } from "./views.ts";
 import { casinoMonth } from "./casino/play.ts";
 import { oddsLines, percent } from "./casino/odds.ts";
 
@@ -39,10 +39,13 @@ const roleWords = (name: string | null | undefined) => (plain(name, 64) ? `@${pl
 
 /** A server's own emoji (`<:taco:123…>`) can't show on the page, so its money is named in words instead. */
 const CUSTOM = /^<a?:\w{2,32}:\d{15,21}>$/;
-/** An amount as the page writes it: "🪙 1,250", or "1,250 tacos" when the money's emoji is one of the server's. */
+/**
+ * An amount as the page writes it: "🪙 1,250", or "1,250 tacos" when the money's emoji is one of the server's. A
+ * no-break space joins the two, so a narrow screen never puts the number on the line after its emoji.
+ */
 function cash(s: Values, amount: number): string {
   const emoji = s.currencyEmoji.trim();
-  return !emoji || CUSTOM.test(emoji) ? `${formatNumber(amount)} ${plain(s.currencyName, 24) || "coins"}` : `${emoji} ${formatNumber(amount)}`;
+  return !emoji || CUSTOM.test(emoji) ? `${formatNumber(amount)}\u00a0${plain(s.currencyName, 24) || "coins"}` : `${emoji}\u00a0${formatNumber(amount)}`;
 }
 /** "+🪙 340", "−🪙 220". */
 const signed = (s: Values, amount: number) => `${amount < 0 ? "−" : "+"}${cash(s, Math.abs(amount))}`;
@@ -171,7 +174,7 @@ async function me(_args: Args, who: PageCaller, ctx: Ctx, core: EconomyCore) {
     };
   }
   return {
-    balance_line: cash(s, w.balance), earned_line: cash(s, w.earned), have_line: PAGE.have(cash(s, w.balance)),
+    balance_line: cash(s, w.balance), earned_line: cash(s, w.earned),
     place_line: place ? `${formatNumber(place.n)} of ${formatNumber(place.of)}` : PAGE.notOnBoard,
     streak_line: alive && w.streak > 0 ? PAGE.streak(w.streak) : PAGE.noStreak,
     daily_line, work_line: h.now >= shift ? PAGE.workReady(work) : PAGE.workWait(inWords(shift - h.now)), chat_line,
@@ -222,7 +225,10 @@ async function shopRows(h: Here, user: string, limit: number, offset: number) {
 
 type LogLine = { id: number; at: number; kind: string; delta: number; note: string | null; source: string | null; item: string | null; other: string | null; staff: string | null; staff_id: string | null };
 
-/** Someone's log lines, newest first, in LOG_TEXT's words with stored names where the card mentions people. */
+/**
+ * Someone's log lines, newest first: LOG_TEXT's (the card's) as the page says them (PAGE.log), with stored names where
+ * the card mentions people, and the amount left to the line's `delta_line` tag, so it isn't said twice.
+ */
 async function logRows(h: Here, user: string, limit: number, offset: number) {
   const lines = await h.ctx.sql.query<LogLine>(
     `select l.id, l.at, l.kind, l.delta, l.note, l.source, l.staff_id, i.name as item,
@@ -233,9 +239,9 @@ async function logRows(h: Here, user: string, limit: number, offset: number) {
   const [count] = await h.ctx.sql.query<{ n: number }>("select count(*) as n from economy_log where guild_id = ? and user_id = ?", h.guild, user);
   const rows = lines.map(line => {
     const staff = line.staff_id ? plain(line.staff, 64) : "";
-    const template = (LOG_TEXT[line.kind] ?? "{signed}.").replace(" ({staff})", staff ? " ({staff})" : "");
+    const template = (PAGE.log[line.kind] ?? PAGE.aChange).replace(" ({staff})", staff ? " ({staff})" : "");
     const said = fillTemplate(template, {
-      coins: cash(h.s, Math.abs(line.delta)), signed: signed(h.s, line.delta), note: plain(line.note, 200) ? ` "${plain(line.note, 200)}"` : "",
+      note: plain(line.note, 200) ? ` "${plain(line.note, 200)}"` : "",
       item: nameOr(line.item, "an item"), other: nameOr(line.other, PAGE.aMember), staff, source: plain(line.source, 32) || "a prize",
     });
     return { id: String(line.id), at: line.at, line: fitText(said, 500), tone: toneOf(line.delta), ...(line.delta ? { delta_line: signed(h.s, line.delta) } : {}) };
@@ -251,7 +257,10 @@ async function lists(args: Args, who: PageCaller, ctx: Ctx, core: EconomyCore) {
   if (view === "history") return logRows(h, who.user.id, limit, offset);
   const rows = await boardRows(h, board, limit, offset);
   return {
-    rows: rows.map((row, index) => ({ id: row.user_id, user_id: row.user_id, place: offset + index + 1, name: nameOr(row.name, "A member"), amount_line: cash(h.s, row.n) })),
+    rows: rows.map((row, index) => {
+      const name = nameOr(row.name, "A member");
+      return { id: row.user_id, user_id: row.user_id, place: offset + index + 1, name: row.user_id === who.user.id ? PAGE.you(name) : name, amount_line: cash(h.s, row.n) };
+    }),
     total: rows[0]?.total ?? 0,
   };
 }
@@ -296,10 +305,10 @@ async function serverView(h: Here) {
   return {
     held_line: cash(s, held?.held ?? 0), members: held?.members ?? 0,
     earned_line: cash(s, week.reduce((sum, day) => sum + day.earned, 0)), spent_line: cash(s, week.reduce((sum, day) => sum + day.spent, 0)),
-    days, open_requests: open?.n ?? 0, boost_on: boostOn(s, h.now),
-    boost_line: boostOn(s, h.now) ? PAGE.boost(s.boostX, inWords(s.boostUntil - h.now)) : PAGE.boostOff,
+    // While a boost is on, the line at the top of the page says so (economy_me's boost_line), right above the Coin boost card.
+    days, open_requests: open?.n ?? 0, boost_on: boostOn(s, h.now), ...(boostOn(s, h.now) ? {} : { boost_line: PAGE.boostOff }),
     casino_line: !s.casino ? PAGE.casinoOff : month.games ? PAGE.casinoOn(percent(month.won / month.wagered)) : PAGE.casinoQuiet,
-    ...(start_line ? { start_line } : {}), discord_line: PAGE.inDiscord(manage), work_line: PAGE.workJobs, settings,
+    ...(start_line ? { start_line } : {}), items_help: PAGE.itemsHelp, discord_line: PAGE.inDiscord(manage), work_line: PAGE.workJobs, settings,
     jobs: jobs.map(job => ({
       id: job.id, job_id: job.id, name: nameOr(job.name, "A job"), pay_line: PAGE.pay(cash(s, job.pay_min), cash(s, job.pay_max)), ...(job.role_id ? { role_id: job.role_id } : {}),
     })),
@@ -341,8 +350,8 @@ async function memberView(h: Here, who: PageCaller, member: string) {
     place_line: place ? `${formatNumber(place.n)} of ${formatNumber(place.of)}` : PAGE.notOnBoard,
     frozen: w.frozen > 0, can_change: !cant,
     ...(w.frozen ? { frozen_line: PAGE.frozen } : {}),
-    ...(held.length ? { items_line: PAGE.items(held.slice(0, 8).map(row => `${nameOr(row.name, "An item")}${row.qty > 1 ? ` ×${formatNumber(row.qty)}` : ""}`), Math.max(0, held.length - 8)) } : {}),
-    ...(roles.length ? { roles_line: PAGE.roles(roles.slice(0, 8).map(row => `${roleWords(row.role_name)} ${row.expires_at ? `for ${inWords(Math.max(60_000, row.expires_at - h.now))}` : PAGE.forGood}`)) } : {}),
+    ...(held.length ? { items_list: PAGE.items(held.slice(0, 8).map(row => `${nameOr(row.name, "An item")}${row.qty > 1 ? ` ×${formatNumber(row.qty)}` : ""}`), Math.max(0, held.length - 8)) } : {}),
+    ...(roles.length ? { roles_list: PAGE.roles(roles.slice(0, 8).map(row => `${roleWords(row.role_name)} ${row.expires_at ? `for ${inWords(Math.max(60_000, row.expires_at - h.now))}` : PAGE.forGood}`)) } : {}),
     ...(cant ? { cant_line: cant } : !found ? { cant_line: PAGE.notIn } : {}),
     give_line: PAGE.giveLine(name, balance), take_line: PAGE.takeLine(name, balance), set_line: PAGE.setLine(name, balance),
     freeze_line: PAGE.freezeLine(name), reset_line: PAGE.resetLine(name, balance),
@@ -405,8 +414,7 @@ async function records(args: Args, who: PageCaller, ctx: Ctx, core: EconomyCore)
     return {
       rows: found.map(row => ({
         id: String(row.id), request_id: row.id, user_id: row.user_id, name: nameOr(row.name, "A member"), at: row.at,
-        item_line: PAGE.usedItem(nameOr(row.item, "an item"), row.id), tag: status === "open" ? PAGE.open : PAGE.done, tone: status === "open" ? "warning" : "success",
-        can_done: status === "open", ...(row.channel && row.message_id ? { channel_id: row.channel, message_id: row.message_id } : row.channel && row.ticket ? { ticket_id: row.channel } : {}),
+        item_line: PAGE.usedItem(nameOr(row.item, "an item"), row.id), can_done: status === "open", ...(row.channel && row.message_id ? { channel_id: row.channel, message_id: row.message_id } : row.channel && row.ticket ? { ticket_id: row.channel } : {}),
         ...(status === "done" ? { done_line: row.ticket ? PAGE.doneByTicket : PAGE.doneBy(nameOr(row.done, "staff")) } : row.ticket ? { done_line: PAGE.inTicket } : {}),
       })),
       total: count?.n ?? 0,
@@ -658,9 +666,11 @@ const FORMS: Readonly<Record<string, readonly Shown[]>> = { channels: ["logChann
 
 /**
  * What /settings does with the values the page sent: each checked by /settings' own checks (core.checkSetting, and the
- * money's name and emoji as /coins manage checks them; a channel with core.checkSettingIn, which also reads that it is
- * this server's and of the setting's kind, as Discord's picker offers), then core.setSetting for each. Economy has no
- * settingsChanged, so nothing is called after. A value that doesn't fit refuses the whole save, in /settings' words.
+ * money's name and emoji as /coins manage checks them), then core.setSetting for each. Every channel comes from a
+ * picker Field (economy_logChannel, economy_requestChannel, economy_noCoinChannels, economy_casinoChannels), whose value
+ * the page API checks on every call before this runs (this server's, of the Field's channelTypes, which are the
+ * setting's), so a save reads nothing from Discord. Economy has no settingsChanged, so nothing is called after. A value
+ * that doesn't fit refuses the whole save, in /settings' words.
  *
  * Every caller also sends `was`: the settings its form loaded (the same `settings` its defaults come from, by Field
  * name). Only a value the person changed from that is checked and saved, so a form left open in another tab never
@@ -688,9 +698,7 @@ async function settings(args: Args, who: PageCaller, ctx: Ctx, core: EconomyCore
     }
     if (key === "currencyEmoji" && (typeof sent !== "string" || !EMOJI.test(sent.trim()))) who.refuse(PAGE.notEmoji);
     if (key === "currencyEmoji") value = (sent as string).trim();
-    // A channel is also checked to be this server's, of the kind the setting takes (one read of its channels).
-    const picked = SETTINGS_KINDS[key] === "channel" || SETTINGS_KINDS[key] === "channels";
-    const checked = picked ? await core.checkSettingIn(guild, key, value) : core.checkSetting(key, value);
+    const checked = core.checkSetting(key, value);
     if (!checked.ok) who.refuse(pageWords(checked.words));
     changes.push([key, checked.value]);
   }
@@ -740,7 +748,7 @@ export const dashboardUi: ModuleUi<typeof SETTINGS> = {
     me: {
       needs: [], run: me, empty: { days: [], items: [], roles: [] },
       output: object({
-        ...fields(string, "balance_line earned_line have_line place_line streak_line daily_line work_line chat_line frozen_line boost_line request_line"),
+        ...fields(string, "balance_line earned_line place_line streak_line daily_line work_line chat_line frozen_line boost_line request_line"),
         has_roles: boolean,
         days: list(object({ id: integer, ...fields(string, "label total_line tone line") })),
         items: list(object({ ...fields(integer, "id item_id"), can_use: boolean, ...fields(string, "name use_label qty_line about_line reply_line") }, ["id", "item_id", "can_use", "name", "use_label"])),
@@ -761,8 +769,8 @@ export const dashboardUi: ModuleUi<typeof SETTINGS> = {
       needs: manager, run: overview, empty: { days: [], jobs: [], pay: [], open_requests: 0, boost_on: false },
       input: object({ view: oneOf("server", "member"), member: id }, []),
       output: object({
-        ...fields(string, "held_line earned_line spent_line boost_line casino_line start_line discord_line work_line"), members: integer,
-        ...fields(string, "name balance_line streak_line place_line frozen_line items_line roles_line cant_line give_line take_line set_line freeze_line reset_line undo_line"),
+        ...fields(string, "held_line earned_line spent_line boost_line casino_line start_line items_help discord_line work_line"), members: integer,
+        ...fields(string, "name balance_line streak_line place_line frozen_line items_list roles_list cant_line give_line take_line set_line freeze_line reset_line undo_line"),
         ...fields(boolean, "boost_on frozen can_change can_add_job"), ...fields(integer, "open_requests undo_id"),
         days: list(object({ id: integer, day: string, ...fields(number, "earned spent lost") })),
         jobs: list(object({ ...fields(integer, "id job_id"), ...fields(string, "name pay_line role_id") }, ["id", "job_id", "name", "pay_line"])),
@@ -779,7 +787,7 @@ export const dashboardUi: ModuleUi<typeof SETTINGS> = {
       output: object({
         rows: list(object({
           id: { type: "string", maxLength: 21 }, ...fields(integer, "item_id request_id sold streak"), ...fields(number, "at last_at"), ...fields(boolean, "in_shop can_done"),
-          ...fields(string, "user_id name balance_line earned_line line tone delta_line item_line tag channel_id message_id ticket_id done_line price_line gives_line stock_line role_line"),
+          ...fields(string, "user_id name balance_line earned_line line tone delta_line item_line channel_id message_id ticket_id done_line price_line gives_line stock_line role_line"),
         }, ["id"])),
         total: integer,
         ...fields(string, "name description reply kind length economy_role economy_only_for role_line gives_line lines"),

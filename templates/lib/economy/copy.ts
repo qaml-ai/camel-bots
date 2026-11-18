@@ -6,6 +6,9 @@ import { joinList, plural } from "../core/index.ts";
 /** "1 day", "3 hours": a wait in words (format.ts inWords). */
 type Words = string;
 
+/** "once a minute", "once an hour", "once every 5 minutes". */
+const onceEvery = (wait: Words) => (/^1 \w+$/.test(wait) ? `once a${wait === "1 hour" ? "n" : ""} ${wait.slice(2)}` : `once every ${wait}`);
+
 export const PAGE = {
   reload: "That didn't work. Reload the page and try again.",
 
@@ -21,15 +24,14 @@ export const PAGE = {
   dailyWait: (left: Words) => `Your next daily is ready in ${left}.`,
   workReady: (command: string) => `You can work a shift now with ${command} in Discord.`,
   workWait: (left: Words) => `Your next shift starts in ${left}.`,
-  chat: (low: string, high: string, wait: Words, cap: string | null) => `Chatting earns ${low === high ? low : `${low} to ${high}`} a message, once every ${wait}${cap ? `, up to ${cap} a day` : ""}.`,
+  chat: (low: string, high: string, wait: Words, cap: string | null) => `Chatting earns ${low === high ? low : `${low} to ${high}`} a message, ${onceEvery(wait)}${cap ? `, up to ${cap} a day` : ""}.`,
   chatOff: "Chatting doesn't earn coins in this server.",
-  have: (amount: string) => `You have ${amount}.`,
   roleFor: (until: Words) => `Ends in ${until}.`,
   roleForGood: "Yours for good.",
   useLabel: (name: string) => `Use ${name}`,
   requestFoot: "Request items ask staff for something. Press Use when you want it.",
-  casinoHere: (games: number, bet: string, back: string, share: string) => `Here, last 30 days: ${plural(games, "game")}. ${bet} bet. ${back} paid back (${share}).`,
-  casinoNobody: "Here, last 30 days: nobody has played yet.",
+  casinoHere: (games: number, bet: string, back: string, share: string) => `In the last 30 days, members here bet ${bet} in ${plural(games, "game")} and got ${back} back (${share}).`,
+  casinoNobody: "Nobody has played here in the last 30 days.",
   casinoWhere: (flip: string, slots: string, channels: number) => `Play with ${flip} or ${slots} in Discord${channels ? ` in the casino ${channels === 1 ? "channel" : "channels"}` : ""}.`,
 
   // Shop.
@@ -40,9 +42,10 @@ export const PAGE = {
   adds: (role: string, until: Words, length: Words) => `You already have ${role} for ${until} more, so this adds ${length}.`,
   why: {
     frozen: "Staff froze your coins, so you can't buy.",
-    gone: "Its role is gone, so it can't be bought.",
-    powers: "Its role has staff powers, so it can't be bought until staff change the item.",
-    staffRole: "Its role is one of the bot's staff roles, so it can't be bought until staff change the item.",
+    // What only staff can fix: a member sees only that it isn't for sale (staff see why in the item's window).
+    gone: "Not for sale right now.",
+    powers: "Not for sale right now.",
+    staffRole: "Not for sale right now.",
     above: "Its role is above your own highest role, and you have staff powers, so you can't buy it.",
     soldOut: "Sold out.",
     onlyFor: (role: string) => `Only for ${role}.`,
@@ -83,17 +86,17 @@ export const PAGE = {
   start: (command: string) => `Members can buy only the medal and trophy so far. Add a role to the shop below, or press Starter shop on ${command} in Discord for a ready VIP role.`,
   emptyShop: (command: string) => `The shop is empty. Add an item below, or press Starter shop on ${command} in Discord.`,
   unseeded: (command: string) => `A medal and a trophy go in the shop the first time anyone opens it. Add a role below too, or press Starter shop on ${command} in Discord for a ready VIP role.`,
-  items: (names: string[], more: number) => `Items: ${names.join(", ")}${more ? `, and ${more} more` : ""}.`,
-  roles: (lines: string[]) => `Roles from the shop: ${joinList(lines)}.`,
+  items: (names: string[], more: number) => `${names.join(", ")}${more ? `, and ${more} more` : ""}`,
+  roles: (lines: string[]) => joinList(lines),
   cantSelf: "You can't change your own coins. The server owner can, or turn on Staff can change their own coins on the Settings tab.",
   bot: "Bots don't have coins.",
   notIn: "They aren't in this server. You can still change their coins.",
-  giveLine: (name: string, balance: string) => `${name} has ${balance}. Staff gifts don't count toward the receive limit.`,
-  takeLine: (name: string, balance: string) => `${name} has ${balance}. A take takes at most what they have.`,
+  giveLine: (name: string, balance: string) => `${name} has ${balance}. Gifts from staff don't count toward Most received a day.`,
+  takeLine: (name: string, balance: string) => `${name} has ${balance}. You can't take more than they have.`,
   setLine: (name: string, balance: string) => `${name} has ${balance} now.`,
   freezeLine: (name: string) => `${name} still earns, but can't send, bet or buy until you unfreeze them.`,
-  resetLine: (name: string, balance: string) => `${name}'s ${balance}, items, streak and history go. Roles from the shop stay. This can't be undone.`,
-  undoLine: (change: string, name: string) => `Takes back your last change, ${change} to ${name}. You can undo it once, for 15 minutes after it.`,
+  resetLine: (name: string, balance: string) => `${name}'s ${balance}, items, streak and history go. Roles from the shop stay.`,
+  undoLine: (change: string, name: string) => `Your last change to ${name} was ${change}. You can undo it once, within 15 minutes.`,
   amount: (least: number) => `The amount is a whole number from ${least} to 1,000,000,000.`,
   changed: {
     give: (name: string, balance: string, change: string) => `${name} now has ${balance}. That's ${change} more.`,
@@ -107,13 +110,19 @@ export const PAGE = {
   undone: (name: string, balance: string) => `Undone. ${name} has ${balance} again.`,
   undonePart: (name: string, had: string) => `Undone as far as it goes. ${name} had only ${had}, so I took that.`,
 
-  // History lines (LOG_TEXT's words, with names in place of mentions).
+  // History lines: LOG_TEXT's (views.ts) with names in place of mentions, and the amount left to the line's tag.
   aMember: "a member",
+  log: {
+    sent: "Gift to {other}.{note}", got: "Gift from {other}.{note}", bought: "Bought {item}.", refund: "Refund for {item}.", used: "Used {item}.",
+    reward: "Prize from {source}.{note}", charge: "Paid to {source}.{note}", staff_give: "Staff ({staff}) gave coins.{note}",
+    staff_take: "Staff ({staff}) took coins.{note}", staff_set: "Staff ({staff}) set the balance.{note}", undo: "Staff ({staff}) undid a change.",
+    freeze: "Staff ({staff}) froze these coins.{note}", unfreeze: "Staff ({staff}) unfroze these coins.{note}", staff_reset: "Staff ({staff}) reset these coins.",
+  } as Readonly<Record<string, string>>,
+  aChange: "A change.",
+  you: (name: string) => `${name} (you)`,
 
   // Requests.
   usedItem: (item: string, id: number) => `Used ${item} (request ${id}).`,
-  open: "Open",
-  done: "Done",
   doneBy: (name: string) => `Done by ${name}.`,
   doneByTicket: "Done when its ticket closed.",
   inTicket: "Answer it in its ticket.",
@@ -122,12 +131,13 @@ export const PAGE = {
   markedDone: "Marked done.",
   postNotUpdated: " Its post in Discord couldn't be updated.",
 
-  // Shop items.
+  // Managing the shop.
+  itemsHelp: "Turn an item off to hide it from the shop. Press an item to change it.",
   collectible: "A collectible",
   cantGive: (role: string) => `Can't give ${role}`,
   tellsStaff: "Tells staff when used",
   noLimit: "No limit",
-  stockLeft: (stock: number) => `${stock} left`,
+  stockLeft: (stock: number) => (stock > 0 ? `${stock} left` : "Sold out"),
   forGood: "for good",
   needName: "Give the item a name.",
   price: "The price is a whole number from 1 to 1,000,000,000.",
@@ -144,7 +154,7 @@ export const PAGE = {
   deleted: (name: string) => `Deleted ${name}. Members keep what they bought.`,
 
   // Earning.
-  workJobs: "Members work the best-paid job open to them, or Odd jobs at this pay.",
+  workJobs: "Members work the best-paid job open to them. With none, they work Odd jobs at the pay above.",
   pay: (low: string, high: string) => (low === high ? low : `${low} to ${high}`),
   payDaily: (amount: string) => `${amount} more with each daily`,
   jobs: (max: number) => `A server has ${max} jobs at most.`,

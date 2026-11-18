@@ -45,7 +45,7 @@ const accessOf = (checked: Checked): PageItemAccess => {
     methods: Object.fromEntries(Object.entries(ui.methods).map(([key, spec]) => [key, spec.access])) };
 };
 const openers = (tree: PageTree) => [...nodes(tree.root)].filter(n => (n.t === "List" || n.t === "Table") && n.p?.opens);
-const tabs = ["Wallet", "Shop", "Leaderboard", "Members", "Shop items", "Requests", "Earning", "Settings"];
+const tabs = ["Wallet", "Shop", "Leaderboard", "Members", "Requests", "Earning", "Settings"];
 
 test("the economy page checks and compiles with its four reads and five actions", options, async () => {
   const { page, checked, files } = await compiled();
@@ -53,17 +53,17 @@ test("the economy page checks and compiles with its four reads and five actions"
   assert.deepEqual([page.access, lit(page.title), page.refresh], ["member", "Economy", "off"]);
   const parts: Record<string, number> = {};
   for (const node of nodes(page.root)) parts[node.t] = (parts[node.t] ?? 0) + 1;
-  assert.deepEqual(parts, { Page: 1, Section: 41, Text: 71, Stat: 8, Tabs: 1, Tab: 8, Table: 5, List: 7, Chart: 1,
-    Form: 14, Field: 64, Button: 14, Switch: 5, Person: 2, Tag: 6, DiscordLink: 2, Window: 3 });
+  assert.deepEqual(parts, { Page: 1, Section: 48, Text: 72, Stat: 8, Tabs: 1, Tab: 7, Table: 5, List: 7, Chart: 1,
+    Form: 14, Field: 64, Button: 14, Switch: 5, Person: 2, Tag: 4, DiscordLink: 2, Window: 3 });
   const fetches = page.data.map(({ name, args }) => [name, Object.fromEntries(Object.entries(args).map(([key, v]) =>
     [key, "lit" in v ? v.lit : "row" in v ? `row.${v.row.join(".")}` : v]))]);
   const treeBytes = Buffer.byteLength(JSON.stringify(page)), sourceBytes = Buffer.byteLength(files["ui/economy.tsx"]!);
   console.log(JSON.stringify({ economyPage: { fetches, parts, treeBytes, sourceBytes } }));
   assert.deepEqual(fetches, [
     ["economy_me", {}], ["economy_lists", { view: "history", page: 1, limit: 10 }],
-    ["economy_lists", { view: "shop", page: 1, limit: 12 }], ["economy_lists", { view: "board", board: "rich", page: 1, limit: 10 }],
-    ["economy_overview", {}], ["economy_records", { view: "members", show: "all", page: 1, limit: 10 }],
-    ["economy_records", { view: "items", page: 1, limit: 10 }], ["economy_records", { view: "requests", status: "open", page: 1, limit: 10 }],
+    ["economy_lists", { view: "shop", page: 1, limit: 24 }], ["economy_overview", {}], ["economy_records", { view: "items", page: 1, limit: 10 }],
+    ["economy_lists", { view: "board", board: "rich", page: 1, limit: 10 }], ["economy_records", { view: "members", show: "all", page: 1, limit: 10 }],
+    ["economy_records", { view: "requests", status: "open", page: 1, limit: 10 }],
     ["economy_overview", { view: "member", member: "row.user_id" }], ["economy_records", { view: "history", member: "row.user_id", page: 1, limit: 10 }],
     ["economy_records", { view: "item", item: "row.item_id" }], ["economy_records", { view: "job", job: "row.job_id" }],
   ]);
@@ -71,7 +71,7 @@ test("the economy page checks and compiles with its four reads and five actions"
   assert.ok(treeBytes <= PAGE_LIMITS.treeBytes && sourceBytes <= PAGE_LIMITS.sourceBytes);
 });
 
-test("members see their three tabs and no staff windows", options, async () => {
+test("members see their three tabs, the shop without Manage the shop, and no staff windows", options, async () => {
   const { page, checked } = await compiled();
   const tree = prunePage(page, "member", accessOf(checked))!;
   assert.deepEqual(tree.data, page.data.filter(f => ["economy_me", "economy_lists"].includes(f.name)));
@@ -79,9 +79,15 @@ test("members see their three tabs and no staff windows", options, async () => {
   const parts = [...nodes(tree.root)];
   assert.deepEqual({ tabs: parts.filter(n => n.t === "Tab").map(n => lit(n.p?.title)), windows: parts.filter(n => n.t === "Window").map(n => lit(n.p?.id)) },
     { tabs: tabs.slice(0, 3), windows: [] });
+  // Staff's section of the Shop tab, its heading and its fold go with the staff data they read.
+  const titles = parts.map(n => lit(n.p?.title)).filter(Boolean);
+  for (const title of ["Manage the shop", "Add an item"]) assert.ok(!titles.includes(title), title);
+  const staff = prunePage(page, "guildAdmin", accessOf(checked))!;
+  const shop = [...nodes(staff.root)].find(n => n.t === "Tab" && lit(n.p?.title) === "Shop")!;
+  assert.deepEqual([...nodes(shop)].filter(n => n.t === "Section" && lit(n.p?.title)).map(n => lit(n.p?.title)), ["Manage the shop", "Add an item"]);
 });
 
-test("managers and the owner see all eight tabs and can open each window from a row", options, async () => {
+test("managers and the owner see all seven tabs and can open each window from a row", options, async () => {
   const { page, checked } = await compiled();
   for (const viewer of ["guildAdmin", "owner"] as const) {
     const tree = prunePage(page, viewer, accessOf(checked))!;
@@ -89,7 +95,7 @@ test("managers and the owner see all eight tabs and can open each window from a 
     const parts = [...nodes(tree.root)];
     assert.deepEqual(parts.filter(n => n.t === "Tab").map(n => lit(n.p?.title)), tabs);
     const targets = openers(tree).map(n => lit(n.p?.opens));
-    assert.deepEqual(targets, ["member", "item", "job"]);
+    assert.deepEqual(targets, ["item", "member", "job"]);
     for (const target of targets) {
       const row = parts.find(n => n.t === "Window" && lit(n.p?.id) === target)?.row;
       const children = (row?.c ?? []).filter(isPageNode);
@@ -115,13 +121,22 @@ test("economy beside leveling and moderation checks every page's Field names and
   assert.deepEqual(pageBudgetProblems({ economy: { data: own(ui.data), methods: own(ui.methods) } }, ["economy"]), []);
 });
 
-test("the web picker admits a guild A text channel and refuses a voice channel or a channel from guild B", options, async () => {
+// The settings method checks a channel's shape only (core.checkSetting): the page API checks every picker Field's value
+// before it runs, so these are the checks that keep another server's channel, or the wrong kind, out.
+test("the web picker admits guild A's channels for each channel setting and refuses a channel from guild B or of the wrong kind", options, async () => {
   const { page } = await compiled();
-  const field = pagePickerFields([page], "economy_settings").find(f => f.name === "economy_logChannel");
-  assert.ok(field);
-  const channels = [{ id: IDS.levels, kind: "text" }, { id: IDS.lounge, kind: "voice" }];
-  assert.equal(pagePickerProblem(field, IDS.levels, { channels }), null);
-  for (const id of [IDS.lounge, IDS.otherGeneral]) assert.ok(pagePickerProblem(field, id, { channels }));
+  const fields = pagePickerFields([page], "economy_settings").filter(f => f.type === "channel");
+  assert.deepEqual(fields.map(f => [f.name, f.multiple, f.channelTypes ?? null]).sort(), [
+    ["economy_casinoChannels", true, null], ["economy_logChannel", false, ["text"]], ["economy_noCoinChannels", true, null], ["economy_requestChannel", false, ["text"]],
+  ]);
+  const channels = [{ id: IDS.levels, kind: "text" }, { id: IDS.general, kind: "text" }, { id: IDS.lounge, kind: "voice" }];
+  for (const field of fields) {
+    const value = (ids: string[]) => (field.multiple ? ids : ids[0]);
+    assert.equal(pagePickerProblem(field, value([IDS.levels]), { channels }), null, field.name);
+    assert.ok(pagePickerProblem(field, value([IDS.otherGeneral]), { channels }), field.name);
+    if (field.multiple) assert.ok(pagePickerProblem(field, [IDS.general, IDS.otherGeneral], { channels }), field.name);
+    else assert.ok(pagePickerProblem(field, IDS.lounge, { channels }), field.name);
+  }
 });
 
 test("before any tables exist each read returns its empty after one readiness query", options, async () => {
@@ -172,23 +187,26 @@ async function read(rig: TemplateRig, short: string, args: Args = {}, as: PageAs
   return value;
 }
 
-const coins = (n: number) => `🪙 ${n.toLocaleString("en-US")}`;
+// A no-break space joins the emoji and the number, so a phone never splits them.
+const coins = (n: number) => `🪙\u00a0${n.toLocaleString("en-US")}`;
 test("a full wallet shows the balance, streak, waits, seven days, boost and the items its owner holds", options, async () => {
   const { rig, items, people } = await world();
   const workAt = Number(rig.query("select work_at from economy_members where user_id=?", ada.id)[0]!.work_at);
   const before = Date.now(), me = await read(rig, "me"), after = Date.now();
   assert.equal(me.balance_line, coins(12_579));
-  assert.equal(me.have_line, PAGE.have(coins(12_579)));
   assert.equal(me.earned_line, coins(2443));
   assert.equal(me.place_line, "1 of 27"); // 28 wallets, one frozen.
   assert.equal(me.streak_line, PAGE.streak(3));
   assert.equal(me.daily_line, PAGE.dailyWait("20 hours"));
+  // Under an hour in minutes, and 59.6 minutes rounds to "1 hour", never "60 minutes".
   const minutesLeft = (at: number) => Math.round((workAt + 3_600_000 - at) / 60_000);
-  const waits = new Set([PAGE.workWait("1 hour")]);
-  for (let minutes = minutesLeft(after); minutes <= minutesLeft(before); minutes++) waits.add(PAGE.workWait(`${minutes} minutes`));
+  const waits = new Set<string>();
+  for (let minutes = minutesLeft(after); minutes <= minutesLeft(before); minutes++) waits.add(PAGE.workWait(minutes >= 60 ? "1 hour" : `${minutes} minutes`));
   assert.ok(waits.has(me.work_line), me.work_line);
+  assert.doesNotMatch(me.work_line, /60 minutes/);
   assert.equal(me.boost_line, PAGE.boost(2, "24 hours"));
   assert.equal(me.chat_line, PAGE.chat(coins(2), coins(10), "1 minute", coins(200)));
+  assert.match(me.chat_line, /, once a minute, /);
   assert.equal(me.frozen_line, undefined);
   assert.equal(me.days.length, 7);
   for (const [i, day] of me.days.entries()) {
@@ -196,12 +214,12 @@ test("a full wallet shows the balance, streak, waits, seven days, boost and the 
     assert.equal(day.id, me.days[0].id - i);
     const label = i === 0 ? "Today" : new Date(day.id * DAY).toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" });
     assert.deepEqual(day, { id: day.id, label, total_line: "+" + coins(daily + 46), tone: "success",
-      line: `Daily ${coins(daily)}, 1 shift 🪙 40, chat 🪙 12, casino 1 game −🪙 6.` });
+      line: `Daily ${coins(daily)}, 1 shift ${coins(40)}, chat ${coins(12)}, casino 1 game −${coins(6)}.` });
   }
   const shout = me.items.find((r: Answer) => r.item_id === items[SHOUT]);
   assert.deepEqual(shout, { id: items[SHOUT], item_id: items[SHOUT], name: SHOUT, can_use: true, use_label: PAGE.useLabel(SHOUT), qty_line: "×2", reply_line: PRIVATE });
   assert.deepEqual(me.items.map((r: Answer) => r.name), [MEDAL, SHOUT]);
-  assert.deepEqual(me.roles, [{ id: IDS.roleA, role_id: IDS.roleA, until_line: PAGE.roleFor("168 hours") }]);
+  assert.deepEqual(me.roles, [{ id: IDS.roleA, role_id: IDS.roleA, until_line: PAGE.roleFor("7 days") }]);
   assert.equal(me.has_roles, true);
   assert.equal(me.request_line, PAGE.requestFoot);
   assert.equal((await read(rig, "me", {}, { user: people.frozen, rights: "member" })).frozen_line, PAGE.frozen);
@@ -250,7 +268,7 @@ test("the shop explains every unavailable buy and what a purchase or a renewal w
   const canBuy = (r: Answer) => [r.cannot, r.why_line];
   assert.deepEqual(canBuy(row(all, "Old badge")), [false, undefined]);
   assert.equal(row(all, TROPHY).why_line, PAGE.why.short(coins(25000 - 12579)));
-  assert.equal(row(all, VIP).buy_line, PAGE.afterBuy(coins(12279)) + " " + PAGE.adds("@VIP", "168 hours", "7 days"));
+  assert.equal(row(all, VIP).buy_line, PAGE.afterBuy(coins(12279)) + " " + PAGE.adds("@VIP", "7 days", "7 days"));
   assert.equal(row(all, SHOUT).buy_line, PAGE.afterBuy(coins(12479)));
   assert.equal(row(await shop(people.frozen), SHOUT).why_line, PAGE.why.frozen);
   try {
@@ -276,6 +294,8 @@ test("the boards, members, requests and form defaults describe the rows in this 
   const records = (view: string, args: Args = {}) => read(rig, "records", { view, limit: 50, ...args });
   const server = await read(rig, "overview", { view: "server" });
   assert.deepEqual([server.members, server.days.length, server.open_requests, server.boost_on], [28, 14, 5, true]);
+  // While the boost is on, the line at the page's top says so; the Coin boost card doesn't say it again.
+  assert.deepEqual([server.boost_line, server.items_help], [undefined, PAGE.itemsHelp]);
   assert.deepEqual(server.pay, [{ id: IDS.roleB, role_id: IDS.roleB, amount_line: PAGE.payDaily(coins(25)) }]);
   assert.deepEqual(server.jobs.map((r: Answer) => r.name), ["Courier", "Captain"]);
   assert.deepEqual([server.held_line, server.earned_line, server.spent_line], [coins(48_655), coins(7 * 1520 + 315), coins(6200)]);
@@ -295,8 +315,8 @@ test("the boards, members, requests and form defaults describe the rows in this 
     PAGE.giveLine("Ada", coins(12579)), PAGE.takeLine("Ada", coins(12579)), PAGE.setLine("Ada", coins(12579)),
     PAGE.freezeLine("Ada"), PAGE.resetLine("Ada", coins(12579)),
   ]);
-  assert.match(member.items_line, /Shout-out ×2/);
-  assert.match(member.roles_line, /@VIP/);
+  assert.equal(member.items_list, `${MEDAL}, ${SHOUT} ×2`);
+  assert.equal(member.roles_list, "@VIP for 7 days");
   const members = await records("members");
   assert.equal(members.total, 28);
   assert.ok(members.rows.some((r: Answer) => r.name === LONG_NAME));
@@ -309,12 +329,15 @@ test("the boards, members, requests and form defaults describe the rows in this 
     const rows = [...first.rows];
     if (rows.length < first.total) rows.push(...(await read(rig, "lists", { ...args, page: 2 })).rows);
     assert.equal(first.total, board === "rich" ? 27 : 9);
-    assert.deepEqual(rows[0], { id: ada.id, user_id: ada.id, name: "Ada", place: 1, amount_line: coins(board === "rich" ? 12579 : 7 * 152 + 240 + 75) });
+    // The viewer (Ada) is marked on the board.
+    assert.deepEqual(rows[0], { id: ada.id, user_id: ada.id, name: PAGE.you("Ada"), place: 1, amount_line: coins(board === "rich" ? 12579 : 7 * 152 + 240 + 75) });
+    assert.equal(rows.filter(r => r.name.endsWith(" (you)")).length, 1);
     assert.ok(rows.every((r, i) => r.place === i + 1 && r.user_id !== people.frozen.id));
     assert.equal(new Set(rows.map(r => r.id)).size, first.total);
   }
   const all = await records("items");
   assert.equal(all.rows.find((r: Answer) => r.name === "Backstage").in_shop, false);
+  assert.deepEqual(["Last print", "Postcard"].map(name => all.rows.find((r: Answer) => r.name === name).stock_line), ["Sold out", PAGE.noLimit]);
   const powers = "@Steward has staff powers (Manage Messages), so the shop can't sell it. Pick a role without staff powers.";
   assert.equal(all.rows.find((r: Answer) => r.name === "Old badge").role_line, powers);
   assert.equal((await records("item", { item: items["Old badge"] })).role_line, powers);
@@ -330,7 +353,7 @@ test("the boards, members, requests and form defaults describe the rows in this 
     assert.deepEqual(list.rows.map((r: Answer) => r.request_id).sort((a: number, b: number) => a-b), requests[status]);
     for (const r of list.rows) {
       assert.equal(r.item_line, PAGE.usedItem(SHOUT, r.request_id));
-      assert.deepEqual([r.channel_id, r.tag, r.can_done, r.done_line], [IDS.spam, status === "open" ? PAGE.open : PAGE.done, status === "open", status === "open" ? undefined : PAGE.doneBy("Ada")]);
+      assert.deepEqual([r.channel_id, r.tag, r.can_done, r.done_line], [IDS.spam, undefined, status === "open", status === "open" ? undefined : PAGE.doneBy("Ada")]);
       assert.ok(r.message_id);
     }
   }
@@ -349,8 +372,13 @@ test("Cy sees only Cy's wallet and history, and only an item holder sees its mes
   assert.deepEqual(history, await read(rig, "records", { view: "history", member: cy.id, limit: 50 }));
   const adas = await read(rig, "lists", { view: "history", limit: 25 });
   const words = adas.rows.map((r: Answer) => r.line);
-  for (const line of ['Got 🪙 75 from trivia. "Quiz night"', 'Sent 🪙 30 to Bo. "For the poster"', 'Got 🪙 50 from Cy. "Thanks for hosting"',
-    'Staff (Ada) gave 🪙 16,000. "Welcome, Ada"', "Bought 🎖️ Medal for 🪙 5,000.", "Used Shout-out."]) assert.ok(words.includes(line), line);
+  // Each line leaves its amount to its tag (delta_line), so it isn't said twice.
+  for (const [line, delta] of [['Prize from trivia. "Quiz night"', "+" + coins(75)], ['Gift to Bo. "For the poster"', "−" + coins(30)],
+    ['Gift from Cy. "Thanks for hosting"', "+" + coins(50)], ['Staff (Ada) gave coins. "Welcome, Ada"', "+" + coins(16_000)],
+    ["Bought 🎖️ Medal.", "−" + coins(5000)], ["Used Shout-out.", undefined]] as const) {
+    assert.ok(adas.rows.some((r: Answer) => r.line === line && r.delta_line === delta), line);
+  }
+  assert.ok(words.every((line: string) => !line.includes("🪙")), words.join(" | "));
 });
 
 test("a server emoji makes amounts read as 1,250 tacos", options, async () => {
@@ -359,10 +387,10 @@ test("a server emoji makes amounts read as 1,250 tacos", options, async () => {
     await seed(rig);
     for (const [short, args] of [["settings", { currencyName: "tacos", currencyEmoji: "<:taco:400000000000000099>", was: {} }],
       ["change", { what: "set", member: cy.id, amount: 1250 }]] as const) answer(rig, "methods", short, await rig.page("method", `economy_${short}`, args));
-    assert.equal((await read(rig, "me", {}, { user: cy, rights: "member" })).balance_line, "1,250 tacos");
+    assert.equal((await read(rig, "me", {}, { user: cy, rights: "member" })).balance_line, "1,250\u00a0tacos");
     const shop = await read(rig, "lists", { view: "shop", limit: 25 }, { user: cy, rights: "member" });
-    assert.equal(shop.rows.find((r: Answer) => r.name === SHOUT).buy_line, PAGE.afterBuy("1,150 tacos"));
-    assert.equal((await read(rig, "records", { view: "members", q: cy.id })).rows[0].balance_line, "1,250 tacos");
+    assert.equal(shop.rows.find((r: Answer) => r.name === SHOUT).buy_line, PAGE.afterBuy("1,150\u00a0tacos"));
+    assert.equal((await read(rig, "records", { view: "members", q: cy.id })).rows[0].balance_line, "1,250\u00a0tacos");
     await read(rig, "overview", { view: "server" });
   } finally { rig.close(); }
 });

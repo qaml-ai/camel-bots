@@ -83,11 +83,18 @@ export function dayStart(day: number, zone: string): number {
   return zonedTime({ year: d.getUTCFullYear(), month: d.getUTCMonth() + 1, day: d.getUTCDate(), hour: 0, minute: 0 }, zone);
 }
 
-/** A wait in words: "3 days", "12 hours", "30 minutes". */
+/**
+ * A wait in words: "7 days", "12 hours", "30 minutes", "30 seconds". Each unit is rounded first and becomes the next
+ * when it reaches it (59.6 minutes is "1 hour", never "60 minutes"); from 2 days on, and on a whole day, it is days.
+ */
 export function inWords(ms: number): string {
-  if (ms >= DAY && ms % DAY === 0) return plural(ms / DAY, "day");
-  if (ms >= 3_600_000) return plural(Math.round(ms / 3_600_000), "hour");
-  return plural(Math.max(1, Math.round(ms / 60_000)), "minute");
+  const seconds = Math.max(1, Math.round(ms / 1000));
+  if (seconds < 60) return plural(seconds, "second");
+  const minutes = Math.round(ms / 60_000);
+  if (minutes < 60) return plural(minutes, "minute");
+  const hours = Math.round(ms / 3_600_000);
+  if (hours < 48 && !(ms % DAY === 0)) return plural(hours, "hour");
+  return plural(Math.round(ms / DAY), "day");
 }
 
 /** A whole number from `low` to `high`. */

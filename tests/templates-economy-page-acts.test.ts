@@ -157,7 +157,7 @@ test("every staff coin change and its Undo match the command, its log post and t
       const overview = answer(page, "data", "overview", await page.page("data", "economy_overview", { view: "member", member: who }));
       const undone = await method(page, "change", { what: "undo", member: who, undo: overview.undo_id });
       const clicked = ok(await card.click(button(d, "economy:undo:")));
-      assert.equal(done(undone), PAGE.undone("Cy", "🪙 6,250"));
+      assert.equal(done(undone), PAGE.undone("Cy", "🪙\u00a06,250"));
       assert.deepEqual(effects(undone), effects(clicked));
       assert.deepEqual(twinState(page), twinState(card));
     }
@@ -190,7 +190,7 @@ test("the shop forms, jobs, role pay and both boost buttons store what the staff
     () => click("mj:new", { modal: "economy-job", fields: { name: "Postmaster", min: "20", max: "40", lines }, selected: { role: [IDS.roleC] } }), PAGE.jobSaved("Postmaster"));
   const job = Number(page.query("select id from economy_jobs where name='Postmaster'")[0]!.id);
   await pair("staff", { what: "delete_job", job }, () => click("mj:pick", { values: [String(job)], modal: "economy-job", fields: { name: "none" } }), PAGE.jobDeleted("Postmaster"));
-  await pair("staff", { what: "pay", economy_role: IDS.roleC, coins: 50 }, () => click(`mp:amount:${IDS.roleC}`, { values: ["50"] }), PAGE.paySaved("@Gold", "🪙 50"));
+  await pair("staff", { what: "pay", economy_role: IDS.roleC, coins: 50 }, () => click(`mp:amount:${IDS.roleC}`, { values: ["50"] }), PAGE.paySaved("@Gold", "🪙\u00a050"));
   await pair("staff", { what: "unpay", pay: IDS.roleC }, () => click(`mp:amount:${IDS.roleC}`, { values: ["0"] }), PAGE.payRemoved("@Gold"));
   const before = Date.now();
   await pair("staff", { what: "boost", times: 3, length: DAY }, () => click("m:bl:3", { values: [String(DAY)] }), PAGE.boostStarted(3, "1 day"));
@@ -199,7 +199,10 @@ test("the shop forms, jobs, role pay and both boost buttons store what the staff
     assert.equal(settings.boostX, 3);
     assert.ok(settings.boostUntil >= before + DAY && settings.boostUntil <= Date.now() + DAY);
   }
+  const boostLine = async () => answer(page, "data", "overview", await page.page("data", "economy_overview", {})).boost_line;
+  assert.equal(await boostLine(), undefined);
   await pair("staff", { what: "end_boost" }, () => click("m:unboost"), PAGE.boostEnded);
+  assert.equal(await boostLine(), PAGE.boostOff);
 });
 
 const REAL_MONEY = "This shop is for things in this server, like roles and perks. Coins can't buy things that cost real money, such as Nitro, gift cards, Robux or crypto. To give those away, use a giveaway.";
@@ -227,7 +230,7 @@ test("a buy rechecks the confirm, wallet and stock before it looks up any roles"
   const offered = answer(rig, "data", "lists", await rig.pageAs("member", "data", "economy_lists", { view: "shop", limit: 25 }));
   const quote = offered.rows.find((r: { item_id: number }) => r.item_id === items[VIP]).price;
   rig.exec("update economy_items set price=310 where guild_id=? and id=?", A, items[VIP]!);
-  await buy(items[VIP]!, quote, PAGE.priceChanged("🪙 310"));
+  await buy(items[VIP]!, quote, PAGE.priceChanged("🪙\u00a0310"));
   rig.exec("update economy_items set price=300 where guild_id=? and id=?", A, items[VIP]!);
   rig.exec("update economy_items set deleted=1 where id=?", items.Ribbon!);
   await buy(items.Ribbon!, 25, PAGE.itemGone);
@@ -238,7 +241,7 @@ test("a buy rechecks the confirm, wallet and stock before it looks up any roles"
   await method(rig, "item", { what: "buy", item: items.Gold, price: 650 }, "manager");
   await buy(items.Gold!, 650, PAGE.soldOut);
   await buy(items[MEDAL]!, 5000, PAGE.why.have, "owner");
-  await buy(items[TROPHY]!, 25000, PAGE.notEnough("🪙 6,225"));
+  await buy(items[TROPHY]!, 25000, PAGE.notEnough("🪙\u00a06,225"));
   timedOut.add(cy.id);
   try { await buy(items[VIP]!, 300, PAGE.timedOut); } finally { timedOut.delete(cy.id); }
 });
@@ -458,31 +461,20 @@ test("the settings forms check the money and ranges, save a toggle and clear an 
   assert.equal(wallet.casino, undefined);
 });
 
-// A picked channel is this server's and of the setting's kind (core.checkSettingIn), even sent without the web picker
-// (templates-economy-page.test.ts, "the web picker …", checks it there first).
-const LOG_TAKES = "Log channel takes a channel of this server that the bot can see (text), or none.";
-const NO_COINS_TAKES = "No-coin channels takes up to 25 channels of this server that the bot can see.";
-for (const [where, args, words] of [
-  ["the log channel refuses a channel of guild B", { economy_logChannel: IDS.otherGeneral }, LOG_TAKES],
-  ["the log channel refuses a voice channel", { economy_logChannel: IDS.lounge }, LOG_TAKES],
-  ["the channels form refuses guild B's channel beside one of this server's", { form: "channels", economy_logChannel: IDS.levels, economy_requestChannel: IDS.otherGeneral },
-    "Request channel takes a channel of this server that the bot can see (text), or none."],
-  ["the no-coin channels refuse a channel of guild B among this server's", { economy_noCoinChannels: [IDS.general, IDS.otherGeneral] }, NO_COINS_TAKES],
-] as const) test(`${where}, and nothing is saved`, options, async () => {
+// Every channel setting comes from a picker Field, which the page API checks on every call before the method runs
+// (templates-economy-page.test.ts, "the web picker …"). So the method checks only the value's shape (core.checkSetting)
+// and asks Discord nothing of its own.
+test("a picked channel saves, and one left empty is cleared, with no Discord read of the method's own", options, async () => {
   const { rig } = await start();
-  const run = await refuses(rig, "settings", { ...args, was: {} }, words);
-  assert.ok(run.calls.filter(c => c.method === "listChannels").length <= 2, run.calls.map(c => c.method).join(", "));
-});
-
-test("a channel of this server saves after one read of the server's channels, and one left empty is cleared with no read of its own", options, async () => {
-  const { rig } = await start();
-  // After camel's own read of the presser's permissions (memberPermissions, the gate's).
+  // Only camel's own read of the presser's permissions (memberPermissions, the gate's).
   const saved = await method(rig, "settings", { economy_logChannel: IDS.general, was: await loaded(rig) });
-  assert.deepEqual(saved.calls.map(c => c.method), ["memberPermissions", "listChannels"]);
+  assert.deepEqual(saved.calls.map(c => c.method), ["memberPermissions"]);
   const cleared = await method(rig, "settings", { form: "channels", economy_requestChannel: IDS.general, was: await loaded(rig) });
-  assert.deepEqual(cleared.calls.map(c => c.method), ["memberPermissions", "listChannels"]);
-  const stored = rig.query<{ value: string }>("select value from core_settings where guild = ? and module = 'economy'", A)[0]!;
-  assert.deepEqual([JSON.parse(stored.value).logChannel, JSON.parse(stored.value).requestChannel], [null, IDS.general]);
+  assert.deepEqual(cleared.calls.map(c => c.method), ["memberPermissions"]);
+  const channels = await method(rig, "settings", { economy_noCoinChannels: [IDS.general, IDS.spam], economy_casinoChannels: [IDS.general], was: await loaded(rig) });
+  assert.deepEqual(channels.calls.map(c => c.method), ["memberPermissions"]);
+  const now = stored(rig);
+  assert.deepEqual([now.logChannel, now.requestChannel, now.noCoinChannels, now.casinoChannels], [null, IDS.general, [IDS.general, IDS.spam], [IDS.general]]);
 });
 
 test("a settings form left open in another tab saves only what was changed in it", options, async () => {

@@ -78,7 +78,7 @@ for (const storage of ["bot", "server"] as const) describe(`economy page permiss
         const history = await readAs(rig, who, ["lists", { view: "history", limit: 25 }]);
         const ids = rig.query("select id from economy_log where guild_id=? and user_id=? order by id desc", A, user.id);
         assert.deepEqual(history.rows.map((r: { id: string }) => r.id), ids.map(r => String(r.id)));
-        assert.equal(wallet.balance_line, who === "staff" ? "🪙 0" : "🪙 6,250");
+        assert.equal(wallet.balance_line, who === "staff" ? "🪙\u00a00" : "🪙\u00a06,250");
         if (who === "staff") await actAs(rig, "owner", ["change", { what: "give", member: user.id, amount: 100 }]);
         const before = stateOfAda(rig);
         for (const call of methods(s).filter(([short]) => short === "item")) {
@@ -158,7 +158,7 @@ for (const storage of ["bot", "server"] as const) describe(`economy page permiss
     const other = "otherServer", B = IDS.guildB;
     ok(await rig.command("coins richest", {}, { guild: B, channel: IDS.otherGeneral }));
     const before = state(rig);
-    assert.equal((await readAs(rig, other, ["me", {}])).balance_line, "🪙 0");
+    assert.equal((await readAs(rig, other, ["me", {}])).balance_line, "🪙\u00a00");
     assert.equal((await readAs(rig, other, ["overview", {}])).open_requests, 0);
     for (const [short, args] of reads(s).filter(([short, args]) => short === "lists" || short === "records" && !["item", "job"].includes(String(args.view)))) {
       assert.deepEqual(await readAs(rig, other, [short, args]), { rows: [], total: 0 });
@@ -190,7 +190,7 @@ for (const storage of ["bot", "server"] as const) describe(`economy page permiss
     for (const member of [cy.id, "310000000000099999"]) {
       rig.inServer.set(`${B}:${member}`, null);
       const wallet = await readAs(rig, "otherServer", ["overview", { view: "member", member }]);
-      assert.deepEqual([wallet.balance_line, wallet.place_line, wallet.items_line], ["🪙 0", PAGE.notOnBoard, undefined]);
+      assert.deepEqual([wallet.balance_line, wallet.place_line, wallet.items_list], ["🪙\u00a00", PAGE.notOnBoard, undefined]);
       const history = await readAs(rig, "otherServer", ["records", { view: "history", member }]);
       assert.deepEqual(history, { rows: [], total: 0 });
       // As /coins change does for someone who left: their coins in this server alone.
