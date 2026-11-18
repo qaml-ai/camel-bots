@@ -59,22 +59,24 @@ function aiFor(n: number, p: number, priorAnswerAt: number): Notes {
  * The busy server (`last` 40). With a smaller `last`, only the first applications: kato accepted with their role
  * refused (newest, so History opens it first), mika denied and, from 3, one waiting with a vote and a note.
  */
-export async function seedApplications(rig: TemplateRig, last = 40) {
+export async function seedApplications(rig: TemplateRig, last = 40, staffOnly = false) {
   const { panel, review } = await postServer(rig);
   rig.roles.set(bo.id, new Set([MODERATOR]));
   rig.roles.set(cy.id, new Set([MODERATOR, MEMBER]));
   setModule(rig, "applications", { reviewChannel: review, reviewerRoles: [MODERATOR], announceChannel: IDS.levels, keepAnswers: 7 * DAY });
   rig.exec("update applications_positions set give_roles = ?, take_roles = ?, custom = ?, based_on = ? where guild_id = ? and id = 'staff'",
     JSON.stringify([MODERATOR]), JSON.stringify([MEMBER]), JSON.stringify(staff), contentHash(PRESETS.staff!), G);
-  for (let i = 1; i < presets.length; i++) {
+  for (let i = 1; i < (staffOnly ? 1 : presets.length); i++) {
     const p = PRESETS[presets[i]!]!;
     rig.exec("insert into applications_positions (guild_id,id,open,sort,custom,min_account_days,reviewer_roles,review_channel) values (?,?,?,?,?,?,?,?)",
       G, ids[i]!, 1, i, JSON.stringify(contentOf(p)), p.minAccountDays, JSON.stringify(i === 2 ? [MEMBER] : []), i === 2 ? IDS.spam : null);
   }
   // Closing the last position on the builder refreshes the posted panel with all four positions.
-  const builder = await rig.command("apply positions");
-  ok(builder);
-  ok(await rig.click("applications:toggle:p-partnership", { messageId: rig.lastMessageId(builder) }));
+  if (!staffOnly) {
+    const builder = await rig.command("apply positions");
+    ok(builder);
+    ok(await rig.click("applications:toggle:p-partnership", { messageId: rig.lastMessageId(builder) }));
+  }
   ok(await rig.click("applications:pings", { user: bo }));
   const users: Record<string, string> = { [IDS.ada]: "Ada", [bo.id]: "Bo", [cy.id]: "Cy" };
   const now = Date.now(), hour = DAY / 24;
@@ -187,10 +189,11 @@ export async function seedApplications(rig: TemplateRig, last = 40) {
 export default { module: "applications", seed: rig => seedApplications(rig), search: ["kato", "#26"] } satisfies ReplaySeed;
 
 /**
- * A quiet day (`applications-quiet`): nothing waits, so History's first row (kato, accepted, the role refused) opens
- * the window whose confirms are pictured: Reopen, and Give the role again.
+ * A quiet day (`applications-quiet`) on a server with only Staff: nothing waits, so History's first row (kato,
+ * accepted, the role refused) opens the window whose confirms are pictured: Reopen. (With one position Waiting draws no
+ * By position table, which the pictures would otherwise take for the empty queue.)
  */
-export const quiet = { module: "applications", seed: rig => seedApplications(rig, 2) } satisfies ReplaySeed;
+export const quiet = { module: "applications", seed: rig => seedApplications(rig, 2, true) } satisfies ReplaySeed;
 
 /**
  * A manager who isn't a reviewer (`applications-manager`): Bo, with Manage Server and no Moderator role any more, reads

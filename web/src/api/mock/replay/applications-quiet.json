@@ -1,6 +1,6 @@
 {
   "module": "applications",
-  "recordedAt": 1795044132733,
+  "recordedAt": 1795045635321,
   "tree": {
     "v": 1,
     "kit": 4,
@@ -4977,7 +4977,7 @@
   "server": {
     "channels": [
       {
-        "id": "1572753822422100755",
+        "id": "1572760125655344421",
         "name": "staff-applications",
         "kind": "text",
         "category": null
@@ -5311,27 +5311,9 @@
             "waiting": 0,
             "accepted": 1,
             "decide_ms": 7200000
-          },
-          {
-            "id": "p-helper",
-            "title": "🙋 Helper",
-            "waiting": 0,
-            "accepted": 0
-          },
-          {
-            "id": "p-event-host",
-            "title": "🎉 Event host",
-            "waiting": 0,
-            "accepted": 0
-          },
-          {
-            "id": "p-partnership",
-            "title": "🤝 Partnership",
-            "waiting": 0,
-            "accepted": 0
           }
         ],
-        "many_positions": true,
+        "many_positions": false,
         "pinged": true,
         "ping_hint": "The bot pings you by name for each new application you can review, and for its reminder. Only the first 10 people who turned it on are pinged.",
         "no_cards": 0,
@@ -5340,7 +5322,7 @@
           {
             "id": "roles",
             "text": "The bot couldn't give a role to kato when it accepted them. Move the bot's role above it in Server Settings, then open their application in History and press Give the role again.",
-            "at": 1795044132269
+            "at": 1795045634929
           }
         ]
       }
@@ -5365,18 +5347,6 @@
           {
             "label": "🛡️ Staff",
             "value": "staff"
-          },
-          {
-            "label": "🙋 Helper",
-            "value": "p-helper"
-          },
-          {
-            "label": "🎉 Event host",
-            "value": "p-event-host"
-          },
-          {
-            "label": "🤝 Partnership",
-            "value": "p-partnership"
           }
         ]
       }
@@ -5398,7 +5368,7 @@
             "user_id": "310000000000000001",
             "name": "kato",
             "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
-            "sent_at": 1795035131733,
+            "sent_at": 1795036634460,
             "position": "🛡️ Staff",
             "tag": "Accepted",
             "tone": "success",
@@ -5411,7 +5381,7 @@
             "user_id": "310000000000000002",
             "name": "mika",
             "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
-            "sent_at": 1792709531733,
+            "sent_at": 1792711034460,
             "position": "🛡️ Staff",
             "tag": "Denied",
             "tone": "danger",
@@ -5428,18 +5398,6 @@
           {
             "label": "🛡️ Staff",
             "value": "staff"
-          },
-          {
-            "label": "🙋 Helper",
-            "value": "p-helper"
-          },
-          {
-            "label": "🎉 Event host",
-            "value": "p-event-host"
-          },
-          {
-            "label": "🤝 Partnership",
-            "value": "p-partnership"
           }
         ]
       }
@@ -5455,30 +5413,6 @@
             "title": "🛡️ Staff",
             "open": true,
             "facts_line": "8 questions, gives Moderator",
-            "who_line": "Needs an account at least 7 days old"
-          },
-          {
-            "id": "p-helper",
-            "name": "Helper",
-            "title": "🙋 Helper",
-            "open": true,
-            "facts_line": "6 questions, gives no role",
-            "who_line": "Needs an account at least 7 days old"
-          },
-          {
-            "id": "p-event-host",
-            "name": "Event host",
-            "title": "🎉 Event host",
-            "open": true,
-            "facts_line": "5 questions, gives no role",
-            "who_line": "Needs an account at least 7 days old"
-          },
-          {
-            "id": "p-partnership",
-            "name": "Partnership",
-            "title": "🤝 Partnership",
-            "open": false,
-            "facts_line": "6 questions, gives no role",
             "who_line": "Needs an account at least 7 days old"
           }
         ],
@@ -5514,7 +5448,7 @@
         ],
         "full": false,
         "settings": {
-          "reviewChannel": "1572753822422100755",
+          "reviewChannel": "1572760125655344421",
           "reviewerRoles": [
             "100000000000000011"
           ],
@@ -5532,7 +5466,7 @@
         },
         "general_line": "Staff roles and the time zone are on the General page of /settings in Discord.",
         "panel_channel": "200000000000000001",
-        "panel_message": "1572753822406391214"
+        "panel_message": "1572760125636388400"
       }
     },
     {
@@ -5566,37 +5500,6 @@
                     "customId": "applications:apply:staff",
                     "label": "Apply",
                     "style": "primary"
-                  }
-                },
-                {
-                  "type": "section",
-                  "text": "**🙋 Helper**\nHelp new members find their way.\n-# 6 questions",
-                  "accessory": {
-                    "type": "button",
-                    "customId": "applications:apply:p-helper",
-                    "label": "Apply",
-                    "style": "primary"
-                  }
-                },
-                {
-                  "type": "section",
-                  "text": "**🎉 Event host**\nPlan and run events for the server.\n-# 5 questions",
-                  "accessory": {
-                    "type": "button",
-                    "customId": "applications:apply:p-event-host",
-                    "label": "Apply",
-                    "style": "primary"
-                  }
-                },
-                {
-                  "type": "section",
-                  "text": "**🤝 Partnership**\nPartner your server with ours.\n-# 6 questions",
-                  "accessory": {
-                    "type": "button",
-                    "customId": "applications:closed:p-partnership",
-                    "label": "Closed",
-                    "style": "secondary",
-                    "disabled": true
                   }
                 },
                 {
@@ -5644,18 +5547,6 @@
           {
             "label": "🛡️ Staff",
             "value": "staff"
-          },
-          {
-            "label": "🙋 Helper",
-            "value": "p-helper"
-          },
-          {
-            "label": "🎉 Event host",
-            "value": "p-event-host"
-          },
-          {
-            "label": "🤝 Partnership",
-            "value": "p-partnership"
           }
         ]
       }
@@ -5681,129 +5572,6 @@
           {
             "label": "🛡️ Staff",
             "value": "staff"
-          },
-          {
-            "label": "🙋 Helper",
-            "value": "p-helper"
-          },
-          {
-            "label": "🎉 Event host",
-            "value": "p-event-host"
-          },
-          {
-            "label": "🤝 Partnership",
-            "value": "p-partnership"
-          }
-        ]
-      }
-    },
-    {
-      "name": "applications_list",
-      "args": {
-        "limit": 10,
-        "order": "oldest",
-        "page": 1,
-        "position": "p-helper",
-        "show": "open",
-        "view": "waiting"
-      },
-      "value": {
-        "rows": [],
-        "total": 0,
-        "positions": [
-          {
-            "label": "All positions",
-            "value": "all"
-          },
-          {
-            "label": "🛡️ Staff",
-            "value": "staff"
-          },
-          {
-            "label": "🙋 Helper",
-            "value": "p-helper"
-          },
-          {
-            "label": "🎉 Event host",
-            "value": "p-event-host"
-          },
-          {
-            "label": "🤝 Partnership",
-            "value": "p-partnership"
-          }
-        ]
-      }
-    },
-    {
-      "name": "applications_list",
-      "args": {
-        "limit": 10,
-        "order": "oldest",
-        "page": 1,
-        "position": "p-event-host",
-        "show": "open",
-        "view": "waiting"
-      },
-      "value": {
-        "rows": [],
-        "total": 0,
-        "positions": [
-          {
-            "label": "All positions",
-            "value": "all"
-          },
-          {
-            "label": "🛡️ Staff",
-            "value": "staff"
-          },
-          {
-            "label": "🙋 Helper",
-            "value": "p-helper"
-          },
-          {
-            "label": "🎉 Event host",
-            "value": "p-event-host"
-          },
-          {
-            "label": "🤝 Partnership",
-            "value": "p-partnership"
-          }
-        ]
-      }
-    },
-    {
-      "name": "applications_list",
-      "args": {
-        "limit": 10,
-        "order": "oldest",
-        "page": 1,
-        "position": "p-partnership",
-        "show": "open",
-        "view": "waiting"
-      },
-      "value": {
-        "rows": [],
-        "total": 0,
-        "positions": [
-          {
-            "label": "All positions",
-            "value": "all"
-          },
-          {
-            "label": "🛡️ Staff",
-            "value": "staff"
-          },
-          {
-            "label": "🙋 Helper",
-            "value": "p-helper"
-          },
-          {
-            "label": "🎉 Event host",
-            "value": "p-event-host"
-          },
-          {
-            "label": "🤝 Partnership",
-            "value": "p-partnership"
           }
         ]
       }
@@ -5828,18 +5596,6 @@
           {
             "label": "🛡️ Staff",
             "value": "staff"
-          },
-          {
-            "label": "🙋 Helper",
-            "value": "p-helper"
-          },
-          {
-            "label": "🎉 Event host",
-            "value": "p-event-host"
-          },
-          {
-            "label": "🤝 Partnership",
-            "value": "p-partnership"
           }
         ]
       }
@@ -5864,18 +5620,6 @@
           {
             "label": "🛡️ Staff",
             "value": "staff"
-          },
-          {
-            "label": "🙋 Helper",
-            "value": "p-helper"
-          },
-          {
-            "label": "🎉 Event host",
-            "value": "p-event-host"
-          },
-          {
-            "label": "🤝 Partnership",
-            "value": "p-partnership"
           }
         ]
       }
@@ -5900,18 +5644,6 @@
           {
             "label": "🛡️ Staff",
             "value": "staff"
-          },
-          {
-            "label": "🙋 Helper",
-            "value": "p-helper"
-          },
-          {
-            "label": "🎉 Event host",
-            "value": "p-event-host"
-          },
-          {
-            "label": "🤝 Partnership",
-            "value": "p-partnership"
           }
         ]
       }
@@ -5936,18 +5668,6 @@
           {
             "label": "🛡️ Staff",
             "value": "staff"
-          },
-          {
-            "label": "🙋 Helper",
-            "value": "p-helper"
-          },
-          {
-            "label": "🎉 Event host",
-            "value": "p-event-host"
-          },
-          {
-            "label": "🤝 Partnership",
-            "value": "p-partnership"
           }
         ]
       }
@@ -5969,7 +5689,7 @@
             "user_id": "310000000000000001",
             "name": "kato",
             "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
-            "sent_at": 1795035131733,
+            "sent_at": 1795036634460,
             "position": "🛡️ Staff",
             "tag": "Accepted",
             "tone": "success",
@@ -5986,18 +5706,6 @@
           {
             "label": "🛡️ Staff",
             "value": "staff"
-          },
-          {
-            "label": "🙋 Helper",
-            "value": "p-helper"
-          },
-          {
-            "label": "🎉 Event host",
-            "value": "p-event-host"
-          },
-          {
-            "label": "🤝 Partnership",
-            "value": "p-partnership"
           }
         ]
       }
@@ -6019,7 +5727,7 @@
             "user_id": "310000000000000002",
             "name": "mika",
             "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
-            "sent_at": 1792709531733,
+            "sent_at": 1792711034460,
             "position": "🛡️ Staff",
             "tag": "Denied",
             "tone": "danger",
@@ -6036,18 +5744,6 @@
           {
             "label": "🛡️ Staff",
             "value": "staff"
-          },
-          {
-            "label": "🙋 Helper",
-            "value": "p-helper"
-          },
-          {
-            "label": "🎉 Event host",
-            "value": "p-event-host"
-          },
-          {
-            "label": "🤝 Partnership",
-            "value": "p-partnership"
           }
         ]
       }
@@ -6072,18 +5768,6 @@
           {
             "label": "🛡️ Staff",
             "value": "staff"
-          },
-          {
-            "label": "🙋 Helper",
-            "value": "p-helper"
-          },
-          {
-            "label": "🎉 Event host",
-            "value": "p-event-host"
-          },
-          {
-            "label": "🤝 Partnership",
-            "value": "p-partnership"
           }
         ]
       }
@@ -6106,7 +5790,7 @@
             "user_id": "310000000000000001",
             "name": "kato",
             "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
-            "sent_at": 1795035131733,
+            "sent_at": 1795036634460,
             "position": "🛡️ Staff",
             "tag": "Accepted",
             "tone": "success",
@@ -6119,7 +5803,7 @@
             "user_id": "310000000000000002",
             "name": "mika",
             "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
-            "sent_at": 1792709531733,
+            "sent_at": 1792711034460,
             "position": "🛡️ Staff",
             "tag": "Denied",
             "tone": "danger",
@@ -6136,18 +5820,6 @@
           {
             "label": "🛡️ Staff",
             "value": "staff"
-          },
-          {
-            "label": "🙋 Helper",
-            "value": "p-helper"
-          },
-          {
-            "label": "🎉 Event host",
-            "value": "p-event-host"
-          },
-          {
-            "label": "🤝 Partnership",
-            "value": "p-partnership"
           }
         ]
       }
@@ -6170,7 +5842,7 @@
             "user_id": "310000000000000001",
             "name": "kato",
             "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
-            "sent_at": 1795035131733,
+            "sent_at": 1795036634460,
             "position": "🛡️ Staff",
             "tag": "Accepted",
             "tone": "success",
@@ -6183,7 +5855,7 @@
             "user_id": "310000000000000002",
             "name": "mika",
             "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
-            "sent_at": 1792709531733,
+            "sent_at": 1792711034460,
             "position": "🛡️ Staff",
             "tag": "Denied",
             "tone": "danger",
@@ -6200,129 +5872,6 @@
           {
             "label": "🛡️ Staff",
             "value": "staff"
-          },
-          {
-            "label": "🙋 Helper",
-            "value": "p-helper"
-          },
-          {
-            "label": "🎉 Event host",
-            "value": "p-event-host"
-          },
-          {
-            "label": "🤝 Partnership",
-            "value": "p-partnership"
-          }
-        ]
-      }
-    },
-    {
-      "name": "applications_list",
-      "args": {
-        "limit": 10,
-        "outcome": "all",
-        "page": 1,
-        "position": "p-helper",
-        "view": "history",
-        "when": "all"
-      },
-      "value": {
-        "rows": [],
-        "total": 0,
-        "positions": [
-          {
-            "label": "All positions",
-            "value": "all"
-          },
-          {
-            "label": "🛡️ Staff",
-            "value": "staff"
-          },
-          {
-            "label": "🙋 Helper",
-            "value": "p-helper"
-          },
-          {
-            "label": "🎉 Event host",
-            "value": "p-event-host"
-          },
-          {
-            "label": "🤝 Partnership",
-            "value": "p-partnership"
-          }
-        ]
-      }
-    },
-    {
-      "name": "applications_list",
-      "args": {
-        "limit": 10,
-        "outcome": "all",
-        "page": 1,
-        "position": "p-event-host",
-        "view": "history",
-        "when": "all"
-      },
-      "value": {
-        "rows": [],
-        "total": 0,
-        "positions": [
-          {
-            "label": "All positions",
-            "value": "all"
-          },
-          {
-            "label": "🛡️ Staff",
-            "value": "staff"
-          },
-          {
-            "label": "🙋 Helper",
-            "value": "p-helper"
-          },
-          {
-            "label": "🎉 Event host",
-            "value": "p-event-host"
-          },
-          {
-            "label": "🤝 Partnership",
-            "value": "p-partnership"
-          }
-        ]
-      }
-    },
-    {
-      "name": "applications_list",
-      "args": {
-        "limit": 10,
-        "outcome": "all",
-        "page": 1,
-        "position": "p-partnership",
-        "view": "history",
-        "when": "all"
-      },
-      "value": {
-        "rows": [],
-        "total": 0,
-        "positions": [
-          {
-            "label": "All positions",
-            "value": "all"
-          },
-          {
-            "label": "🛡️ Staff",
-            "value": "staff"
-          },
-          {
-            "label": "🙋 Helper",
-            "value": "p-helper"
-          },
-          {
-            "label": "🎉 Event host",
-            "value": "p-event-host"
-          },
-          {
-            "label": "🤝 Partnership",
-            "value": "p-partnership"
           }
         ]
       }
@@ -6344,7 +5893,7 @@
             "user_id": "310000000000000001",
             "name": "kato",
             "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
-            "sent_at": 1795035131733,
+            "sent_at": 1795036634460,
             "position": "🛡️ Staff",
             "tag": "Accepted",
             "tone": "success",
@@ -6357,7 +5906,7 @@
             "user_id": "310000000000000002",
             "name": "mika",
             "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
-            "sent_at": 1792709531733,
+            "sent_at": 1792711034460,
             "position": "🛡️ Staff",
             "tag": "Denied",
             "tone": "danger",
@@ -6374,18 +5923,6 @@
           {
             "label": "🛡️ Staff",
             "value": "staff"
-          },
-          {
-            "label": "🙋 Helper",
-            "value": "p-helper"
-          },
-          {
-            "label": "🎉 Event host",
-            "value": "p-event-host"
-          },
-          {
-            "label": "🤝 Partnership",
-            "value": "p-partnership"
           }
         ]
       }
@@ -6407,7 +5944,7 @@
             "user_id": "310000000000000001",
             "name": "kato",
             "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
-            "sent_at": 1795035131733,
+            "sent_at": 1795036634460,
             "position": "🛡️ Staff",
             "tag": "Accepted",
             "tone": "success",
@@ -6420,7 +5957,7 @@
             "user_id": "310000000000000002",
             "name": "mika",
             "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
-            "sent_at": 1792709531733,
+            "sent_at": 1792711034460,
             "position": "🛡️ Staff",
             "tag": "Denied",
             "tone": "danger",
@@ -6437,18 +5974,6 @@
           {
             "label": "🛡️ Staff",
             "value": "staff"
-          },
-          {
-            "label": "🙋 Helper",
-            "value": "p-helper"
-          },
-          {
-            "label": "🎉 Event host",
-            "value": "p-event-host"
-          },
-          {
-            "label": "🤝 Partnership",
-            "value": "p-partnership"
           }
         ]
       }
@@ -6470,7 +5995,7 @@
             "user_id": "310000000000000001",
             "name": "kato",
             "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
-            "sent_at": 1795035131733,
+            "sent_at": 1795036634460,
             "position": "🛡️ Staff",
             "tag": "Accepted",
             "tone": "success",
@@ -6483,7 +6008,7 @@
             "user_id": "310000000000000002",
             "name": "mika",
             "avatar": "https://cdn.discordapp.com/embed/avatars/3.png",
-            "sent_at": 1792709531733,
+            "sent_at": 1792711034460,
             "position": "🛡️ Staff",
             "tag": "Denied",
             "tone": "danger",
@@ -6500,18 +6025,6 @@
           {
             "label": "🛡️ Staff",
             "value": "staff"
-          },
-          {
-            "label": "🙋 Helper",
-            "value": "p-helper"
-          },
-          {
-            "label": "🎉 Event host",
-            "value": "p-event-host"
-          },
-          {
-            "label": "🤝 Partnership",
-            "value": "p-partnership"
           }
         ]
       }
@@ -6569,9 +6082,9 @@
         "records_line": "The bot keeps 1 application from kato here.",
         "votes_line": "1 for, 0 against.",
         "account_at": 1493980159521,
-        "joined_at": 1793739131733,
+        "joined_at": 1793740634460,
         "about_line": "First application here. Finished in 17 minutes.",
-        "sent_at": 1795035131733,
+        "sent_at": 1795036634460,
         "ai_line": "AI rates it 4 of 5.",
         "ai_summary": "They have helped at game nights for a season. They can cover the quiet hours on Thursdays.",
         "decided_line": "Accepted 1 hour ago.",
@@ -6579,9 +6092,9 @@
         "reason": "Thanks for helping at game night!",
         "problem_line": "Discord refused Moderator. Move the bot's role above it in Server Settings, then press Give the role again.",
         "reopen_line": "The welcome post is deleted. kato is told in their thread that staff are looking again.",
-        "thread_id": "1572753823060502181",
-        "review_channel": "1572753822422100755",
-        "review_message_id": "1572753824629760309",
+        "thread_id": "1572760125944561474",
+        "review_channel": "1572760125655344421",
+        "review_message_id": "1572760127337709511",
         "roles_label": "Give the role again",
         "forget_line": "kato's 1 application, with their answers, votes, notes, review cards and threads, all go."
       }
@@ -6660,7 +6173,7 @@
             "id": "1",
             "user_id": "@Cy",
             "text": "Ran the spring puzzle night with me. Calm with new players.",
-            "at": 1795038731733
+            "at": 1795040234460
           }
         ]
       }
@@ -6710,9 +6223,9 @@
         "again_default": "wait",
         "records_line": "The bot keeps 1 application from mika here.",
         "account_at": 1493980159521,
-        "joined_at": 1791413531733,
+        "joined_at": 1791415034460,
         "about_line": "First application here. Finished in 17 minutes.",
-        "sent_at": 1792709531733,
+        "sent_at": 1792711034460,
         "ai_line": "AI rates it 4 of 5. 3 answers to check.",
         "ai_summary": "They have helped at game nights for a season. They can cover the quiet hours on Thursdays.",
         "decided_line": "Denied 26 days ago.",
@@ -6720,9 +6233,9 @@
         "reason": "Our shifts overlap this month. Thanks for offering to help.",
         "again_line": "They can apply again whenever they like.",
         "reopen_line": "mika is told in their thread that staff are looking again.",
-        "thread_id": "1572753825345863172",
-        "review_channel": "1572753822422100755",
-        "review_message_id": "1572753826879849401",
+        "thread_id": "1572760127923383550",
+        "review_channel": "1572760125655344421",
+        "review_message_id": "1572760129228339445",
         "forget_line": "mika's 1 application, with their answers, votes, notes, review cards and threads, all go."
       }
     },
@@ -6907,271 +6420,6 @@
             "id": "q8",
             "position": "staff",
             "text": "Anything else you'd like us to know?",
-            "kind": "long",
-            "kind_line": "Long answer, optional",
-            "choices": [],
-            "required": false
-          }
-        ]
-      }
-    },
-    {
-      "name": "applications_setup",
-      "args": {
-        "position": "p-helper"
-      },
-      "value": {
-        "position": {
-          "name": "Helper",
-          "emoji": "🙋",
-          "description": "Help new members find their way.",
-          "criteria": "Friendly and patient with new people. Knows the server well. Says so when unsure and asks the staff. Active most weeks.",
-          "gives": [],
-          "takes": [],
-          "needs": [],
-          "reviewers": [],
-          "min_account": 7,
-          "min_member": 0,
-          "own": false,
-          "undo_label": "Use the bot's version",
-          "undo_line": "Its name, description, what staff look for and questions go back to the bot's version.",
-          "questions_full": false
-        },
-        "questions": [
-          {
-            "id": "q1",
-            "position": "p-helper",
-            "text": "Why do you want to be a helper?",
-            "kind": "long",
-            "kind_line": "Long answer",
-            "choices": [],
-            "required": true
-          },
-          {
-            "id": "q2",
-            "position": "p-helper",
-            "text": "A new member says they're lost and don't know where to start. What do you tell them?",
-            "kind": "long",
-            "kind_line": "Long answer",
-            "choices": [],
-            "required": true
-          },
-          {
-            "id": "q3",
-            "position": "p-helper",
-            "text": "Tell us about a question you'd be unsure how to answer. What would you do?",
-            "kind": "long",
-            "kind_line": "Long answer",
-            "choices": [],
-            "required": true
-          },
-          {
-            "id": "q4",
-            "position": "p-helper",
-            "text": "How many hours a week could you help?",
-            "kind": "one",
-            "kind_line": "Pick one",
-            "choices": [
-              "Less than 3",
-              "3 to 7",
-              "7 to 15",
-              "More than 15"
-            ],
-            "required": true,
-            "choices_line": "The choices are “Less than 3”, “3 to 7”, “7 to 15” and “More than 15”"
-          },
-          {
-            "id": "q5",
-            "position": "p-helper",
-            "text": "What's your time zone?",
-            "kind": "short",
-            "kind_line": "Short answer",
-            "choices": [],
-            "required": true,
-            "help": "For example UTC+2, or New York time."
-          },
-          {
-            "id": "q6",
-            "position": "p-helper",
-            "text": "Which languages do you speak?",
-            "kind": "many",
-            "kind_line": "Pick several",
-            "choices": [
-              "English",
-              "Spanish",
-              "Portuguese",
-              "French",
-              "German",
-              "Other"
-            ],
-            "required": true,
-            "choices_line": "The choices are “English”, “Spanish”, “Portuguese”, “French”, “German” and “Other”"
-          }
-        ]
-      }
-    },
-    {
-      "name": "applications_setup",
-      "args": {
-        "position": "p-event-host"
-      },
-      "value": {
-        "position": {
-          "name": "Event host",
-          "emoji": "🎉",
-          "description": "Plan and run events for the server.",
-          "criteria": "Creative, well-planned event ideas. Reliable about times. Keeps events friendly and fair.",
-          "gives": [],
-          "takes": [],
-          "needs": [],
-          "reviewers": [
-            "100000000000000012"
-          ],
-          "review_in": "200000000000000003",
-          "min_account": 7,
-          "min_member": 0,
-          "own": false,
-          "undo_label": "Use the bot's version",
-          "undo_line": "Its name, description, what staff look for and questions go back to the bot's version.",
-          "questions_full": false
-        },
-        "questions": [
-          {
-            "id": "q1",
-            "position": "p-event-host",
-            "text": "What kinds of events would you run?",
-            "kind": "long",
-            "kind_line": "Long answer",
-            "choices": [],
-            "required": true
-          },
-          {
-            "id": "q2",
-            "position": "p-event-host",
-            "text": "Tell us one event idea in detail. How would it work?",
-            "kind": "long",
-            "kind_line": "Long answer",
-            "choices": [],
-            "required": true
-          },
-          {
-            "id": "q3",
-            "position": "p-event-host",
-            "text": "Have you hosted events before? Tell us about them.",
-            "kind": "long",
-            "kind_line": "Long answer",
-            "choices": [],
-            "required": true,
-            "help": "No experience is fine."
-          },
-          {
-            "id": "q4",
-            "position": "p-event-host",
-            "text": "Which days are you usually free?",
-            "kind": "many",
-            "kind_line": "Pick several",
-            "choices": [
-              "Monday",
-              "Tuesday",
-              "Wednesday",
-              "Thursday",
-              "Friday",
-              "Saturday",
-              "Sunday"
-            ],
-            "required": true,
-            "choices_line": "The choices are “Monday”, “Tuesday”, “Wednesday”, “Thursday”, “Friday”, “Saturday” and “Sunday”"
-          },
-          {
-            "id": "q5",
-            "position": "p-event-host",
-            "text": "A recording or picture of an event you ran",
-            "kind": "file",
-            "kind_line": "Picture or file, optional",
-            "choices": [],
-            "required": false
-          }
-        ]
-      }
-    },
-    {
-      "name": "applications_setup",
-      "args": {
-        "position": "p-partnership"
-      },
-      "value": {
-        "position": {
-          "name": "Partnership",
-          "emoji": "🤝",
-          "description": "Partner your server with ours.",
-          "criteria": "An active, friendly server that fits ours. A clear reason to partner. Follows Discord's rules.",
-          "gives": [],
-          "takes": [],
-          "needs": [],
-          "reviewers": [],
-          "min_account": 7,
-          "min_member": 0,
-          "own": false,
-          "undo_label": "Use the bot's version",
-          "undo_line": "Its name, description, what staff look for and questions go back to the bot's version.",
-          "questions_full": false
-        },
-        "questions": [
-          {
-            "id": "q1",
-            "position": "p-partnership",
-            "text": "What's your server called?",
-            "kind": "short",
-            "kind_line": "Short answer",
-            "choices": [],
-            "required": true
-          },
-          {
-            "id": "q2",
-            "position": "p-partnership",
-            "text": "Your server's invite link",
-            "kind": "short",
-            "kind_line": "Short answer",
-            "choices": [],
-            "required": true
-          },
-          {
-            "id": "q3",
-            "position": "p-partnership",
-            "text": "How many members does it have?",
-            "kind": "one",
-            "kind_line": "Pick one",
-            "choices": [
-              "Under 100",
-              "100 to 1,000",
-              "1,000 to 10,000",
-              "Over 10,000"
-            ],
-            "required": true,
-            "choices_line": "The choices are “Under 100”, “100 to 1,000”, “1,000 to 10,000” and “Over 10,000”"
-          },
-          {
-            "id": "q4",
-            "position": "p-partnership",
-            "text": "What is your server about?",
-            "kind": "long",
-            "kind_line": "Long answer",
-            "choices": [],
-            "required": true
-          },
-          {
-            "id": "q5",
-            "position": "p-partnership",
-            "text": "Why do you want to partner with us?",
-            "kind": "long",
-            "kind_line": "Long answer",
-            "choices": [],
-            "required": true
-          },
-          {
-            "id": "q6",
-            "position": "p-partnership",
-            "text": "Your ad text, if you'd like us to post it",
             "kind": "long",
             "kind_line": "Long answer, optional",
             "choices": [],
