@@ -102,8 +102,10 @@ export interface Core<S extends Settings = Settings> {
   checkSetting<K extends string>(key: K, value: unknown): SettingCheck<K extends keyof S ? SettingValue<S[K]> : Json>;
   /**
    * checkSetting, and for a channel or role setting that each id is this server's (a channel the bot can see, of the
-   * setting's channelTypes), as Discord's pickers in /settings only offer: one listChannels or listRoles read. For a
-   * page's settings method, once per save (in a method with `needs: ["manageServer"]`), never in a data read.
+   * setting's channelTypes), as Discord's pickers in /settings only offer. Ids the setting holds already need no read;
+   * new ones one listChannels or listRoles, and one it doesn't list (a thread) is read alone (getChannel, getRole),
+   * stopping at the first miss. For a page's settings method, once per save (in a method with
+   * `needs: ["manageServer"]`), never in a data read.
    */
   checkSettingIn<K extends string>(guild: string, key: K, value: unknown): Promise<SettingCheck<K extends keyof S ? SettingValue<S[K]> : Json>>;
   /** The server's time zone (General page; "UTC" until staff pick one). Set `timezone: true` on the module. */
