@@ -51,6 +51,10 @@ test("kickBanLimit: camel's refusal of a kick or ban past Camel's app's limit, i
   for (const other of [camelRuleMessage.camel_app_dm_count, camelRuleMessage.camel_app_dm_not_used, "Missing Permissions (50013)", `Discord refused to ban Bo. ${REFUSED}`, REFUSED.toLowerCase()]) {
     assert.equal(kickBanLimit(new Error(other)), null, other);
   }
+  // camel's numbers, whatever they are: never the module's own.
+  const other = REFUSED.replace(`${CAMEL_APP_RULES.kickBanPerHour} people an hour and ${CAMEL_APP_RULES.kickBanPerDay} a day`, "7 people an hour and 31 a day");
+  assert.notEqual(other, REFUSED);
+  assert.equal(kickBanLimit(new Error(other)), "This bot has used its kicks and bans for now. Bots on Camel's app can do 7 an hour and 31 a day. Try again later.");
   // Numbers it can't read: the words without them, never made up.
   assert.equal(kickBanLimit(new Error("Not done: bots on Camel's app can kick or ban a few people now and then.")), "This bot has used its kicks and bans for now. Try again later.");
 });
@@ -164,6 +168,39 @@ test("Ban the spam accounts past the limit: the raid card and the page's raid bl
     assert.deepEqual([block.accounts, block.can_ban], [2, true]);
 
     // Later, with room again: those left go, and the words go with the limit.
+    rig.refusals.clear();
+    ok(await method(rig, "raid", { raid: String(raid), what: "ban" }));
+    all(await fireTimers(rig, "queue"));
+    const after = (await read<{ raid: { done_line: string; accounts: number } }>(rig, "overview")).raid;
+    assert.ok(after.done_line.endsWith("Banned 3 of 3"), after.done_line);
+    assert.equal(after.accounts, 0);
+  } finally { rig.close(); }
+});
+
+test("Ban the spam accounts: once the limit stopped one, a later ban that goes keeps the card and the page saying how many are left, without the limit's words", options, async () => {
+  const rig = await rigWith();
+  try {
+    decideWith(rig, {});
+    const joiners = Array.from({ length: 12 }, (_, i) => newAccount(1, `J${i}`));
+    for (const user of joiners) ok(await rig.member("join", { user }));
+    const raiders = joiners.slice(0, 3);
+    for (const user of raiders) ok(await message(rig, "join https://discord.gg/abcdefg", { user, channel: A }));
+    rig.exec("delete from core_queue");
+    const [{ raid_id: raid }] = rig.query<{ raid_id: number }>("select raid_id from moderation_raids where guild_id = ? and state = 'on'", GUILD) as [{ raid_id: number }];
+    ok(await method(rig, "raid", { raid: String(raid), what: "ban" }));
+    // camel stops the first; then the hour has room again, and the other two go.
+    rig.refusals.set(`ban:${raiders[0]!.id}`, REFUSED);
+    assert.equal(calls(all(await fireTimers(rig, "queue")), "ban").length, 3);
+    const card = edits(all(await fireTimers(rig, "raidcard"))).filter(sent => sent.embeds?.[0]?.title === "Possible raid").at(-1)!;
+    const left = "Banned 2 · 1 account left to ban";
+    assert.ok(field(card, "Done so far").endsWith(left), field(card, "Done so far"));
+    assert.ok(!field(card, "Done so far").includes(WORDS), "the limit has room again");
+    assert.ok(JSON.stringify(card.components).includes("Ban the 1 spam account"), "Ban is offered for the one left");
+    const block = (await read<{ raid: { done_line: string; accounts: number } }>(rig, "overview")).raid;
+    assert.ok(block.done_line.endsWith(left), block.done_line);
+    assert.equal(block.accounts, 1);
+
+    // The one left, banned: then the card counts the bans asked for again.
     rig.refusals.clear();
     ok(await method(rig, "raid", { raid: String(raid), what: "ban" }));
     all(await fireTimers(rig, "queue"));

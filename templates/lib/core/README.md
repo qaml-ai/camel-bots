@@ -150,14 +150,20 @@ channel and role ones may say what `empty` means.
 - `await core.setSetting(guild, key, value)` changes one (a module's own command, say).
 - `core.checkSetting(key, value)` checks one of the module's own as /settings does, for a page's settings method:
   `{ ok: true, value }` (clean, ready for `setSetting`) or `{ ok: false, words }` (one sentence for the person, saying
-  what it takes). An unknown key is a no, never a throw. A string for a number, a time, a text or a time zone is read
+  what it takes: "Daily limit takes a whole number from 1 to 10.", the same as /settings' form says). An unknown key
+  is a no, never a throw. A string for a number, a time, a text or a time zone is read
   as the form reads what people type (empty is the default, "10m" is ten minutes). It checks the shape only (a
   channel or a role is any id) and asks Discord nothing.
-- `await core.checkSettingIn(guild, key, value)` is `checkSetting`, and for a channel or role setting one
-  `listChannels` or `listRoles` read: each id is that server's, a channel the bot can see and of the setting's
-  `channelTypes` (Discord's pickers in /settings only offer those). A page's settings method (with
-  `needs: ["manageServer"]`) saves with it, once per save, never in a data read. Then call `setSetting` for each key
-  and the module's own `settingsChanged(guild, keys, ctx, core)`, as /settings does.
+- `await core.checkSettingIn(guild, key, value)` is `checkSetting`, and for a channel or role setting a read of the
+  server: each id is that server's, a channel the bot can see and of the setting's `channelTypes` (Discord's pickers in
+  /settings only offer those). Ids the setting holds already are taken without a read, so saving a list again costs
+  nothing. New ones are looked up in one `listChannels` or `listRoles`; one that isn't listed (a thread: listChannels
+  has none) is read on its own, one at a time, stopping at the first miss: `getChannel` (which needs `channels` or
+  `manageChannels`, so without either a new thread is refused), or `getRole` where listRoles is refused. Never
+  @everyone, nor a bot's or an integration's own role (managed), as the role picker offers; getRole doesn't say
+  managed, so those are refused only where listRoles works (a bot with `roles` or `moderation`). A page's settings
+  method (with `needs: ["manageServer"]`) saves with it, once per save, never in a data read. Then call `setSetting`
+  for each key and the module's own `settingsChanged(guild, keys, ctx, core)`, as /settings does.
 - `/settings` (Manage Server, private) shows a page per module: pickers start on the current values, toggles flip,
   numbers, times and text open a form. Problems (below) show at the top of their module's page with a Recheck button.
   Every click, select and form submit checks `event.permissions` for Manage Server or Administrator; missing

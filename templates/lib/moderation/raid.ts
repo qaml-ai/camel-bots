@@ -28,9 +28,18 @@ type Sender = { user_id: string; user_name: string; newcomer: number };
 /**
  * `ends`: when each timeout the raid set ends, by member (a raider's day, a held account's hour), so its lift takes only
  * that one. `ban`: how many of the raiders are asked to be banned (the first of them). `stopped`: core's words when
- * Camel's app's limit stopped its last ban; those it stopped are left to ban again.
+ * Camel's app's limit stopped its last ban; those it stopped are left to ban again. `capped`: the limit stopped one of
+ * its bans, so the card says how many are left to ban from then on, after a later ban goes too.
  */
-type Counts = { deleted: number; timedOut: number; held: number; banned: number; ban: number; left?: boolean; stopped?: string; ends?: Record<string, number> };
+type Counts = { deleted: number; timedOut: number; held: number; banned: number; ban: number; left?: boolean; stopped?: string; capped?: boolean; ends?: Record<string, number> };
+
+/**
+ * How many accounts the card and the page say are left to ban (RAID_TEXT.done's `left`): once Camel's app's limit
+ * stopped one of the raid's bans, while any are left; else null ("Banned 3 of 5").
+ */
+export function leftToBan(counts: { stopped?: string; capped?: boolean }, left: number): number | null {
+  return (counts.capped || counts.stopped !== undefined) && left > 0 ? left : null;
+}
 
 /** A raid of the server's: `id`, or (0) its latest. */
 async function raidRow(ctx: Ctx, guild: string, id: number): Promise<RaidRow | null> {
@@ -253,7 +262,7 @@ function raidCard(row: RaidRow, options: { ended?: string; waiting?: number } = 
   const by = row.by === "moderation" ? "" : row.by;
   const signs = signLines(row.signs).join(" ");
   const after = [counts.stopped ?? "", counts.left ? RAID_TEXT.banLeft : "", waiting ? RAID_TEXT.waiting(waiting) : ""].filter(Boolean);
-  const done = RAID_TEXT.done(counts.deleted, counts.timedOut, counts.held, counts.banned, counts.ban, counts.stopped ? raiders : null);
+  const done = RAID_TEXT.done(counts.deleted, counts.timedOut, counts.held, counts.banned, counts.ban, leftToBan(counts, raiders));
   const fields = [
     { name: RAID_TEXT.modeField, value: ended ?? RAID_TEXT.modeOn(row.ends_at) },
     { name: RAID_TEXT.doneField, value: after.length ? `${done}. ${after.join(" ")}` : done },
@@ -363,7 +372,7 @@ export async function raidButton(event: InteractionEvent, ctx: Ctx, core: ModCor
 /**
  * One queued raid ban: paced under camel's 20 in 10 minutes, deleting their last day (one count each, not per message).
  * One Camel's app's limit stopped is left to ban again (first among those left, so Ban the N spam accounts counts it),
- * and the card says how many went before and core's words, until a ban goes again.
+ * and the card says how many went and how many are left, with core's words until a ban goes again (leftToBan).
  */
 export async function raidBanJob(ctx: Ctx, core: ModCore, server: Server, data: { user: string; raid: number; by: string }): Promise<void> {
   const refused = await removeMember(ctx, server, "ban", { id: data.user, name: "a raider" }, auditReason("Raid spam account", data.by), { deleteSeconds: 86_400, limit: BREAKER.queuedRemovals });
@@ -383,6 +392,7 @@ export async function raidBanJob(ctx: Ctx, core: ModCore, server: Server, data: 
       counts.ban = asked - 1;
     }
     counts.stopped = refused.text;
+    counts.capped = true;
   }
   await saveRaid(ctx, core, server.guild, data.raid, counts, raiders);
 }
