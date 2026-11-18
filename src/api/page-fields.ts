@@ -87,7 +87,7 @@ export function pagePickerFields(trees: readonly PageTree[], method: string, che
     if (typeof type !== "string" || !checkedIds.has(id)) continue;
     const max = literal(node.p?.max), min = literal(node.p?.min), choices = literal(node.p?.choices);
     const field: PagePickerField = { name, type: type as PagePickerField["type"], multiple, ...(controllers.has(id) ? { controller: true } : {}),
-      max: type === "text" && !multiple ? typeof max === "number" ? max : 4000 : type === "reorder" ? 200 : typeof max === "number" && Number.isFinite(max) ? Math.max(1, Math.min(type === "text" && multiple ? 500 : type === "list" ? 50 : 25, Math.floor(max))) : 25,
+      max: type === "text" && !multiple ? typeof max === "number" ? max : 4000 : type === "reorder" ? 200 : typeof max === "number" && Number.isFinite(max) ? Math.max(1, Math.min(type === "text" && multiple ? 500 : 25, Math.floor(max))) : 25,
       ...(list ? { list, key } : {}),
       ...(type === "list" ? { min: typeof min === "number" ? min : 0, children: (node.c ?? []).flatMap(child => {
         const name = isPageNode(child) && child.t === "Field" ? literal(child.p?.name) : undefined;
@@ -273,14 +273,14 @@ export function pageNormalizedArgs(fields: readonly PagePickerField[], args: Rec
 }
 
 const liveMethods = new WeakMap<readonly PageTree[], Map<string, string[]>>();
-/** A fetch used by any live part gets all of its Forms' method checks, even when called directly. */
+/** A live fetch gets each Form's own action's checks. A pruned Submit must not prevent previews. */
 export function pageLiveMethods(trees: readonly PageTree[], name: string): readonly string[] {
   let cache = liveMethods.get(trees);
   if (!cache) {
     const methods = new Map<string, Set<string>>();
     for (const tree of trees) {
       const visit = (node: PageNode, actions: readonly string[] = []): void => {
-        if (node.t === "Form") actions = formActions(node);
+        if (node.t === "Form") { const action = literal(node.p?.action); actions = typeof action === "string" ? [action] : []; }
         for (const index of actions.length ? livePartFetches(node) : []) {
           const name = tree.data[index]?.name;
           if (name) { const found = methods.get(name) ?? new Set<string>(); for (const method of actions) found.add(method); methods.set(name, found); }
@@ -299,17 +299,24 @@ export const pageLiveData = (trees: readonly PageTree[], name: string): boolean 
 
 const childKeys = new WeakMap<PagePickerField, Set<string>>();
 
+/** Fail closed until picture ids can be checked against this bot and server. Empty clears the picture. */
+export function pagePictureProblem(value: unknown): "refuse" | null {
+  return value === "" ? null : "refuse";
+}
+
 /** Check shape before asking Discord. Supplied lists then decide which ids belong to this server. */
 export function pagePickerProblem(field: PagePickerField, value: unknown, targets: PagePickerTargets = {}): string | null {
   if (field.conflict) return PAGE_CHANGED;
   const words = field.type === "duration" ? "Enter a length of time." : field.type === "date" ? "Pick a date."
     : field.type === "datetime" ? "Pick a date and time." : field.type === "color" ? "Pick a colour."
     : field.type === "emoji" ? "Pick an emoji from the list." : field.type === "time" ? "Pick a time."
+    : field.type === "picture" ? "Pick a picture again."
     : field.type === "boolean" ? "Choose on or off." : field.type === "number" ? "Enter a number."
     : field.type === "text" ? (field.multiple ? "Enter words of 1 to 100 characters each." : "Enter text.")
     : field.type === "list" ? "Enter a list of rows using this form's fields." : field.type === "reorder" ? "Send up to 200 different row ids." : "Pick from the list.";
   if ((field.type === "list" && value === undefined) || (field.type === "text" && field.multiple && typeof value === "string")) return PAGE_CHANGED;
   if (field.offered === false) return words;
+  if (field.type === "picture") return pagePictureProblem(value) === "refuse" ? words : null;
   if (field.type === "list" && !childKeys.has(field)) childKeys.set(field, new Set(field.children));
   if (field.type === "list") return Array.isArray(value) && value.length <= field.max && value.length >= (field.min ?? 0)
     && value.every(row => row !== null && typeof row === "object" && !Array.isArray(row) && Object.keys(row).every(key => childKeys.get(field)!.has(key))) ? null : words;

@@ -1,4 +1,4 @@
 import { Page, Section, Text, Stat, List, Table, Window, Form, Field, FieldList, Submit, Button, Switch, Tag, Message, Modal, bot, config } from "@camel/ui";
 export default <Page title="Kit 5">
-<Form action={bot.method("save")}><FieldList name="items" label="Items" max={50}><Field name="name" label="Name" type="text" /></FieldList></Form>
+<Form action={bot.method("save")}><FieldList name="items" label="Items" max={25}><Field name="name" label="Name" type="text" /></FieldList><Submit action={bot.method("post")} label="Post" /></Form>
 </Page>;

@@ -586,7 +586,9 @@ const RULES: Readonly<Record<Component, { children: Children; props: Readonly<Re
     props: {
       name: { form: "literal", required: true, check: textOf("name") },
       label: { form: "literal", required: true, check: textOf("label") }, add: TEXT_RULE,
-      min: { form: "literal", check: integerOf("min", 0, 25) }, max: { form: "literal", check: integerOf("max", 1, 50) },
+      min: { form: "literal", check: integerOf("min", 0, 25) },
+      max: { form: "literal", check: value => typeof value === "number" && Number.isInteger(value) && value >= 1 && value <= 25 ? null
+        : refusal("prop_integer", 'A FieldList holds at most 25 rows. Write max={25}, or leave max out for 25.') },
       hint: { form: "value", check: textOf("hint") }, default: { form: "value" },
     },
   },
@@ -985,6 +987,7 @@ class Compiler {
     const page = root;
     this.attempt(() => this.checkSettings(page));
     this.checkWindows();
+    this.checkModals(page);
     const id = pageIdOf(this.path)!;
     const title = page.p?.title;
     if (!title || "args" in title) this.fail(0, "page_title", "Page's title is a value. Write text, config.KEY or bot.data(\"name\"). For example, write <Page title=\"Overview\">.");
@@ -1201,7 +1204,6 @@ class Compiler {
     const live = ["Message", "Modal", "Text", "Tag"].includes(name) && opening.attributes.properties.some(attribute => ts.isJsxAttribute(attribute) && attribute.name.getText(this.file) === "live");
     if (live && (parent !== "Form" || rows.some(row => !row.window))) this.fail(opening, "live_parent", `A live ${name} goes directly inside a Form, outside List and Table templates. Write <Form action={bot.method("save")}><Field name="text" label="Text" type="text" /><${name} ${name === "Text" ? 'live>{bot.data("preview").answer}</Text>' : name === "Tag" ? 'text={bot.data("preview").label} live />' : 'of={bot.data("preview")} live />'}</Form>.`);
     if (parent === "Form" && ["Message", "Modal", "Tag"].includes(name) && !live) this.fail(opening, "form_message", `A ${name} inside a Form previews its fields. Write ${name === "Tag" ? '<Tag text={bot.data("preview").label} live />' : `<${name} of={bot.data("preview")} live />`}, or put the ${name} beside the Form.`);
-    this.readingLive = live;
     const props: Record<string, PageProp> = {};
     const at = new Map<string, ts.Node>();
     const given = new Set<string>();
@@ -1221,6 +1223,8 @@ class Compiler {
       at.set(propName, attribute);
       // `when` goes on any part but the ones that always show, so it is read here and not in each part's rules.
       this.ownFetch = controlled && propName === "of";
+      this.readingLive = live && ((name === "Message" || name === "Modal") && propName === "of"
+        || name === "Tag" && (propName === "text" || propName === "tone") || name === "Text" && propName === "zone");
       if (name === "Table" && propName === "columns" && this.zonedColumns(attribute)) zoneColumns = attribute;
       else if (propName === "disabled" && attribute.initializer && ts.isJsxExpression(attribute.initializer) && attribute.initializer.expression && ts.isPrefixUnaryExpression(this.unwrap(attribute.initializer.expression)) && (this.unwrap(attribute.initializer.expression) as ts.PrefixUnaryExpression).operator === ts.SyntaxKind.ExclamationToken) {
         props.disabledUnless = this.value((this.unwrap(attribute.initializer.expression) as ts.PrefixUnaryExpression).operand, rows);
@@ -1232,6 +1236,7 @@ class Compiler {
         if (condition.unless) this.usesKit = Math.max(this.usesKit, 3);
       }
       this.ownFetch = false;
+      this.readingLive = false;
       if (!spec || spec.kit) this.usesKit = Math.max(this.usesKit, spec?.kit ?? 2);
     }
     if (zoneColumns) this.readColumns(zoneColumns, rows, props);
@@ -1291,6 +1296,7 @@ class Compiler {
     }
     const previousLiveIndexes = this.liveIndexes;
     if (name === "Form") this.liveIndexes = new Map();
+    this.readingLive = live && name === "Text";
     try { this.readChildren(element, name, rule.children, node, rows, of, rowSchema, depth, windowScope, method); }
     finally { this.liveIndexes = previousLiveIndexes; this.readingLive = false; }
     this.checkKit5Props(node, at, rows, parent, live);
@@ -1451,12 +1457,45 @@ class Compiler {
     for (const field of fields) visit(field);
   }
 
+  /** An old tab must already read a non-live Modal's fetch in this page or this Window. */
+  private checkModals(page: PageNode): void {
+    type Scope = { reads: Set<number>; modals: PageNode[] };
+    const scopes: Scope[] = [];
+    const scope = (): Scope => { const value = { reads: new Set<number>(), modals: [] as PageNode[] }; scopes.push(value); return value; };
+    const read = (value: PageProp, into: Set<number>): void => {
+      if ("data" in value) into.add(value.data);
+      if ("args" in value) for (const arg of Object.values(value.args)) if ("data" in arg) into.add(arg.data);
+    };
+    const visit = (node: PageNode, current: Scope): void => {
+      if (node.t === "Window") current = scope();
+      if (node.t === "Modal") {
+        if (this.literalProp(node, "live") !== true) current.modals.push(node);
+        return; // Two Modals cannot supply one another's fetch.
+      }
+      for (const [key, value] of Object.entries(node.p ?? {})) if (key !== "when" && key !== "unless") read(value, current.reads);
+      for (const child of node.c ?? []) {
+        if (!isPageNode(child)) read(child, current.reads);
+        // Older Forms draw only their fields and live Message, not kit 5's live Text, Tag or Modal.
+        else if (node.t !== "Form" || ["Field", "FieldList", "Message"].includes(child.t)) visit(child, current);
+      }
+      if (node.row) visit(node.row, current);
+    };
+    visit(page, scope());
+    for (const { reads, modals } of scopes) for (const modal of modals) {
+      const of = modal.p?.of;
+      if (of && "data" in of && !reads.has(of.data)) this.attempt(() => this.fail(this.where.get(modal)!, "modal_fetch", 'A Modal cannot add a fetch in an older tab. Show the same data in another part on this page or in this Window. Write <Text>{bot.data("dialog").title}</Text><Modal of={bot.data("dialog")} />, or use of={row.dialog} inside a Window.'));
+    }
+  }
+
   private checkKit5Props(node: PageNode, at: ReadonlyMap<string, ts.Node>, rows: readonly RowScope[], parent: Component | undefined, live: boolean): void {
     const props = node.p!;
     const where = this.where.get(node)!;
     if (props.showIf && node.t !== "Field" && parent !== "Form") this.fail(at.get("showIf")!, "show_if_parent", 'showIf on a display part belongs directly inside a Form. Put an earlier Field in that Form and write showIf={{ key: "enabled", equals: true }}.');
     if (node.t === "Text" && parent === "Form" && !live && [...Object.values(props), ...(node.c ?? [])].some(value => "data" in value || "row" in value)) this.fail(where, "form_text", 'A Form Text reads fixed words or config. Write <Text>{config.help}</Text>, or use <Text live>{bot.data("preview").answer}</Text>.');
     if (live && !livePartFetches(node).size) this.fail(where, "live_data", `A live ${node.t} reads a data handler. Write ${node.t === "Text" ? '<Text live>{bot.data("preview").answer}</Text>' : node.t === "Tag" ? '<Tag live text={bot.data("preview").label} />' : `<${node.t} of={bot.data("preview")} live />`}.`);
+    if (node.t === "Modal" && !live && !(props.of && ("data" in props.of || "row" in props.of && rows.at(-1)?.window))) {
+      this.fail(at.get("of")!, "modal_source", 'A Modal reads a Window row or data another part already reads. Write <Modal of={row.dialog} /> inside a Window, or show the same data with <Text>{bot.data("dialog").title}</Text>.');
+    }
     if (props.disabledUnless && "data" in props.disabledUnless && !props.disabledUnless.path.length) this.fail(at.get("disabled")!, "value_field", 'disabled reads a field, not a whole data answer. Write disabled={!bot.data("state").enabled}.');
     if (node.t === "Field" && props.zone && "data" in props.zone && parent !== "Form" && parent !== "FieldList") this.fail(at.get("zone")!, "field_zone_fetch", 'A data zone belongs to a Field in a Form that already reads that fetch. Write <Form action={bot.method("save")}><Field name="at" label="Time" type="datetime" default={bot.data("server").at} zone={bot.data("server").tz} /></Form>.');
     if (node.t === "Text" || node.t === "Stat") {
@@ -1572,7 +1611,6 @@ class Compiler {
     }
     const min = Number(this.literalProp(node, "min") ?? 0);
     const max = Number(this.literalProp(node, "max") ?? 25);
-    if (max > 25) this.usesKit = Math.max(this.usesKit, 5);
     if (min > max) this.fail(at.get("max") ?? at.get("min")!, "field_list_bounds", 'A FieldList max must be at least min. Write min={0} max={10}.');
     const value = node.p?.default;
     if (!value) return;

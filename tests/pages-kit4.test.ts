@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { compilePage, type PageContext } from "../src/shared/pages/compile.ts";
 import { compilePages } from "../src/api/pages.ts";
-import { isPageNode, prunePage, type PageNode } from "../src/shared/pages/tree.ts";
+import { isPageNode, prunePage, type PageNode, type PageTree } from "../src/shared/pages/tree.ts";
 import type { BotManifest } from "../src/types.ts";
 
 const page = (body: string) => `import { Page, Section, Text, Stat, Progress, Message, Table, List, Form, Field, FieldList, Switch, Button, Tabs, Tab, Window, bot, config } from "@camel/ui"; export default <Page title="Test">${body}</Page>;`;
@@ -38,6 +38,22 @@ const fixture = (name: string) => {
   assert.ok(result.ok, JSON.stringify(result));
   return result;
 };
+
+test("live Message time keeps origin/main's two fetches and stored kit 4 pruning", () => {
+  // Generated with the ORIGINAL compiler and shared modules at origin/main db268d86193191e826077ef2fc4bf9445148e049,
+  // extracted with git archive into /private/tmp. Existing snapshots use this same hash-free byte format.
+  const expected = readFileSync(new URL("./fixtures/pages/kit4/live-message-time.json", import.meta.url), "utf8");
+  const { sourceHash, ...tree } = fixture("live-message-time").tree;
+  assert.equal(JSON.stringify(tree, null, 2) + "\n", expected);
+  assert.deepEqual(tree.data, [{name:"preview",args:{}},{name:"preview",args:{text:{lit:"Hello"}}}]);
+  const stored: PageTree = { ...JSON.parse(expected), sourceHash };
+  const access = { data: { preview: "member" as const }, methods: { save: "guildAdmin" as const } };
+  assert.deepEqual(prunePage(stored, "guildAdmin", access)!.data, stored.data, "Form defaults never enter the Stat's shared fetch");
+  const member = prunePage(stored, "member", access)!;
+  assert.deepEqual(parts(member.root).map(part => part.t), ["Page", "Stat"]);
+  assert.deepEqual(member.data, [{name:"preview",args:{}}]);
+  assert.deepEqual(parts(member.root)[1]!.p!.value, {data:0,path:["at"]});
+});
 
 test("kit 4 marks new features without upgrading old-only or fragment pages", () => {
   for (const name of ["field-list", "chips", "show-if", "large-window", "switch", "button-submit", "live-message", "color-emoji-hint", "choices", "filter-choices", "empty-unit", "time-zone", "markdown-role", "channel-format", "tab-count-columns", "reorder", "window-fields"]) assert.equal(fixture(name).tree.kit, 4, name);

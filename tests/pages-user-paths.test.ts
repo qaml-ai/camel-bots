@@ -239,11 +239,11 @@ test("inner openers share the 64-name budget and keep the 16-field depth bound",
   assert.ok(tooDeep.problems.some(problem => problem.code === "name_depth"));
 });
 
-test("Modal previews contribute no name paths on the page, in rows or in Forms", () => {
+test("Modal previews contribute no name paths on the page, in Window rows or in Forms", () => {
   const source = `import { Page, List, Text, Window, Modal, Message, Form, Field, bot } from "@camel/ui";
     export default <Page title="Forms">
-      <Modal of={bot.data("dialog")} />
-      <List of={bot.data("rows")} opens="edit">{(row) => <Modal of={row.dialog} />}</List>
+      <Modal of={bot.data("dialog")} /><Text>{bot.data("dialog").help}</Text>
+      <List of={bot.data("rows")} opens="edit">{(row) => <Text>{row.name}</Text>}</List>
       <Window id="edit" title="Edit">{(row) => <Modal of={row.dialog} />}</Window>
       <Form action={bot.method("save")}><Field name="text" label="Text" type="text" /><Modal of={bot.data("dialog")} live /></Form>
       <Message of={bot.data("message")} />

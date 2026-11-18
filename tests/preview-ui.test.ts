@@ -251,11 +251,11 @@ export default <Page title="Panels">
 test("Modal fetches and outlines follow Message, including live Form defaults and Window rows", async () => {
   const input: JsonSchema = {type:"object",properties:{text:{type:"string"},id:{type:"string"}}};
   const manifest: BotManifest = {ui:{data:{rows:{access:"owner",input},dialog:{access:"owner",input}},methods:{save:{access:"owner",input}}}};
-  const source = `import {Page,Text,List,Window,Form,Field,Modal,bot} from "@camel/ui";
-    export default <Page title="Forms"><Modal of={bot.data("dialog")} />
+  const source = `import {Page,Section,Text,List,Window,Form,Field,Modal,bot} from "@camel/ui";
+    export default <Page title="Forms"><Modal of={bot.data("dialog")} /><Text>{bot.data("dialog").help}</Text>
     <Form action={bot.method("save")}><Field name="text" label="Text" type="text" default="Hello" /><Modal of={bot.data("dialog")} live /></Form>
     <List of={bot.data("rows")} opens="edit">{(row)=><Text>{row.name}</Text>}</List>
-    <Window id="edit" title="Edit">{(row)=><Modal of={bot.data("dialog",{id:row.id})} />}</Window></Page>;`;
+    <Window id="edit" title="Edit">{(row)=><Section><Modal of={bot.data("dialog",{id:row.id})} /><Text>{bot.data("dialog",{id:row.id}).help}</Text></Section>}</Window></Page>;`;
   const compiled = compilePages({"ui/index.tsx":source},manifest);
   assert.deepEqual(compiled.problems, []);
   const events: Array<{name:string;args:unknown}> = [];
