@@ -2,13 +2,14 @@
 // activity. The new server has verification added and nobody through it yet.
 import { TEXT } from "../../templates/lib/verification/config.ts";
 import type { ReplaySeed } from "../page-replay.ts";
-import { A, DAY, MINUTE, JOINED, LOGS, ok, replayChannels, seedBusy } from "../templates-verification-rig.ts";
+import { A, DAY, MINUTE, JOINED, LOGS, STAFF, account, answerQuestion, configure, decisions, ok, press, replayChannels, seedBusy, setUp, tap } from "../templates-verification-rig.ts";
 
 const busy = {
   module: "verification",
   search: ["zzzz"],
   async seed(rig) {
-    const { users, role } = await seedBusy(rig);
+    // Fewer people who got in than the tests' seed: every row's window is recorded, and the file stays under 512 KB.
+    const { users, role } = await seedBusy(rig, { verified: 4 });
     return { names: { users, channels: replayChannels, roles: { [role]: { name: "Verified", color: 0 } } } };
   },
 } satisfies ReplaySeed;
@@ -22,30 +23,41 @@ export const empty = {
   },
 } satisfies ReplaySeed;
 
-/** A burst of new accounts. The staff alert works, but the bot can't post in the log channel. */
+/**
+ * A raid on a server set up this morning: 300 new accounts waiting, raid mode on, and the bot refused in the log
+ * channel (a Needs fixing line). Only the raid's people, so the recording stays under 512 KB.
+ */
 export const raid = {
-  ...busy,
+  module: "verification",
   async seed(rig) {
+    await rig.command("help");
+    const { role } = await setUp(rig);
+    configure(rig, { staffChannel: STAFF, logChannel: LOGS, beforeSetup: false, staffYounger: 7 * DAY });
+    decisions(rig, { genuine: 0.5 });
     rig.refuse.set(LOGS, "Missing Permissions");
-    const result = await busy.seed(rig);
+    // One person through the check before the burst: the log post the bot can't make is the problem line.
+    const first = account(2.1, "Mira Vale");
+    JOINED.set(first.id, Date.now() - 8 * MINUTE);
+    await answerQuestion(rig, first, await tap(rig, first, await press(rig, first)), "My friend is building here.");
     const now = Date.now();
     rig.exec(`with recursive burst(n, made, waited) as (
         values(1, ?, ?) union all select n + 1, made - 60000, waited + 100 from burst where n < 300)
       insert into verification_members (guild_id, user_id, name, status, at, joined_at, account_at, reason)
       select ?, cast(((made - 1420070400000) << 22) + n as text), 'New arrival ' || n, 'pending', waited, waited - 60000, made, ? from burst`,
-      now - 2 * DAY, now - MINUTE, A, TEXT.reasons.raid);
+      now - 2 * DAY, now - 3 * MINUTE, A, TEXT.reasons.raid);
     rig.exec(`insert into verification_events (guild_id, user_id, kind, at, account_at, young)
       select guild_id, user_id, kind, case kind when 'join' then joined_at when 'start' then at - 10000 else at end,
         case when kind = 'staff' then 0 else account_at end, case when kind = 'staff' then 0 else 1 end
       from verification_members cross join (select 'join' as kind union all select 'start' union all select 'staff')
       where guild_id = ? and status = 'pending' and reason = ?`, A, TEXT.reasons.raid);
+    const users: Record<string, string> = { [first.id]: first.name };
     for (const row of rig.query<{ user_id: string; name: string; joined_at: number }>(
       "select user_id, name, joined_at from verification_members where guild_id = ? and reason = ?", A, TEXT.reasons.raid)) {
-      result.names.users[row.user_id] = row.name;
+      users[row.user_id] = row.name;
       JOINED.set(row.user_id, row.joined_at);
     }
     ok(await rig.pageAs("owner", "method", "verification_act", { action: "raid_on" }));
-    return result;
+    return { names: { users, channels: replayChannels, roles: { [role!]: { name: "Verified", color: 0 } } } };
   },
 } satisfies ReplaySeed;
 

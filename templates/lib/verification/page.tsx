@@ -195,11 +195,13 @@ export default (
               default={bot.data("verification_overview").settings.verification_staffYounger} hint="Holds brand-new accounts for staff. 0 means off." />
             <Field name="verification_staffChannel" label="Staff channel" type="channel" channelTypes={["text"]}
               default={bot.data("verification_overview").settings.verification_staffChannel} hint="Reviews and raid alerts." />
-            <Field name="verification_staffRoles" label="Staff roles" type="role" multiple max={25}
-              default={bot.data("verification_overview").settings.verification_staffRoles} hint="Who may let people in from the cards, besides anyone with a moderator permission. Shared by the whole bot." />
             <Field name="verification_logChannel" label="Log channel" type="channel" channelTypes={["text"]}
               default={bot.data("verification_overview").settings.verification_logChannel} hint="Every pass, miss and decision." />
           </Form>
+          <Section title="Staff roles">
+            <Text>{bot.data("verification_overview", { part: "staff" }).staff_line}</Text>
+            <Text size="sm" tone="muted">They let people in from the cards, as does anyone with a moderator permission. Staff roles are shared by every part of the bot. Change them in Discord, in /settings under General.</Text>
+          </Section>
         </Section>
 
         <Section title="Roles">

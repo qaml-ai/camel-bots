@@ -6,6 +6,7 @@ import { currentUi } from "../src/templates/released-ui.ts";
 import { jsonValueProblem } from "../src/shared/bot-ui.ts";
 import { isPageNode, PAGE_LIMITS, prunePage, resolvePath, type PageNode, type PagePath, type PageProp } from "../src/shared/pages/tree.ts";
 import { PAGE, TEXT } from "../templates/lib/verification/config.ts";
+import { PREVIEW_ROLES } from "../src/app/preview.ts";
 import { checkBotClean, IDS, type TemplateRig } from "./template-harness.ts";
 import { checkRunsAndClose, A, DAY, HOUR, MINUTE, LOGS, STAFF, VERIFY, account, configure, general, longAnswer, member, method, ok, options, pool, press, read, seedBusy, setUp, start, steps, type Answer, type Args } from "./templates-verification-rig.ts";
 
@@ -46,12 +47,12 @@ test("verification checks without problems or warnings and its compiled page and
   }
   const parts: Record<string, number> = {};
   for (const node of nodes(page.root)) parts[node.t] = (parts[node.t] ?? 0) + 1;
-  assert.deepEqual(parts, { Page: 1, Section: 29, Text: 60, List: 4, Stat: 4, Button: 15, Progress: 1, Field: 34, Tabs: 1,
+  assert.deepEqual(parts, { Page: 1, Section: 30, Text: 62, List: 4, Stat: 4, Button: 15, Progress: 1, Field: 33, Tabs: 1,
     Tab: 5, Person: 3, Tag: 2, Table: 2, Chart: 1, Form: 11, Message: 1, Window: 1 });
   assert.deepEqual(page.data.map(f => [f.name, Object.fromEntries(Object.entries(f.args).map(([k, v]) => [k, "row" in v ? v.row.join(".") : lit(v)]))]), [
     ["verification_overview", {}], ["verification_people", { view: "waiting", age: "any", page: 1, limit: 10 }],
     ["verification_people", { view: "unfinished", since: "day", page: 1, limit: 25 }], ["verification_people", { view: "turned", show: "denied", page: 1, limit: 10 }],
-    ["verification_people", { view: "activity", when: "month", page: 1, limit: 25 }], ["verification_overview", { part: "panel" }],
+    ["verification_people", { view: "activity", when: "month", page: 1, limit: 25 }], ["verification_overview", { part: "staff" }], ["verification_overview", { part: "panel" }],
     ["verification_person", { member: "user_id" }], ["verification_people", { view: "member", member: "user_id", page: 1, limit: 10 }],
   ]);
   assert.deepEqual(page.methods, ["verification_act", "verification_settings"]);
@@ -115,15 +116,16 @@ test("a new server shows the default panel, settings and filters with one SQL re
     help_line: "Staff without Manage Server use the cards and the bot's verification commands in Discord.",
     quiet: { raid_at: 10, young: 0, hint_line: "Raid mode turns on at 10.", start_line: mode, can_start: false },
     settings: { challenge: "emoji", question, goodAnswer: "", verification_newAccounts: 7 * DAY, checkNames: true, agreeRules: false, rules,
-      review: "unsure", verification_staffYounger: 0, verification_staffRoles: [], verification_alsoGive: [], panelMessage: panelWords, beforeSetup: true,
+      review: "unsure", verification_staffYounger: 0, verification_alsoGive: [], panelMessage: panelWords, beforeSetup: true,
       raidAt: 10, raidMode: "stricter", verification_raidLasts: 30 * MINUTE, ...hidden },
     panel: { layout: [{ type: "container", accentColor: 0x5865f2, components: [
       { type: "text", content: panelWords.replace("{server}", "your server") }, { type: "separator", divider: false },
       { type: "row", components: [{ type: "button", customId: "verification:go", label: "Verify", emoji: "✅", style: "success" }] },
     ] }] },
-    welcome_on: false, roblox_on: false, minecraft_on: false, kicks_on: false, channels_on: false,
+    staff_line: "None set.", welcome_on: false, roblox_on: false, minecraft_on: false, kicks_on: false, channels_on: false,
   });
   assert.deepEqual((await fresh("overview", { part: "panel" })).panel, empty.panel);
+  assert.equal((await fresh("overview", { part: "staff" })).staff_line, "None set.");
   const people = await fresh("people", { view: "waiting" });
   assert.deepEqual(people, { rows: [], total: 0,
     steps: [{ value: "any", label: "Anywhere" }, { value: "emoji", label: "The emoji" }, { value: "question", label: "The question" },
@@ -136,8 +138,12 @@ test("a new server shows the default panel, settings and filters with one SQL re
   assert.deepEqual((await read(live, "overview")).settings, visible);
   assert.deepEqual((await read(live, "people", { view: "unfinished" })).steps, people.steps);
   assert.deepEqual((await read(live, "people", { view: "activity" })).whats, people.whats);
-  general(live, { staffRoles: [IDS.roleA] });
-  assert.deepEqual((await read(live, "overview")).settings, { ...visible, verification_staffRoles: [IDS.roleA] });
+  // Staff roles are read-only here: General's, named from the server's roles (a deleted one left out).
+  assert.deepEqual(await read(live, "overview", { part: "staff" }), { staff_line: "None set." });
+  const moderator = PREVIEW_ROLES.find(r => r.name === "Moderator")!.id;
+  general(live, { staffRoles: [moderator, "900000000000000077"] });
+  assert.deepEqual(await read(live, "overview", { part: "staff" }), { staff_line: "Moderator." });
+  assert.deepEqual((await read(live, "overview")).settings, visible);
 });
 
 const panelWords = "## Welcome to {server}\nTo keep out spam accounts, new members verify before they see the rest of the server. It takes a few seconds.\n-# Been here before? Press Verify and you're back in with one tap. Only you will see the next step.";
@@ -173,7 +179,7 @@ test("the overview counts people, shows the oldest wait, all fourteen UTC days a
       hint_line: "Raid mode turns on at 10.", start_line: mode, can_start: true },
     days, active: true, welcome_on: false, roblox_on: false, minecraft_on: false, kicks_on: false, channels_on: false,
     settings: { challenge: "emoji", question, goodAnswer: "", verification_newAccounts: 7 * DAY, checkNames: true, agreeRules: false, rules,
-      review: "unsure", verification_staffYounger: 7 * DAY, verification_staffChannel: STAFF, verification_staffRoles: [], verification_logChannel: LOGS,
+      review: "unsure", verification_staffYounger: 7 * DAY, verification_staffChannel: STAFF, verification_logChannel: LOGS,
       verification_verifiedRole: role, verification_alsoGive: [], panelMessage: panelWords, beforeSetup: false,
       raidAt: 10, raidMode: "stricter", verification_raidLasts: 30 * MINUTE },
   });

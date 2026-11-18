@@ -1,6 +1,6 @@
 {
   "module": "verification",
-  "recordedAt": 1795038234086,
+  "recordedAt": 1795038781578,
   "tree": {
     "v": 1,
     "kit": 4,
@@ -88,6 +88,14 @@
         "name": "verification_overview",
         "args": {
           "part": {
+            "lit": "staff"
+          }
+        }
+      },
+      {
+        "name": "verification_overview",
+        "args": {
+          "part": {
             "lit": "panel"
           }
         }
@@ -127,7 +135,7 @@
       "verification_settings"
     ],
     "configKeys": [],
-    "sourceHash": "d411e21d4d45209c",
+    "sourceHash": "85d26bebae62ae7e",
     "root": {
       "t": "Page",
       "p": {
@@ -2139,36 +2147,6 @@
                           "t": "Field",
                           "p": {
                             "name": {
-                              "lit": "verification_staffRoles"
-                            },
-                            "label": {
-                              "lit": "Staff roles"
-                            },
-                            "type": {
-                              "lit": "role"
-                            },
-                            "multiple": {
-                              "lit": true
-                            },
-                            "max": {
-                              "lit": 25
-                            },
-                            "default": {
-                              "data": 0,
-                              "path": [
-                                "settings",
-                                "verification_staffRoles"
-                              ]
-                            },
-                            "hint": {
-                              "lit": "Who may let people in from the cards, besides anyone with a moderator permission. Shared by the whole bot."
-                            }
-                          }
-                        },
-                        {
-                          "t": "Field",
-                          "p": {
-                            "name": {
                               "lit": "verification_logChannel"
                             },
                             "label": {
@@ -2193,6 +2171,44 @@
                               "lit": "Every pass, miss and decision."
                             }
                           }
+                        }
+                      ]
+                    },
+                    {
+                      "t": "Section",
+                      "p": {
+                        "title": {
+                          "lit": "Staff roles"
+                        }
+                      },
+                      "c": [
+                        {
+                          "t": "Text",
+                          "p": {},
+                          "c": [
+                            {
+                              "data": 5,
+                              "path": [
+                                "staff_line"
+                              ]
+                            }
+                          ]
+                        },
+                        {
+                          "t": "Text",
+                          "p": {
+                            "size": {
+                              "lit": "sm"
+                            },
+                            "tone": {
+                              "lit": "muted"
+                            }
+                          },
+                          "c": [
+                            {
+                              "lit": "They let people in from the cards, as does anyone with a moderator permission. Staff roles are shared by every part of the bot. Change them in Discord, in /settings under General."
+                            }
+                          ]
                         }
                       ]
                     }
@@ -2366,7 +2382,7 @@
                           "t": "Message",
                           "p": {
                             "of": {
-                              "data": 5,
+                              "data": 6,
                               "path": [
                                 "panel"
                               ]
@@ -3015,7 +3031,7 @@
                 "t": "Text",
                 "p": {
                   "when": {
-                    "data": 6,
+                    "data": 7,
                     "path": [
                       "status_line"
                     ]
@@ -3023,7 +3039,7 @@
                 },
                 "c": [
                   {
-                    "data": 6,
+                    "data": 7,
                     "path": [
                       "status_line"
                     ]
@@ -3040,7 +3056,7 @@
                     "lit": true
                   },
                   "when": {
-                    "data": 6,
+                    "data": 7,
                     "path": [
                       "account_at"
                     ]
@@ -3056,7 +3072,7 @@
                     },
                     "c": [
                       {
-                        "data": 6,
+                        "data": 7,
                         "path": [
                           "account_at"
                         ]
@@ -3075,7 +3091,7 @@
                     "lit": true
                   },
                   "when": {
-                    "data": 6,
+                    "data": 7,
                     "path": [
                       "joined_at"
                     ]
@@ -3091,7 +3107,7 @@
                     },
                     "c": [
                       {
-                        "data": 6,
+                        "data": 7,
                         "path": [
                           "joined_at"
                         ]
@@ -3134,7 +3150,7 @@
                     "lit": true
                   },
                   "when": {
-                    "data": 6,
+                    "data": 7,
                     "path": [
                       "rules_at"
                     ]
@@ -3150,7 +3166,7 @@
                     },
                     "c": [
                       {
-                        "data": 6,
+                        "data": 7,
                         "path": [
                           "rules_at"
                         ]
@@ -3169,7 +3185,7 @@
                     "lit": true
                   },
                   "when": {
-                    "data": 6,
+                    "data": 7,
                     "path": [
                       "roblox_line"
                     ]
@@ -3181,7 +3197,7 @@
                     "p": {},
                     "c": [
                       {
-                        "data": 6,
+                        "data": 7,
                         "path": [
                           "roblox_line"
                         ]
@@ -3200,7 +3216,7 @@
                     "lit": true
                   },
                   "when": {
-                    "data": 6,
+                    "data": 7,
                     "path": [
                       "minecraft_line"
                     ]
@@ -3212,7 +3228,7 @@
                     "p": {},
                     "c": [
                       {
-                        "data": 6,
+                        "data": 7,
                         "path": [
                           "minecraft_line"
                         ]
@@ -3228,7 +3244,7 @@
                     "lit": "Reason they see"
                   },
                   "when": {
-                    "data": 6,
+                    "data": 7,
                     "path": [
                       "deny_reason"
                     ]
@@ -3244,7 +3260,7 @@
                     },
                     "c": [
                       {
-                        "data": 6,
+                        "data": 7,
                         "path": [
                           "deny_reason"
                         ]
@@ -3260,7 +3276,7 @@
                     "lit": "Their answer"
                   },
                   "when": {
-                    "data": 6,
+                    "data": 7,
                     "path": [
                       "answer"
                     ]
@@ -3277,7 +3293,7 @@
                         "lit": "muted"
                       },
                       "when": {
-                        "data": 6,
+                        "data": 7,
                         "path": [
                           "question_line"
                         ]
@@ -3285,7 +3301,7 @@
                     },
                     "c": [
                       {
-                        "data": 6,
+                        "data": 7,
                         "path": [
                           "question_line"
                         ]
@@ -3301,7 +3317,7 @@
                     },
                     "c": [
                       {
-                        "data": 6,
+                        "data": 7,
                         "path": [
                           "answer"
                         ]
@@ -3314,7 +3330,7 @@
                 "t": "Text",
                 "p": {
                   "when": {
-                    "data": 6,
+                    "data": 7,
                     "path": [
                       "why_line"
                     ]
@@ -3322,7 +3338,7 @@
                 },
                 "c": [
                   {
-                    "data": 6,
+                    "data": 7,
                     "path": [
                       "why_line"
                     ]
@@ -3339,7 +3355,7 @@
                     "lit": "muted"
                   },
                   "when": {
-                    "data": 6,
+                    "data": 7,
                     "path": [
                       "signals_line"
                     ]
@@ -3347,7 +3363,7 @@
                 },
                 "c": [
                   {
-                    "data": 6,
+                    "data": 7,
                     "path": [
                       "signals_line"
                     ]
@@ -3364,7 +3380,7 @@
                     "lit": "muted"
                   },
                   "when": {
-                    "data": 6,
+                    "data": 7,
                     "path": [
                       "misses_line"
                     ]
@@ -3372,7 +3388,7 @@
                 },
                 "c": [
                   {
-                    "data": 6,
+                    "data": 7,
                     "path": [
                       "misses_line"
                     ]
@@ -3389,7 +3405,7 @@
                     "lit": "muted"
                   },
                   "when": {
-                    "data": 6,
+                    "data": 7,
                     "path": [
                       "break_line"
                     ]
@@ -3397,7 +3413,7 @@
                 },
                 "c": [
                   {
-                    "data": 6,
+                    "data": 7,
                     "path": [
                       "break_line"
                     ]
@@ -3411,7 +3427,7 @@
                     "lit": "muted"
                   },
                   "when": {
-                    "data": 6,
+                    "data": 7,
                     "path": [
                       "missing_line"
                     ]
@@ -3419,7 +3435,7 @@
                 },
                 "c": [
                   {
-                    "data": 6,
+                    "data": 7,
                     "path": [
                       "missing_line"
                     ]
@@ -3448,7 +3464,7 @@
                     "lit": "Approve"
                   },
                   "when": {
-                    "data": 6,
+                    "data": 7,
                     "path": [
                       "can_approve"
                     ]
@@ -3480,7 +3496,7 @@
                     "lit": "danger"
                   },
                   "when": {
-                    "data": 6,
+                    "data": 7,
                     "path": [
                       "can_deny"
                     ]
@@ -3580,7 +3596,7 @@
                     "lit": "Verify now"
                   },
                   "when": {
-                    "data": 6,
+                    "data": 7,
                     "path": [
                       "can_verify"
                     ]
@@ -3612,7 +3628,7 @@
                     "lit": "danger"
                   },
                   "when": {
-                    "data": 6,
+                    "data": 7,
                     "path": [
                       "can_remove"
                     ]
@@ -3676,7 +3692,7 @@
                     "lit": "Reset"
                   },
                   "when": {
-                    "data": 6,
+                    "data": 7,
                     "path": [
                       "can_reset"
                     ]
@@ -3731,7 +3747,7 @@
                     "lit": "Unlink Minecraft"
                   },
                   "when": {
-                    "data": 6,
+                    "data": 7,
                     "path": [
                       "can_unlink"
                     ]
@@ -3776,7 +3792,7 @@
                     "t": "List",
                     "p": {
                       "of": {
-                        "data": 7,
+                        "data": 8,
                         "path": [
                           "rows"
                         ]
@@ -3965,7 +3981,6 @@
         "rules": "Be kind. No spam, ads or scams. Keep it safe for work. Listen to staff. Follow Discord's rules.",
         "review": "unsure",
         "verification_staffYounger": 0,
-        "verification_staffRoles": [],
         "verification_alsoGive": [],
         "panelMessage": "## Welcome to {server}\nTo keep out spam accounts, new members verify before they see the rest of the server. It takes a few seconds.\n-# Been here before? Press Verify and you're back in with one tap. Only you will see the next step.",
         "beforeSetup": true,
@@ -3980,6 +3995,7 @@
         "removeMisses": false,
         "hideVerify": true
       },
+      "staff_line": "None set.",
       "panel": {
         "layout": [
           {
@@ -4113,7 +4129,6 @@
           "rules": "Be kind. No spam, ads or scams. Keep it safe for work. Listen to staff. Follow Discord's rules.",
           "review": "unsure",
           "verification_staffYounger": 0,
-          "verification_staffRoles": [],
           "verification_alsoGive": [],
           "panelMessage": "## Welcome to {server}\nTo keep out spam accounts, new members verify before they see the rest of the server. It takes a few seconds.\n-# Been here before? Press Verify and you're back in with one tap. Only you will see the next step.",
           "beforeSetup": true,
@@ -4128,6 +4143,7 @@
           "removeMisses": false,
           "hideVerify": true
         },
+        "staff_line": "None set.",
         "panel": {
           "layout": [
             {
@@ -4428,6 +4444,90 @@
     {
       "name": "verification_overview",
       "args": {
+        "part": "staff"
+      },
+      "value": {
+        "waiting": 0,
+        "passed": 0,
+        "unfinished": 0,
+        "missed": 0,
+        "set_up": false,
+        "setup_line": "Not set up yet. In Discord, run the bot's verification setup command in the channel where the Verify button should go.",
+        "help_line": "Staff without Manage Server use the cards and the bot's verification commands in Discord.",
+        "quiet": {
+          "raid_at": 10,
+          "young": 0,
+          "hint_line": "Raid mode turns on at 10.",
+          "start_line": "Until it ends, everyone answers the question, and accounts under 7 days old wait for staff.",
+          "can_start": false
+        },
+        "days": [],
+        "active": false,
+        "settings": {
+          "challenge": "emoji",
+          "question": "What brings you to this server? A few words is fine.",
+          "goodAnswer": "",
+          "verification_newAccounts": 604800000,
+          "checkNames": true,
+          "agreeRules": false,
+          "rules": "Be kind. No spam, ads or scams. Keep it safe for work. Listen to staff. Follow Discord's rules.",
+          "review": "unsure",
+          "verification_staffYounger": 0,
+          "verification_alsoGive": [],
+          "panelMessage": "## Welcome to {server}\nTo keep out spam accounts, new members verify before they see the rest of the server. It takes a few seconds.\n-# Been here before? Press Verify and you're back in with one tap. Only you will see the next step.",
+          "beforeSetup": true,
+          "raidAt": 10,
+          "raidMode": "stricter",
+          "verification_raidLasts": 1800000,
+          "robloxRequired": true,
+          "minecraftRequired": true,
+          "minecraftOnePer": true,
+          "minecraftNames": "trust",
+          "verification_removeAfter": 0,
+          "removeMisses": false,
+          "hideVerify": true
+        },
+        "staff_line": "None set.",
+        "panel": {
+          "layout": [
+            {
+              "type": "container",
+              "accentColor": 5793266,
+              "components": [
+                {
+                  "type": "text",
+                  "content": "## Welcome to your server\nTo keep out spam accounts, new members verify before they see the rest of the server. It takes a few seconds.\n-# Been here before? Press Verify and you're back in with one tap. Only you will see the next step."
+                },
+                {
+                  "type": "separator",
+                  "divider": false
+                },
+                {
+                  "type": "row",
+                  "components": [
+                    {
+                      "type": "button",
+                      "customId": "verification:go",
+                      "label": "Verify",
+                      "emoji": "✅",
+                      "style": "success"
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        "welcome_on": false,
+        "roblox_on": false,
+        "minecraft_on": false,
+        "kicks_on": false,
+        "channels_on": false
+      }
+    },
+    {
+      "name": "verification_overview",
+      "args": {
         "part": "panel"
       },
       "value": {
@@ -4457,7 +4557,6 @@
           "rules": "Be kind. No spam, ads or scams. Keep it safe for work. Listen to staff. Follow Discord's rules.",
           "review": "unsure",
           "verification_staffYounger": 0,
-          "verification_staffRoles": [],
           "verification_alsoGive": [],
           "panelMessage": "## Welcome to {server}\nTo keep out spam accounts, new members verify before they see the rest of the server. It takes a few seconds.\n-# Been here before? Press Verify and you're back in with one tap. Only you will see the next step.",
           "beforeSetup": true,
@@ -4472,6 +4571,7 @@
           "removeMisses": false,
           "hideVerify": true
         },
+        "staff_line": "None set.",
         "panel": {
           "layout": [
             {

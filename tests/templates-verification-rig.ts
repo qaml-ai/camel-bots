@@ -250,14 +250,15 @@ function insertSeedRows(rig: TemplateRig, table: string, rows: SeedRow[]) {
   rig.exec(`insert into ${table} (guild_id,${columns.join(",")})
     select ?, ${columns.map(key => `json_extract(value, '$.${key}')`).join(",")} from json_each(?)`, A, JSON.stringify(rows));
 }
-export async function seedBusy(rig: TemplateRig) {
+/** `verified`: how many people got in besides Rowan (39 for the tests; the recordings take fewer, to stay under 512 KB). */
+export async function seedBusy(rig: TemplateRig, options: { verified?: number } = {}) {
   ok(await rig.command("help"));
   const { role } = await setUp(rig);
   assert.ok(role);
   configure(rig, { staffChannel: STAFF, logChannel: LOGS, beforeSetup: false, staffYounger: 7 * DAY });
   decisions(rig, { genuine: 0.5 });
   const now = Date.now(), midnight = Math.floor(now / DAY) * DAY;
-  const people = Array.from({ length: 104 }, (_, i) => {
+  const people = Array.from({ length: 65 + (options.verified ?? 39) }, (_, i) => {
     const name = i === 5 ? "June%_Park" : i === 6 ? `Ari${controls} Park` : i === 49 ? "" : `${first[i % 13]} ${last[Math.floor(i / 13)]}`;
     const days = i < 3 ? 2 + i / 10 : i < 32 ? [0.012, 2.25, 13.5, 370.5, 333.5][i % 5]! : 100.5 + i * 7;
     return account(days, name, i + 1, now);

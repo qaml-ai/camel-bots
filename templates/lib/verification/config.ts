@@ -429,7 +429,10 @@ export const PAGE = {
   joined: "Someone who joined",
   /** The Verify panel's preview on a new server, before the bot has read the server's name. */
   yourServer: "your server",
-  staffRoles: "Staff roles",
+  /** Settings' staff roles, read-only (General's, shared by the whole bot). */
+  staffRolesAre: (names: readonly string[]) => `${and(names)}.`,
+  staffRolesNone: "None set.",
+  staffRolesUnread: "The bot couldn't read the server's roles just now. Reload the page to see them.",
   problemPost: "Discord refused the bot's message in the channel. Check the bot's permissions there, or pick another channel in Settings.",
   /** A refused post's problem line by core's kind, in the page's words (core's own name the channel with a colon join). */
   problemKind: {
@@ -505,8 +508,7 @@ export const PAGE = {
       const role = name ? `The ${name} role` : "That role";
       return why === "staff" ? TEXT.roleIsStaff(role) : why === "managed" ? TEXT.roleManaged(role) : why === "powers" ? TEXT.roleStaffPowers(role) : TEXT.roleTooStrong(role);
     },
-    staffGiven: "One of those roles is given by verification (the Verified, an Also give or the Unverified role), so everyone who passes would be staff. Pick staff roles of their own.",
-    staffRoles: "Those staff roles couldn't be saved. Reload the page and pick them again.",
+    staffRolesHere: "Staff roles are changed in Discord, in /settings under General. Nothing was saved.",
     reload: "This page is out of date. Reload it and try again.",
     busy: "Discord didn't answer. Try again in a minute.",
   },

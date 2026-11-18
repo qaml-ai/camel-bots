@@ -571,7 +571,7 @@ test("each Settings part saves as /settings saves it; replaying its shown fields
   // The same pickers, text inputs and switches as the forms. Include every shown value when saving a part.
   const parts: Record<string, string[]> = {
     check: ["challenge", "question", "goodAnswer", "verification_newAccounts", "checkNames", "agreeRules"],
-    rules: ["rules", "verification_rulesChannel"], staff: ["review", "verification_staffYounger", "verification_staffChannel", "verification_staffRoles", "verification_logChannel"],
+    rules: ["rules", "verification_rulesChannel"], staff: ["review", "verification_staffYounger", "verification_staffChannel", "verification_logChannel"],
     roles: ["verification_verifiedRole", "verification_alsoGive", "verification_unverifiedRole"], panel: ["panelMessage"],
     arrival: ["verification_sendTo", "beforeSetup"], raid: ["raidAt", "raidMode", "verification_raidLasts"], roblox: ["robloxRequired"],
     minecraft: ["minecraftRequired", "minecraftOnePer", "minecraftNames"], kicks: ["verification_removeAfter", "removeMisses"], channels: ["hideVerify"],
@@ -586,7 +586,7 @@ test("each Settings part saves as /settings saves it; replaying its shown fields
   const changes: Change[] = [
     ["check", "question", "Which workshop are you joining?", "ask", "Question"],
     ["rules", "rules", `Meet in <#${VERIFY}>.`, "ask", "Rules"],
-    ["staff", "verification_staffRoles", [moderator], "set", "Staff roles"],
+    ["staff", "verification_staffChannel", LOGS, "set", "Staff channel"],
     ["roles", "verification_alsoGive", [IDS.roleB], "set", "Also give"],
     ["panel", "panelMessage", "Meet the builders of {server}.", "ask", "Panel message"],
     ["arrival", "beforeSetup", true, "flip", "Members from before setup skip it"],
@@ -597,7 +597,7 @@ test("each Settings part saves as /settings saves it; replaying its shown fields
     ["channels", "hideVerify", false, "flip", "Hide the verify channel after"],
   ];
   for (const [part, field, value, click, label, typed] of changes) {
-    const key = field.replace(/^verification_/, ""), module = key === "staffRoles" ? "core" : "verification";
+    const key = field.replace(/^verification_/, ""), module = "verification";
     const byCard = await left.click(`core:s:${click}:${module}:${key}`, click === "ask" ? {
       modal: typeof value === "string" ? "core-text" : "core-value", fields: { value: typed ?? String(value) },
     } : click === "set" ? { values: Array.isArray(value) ? value : [String(value)] } : {});
@@ -606,10 +606,6 @@ test("each Settings part saves as /settings saves it; replaying its shown fields
     done(changed, `Saved ${label}.`);
     assert.deepEqual(stored(right), stored(left), part);
     assert.deepEqual(stored(right)[module][key], value);
-    if (part === "staff") {
-      assert.equal(changed.logs.filter(s => s.includes("observer saw core.staffRoles")).length, 1);
-      assert.equal(changed.logs.filter(s => s.includes("verification saw core.staffRoles")).length, 1);
-    }
     if (part === "panel") {
       assert.deepEqual(calls(changed, "edit").map(c => c.args.slice(0, 2)), [[VERIFY, server(right)!.panel_message]]);
       assert.ok(textOf(calls(changed, "edit")[0]!.args[2]).includes("Meet the builders of Test server."));
@@ -636,7 +632,10 @@ test("invalid settings, hidden parts, and unsafe Verified, Also give and Unverif
   await no(rig, "retired_section", {}, reload);
   await no(rig, "raid", { raidAt: -1, raidMode: "pause" }, "Raid mode at takes a whole number from 0 to 100.");
   await no(rig, "check", { challenge: "unknown" }, "Challenge takes one of emoji, button, question.");
-  await no(rig, "staff", { verification_staffRoles: ["gone"], review: "never" }, "Those staff roles couldn't be saved. Reload the page and pick them again.");
+  // Staff roles are General's and read-only on the page: one sent by hand (another server's role, or any) saves nothing.
+  for (const sent of [["900000000000000077"], [IDS.roleA], []]) {
+    await no(rig, "staff", { verification_staffRoles: sent, review: "never" }, "Staff roles are changed in Discord, in /settings under General. Nothing was saved.");
+  }
   const hidden = "This setting isn't used in this bot. Reload the page.";
   for (const part of ["roblox", "minecraft", "kicks", "channels"]) await no(rig, part, {}, hidden);
   await no(await start({ modules: ["welcome"] }), "rules", {}, hidden);
@@ -663,7 +662,7 @@ test("invalid settings, hidden parts, and unsafe Verified, Also give and Unverif
 
   configure(rig, { alsoGive: [IDS.roleB], unverifiedRole: IDS.roleC });
   for (const given of [role, IDS.roleB, IDS.roleC]) {
-    await no(rig, "staff", { verification_staffRoles: [moderator, given], review: "never" }, PAGE.refusal.staffGiven);
+    await no(rig, "staff", { verification_staffRoles: [moderator, given], review: "never" }, PAGE.refusal.staffRolesHere);
   }
 });
 

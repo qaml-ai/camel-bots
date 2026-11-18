@@ -111,6 +111,7 @@ function pageWords(who: PageCaller, result: Result) {
  */
 async function overview(args: Args, who: PageCaller, ctx: Ctx, core: VerificationCore) {
   const guild = who.guild.id, now = Date.now(), settings = await core.settings(guild);
+  if (args.part === "staff") return { staff_line: await staffLine(ctx, core, guild) };
   if (args.part !== undefined) {
     choiceArg(args.part, ["panel"], who);
     const server = await ctx.discord.getServer(guild).catch(error => {
@@ -140,7 +141,7 @@ async function overview(args: Args, who: PageCaller, ctx: Ctx, core: Verificatio
     const count = (kind: EventKind) => counts.find(row => row.day === day && row.kind === kind)?.n ?? 0;
     return { day: new Date(at).toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" }), passed: count("pass"), waited: count("staff"), missed: count("miss") };
   });
-  const initial = fieldsOf(settings, await core.staffRoles(guild), hiddenKeys(core));
+  const initial = fieldsOf(settings, hiddenKeys(core));
   const clean = raid ? await reasonsOf(ctx, guild, [raid.reason]) : plain;
   // The module's own problems, as /settings shows them, newest first, with the row's channel id shown beside them as
   // Discord shows a channel. A refused post is said in the page's own words by its kind (core's join the channel with a
@@ -168,11 +169,27 @@ function quietOf(settings: VerificationSettings, young: number, staff: boolean) 
     start_line: TEXT.raidChanges[settings.raidMode], can_start: staff };
 }
 
+/**
+ * The Settings tab's staff roles, read-only: General's, named from the server's roles (one read, when the tab opens).
+ * They're saved only in /settings > General until core checks a page's staff roles as it checks a module's roles.
+ */
+async function staffLine(ctx: Ctx, core: VerificationCore, guild: string): Promise<string> {
+  const ids = await core.staffRoles(guild);
+  if (!ids.length) return PAGE.staffRolesNone;
+  try {
+    const names = new Map((await ctx.discord.listRoles(guild)).map(role => [role.id, fitText(plain(role.name), 40)]));
+    const known = ids.map(id => names.get(id)).filter((name): name is string => !!name);
+    return known.length ? PAGE.staffRolesAre(known) : PAGE.staffRolesNone;
+  } catch (error) {
+    if (isBusy(error)) throw error;
+    return PAGE.staffRolesUnread;
+  }
+}
+
 /** What the Settings tab's fields start on: each setting under its field's name (a picker's or a duration's prefixed). */
-function fieldsOf(settings: VerificationSettings, staffRoles: readonly string[], hidden: ReadonlyArray<keyof typeof SETTINGS>) {
+function fieldsOf(settings: VerificationSettings, hidden: ReadonlyArray<keyof typeof SETTINGS>) {
   const initial: Record<string, string | number | boolean | string[]> = {};
   for (const name of Object.values(SETTINGS_PARTS).flat()) {
-    if (name === "verification_staffRoles") { initial[name] = [...staffRoles]; continue; }
     const key = name.replace(/^verification_/, "") as keyof typeof SETTINGS;
     if (hidden.includes(key)) continue;
     const value = settings[key], kind = SETTINGS[key].kind;
@@ -444,15 +461,10 @@ const sameValue = (a: unknown, b: unknown) => JSON.stringify(Array.isArray(a) ? 
 async function settings(args: Args, who: PageCaller, ctx: Ctx, core: VerificationCore) {
   const guild = who.guild.id, current = await core.settings(guild), hidden = hiddenKeys(core);
   const part = choiceArg(args.part, Object.keys(SETTINGS_PARTS) as Array<keyof typeof SETTINGS_PARTS>, who);
+  // Staff roles are General's, saved in /settings for now: a page call that sends them (by hand) saves nothing.
+  if (args.verification_staffRoles !== undefined) who.refuse(PAGE.refusal.staffRolesHere);
   const changed = new Map<Key, unknown>();
-  let staffRoles: string[] | null = null;
   for (const name of SETTINGS_PARTS[part]) {
-    if (name === "verification_staffRoles") {
-      const sent = args[name] ?? [];
-      if (!Array.isArray(sent) || sent.some(id => typeof id !== "string")) who.refuse(PAGE.refusal.reload);
-      if (!sameValue(sent, await core.staffRoles(guild))) staffRoles = [...new Set(sent as string[])];
-      continue;
-    }
     const key = name.replace(/^verification_/, "") as Key, setting = SETTINGS[key];
     if (hidden.includes(key)) who.refuse(PAGE.refusal.hidden);
     // A picker left empty sends nothing: no channel or role. A switch, number or choice the form didn't send stays.
@@ -474,17 +486,10 @@ async function settings(args: Args, who: PageCaller, ctx: Ctx, core: Verificatio
     if (sameValue(checked.value, was) || (typeof was === "string" && checked.value === words(was))) continue;
     changed.set(key, checked.value);
   }
-  // No staff role may be one verification gives, or everyone who passes would be staff.
-  if (staffRoles?.some(role => role === current.verifiedRole || role === current.unverifiedRole || current.alsoGive.includes(role))) who.refuse(PAGE.refusal.staffGiven);
-  // Staff roles first: core's no for them refuses the whole part before anything else is written.
-  if (staffRoles) {
-    try { await core.setGeneral(guild, "staffRoles", staffRoles); }
-    catch (error) { if (isBusy(error)) throw error; who.refuse(PAGE.refusal.staffRoles); }
-  }
   for (const [key, value] of changed) await core.setSetting(guild, key, value as never);
-  const keys: string[] = [...changed.keys(), ...(staffRoles ? ["core.staffRoles"] : [])];
+  const keys: string[] = [...changed.keys()];
   if (keys.length) await settingsChanged(guild, keys, ctx, core);
-  const labels: string[] = [...changed.keys()].map(key => SETTINGS[key].label as string).concat(staffRoles ? [PAGE.staffRoles] : []);
+  const labels: string[] = [...changed.keys()].map(key => SETTINGS[key].label as string);
   return { done: labels.length ? PAGE.done.saved(labels) : PAGE.done.nothing };
 }
 
@@ -521,7 +526,7 @@ const settingsOutput = object({
 const flags = fields(boolean, "set_up active welcome_on roblox_on minecraft_on kicks_on channels_on");
 const overviewOutput = object({
   ...fields(integer, "waiting passed unfinished missed"), newest_wait_at: number,
-  ...fields(string, "setup_line panel_channel oldest_line help_line never_line deny_all_title deny_all_line deny_all_label"),
+  ...fields(string, "setup_line panel_channel oldest_line help_line never_line deny_all_title deny_all_line deny_all_label staff_line"),
   problems: list(object({ id: string, text: string, channel: string }, ["id", "text"])),
   ...flags, settings: settingsOutput, panel,
   raid: object({ ...fields(string, "started_line mode_line ends_line"), can_deny_all: boolean }),
@@ -552,7 +557,7 @@ const actInput = object({
 export const SETTINGS_PARTS = {
   check: ["challenge", "question", "goodAnswer", "verification_newAccounts", "checkNames", "agreeRules"],
   rules: ["rules", "verification_rulesChannel"],
-  staff: ["review", "verification_staffYounger", "verification_staffChannel", "verification_staffRoles", "verification_logChannel"],
+  staff: ["review", "verification_staffYounger", "verification_staffChannel", "verification_logChannel"],
   roles: ["verification_verifiedRole", "verification_alsoGive", "verification_unverifiedRole"],
   panel: ["panelMessage"],
   arrival: ["verification_sendTo", "beforeSetup"],
@@ -586,7 +591,7 @@ const DEFAULTS = Object.fromEntries(Object.entries(SETTINGS).map(([key, setting]
 /** Roblox and welcome come with other modules, which a fixed answer can't see: their parts stay hidden until a read. */
 const NEW_SERVER = {
   waiting: 0, passed: 0, unfinished: 0, missed: 0, set_up: false, setup_line: PAGE.setupNew, help_line: PAGE.helpNew,
-  quiet: quietOf(DEFAULTS, 0, false), days: [], active: false, settings: fieldsOf(DEFAULTS, [], []),
+  quiet: quietOf(DEFAULTS, 0, false), days: [], active: false, settings: fieldsOf(DEFAULTS, []), staff_line: PAGE.staffRolesNone,
   // The card as plain JSON, as the live preview's answer reaches the page.
   panel: JSON.parse(JSON.stringify(panelCard(DEFAULTS, { name: PAGE.yourServer, icon: null }, GAME === "minecraft" ? "minecraft" : "plain", false))) as Json,
   welcome_on: false, roblox_on: false, minecraft_on: GAME === "minecraft", kicks_on: KICKS, channels_on: CHANNELS,
@@ -596,7 +601,7 @@ export const dashboardUi: ModuleUi<typeof SETTINGS> = {
   data: {
     overview: {
       needs, run: overview, output: overviewOutput,
-      input: object({ part: oneOf("panel"), panelMessage: { type: "string", maxLength: 1000 } }, []),
+      input: object({ part: oneOf("panel", "staff"), panelMessage: { type: "string", maxLength: 1000 } }, []),
       empty: NEW_SERVER,
     },
     people: {
