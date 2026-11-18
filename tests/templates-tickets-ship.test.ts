@@ -8,6 +8,8 @@ import { existsSync } from "node:fs";
 import { V8Exec, v8ExecBinary } from "../src/runtime/index.ts";
 import { assembleTemplate, botTs } from "../src/templates/assemble.ts";
 import type { DecisionAnswer, DecisionItem } from "../src/types.ts";
+import { fillTemplate } from "../templates/lib/core/text.ts";
+import { TEXT } from "../templates/lib/tickets/config.ts";
 import { IDS, TemplateRig, textOf, type Run } from "./template-harness.ts";
 
 const skip = !existsSync(v8ExecBinary()) && !process.env.CI && "v8-exec is not built (npm run build:v8-exec)";
@@ -296,26 +298,40 @@ test("a close asked on the bus while Discord is busy leaves the ticket open, and
   } finally { rig.close(); }
 });
 
-// ---- CLAIM_LOCKS: a busy claim leaves no lock behind --------------------------------------------------------------
+// ---- CLAIM_LOCKS: a busy announcement leaves the claim and its lock in place -------------------------------------
 
-test("CLAIM_LOCKS on: a claim whose announcement is busy is undone whole (no lock), and the next press claims and locks", { skip, timeout: 60_000 }, async () => {
+test("CLAIM_LOCKS on: a busy announcement leaves the claim locked, posts once later and the next press says it is yours", { skip, timeout: 60_000 }, async () => {
   const rig = await TemplateRig.start(await bot({ "config.ts": ["export const CLAIM_LOCKS = false;", "export const CLAIM_LOCKS = true;"] }), pool);
   try {
     const { panelId } = await panel(rig);
-    set(rig, { where: "channel", category: CATEGORY, maxOpen: 5, staffRoles: [IDS.roleA] });
+    set(rig, { where: "channel", category: CATEGORY, maxOpen: 5, staffRoles: [IDS.roleA], ai: "off" });
     rig.roles.set(IDS.cy, new Set([IDS.roleA]));
     const channel = madeIn(await openSupport(rig, panelId));
     const cy = { id: IDS.cy, name: "Cy" };
-    rig.refusals.set("send", BUSY);
-    const busy = await rig.click("tickets:claim:1", { channel, user: cy });
-    assert.equal(busy.outcome.ok, false, "busy throws");
-    assert.equal(ticket(rig).claimed_by, "", "the claim is undone");
-    assert.equal(busy.calls.filter(call => call.method === "setPermissions").length, 0, "and nothing was locked");
-    rig.refusals.delete("send");
+    const send = "send:" + channel, since = Date.now();
+    rig.refusals.set(send, BUSY);
     const claimed = await rig.click("tickets:claim:1", { channel, user: cy });
     ok(claimed);
     assert.equal(ticket(rig).claimed_by, IDS.cy);
-    assert.ok(claimed.calls.filter(call => call.method === "setPermissions").length > 0, "now it is locked");
+    assert.deepEqual(claimed.calls.filter(call => call.method === "setPermissions").map(call => call.args.slice(0, 3)), [
+      [channel, { role: IDS.roleA }, { allow: ["view", "history"], deny: ["send"] }],
+      [channel, { user: IDS.cy }, { allow: ["view", "send", "history"] }],
+    ]);
+    const line = fillTemplate(TEXT.helpingNow, { opener: `<@${bo.id}>`, staff: `<@${cy.id}>` });
+    assert.deepEqual(sends(claimed, channel).map(words), [line]);
+    assert.ok(!claimed.actions.some(action => action.type === "send" && action.channel === channel));
+    const due = timerDue(rig, "1:helping", "again");
+    assert.ok(due && due >= since + 60_000 && due <= Date.now() + 60_000);
+    rig.refusals.delete(send);
+    const posted = await fire(rig, "1:helping", due, "again");
+    assert.deepEqual(posted.actions.flatMap(action => action.type === "send" && action.channel === channel ? [words(action.message)] : []), [line]);
+    assert.equal(timerDue(rig, "1:helping", "again"), undefined);
+    const again = await rig.click("tickets:claim:1", { channel, user: cy });
+    ok(again);
+    assert.deepEqual(replies(again), [TEXT.yours]);
+    assert.deepEqual(sends(again, channel), []);
+    assert.deepEqual(again.calls.filter(call => call.method === "setPermissions"), []);
+    assert.equal(timerDue(rig, "1:helping", "again"), undefined);
   } finally { rig.close(); }
 });
 

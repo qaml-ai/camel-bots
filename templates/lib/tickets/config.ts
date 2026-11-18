@@ -447,6 +447,8 @@ export const PAGE = {
   tooBig: (n: number) => n === 1 ? "1 file was too big to keep." : `${n} files were too big to keep.`,
   rating: (n: number) => `${"★".repeat(n)}${"☆".repeat(5 - n)}, ${n} of 5`,
   notesMore: (shown: number, all: number) => `The newest ${shown} of its ${all} notes show here.`,
+  /** One's own ticket keeps its staff notes (and the AI's summary, made from them) from them, as the cards do. */
+  notesHidden: { opener: "You opened this ticket, so its staff notes don't show to you.", added: "You were added to this ticket, so its staff notes don't show to you." },
   notAsked: "Not asked, because they left the server.",
   noTranscriptOff: "Transcripts are off, so none was kept.",
   noTranscriptPlace: "No transcript was kept, because there's no Transcripts or staff channel.",
@@ -485,6 +487,7 @@ export const PAGE = {
     noteSaved: "Note saved. Only staff see it.",
     priority: (name: string) => `Priority set to ${name}.`,
     moved: (type: string) => `Moved to ${type}.`,
+    movedAlready: (type: string) => `It's a ${type} ticket already.`,
     movedKeepsName: "Moved. Discord only lets the bot rename it twice in 10 minutes, so its name stays for now.",
     closed: "Closed.",
     asked: (wait: string) => `Asked. It closes by itself in ${wait} if nobody writes.`,
@@ -536,10 +539,31 @@ export const PAGE = {
     notText: "Private threads can only be made in a text channel. Pick a text channel, or switch tickets to private channels.",
     cantPost: "The bot couldn't post there. Add it to that channel, then try again.",
     helpdesk: "The help desk's notes are this bot's FAQ. Add notes with the help desk instead.",
+    faqHidden: "You can't read that channel's messages, so the bot won't read them for you. Pick a channel you can read.",
+    faqUnchecked: "The bot couldn't check that you can read that channel, so it won't read it for you. Pick it in /settings in Discord instead.",
     hidden: "That setting isn't used in this server. Reload the page.",
     busy: "Discord is busy right now. Try again in a minute.",
     reload: "This page changed. Reload it and try again.",
   },
+
+  // Needs fixing: tickets' own words by the problem's kind and purpose, never Discord's or the host's (only core's own
+  // words for a post the bot isn't added to, may not post in, can't see, or whose channel is gone)
+  problem: {
+    staff: "The bot couldn't post in the staff channel. Check it can see the channel and send messages there, or pick another one under Who handles tickets.",
+    remind: "The bot couldn't post a reminder in the staff channel. Check it can see the channel and send messages there.",
+    panel: "The bot couldn't post a panel in the channel. Check it can see the channel and send messages there, then post it again.",
+    transcript: "The bot couldn't post a transcript in the channel. Check it can send messages and files there.",
+    faq: "The bot can't read the FAQ channel. Add it to that channel, or type your FAQ under Your FAQ instead.",
+    threads: "Members can't write in threads in the panel's channel. Allow Send Messages in Threads there for @everyone.",
+    overflow: "The tickets category is full, so new ticket channels go in a new category. Delete old ticket channels to make room.",
+    burst: "Lots of tickets opened at once, so new ones are paused for a little while. If it's a raid, lock the panel's channel.",
+    open: "A ticket couldn't open, because Discord wouldn't let the bot make its thread or channel. Check the bot's permissions where tickets open.",
+    delete: "The bot couldn't archive or delete a closed ticket. Give its role Manage Threads and Manage Channels.",
+    access: "The bot couldn't change who can see the staff channel. Give its role Manage Roles and Manage Channels there, or change it by hand.",
+    move: "The bot couldn't change who can see a moved ticket's channel. Give its role Manage Roles and Manage Channels there, or change it by hand.",
+  } as Record<string, string>,
+  problemInvalid: "Discord refused a message as the bot wrote it. Ask camel-builder to fix it.",
+  problemOther: "Something the bot tried didn't work. Check its permissions in the channel.",
 
   // The Settings tab
   formLine: (n: number) => n ? `${n === 1 ? "1 question" : `${n} questions`}` : "No form",
@@ -547,6 +571,7 @@ export const PAGE = {
   sameAsStaff: "Same as Ticket staff",
   panelGone: "A panel this bot doesn't have any more",
   ownerPinged: "The server's owner",
+  nobodyPinged: "Nobody. New tickets show up in the staff channel.",
   offers: (types: string) => `Offers ${types}.`,
   pingLine: (types: string) => `You handle ${types} tickets.`,
   noPing: "You aren't on the staff for any ticket type, so there's nothing to ping you for. Add one of your roles under Who handles tickets.",

@@ -1,6 +1,6 @@
 {
   "module": "tickets",
-  "recordedAt": 1795036252267,
+  "recordedAt": 1795038364432,
   "tree": {
     "v": 1,
     "kit": 4,
@@ -126,7 +126,7 @@
       "tickets_setup"
     ],
     "configKeys": [],
-    "sourceHash": "a4626db55ad0e27c",
+    "sourceHash": "8ad9de1c305701fd",
     "root": {
       "t": "Page",
       "p": {
@@ -2953,12 +2953,40 @@
                     ]
                   },
                   {
+                    "t": "Text",
+                    "p": {
+                      "tone": {
+                        "lit": "muted"
+                      },
+                      "when": {
+                        "data": 5,
+                        "path": [
+                          "notes_hidden_line"
+                        ]
+                      }
+                    },
+                    "c": [
+                      {
+                        "data": 5,
+                        "path": [
+                          "notes_hidden_line"
+                        ]
+                      }
+                    ]
+                  },
+                  {
                     "t": "List",
                     "p": {
                       "of": {
                         "data": 5,
                         "path": [
                           "notes"
+                        ]
+                      },
+                      "unless": {
+                        "data": 5,
+                        "path": [
+                          "notes_hidden_line"
                         ]
                       },
                       "empty": {

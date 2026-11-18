@@ -9,7 +9,7 @@ import { CLOSED_WINDOW, MAX_REOPENS, TEXT } from "./config.ts";
 import type { TicketsCore } from "./settings.ts";
 import { getTicket, info, save, ticketIn, type Ticket } from "./store.ts";
 import { closedCard, closesAt, fill, inWindow, logCard, named, orNull, quietly, refreshCards, sendIn, tell, typeName } from "./cards.ts";
-import { notify, notifyAfter, refuse, saying, staffNow, staffTicket, type Actor, type Again, type Result, type TicketWho } from "./staff.ts";
+import { notify, notifyAfter, refuse, saying, staffNow, staffTicket, ticketLine, type Actor, type Again, type Result, type TicketWho } from "./staff.ts";
 import { askToClose, setCheck } from "./timers.ts";
 import { copyFile } from "./transcript.ts";
 
@@ -55,7 +55,7 @@ async function lockClosed(ctx: Ctx, t: Ticket): Promise<void> {
   else for (const user of t.members) await ctx.discord.setPermissions(t.channel_id, { user }, { allow: ["view", "history"], deny: ["send"] }).catch(orNull);
 }
 
-/** The `again` timer: what couldn't be said or done when Discord was busy (`notifyAfter` in staff.ts, the lock on close, a close asked on the bus). */
+/** The `again` timer: what couldn't be said or done when Discord was busy (`notifyAfter` and `sayAfter` in staff.ts, the lock on close, a close asked on the bus). */
 export async function againTimer(timer: Timer, ctx: Ctx, core: TicketsCore): Promise<void> {
   const t = await getTicket(ctx, timer.guild, Number(timer.key.split(":")[0])), again = timer.data as Again | null;
   if (!t || !again) return;
@@ -63,6 +63,9 @@ export async function againTimer(timer: Timer, ctx: Ctx, core: TicketsCore): Pro
     if (t.status === "closed") await lockClosed(ctx, t);
   } else if (again.do === "close") {
     if (t.status === "open") await closeTicket(ctx, core, t, { by: again.user ?? "", reason: again.reason ?? "", outcome: again.outcome });
+  } else if (again.do === "helping" || again.do === "movedLine") {
+    const line = ticketLine(t, again);
+    if (line) await sendIn(ctx, core, t, line);
   } else if (t.status === "open") await notify(ctx, core, t, saying(t, again), { claimer: again.do !== "moved" });
 }
 
