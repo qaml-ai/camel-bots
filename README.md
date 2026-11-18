@@ -149,9 +149,11 @@ PNG, JPEG, GIF, WebP and AVIF; SVG is not served.
 `PAGES_PICTURE_BUCKET` names a separate private, unversioned S3 bucket for dashboard pictures. Without it the picture
 routes return 503 `pictures_off`. `PAGES_ENABLED=false` disables them too. Uploads send only redrawn bytes to
 camelRun's image moderation route and fail closed if it is unavailable, takes over five seconds, or does not confirm
-sexual-category image coverage. A sexual flag or score of at least 0.2 refuses the picture. The decoder runs in its own
-process. Pictures get private S3 GET links lasting 10 minutes; removal deletes the object immediately. Daily cleanup
-deletes previews older than 30 days and live pictures 30 days after their bot leaves the server or is deleted.
+sexual-category image coverage. A sexual flag or score of at least 0.2 refuses the picture. The decoder runs in the image
+launcher's parse sandbox. Uploads are limited to 16,777,216 input pixels and flattened onto #2b2d31 before encoding
+as JPEG; moderation sees exactly those stored bytes. Pictures get private S3 GET links lasting 10 minutes. Removal
+deletes the object immediately. Daily cleanup deletes previews older than 30 days and live pictures 30 days after
+their bot leaves the server or is deleted.
 Live uploads, listings and removal use the same rights as `/roles`: the bot's owner or editors must be in that
 server, or the person must manage it. Previews belong to the owner/editor's selected test server. Each bot keeps
 50 pictures (100 MB) per server, with live and preview pictures counted and listed separately; a different test

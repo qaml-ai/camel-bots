@@ -1,3 +1,2 @@
-// Exits during startup, before installing an IPC handler or replying to the first job.
-process.stderr.write("fixture exited before replying\n");
+// Exits during startup, before reading a frame or replying to the first job.
 process.exit(23);

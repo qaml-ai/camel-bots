@@ -16,7 +16,7 @@ export const PICTURE_RETENTION_MS = 30 * 24 * 3600_000;
 export const PICTURE_URL_SECONDS = 600;
 export type PictureScope = { bot: string; guild: string; preview: boolean };
 export type PictureRow = { id: string; bot_id: string; guild_id: string; preview: boolean; uploader: string;
-  bytes: number; width: number; height: number; format: "jpg" | "png"; sha256: string; created_at: Date;
+  bytes: number; width: number; height: number; format: "jpg"; sha256: string; created_at: Date;
   moderation_id: string; moderation_model: string; moderation_sexual: string; moderation_result: PictureModeration;
   removed_at: Date | null; removed_by: string | null; removed_reason: string | null; detached_at: Date | null };
 
@@ -124,7 +124,7 @@ export class PagePictures {
     const row = { id, bot_id: scope.bot, guild_id: scope.guild, preview: scope.preview, format: picture.format };
     const key = pictureKey(row);
     // Sign before storing: a broken signing configuration must not leave an upload the caller cannot use.
-    const url = await this.options.sign(key, picture.format === "png" ? "image/png" : "image/jpeg", PICTURE_URL_SECONDS);
+    const url = await this.options.sign(key, "image/jpeg", PICTURE_URL_SECONDS);
     let put = false;
     try {
       await transaction(db, async sql => {
@@ -169,7 +169,7 @@ export class PagePictures {
   }
 
   private sign(row: PictureRow) {
-    return this.options.sign(pictureKey(row), row.format === "png" ? "image/png" : "image/jpeg", PICTURE_URL_SECONDS);
+    return this.options.sign(pictureKey(row), "image/jpeg", PICTURE_URL_SECONDS);
   }
 
   /**

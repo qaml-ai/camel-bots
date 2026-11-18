@@ -23,7 +23,7 @@ export async function attachPictures(message: OutgoingMessage | string, pictures
     const found = PICTURE_ID.test(id) && scope.guild && pictures ? await pictures.read(scope, id) : null;
     if (!found) { missing = true; continue; }
     const name = `${id}.${found.row.format}`;
-    files.push({ name, data: found.bytes, contentType: found.row.format === "png" ? "image/png" : "image/jpeg" });
+    files.push({ name, data: found.bytes, contentType: "image/jpeg" });
     bytes += found.bytes.byteLength;
     // Pictures share the existing ten-file and total request-byte checks with the bot's own files.
     if (files.length > FILE_LIMITS.files) limitHit("picture_attachment_count", scope.bot, null, FILE_LIMITS.files);

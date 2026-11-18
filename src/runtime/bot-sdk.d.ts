@@ -644,7 +644,8 @@ export type ConfigOverrides = Record<string, { type: ConfigOption["type"]; value
 
   export type BotEvent = ConfigChangedEvent | MessageEvent | CommandEvent | InteractionEvent | ScheduleEvent | AgentEvent | VoiceEvent | BoostEvent | AuditEvent | SpeechEvent | AuthorizedEvent | RecordingEvent | TwitchEvent | WebhookEvent | ErlcEvent | FeedEvent;
 
-  /** A picture id from this bot and server goes wherever an embed image URL goes. */
+  /** A picture id from this bot and server goes wherever an embed image URL goes.
+   * Uploads are flattened onto #2b2d31 and saved as JPEG. */
   export interface Embed {
     title?: string;
     description?: string;

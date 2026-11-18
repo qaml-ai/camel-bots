@@ -4,8 +4,8 @@ import sharp from "sharp";
 import { PictureWorker } from "../src/runtime/pictures.ts";
 import { PICTURE_WORDS, PICTURE_LIMITS } from "../src/runtime/picture.ts";
 
-const png = (width = 8, height = 4, alpha = false) => sharp({ create: { width, height, channels: alpha ? 4 : 3,
-  background: { r: 240, g: 10, b: 20, alpha: alpha ? 0.5 : 1 } } }).png().toBuffer();
+const png = (width = 8, height = 4) => sharp({ create: { width, height, channels: 3,
+  background: { r: 240, g: 10, b: 20 } } }).png().toBuffer();
 
 function crc32(bytes: Uint8Array) {
   let crc = 0xffffffff;
@@ -47,9 +47,7 @@ test("real worker redraws JPEG/WebP/PNG, strips trailing data, rotates EXIF and 
   assert.equal(Buffer.from(result.bytes).includes(Buffer.from("private-trailing-data")), false);
   const webp = await sharp(await png()).webp().toBuffer();
   assert.equal((await worker.redraw(webp)).format, "jpg");
-  const alpha = await worker.redraw(await png(8, 4, true));
-  assert.equal(alpha.format, "png");
-  assert.equal((await sharp(alpha.bytes).metadata()).hasAlpha, true);
+  assert.equal((await worker.redraw(await png())).format, "jpg");
   const resized = await worker.redraw(await png(3000, 2));
   assert.equal(resized.width, 2048); assert.ok(resized.height >= 1);
   assert.ok(resized.bytes.length <= PICTURE_LIMITS.outputBytes);
@@ -74,9 +72,40 @@ test("corrupt file and decompression bomb fail without preventing a later job", 
   const valid = await png();
   await assert.rejects(worker.redraw(valid.subarray(0, 36)), { message: PICTURE_WORDS.corrupt });
   const huge = Buffer.from(valid);
-  huge.writeUInt32BE(10_000, 16); huge.writeUInt32BE(10_000, 20);
+  huge.writeUInt32BE(4097, 16); huge.writeUInt32BE(4096, 20);
   huge.writeUInt32BE(crc32(huge.subarray(12, 29)), 29);
   await assert.rejects(worker.redraw(huge), { message: PICTURE_WORDS.pixels });
   assert.equal((await worker.redraw(valid)).width, 8);
 });
 
+
+test("transparent input is flattened onto Discord's embed colour before JPEG encoding", async t => {
+  const worker = new PictureWorker(); t.after(() => worker.close());
+  for (const alpha of [0, 0.5, 1]) {
+    const input = await sharp({ create: { width: 8, height: 4, channels: 4,
+      background: { r: 255, g: 255, b: 255, alpha } } }).png().toBuffer();
+    const result = await worker.redraw(input);
+    assert.equal(result.format, "jpg");
+    const metadata = await sharp(result.bytes).metadata();
+    assert.equal(metadata.format, "jpeg");
+    assert.equal(metadata.hasAlpha, false);
+    const { data, info } = await sharp(result.bytes).raw().toBuffer({ resolveWithObject: true });
+    assert.equal(info.channels, 3);
+    for (let channel = 0; channel < 3; channel++) {
+      const background = [43, 45, 49][channel];
+      const expected = background + alpha * (255 - background);
+      assert.ok(Math.abs(data[channel] - expected) <= 3, `channel ${channel}: ${data[channel]} vs ${expected}`);
+    }
+  }
+});
+
+test("a maximum-size upload fits in one parse frame", async t => {
+  const worker = new PictureWorker(); t.after(() => worker.close());
+  const jpeg = await sharp(await png()).jpeg().toBuffer();
+  const input = Buffer.alloc(PICTURE_LIMITS.inputBytes);
+  jpeg.copy(input);
+  const result = await worker.redraw(input);
+  assert.equal(result.format, "jpg");
+  assert.deepEqual([result.width, result.height], [8, 4]);
+  assert.ok(result.bytes.length < jpeg.length + 100);
+});

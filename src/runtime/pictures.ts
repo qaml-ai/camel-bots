@@ -1,12 +1,13 @@
-import { fork, type ChildProcess } from "node:child_process";
-import { Socket } from "node:net";
-import { checkPictureInput, PICTURE_LIMITS, PictureError, type PictureResponse, type RedrawnPicture } from "./picture.ts";
+import { fileURLToPath } from "node:url";
+import { checkPictureInput, PICTURE_FRAME_BYTES, PICTURE_LIMITS, PictureError, readPictureResponse, type RedrawnPicture } from "./picture.ts";
+import { Confined, sandboxDir } from "./sandbox.ts";
 
 type Waiting = { bytes: Uint8Array; resolve: (picture: RedrawnPicture) => void; reject: (error: unknown) => void };
 
-/** One decoder process per node, with at most four waiting jobs. A failed process is replaced on the next job. */
+/** One decoder process per job, with at most four waiting jobs. Exit is confirmed before the next job. */
 export class PictureWorker {
-  private worker?: ChildProcess;
+  private worker?: Confined;
+  private exited?: Promise<void>;
   private active?: (error: PictureError) => void;
   private stopping?: Promise<void>;
   private busy = false;
@@ -15,7 +16,7 @@ export class PictureWorker {
   private readonly options: { wallMs: number; workerUrl: URL };
 
   constructor(options: { wallMs?: number; workerUrl?: URL } = {}) {
-    this.options = { wallMs: options.wallMs ?? PICTURE_LIMITS.wallMs, workerUrl: options.workerUrl ?? new URL("./picture-worker.ts", import.meta.url) };
+    this.options = { wallMs: options.wallMs ?? PICTURE_LIMITS.wallMs, workerUrl: options.workerUrl ?? new URL("../parse-job.ts", import.meta.url) };
   }
 
   async redraw(bytes: Uint8Array): Promise<RedrawnPicture> {
@@ -29,26 +30,14 @@ export class PictureWorker {
   }
 
   private spawn() {
-    const worker = fork(this.options.workerUrl, [], {
-      execArgv: ["--experimental-strip-types", "--disable-warning=ExperimentalWarning", `--max-old-space-size=${PICTURE_LIMITS.memoryMb}`, "--expose-gc"],
-      serialization: "advanced", stdio: ["ignore", "ignore", "pipe", "ipc"],
-      // The decoder has no use for the node's credentials.
-      env: { PATH: process.env.PATH, VIPS_CONCURRENCY: "1", MALLOC_ARENA_MAX: "2" },
-    });
-    let stderr = "";
-    worker.stderr?.setEncoding("utf8");
-    worker.stderr?.on("data", chunk => { stderr = (stderr + chunk).slice(-4096); });
-    // Stderr is diagnostic only; the job's child, IPC channel and deadline keep it alive.
-    if (worker.stderr instanceof Socket) worker.stderr.unref();
-    worker.on("error", error => { if (this.worker === worker) this.active?.(new PictureError("worker", { cause: error })); });
-    // close follows exit and drains stderr, including failures while importing sharp.
-    worker.on("close", (code, signal) => {
-      if (this.worker !== worker) return;
-      this.worker = undefined;
-      this.active?.(new PictureError("worker", { cause: new Error(
-        `Picture worker exited (${signal ? `signal ${signal}` : `code ${code}`})${stderr.trim() ? `: ${stderr.trim()}` : ""}`) }));
-    });
-    return worker;
+    // Confined's empty environment has no PATH; keep the same Node version in the local fallback.
+    return new Confined("parse", { command: process.execPath, args: ["--experimental-strip-types", "--disable-warning=ExperimentalWarning",
+      `--max-old-space-size=${PICTURE_LIMITS.memoryMb}`, fileURLToPath(this.options.workerUrl)] }, PICTURE_FRAME_BYTES);
+  }
+
+  private refuseWaiting() {
+    this.closed = true;
+    for (const job of this.waiting.splice(0)) job.reject(new PictureError("worker"));
   }
 
   private async next() {
@@ -57,39 +46,47 @@ export class PictureWorker {
     if (!job) return;
     this.busy = true;
     try {
-      const worker = this.worker ??= this.spawn();
-      worker.ref(); worker.channel?.ref();
+      const confined = !!sandboxDir();
+      const worker = this.worker = this.spawn();
+      let ended!: () => void;
+      this.exited = new Promise<void>(resolve => { ended = resolve; });
       const result = await new Promise<RedrawnPicture>((resolve, reject) => {
         let settled = false;
-        const finish = (response: PictureResponse | PictureError) => {
+        const finish = (response: RedrawnPicture | PictureError) => {
           if (settled) return;
           settled = true;
           clearTimeout(timer);
-          worker.off("message", finish);
           this.active = undefined;
           if (response instanceof PictureError) reject(response);
-          else if ("error" in response) reject(new PictureError(response.error));
-          else resolve(response.result);
+          else resolve(response);
         };
         this.active = finish;
         // Keep this deadline referenced even if the child disconnects without exiting or replying.
         const timer = setTimeout(() => finish(new PictureError("worker", {
           cause: new Error(`Picture worker timed out after ${this.options.wallMs} ms`),
         })), this.options.wallMs);
-        worker.once("message", finish);
-        try {
-          worker.send(job.bytes, error => { if (error) finish(new PictureError("worker", { cause: error })); });
-        } catch (error) { finish(new PictureError("worker", { cause: error })); }
+        worker.listen(message => {
+          if (settled) return;
+          try { finish(readPictureResponse(message)); }
+          catch (error) { finish(error instanceof PictureError ? error : new PictureError("worker")); }
+        }, ({ code, signal, error }) => {
+          // A broken socket does not confirm that the launcher reaped its child. Do not start another decoder.
+          if (confined && error) this.refuseWaiting();
+          ended();
+          finish(new PictureError("worker", { cause: new Error(`Picture worker exited (${error ?? (signal ? `signal ${signal}` : `code ${code}`)})`) }));
+        });
+        try { worker.send({ bytes: Buffer.from(job.bytes).toString("base64") }); }
+        catch (error) { finish(new PictureError("worker", { cause: error })); }
       });
+      await this.kill();
+      if (this.closed) throw new PictureError("worker");
       job.resolve(result);
     } catch (error) {
-      // Wait for exit before starting another decoder: native work must never overlap after a timeout.
-      if (!(error instanceof PictureError) || error.code === "worker") await this.kill();
+      await this.kill();
       job.reject(error instanceof PictureError ? error : new PictureError("worker", { cause: error }));
     } finally {
       this.busy = false;
       if (!this.closed && this.waiting.length) void this.next();
-      else { this.worker?.unref(); this.worker?.channel?.unref(); }
     }
   }
 
@@ -97,28 +94,19 @@ export class PictureWorker {
     if (this.stopping) return this.stopping;
     const worker = this.worker;
     this.worker = undefined;
-    if (!worker || worker.exitCode !== null || worker.signalCode !== null) return Promise.resolve();
-    // close() also kills idle, unreferenced workers. Keep the exit wait alive.
-    worker.ref(); worker.channel?.ref();
+    if (!worker || worker.closed) return Promise.resolve();
     this.stopping = new Promise<void>(resolve => {
-      const finish = () => { clearTimeout(timer); worker.off("exit", finish); resolve(); };
-      const abandon = () => {
-        // Never overlap native decoders if the OS fails to report the killed process's exit.
-        this.closed = true;
-        for (const job of this.waiting.splice(0)) job.reject(new PictureError("worker"));
-        worker.unref(); worker.channel?.unref(); worker.stderr?.destroy();
-        finish();
-      };
+      const finish = () => { clearTimeout(timer); resolve(); };
+      const abandon = () => { this.refuseWaiting(); finish(); };
       const timer = setTimeout(abandon, 1000);
-      worker.once("exit", finish);
-      try { worker.kill("SIGKILL"); } catch { abandon(); }
+      void this.exited!.then(finish);
+      try { worker.kill(); } catch { abandon(); }
     }).finally(() => { this.stopping = undefined; });
     return this.stopping;
   }
 
   async close() {
-    this.closed = true;
-    for (const job of this.waiting.splice(0)) job.reject(new PictureError("worker"));
+    this.refuseWaiting();
     this.active?.(new PictureError("worker"));
     await this.kill();
   }

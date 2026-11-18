@@ -30,14 +30,14 @@ test("the picture hook resolves icons and media without depending on embed valid
   const bytes = new Uint8Array([1, 2, 3]);
   const pictures = { read: async (where: typeof scope, wanted: unknown) => {
     assert.deepEqual(where, scope); reads.push(wanted);
-    return wanted === id ? { row: { format: "png" }, bytes } : null;
+    return wanted === id ? { row: { format: "jpg" }, bytes } : null;
   } } as Parameters<typeof attachPictures>[1];
   const message = { embeds: [{ image: { url: id }, thumbnail: { url: gone },
     author: { name: "Author", icon_url: id }, footer: { text: "Footer", iconUrl: id } }, { image: { url: "" } }] };
   const attached = await attachPictures(message, pictures, scope, line => warnings.push(line));
-  const url = `attachment://${id}.png`;
+  const url = `attachment://${id}.jpg`;
   assert.deepEqual(attached, { embeds: [{ image: { url }, author: { name: "Author", icon_url: url },
-    footer: { text: "Footer", iconUrl: url } }], files: [{ name: `${id}.png`, data: bytes, contentType: "image/png" }] });
+    footer: { text: "Footer", iconUrl: url } }], files: [{ name: `${id}.jpg`, data: bytes, contentType: "image/jpeg" }] });
   assert.deepEqual(reads, [id, gone]);
   assert.deepEqual(warnings, ["A picture was removed."]);
   assert.equal(message.embeds[0].author!.icon_url, id);

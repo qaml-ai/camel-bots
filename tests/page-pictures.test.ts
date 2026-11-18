@@ -25,7 +25,7 @@ async function fixture(configured = true, now?: Date) {
   await db.query("insert into discord_bindings (bot, guild) values ('pictures',$1), ('pictures',$2), ('other',$1)", [G, H]);
   await db.query("insert into bot_shares (bot) values ('pictures')");
   await db.query("insert into bot_collaborators (bot, person) values ('pictures',$1)", [E]);
-  const bytes = await sharp({ create: { width: 2, height: 3, channels: 4, background: { r: 1, g: 2, b: 3, alpha: 0.5 } } }).png().toBuffer();
+  const bytes = await sharp({ create: { width: 2, height: 3, channels: 3, background: { r: 1, g: 2, b: 3 } } }).jpeg().toBuffer();
   const objects = new MemoryObjectStore();
   const state = { user: U as string | null, manages: true, inServer: true, moderate: (async () => Response.json(pictureModeration())) as typeof fetch,
     previewGuild: PREVIEW_GUILD, redrawError: undefined as PictureError | undefined, signed: [] as string[] };
@@ -35,13 +35,13 @@ async function fixture(configured = true, now?: Date) {
     ? null : { copy: { guild: state.previewGuild, server: { name: "Copied server" } } } } } as any);
   const access = new GuildAccess({ db, auth: auth as any, targets: bots });
   const pictures = new PagePictures({ db, objects, host: "pictures.s3.us-west-2.amazonaws.com", scanTimeoutMs: 5,
-    sign: async (key, type, seconds) => { state.signed.push(key); assert.equal(seconds, 600); assert.equal(type, "image/png"); return `https://pictures.s3.us-west-2.amazonaws.com/${key}?expires=600`; },
-    redraw: async () => { if (state.redrawError) throw state.redrawError; return { bytes, width: 2, height: 3, format: "png" }; }, camelRun: configured ? new CamelRun({ url: "https://camelrun.example", apiKey: "test", fetch: (url, init) => state.moderate(url, init) }) : undefined });
+    sign: async (key, type, seconds) => { state.signed.push(key); assert.equal(seconds, 600); assert.equal(type, "image/jpeg"); return `https://pictures.s3.us-west-2.amazonaws.com/${key}?expires=600`; },
+    redraw: async () => { if (state.redrawError) throw state.redrawError; return { bytes, width: 2, height: 3, format: "jpg" }; }, camelRun: configured ? new CamelRun({ url: "https://camelrun.example", apiKey: "test", fetch: (url, init) => state.moderate(url, init) }) : undefined });
   const api = (options: { pagesEnabled?: boolean; off?: boolean } = {}) => createApi({ publicUrl: "https://example.test", auth, bots,
     guildAccess: access, pagePictures: options.off ? undefined : pictures, pagesEnabled: options.pagesEnabled } as any);
   const request = async (method: string, suffix = "", options: { guild?: string; bot?: string; body?: Uint8Array; type?: string; pagesEnabled?: boolean; off?: boolean } = {}) => {
     const response = (await api(options)(new Request(`https://example.test/api/servers/${options.guild ?? G}/bots/${options.bot ?? "pictures"}/pictures${suffix}`,
-      { method, headers: { "x-requested-with": "fetch", "content-type": options.type ?? "image/png" },
+      { method, headers: { "x-requested-with": "fetch", "content-type": options.type ?? "image/jpeg" },
         ...(method === "POST" ? { body: Buffer.from(options.body ?? bytes) } : {}) })))!;
     return { status: response.status, body: await response.json() as any };
   };
@@ -49,11 +49,11 @@ async function fixture(configured = true, now?: Date) {
     const where = options.scope ?? scope, ids = Array.from({ length: n }, newPictureId);
     await db.query(`insert into page_pictures (id, bot_id, guild_id, preview, uploader, bytes, width, height, format, sha256, created_at, removed_at,
       moderation_id, moderation_model, moderation_sexual, moderation_result)
-      select id, $2, $3, $4, $5, $6, 2, 3, 'png', $7, now() - $8::interval, case when $9 then now() else null end, $10, $11, $12, $13::jsonb from unnest($1::text[]) id`,
+      select id, $2, $3, $4, $5, $6, 2, 3, 'jpg', $7, now() - $8::interval, case when $9 then now() else null end, $10, $11, $12, $13::jsonb from unnest($1::text[]) id`,
       [ids, where.bot, where.guild, where.preview, options.user ?? U, options.bytes ?? bytes.length,
         createHash("sha256").update(bytes).digest("hex"), options.ago ?? "2 days", options.removed ?? false,
         pictureModeration().id, pictureModeration().model, pictureModeration().category_scores.sexual, pictureModeration()]);
-    for (const id of ids) await objects.put(pictureKey({ id, bot_id: where.bot, guild_id: where.guild, preview: where.preview, format: "png" }), bytes);
+    for (const id of ids) await objects.put(pictureKey({ id, bot_id: where.bot, guild_id: where.guild, preview: where.preview, format: "jpg" }), bytes);
     return ids;
   };
   return { db, objects, bytes, state, access, bots, pictures, request, seed };
@@ -68,12 +68,12 @@ test("uploads scan the redrawn bytes and keep moderation fields and other catego
   w.state.moderate = async (url, init) => {
     calls++;
     assert.equal(String(url), "https://camelrun.example/v1/moderations/images");
-    assert.equal(new Headers(init?.headers).get("content-type"), "image/png");
+    assert.equal(new Headers(init?.headers).get("content-type"), "image/jpeg");
     assert.deepEqual(init?.body, new Uint8Array(w.bytes));
     return Response.json(moderation);
   };
-  // The fixture redraws this original JPEG input to its fixed PNG before moderation or storage.
-  const uploaded = await w.request("POST", "", { type: "image/jpeg", body: new Uint8Array([255, 216, 255]) });
+  // The fixture redraws this original PNG input to its fixed JPEG before moderation or storage.
+  const uploaded = await w.request("POST", "", { type: "image/png", body: new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]) });
   assert.equal(uploaded.status, 200);
   assert.equal(calls, 1);
   const row = await findPicture(w.db, scope, uploaded.body.id);

@@ -38,8 +38,7 @@ export class PictureScanner {
   }
 
   async checkPictureDetails(bytes: Uint8Array): Promise<PictureScan> {
-    const contentType = pictureType(bytes);
-    if (!this.camelRun || (contentType !== "image/jpeg" && contentType !== "image/png")) return { status: "unavailable" };
+    if (!this.camelRun || pictureType(bytes) !== "image/jpeg") return { status: "unavailable" };
     let signal: AbortSignal | undefined, stop: (() => void) | undefined;
     try {
       signal = AbortSignal.timeout(this.timeoutMs);
@@ -47,7 +46,7 @@ export class PictureScanner {
         stop = () => resolve(null);
         signal!.addEventListener("abort", stop, { once: true });
       });
-      const moderation = await Promise.race([this.camelRun.moderateImage(bytes, contentType, signal), deadline]);
+      const moderation = await Promise.race([this.camelRun.moderateImage(bytes, "image/jpeg", signal), deadline]);
       if (signal.aborted) return { status: "unavailable", timeoutMs: this.timeoutMs };
       if (!validModeration(moderation)) return { status: "unavailable" };
       // Other categories (and the aggregate flag) are recorded, but do not decide this policy.

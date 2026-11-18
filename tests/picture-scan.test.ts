@@ -37,7 +37,7 @@ test("picture policy allows a checked image, refuses the sexual flag or score >=
     [pictureModeration({ category_scores: { sexual: 0.19 } }), "ok"],
   ] as const) {
     const check = scanner(moderation);
-    assert.equal(await check.checkPicture(png), status);
+    assert.equal(await check.checkPicture(jpg), status);
     assert.deepEqual(await check.checkPictureDetails(jpg), { status, moderation });
   }
 });
@@ -46,8 +46,8 @@ test("other flags and scores are recorded, including sexual/minors, without chan
   const moderation = pictureModeration({ flagged: true,
     categories: { sexual: false, "sexual/minors": true, violence: true },
     category_scores: { sexual: 0.01, "sexual/minors": 1, violence: 1 } });
-  assert.equal(await scanner(moderation).checkPicture(png), "ok");
-  assert.deepEqual(await scanner(moderation).checkPictureDetails(png), { status: "ok", moderation });
+  assert.equal(await scanner(moderation).checkPicture(jpg), "ok");
+  assert.deepEqual(await scanner(moderation).checkPictureDetails(jpg), { status: "ok", moderation });
 });
 
 for (const status of [301, 400, 401, 403, 404, 429, 500, 502, 503]) {
@@ -56,22 +56,22 @@ for (const status of [301, 400, 401, 403, 404, 429, 500, 502, 503]) {
     const camelRun = client(async () => Response.json(pictureModeration(), { status }));
     await assert.rejects(camelRun.moderateImage(png, "image/png", AbortSignal.timeout(5_000)),
       (error: unknown) => error instanceof CamelRunError && error.status === status);
-    assert.equal(await new PictureScanner(camelRun).checkPicture(png), "unavailable");
+    assert.equal(await new PictureScanner(camelRun).checkPicture(jpg), "unavailable");
   });
 }
 
 test("missing client, network errors, empty replies and invalid JSON are unavailable", async () => {
-  assert.equal(await new PictureScanner().checkPicture(png), "unavailable");
+  assert.equal(await new PictureScanner().checkPicture(jpg), "unavailable");
   for (const fetch of [async () => { throw new Error("network failed"); },
     async () => new Response("not json"), async () => new Response(null, { status: 204 })]) {
-    assert.equal(await new PictureScanner(client(fetch)).checkPicture(png), "unavailable");
+    assert.equal(await new PictureScanner(client(fetch)).checkPicture(jpg), "unavailable");
   }
 });
 
 test("the five-second default and short test deadlines abort the request, including response body reads", async t => {
   const timeout = AbortSignal.timeout.bind(AbortSignal), deadlines: number[] = [];
   t.mock.method(AbortSignal, "timeout", (ms: number) => { deadlines.push(ms); return timeout(ms); });
-  await scanner(pictureModeration()).checkPicture(png);
+  await scanner(pictureModeration()).checkPicture(jpg);
   assert.deepEqual(deadlines, [5_000]);
   // AbortSignal.timeout is unref'ed; keep the test alive until it fires.
   const keepAlive = setInterval(() => {}, 1_000);
@@ -89,12 +89,12 @@ test("the five-second default and short test deadlines abort the request, includ
           signal.addEventListener("abort", () => { state.aborted = true; reject(signal.reason); }, { once: true });
         });
       });
-      assert.equal(await new PictureScanner(camelRun, 5).checkPicture(png), "unavailable");
+      assert.equal(await new PictureScanner(camelRun, 5).checkPicture(jpg), "unavailable");
       assert.equal(state.signal?.aborted, true);
       assert.equal(state.aborted, true);
     }
     // The scanner also fails closed if a fetch implementation fails to respect its signal.
-    assert.equal(await new PictureScanner(client(() => new Promise(() => {})), 5).checkPicture(png), "unavailable");
+    assert.equal(await new PictureScanner(client(() => new Promise(() => {})), 5).checkPicture(jpg), "unavailable");
   } finally { clearInterval(keepAlive); }
 });
 
@@ -113,15 +113,15 @@ test("bad shapes and missing sexual image coverage are unavailable", async () =>
     { ...valid, category_applied_input_types: { sexual: "image" } },
     { ...valid, category_applied_input_types: { sexual: ["image", null] } },
   ];
-  for (const body of bad) assert.equal(await scanner(body).checkPicture(png), "unavailable", JSON.stringify(body));
+  for (const body of bad) assert.equal(await scanner(body).checkPicture(jpg), "unavailable", JSON.stringify(body));
   const camelRun = client(async () => new Response('{"id":"m","model":"m","flagged":false,"categories":{"sexual":false},"category_scores":{"sexual":1e400},"category_applied_input_types":{"sexual":["image"]}}'));
-  assert.equal(await new PictureScanner(camelRun).checkPicture(png), "unavailable");
+  assert.equal(await new PictureScanner(camelRun).checkPicture(jpg), "unavailable");
 });
 
-test("only redrawn PNG/JPEG bytes are sent to moderation", async () => {
+test("only redrawn JPEG bytes are sent to moderation", async () => {
   let calls = 0;
   const check = new PictureScanner(client(async () => { calls++; return Response.json(pictureModeration()); }));
-  for (const bytes of [Buffer.from("GIF89a"), Buffer.from("RIFF0000WEBP"), new Uint8Array()]) {
+  for (const bytes of [png, Buffer.from("GIF89a"), Buffer.from("RIFF0000WEBP"), new Uint8Array()]) {
     assert.equal(await check.checkPicture(bytes), "unavailable");
   }
   assert.equal(calls, 0);

@@ -48,9 +48,9 @@ async function fixture() {
     const id = newPictureId(), moderation = pictureModeration();
     await db.query(`insert into page_pictures (id, bot_id, guild_id, preview, uploader, bytes, width, height, format, sha256,
       moderation_id, moderation_model, moderation_sexual, moderation_result)
-      values ($1,$2,$3,$4,$5,3,1,1,'png',$6,$7,$8,$9,$10)`,
+      values ($1,$2,$3,$4,$5,3,1,1,'jpg',$6,$7,$8,$9,$10)`,
     [id, where.bot, where.guild, where.preview, U, "a".repeat(64), moderation.id, moderation.model, moderation.category_scores.sexual, moderation]);
-    await objects.put(pictureKey({ id, bot_id: where.bot, guild_id: where.guild, preview: where.preview, format: "png" }), bytes);
+    await objects.put(pictureKey({ id, bot_id: where.bot, guild_id: where.guild, preview: where.preview, format: "jpg" }), bytes);
     return id;
   };
   return { db, objects, pictures, signed, seed, bytes };
@@ -149,7 +149,7 @@ test("attachment resolution handles author and footer icons before message valid
     { author: { name: "Other", iconUrl: foreign }, footer: { text: "Gone", icon_url: gone } },
   ] };
   const built = await attachPictures(message, pictures, scope, line => warnings.push(line)) as typeof message & { files: unknown[] };
-  const url = `attachment://${id}.png`;
+  const url = `attachment://${id}.jpg`;
   assert.deepEqual(built.embeds, [
     { author: { name: "Author", icon_url: url }, footer: { text: "Footer", iconUrl: url } },
     { author: { name: "Author", iconUrl: url }, footer: { text: "Footer", icon_url: url } },
@@ -183,11 +183,11 @@ test("send, edit, reply and dm attach only this event's pictures and read storag
     await host.edit(C, sent.id, message); await host.reply(e, message); await host.dm(U, message);
     const posts = fake.requests.filter(req => req.path.includes("/messages") && req.method !== "GET");
     assert.equal(posts.length, 4);
-    assert.deepEqual(reads, Array(4).fill(`p/${scope.bot}/${G}/${id}.png`), "every send reads storage; foreign ids never do");
+    assert.deepEqual(reads, Array(4).fill(`p/${scope.bot}/${G}/${id}.jpg`), "every send reads storage; foreign ids never do");
     for (const post of posts) {
-      assert.deepEqual(post.files?.map(file => file.name), [`${id}.png`]);
+      assert.deepEqual(post.files?.map(file => file.name), [`${id}.jpg`]);
       assert.deepEqual(post.files?.[0].data, Buffer.from(w.bytes));
-      assert.equal(post.body.embeds[0].image.url, `attachment://${id}.png`);
+      assert.equal(post.body.embeds[0].image.url, `attachment://${id}.jpg`);
       assert.equal(post.body.embeds[0].thumbnail, undefined);
       assert.equal(post.body.embeds.length, 1);
     }
@@ -238,8 +238,8 @@ test("preview pictures attach to recorded messages and reuse signed test-channel
   assert.equal(actions.length, 4);
   for (const action of actions) {
     assert.ok("message" in action);
-    assert.equal(action.message.embeds?.[0].image?.url, `attachment://${id}.png`);
-    assert.equal(action.message.files?.[0].name, `${id}.png`);
+    assert.equal(action.message.embeds?.[0].image?.url, `attachment://${id}.jpg`);
+    assert.equal(action.message.files?.[0].name, `${id}.jpg`);
     const url = new URL(action.message.files![0].url!);
     assert.ok(url.searchParams.has("hm")); assert.ok(url.searchParams.has("ex"));
     assert.equal((await previewFiles.serve(url.pathname.split("/").at(-1)!, url.searchParams, async () => null)).status, 200);

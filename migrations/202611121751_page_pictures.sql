@@ -9,7 +9,7 @@ create table page_pictures (
   bytes integer not null check (bytes > 0 and bytes <= 2097152),
   width integer not null check (width > 0 and width <= 2048),
   height integer not null check (height > 0 and height <= 2048),
-  format text not null check (format in ('jpg', 'png')),
+  format text not null check (format = 'jpg'),
   sha256 text not null check (sha256 ~ '^[a-f0-9]{64}$'),
   moderation_id text not null,
   moderation_model text not null,
