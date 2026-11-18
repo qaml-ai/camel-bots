@@ -324,6 +324,24 @@ test("the words are cleaned once more where they leave, and refused without word
   }
 });
 
+test("a call stopped by the bot's busy action window (page_calls_queued: tests/page-action-share.test.ts) is the page's busy answer to everyone: 429, asked again once the share has room", async () => {
+  const { next, press, fetch } = answeringRoutes();
+  const error = "Error: slow down: the bot's own Discord actions come first. Try again in a few seconds\n    at run (bot.js:3:9)";
+  // The dispatcher's wait until the share (or the viewer's slice) has room again: 6.4 s here.
+  next.outcome = { ok: false, reason: "page_calls_queued", error, retryAfterMs: 6400, wallMs: 1, logs: [] };
+  // The owner's detail is the handler's error, as for a crash, others get the general line. A fetch asks once more by
+  // itself after that wait (web/src/pages/discord/bot/page/use-page.ts); a method never does.
+  assert.deepEqual(await press(), { status: 429, code: "page_calls_queued", message: error });
+  assert.deepEqual(await fetch(), { ok: false, error: { status: 429, code: "page_calls_queued", message: error, retryAfterMs: 6400 } });
+  for (const as of ["admin", "member"] as const) {
+    assert.deepEqual(await press(as), { status: 429, code: "page_calls_queued", message: GENERAL }, `a method, as ${as}`);
+    assert.deepEqual(await fetch(as), { ok: false, error: { status: 429, code: "page_calls_queued", message: GENERAL, retryAfterMs: 6400 } }, `a data fetch, as ${as}`);
+  }
+  // A full page queue's (no wait of its own): a second, as before.
+  next.outcome = { ok: false, reason: "page_calls_queued", error: "Too many page calls are waiting; try again shortly", wallMs: 1, logs: [] };
+  assert.deepEqual(await fetch("member"), { ok: false, error: { status: 429, code: "page_calls_queued", message: GENERAL, retryAfterMs: 1000 } });
+});
+
 test("no log line holds a refusal's words or a list's search text: the page call's line says who, what and how it ended", async t => {
   const { next, events, press, fetch } = answeringRoutes();
   const words = "Only the host can add notes", q = "zebra-search-9921";

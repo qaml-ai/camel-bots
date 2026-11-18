@@ -755,7 +755,16 @@ those limits and rejects 70,000-character results. Chunked returns are deferred.
 
 
 Page admission permits at most 2,000 queued or running page calls per bot per node, shared by live and preview calls.
-Excess calls return `page_calls_queued` and record `limitHit`. The image proxy requires sign-in, charges the viewer's
+Excess calls return `page_calls_queued` and record `limitHit`. Page calls waiting for the bot's turn are counted apart
+from its own events (`pages` in `StorageTurns` and `BotDatabase`, since 2026-11-18): only the bot's own waits
+(`ownBacklog`) decide its shedding (`BACKLOG_CAP`, `ADDRESSED_CAP`, and the `bot_overloads` notice), `BACKLOGGED` and
+its moderation waits. So however many page calls wait, the bot's own addressed messages and background events are
+never dropped for them, and its own waits aren't cut short. The order in the turn doesn't change: a page read still
+passes the bot's background work, as a click does, and a method keeps its place. Page calls are bounded by their own
+limits: each viewer's 300 a minute per bot (burst 60, `PageGuard`, on each web node), at most 30 fetches a request,
+these 2,000 per bot per node, and each call's 30 s deadline, at which a call still waiting leaves the line.
+
+The image proxy requires sign-in, charges the viewer's
 300/minute guard (burst 60), and permits four concurrent fetches per viewer within 16 per node. Image responses are cached privately.
 
 ## 9. Kit 2
@@ -955,6 +964,53 @@ so however many people use pages at once, the bot's own events always have at le
 is one for all of a public bot's public servers on the node, not one per server: someone picking many people in one of
 them can make names and picks wait a few seconds in the others. The lookups of one call or fetch read the bot's public
 servers once between them.
+
+A page call's own Discord actions (a data handler's reads, a method's posts, edits and role grants) are held to the same
+half (since 2026-11-18; `limit_hit` `page_actions`). An action takes room only while the window, the bot's own actions
+included, holds fewer than 100. The share holds per node, since each node has its own windows. Calls run on the node
+that owns the bot, in the same window as its own events, with the lookups that node serves. A page's lookups count on
+the node that serves the page, which need not own the bot: there they are held to half of that node's window, and they
+never reach the owner's. So a bot's pages can ask Discord up to 100 times per 10 s on its owner and 100 more on each
+other web node serving them, and the bot's own events always keep at least 100 actions per 10 s on their node. That is
+the action window. The bot's other caps are held the same way (below), and page calls waiting for its turn never shed
+its events (§8, page admission). Three things a page can still do are outside the share. What a method starts (an
+alarm, an agent turn) runs later as the bot's own event, with the whole window. Every bot on Camel's app shares one
+Discord token, whose global rate (50 a second) is below what several bots' shares add up to. And a page read still
+passes the bot's background work in its turn, as a click does. The action past the
+share throws "slow down: the bot's own Discord actions come first. Try again in a few seconds" in the handler, without
+asking Discord. A handler that catches it goes on with what it has (moderation's dashboard shows fewer details). One
+that fails with it, uncaught (its error is those words, `PAGE_BUSY`, after the host refused one of its actions:
+`pageBusy` in `src/app/dispatcher.ts`), is the page's busy answer, as when too many page calls wait: 429
+`page_calls_queued`. Its Retry-After is the time until what refused has room again (the host's `busyMs`: the oldest
+slot in the way ageing out of its window), held to 1 to 10 s, since the share and the slice are 10 s windows; a full
+page queue's stays a second. A fetch asks once more by itself after that wait. If that fails too, it says "Too many
+updates. Try again in N s." next to its Retry button, promising no try of its own. A method, which is never tried again
+by itself, says "The bot is busy. Try again in a moment." (any 429 of a method's), and its kept record says busy too
+(`BUSY`, as `REFUSED` is), so a retry with its call id is told busy again. A member field whose check (its lookup) is
+refused for the share or the slice gets the same busy answer, with the same wait (`PageBusyError`, in `present`), not
+"Couldn't check that".
+It is not the bot failing, so it leaves no event row. A handler that catches the refusal and then fails for a bug of its
+own is that bug, with its row, as are the same words thrown when nothing was refused. A method's writes are rolled
+back as for any failure; what it did in Discord before the refusal stays done.
+
+Each viewer gets a slice of that share: a third, 33 per 10 s, for their lookups and calls together (`PAGE_VIEWER_SLICE`,
+`#shareRoom` in `src/discord/host.ts`, since 2026-11-18). A slot is taken first under `<key>:viewer:<call.user.id>` (the
+call's own viewer, never what the page sent) in the same limiter, then in the share, and the viewer's slot goes back when
+the share is full. So it takes three people to fill the share, and one person looping a page leaves the rest of it for
+everyone else's. Past the slice, the same busy refusal as past the share, logged as its own limit (`limit_hit`
+`page_viewer_slice`, at 33). A third, not a quarter: on moderation's dashboard a load, a member's window, a timeout
+and the refetch after it take an owner about 22 actions, and clearing open cases at one every 3 s about 30, which a
+quarter (25) can't hold. A page that names many people at once (over about 30 with `format="user"`) shows the rest as
+ids for up to a minute, as past the share: a name refused is kept as its id in the viewer's names, which last 60 s
+(`userNames` in `src/api/page-routes.ts`), and it spends one of their 100 name lookups a minute, so a reload within that
+minute shows the ids again.
+
+A page call's other caps are held to half the same way (`#pageRoom` in `src/discord/host.ts`): its creates (100 per
+20 s), moderation and role actions (the bot's rate, 120 a minute unless its owner changed it), deletes of others'
+messages (60 a minute), DMs (10 a minute) and people added to servers (10 a minute). Each takes room only while that
+cap's window, the bot's own uses included, holds fewer than half, and never waits for room. Past it the call gets the
+same busy refusal at once, so a page call never holds the bot's turn waiting on a cap its own events need. Camel's
+app's lasting counts (kicks and bans 10 an hour and 30 a day, DMs 20 an hour per bot) stay bot-wide, as they were.
 
 ### Message
 

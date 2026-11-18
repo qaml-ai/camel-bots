@@ -8,7 +8,7 @@ import { Dispatcher } from "../src/app/dispatcher.ts";
 import { pageEvent } from "../src/app/page-calls.ts";
 import { Permissions } from "../src/discord/api.ts";
 import { MemoryBotDirectory } from "../src/discord/directory.ts";
-import { HostError, SendLimiter } from "../src/discord/host.ts";
+import { HostError, PageBusyError, SendLimiter } from "../src/discord/host.ts";
 import { DiscordApiError, DiscordRest, DiscordTimeoutError } from "../src/discord/rest.ts";
 import { FakeRest } from "./discord/fakes.ts";
 import type { PageNode, PageTree } from "../src/shared/pages/tree.ts";
@@ -42,7 +42,13 @@ function serving() {
     setPageAuthorizer() {}, worked: async () => {},
     pageBuild: async () => ({ version: 1, generation: 0, savedHash: null, manifest, pages: state.pages, config: {}, guild: { id: G, name: "Test" } }),
     runPage: async (_bot: string, _user: string, _build: unknown, event: any) => { state.events.push(event); return { ok: true, result: event.op === "method" ? event.args : state.result }; },
-    pageMember: async (_event: unknown, _manifest: unknown, id: string): Promise<string | null> => { state.lookups.push(id); if (state.failure === "member") throw new Error("Discord failed"); return id === M ? "Alex" : null; },
+    pageMember: async (_event: unknown, _manifest: unknown, id: string): Promise<string | null> => {
+      state.lookups.push(id);
+      if (state.failure === "member") throw new Error("Discord failed");
+      // The host's refusal past the bot's share for pages, or the viewer's slice of it, with its wait (6.4 s).
+      if (state.failure === "member busy") throw new PageBusyError(6400);
+      return id === M ? "Alex" : null;
+    },
     configChannels: async () => { state.listCalls.push("channels"); return channels; },
     configRoles: async () => { state.listCalls.push("roles"); return roles; },
     // A picker check's lists: the ids it looks up, and `requestsPerList` Discord requests charged to the viewer.
@@ -69,6 +75,21 @@ function serving() {
   };
   return { state, bots, access, session, call, read, request, search };
 }
+
+test("a member field whose check is past the bot's share for pages, or the viewer's slice of it, is the busy answer, not \"Couldn't check that\"", async () => {
+  const { state, call } = serving();
+  state.pages = [{ ...tree({ t: "Page", c: [form(field("person", "member"))] }), access: "guildAdmin" }];
+  state.rights = "manager";
+  state.failure = "member busy";
+  const answer = await call({ person: U });
+  assert.deepEqual([answer.status, answer.body.error.code, answer.body.error.message], [429, "page_calls_queued", "The bot is busy. Try again in a moment."]);
+  // When to ask again: when the share or slice has room, as for a call past it.
+  assert.deepEqual([answer.body.error.retryAfter, answer.body.error.retryAfterMs], [7, 6400]);
+  assert.equal(state.events.length, 0, "the method never ran");
+  // Discord failing otherwise is still a failure to check.
+  state.failure = "member";
+  assert.deepEqual([(await call({ person: U })).status, (await call({ person: U })).body.error.code], [503, "page_unavailable"]);
+});
 
 test("HTTP calls check picker fields in the full build before running the method", async () => {
   const { state, call } = serving();
@@ -329,21 +350,29 @@ test("the whole server sees a channel only by @everyone's own permissions and @e
   for (const base of ["fail", null]) assert.deepEqual(await listing([channel("200000000000000011", "general", [])], base).seen(), { general: undefined });
 });
 
-test("a page's member lookups fill at most half of the bot's action window, and its own events keep the rest", async () => {
+test("a page's member lookups fill at most half of the bot's action window, each viewer a third of that, and its own events keep the rest", async () => {
   const fake = await new FakeRest().start();
   try {
     fake.handler = req => /^\/guilds\/\d+\/members\/\d+$/.test(req.path) ? { body: { user: { id: M, username: "alex", global_name: "Alex" }, nick: null, roles: [] } } : undefined;
     const directory = new MemoryBotDirectory();
     await directory.upsertBot({ id: "bot", name: "bot" });
     await directory.bind("bot", G, [C]);
-    const limiter = new SendLimiter({ limit: 4 });
+    // A window of 12: pages' share is 6, a viewer's slice 2.
+    const limiter = new SendLimiter({ limit: 12 });
     const dispatcher = new Dispatcher({ db: {}, versions: { releasedMetadata: async () => null },
       discord: { rest: new DiscordRest({ token: "t", baseUrl: fake.url, timeoutMs: 10_000, maxRetries: 0 }), applicationId: "500000000000000001", directory, limiter } } as any);
-    const event = pageEvent({ bot: "bot", op: "data", name: "messages", args: {}, callId: "kit3-share-1" }, { user: { id: U, name: "Owner" }, rights: "manager", guild: { id: G, name: "Test" }, surface: "web", preview: false });
-    for (let i = 0; i < 2; i++) assert.equal(await dispatcher.pageMember(event, {} as any, M), "Alex");
-    await assert.rejects(dispatcher.pageMember(event, {} as any, M), (error: unknown) => error instanceof HostError && /own Discord actions come first/.test(error.message));
-    assert.equal(fake.requests.length, 2, "the refused lookup never reached Discord");
-    for (let i = 0; i < 2; i++) assert.ok(limiter.tryTake("bot"), "the bot's own actions still have their half");
+    const viewer = (id: string, n: number) => pageEvent({ bot: "bot", op: "data", name: "messages", args: {}, callId: `kit3-share-${n}` }, { user: { id, name: "Viewer" }, rights: "manager", guild: { id: G, name: "Test" }, surface: "web", preview: false });
+    const busy = (error: unknown) => error instanceof HostError && /own Discord actions come first/.test(error.message);
+    const viewers = ["300000000000000011", "300000000000000012", "300000000000000013", "300000000000000014"];
+    // Each of three viewers: two lookups, then their slice is used up.
+    for (const [n, id] of viewers.slice(0, 3).entries()) {
+      for (let i = 0; i < 2; i++) assert.equal(await dispatcher.pageMember(viewer(id, n), {} as any, M), "Alex");
+      await assert.rejects(dispatcher.pageMember(viewer(id, n), {} as any, M), busy, `viewer ${n + 1}'s third`);
+    }
+    // The share is used up too: a fourth viewer's first lookup waits for the bot's own events.
+    await assert.rejects(dispatcher.pageMember(viewer(viewers[3]!, 3), {} as any, M), busy);
+    assert.equal(fake.requests.length, 6, "no refused lookup reached Discord");
+    for (let i = 0; i < 6; i++) assert.ok(limiter.tryTake("bot"), "the bot's own actions still have their half");
     assert.equal(limiter.tryTake("bot"), false);
   } finally { await fake.stop(); }
 });

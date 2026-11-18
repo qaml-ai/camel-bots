@@ -78,7 +78,7 @@ export class BotDatabase implements BotStorage, BotSql {
   private snapshotSeq = 0;
   private bytesSinceSnapshot = 0;
   private event?: EventState;
-  private waiting: Array<{ lane: "interactive" | "background" | "barrier"; start: () => void }> = [];
+  private waiting: Array<{ lane: "interactive" | "background" | "barrier"; page: boolean; start: () => void }> = [];
   private endTurn?: () => void;
   private turns = 0;
   /** Set when the local file may not match the log (an append failed, the worker died): rebuilt before the next event. */
@@ -181,21 +181,34 @@ export class BotDatabase implements BotStorage, BotSql {
   /** Waiting only; `queued` also includes the running event. */
   get backlog() { return Math.max(0, this.turns - 1); }
 
-  /** Waiting in `lane` (`backlog` counts every lane). */
-  waitingIn(lane: "interactive" | "background" | "barrier"): number {
+  /**
+   * Page calls waiting (`beginEvent`'s `page`): in `backlog` too, but not the bot's own waits, which alone decide its
+   * shedding and its rate waits (src/app/dispatcher.ts), so a burst of page reads never slows or drops its own events.
+   */
+  get pages(): number {
     let count = 0;
-    for (const turn of this.waiting) if (turn.lane === lane) count++;
+    for (const turn of this.waiting) if (turn.page) count++;
     return count;
   }
 
-  /** Interactive events pass background work, but never pass an agent/tool or other default caller. */
-  async beginEvent(lane: "interactive" | "background" | "barrier" = "barrier", options: { readOnly?: boolean; deadline?: number } = {}): Promise<void> {
+  /** Waiting in `lane` (`backlog` counts every lane); without page calls when `pages` is false. */
+  waitingIn(lane: "interactive" | "background" | "barrier", { pages = true } = {}): number {
+    let count = 0;
+    for (const turn of this.waiting) if (turn.lane === lane && (pages || !turn.page)) count++;
+    return count;
+  }
+
+  /**
+   * Interactive events pass background work, but never pass an agent/tool or other default caller. `page`: a page
+   * call's turn, counted in `pages`.
+   */
+  async beginEvent(lane: "interactive" | "background" | "barrier" = "barrier", options: { readOnly?: boolean; deadline?: number; page?: boolean } = {}): Promise<void> {
     // A page call's deadline counts from when it was asked (#677): one still waiting for its turn then leaves the line.
     if (options.deadline !== undefined && options.deadline <= Date.now()) throw new TurnExpired();
     const previous = this.turns++;
     if (previous) await new Promise<void>((resolve, reject) => {
       let timer: ReturnType<typeof setTimeout> | undefined;
-      const turn = { lane, start: () => { clearTimeout(timer); resolve(); } };
+      const turn = { lane, page: options.page === true, start: () => { clearTimeout(timer); resolve(); } };
       this.waiting.push(turn);
       if (options.deadline !== undefined) timer = setTimeout(() => {
         const index = this.waiting.indexOf(turn);

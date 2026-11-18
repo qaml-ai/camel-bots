@@ -45,6 +45,22 @@ class CamelRuleError extends HostError {
   constructor(rule: CamelRule) { super(camelRuleMessage[rule]); }
 }
 
+/** When a busy page call may ask again (ms): when what refused has room, held to 1 to 10 s (the share's window). */
+export const pageRetryAfterMs = (ms: number): number => Math.min(10_000, Math.max(1_000, Math.ceil(ms)));
+
+/**
+ * The refusal past a page's share, a viewer's slice or a cap's half (PAGE_BUSY's words), with when to ask again. A
+ * handler sees its words alone; a page lookup's (Dispatcher.pageMember) reaches the page routes as itself, which answer
+ * it busy (src/api/page-routes.ts `present`).
+ */
+export class PageBusyError extends HostError {
+  readonly retryAfterMs: number;
+  constructor(ms: number) {
+    super(PAGE_BUSY);
+    this.retryAfterMs = pageRetryAfterMs(ms);
+  }
+}
+
 export { HostError };
 
 /** How often a SendLimiter's wait asks again how long it may wait. */
@@ -76,13 +92,18 @@ export class SendLimiter {
     const until = typeof maxWaitMs === "number" ? Date.now() + maxWaitMs : 0;
     const allowed = typeof maxWaitMs === "number" ? () => until - Date.now() : maxWaitMs;
     for (;;) {
-      const now = Date.now();
-      const recent = (this.#recent.get(bot) ?? []).filter((t) => t > now - this.#windowMs);
-      if (recent.length < limit || limit < 1) return this.take(bot, limit, more);
-      const ready = recent[recent.length - limit]! + this.#windowMs + 1;
-      if (ready - now > allowed()) return this.take(bot, limit, more);
-      await sleep(Math.min(ready - now, WAIT_TICK_MS));
+      const room = this.msUntilRoom(bot, limit);
+      if (room === 0 || room > allowed()) return this.take(bot, limit, more);
+      await sleep(Math.min(room, WAIT_TICK_MS));
     }
+  }
+
+  /** How long until `bot` has room under `limit` (ms; 0: now, or never with no limit): the oldest in the way ageing out. */
+  msUntilRoom(bot: string, limit = this.#limit): number {
+    const now = Date.now();
+    const recent = (this.#recent.get(bot) ?? []).filter((t) => t > now - this.#windowMs);
+    if (recent.length < limit || limit < 1) return 0;
+    return recent[recent.length - limit]! + this.#windowMs + 1 - now;
   }
 
   /** The limiter's limit: a bot's unless its owner has its own. */
@@ -141,8 +162,9 @@ export interface DiscordHostOptions {
   limiter: SendLimiter;
   /**
    * This host's actions may fill the bot's action window (`limiter`) only up to `most`; past it they are refused, as
-   * the limit `name` (limitHit). A page's member lookups (Dispatcher.pageMember) get half of the window, so whatever
-   * pages ask, the bot's own events keep the other half. Unset: the whole window.
+   * the limit `name` (limitHit), and `pastShare` says so. A page call's actions and a page's member lookups
+   * (src/app/dispatcher.ts) get half of the window, so whatever pages ask, the bot's own events keep the other half.
+   * Unset: the whole window.
    */
   share?: { most: number; name: string };
   /** The event being handled: `reply` answers it, and its channel is open to the bot. */
@@ -269,8 +291,22 @@ export const PAGE_CHANNEL_ELSEWHERE = "A page call made with a server admin's or
 export const PAGE_DM_ELSEWHERE = "A page call made with a server admin's or member's rights (call.rights) DMs only members of its own server (call.guild.id).";
 export const PAGE_DM_LINKED = "In a server that added the bot through its link, a page call DMs only the person who opened the page.";
 export const PAGE_UNCHECKED = "Couldn't check which server that channel is in. Try again shortly.";
-/** The part of a bot's action window (SendLimiter, 200 per 10 s) a page's lookups may fill: half (docs/design/pages.md §10). */
+/**
+ * The part of a bot's action window (SendLimiter, 200 per 10 s) pages may fill: half, for a page's lookups and its
+ * calls' own actions together (docs/design/pages.md §10).
+ */
 export const PAGE_LOOKUP_SHARE = 0.5;
+/**
+ * The part of that share one viewer may fill, lookups and calls together (`#shareRoom`): a third, 33 of its 100 per
+ * 10 s. Measured on moderation's dashboard (2026-11-18): a load, a member's window, a timeout and the refetch after it
+ * take an owner about 22 actions; clearing open cases at one every 3 s about 30. A quarter (25) runs out at that pace.
+ */
+export const PAGE_VIEWER_SLICE = 1 / 3;
+/**
+ * What an action past a page's share is told (`#refuseShare`), in these words only: a page call whose
+ * handler fails with them, uncaught, is the page's busy answer (src/app/dispatcher.ts `pageBusy`).
+ */
+export const PAGE_BUSY = "slow down: the bot's own Discord actions come first. Try again in a few seconds";
 
 /** A role in Discord's REST API, as far as this reads it. */
 export interface RawRole { id: Snowflake; name: string; color?: number; position?: number; hoist?: boolean; mentionable?: boolean; managed?: boolean; permissions?: string }
@@ -436,6 +472,8 @@ export class DiscordBotHost implements DiscordHost {
   #answered = false;
   /** See `acted`. */
   #acted = false;
+  /** See `busyMs`. */
+  #busyMs: number | null = null;
   /** See `spent`. */
   readonly #spent: DiscordBotHost["spent"] = { calls: 0, ms: 0, sentMs: 0, slowestRoute: null, slowestMs: 0, limiterMs: 0 };
   /**
@@ -623,10 +661,7 @@ export class DiscordBotHost implements DiscordHost {
    */
   async #pageLookupRoom(): Promise<void> {
     this.#take();
-    const most = Math.floor(this.#limiter.limit * PAGE_LOOKUP_SHARE);
-    if (this.#limiter.tryTake(await this.#rateKey(), most)) return;
-    limitHit("page_lookups", this.#bot, null, most);
-    throw new HostError("slow down: the bot's own Discord actions come first. Try again in a few seconds");
+    this.#shareRoom(await this.#rateKey(), this.#share?.most ?? Math.floor(this.#limiter.limit * PAGE_LOOKUP_SHARE), "page_lookups");
   }
   async #permissionBits(guild: Snowflake, bits: bigint, refuse = false): Promise<bigint> {
     const granted = await publicPermissions(this.#publicConsent, guild);
@@ -679,6 +714,23 @@ export class DiscordBotHost implements DiscordHost {
    */
   get acted(): boolean {
     return this.#acted;
+  }
+
+  /**
+   * Whether one of the event's Discord actions or lookups was refused for its share of the bot's action window
+   * (`share`, or a page lookup's PAGE_LOOKUP_SHARE): a page call that then failed is answered "busy", not as the
+   * bot's failure (src/app/dispatcher.ts).
+   */
+  get pastShare(): boolean {
+    return this.#busyMs !== null;
+  }
+
+  /**
+   * After `pastShare`: how long until what refused has room again (ms), the oldest entry in its window ageing out; the
+   * longest, when several did. A busy page call's Retry-After (src/app/dispatcher.ts). Null before any refusal.
+   */
+  get busyMs(): number | null {
+    return this.#busyMs;
   }
 
   /** Where the event's Discord time went so far, for the dispatcher's log line (no ids of people, no content). */
@@ -736,15 +788,60 @@ export class DiscordBotHost implements DiscordHost {
   }
 
   async #actionRoom(): Promise<void> {
-    const key = await this.#rateKey();
-    if (!this.#limiter.tryTake(key, this.#share?.most)) this.#noRoom(key);
+    this.#room(await this.#rateKey());
   }
 
-  /** The window's refusal: the limiter's, or this host's share's. */
-  #noRoom(key: string): never {
-    if (!this.#share) return this.#limiter.refuse(key);
-    limitHit(this.#share.name, this.#bot, null, this.#share.most);
-    throw new HostError("slow down: the bot's own Discord actions come first. Try again in a few seconds");
+  /**
+   * A slot in the bot's window, within this host's share when it has one (`#shareRoom`), and its release. Past it, the
+   * limiter's refusal or the share's.
+   */
+  #room(key: string): () => void {
+    if (this.#share) return this.#shareRoom(key, this.#share.most, this.#share.name);
+    return this.#limiter.reserve(key) ?? this.#limiter.refuse(key);
+  }
+
+  /**
+   * A slot of pages' share of the bot's window (`most` of key `key`), taken first from its viewer's slice of it
+   * (PAGE_VIEWER_SLICE, keyed `<key>:viewer:<call.user.id>`: the call's own viewer, never what the page sent), so no one
+   * viewer fills the share for everyone else. The viewer's slot goes back when the share is full. The release gives
+   * both back. Past the share, refused as `name` at `most`; past the slice, as `page_viewer_slice` at the slice's own
+   * number, so ops tell one person at their slice from all of a bot's pages filling the share (`#refuseShare`).
+   */
+  #shareRoom(key: string, most: number, name: string): () => void {
+    const event = this.#event;
+    const viewerKey = event.kind === "page" ? `${key}:viewer:${event.call.user.id}` : null, slice = Math.floor(most * PAGE_VIEWER_SLICE);
+    const viewer = viewerKey === null ? () => {} : this.#limiter.reserve(viewerKey, slice);
+    if (!viewer) return this.#refuseShare("page_viewer_slice", slice, this.#limiter.msUntilRoom(viewerKey!, slice));
+    const shared = this.#limiter.reserve(key, most);
+    if (!shared) {
+      viewer();
+      return this.#refuseShare(name, most, this.#limiter.msUntilRoom(key, most));
+    }
+    return () => { shared(); viewer(); };
+  }
+
+  /**
+   * The refusal past a page's share, a viewer's slice of it, or a cap's half (`#pageRoom`): the limit `name` at `most`
+   * (limitHit), and PAGE_BUSY's words. `ms`: until what refused has room again, for `busyMs`.
+   */
+  #refuseShare(name: string, most: number, ms: number): never {
+    limitHit(name, this.#bot, null, most);
+    this.#busyMs = Math.max(this.#busyMs ?? 0, ms);
+    throw new PageBusyError(ms);
+  }
+
+  /**
+   * A page call's room in one of the bot's other caps (creates, moderation and roles, deletes, DMs, people added), when
+   * this host has a share (every page call): taken only while the cap's window, the bot's own uses included, holds fewer
+   * than PAGE_LOOKUP_SHARE of `limit`, else refused as the action window's share is (`#refuseShare`). Never waited for,
+   * so a page call doesn't hold the bot's turn for room its own events need. False, with nothing taken, for any other host.
+   */
+  async #pageRoom(limiter: SendLimiter, limit = limiter.limit): Promise<boolean> {
+    if (!this.#share) return false;
+    const key = await this.#rateKey();
+    const most = Math.floor(limit * PAGE_LOOKUP_SHARE);
+    if (!limiter.tryTake(key, most)) this.#refuseShare(this.#share.name, most, limiter.msUntilRoom(key, most));
+    return true;
   }
 
   /** Channel lookups out now (`#lookupRoom`), counted against the event's actions while they are. */
@@ -763,12 +860,11 @@ export class DiscordBotHost implements DiscordHost {
     if (paid) return refusal => {
       if (!refusal) return;
       this.#take();
-      if (!this.#limiter.tryTake(key, this.#share?.most)) this.#noRoom(key);
+      this.#room(key);
     };
     // Checked and taken with no await between: lookups made at once each see the others.
     if (this.#actions + this.#lookupsOut >= this.#maxActions) throw new HostError(`a handler can make at most ${this.#maxActions} Discord actions per event`);
-    const release = this.#limiter.reserve(key, this.#share?.most);
-    if (!release) return this.#noRoom(key);
+    const release = this.#room(key);
     this.#lookupsOut++;
     return refusal => {
       this.#lookupsOut--;
@@ -784,9 +880,10 @@ export class DiscordBotHost implements DiscordHost {
 
   /**
    * Room for one more create: at once, or once the bot's creates' window lets it while the handler has time (5 s kept
-   * for the rest), and as long as `rateWaitMs` lets it wait.
+   * for the rest), and as long as `rateWaitMs` lets it wait. A page call's never waits (`#pageRoom`).
    */
   async #roomToCreate(): Promise<void> {
+    if (await this.#pageRoom(this.#createLimiter)) return;
     const deadline = this.#deadline;
     const started = performance.now();
     try { await this.#createLimiter.wait(await this.#rateKey(), () => (deadline === null ? 0 : Math.min(deadline() - Date.now() - 5_000, this.#rateWaitMs()))); }
@@ -2019,9 +2116,11 @@ export class DiscordBotHost implements DiscordHost {
 
   /**
    * A DM takes its place in the bot's DM rate, once the minute lets it while the handler has time (5 s kept for the rest)
-   * and `rateWaitMs` lets it wait, as a create does: the rate holds, and a batch goes on at its pace rather than failing.
+   * and `rateWaitMs` lets it wait, as a create does: the rate holds, and a batch goes on at its pace rather than failing. A
+   * page call's never waits (`#pageRoom`).
    */
   async #dmRoom(): Promise<void> {
+    if (await this.#pageRoom(this.#dmLimiter)) return;
     const left = this.#deadline === null ? 0 : this.#deadline() - Date.now() - 5_000;
     const started = performance.now();
     try { await this.#dmLimiter.wait(await this.#rateKey(), Math.max(0, Math.min(left, this.#rateWaitMs()))); }
@@ -2032,7 +2131,7 @@ export class DiscordBotHost implements DiscordHost {
    * Room for one more moderation or role action, at the bot's rate (its owner's, when raised, held to its app's ceiling;
    * never below the node's): at once, or with "wait" on (the default) once the minute lets it while the handler has time
    * (5 s kept for the rest) and `moderationWaitMs` lets it wait, both asked again as it waits: it holds its bot's turn,
-   * and every event behind it. Past that, the limiter's refusal.
+   * and every event behind it. Past that, the limiter's refusal. A page call's never waits (`#pageRoom`).
    */
   async #moderationRoom(guild: string | null): Promise<void> {
     const own = await this.#ownLimits(guild);
@@ -2041,6 +2140,7 @@ export class DiscordBotHost implements DiscordHost {
     const rate = other ? SAFETY_DEFAULTS.moderationPerMinute
       : moderationRate(own?.moderationPerMinute ?? 0, this.#ownApp, this.#moderationLimiter.limit);
     const more = other ? ". Other servers use the default limits. Try again in a later event." : moderationRefusal(rate, queue, this.#ownApp);
+    if (await this.#pageRoom(this.#moderationLimiter, rate)) return;
     if (!queue) return this.#moderationLimiter.take(await this.#rateKey(), rate, more);
     const deadline = this.#deadline;
     const started = performance.now();
@@ -2061,7 +2161,7 @@ export class DiscordBotHost implements DiscordHost {
     // Its key from its place among the handler's calls, before any wait for room can reorder them.
     const key = this.#actionKey();
     if (options.limiter === this.#dmLimiter) await this.#dmRoom();
-    else if (options.limiter) options.limiter.take(await this.#rateKey());
+    else if (options.limiter) { if (!await this.#pageRoom(options.limiter)) options.limiter.take(await this.#rateKey()); }
     else await this.#moderationRoom(entry.guild);
     const other = await publicPermissions(this.#publicConsent, entry.guild) !== undefined;
     const prior = await this.#directory.startAction(this.#bot, key, { ...entry, publicServer: other, camelLimited: entry.camelLimited ?? (!this.#ownApp && (entry.action === "kick" || entry.action === "ban")) });

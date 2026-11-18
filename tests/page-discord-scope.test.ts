@@ -11,7 +11,7 @@ import assert from "node:assert/strict";
 import type { BotEvent, MessageEvent, PageEvent } from "../src/types.ts";
 import { ALL_CHANNELS, MemoryBotDirectory, type CreatedChannel } from "../src/discord/directory.ts";
 import {
-  DiscordBotHost, HostError, PAGE_CHANNEL_ELSEWHERE, PAGE_DM_ELSEWHERE, PAGE_DM_LINKED, PAGE_ELSEWHERE, PAGE_LOOKUP_SHARE, PAGE_UNCHECKED, SendLimiter,
+  DiscordBotHost, HostError, PAGE_BUSY, PAGE_CHANNEL_ELSEWHERE, PAGE_DM_ELSEWHERE, PAGE_DM_LINKED, PAGE_ELSEWHERE, PAGE_LOOKUP_SHARE, PAGE_UNCHECKED, SendLimiter, dmLimiter,
   type DiscordHostOptions,
 } from "../src/discord/host.ts";
 import { TOOL_NAMES } from "../src/runtime/run.ts";
@@ -622,8 +622,10 @@ test("10. cost: ids outside the page's server are read at most once by id per ev
       unknownInOther.add(second!);
       const h = host(b, page(b.bot, "member"), { limiter });
       await assert.rejects(h.send(first!, "hi"), { message: PAGE_CHANNEL_ELSEWHERE });
-      // That read took the window to half: the next waits for the bot's own events.
-      await assert.rejects(h.send(second!, "hi"), /slow down: the bot's own Discord actions come first/);
+      // That read took the window to half: the next waits for the bot's own events, whoever's page asks (another
+      // viewer here, with room left in their own slice of the share).
+      const other = host(b, page(b.bot, "member", { user: { id: ANA, name: "Ana" } }), { limiter });
+      await assert.rejects(other.send(second!, "hi"), /slow down: the bot's own Discord actions come first/);
       assert.deepEqual([reads(first!), reads(second!)], [1, 0]);
       // A channel its listing has needs no read of its own.
       await h.requirePublicChannelCapability("history", UNLISTED);
@@ -841,4 +843,107 @@ test("13. every discord_ and voice_ tool is classified here, so a new one can't 
     "then name the tool and that test in COVERAGE; a tool that reaches no server gets \"no server: <why>\".");
   const gone = Object.keys(COVERAGE).filter(name => !tools.includes(name));
   assert.deepEqual(gone, [], `In COVERAGE but no longer in TOOL_NAMES (src/runtime/run.ts): ${gone.join(", ")}. Take them out of COVERAGE.`);
+});
+
+test("14. a page call takes the bot's other caps (DMs, moderation and roles) only up to half, never waiting: past it the busy refusal at once, and the bot's own events keep the other half", async (t) => {
+  // A shared-app bot of its own here, so the DMs earlier tests sent don't count toward its hour on Camel's app.
+  await directory.upsertBot({ id: "caps1", name: "caps" });
+  await directory.recordChoice("caps1", ANA, Date.now());
+  await directory.bind("caps1", GUILD, [BOUND]);
+  const CAPS: Bot = { kind: "shared", label: "a shared-app bot", bot: "caps1", options: {} };
+  for (const b of [CAPS, OWN]) {
+    await t.test(b.label, async () => {
+      await reset();
+      // The node's DM rate (10 a minute) and a moderation rate of 10 a minute, shared by the bot's page calls and its own events.
+      const dms = dmLimiter(), roles = new SendLimiter({ limit: 10, windowMs: 60_000, what: "moderation and role actions" });
+      const caps = { dmLimiter: dms, moderationLimiter: roles };
+      const halfDms = Math.floor(dms.limit * PAGE_LOOKUP_SHARE), halfRoles = Math.floor(roles.limit * PAGE_LOOKUP_SHARE);
+      // A member pressing a DM button and a role button over and over: each press a page call of its own, with the
+      // share every page call's host gets and a page call's 30 s, which a wait for room would use.
+      const press = () => host(b, page(b.bot, "member"), { ...caps, share: { most: 500, name: "page_actions" }, deadline: Date.now() + 30_000 });
+      for (let i = 0; i < halfDms; i++) assert.ok((await press().dm(ANA, "hi")).id, `page DM ${i + 1}`);
+      for (let i = 0; i < halfRoles; i++) await press().addRole(GUILD, ANA, ROLE, {});
+      // Past half: the busy refusal, at once (no wait for the minute), with nothing sent.
+      for (const [label, past] of [["a DM", (h: DiscordBotHost) => h.dm(ANA, "hi")], ["a role", (h: DiscordBotHost) => h.addRole(GUILD, ANA, ROLE, {})]] as const) {
+        fake.requests.length = 0;
+        const h = press(), started = Date.now();
+        await assert.rejects(past(h), /slow down: the bot's own Discord actions come first/, label);
+        assert.ok(Date.now() - started < 1_000, `${label}: refused at once, not after waiting ${Date.now() - started} ms`);
+        assert.equal(h.pastShare, true, label);
+        assert.deepEqual(fake.requests.filter(r => r.method !== "GET").map(said), [], `${label}: nothing sent`);
+      }
+      // The bot's own events: the other half, all of it, none refused (with no time to wait, a shortfall would be).
+      for (let i = 0; i < dms.limit - halfDms; i++) assert.ok((await host(b, message(b.bot), caps).dm(ANA, "hi")).id, `own DM ${i + 1}`);
+      for (let i = 0; i < roles.limit - halfRoles; i++) await host(b, message(b.bot), caps).addRole(GUILD, ANA, ROLE, {});
+      // And that was each whole rate.
+      assert.deepEqual([dms.tryTake(b.bot), roles.tryTake(b.bot)], [false, false]);
+    });
+  }
+});
+
+test("14b. the same for creates, deletes of others' messages and people added to servers: half each to page calls, refused at once past it, the other half the bot's own", async (t) => {
+  await directory.upsertBot({ id: "caps1", name: "caps" });
+  await directory.bind("caps1", GUILD, [BOUND]);
+  const CAPS: Bot = { kind: "shared", label: "a shared-app bot", bot: "caps1", options: {} };
+  for (const b of [CAPS, OWN]) {
+    await t.test(b.label, async () => {
+      await reset();
+      let made = 0;
+      // Each cap at 4 per its window, shared by the bot's page calls and its own events: 2 for pages. Joins are an own
+      // app's only.
+      const kinds: Array<{ what: string; windowMs: number; options: (cap: SendLimiter) => Partial<DiscordHostOptions>; act: (h: DiscordBotHost) => Promise<unknown> }> = [
+        { what: "a create", windowMs: 20_000, options: cap => ({ createLimiter: cap }), act: h => h.createChannel({ name: `made-${++made}`, guild: GUILD }) },
+        { what: "a delete", windowMs: 60_000, options: cap => ({ deleteLimiter: cap }), act: h => h.deleteMessage(BOUND, THEIRS, {}) },
+        ...(b.kind === "own" ? [{ what: "a join", windowMs: 60_000, options: (cap: SendLimiter) => ({ joinLimiter: cap }), act: (h: DiscordBotHost) => h.addToServer(GUILD, ANA) }] : []),
+      ];
+      for (const kind of kinds) {
+        const cap = new SendLimiter({ limit: 4, windowMs: kind.windowMs, what: kind.what });
+        const half = Math.floor(cap.limit * PAGE_LOOKUP_SHARE);
+        // A member's presses, each a page call with every page call's share and its 30 s, which a wait for room would use.
+        const press = () => host(b, page(b.bot, "member"), { ...kind.options(cap), share: { most: 500, name: "page_actions" }, deadline: Date.now() + 30_000 });
+        for (let i = 0; i < half; i++) await kind.act(press());
+        fake.requests.length = 0;
+        const h = press(), started = Date.now();
+        await assert.rejects(kind.act(h), { message: PAGE_BUSY }, kind.what);
+        assert.ok(Date.now() - started < 1_000, `${kind.what}: refused at once, not after waiting ${Date.now() - started} ms`);
+        assert.equal(h.pastShare, true, kind.what);
+        assert.deepEqual(fake.requests.filter(r => r.method !== "GET").map(said), [], `${kind.what}: nothing sent`);
+        // The bot's own events: the other half, none refused (with no time to wait, a shortfall would be).
+        for (let i = 0; i < cap.limit - half; i++) await kind.act(host(b, message(b.bot), kind.options(cap)));
+        assert.equal(cap.tryTake(b.bot), false, `${kind.what}: that was the whole rate`);
+      }
+    });
+  }
+});
+
+test("15. a busy page call knows how long until there is room again (busyMs): its viewer's slice's oldest slot, or the share's, ageing out of the 10 s window", async () => {
+  await reset();
+  const realNow = Date.now;
+  let skew = 0;
+  Date.now = () => realNow() + skew;
+  // Its own client: the moved clock stays out of the shared one's rate windows.
+  const timed = new DiscordRest({ token: "t", baseUrl: fake.url, timeoutMs: 10_000, maxRetries: 0 });
+  try {
+    // A window of 12 per 10 s: pages' share 6, a viewer's slice 2.
+    const limiter = new SendLimiter({ limit: 12 });
+    const viewer = (id: string) => host(SHARED, page(SHARED.bot, "member", { user: { id, name: "Viewer" } }), { rest: timed, limiter, share: { most: 6, name: "page_actions" } });
+    const near = (got: number | null, want: number) => assert.ok(got !== null && Math.abs(got - want) < 500, `${got} ms, not about ${want}`);
+    // Pat at 0 s and 3 s: his slice. At 4 s his next waits for his first slot, taken at 0 s, to age out at 10 s.
+    await viewer(PAT).listRoles(GUILD);
+    skew = 3_000;
+    await viewer(PAT).listRoles(GUILD);
+    skew = 4_000;
+    const pat = viewer(PAT);
+    await assert.rejects(pat.listRoles(GUILD), { message: PAGE_BUSY });
+    near(pat.busyMs, 6_000);
+    // Ana and Cy fill the share at 5 s. At 6 s a new viewer's slice has room, the share none: Pat's 0 s slot again, in 4 s.
+    skew = 5_000;
+    for (const id of [ANA, ANA, "300000000000000004", "300000000000000004"]) await viewer(id).listRoles(GUILD);
+    skew = 6_000;
+    const late = viewer("300000000000000005");
+    await assert.rejects(late.listRoles(GUILD), { message: PAGE_BUSY });
+    near(late.busyMs, 4_000);
+    // A host that was never refused has none.
+    assert.equal(viewer(ANA).busyMs, null);
+  } finally { Date.now = realNow; }
 });
