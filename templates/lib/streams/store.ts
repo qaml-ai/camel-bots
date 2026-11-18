@@ -104,15 +104,38 @@ export async function counts(ctx: Ctx, guild: string): Promise<{ server: number;
 }
 
 /**
- * Whether a server the bot's owner doesn't run follows its share of a platform already (OTHERS_SHARE), so it may add no
- * more. A blocked row follows nothing. `othersServer` is camel's (cast until the SDK's types have it).
+ * Whether this event's server is one the bot's owner doesn't run: camel's `othersServer` (a public link's server, or a
+ * stranger's on the owner's own app), or `addedByPublicLink` until that name lands (roblox reads it the same way).
  */
-export async function overShare(ctx: Ctx, guild: string, platform: Platform): Promise<boolean> {
-  if (!(ctx as Ctx & { othersServer?: boolean }).othersServer) return false;
-  const [row] = await ctx.shared.sql.query<{ n: number }>(
-    "select count(*) as n from streams_channels where guild_id = ? and platform = ? and state <> 'blocked'", guild, platform);
-  return Number(row?.n ?? 0) >= OTHERS_SHARE[platform];
+export function othersServer(ctx: Ctx): boolean {
+  const flags = ctx as Ctx & { othersServer?: unknown; addedByPublicLink?: unknown };
+  return typeof flags.othersServer === "boolean" ? flags.othersServer : flags.addedByPublicLink === true;
 }
+
+/** Others' servers that added a follow (`streams:others:<guild>`, shared kv): their rows share one pool. */
+const othersPrefix = "streams:others:";
+/** What all others' servers follow together: YouTube feeds (a channel with Shorts is 2) and Twitch channels. */
+async function othersPool(ctx: Ctx): Promise<{ feeds: number; twitch: number }> {
+  const [row] = await ctx.shared.sql.query<{ feeds: number; twitch: number }>(`select
+      count(distinct case when platform = 'youtube' then key end) + count(distinct case when platform = 'youtube' and shorts = 1 then key end) as feeds,
+      count(distinct case when platform = 'twitch' then key end) as twitch
+    from streams_channels where state <> 'blocked' and guild_id in (select substr(key, ?) from kv where key >= ? and key < ?)`,
+    othersPrefix.length + 1, othersPrefix, "streams:others;");
+  return { feeds: Number(row?.feeds ?? 0), twitch: Number(row?.twitch ?? 0) };
+}
+/**
+ * Whether a follow that costs `cost` (YouTube feeds, or Twitch channels) would take others' servers past their half
+ * (OTHERS_SHARE), so it may not be added. In one of the owner's servers, never. In an others' server it also marks the
+ * server as one, for the pool's count, before it counts.
+ */
+export async function overShare(ctx: Ctx, guild: string, platform: Platform, cost = 1): Promise<boolean> {
+  if (!othersServer(ctx)) return false;
+  if (!(await ctx.shared.kv.get(`${othersPrefix}${guild}`))) await ctx.shared.kv.set(`${othersPrefix}${guild}`, { at: Date.now() });
+  const pool = await othersPool(ctx);
+  return platform === "twitch" ? pool.twitch + cost > OTHERS_SHARE.twitch : pool.feeds + cost > OTHERS_SHARE.feeds;
+}
+/** The plain words for a follow past others' half (OTHERS_SHARE). */
+export const OVER_SHARE = "The bot's owner has set how many channels other servers can follow, and that's reached.";
 
 /** Whether any server following a YouTube channel posts its Shorts (so the bot watches its Shorts feed). */
 export async function anyShorts(ctx: Ctx, key: string): Promise<boolean> {
