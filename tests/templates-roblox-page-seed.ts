@@ -26,21 +26,35 @@ const rankName = (rank: number) => RANKS_IN_GROUP.find(([n]) => n === rank)![1];
 /** Promotions and demotions up and down the group's ladder, for the rank log. */
 const LADDER: ReadonlyArray<readonly [number, number]> = [[1, 10], [10, 40], [40, 50], [50, 60], [60, 200], [200, 60], [50, 40], [10, 1]];
 
-/** The preview otherwise knows only Moderator and Member. Restore these two methods after each test file. */
-/** `positions`: a role's place in the server's order (1 unless given), to put one above the bot's role. */
+/** The server's text channels the seed uses (a settings save checks a channel is the server's: core.checkSettingIn). */
+export const CHANNEL_NAMES: Readonly<Record<string, string>> = {
+  [IDS.general]: "general", [IDS.spam]: "spam", [LOG]: "roblox-log", [RANKS]: "rank-log", [GAME_CHANNEL]: "game-status",
+};
+
+/**
+ * The preview otherwise knows only Moderator and Member, and only channels the bot has used. Restore these methods
+ * after each test file. `positions`: a role's place in the server's order (1 unless given), to put one above the bot's.
+ */
 export function installPageDiscord(positions: Readonly<Record<string, number>> = {}): () => void {
-  const host = RecordingDiscordHost.prototype, listRoles = host.listRoles, fetchMember = host.fetchMember;
+  const host = RecordingDiscordHost.prototype, listRoles = host.listRoles, fetchMember = host.fetchMember, listChannels = host.listChannels;
   host.listRoles = async function (guild) {
     const roles = await listRoles.call(this, guild);
     return [...roles, ...Object.entries(ROLE_NAMES).map(([id, name]) => ({
       id, name, color: 0, position: positions[id] ?? 1, hoist: false, mentionable: false, managed: false, permissions: [],
     }))];
   };
+  host.listChannels = async function (guild) {
+    const channels = await listChannels.call(this, guild);
+    const known = new Set(channels.map(channel => channel.id));
+    return [...channels, ...Object.entries(CHANNEL_NAMES).filter(([id]) => !known.has(id)).map(([id, name], at) => ({
+      id, guild: guild ?? IDS.guildA, name, type: "text" as const, topic: null, category: null, slowmode: 0, nsfw: false, position: channels.length + at, overwrites: [],
+    }))];
+  };
   host.fetchMember = async function (guild, user) {
     const member = await fetchMember.call(this, guild, user);
     return { ...member, name: discordNames.get(`${guild}:${user}`) ?? member.name };
   };
-  return () => { host.listRoles = listRoles; host.fetchMember = fetchMember; discordNames.clear(); };
+  return () => { host.listRoles = listRoles; host.fetchMember = fetchMember; host.listChannels = listChannels; discordNames.clear(); };
 }
 
 export interface SeedPerson {

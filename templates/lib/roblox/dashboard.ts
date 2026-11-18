@@ -480,18 +480,6 @@ const settingKeys: Readonly<Record<string, readonly (keyof Values)[]>> = {
   logs: ["logChannel", "rankLog", "showRobloxChanges"], ranking: ["rankRoles", "rankFromApplications"], game: ["game", "gameChannel"],
 };
 
-type ValueCheck = { ok: true; value: unknown } | { ok: false; words: string };
-/**
- * One value checked as /settings checks it. A channel, role or roles setting goes through core.checkSettingIn, which
- * also checks the id is in this server; until the core tip that has it is merged, plain checkSetting (shape only).
- */
-async function checkValue(core: RobloxCore, guild: string, key: keyof Values, value: unknown): Promise<ValueCheck> {
-  const kind = SETTINGS[key].kind;
-  const checkIn = (core as unknown as { checkSettingIn?: (guild: string, key: string, value: unknown) => Promise<ValueCheck> }).checkSettingIn;
-  if ((kind === "channel" || kind === "role" || kind === "roles") && typeof checkIn === "function") return checkIn.call(core, guild, key, value);
-  return core.checkSetting(key, value);
-}
-
 async function settings(args: Args, who: PageCaller, ctx: Ctx, core: RobloxCore): Promise<Done> {
   const action = choice(args.action, ["linked", "roles", "checks", "logs", "ranking", "game", "post_game"], who);
   const guild = who.guild.id, before = await core.settings(guild);
@@ -516,9 +504,15 @@ async function settings(args: Args, who: PageCaller, ctx: Ctx, core: RobloxCore)
       else if (key === "rankRoles") value = [];
       else continue;
     }
-    // /settings' own checks: its words are one plain sentence naming the setting. A channel or role is also checked to
-    // be in this server (core.checkSettingIn).
-    const check = await checkValue(core, guild, key, value);
+    // /settings' own checks, and a channel or role is this server's (core.checkSettingIn): its words are one plain
+    // sentence naming the setting. Discord saying wait while it reads the server's channels or roles saves nothing.
+    let check: Awaited<ReturnType<typeof core.checkSettingIn>>;
+    try {
+      check = await core.checkSettingIn(guild, key, value);
+    } catch (error) {
+      if (isBusy(error)) who.refuse(PAGE.busy);
+      throw error;
+    }
     if (!check.ok) who.refuse(check.words.length <= 200 && !check.words.includes("<") ? clean(check.words, 200) : PAGE.badSetting(SETTINGS[key].label));
     values.push({ key, value: check.value as Values[keyof Values] });
   }
