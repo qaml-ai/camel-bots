@@ -1,6 +1,6 @@
 {
   "module": "applications",
-  "recordedAt": 1795034273691,
+  "recordedAt": 1795036576082,
   "tree": {
     "v": 1,
     "kit": 4,
@@ -143,7 +143,7 @@
       "applications_reorder"
     ],
     "configKeys": [],
-    "sourceHash": "98f330ddb7a09758",
+    "sourceHash": "9e4b84feae57146a",
     "root": {
       "t": "Page",
       "p": {
@@ -254,7 +254,10 @@
                   "lit": "duration"
                 },
                 "hint": {
-                  "lit": "Typical, in the last 30 days"
+                  "data": 0,
+                  "path": [
+                    "decide_hint"
+                  ]
                 }
               }
             }
@@ -432,79 +435,26 @@
               },
               "c": [
                 {
-                  "t": "Switch",
+                  "t": "Text",
                   "p": {
-                    "label": {
-                      "lit": "Ping me for new ones"
-                    },
-                    "value": {
-                      "data": 0,
-                      "path": [
-                        "pinged"
-                      ]
-                    },
-                    "action": {
-                      "lit": "applications_review"
-                    },
-                    "args": {
-                      "args": {
-                        "action": {
-                          "lit": "pings"
-                        }
-                      }
-                    },
-                    "hint": {
-                      "data": 0,
-                      "path": [
-                        "ping_hint"
-                      ]
-                    }
-                  }
-                },
-                {
-                  "t": "Table",
-                  "p": {
-                    "of": {
-                      "data": 0,
-                      "path": [
-                        "positions"
-                      ]
+                    "tone": {
+                      "lit": "warning"
                     },
                     "when": {
                       "data": 0,
                       "path": [
-                        "many_positions"
-                      ]
-                    },
-                    "columns": {
-                      "lit": [
-                        {
-                          "key": "title",
-                          "label": "Position"
-                        },
-                        {
-                          "key": "waiting",
-                          "label": "Waiting",
-                          "format": "number"
-                        },
-                        {
-                          "key": "oldest_ms",
-                          "label": "Waiting longest",
-                          "format": "duration"
-                        },
-                        {
-                          "key": "accepted",
-                          "label": "Accepted in 30 days",
-                          "format": "number"
-                        },
-                        {
-                          "key": "decide_ms",
-                          "label": "Time to decide",
-                          "format": "duration"
-                        }
+                        "no_panel_line"
                       ]
                     }
-                  }
+                  },
+                  "c": [
+                    {
+                      "data": 0,
+                      "path": [
+                        "no_panel_line"
+                      ]
+                    }
+                  ]
                 },
                 {
                   "t": "List",
@@ -692,6 +642,81 @@
                       }
                     ]
                   }
+                },
+                {
+                  "t": "Table",
+                  "p": {
+                    "of": {
+                      "data": 0,
+                      "path": [
+                        "positions"
+                      ]
+                    },
+                    "when": {
+                      "data": 0,
+                      "path": [
+                        "many_positions"
+                      ]
+                    },
+                    "columns": {
+                      "lit": [
+                        {
+                          "key": "title",
+                          "label": "Position"
+                        },
+                        {
+                          "key": "waiting",
+                          "label": "Waiting",
+                          "format": "number"
+                        },
+                        {
+                          "key": "oldest_ms",
+                          "label": "Waiting longest",
+                          "format": "duration"
+                        },
+                        {
+                          "key": "accepted",
+                          "label": "Accepted in 30 days",
+                          "format": "number"
+                        },
+                        {
+                          "key": "decide_ms",
+                          "label": "Time to decide",
+                          "format": "duration"
+                        }
+                      ]
+                    }
+                  }
+                },
+                {
+                  "t": "Switch",
+                  "p": {
+                    "label": {
+                      "lit": "Ping me for new ones"
+                    },
+                    "value": {
+                      "data": 0,
+                      "path": [
+                        "pinged"
+                      ]
+                    },
+                    "action": {
+                      "lit": "applications_review"
+                    },
+                    "args": {
+                      "args": {
+                        "action": {
+                          "lit": "pings"
+                        }
+                      }
+                    },
+                    "hint": {
+                      "data": 0,
+                      "path": [
+                        "ping_hint"
+                      ]
+                    }
+                  }
                 }
               ]
             },
@@ -782,7 +807,7 @@
                       ]
                     },
                     "empty": {
-                      "lit": "No applications here. Sent applications are listed here, and decided ones are kept a year."
+                      "lit": "No applications yet. Sent ones show up here, and decided ones are kept a year."
                     }
                   },
                   "row": {
@@ -954,7 +979,7 @@
                       ]
                     },
                     "confirm": {
-                      "lit": "It is open on the panel as soon as it's made."
+                      "lit": "It's open on the panel as soon as it's made. Check its questions next."
                     },
                     "submit": {
                       "lit": "Make it"
@@ -1163,6 +1188,51 @@
                   ]
                 },
                 {
+                  "t": "Text",
+                  "p": {
+                    "size": {
+                      "lit": "sm"
+                    },
+                    "tone": {
+                      "lit": "muted"
+                    }
+                  },
+                  "c": [
+                    {
+                      "data": 3,
+                      "path": [
+                        "panel_line"
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "t": "DiscordLink",
+                  "p": {
+                    "channel": {
+                      "data": 3,
+                      "path": [
+                        "panel_channel"
+                      ]
+                    },
+                    "message": {
+                      "data": 3,
+                      "path": [
+                        "panel_message"
+                      ]
+                    },
+                    "label": {
+                      "lit": "Open the panel"
+                    },
+                    "when": {
+                      "data": 3,
+                      "path": [
+                        "panel_message"
+                      ]
+                    }
+                  }
+                },
+                {
                   "t": "List",
                   "p": {
                     "of": {
@@ -1175,7 +1245,7 @@
                       "lit": "position"
                     },
                     "empty": {
-                      "lit": "No positions yet. Make one with New position."
+                      "lit": "No positions. Make one with New position so members can apply."
                     }
                   },
                   "row": {
@@ -1192,6 +1262,22 @@
                             ]
                           }
                         ]
+                      },
+                      {
+                        "t": "Tag",
+                        "p": {
+                          "text": {
+                            "lit": "Closed"
+                          },
+                          "tone": {
+                            "lit": "muted"
+                          },
+                          "unless": {
+                            "row": [
+                              "open"
+                            ]
+                          }
+                        }
                       },
                       {
                         "t": "Text",
@@ -1428,7 +1514,7 @@
                               ]
                             },
                             "hint": {
-                              "lit": "One reminder to the people who asked for pings when an application waits this long. 0 turns it off."
+                              "lit": "When an application waits this long, the bot reminds the reviewers who asked for pings, and the Ping a role, once. 0 turns it off."
                             }
                           }
                         }
@@ -1483,7 +1569,7 @@
                           }
                         },
                         "hint": {
-                          "lit": "Scores answers against what staff look for and flags low-effort or copied ones. It never decides. Off, no AI reads anything people write here."
+                          "lit": "Scores answers against what staff look for and flags low-effort or copied ones. It never decides. When it's off, no AI reads anything people write here."
                         }
                       }
                     }
@@ -2155,32 +2241,7 @@
                   {
                     "data": 6,
                     "path": [
-                      "before_line"
-                    ]
-                  }
-                ]
-              },
-              {
-                "t": "Text",
-                "p": {
-                  "size": {
-                    "lit": "sm"
-                  },
-                  "tone": {
-                    "lit": "muted"
-                  },
-                  "when": {
-                    "data": 6,
-                    "path": [
-                      "finished_line"
-                    ]
-                  }
-                },
-                "c": [
-                  {
-                    "data": 6,
-                    "path": [
-                      "finished_line"
+                      "about_line"
                     ]
                   }
                 ]
@@ -2474,12 +2535,25 @@
                 "p": {
                   "title": {
                     "lit": "Votes and notes"
+                  },
+                  "when": {
+                    "data": 6,
+                    "path": [
+                      "has_review"
+                    ]
                   }
                 },
                 "c": [
                   {
                     "t": "Text",
-                    "p": {},
+                    "p": {
+                      "when": {
+                        "data": 6,
+                        "path": [
+                          "votes_line"
+                        ]
+                      }
+                    },
                     "c": [
                       {
                         "data": 6,
@@ -2722,8 +2796,11 @@
                       "limit": {
                         "lit": 5
                       },
-                      "empty": {
-                        "lit": "No notes yet."
+                      "when": {
+                        "data": 6,
+                        "path": [
+                          "has_notes"
+                        ]
                       }
                     },
                     "row": {
@@ -2935,31 +3012,6 @@
                 ]
               },
               {
-                "t": "Text",
-                "p": {
-                  "size": {
-                    "lit": "sm"
-                  },
-                  "tone": {
-                    "lit": "muted"
-                  },
-                  "when": {
-                    "data": 6,
-                    "path": [
-                      "others_line"
-                    ]
-                  }
-                },
-                "c": [
-                  {
-                    "data": 6,
-                    "path": [
-                      "others_line"
-                    ]
-                  }
-                ]
-              },
-              {
                 "t": "DiscordLink",
                 "p": {
                   "channel": {
@@ -3004,6 +3056,133 @@
                     ]
                   }
                 }
+              },
+              {
+                "t": "Section",
+                "p": {
+                  "title": {
+                    "lit": "Their records"
+                  }
+                },
+                "c": [
+                  {
+                    "t": "Text",
+                    "p": {
+                      "size": {
+                        "lit": "sm"
+                      },
+                      "tone": {
+                        "lit": "muted"
+                      }
+                    },
+                    "c": [
+                      {
+                        "data": 6,
+                        "path": [
+                          "records_line"
+                        ]
+                      }
+                    ]
+                  },
+                  {
+                    "t": "Text",
+                    "p": {
+                      "size": {
+                        "lit": "sm"
+                      },
+                      "tone": {
+                        "lit": "muted"
+                      },
+                      "when": {
+                        "data": 6,
+                        "path": [
+                          "others_line"
+                        ]
+                      }
+                    },
+                    "c": [
+                      {
+                        "data": 6,
+                        "path": [
+                          "others_line"
+                        ]
+                      }
+                    ]
+                  },
+                  {
+                    "t": "Button",
+                    "p": {
+                      "action": {
+                        "lit": "applications_review"
+                      },
+                      "args": {
+                        "args": {
+                          "app": {
+                            "row": [
+                              "number"
+                            ]
+                          },
+                          "action": {
+                            "lit": "forget"
+                          }
+                        }
+                      },
+                      "label": {
+                        "lit": "Delete their records"
+                      },
+                      "tone": {
+                        "lit": "danger"
+                      },
+                      "when": {
+                        "data": 6,
+                        "path": [
+                          "can_forget"
+                        ]
+                      },
+                      "confirm": {
+                        "lit": "This can't be undone."
+                      },
+                      "submit": {
+                        "lit": "Delete"
+                      }
+                    },
+                    "c": [
+                      {
+                        "t": "Text",
+                        "p": {
+                          "title": {
+                            "lit": true
+                          }
+                        },
+                        "c": [
+                          {
+                            "lit": "Delete everything about "
+                          },
+                          {
+                            "row": [
+                              "name"
+                            ]
+                          },
+                          {
+                            "lit": "?"
+                          }
+                        ]
+                      },
+                      {
+                        "t": "Text",
+                        "p": {},
+                        "c": [
+                          {
+                            "data": 6,
+                            "path": [
+                              "forget_line"
+                            ]
+                          }
+                        ]
+                      }
+                    ]
+                  }
+                ]
               },
               {
                 "t": "Text",
@@ -3457,79 +3636,6 @@
                     ]
                   }
                 }
-              },
-              {
-                "t": "Button",
-                "p": {
-                  "action": {
-                    "lit": "applications_review"
-                  },
-                  "args": {
-                    "args": {
-                      "app": {
-                        "row": [
-                          "number"
-                        ]
-                      },
-                      "action": {
-                        "lit": "forget"
-                      }
-                    }
-                  },
-                  "label": {
-                    "lit": "Delete their records"
-                  },
-                  "tone": {
-                    "lit": "danger"
-                  },
-                  "when": {
-                    "data": 6,
-                    "path": [
-                      "can_forget"
-                    ]
-                  },
-                  "confirm": {
-                    "lit": "This can't be undone."
-                  },
-                  "submit": {
-                    "lit": "Delete"
-                  }
-                },
-                "c": [
-                  {
-                    "t": "Text",
-                    "p": {
-                      "title": {
-                        "lit": true
-                      }
-                    },
-                    "c": [
-                      {
-                        "lit": "Delete everything about "
-                      },
-                      {
-                        "row": [
-                          "name"
-                        ]
-                      },
-                      {
-                        "lit": "?"
-                      }
-                    ]
-                  },
-                  {
-                    "t": "Text",
-                    "p": {},
-                    "c": [
-                      {
-                        "data": 6,
-                        "path": [
-                          "forget_line"
-                        ]
-                      }
-                    ]
-                  }
-                ]
               }
             ]
           }
@@ -4264,6 +4370,22 @@
                           }
                         },
                         {
+                          "t": "Tag",
+                          "p": {
+                            "text": {
+                              "lit": "Optional"
+                            },
+                            "tone": {
+                              "lit": "muted"
+                            },
+                            "unless": {
+                              "row": [
+                                "required"
+                              ]
+                            }
+                          }
+                        },
+                        {
                           "t": "Text",
                           "p": {
                             "size": {
@@ -4778,7 +4900,15 @@
                   },
                   {
                     "t": "Text",
-                    "p": {},
+                    "p": {
+                      "when": {
+                        "data": 9,
+                        "path": [
+                          "position",
+                          "remove_line"
+                        ]
+                      }
+                    },
                     "c": [
                       {
                         "data": 9,
@@ -4881,22 +5011,202 @@
     "applications_list": {
       "rows": [],
       "total": 0,
-      "positions": []
+      "positions": [
+        {
+          "label": "All positions",
+          "value": "all"
+        },
+        {
+          "label": "🛡️ Staff",
+          "value": "staff"
+        }
+      ]
     },
     "applications_overview": {
       "waiting": 0,
       "accepted": 0,
-      "positions": [],
+      "oldest_hint": "Nothing is waiting",
+      "decide_hint": "Nothing decided in 30 days",
+      "positions": [
+        {
+          "id": "staff",
+          "title": "🛡️ Staff",
+          "waiting": 0,
+          "accepted": 0
+        }
+      ],
       "many_positions": false,
       "pinged": false,
+      "ping_hint": "The bot pings you by name for each new application you can review, and for its reminder. It pings 10 people at most.",
       "no_cards": 0,
+      "help_line": "Reviewers who can't open this page keep using the review cards in Discord.",
+      "no_panel_line": "There's no panel yet, so nobody can apply. Post it on the Positions tab.",
       "problems": []
     },
     "applications_setup": {
-      "positions": [],
-      "presets": [],
+      "positions": [
+        {
+          "id": "staff",
+          "name": "Staff",
+          "title": "🛡️ Staff",
+          "open": true,
+          "facts_line": "8 questions, gives no role",
+          "who_line": "Needs an account at least 7 days old"
+        }
+      ],
+      "presets": [
+        {
+          "label": "Blank",
+          "value": "blank"
+        },
+        {
+          "label": "Staff",
+          "value": "staff"
+        },
+        {
+          "label": "Helper",
+          "value": "helper"
+        },
+        {
+          "label": "Event host",
+          "value": "host"
+        },
+        {
+          "label": "Partnership",
+          "value": "partner"
+        },
+        {
+          "label": "Roleplay department",
+          "value": "department"
+        },
+        {
+          "label": "Content creator",
+          "value": "creator"
+        }
+      ],
       "full": false,
-      "questions": []
+      "settings": {
+        "reviewerRoles": [],
+        "reapplyWait": 604800000,
+        "atOnce": "one",
+        "timeToFinish": 604800000,
+        "remindAfter": 259200000,
+        "aiNotes": true,
+        "announceText": "🎉 Welcome to the team, {user}! They're our new **{position}**.",
+        "blockedRoles": [],
+        "keepAnswers": 7776000000,
+        "panelTitle": "📝 Join the team",
+        "panelText": "Pick a position to apply. Only you and the staff see your answers."
+      },
+      "general_line": "Staff roles and the time zone are on the General page of the bot's settings command in Discord.",
+      "panel_line": "No panel yet. Post it so members can apply.",
+      "position": {
+        "name": "Staff",
+        "emoji": "🛡️",
+        "description": "Help run the server and keep it friendly.",
+        "criteria": "Calm and fair with people. Active most weeks. Knows the rules and warns before punishing. Explains things kindly. Honest about their experience.",
+        "gives": [],
+        "takes": [],
+        "needs": [],
+        "reviewers": [],
+        "min_account": 7,
+        "min_member": 0,
+        "origin_line": "This position came with the bot. Saving what it says gives this server its own copy.",
+        "own": false,
+        "undo_label": "Undo my changes",
+        "undo_line": "Its name, description, what staff look for and questions go back to the bot's version.",
+        "questions_full": false
+      },
+      "questions": [
+        {
+          "id": "q1",
+          "position": "staff",
+          "text": "Why do you want to join the staff team?",
+          "kind": "long",
+          "kind_name": "Long answer",
+          "choices": [],
+          "required": true,
+          "help": "A few sentences in your own words.",
+          "help_line": "Members see the hint “A few sentences in your own words.”"
+        },
+        {
+          "id": "q2",
+          "position": "staff",
+          "text": "Have you been staff anywhere before? Tell us about it.",
+          "kind": "long",
+          "kind_name": "Long answer",
+          "choices": [],
+          "required": true,
+          "help": "No experience is fine. Say what you'd bring instead.",
+          "help_line": "Members see the hint “No experience is fine. Say what you'd bring instead.”"
+        },
+        {
+          "id": "q3",
+          "position": "staff",
+          "text": "How many hours a week could you help?",
+          "kind": "one",
+          "kind_name": "Pick one",
+          "choices": [
+            "Less than 3",
+            "3 to 7",
+            "7 to 15",
+            "More than 15"
+          ],
+          "required": true,
+          "choices_line": "The choices are Less than 3, 3 to 7, 7 to 15 and More than 15"
+        },
+        {
+          "id": "q4",
+          "position": "staff",
+          "text": "What's your time zone?",
+          "kind": "short",
+          "kind_name": "Short answer",
+          "choices": [],
+          "required": true,
+          "help": "For example UTC+2, or New York time.",
+          "help_line": "Members see the hint “For example UTC+2, or New York time.”"
+        },
+        {
+          "id": "q5",
+          "position": "staff",
+          "text": "Someone keeps posting insults after being asked to stop. What do you do?",
+          "kind": "long",
+          "kind_name": "Long answer",
+          "choices": [],
+          "required": true,
+          "good": "Stays calm, warns first, uses a timeout if it goes on, tells the other staff.",
+          "good_line": "Reviewers look for “Stays calm, warns first, uses a timeout if it goes on, tells the other staff.”"
+        },
+        {
+          "id": "q6",
+          "position": "staff",
+          "text": "Two members are arguing in chat and others are joining in. What do you do?",
+          "kind": "long",
+          "kind_name": "Long answer",
+          "choices": [],
+          "required": true,
+          "good": "Moves it to DMs or a ticket, stays neutral, doesn't punish both by reflex.",
+          "good_line": "Reviewers look for “Moves it to DMs or a ticket, stays neutral, doesn't punish both by reflex.”"
+        },
+        {
+          "id": "q7",
+          "position": "staff",
+          "text": "Have you read the server rules?",
+          "kind": "yesno",
+          "kind_name": "Yes or no",
+          "choices": [],
+          "required": true
+        },
+        {
+          "id": "q8",
+          "position": "staff",
+          "text": "Anything else you'd like us to know?",
+          "kind": "long",
+          "kind_name": "Long answer",
+          "choices": [],
+          "required": false
+        }
+      ]
     }
   },
   "answers": [
@@ -4906,10 +5216,22 @@
       "value": {
         "waiting": 0,
         "accepted": 0,
-        "positions": [],
+        "oldest_hint": "Nothing is waiting",
+        "decide_hint": "Nothing decided in 30 days",
+        "positions": [
+          {
+            "id": "staff",
+            "title": "🛡️ Staff",
+            "waiting": 0,
+            "accepted": 0
+          }
+        ],
         "many_positions": false,
         "pinged": false,
+        "ping_hint": "The bot pings you by name for each new application you can review, and for its reminder. It pings 10 people at most.",
         "no_cards": 0,
+        "help_line": "Reviewers who can't open this page keep using the review cards in Discord.",
+        "no_panel_line": "There's no panel yet, so nobody can apply. Post it on the Positions tab.",
         "problems": []
       }
     },
@@ -4925,7 +5247,16 @@
       "value": {
         "rows": [],
         "total": 0,
-        "positions": []
+        "positions": [
+          {
+            "label": "All positions",
+            "value": "all"
+          },
+          {
+            "label": "🛡️ Staff",
+            "value": "staff"
+          }
+        ]
       }
     },
     {
@@ -4940,17 +5271,185 @@
       "value": {
         "rows": [],
         "total": 0,
-        "positions": []
+        "positions": [
+          {
+            "label": "All positions",
+            "value": "all"
+          },
+          {
+            "label": "🛡️ Staff",
+            "value": "staff"
+          }
+        ]
       }
     },
     {
       "name": "applications_setup",
       "args": {},
       "value": {
-        "positions": [],
-        "presets": [],
+        "positions": [
+          {
+            "id": "staff",
+            "name": "Staff",
+            "title": "🛡️ Staff",
+            "open": true,
+            "facts_line": "8 questions, gives no role",
+            "who_line": "Needs an account at least 7 days old"
+          }
+        ],
+        "presets": [
+          {
+            "label": "Blank",
+            "value": "blank"
+          },
+          {
+            "label": "Staff",
+            "value": "staff"
+          },
+          {
+            "label": "Helper",
+            "value": "helper"
+          },
+          {
+            "label": "Event host",
+            "value": "host"
+          },
+          {
+            "label": "Partnership",
+            "value": "partner"
+          },
+          {
+            "label": "Roleplay department",
+            "value": "department"
+          },
+          {
+            "label": "Content creator",
+            "value": "creator"
+          }
+        ],
         "full": false,
-        "questions": []
+        "settings": {
+          "reviewerRoles": [],
+          "reapplyWait": 604800000,
+          "atOnce": "one",
+          "timeToFinish": 604800000,
+          "remindAfter": 259200000,
+          "aiNotes": true,
+          "announceText": "🎉 Welcome to the team, {user}! They're our new **{position}**.",
+          "blockedRoles": [],
+          "keepAnswers": 7776000000,
+          "panelTitle": "📝 Join the team",
+          "panelText": "Pick a position to apply. Only you and the staff see your answers."
+        },
+        "general_line": "Staff roles and the time zone are on the General page of the bot's settings command in Discord.",
+        "panel_line": "No panel yet. Post it so members can apply.",
+        "position": {
+          "name": "Staff",
+          "emoji": "🛡️",
+          "description": "Help run the server and keep it friendly.",
+          "criteria": "Calm and fair with people. Active most weeks. Knows the rules and warns before punishing. Explains things kindly. Honest about their experience.",
+          "gives": [],
+          "takes": [],
+          "needs": [],
+          "reviewers": [],
+          "min_account": 7,
+          "min_member": 0,
+          "origin_line": "This position came with the bot. Saving what it says gives this server its own copy.",
+          "own": false,
+          "undo_label": "Undo my changes",
+          "undo_line": "Its name, description, what staff look for and questions go back to the bot's version.",
+          "questions_full": false
+        },
+        "questions": [
+          {
+            "id": "q1",
+            "position": "staff",
+            "text": "Why do you want to join the staff team?",
+            "kind": "long",
+            "kind_name": "Long answer",
+            "choices": [],
+            "required": true,
+            "help": "A few sentences in your own words.",
+            "help_line": "Members see the hint “A few sentences in your own words.”"
+          },
+          {
+            "id": "q2",
+            "position": "staff",
+            "text": "Have you been staff anywhere before? Tell us about it.",
+            "kind": "long",
+            "kind_name": "Long answer",
+            "choices": [],
+            "required": true,
+            "help": "No experience is fine. Say what you'd bring instead.",
+            "help_line": "Members see the hint “No experience is fine. Say what you'd bring instead.”"
+          },
+          {
+            "id": "q3",
+            "position": "staff",
+            "text": "How many hours a week could you help?",
+            "kind": "one",
+            "kind_name": "Pick one",
+            "choices": [
+              "Less than 3",
+              "3 to 7",
+              "7 to 15",
+              "More than 15"
+            ],
+            "required": true,
+            "choices_line": "The choices are Less than 3, 3 to 7, 7 to 15 and More than 15"
+          },
+          {
+            "id": "q4",
+            "position": "staff",
+            "text": "What's your time zone?",
+            "kind": "short",
+            "kind_name": "Short answer",
+            "choices": [],
+            "required": true,
+            "help": "For example UTC+2, or New York time.",
+            "help_line": "Members see the hint “For example UTC+2, or New York time.”"
+          },
+          {
+            "id": "q5",
+            "position": "staff",
+            "text": "Someone keeps posting insults after being asked to stop. What do you do?",
+            "kind": "long",
+            "kind_name": "Long answer",
+            "choices": [],
+            "required": true,
+            "good": "Stays calm, warns first, uses a timeout if it goes on, tells the other staff.",
+            "good_line": "Reviewers look for “Stays calm, warns first, uses a timeout if it goes on, tells the other staff.”"
+          },
+          {
+            "id": "q6",
+            "position": "staff",
+            "text": "Two members are arguing in chat and others are joining in. What do you do?",
+            "kind": "long",
+            "kind_name": "Long answer",
+            "choices": [],
+            "required": true,
+            "good": "Moves it to DMs or a ticket, stays neutral, doesn't punish both by reflex.",
+            "good_line": "Reviewers look for “Moves it to DMs or a ticket, stays neutral, doesn't punish both by reflex.”"
+          },
+          {
+            "id": "q7",
+            "position": "staff",
+            "text": "Have you read the server rules?",
+            "kind": "yesno",
+            "kind_name": "Yes or no",
+            "choices": [],
+            "required": true
+          },
+          {
+            "id": "q8",
+            "position": "staff",
+            "text": "Anything else you'd like us to know?",
+            "kind": "long",
+            "kind_name": "Long answer",
+            "choices": [],
+            "required": false
+          }
+        ]
       }
     },
     {
@@ -4959,10 +5458,169 @@
         "part": "panel"
       },
       "value": {
-        "positions": [],
-        "presets": [],
+        "positions": [
+          {
+            "id": "staff",
+            "name": "Staff",
+            "title": "🛡️ Staff",
+            "open": true,
+            "facts_line": "8 questions, gives no role",
+            "who_line": "Needs an account at least 7 days old"
+          }
+        ],
+        "presets": [
+          {
+            "label": "Blank",
+            "value": "blank"
+          },
+          {
+            "label": "Staff",
+            "value": "staff"
+          },
+          {
+            "label": "Helper",
+            "value": "helper"
+          },
+          {
+            "label": "Event host",
+            "value": "host"
+          },
+          {
+            "label": "Partnership",
+            "value": "partner"
+          },
+          {
+            "label": "Roleplay department",
+            "value": "department"
+          },
+          {
+            "label": "Content creator",
+            "value": "creator"
+          }
+        ],
         "full": false,
-        "questions": []
+        "settings": {
+          "reviewerRoles": [],
+          "reapplyWait": 604800000,
+          "atOnce": "one",
+          "timeToFinish": 604800000,
+          "remindAfter": 259200000,
+          "aiNotes": true,
+          "announceText": "🎉 Welcome to the team, {user}! They're our new **{position}**.",
+          "blockedRoles": [],
+          "keepAnswers": 7776000000,
+          "panelTitle": "📝 Join the team",
+          "panelText": "Pick a position to apply. Only you and the staff see your answers."
+        },
+        "general_line": "Staff roles and the time zone are on the General page of the bot's settings command in Discord.",
+        "panel_line": "No panel yet. Post it so members can apply.",
+        "position": {
+          "name": "Staff",
+          "emoji": "🛡️",
+          "description": "Help run the server and keep it friendly.",
+          "criteria": "Calm and fair with people. Active most weeks. Knows the rules and warns before punishing. Explains things kindly. Honest about their experience.",
+          "gives": [],
+          "takes": [],
+          "needs": [],
+          "reviewers": [],
+          "min_account": 7,
+          "min_member": 0,
+          "origin_line": "This position came with the bot. Saving what it says gives this server its own copy.",
+          "own": false,
+          "undo_label": "Undo my changes",
+          "undo_line": "Its name, description, what staff look for and questions go back to the bot's version.",
+          "questions_full": false
+        },
+        "questions": [
+          {
+            "id": "q1",
+            "position": "staff",
+            "text": "Why do you want to join the staff team?",
+            "kind": "long",
+            "kind_name": "Long answer",
+            "choices": [],
+            "required": true,
+            "help": "A few sentences in your own words.",
+            "help_line": "Members see the hint “A few sentences in your own words.”"
+          },
+          {
+            "id": "q2",
+            "position": "staff",
+            "text": "Have you been staff anywhere before? Tell us about it.",
+            "kind": "long",
+            "kind_name": "Long answer",
+            "choices": [],
+            "required": true,
+            "help": "No experience is fine. Say what you'd bring instead.",
+            "help_line": "Members see the hint “No experience is fine. Say what you'd bring instead.”"
+          },
+          {
+            "id": "q3",
+            "position": "staff",
+            "text": "How many hours a week could you help?",
+            "kind": "one",
+            "kind_name": "Pick one",
+            "choices": [
+              "Less than 3",
+              "3 to 7",
+              "7 to 15",
+              "More than 15"
+            ],
+            "required": true,
+            "choices_line": "The choices are Less than 3, 3 to 7, 7 to 15 and More than 15"
+          },
+          {
+            "id": "q4",
+            "position": "staff",
+            "text": "What's your time zone?",
+            "kind": "short",
+            "kind_name": "Short answer",
+            "choices": [],
+            "required": true,
+            "help": "For example UTC+2, or New York time.",
+            "help_line": "Members see the hint “For example UTC+2, or New York time.”"
+          },
+          {
+            "id": "q5",
+            "position": "staff",
+            "text": "Someone keeps posting insults after being asked to stop. What do you do?",
+            "kind": "long",
+            "kind_name": "Long answer",
+            "choices": [],
+            "required": true,
+            "good": "Stays calm, warns first, uses a timeout if it goes on, tells the other staff.",
+            "good_line": "Reviewers look for “Stays calm, warns first, uses a timeout if it goes on, tells the other staff.”"
+          },
+          {
+            "id": "q6",
+            "position": "staff",
+            "text": "Two members are arguing in chat and others are joining in. What do you do?",
+            "kind": "long",
+            "kind_name": "Long answer",
+            "choices": [],
+            "required": true,
+            "good": "Moves it to DMs or a ticket, stays neutral, doesn't punish both by reflex.",
+            "good_line": "Reviewers look for “Moves it to DMs or a ticket, stays neutral, doesn't punish both by reflex.”"
+          },
+          {
+            "id": "q7",
+            "position": "staff",
+            "text": "Have you read the server rules?",
+            "kind": "yesno",
+            "kind_name": "Yes or no",
+            "choices": [],
+            "required": true
+          },
+          {
+            "id": "q8",
+            "position": "staff",
+            "text": "Anything else you'd like us to know?",
+            "kind": "long",
+            "kind_name": "Long answer",
+            "choices": [],
+            "required": false
+          }
+        ]
       }
     },
     {
@@ -4971,10 +5629,219 @@
         "part": "welcome"
       },
       "value": {
-        "positions": [],
-        "presets": [],
+        "positions": [
+          {
+            "id": "staff",
+            "name": "Staff",
+            "title": "🛡️ Staff",
+            "open": true,
+            "facts_line": "8 questions, gives no role",
+            "who_line": "Needs an account at least 7 days old"
+          }
+        ],
+        "presets": [
+          {
+            "label": "Blank",
+            "value": "blank"
+          },
+          {
+            "label": "Staff",
+            "value": "staff"
+          },
+          {
+            "label": "Helper",
+            "value": "helper"
+          },
+          {
+            "label": "Event host",
+            "value": "host"
+          },
+          {
+            "label": "Partnership",
+            "value": "partner"
+          },
+          {
+            "label": "Roleplay department",
+            "value": "department"
+          },
+          {
+            "label": "Content creator",
+            "value": "creator"
+          }
+        ],
         "full": false,
-        "questions": []
+        "settings": {
+          "reviewerRoles": [],
+          "reapplyWait": 604800000,
+          "atOnce": "one",
+          "timeToFinish": 604800000,
+          "remindAfter": 259200000,
+          "aiNotes": true,
+          "announceText": "🎉 Welcome to the team, {user}! They're our new **{position}**.",
+          "blockedRoles": [],
+          "keepAnswers": 7776000000,
+          "panelTitle": "📝 Join the team",
+          "panelText": "Pick a position to apply. Only you and the staff see your answers."
+        },
+        "general_line": "Staff roles and the time zone are on the General page of the bot's settings command in Discord.",
+        "panel_line": "No panel yet. Post it so members can apply.",
+        "position": {
+          "name": "Staff",
+          "emoji": "🛡️",
+          "description": "Help run the server and keep it friendly.",
+          "criteria": "Calm and fair with people. Active most weeks. Knows the rules and warns before punishing. Explains things kindly. Honest about their experience.",
+          "gives": [],
+          "takes": [],
+          "needs": [],
+          "reviewers": [],
+          "min_account": 7,
+          "min_member": 0,
+          "origin_line": "This position came with the bot. Saving what it says gives this server its own copy.",
+          "own": false,
+          "undo_label": "Undo my changes",
+          "undo_line": "Its name, description, what staff look for and questions go back to the bot's version.",
+          "questions_full": false
+        },
+        "questions": [
+          {
+            "id": "q1",
+            "position": "staff",
+            "text": "Why do you want to join the staff team?",
+            "kind": "long",
+            "kind_name": "Long answer",
+            "choices": [],
+            "required": true,
+            "help": "A few sentences in your own words.",
+            "help_line": "Members see the hint “A few sentences in your own words.”"
+          },
+          {
+            "id": "q2",
+            "position": "staff",
+            "text": "Have you been staff anywhere before? Tell us about it.",
+            "kind": "long",
+            "kind_name": "Long answer",
+            "choices": [],
+            "required": true,
+            "help": "No experience is fine. Say what you'd bring instead.",
+            "help_line": "Members see the hint “No experience is fine. Say what you'd bring instead.”"
+          },
+          {
+            "id": "q3",
+            "position": "staff",
+            "text": "How many hours a week could you help?",
+            "kind": "one",
+            "kind_name": "Pick one",
+            "choices": [
+              "Less than 3",
+              "3 to 7",
+              "7 to 15",
+              "More than 15"
+            ],
+            "required": true,
+            "choices_line": "The choices are Less than 3, 3 to 7, 7 to 15 and More than 15"
+          },
+          {
+            "id": "q4",
+            "position": "staff",
+            "text": "What's your time zone?",
+            "kind": "short",
+            "kind_name": "Short answer",
+            "choices": [],
+            "required": true,
+            "help": "For example UTC+2, or New York time.",
+            "help_line": "Members see the hint “For example UTC+2, or New York time.”"
+          },
+          {
+            "id": "q5",
+            "position": "staff",
+            "text": "Someone keeps posting insults after being asked to stop. What do you do?",
+            "kind": "long",
+            "kind_name": "Long answer",
+            "choices": [],
+            "required": true,
+            "good": "Stays calm, warns first, uses a timeout if it goes on, tells the other staff.",
+            "good_line": "Reviewers look for “Stays calm, warns first, uses a timeout if it goes on, tells the other staff.”"
+          },
+          {
+            "id": "q6",
+            "position": "staff",
+            "text": "Two members are arguing in chat and others are joining in. What do you do?",
+            "kind": "long",
+            "kind_name": "Long answer",
+            "choices": [],
+            "required": true,
+            "good": "Moves it to DMs or a ticket, stays neutral, doesn't punish both by reflex.",
+            "good_line": "Reviewers look for “Moves it to DMs or a ticket, stays neutral, doesn't punish both by reflex.”"
+          },
+          {
+            "id": "q7",
+            "position": "staff",
+            "text": "Have you read the server rules?",
+            "kind": "yesno",
+            "kind_name": "Yes or no",
+            "choices": [],
+            "required": true
+          },
+          {
+            "id": "q8",
+            "position": "staff",
+            "text": "Anything else you'd like us to know?",
+            "kind": "long",
+            "kind_name": "Long answer",
+            "choices": [],
+            "required": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "applications_list",
+      "args": {
+        "limit": 10,
+        "order": "oldest",
+        "page": 1,
+        "position": "all",
+        "show": "open",
+        "view": "waiting"
+      },
+      "value": {
+        "rows": [],
+        "total": 0,
+        "positions": [
+          {
+            "label": "All positions",
+            "value": "all"
+          },
+          {
+            "label": "🛡️ Staff",
+            "value": "staff"
+          }
+        ]
+      }
+    },
+    {
+      "name": "applications_list",
+      "args": {
+        "limit": 10,
+        "order": "oldest",
+        "page": 1,
+        "position": "staff",
+        "show": "open",
+        "view": "waiting"
+      },
+      "value": {
+        "rows": [],
+        "total": 0,
+        "positions": [
+          {
+            "label": "All positions",
+            "value": "all"
+          },
+          {
+            "label": "🛡️ Staff",
+            "value": "staff"
+          }
+        ]
       }
     },
     {
@@ -4989,7 +5856,16 @@
       "value": {
         "rows": [],
         "total": 0,
-        "positions": []
+        "positions": [
+          {
+            "label": "All positions",
+            "value": "all"
+          },
+          {
+            "label": "🛡️ Staff",
+            "value": "staff"
+          }
+        ]
       }
     },
     {
@@ -5004,7 +5880,16 @@
       "value": {
         "rows": [],
         "total": 0,
-        "positions": []
+        "positions": [
+          {
+            "label": "All positions",
+            "value": "all"
+          },
+          {
+            "label": "🛡️ Staff",
+            "value": "staff"
+          }
+        ]
       }
     },
     {
@@ -5019,7 +5904,16 @@
       "value": {
         "rows": [],
         "total": 0,
-        "positions": []
+        "positions": [
+          {
+            "label": "All positions",
+            "value": "all"
+          },
+          {
+            "label": "🛡️ Staff",
+            "value": "staff"
+          }
+        ]
       }
     },
     {
@@ -5034,7 +5928,16 @@
       "value": {
         "rows": [],
         "total": 0,
-        "positions": []
+        "positions": [
+          {
+            "label": "All positions",
+            "value": "all"
+          },
+          {
+            "label": "🛡️ Staff",
+            "value": "staff"
+          }
+        ]
       }
     },
     {
@@ -5049,7 +5952,16 @@
       "value": {
         "rows": [],
         "total": 0,
-        "positions": []
+        "positions": [
+          {
+            "label": "All positions",
+            "value": "all"
+          },
+          {
+            "label": "🛡️ Staff",
+            "value": "staff"
+          }
+        ]
       }
     },
     {
@@ -5064,7 +5976,16 @@
       "value": {
         "rows": [],
         "total": 0,
-        "positions": []
+        "positions": [
+          {
+            "label": "All positions",
+            "value": "all"
+          },
+          {
+            "label": "🛡️ Staff",
+            "value": "staff"
+          }
+        ]
       }
     },
     {
@@ -5079,7 +6000,66 @@
       "value": {
         "rows": [],
         "total": 0,
-        "positions": []
+        "positions": [
+          {
+            "label": "All positions",
+            "value": "all"
+          },
+          {
+            "label": "🛡️ Staff",
+            "value": "staff"
+          }
+        ]
+      }
+    },
+    {
+      "name": "applications_list",
+      "args": {
+        "limit": 10,
+        "outcome": "all",
+        "page": 1,
+        "position": "all",
+        "view": "history",
+        "when": "all"
+      },
+      "value": {
+        "rows": [],
+        "total": 0,
+        "positions": [
+          {
+            "label": "All positions",
+            "value": "all"
+          },
+          {
+            "label": "🛡️ Staff",
+            "value": "staff"
+          }
+        ]
+      }
+    },
+    {
+      "name": "applications_list",
+      "args": {
+        "limit": 10,
+        "outcome": "all",
+        "page": 1,
+        "position": "staff",
+        "view": "history",
+        "when": "all"
+      },
+      "value": {
+        "rows": [],
+        "total": 0,
+        "positions": [
+          {
+            "label": "All positions",
+            "value": "all"
+          },
+          {
+            "label": "🛡️ Staff",
+            "value": "staff"
+          }
+        ]
       }
     },
     {
@@ -5094,7 +6074,16 @@
       "value": {
         "rows": [],
         "total": 0,
-        "positions": []
+        "positions": [
+          {
+            "label": "All positions",
+            "value": "all"
+          },
+          {
+            "label": "🛡️ Staff",
+            "value": "staff"
+          }
+        ]
       }
     },
     {
@@ -5109,7 +6098,16 @@
       "value": {
         "rows": [],
         "total": 0,
-        "positions": []
+        "positions": [
+          {
+            "label": "All positions",
+            "value": "all"
+          },
+          {
+            "label": "🛡️ Staff",
+            "value": "staff"
+          }
+        ]
       }
     },
     {
@@ -5124,7 +6122,187 @@
       "value": {
         "rows": [],
         "total": 0,
-        "positions": []
+        "positions": [
+          {
+            "label": "All positions",
+            "value": "all"
+          },
+          {
+            "label": "🛡️ Staff",
+            "value": "staff"
+          }
+        ]
+      }
+    },
+    {
+      "name": "applications_setup",
+      "args": {
+        "position": "staff"
+      },
+      "value": {
+        "positions": [
+          {
+            "id": "staff",
+            "name": "Staff",
+            "title": "🛡️ Staff",
+            "open": true,
+            "facts_line": "8 questions, gives no role",
+            "who_line": "Needs an account at least 7 days old"
+          }
+        ],
+        "presets": [
+          {
+            "label": "Blank",
+            "value": "blank"
+          },
+          {
+            "label": "Staff",
+            "value": "staff"
+          },
+          {
+            "label": "Helper",
+            "value": "helper"
+          },
+          {
+            "label": "Event host",
+            "value": "host"
+          },
+          {
+            "label": "Partnership",
+            "value": "partner"
+          },
+          {
+            "label": "Roleplay department",
+            "value": "department"
+          },
+          {
+            "label": "Content creator",
+            "value": "creator"
+          }
+        ],
+        "full": false,
+        "settings": {
+          "reviewerRoles": [],
+          "reapplyWait": 604800000,
+          "atOnce": "one",
+          "timeToFinish": 604800000,
+          "remindAfter": 259200000,
+          "aiNotes": true,
+          "announceText": "🎉 Welcome to the team, {user}! They're our new **{position}**.",
+          "blockedRoles": [],
+          "keepAnswers": 7776000000,
+          "panelTitle": "📝 Join the team",
+          "panelText": "Pick a position to apply. Only you and the staff see your answers."
+        },
+        "general_line": "Staff roles and the time zone are on the General page of the bot's settings command in Discord.",
+        "panel_line": "No panel yet. Post it so members can apply.",
+        "position": {
+          "name": "Staff",
+          "emoji": "🛡️",
+          "description": "Help run the server and keep it friendly.",
+          "criteria": "Calm and fair with people. Active most weeks. Knows the rules and warns before punishing. Explains things kindly. Honest about their experience.",
+          "gives": [],
+          "takes": [],
+          "needs": [],
+          "reviewers": [],
+          "min_account": 7,
+          "min_member": 0,
+          "origin_line": "This position came with the bot. Saving what it says gives this server its own copy.",
+          "own": false,
+          "undo_label": "Undo my changes",
+          "undo_line": "Its name, description, what staff look for and questions go back to the bot's version.",
+          "questions_full": false
+        },
+        "questions": [
+          {
+            "id": "q1",
+            "position": "staff",
+            "text": "Why do you want to join the staff team?",
+            "kind": "long",
+            "kind_name": "Long answer",
+            "choices": [],
+            "required": true,
+            "help": "A few sentences in your own words.",
+            "help_line": "Members see the hint “A few sentences in your own words.”"
+          },
+          {
+            "id": "q2",
+            "position": "staff",
+            "text": "Have you been staff anywhere before? Tell us about it.",
+            "kind": "long",
+            "kind_name": "Long answer",
+            "choices": [],
+            "required": true,
+            "help": "No experience is fine. Say what you'd bring instead.",
+            "help_line": "Members see the hint “No experience is fine. Say what you'd bring instead.”"
+          },
+          {
+            "id": "q3",
+            "position": "staff",
+            "text": "How many hours a week could you help?",
+            "kind": "one",
+            "kind_name": "Pick one",
+            "choices": [
+              "Less than 3",
+              "3 to 7",
+              "7 to 15",
+              "More than 15"
+            ],
+            "required": true,
+            "choices_line": "The choices are Less than 3, 3 to 7, 7 to 15 and More than 15"
+          },
+          {
+            "id": "q4",
+            "position": "staff",
+            "text": "What's your time zone?",
+            "kind": "short",
+            "kind_name": "Short answer",
+            "choices": [],
+            "required": true,
+            "help": "For example UTC+2, or New York time.",
+            "help_line": "Members see the hint “For example UTC+2, or New York time.”"
+          },
+          {
+            "id": "q5",
+            "position": "staff",
+            "text": "Someone keeps posting insults after being asked to stop. What do you do?",
+            "kind": "long",
+            "kind_name": "Long answer",
+            "choices": [],
+            "required": true,
+            "good": "Stays calm, warns first, uses a timeout if it goes on, tells the other staff.",
+            "good_line": "Reviewers look for “Stays calm, warns first, uses a timeout if it goes on, tells the other staff.”"
+          },
+          {
+            "id": "q6",
+            "position": "staff",
+            "text": "Two members are arguing in chat and others are joining in. What do you do?",
+            "kind": "long",
+            "kind_name": "Long answer",
+            "choices": [],
+            "required": true,
+            "good": "Moves it to DMs or a ticket, stays neutral, doesn't punish both by reflex.",
+            "good_line": "Reviewers look for “Moves it to DMs or a ticket, stays neutral, doesn't punish both by reflex.”"
+          },
+          {
+            "id": "q7",
+            "position": "staff",
+            "text": "Have you read the server rules?",
+            "kind": "yesno",
+            "kind_name": "Yes or no",
+            "choices": [],
+            "required": true
+          },
+          {
+            "id": "q8",
+            "position": "staff",
+            "text": "Anything else you'd like us to know?",
+            "kind": "long",
+            "kind_name": "Long answer",
+            "choices": [],
+            "required": false
+          }
+        ]
       }
     }
   ],
