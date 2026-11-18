@@ -490,6 +490,21 @@
       ],
       "data": false,
       "summary": "Raid cards show each warning sign once and keep counting the accounts left to ban, kicks and bans past Camel's app's limit say so in plain words, and /settings says in one sentence what a setting takes."
+    },
+    {
+      "version": 25,
+      "kind": "normal",
+      "files": [
+        "lib/core/README.md",
+        "lib/core/compose.ts",
+        "lib/core/core.ts",
+        "lib/core/module.ts",
+        "lib/moderation/cases.ts",
+        "lib/moderation/copy.ts",
+        "lib/moderation/settings.ts"
+      ],
+      "data": false,
+      "summary": "Moderation's Keep message text for setting now says a message deleted or edited after that time isn't logged, its first card in Mod alerts says how long this server keeps message text, and pages ask Discord less often about members."
     }
   ]
 }
