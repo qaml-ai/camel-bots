@@ -5,7 +5,7 @@
 // there, in its words). A custom feature that wants it to speak (a daily good morning) calls this from a timer here.
 import type { Ctx } from "camel-bots";
 import type { CharacterCore } from "./settings.ts";
-import { countServer, loadConvo, nextMidnight } from "./store.ts";
+import { countServer, giveReply, loadConvo, nextMidnight } from "./store.ts";
 import { answer, restingUntil, type Kind, type Place, type Sent } from "./converse.ts";
 
 export type Said = { result: Sent["result"] | "quiet"; text?: string; until?: number };
@@ -19,10 +19,15 @@ export async function say(ctx: Ctx, core: CharacterCore, input: { guild: string;
   if ((convo.quiet_until ?? 0) > now) return { result: "quiet" };
   if (await restingUntil(ctx, now)) return { result: "resting", until: nextMidnight(now) };
   const server = await countServer(ctx, guild, now, 1, 0);
-  if (server.replies > settings.dailyReplies) return { result: "resting", until: nextMidnight(now) };
+  if (server.replies > settings.dailyReplies) {
+    await giveReply(ctx, guild, now);
+    return { result: "resting", until: nextMidnight(now) };
+  }
   // Its failures are the caller's to show (staff's private answer, the starter's /settings problem), not the channel's.
   const place: Place = { guild, convo, settings, tell: async () => {} };
   // The prompt is a ⟦bot⟧ line: what it fills in from people (staff's words, names) is clean()ed by the caller.
   const heard = { id: null, user: null, text: input.prompt, images: [], audio: [], flags: null, at: now };
-  return answer(ctx, core, place, heard, { channel }, input.kind);
+  const said = await answer(ctx, core, place, heard, { channel }, input.kind);
+  if (said.result === "refused" || said.result === "resting") await giveReply(ctx, guild, now);
+  return said;
 }

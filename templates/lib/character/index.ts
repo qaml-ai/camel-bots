@@ -7,11 +7,12 @@ import { CONTEXT_TOKENS, DM_CHAT, EXTRA_TOOLS, HEAR_BOTS, NOTE_LIMITS, PICTURES,
 import { BOT } from "./copy.ts";
 import { CHARACTER } from "./persona.ts";
 import { INSTRUCTIONS } from "./instructions.ts";
-import { SETTINGS } from "./settings.ts";
+import { SETTINGS, settingsChanged } from "./settings.ts";
+import { dashboardUi } from "./dashboard.ts";
 import { DAY, MIGRATIONS, nextMidnight, sweepTables, utcDay } from "./store.ts";
 import { TOOLS, forgetNotes, notesForDms, notesOf, saveNote, whyNoMemory } from "./memory.ts";
 import { AGENT, drain, restingUntil, turnEnded } from "./converse.ts";
-import { armStarter, listen } from "./listen.ts";
+import { listen } from "./listen.ts";
 import { starterTimer } from "./starter.ts";
 import { say } from "./say.ts";
 import { clean } from "./turn.ts";
@@ -33,6 +34,7 @@ export default defineModule({
   description: `${CHARACTER.name}, an AI character: chat, memory, DMs and pictures.`,
   migrations: MIGRATIONS,
   settings: SETTINGS,
+  ui: dashboardUi,
   // The starter's daytime follows the server's time zone.
   timezone: true,
   // messageEvents "all": it answers every message in chat channels, hears its name anywhere and follow-ups, joins in,
@@ -70,20 +72,7 @@ export default defineModule({
     await sweepTables(ctx, sweep.at, sweep.daily);
   },
 
-  async settingsChanged(guild, changed, ctx, core) {
-    const settings = await core.settings(guild);
-    if (changed.includes("memory")) {
-      // Off: notes stop being saved and used now, and the sweep deletes them 30 days later (unless it's on again).
-      await ctx.sql.exec(
-        `insert into character_servers (guild_id, day, memory_off_at) values (?, ?, ?)
-         on conflict (guild_id) do update set memory_off_at = case when excluded.memory_off_at is null then null else coalesce(character_servers.memory_off_at, excluded.memory_off_at) end`,
-        guild, utcDay(Date.now()), settings.memory ? null : Date.now(),
-      );
-      // A DM conversation uses the notes of every place that has Memory on: told again, for those with notes here.
-      await ctx.sql.exec("update character_people set notes_rev = notes_rev + 1 where guild_id = '' and user_id in (select user_id from character_notes where guild_id = ?)", guild);
-    }
-    if (changed.includes("chatChannels") || changed.includes("starter")) await armStarter(core, ctx, guild, settings, null, Date.now());
-  },
+  settingsChanged,
 
   hidden: () => (PICTURES ? [] : ["pictures"]),
 

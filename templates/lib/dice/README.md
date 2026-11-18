@@ -66,7 +66,8 @@ command pills) or bare ids of 15 digits or more (`clean` in `store.ts`, applied 
 Data (read only; a field that doesn't apply is left out, never null):
 
 - `dice_overview`: no args. `week n20 n1` (the last 7 local days), `saved_count`, `saved` (`[{ name, dice, note? }]`,
-  the Form's default), `saved_rows` (the same with `id`, the Table's), `days` (`[{ id, day, other, n20, n1 }]` for this
+  the Form's default), `saved_rows` (the same with `id`, the Table's), `saved_version` (the list's version, which the
+  Form sends back to Save; `savedVersion` in `store.ts`), `days` (`[{ id, day, other, n20, n1 }]` for this
   month's days so far, `day` the day's number, `[]` when none had a roll), `help_line`, `history` (rolls and coin flips
   kept since the last clear; left out at 0, which hides Clear roll history), `n20_line` (who rolled the last natural 20
   and how long ago, while the natural 20s tile counts any; from the stats key's `l20`).
@@ -76,8 +77,11 @@ Data (read only; a field that doesn't apply is left out, never null):
 
 Methods (each `needs: ["manageServer"]`, answers `{ done }`; none takes a Discord action):
 
-- `dice_save`: `dice_rolls` (`[{ name, dice, note? }]`, the whole list in order). Checks every row (`checkSaved`:
-  names, notation, 25 at most), then replaces the list. The rolls `/roll <name>` and `/rolls` use.
+- `dice_save`: `dice_rolls` (`[{ name, dice, note? }]`, the whole list in order) and `version` (the overview's
+  `saved_version` as the page read it). Refused when the stored list's version is another, so a stale tab never drops
+  rolls someone saved since ("Someone changed the saved rolls since you opened this. Reload to see them, then save
+  again."). Checks every row (`checkSaved`: names, notation, 25 at most), then replaces the list. The rolls
+  `/roll <name>` and `/rolls` use.
 - `dice_try`: `dice_roll` (notation, or a saved roll's name as `/roll` takes one). Rolls it with the same parser and
   limits as `/roll`, and only answers. Nothing is posted or kept.
 - `dice_clear`: no args. Deletes the history, the day counts and the player counts. Saved rolls stay.

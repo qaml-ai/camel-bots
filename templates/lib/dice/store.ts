@@ -161,6 +161,17 @@ export async function readPlayers(kv: Kv, guild: string, month: string): Promise
   return rows.flatMap(row => Object.entries(playersOf(row.value)).map(([id, player]) => ({ id, ...player })));
 }
 
+/**
+ * The saved list's version, as the page opened it: a short hash of every roll in order (FNV-1a over its JSON). Save
+ * sends it back, and is refused when the list changed since, so a stale tab never drops rolls someone else just added.
+ */
+export function savedVersion(rolls: readonly SavedRoll[]): string {
+  const text = JSON.stringify(rolls.map(roll => [roll.name, roll.dice, roll.note ?? "", roll.by, roll.at]));
+  let hash = 0x811c9dc5;
+  for (let i = 0; i < text.length; i++) hash = Math.imul(hash ^ text.charCodeAt(i), 0x01000193) >>> 0;
+  return `${rolls.length}-${hash.toString(16)}`;
+}
+
 export async function writeSaved(kv: Kv, guild: string, rolls: SavedRoll[]): Promise<void> {
   if (rolls.length) await kv.set(`dice:saved:${guild}`, { rolls });
   else await kv.delete(`dice:saved:${guild}`);

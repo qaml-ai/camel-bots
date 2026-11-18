@@ -3,8 +3,8 @@ import { describe, test } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
 import { V8Exec, v8ExecBinary } from "../src/runtime/index.ts";
-import { IDS, PAGE_PEOPLE, type Run } from "./template-harness.ts";
-import { DATA, METHODS, NO_PLAYERS, NO_ROLLS, NOTHING, diceRig, done, kvOf, kvRows, ok, read, reply, seedRig, type Overview } from "./templates-dice-page-rig.ts";
+import { IDS, PAGE_PEOPLE, type Run, type TemplateRig } from "./template-harness.ts";
+import { DATA, METHODS, NO_PLAYERS, NO_ROLLS, NOTHING, diceRig, done, kvOf, kvRows, ok, read, reply, savedVersionOf, seedRig, type Overview } from "./templates-dice-page-rig.ts";
 import { COPY, PAGE } from "../templates/lib/dice/copy.ts";
 import { dashboardUi } from "../templates/lib/dice/dashboard.ts";
 import { readSaved } from "../templates/lib/dice/store.ts";
@@ -13,7 +13,9 @@ const skip = !existsSync(v8ExecBinary()) && !process.env.CI && "v8-exec is not b
 const pool = new V8Exec({ prespawn: skip ? 0 : 1 });
 test.after(() => pool.close());
 const options = { skip, timeout: 300_000 };
-const acts: Array<[string, Record<string, unknown>]> = [["save", { dice_rolls: [{ name: "fireball", dice: "8d6" }] }], ["try", { dice_roll: "d20" }], ["clear", {}]];
+/** The three methods as the page sends them: Save with the version of the list as it is now. */
+const actsFor = async (rig: TemplateRig, guild: string = IDS.guildA): Promise<Array<[string, Record<string, unknown>]>> => [
+  ["save", { dice_rolls: [{ name: "fireball", dice: "8d6" }], version: await savedVersionOf(rig, guild) }], ["try", { dice_roll: "d20" }], ["clear", {}]];
 const words = { manage: "You need Manage Server in this server to do that.", notIn: "Only people in Guild A can use this.", cantCheck: "The bot can't check your permissions in this server." };
 
 function turnedAway(run: Run) {
@@ -38,7 +40,7 @@ for (const storage of ["bot", "server"] as const) describe(`dice page permission
       const seed = await seedRig(rig);
       for (const name of DATA) await read(rig, name, {}, who);
       assert.equal((await read<Overview>(rig, "overview", {}, who)).saved_count, seed.saved.length);
-      for (const [name, args] of acts) {
+      for (const [name, args] of await actsFor(rig)) {
         const run = await rig.pageAs(who, "method", `dice_${name}`, args), text = done(rig, name, run);
         assert.deepEqual(run.calls.map(call => call.method), ["memberPermissions"]);
         assert.deepEqual(run.calls[0]!.args.slice(0, 2), [IDS.guildA, PAGE_PEOPLE[who].user.id]);
@@ -55,7 +57,7 @@ for (const storage of ["bot", "server"] as const) describe(`dice page permission
       await seedRig(rig);
       const before = kvRows(rig);
       for (const name of DATA) turnedAway(await rig.pageAs(who, "data", `dice_${name}`));
-      for (const [name, args] of acts) {
+      for (const [name, args] of await actsFor(rig)) {
         // Camel's current rights gate runs before core. Stale manager rights exercise core's fresh Discord check.
         turnedAway(await rig.pageAs(who, "method", `dice_${name}`, args));
         const run = await rig.pageAs(who, "method", `dice_${name}`, args, { rights: "manager" });
@@ -71,7 +73,7 @@ for (const storage of ["bot", "server"] as const) describe(`dice page permission
     try {
       await seedRig(rig);
       const before = kvRows(rig);
-      for (const [name, args] of acts) {
+      for (const [name, args] of await actsFor(rig)) {
         const run = await rig.pageAs("editor", "method", `dice_${name}`, args);
         refused(run, words.notIn);
         assert.deepEqual(run.calls.map(call => call.method), ["memberPermissions"]);
@@ -86,7 +88,7 @@ for (const storage of ["bot", "server"] as const) describe(`dice page permission
       await seedRig(rig);
       const before = kvRows(rig);
       rig.refusals.set(`memberPermissions:${IDS.bo}`, "This server hasn't allowed Dice bot to manage roles. Its link is off, so nobody can allow it there for now.");
-      for (const [name, args] of acts) {
+      for (const [name, args] of await actsFor(rig)) {
         const run = await rig.pageAs("manager", "method", `dice_${name}`, args);
         refused(run, words.cantCheck);
         assert.deepEqual(run.calls.map(call => call.method), ["memberPermissions"]);
@@ -105,7 +107,7 @@ for (const storage of ["bot", "server"] as const) describe(`dice page permission
       assert.deepEqual(await read(rig, "rolls", {}, "otherServer"), NO_ROLLS); assert.deepEqual(await read(rig, "people", {}, "otherServer"), NO_PLAYERS);
       const absent = await rig.command("fun roll", { dice: "fireball" }, { guild: IDS.guildB, channel: IDS.otherGeneral, user: PAGE_PEOPLE.otherServer.user });
       assert.deepEqual(reply(absent), { content: COPY.cantRoll("fireball"), ephemeral: true });
-      const save = await rig.pageAs("otherServer", "method", "dice_save", { dice_rolls: [{ name: "frostbolt", dice: "2d8" }] });
+      const save = await rig.pageAs("otherServer", "method", "dice_save", { dice_rolls: [{ name: "frostbolt", dice: "2d8" }], version: await savedVersionOf(rig, IDS.guildB) });
       assert.equal(done(rig, "save", save), "Saved 1 roll.");
       assert.deepEqual(await readSaved(kvOf(rig), IDS.guildA), savedA);
       const rowsB = kvRows(rig, IDS.guildB);
@@ -128,7 +130,7 @@ for (const storage of ["bot", "server"] as const) describe(`dice page permission
       assert.deepEqual(Object.keys(ui.data).sort(), DATA.map(name => `dice_${name}`).sort());
       assert.deepEqual(Object.keys(ui.methods).sort(), METHODS.map(name => `dice_${name}`).sort());
       const expected: Record<string, string[]> = { dice_overview: [], dice_rolls: ["limit", "page", "q", "show"], dice_people: ["limit", "page", "q"],
-        dice_save: ["dice", "dice_rolls", "name", "note"], dice_try: ["dice_roll"], dice_clear: [] };
+        dice_save: ["dice", "dice_rolls", "name", "note", "version"], dice_try: ["dice_roll"], dice_clear: [] };
       for (const entries of [ui.data, ui.methods]) for (const [name, spec] of Object.entries(entries)) {
         assert.equal(spec.access, "guildAdmin");
         const fields = inputFields(spec.input).sort();
@@ -140,7 +142,7 @@ for (const storage of ["bot", "server"] as const) describe(`dice page permission
       assert.notEqual(rig.version.manifest.roles, true);
       assert.notEqual(rig.version.manifest.moderation, true);
       for (const name of DATA) turnedAway(await rig.pageAs("owner", "data", `dice_${name}`, { guild: IDS.guildB }));
-      for (const [name, args] of acts) turnedAway(await rig.pageAs("owner", "method", `dice_${name}`, { ...args, user: IDS.bo }));
+      for (const [name, args] of await actsFor(rig)) turnedAway(await rig.pageAs("owner", "method", `dice_${name}`, { ...args, user: IDS.bo }));
     } finally { rig.close(); }
   });
 });

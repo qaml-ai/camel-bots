@@ -69,6 +69,8 @@ export const PAGE = {
   bigDice: (name: string) => `The roll for “${name}” has too many dice. Use up to 100 dice with up to 1,000 sides.`,
   longDice: (name: string) => `The roll for “${name}” is too long to save. Keep it to 40 characters.`,
   tooManySaved: "A server can have 25 saved rolls at most. Remove one to add another.",
+  /** Someone saved the list after this page read it: saving now would drop their changes. */
+  savedChanged: "Someone changed the saved rolls since you opened this. Reload to see them, then save again.",
 
   /** Try a roll: only the person who pressed sees it. `dice` is what came up, "" for a roll of too many to list. */
   tried: (roll: string, total: number, dice: string, natural: string) => `You rolled ${roll} and got ${n(total)}${dice ? ` (${dice})` : ""}.${natural}`,

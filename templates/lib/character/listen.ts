@@ -4,7 +4,7 @@
 // after one query of its own: the conversation's row, which notes the line (`noteMessage`). No AI, no Discord call.
 import type { Attachment, Ctx, MessageEvent } from "camel-bots";
 import { escapeMarkdown, fillTemplate, timestamp } from "../core/index.ts";
-import { DECIDE, FOLLOW_UPS, HEAR_BOTS, NAME_ANYWHERE, ONLY_CHAT_CHANNELS, PER_PERSON, STARTER } from "./config.ts";
+import { DECIDE, DM_CHAT, FOLLOW_UPS, HEAR_BOTS, NAME_ANYWHERE, ONLY_CHAT_CHANNELS, PER_PERSON, STARTER } from "./config.ts";
 import { SAY } from "./copy.ts";
 import { CHARACTER } from "./persona.ts";
 import type { CharacterCore, CharacterSettings } from "./settings.ts";
@@ -12,6 +12,7 @@ import { DAY, HOUR, MINUTE, convoKey, countPerson, countServer, giveReply, jsonO
 import { answer, checksFor, flagsOf, limitLine, nouls, restLine, restingUntil, type Place, type Teller } from "./converse.ts";
 import { clean, type Heard } from "./turn.ts";
 import { joinIn } from "./chime.ts";
+import { sendLine } from "./reply.ts";
 
 const escape = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 /** One of its names as a whole word, in any script. */
@@ -28,6 +29,8 @@ export async function listen(event: MessageEvent, ctx: Ctx, core: CharacterCore)
   if (message.forOtherBot) return;
   if (message.fromBot && !(HEAR_BOTS && message.fromBot.camelBot && message.mentionsBot)) return;
   const guild = event.guild ?? "";
+  // DM_CHAT off: it never answers a DM; the Chat in DMs button is gone too.
+  if (!guild && !DM_CHAT) return;
   const settings = await core.settings(guild);
   if (guild && settings.quietChannels.includes(event.channel)) return;
   // With ONLY_CHAT_CHANNELS, a server that picked chat channels hears it nowhere else.
@@ -35,7 +38,7 @@ export async function listen(event: MessageEvent, ctx: Ctx, core: CharacterCore)
   const now = Date.now();
   const convo = await noteMessage(ctx, guild, convoKey(event.guild, event.channel, event.user.id), event.channel,
     [message.id, event.user.name, clean(message.content, 200), now], message.mentionsBot);
-  const place: Place = { guild, convo, settings, tell: replyTo(ctx), react: message.mentionsBot };
+  const place: Place = { guild, convo, settings, tell: replyTo(ctx, guild), react: message.mentionsBot };
   const heard = heardOf(event, now);
   const quieted = (convo.quiet_until ?? 0) > now;
   // A hush (a member's, for a day) stops only join-ins and starters: a chat channel still answers everyone.
@@ -46,8 +49,8 @@ export async function listen(event: MessageEvent, ctx: Ctx, core: CharacterCore)
   if (guild) await joinIn(event, ctx, core, place, now);
 }
 
-/** Says a line as a reply. A reply that fails throws, so the event is undone (as for any limit's line). */
-const replyTo = (ctx: Ctx): Teller => async text => { await ctx.reply(text); };
+/** Says a line as a reply, quietly skipping Camel's explicit DM refusals. */
+const replyTo = (ctx: Ctx, guild: string): Teller => async text => { await sendLine(guild, () => ctx.reply(text)); };
 
 /** A reply to someone else, or a message mentioning another person: not for it, even in a chat channel. */
 function forSomeoneElse(event: MessageEvent): boolean {
@@ -122,13 +125,13 @@ async function reply(event: MessageEvent, ctx: Ctx, core: CharacterCore, place: 
   const person = capped ? null : await countPerson(ctx, guild, event.user.id, now);
   const stop =!person ? "server" : person.hour_count > PER_PERSON.hour ? "hour" : person.day_count > PER_PERSON.day ? "day" : null;
   if (stop) {
-    // A person's own limit doesn't use up the server's Replies a day: their count goes back.
-    if (person) await giveReply(ctx, guild, now);
+    // A reply stopped by either limit doesn't use up the server's Replies a day.
+    await giveReply(ctx, guild, now);
     // Each limit's line goes out once: the server's once per channel a day (then 💤), a person's as they pass it.
     const name = escapeMarkdown(event.user.name);
     if (!person) await limitLine(ctx, place, "cap", fillTemplate(SAY.serverBreak, { time: timestamp(nextMidnight(now)) }), addressed, now);
-    else if (stop === "hour" && person.hour_count === PER_PERSON.hour + 1) await ctx.reply(fillTemplate(SAY.hourBreak, { name, time: timestamp(person.hour_at + HOUR) }));
-    else if (stop === "day" && person.day_count === PER_PERSON.day + 1) await ctx.reply(fillTemplate(SAY.dayBreak, { name, time: timestamp(nextMidnight(now)) }));
+    else if (stop === "hour" && person.hour_count === PER_PERSON.hour + 1) await place.tell(fillTemplate(SAY.hourBreak, { name, time: timestamp(person.hour_at + HOUR) }));
+    else if (stop === "day" && person.day_count === PER_PERSON.day + 1) await place.tell(fillTemplate(SAY.dayBreak, { name, time: timestamp(nextMidnight(now)) }));
     return;
   }
   if (guild) await armStarter(core, ctx, guild, settings, server, now);

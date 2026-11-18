@@ -3,7 +3,7 @@ import type { Ctx, JsonSchema } from "camel-bots";
 import { escapeMarkdown, fitText, localDate, type Core, type ModuleUi, type PageCaller } from "../core/index.ts";
 import { COPY, PAGE } from "./copy.ts";
 import { keptD20, parseNotation, plainDice, roll, singleDie } from "./notation.ts";
-import { avatarFor, checkSaved, cleanName, clearHistory, isName, readLog, readPlayers, readSaved, readStats, writeSaved, type SavedRoll } from "./store.ts";
+import { avatarFor, checkSaved, cleanName, clearHistory, isName, readLog, readPlayers, readSaved, readStats, savedVersion, writeSaved, type SavedRoll } from "./store.ts";
 
 const DAY = 86_400_000;
 const needs = ["manageServer"] as const;
@@ -53,7 +53,7 @@ async function overview(_args: Args, who: PageCaller, ctx: Ctx, core: Core) {
   // `saved` is the Form's list as it edits it; `saved_rows` the same rolls for the Table, each with an id.
   const rows = saved.map(({ name, dice, note }) => ({ name, dice, ...(note ? { note } : {}) }));
   // `history`: how many rolls and coin flips were kept since the last clear (shows Clear roll history), left out at 0.
-  return { week, n20, n1, saved_count: saved.length, saved: rows, saved_rows: rows.map(row => ({ id: row.name, ...row })), days,
+  return { week, n20, n1, saved_count: saved.length, saved: rows, saved_rows: rows.map(row => ({ id: row.name, ...row })), saved_version: savedVersion(saved), days,
     ...(stats.n ? { history: stats.n } : {}),
     // While the tile counts a natural 20, the last one was in its 7 days: who and when, under it.
     ...(n20 > 0 && stats.l20 ? { n20_line: PAGE.lastTwenty(stats.l20.n || PAGE.someone, PAGE.ago(Math.max(0, now - stats.l20.at))) } : {}),
@@ -90,8 +90,11 @@ async function people(args: Args, who: PageCaller, ctx: Ctx, core: Core) {
 }
 
 async function save(args: Args, who: PageCaller, ctx: Ctx) {
-  if (!Array.isArray(args.dice_rolls)) who.refuse(PAGE.reload);
-  const checked = checkSaved(args.dice_rolls, await readSaved(ctx.kv, who.guild.id), who.user.id, Date.now());
+  if (!Array.isArray(args.dice_rolls) || typeof args.version !== "string") who.refuse(PAGE.reload);
+  const existing = await readSaved(ctx.kv, who.guild.id);
+  // The list as this page opened it, else someone saved since: their rolls would go without a word.
+  if (args.version !== savedVersion(existing)) who.refuse(PAGE.savedChanged);
+  const checked = checkSaved(args.dice_rolls, existing, who.user.id, Date.now());
   if ("refuse" in checked) who.refuse(checked.refuse);
   await writeSaved(ctx.kv, who.guild.id, checked.rolls);
   return { done: PAGE.saved(checked.rolls.length) };
@@ -136,17 +139,18 @@ const method = (input: JsonSchema, run: typeof save) => ({ needs, input, output:
 
 export const dashboardUi: ModuleUi = {
   data: {
-    overview: { needs, run: overview, empty: { week: 0, n20: 0, n1: 0, saved_count: 0, saved: [], saved_rows: [], days: [] },
+    overview: { needs, run: overview, empty: { week: 0, n20: 0, n1: 0, saved_count: 0, saved: [], saved_rows: [], saved_version: savedVersion([]), days: [] },
       output: object({ ...fields(integer, "week n20 n1 saved_count history"), saved: list(object(fields(string, "name dice note"), ["name", "dice"])),
-        saved_rows: list(object(fields(string, "id name dice note"), ["id", "name", "dice"])),
-        days: list(object({ ...fields(string, "id day"), ...fields(integer, "other n20 n1") })), ...fields(string, "help_line n20_line") }, ["week", "n20", "n1", "saved_count", "saved", "days"]) },
+        saved_rows: list(object(fields(string, "id name dice note"), ["id", "name", "dice"])), saved_version: string,
+        days: list(object({ ...fields(string, "id day"), ...fields(integer, "other n20 n1") })), ...fields(string, "help_line n20_line") }, ["week", "n20", "n1", "saved_count", "saved", "saved_version", "days"]) },
     rolls: { needs, run: rolls, empty: emptyList, input: object({ ...paging, show: oneOf("all", "n20", "n1", "coin") }, []),
       output: listOutput(object({ ...fields(string, "id name avatar what tag"), at: number, tone: oneOf("success", "warning") }, ["id", "name", "avatar", "at", "what"])) },
     people: { needs, run: people, empty: emptyList, input: object(paging, []),
       output: listOutput(object({ ...fields(string, "id name avatar"), ...fields(integer, "rolls n20 n1"), last: number })) },
   },
   methods: {
-    save: method(object({ dice_rolls: list(object({ name: { type: "string", maxLength: 100 }, dice: { type: "string", maxLength: 200 }, note: { type: "string", maxLength: 500 } }, ["name", "dice"])) }), save),
+    save: method(object({ dice_rolls: list(object({ name: { type: "string", maxLength: 100 }, dice: { type: "string", maxLength: 200 }, note: { type: "string", maxLength: 500 } }, ["name", "dice"])),
+      version: { type: "string", maxLength: 40 } }), save),
     try: method(object({ dice_roll: { type: "string", maxLength: 200 } }), tryRoll),
     clear: method(object({}), clear),
   },

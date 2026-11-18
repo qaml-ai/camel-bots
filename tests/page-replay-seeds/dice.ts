@@ -5,7 +5,7 @@
 // `empty`: a new server, the bot just added and someone's /pick its only event (picks keep no history).
 import type { ReplaySeed } from "../page-replay.ts";
 import { IDS } from "../template-harness.ts";
-import { ok, savedRolls, seedRig } from "../templates-dice-page-rig.ts";
+import { ok, savedRolls, savedVersionOf, seedRig } from "../templates-dice-page-rig.ts";
 
 /** One word that finds rolls and players (Rowan, Rook, Bramble…), one that finds nothing. */
 const SEARCH = ["ro", "zzzz"];
@@ -24,7 +24,8 @@ const seed: ReplaySeed = {
     return {
       names: { channels: CHANNELS, members },
       press: [
-        { method: "dice_save", args: { dice_rolls: savedRolls(now).map(({ name, dice, note }) => ({ name, dice, ...(note ? { note } : {}) })) } },
+        { method: "dice_save", args: { dice_rolls: savedRolls(now).map(({ name, dice, note }) => ({ name, dice, ...(note ? { note } : {}) })),
+          version: await savedVersionOf(rig) } },
         { method: "dice_try", args: { dice_roll: "4d6kh3" } },
         { method: "dice_try", args: { dice_roll: "fireball" } },
         { method: "dice_clear", args: {} },
